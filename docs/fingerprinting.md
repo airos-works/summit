@@ -373,6 +373,30 @@ cool-downs:
   are not translated automatically: the per-page translation offer stays as
   it is (#521, future). The exit country's time zone with the VPN is #520
   (future). air/OS only: Linux and Android have no Blend in.
+- **Blend in hides what Safari lacks** (#539): a page that blends in has no
+  WebUSB, WebHID or Web Bluetooth (`navigator.usb`, `.hid`, `.bluetooth`
+  and every `USB*`, `HID*`, `Bluetooth*` interface) and no Generic Sensor
+  API (`Accelerometer` and the rest); `permissions.query()` rejects
+  `accelerometer`, `gyroscope` and `magnetometer` with NotSupportedError, as
+  Safari does (its permission names include them, it answers none). These
+  are page preferences that WebCore reads when it makes a frame's global
+  object, so a main-frame navigation that blends in sets them off before it
+  goes on (`hideDeviceInterfacesHaiku` in `WebView.cpp`), and the next one
+  that does not gives the page's own values back: the page, its frames
+  (same- or cross-site, or made by script), its dedicated and shared
+  workers and its pop-ups agree. A page taken back from the back/forward
+  cache gets the values of the navigation that brought it back too. Only a
+  change costs anything (one preferences message), never a request or a
+  call. The window's own property count drops by 37 (1022 to 985 in the
+  CreepJS checker). Turning Blend in on or
+  off, or the shield for a site, takes effect at the page's next
+  navigation. Sites that need a USB, HID or Bluetooth device or a sensor
+  work again with protection off for the site (shield). Whatever the page,
+  the `USB*`, `HID*` and `Bluetooth*` interfaces now come and go with their
+  `navigator` object (the device setting, Tor windows, hardened mode).
+  `openDatabase` stays as it is: upstream WebKit, which Safari ships, keeps
+  it on `window` with Web SQL off and makes it look undefined (`typeof`
+  `"undefined"`, the checker's "Open Database" false), and so does Summit.
 - The noise is per session: a site that sees the same Summit in two sessions
   gets two fingerprints, but within a session it can link tabs, as in Brave.
 - A page's own cookies, the IP address and server-side signals are not
