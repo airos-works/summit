@@ -407,7 +407,7 @@ X399 (Threadripper, NVIDIA on NVK/zink), 2 December 2026, one profile with
 | another site, same session | different | different |
 | excepted site | the unprotected values exactly | exact |
 
-The noise on measureText is a factor of 1 ± 3e-5. The reduced values are:
+The noise on measureText was then a factor of 1 ± 3e-5 (an offset of 1 or 2 64ths of a pixel since #536). The reduced values are:
 
 | | protected | not protected |
 |---|---|---|
@@ -504,3 +504,22 @@ same profile set-up as on the X399):
   stage (200 canvases of 50 x 50), WebKit's 2D noise cost 1.6 ms more script
   per frame (+23 %) on a protected site. With the flat-pixel shortcut it costs
   0.3 ms (+4 %).
+
+**CreepJS checker** (creepjs.org/checker, #540), X399, 12 December 2026,
+a new profile with default settings, CI packages of 1cb823a beside an
+engine and app built from main with #531-#538:
+
+| | before | after |
+| --- | --- | --- |
+| default settings | 3 lies, trust 85 | 1 lie, trust 93 |
+| Blend in | 2 lies, trust 90 | 1 lie, trust 93 |
+
+The one lie left, "WebGL vendor mismatch between masked and unmasked", is
+the checker's rule for every WebKit and Chromium browser (`WebKit` against
+`Apple Inc.`). Fonts found: 0 before, 9 of 18 after; `colorDepth` 32 before,
+24 after; `platform` `Haiku` before, `MacIntel` after; the checker's ID the
+same on a rescan and different in the next session, as before. `measureText`
+costs about 0.1 µs more a call under protection (100,000 calls: 54-56 ms off,
+62-78 ms on, in one session each); Speedometer 3.1 on browserbench.org
+gave 12.1 ± 0.64 and 12.6 ± 0.66 with protection on, 12.6 ± 0.68 off: no
+measurable change.
