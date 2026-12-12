@@ -382,7 +382,9 @@ profile format matches the compiler's.
   pages and in the browser's own fields. With *Lock private tabs when you
   leave Summit* on, private tabs need the device's unlock (`BiometricPrompt`,
   biometrics or screen lock) after Summit went to the background, except for
-  Summit's own file pickers and permission questions. A private tab's
+  Summit's own file pickers and permission questions; Settings › Security ›
+  *Lock* can wait 1, 5, 15 or 30 minutes away first (#345's idle lock,
+  `PrivateTabLock` in `browser/OffTheRecord.kt`). A private tab's
   notifications show nothing on the lock screen; files copied for uploads
   are removed when their tab closes (and all of them when Summit starts).
   `data_extraction_rules.xml` keeps everything out of cloud backups and
@@ -513,10 +515,59 @@ profile format matches the compiler's.
   `network.dns`; the engine's resolver is `SummitSecureDNSSoup`, see
   link-and-network-privacy.md). A chosen provider that does not answer shows
   *Secure DNS is unavailable*. Tor tabs never use it.
-- **Site permissions** (#485): *Remember for this site* starts unticked;
-  Settings › Site Permissions lists the saved answers and removes them.
-  Screen sharing and clipboard answers are never saved (the profile takes
-  only `SitePermissionNames()`).
+- **Site permissions** (#344, #485, as air/OS's and Linux's): the question
+  has a *Remember* menu: This visit, For 24 hours, For a week, Always.
+  Camera, microphone and location start on *This visit* (nothing is kept
+  unless chosen), the rest on *Always*; dismissing the question answers that
+  request only. *This visit* stays in the app (`browser/Permissions.kt`) and
+  ends once no tab of the kind (normal, private, Tor) shows the site (its
+  registrable domain) and the answer is more than 10 seconds old (checked
+  every 5 s while there are such answers). Timed answers are the profile's
+  (`sitePermissions` with `until`, `PermissionsJni.cpp`) and are dropped when
+  due. Private and Tor tabs offer *This visit* and *Until private (Tor) tabs
+  close*, never save, and take a saved Block but not a saved Allow (#463).
+  Notifications are not offered in private and Tor tabs: WebKit answers
+  `Notification.requestPermission()` "denied" in their ephemeral session
+  without asking the app (checked: the promise resolves, no question), as
+  Brave's and Firefox's private windows do.
+  Settings › Site Permissions lists the answers per permission with the end
+  of timed ones, and has Allow/Block, Remove and Remove All. Screen sharing
+  and clipboard answers are never saved (the profile takes only
+  `SitePermissionNames()`).
+- **Preloading** (#416): `<a ping>` is off for every page (the engine's
+  `SummitWebPagePreferences`, shared with air/OS). Settings › *Preload pages
+  and connect to sites ahead of time* (the profile's `preloadPages`) turns
+  rel=prefetch, speculation rules, rel=preconnect (and Early Hints') and
+  rel=dns-prefetch on or off per page (`browser/Preload.kt`); they are always
+  off in private and Tor tabs and with aggressive blocking. Checked on the
+  emulator with a TCP logger: a `<link rel=preconnect>` connected and a
+  `rel=prefetch` was fetched with the switch on, neither with it off; an
+  `<a ping>` click sent no ping.
+- **WebRTC addresses** (#339): host candidates are mDNS names
+  (`<uuid>.local`), so pages do not learn the local address. The Settings
+  choice air/OS has needs a WPE setting for the engine's uint32 policy: #543.
+- **Privacy statistics** (#342, core `PrivacyStats`, as air/OS's and
+  Linux's): the blocker's events on normal tabs' pages (blocked, stand-ins,
+  uncloaked trackers; not cookie notices or annoyances), refused cross-site
+  cookies, HTTPS upgrades and removed tracking parameters, per day for 30
+  days in `profile/privacy-stats.json` (written at most every 30 s,
+  `PrivacyReportJni.cpp`). A new normal tab shows the card (trackers and ads
+  blocked, data saved) with *Privacy Report* and *Hide* (the profile's
+  `showPrivacyStats`, also Settings › *Show privacy statistics on new
+  tabs*); the report lists the totals, most-seen trackers and the sites with
+  the most trackers. Clear Browsing Data with history forgets the days the
+  range touches; Forget This Site its rows. The fingerprinting ledger (#471)
+  needs the WPE blocker to forward read events: #545.
+- **Off the record** (#345): a normal tab's navigation (link, typed, from
+  another app) to a site on Brave's Request-OTR list (`resources/request-otr`
+  as assets, plus `profile/request-otr.json`) shows *Visit Off the Record?*
+  before its request, under `about:blank#off-the-record` so that nothing
+  records the site. *Visit Off the Record* opens it in a private tab (the
+  normal tab goes back, or closes when it was opened for it); *Visit
+  Normally* goes on and does not ask again for the site until the process
+  ends. Not done: the `Request-OTR` response header, a session per visit
+  (private tabs share one) and Reload Off the Record: #546. Local-network
+  prompts (#340) need the engine: #544.
 - **Updates** (#481): side-loaded release builds look at the
   `latest-android` release once a day (Settings › Security › *Check for
   updates*) and offer a newer build in the page menu, which opens the
