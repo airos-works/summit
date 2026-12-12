@@ -116150,7 +116150,7 @@ index 0000000000000000000000000000000000000000..90da2ec9320e827bcf0740c7125e0d6e
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
-index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f539bb09b 100644
+index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..d43f21754d9e064fb4f921230463d4882721c332 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
 @@ -27,6 +27,24 @@
@@ -116330,7 +116330,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f
  
      enableShareHandle();
      enableAcceptEncoding();
-@@ -359,11 +515,32 @@ void CurlHandle::disableServerTrustEvaluation()
+@@ -359,11 +515,44 @@ void CurlHandle::disableServerTrustEvaluation()
      setSslVerifyHost(CurlHandle::VerifyHost::LooseNameCheck);
  }
  
@@ -116343,6 +116343,16 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f
 +    setSslVerifyPeer(CurlHandle::VerifyPeer::Enable);
 +    setSslVerifyHost(CurlHandle::VerifyHost::LooseNameCheck);
 +}
++
++void CurlHandle::setEncryptedClientHelloHaiku(bool enabled)
++{
++    // libcurl's "true": ECH with the ECHConfigList of the name's HTTPS
++    // record, which its DNS over HTTPS lookup asks for too; without one, a
++    // plain ClientHello, to which willSetupSslCtx adds a GREASE ECH
++    // extension (as Chrome and Firefox send), so that a real one does not
++    // stand out. A libcurl without ECH refuses the option: nothing changes.
++    m_echGreaseHaiku = curl_easy_setopt(m_handle, CURLOPT_ECH, enabled ? "true" : "false") == CURLE_OK && enabled;
++}
 +#endif
 +
  CURLcode CurlHandle::willSetupSslCtx(void* sslCtx)
@@ -116353,6 +116363,8 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f
 +#if USE(SUMMIT)
 +    // Each connection's context (a handle may connect more than once).
 +    CurlSSLVerifier::hardenContextHaiku(sslCtx);
++    if (m_echGreaseHaiku)
++        CurlSSLVerifier::greaseEncryptedClientHelloHaiku(sslCtx);
 +    if (!m_sslVerifier && !m_pinnedCertificateHaiku.isEmpty())
 +        lazyInitialize(m_sslVerifier, makeUnique<CurlSSLVerifier>(sslCtx, m_pinnedCertificateHaiku));
 +    else if (m_sslVerifier) {
@@ -116363,7 +116375,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f
      if (!m_sslVerifier)
          lazyInitialize(m_sslVerifier, makeUnique<CurlSSLVerifier>(sslCtx));
  
-@@ -495,15 +672,118 @@ void CurlHandle::enableProxyRequestHeaders()
+@@ -495,15 +684,118 @@ void CurlHandle::enableProxyRequestHeaders()
      curl_easy_setopt(m_handle, CURLOPT_PROXYHEADER, headers);
  }
  
@@ -116482,7 +116494,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f
  #if LIBCURL_VERSION_NUM <= 0x075500
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_ALPN, 1L);
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_NPN, 0L);
-@@ -563,6 +843,25 @@ void CurlHandle::enableAltSvc()
+@@ -563,6 +855,25 @@ void CurlHandle::enableAltSvc()
      if (CurlContext::singleton().alternativeServicesStorageFile().isEmpty())
          return;
  
@@ -116508,7 +116520,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f
      long altSvcCtrl = CURLALTSVC_H1;
      altSvcCtrl |= CurlContext::singleton().isHttp2Enabled() ? CURLALTSVC_H2 : 0;
      altSvcCtrl |= CurlContext::singleton().isHttp3Enabled() ? CURLALTSVC_H3 : 0;
-@@ -648,6 +947,53 @@ static CURLoption safeTimeValue(double time)
+@@ -648,6 +959,53 @@ static CURLoption safeTimeValue(double time)
      return static_cast<CURLoption>(value);
  }
  
@@ -116562,7 +116574,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f
  void CurlHandle::setDnsCacheTimeout(Seconds timeout)
  {
      curl_easy_setopt(m_handle, CURLOPT_DNS_CACHE_TIMEOUT, safeTimeValue(timeout.seconds()));
-@@ -688,6 +1034,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
+@@ -688,6 +1046,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
      curl_easy_setopt(m_handle, CURLOPT_READDATA, userData);
  }
  
@@ -116575,7 +116587,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f
  void CurlHandle::setSslCtxCallbackFunction(curl_ssl_ctx_callback callbackFunc, void* userData)
  {
      curl_easy_setopt(m_handle, CURLOPT_SSL_CTX_DATA, userData);
-@@ -709,6 +1061,10 @@ void CurlHandle::enableConnectionOnly()
+@@ -709,6 +1073,10 @@ void CurlHandle::enableConnectionOnly()
  
  std::optional<String> CurlHandle::getProxyUrl()
  {
@@ -116587,7 +116599,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f
      if (proxy.mode() == CurlProxySettings::Mode::Default)
          return std::nullopt;
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore/platform/network/curl/CurlContext.h
-index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..1b7782b9de36a0cdb94d6417bea6efa535988109 100644
+index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..90437cc672b2b959486a8aad67d29fddfc9e6d2c 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.h
 +++ b/Source/WebCore/platform/network/curl/CurlContext.h
 @@ -30,9 +30,11 @@
@@ -116665,7 +116677,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..1b7782b9de36a0cdb94d6417bea6efa5
  class CurlSSLVerifier;
  class HTTPHeaderMap;
  class NetworkLoadMetrics;
-@@ -277,6 +312,11 @@ public:
+@@ -277,6 +312,15 @@ public:
      void setHttpAuthUserPass(const String&, const String&, long authType = CURLAUTH_ANY);
  
      void disableServerTrustEvaluation();
@@ -116673,11 +116685,15 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..1b7782b9de36a0cdb94d6417bea6efa5
 +    // Trust only the certificate with this leaf SHA-256 (one the user
 +    // accepted), whatever its issuer and names.
 +    void pinServerCertificateHaiku(const Vector<uint8_t>& leafSHA256);
++    // Encrypted Client Hello (#353), for a name looked up over DNS over
++    // HTTPS: the real thing when its HTTPS record has an ECHConfig, a GREASE
++    // extension otherwise. Off again for a retry without it.
++    void setEncryptedClientHelloHaiku(bool);
 +#endif
      void setCACertPath(UTF8CStringView);
      void setCACertBlob(void*, size_t);
      void setSslVerifyPeer(VerifyPeer);
-@@ -285,6 +325,21 @@ public:
+@@ -285,6 +329,21 @@ public:
      void setSslECCurves(const char*);
  
      void enableProxyIfExists();
@@ -116699,7 +116715,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..1b7782b9de36a0cdb94d6417bea6efa5
  
      void setDnsCacheTimeout(Seconds);
      void setConnectTimeout(Seconds);
-@@ -294,6 +349,7 @@ public:
+@@ -294,6 +353,7 @@ public:
      void setHeaderCallbackFunction(curl_write_callback, void*);
      void setWriteCallbackFunction(curl_write_callback, void*);
      void setReadCallbackFunction(curl_read_callback, void*);
@@ -116707,12 +116723,13 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..1b7782b9de36a0cdb94d6417bea6efa5
      void setSslCtxCallbackFunction(curl_ssl_ctx_callback, void*);
      void setDebugCallbackFunction(curl_debug_callback, void*);
  
-@@ -344,8 +400,20 @@ private:
+@@ -344,8 +404,21 @@ private:
      CurlSList m_proxyRequestHeaders;
  
      const std::unique_ptr<CurlSSLVerifier> m_sslVerifier;
 +#if USE(SUMMIT)
 +    Vector<uint8_t> m_pinnedCertificateHaiku;
++    bool m_echGreaseHaiku { false };
 +#endif
      const std::unique_ptr<TLSConnectionInfo> m_tlsConnectionInfo;
      mutable std::unique_ptr<CertificateInfo> m_certificateInfo;
@@ -117528,10 +117545,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d81f42ac64417f3f3fc0b55366ceb384fefed57b
+index 0000000000000000000000000000000000000000..fc34906479ebdc328a4399a6995288c48d25f57f
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,896 @@
+@@ -0,0 +1,902 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -118051,6 +118068,12 @@ index 0000000000000000000000000000000000000000..d81f42ac64417f3f3fc0b55366ceb384
 +    curl_easy_setopt(handle.handle(), CURLOPT_DOH_URL, makeUTF8CString(m_dohURL).legacyCStringPointer());
 +    if (!m_dohBootstrap.isEmpty())
 +        handle.appendResolveHaiku(makeUTF8CString(m_dohBootstrap));
++    // Encrypted Client Hello (#353): the name's HTTPS record comes over the
++    // same DNS over HTTPS, so the server's name leaves only encrypted. Not
++    // with the system's resolver (no HTTPS record, and the name went out in
++    // clear text anyway), nor through a proxy that resolves names (a Tor
++    // window: the exit relay looks it up, and tor answers no HTTPS records).
++    handle.setEncryptedClientHelloHaiku(true);
 +    return true;
 +}
 +
@@ -119115,7 +119138,7 @@ index 0000000000000000000000000000000000000000..25440214ccb2489d434a896d0aaf6a37
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0650ff195 100644
+index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..81e3dbb6ec52d1cbaac0721bff18576f581b4d10 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,477 @@
@@ -119734,14 +119757,14 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,25 +700,159 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,25 +700,162 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
 -    ensureOnMainThread(WTF::move(task));
 +    ensureOnMainThread(std::move(task));
-+}
-+
+ }
+ 
 +#if PLATFORM(HAIKU)
 +void CurlRequest::watchDownloadStallsHaiku(Seconds stallTimeout)
 +{
@@ -119754,9 +119777,9 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
 +        if (!isCompletedOrCancelled() && m_curlHandle)
 +            m_curlHandle->setTimeout(stallTimeout);
 +    });
- }
++}
 +#endif
- 
++
  void CurlRequest::runOnWorkerThreadIfRequired(Function<void()>&& task)
  {
      if (isMainThread())
@@ -119858,10 +119881,13 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
 +            m_curlHandle->setProxyHaiku(*m_proxyOverrideHaiku, { }, { });
 +            if (namesStayInsideHaiku && m_usedSecureDNSHaiku) {
 +                curl_easy_setopt(m_curlHandle->handle(), CURLOPT_DOH_URL, static_cast<const char*>(nullptr));
++                m_curlHandle->setEncryptedClientHelloHaiku(false);
 +                m_usedSecureDNSHaiku = false;
 +            }
 +        }
 +    }
++    if (m_withoutECHHaiku)
++        m_curlHandle->setEncryptedClientHelloHaiku(false);
 +#endif
 +
 +#if PLATFORM(HAIKU)
@@ -119896,7 +119922,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -209,18 +870,90 @@ CURL* CurlRequest::setupTransfer()
+@@ -209,18 +873,90 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -119988,7 +120014,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -262,6 +995,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -262,6 +998,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -119999,7 +120025,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -270,6 +1007,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -270,6 +1010,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -120027,7 +120053,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -294,12 +1052,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -294,12 +1055,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -120052,7 +120078,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -333,6 +1103,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -333,6 +1106,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
      if (auto version = m_curlHandle->getHttpVersion())
          m_response.httpVersion = *version;
  
@@ -120065,7 +120091,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
      if (m_response.availableProxyAuth)
          CurlContext::singleton().setProxyAuthMethod(m_response.availableProxyAuth);
  
-@@ -343,6 +1119,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -343,6 +1122,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -120106,7 +120132,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -368,15 +1178,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -368,15 +1181,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -120140,7 +120166,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -393,7 +1221,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -393,7 +1224,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -120149,7 +120175,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -446,6 +1274,69 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -446,6 +1277,69 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
@@ -120219,7 +120245,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
      // Newer versions of curl/OpenSSL report CURLE_RECV_ERROR or CURLE_PARTIAL_FILE
      // when a server closes the connection to signal end-of-body on responses with
      // no Content-Length and no chunked encoding. This is valid HTTP/1.1 behavior,
-@@ -475,6 +1366,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -475,6 +1369,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -120239,7 +120265,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -484,8 +1388,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -484,8 +1391,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -120275,7 +120301,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -503,13 +1434,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -503,13 +1437,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -120307,6 +120333,29 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
 +        m_secureDNSFallbackHaiku = true;
 +        if (netTraceHaiku())
 +            fprintf(stderr, "Summit net: secure DNS did not resolve %s; asking the system resolver\n", makeUTF8CString(m_request.url().host()).legacyCStringPointer());
++        finalizeTransfer();
++        m_response = CurlResponse { };
++        m_requestHeaderSize = 0;
++        m_requestHeaders = { };
++        m_contentDecoderHaiku = nullptr;
++        runOnMainThread([this, protectedThis = Ref { *this }] {
++            if (isCancelled()) {
++                didCancelTransfer();
++                return;
++            }
++            startWithJobManager();
++        });
++        return true;
++    }
++    // The server took the Encrypted Client Hello's outer name (it proved
++    // that name with its certificate) and turned the encrypted one down:
++    // its HTTPS record's key was stale, or it no longer takes ECH. Nothing
++    // was sent yet; as browsers do, the request goes once more without ECH
++    // (#353). (libcurl does not hand over the server's retry configs.)
++    if (result == CURLE_ECH_REQUIRED && !m_withoutECHHaiku) {
++        m_withoutECHHaiku = true;
++        fprintf(stderr, "Summit net: %s turned Encrypted Client Hello down; sending the request again without it\n",
++            makeUTF8CString(m_request.url().host()).legacyCStringPointer());
 +        finalizeTransfer();
 +        m_response = CurlResponse { };
 +        m_requestHeaderSize = 0;
@@ -120384,7 +120433,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -553,10 +1579,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -553,10 +1605,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -120399,7 +120448,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -564,10 +1593,11 @@ void CurlRequest::setupPUT()
+@@ -564,10 +1619,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -120412,7 +120461,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -632,6 +1662,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -632,6 +1688,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -120501,7 +120550,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -653,6 +1765,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -653,6 +1791,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -120559,7 +120608,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -668,6 +1831,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -668,6 +1857,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -120578,7 +120627,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0
  {
      return static_cast<CurlRequest*>(userData)->willSendData(ptr, blockSize, numberOfBlocks);
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
-index 3b060605bbff32f845804a848610eca23dea834c..5eee1ec23596a473809852d7e1c39d4764d09fe3 100644
+index 3b060605bbff32f845804a848610eca23dea834c..c3d8f572d9c106841073eff231189d83da76be01 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.h
 @@ -28,20 +28,35 @@
@@ -120750,7 +120799,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..5eee1ec23596a473809852d7e1c39d47
  
  
      CurlRequestClient* m_client { };
-@@ -147,25 +244,94 @@ private:
+@@ -147,25 +244,95 @@ private:
      String m_password;
      unsigned long m_authType { CURLAUTH_ANY };
      bool m_shouldDisableServerTrustEvaluation { false };
@@ -120812,6 +120861,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..5eee1ec23596a473809852d7e1c39d47
 +    // resolver after the provider failed.
 +    bool m_usedSecureDNSHaiku { false };
 +    bool m_secureDNSFallbackHaiku { false };
++    bool m_withoutECHHaiku { false };
 +    String m_cloakedByHaiku;
 +    bool m_checksCloakAtConnectionHaiku { false };
 +    IPAddressSpace m_localNetworkGuardHaiku { IPAddressSpace::Loopback };
@@ -121665,7 +121715,7 @@ index 0b3c6dc95533467d41d4314ef777c4cc7ea8608f..dbd87beeac10f5ff1362f1cefd2e8b37
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp b/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
-index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..47e1ec8adde36e4423d22aea57c663055399be00 100644
+index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..fc1d62cd4abc5a60349d415c075d0fcacf3d94ef 100644
 --- a/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
 @@ -31,6 +31,16 @@
@@ -121699,7 +121749,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..47e1ec8adde36e4423d22aea57c66305
      auto* ctx = static_cast<SSL_CTX*>(sslCtx);
  
      SSL_CTX_set_app_data(ctx, this);
-@@ -50,6 +67,195 @@ CurlSSLVerifier::CurlSSLVerifier(void* sslCtx)
+@@ -50,6 +67,206 @@ CurlSSLVerifier::CurlSSLVerifier(void* sslCtx)
  #endif
  }
  
@@ -121863,6 +121913,17 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..47e1ec8adde36e4423d22aea57c66305
 +        ERR_clear_error();
 +}
 +
++void CurlSSLVerifier::greaseEncryptedClientHelloHaiku(void* sslCtx)
++{
++#ifdef SSL_OP_ECH_GREASE
++    // Only when no ECHConfig is set for the connection: OpenSSL sends the
++    // real extension then.
++    SSL_CTX_set_options(static_cast<SSL_CTX*>(sslCtx), SSL_OP_ECH_GREASE);
++#else
++    UNUSED_PARAM(sslCtx);
++#endif
++}
++
 +CURLcode CurlSSLVerifier::hardenContextCallbackHaiku(CURL*, void* sslCtx, void*)
 +{
 +    hardenContextHaiku(sslCtx);
@@ -121895,7 +121956,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..47e1ec8adde36e4423d22aea57c66305
  std::unique_ptr<WebCore::CertificateInfo> CurlSSLVerifier::createCertificateInfo(std::optional<long>&& verifyResult)
  {
      if (!verifyResult)
-@@ -76,6 +282,19 @@ int CurlSSLVerifier::verifyCallback(int preverified, X509_STORE_CTX* ctx)
+@@ -76,6 +293,19 @@ int CurlSSLVerifier::verifyCallback(int preverified, X509_STORE_CTX* ctx)
      auto verifier = static_cast<CurlSSLVerifier*>(SSL_CTX_get_app_data(sslCtx));
  
      verifier->collectInfo(ctx);
@@ -121916,7 +121977,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..47e1ec8adde36e4423d22aea57c66305
      return preverified;
  }
 diff --git a/Source/WebCore/platform/network/curl/CurlSSLVerifier.h b/Source/WebCore/platform/network/curl/CurlSSLVerifier.h
-index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..959e79de499e22bef1d2679c0bdb0803c5e22532 100644
+index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..9878cce0b2dcd5d260ce51a73dbda8f4615f6807 100644
 --- a/Source/WebCore/platform/network/curl/CurlSSLVerifier.h
 +++ b/Source/WebCore/platform/network/curl/CurlSSLVerifier.h
 @@ -28,6 +28,7 @@
@@ -121927,7 +121988,7 @@ index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..959e79de499e22bef1d2679c0bdb0803
  #include <wtf/Noncopyable.h>
  #include <wtf/TZoneMalloc.h>
  #include <wtf/text/WTFString.h>
-@@ -39,6 +40,25 @@ class CurlSSLVerifier {
+@@ -39,6 +40,28 @@ class CurlSSLVerifier {
      WTF_MAKE_NONCOPYABLE(CurlSSLVerifier);
  public:
      CurlSSLVerifier(void* sslCtx);
@@ -121945,6 +122006,9 @@ index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..959e79de499e22bef1d2679c0bdb0803
 +    WEBCORE_EXPORT static void hardenContextHaiku(void* sslCtx);
 +    // CURLOPT_SSL_CTX_FUNCTION for plain libcurl handles: hardenContextHaiku.
 +    WEBCORE_EXPORT static CURLcode hardenContextCallbackHaiku(CURL*, void* sslCtx, void*);
++    // A GREASE Encrypted Client Hello extension when no real one is sent
++    // (OpenSSL 4; CurlHandle::setEncryptedClientHelloHaiku).
++    static void greaseEncryptedClientHelloHaiku(void* sslCtx);
 +    bool pinsLeafHaiku() const { return !m_pinnedLeafSHA256.isEmpty(); }
 +    // Another connection of the same handle (curl races HTTP/3 against
 +    // HTTP/2, and reconnects): the same checks, and the same accepted leaf.
@@ -121953,7 +122017,7 @@ index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..959e79de499e22bef1d2679c0bdb0803
  
      std::unique_ptr<WebCore::CertificateInfo> createCertificateInfo(std::optional<long>&&);
  
-@@ -47,6 +67,9 @@ private:
+@@ -47,6 +70,9 @@ private:
      void collectInfo(X509_STORE_CTX*);
  
      CertificateInfo::CertificateChain m_certificateChain;
@@ -122422,7 +122486,7 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..025a4f927f065f3c4c29722e00734964
  }
  
 diff --git a/Source/WebCore/platform/network/curl/OpenSSLHelper.cpp b/Source/WebCore/platform/network/curl/OpenSSLHelper.cpp
-index 4cfe46eed7ca84223c22c0d5f467692fad5c7d09..f42a21b34de0cf59318bf1c27897cf4c7b403a0d 100644
+index 4cfe46eed7ca84223c22c0d5f467692fad5c7d09..2babc66c16a05e97189a9a409147cf5fafc486bb 100644
 --- a/Source/WebCore/platform/network/curl/OpenSSLHelper.cpp
 +++ b/Source/WebCore/platform/network/curl/OpenSSLHelper.cpp
 @@ -171,9 +171,21 @@ std::unique_ptr<WebCore::CertificateInfo> createCertificateInfo(std::optional<lo
@@ -122484,7 +122548,29 @@ index 4cfe46eed7ca84223c22c0d5f467692fad5c7d09..f42a21b34de0cf59318bf1c27897cf4c
  }
  
  static String getCommonName(const X509* x509)
-@@ -306,7 +319,7 @@ static void getSubjectAltName(const X509* x509, Vector<String>& dnsNames, Vector
+@@ -250,6 +263,13 @@ static std::optional<Seconds> convertASN1TimeToSeconds(const ASN1_TIME* ans1Time
+     if (!ans1Time)
+         return std::nullopt;
+ 
++#if defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR >= 4
++    // ASN1_TIME is opaque from OpenSSL 4 on.
++    struct tm utcTime { };
++    if (ASN1_TIME_to_tm(ans1Time, &utcTime) != 1)
++        return std::nullopt;
++    return Seconds(static_cast<double>(timegm(&utcTime)));
++#else
+     if ((ans1Time->type != V_ASN1_UTCTIME && ans1Time->type != V_ASN1_GENERALIZEDTIME) || !ans1Time->data)
+         return std::nullopt;
+ 
+@@ -291,6 +311,7 @@ static std::optional<Seconds> convertASN1TimeToSeconds(const ASN1_TIME* ans1Time
+     auto gmtTime = mktime(&time);
+     auto localTimeOffset = calculateLocalTimeOffset(gmtTime * 1000.0);
+     return Seconds(gmtTime + (localTimeOffset.offset / 1000.0));
++#endif
+ }
+ 
+ static void getSubjectAltName(const X509* x509, Vector<String>& dnsNames, Vector<String>& ipAddresses)
+@@ -306,14 +327,16 @@ static void getSubjectAltName(const X509* x509, Vector<String>& dnsNames, Vector
              continue;
  
          if (value->type == GEN_DNS) {
@@ -122493,6 +122579,18 @@ index 4cfe46eed7ca84223c22c0d5f467692fad5c7d09..f42a21b34de0cf59318bf1c27897cf4c
              if (!dnsName.isNull())
                  dnsNames.append(WTF::move(dnsName));
          } else if (value->type == GEN_IPADD) {
+-            auto data = value->d.iPAddress->data;
+-            if (value->d.iPAddress->length == 4)
++            // ASN1_STRING is opaque from OpenSSL 4 on: its accessors.
++            auto* data = const_cast<uint8_t*>(ASN1_STRING_get0_data(value->d.iPAddress));
++            auto length = ASN1_STRING_length(value->d.iPAddress);
++            if (length == 4)
+                 ipAddresses.append(makeString(data[0], '.', data[1], '.', data[2], '.', data[3]));
+-            else if (value->d.iPAddress->length == 16) {
++            else if (length == 16) {
+                 std::span<uint8_t, 16> dataSpan { data, 16 };
+                 ipAddresses.append(canonicalizeIPv6Address(dataSpan));
+             }
 diff --git a/Source/WebCore/platform/network/curl/ResourceError.h b/Source/WebCore/platform/network/curl/ResourceError.h
 index ace8e48724354162cc202326ce1e8ea301e5d3db..20f9dea60e3d4834c4fab0ec739b1bbfaf481e4a 100644
 --- a/Source/WebCore/platform/network/curl/ResourceError.h
@@ -245063,7 +245161,7 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..99143df7310a764d67dd2fab7c704129e1b7c1c9
+index 0000000000000000000000000000000000000000..6c3cbfa14aa8652fbf55feebd7bb8de2d91d91c0
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
 @@ -0,0 +1,4286 @@
@@ -245487,7 +245585,7 @@ index 0000000000000000000000000000000000000000..99143df7310a764d67dd2fab7c704129
 +// its identity (the SHA-256 fingerprint of the leaf, the key
 +// AllowServerCertificate() takes), subject, issuer, validity and why OpenSSL
 +// rejected it. The curl port keeps the chain's certificates as PEM text.
-+static String certificateNameHaiku(X509_NAME* name)
++static String certificateNameHaiku(const X509_NAME* name)
 +{
 +    if (!name)
 +        return { };
