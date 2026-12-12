@@ -522,6 +522,7 @@ void Window::tilingsChanged()
 {
     for (auto& tiling : fTilings)
         summit::NormalizeTiling(tiling);
+    fBrowser->updateFollowers();
     if (const auto* tiling = shownTiling()) {
         for (int64_t id : tiling->Tabs())
             if (Tab* tile = find(static_cast<uint64_t>(id)))
@@ -1146,6 +1147,109 @@ std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since)
         };
     }
     return [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); };
+}
+
+// ---------------------------------------------------------------- follower mode (#336)
+
+namespace {
+constexpr const char* kFollowWorld = "summit-follow";
+constexpr const char* kFollowHandler = "summitFollow";
+// As air/OS's (src/ui/BrowserWindowTiling.cpp), in a world of its own: it
+// listens on the window last, so a page that handles a click itself keeps
+// it, and does nothing while the handler is not there (follower mode off).
+// The message carries the page's address too: pages a page opened share its
+// content manager, and only the leader's clicks may go to the follower.
+constexpr const char* kFollowScript = R"js((() => {
+if (window.__summitFollow) return;
+window.__summitFollow = true;
+window.addEventListener('click', event => {
+  const handlers = window.webkit && window.webkit.messageHandlers;
+  const handler = handlers && handlers.summitFollow;
+  if (!handler || event.defaultPrevented || event.button !== 0
+      || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target instanceof Element ? event.target.closest('a[href], area[href]') : null;
+  if (!link || link.hasAttribute('download')) return;
+  let url;
+  try { url = new URL(link.href, document.baseURI); } catch (error) { return; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+  const here = new URL(location.href);
+  if (url.hash && url.origin === here.origin && url.pathname === here.pathname && url.search === here.search) return;
+  event.preventDefault();
+  handler.postMessage(JSON.stringify({ url: url.href, page: location.href }));
+}, false);
+})();)js";
+} // namespace
+
+void Browser::addFollowerScript(WebKitWebView* view)
+{
+    auto* manager = webkit_web_view_get_user_content_manager(view);
+    if (!manager || g_object_get_data(G_OBJECT(manager), kFollowWorld))
+        return;
+    g_object_set_data(G_OBJECT(manager), kFollowWorld, GINT_TO_POINTER(1));
+    auto* script = webkit_user_script_new_for_world(kFollowScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
+        kFollowWorld, nullptr, nullptr);
+    webkit_user_content_manager_add_script(manager, script);
+    webkit_user_script_unref(script);
+    g_signal_connect(manager, "script-message-received::summitFollow", G_CALLBACK(+[](WebKitUserContentManager* manager, JSCValue* value, Browser* self) {
+        if (!jsc_value_is_string(value))
+            return;
+        g_autofree char* text = jsc_value_to_string(value);
+        const auto message = nlohmann::json::parse(text ? text : "", nullptr, false);
+        if (!message.is_object() || !message.contains("url") || !message["url"].is_string())
+            return;
+        const std::string url = message["url"].get<std::string>();
+        const std::string page = message.value("page", std::string());
+        // The leader whose page sent it: its follower loads the link.
+        for (auto& window : self->windows()) {
+            for (auto& tiling : window->tilings()) {
+                Tab* leader = tiling.leader ? window->find(static_cast<uint64_t>(tiling.leader)) : nullptr;
+                Tab* follower = tiling.follower ? window->find(static_cast<uint64_t>(tiling.follower)) : nullptr;
+                if (!leader || !follower || !leader->view() || webkit_web_view_get_user_content_manager(leader->view()) != manager)
+                    continue;
+                if (!page.empty() && webkit_web_view_get_uri(leader->view()) && page != webkit_web_view_get_uri(leader->view()))
+                    continue;
+                self->navigate(*follower, url);
+                return;
+            }
+        }
+        // Another page of that manager (one the leader opened): its link
+        // opens where it was clicked, as if follower mode were off.
+        for (auto& window : self->windows())
+            for (auto& tab : window->tabs())
+                if (tab->view() && webkit_web_view_get_user_content_manager(tab->view()) == manager && webkit_web_view_get_uri(tab->view())
+                    && page == webkit_web_view_get_uri(tab->view())) {
+                    self->navigate(*tab, url);
+                    return;
+                }
+    }), this);
+}
+
+void Browser::updateFollowers()
+{
+    // Which managers have a leader in follower mode.
+    std::set<WebKitUserContentManager*> leading, known;
+    for (auto& window : fWindows) {
+        for (auto& tab : window->tabs()) {
+            if (!tab->view())
+                continue;
+            auto* manager = webkit_web_view_get_user_content_manager(tab->view());
+            known.insert(manager);
+            const auto* tiling = window->tilingOf(*tab);
+            if (tiling && tiling->leader == static_cast<int64_t>(tab->id()) && tiling->follower)
+                leading.insert(manager);
+        }
+    }
+    for (auto* manager : known) {
+        const bool on = leading.contains(manager);
+        const bool registered = g_object_get_data(G_OBJECT(manager), "summit-follow-handler");
+        if (on == registered)
+            continue;
+        if (on)
+            webkit_user_content_manager_register_script_message_handler(manager, kFollowHandler, kFollowWorld);
+        else
+            webkit_user_content_manager_unregister_script_message_handler(manager, kFollowHandler, kFollowWorld);
+        g_object_set_data(G_OBJECT(manager), "summit-follow-handler", GINT_TO_POINTER(on ? 1 : 0));
+    }
 }
 
 // ---------------------------------------------------------------- profiles (#157)
@@ -2699,6 +2803,8 @@ void Browser::configurePage(Tab& tab)
     fAutoFill->pageCreated(view);
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
+    addFollowerScript(view);
+    updateFollowers();
     auto connect = [&](const char* signal, GCallback callback) {
         tab.fSignals.push_back(g_signal_connect(view, signal, callback, &tab));
     };

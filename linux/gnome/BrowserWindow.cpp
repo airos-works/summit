@@ -328,6 +328,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
         part = g_menu_new();
         g_menu_append(part, "Next Tile", "win.next-tile");
         g_menu_append(part, "Previous Tile", "win.previous-tile");
+        g_menu_append(part, "Follower Mode", "win.tile-follower");
         g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
         g_object_unref(part);
         g_menu_append_submenu(section, "Tiling", G_MENU_MODEL(tiling));
@@ -971,6 +972,19 @@ void BrowserWindow::installActions()
         { "untile", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 self->fModel->endTiling(*tab);
+        } },
+        { "tile-follower", [](BrowserWindow* self, GVariant*) {
+            // Links clicked in this tile load in the next one; again: off.
+            auto* tab = self->selectedTab();
+            const auto* tiling = tab ? self->fModel->tilingOf(*tab) : nullptr;
+            if (!tiling) {
+                self->toast("Follower mode is for a tiled tab.");
+                return;
+            }
+            const bool on = tiling->leader != static_cast<int64_t>(tab->id());
+            self->fModel->setFollower(*tab, on);
+            if (on && !self->fModel->tilingOf(*tab)->leader)
+                self->toast("Follower mode is for two tiles.");
         } },
         { "tile-arrange", [](BrowserWindow* self, GVariant* parameter) {
             auto arrangement = summit::ParseTileArrangement(g_variant_get_string(parameter, nullptr));

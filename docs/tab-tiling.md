@@ -178,6 +178,8 @@ on KDE:
 - Next Tile from the keyboard.
 - Untile, and closing a tile.
 - Restoring a session with a custom tiling.
+- Follower mode: a link clicked in the leader loaded in the follower while
+  the leader kept its page. With the mode off, the link opened in place.
 
 Not checked: pointer presses and splitter drags, because cage's virtual
 pointer delivered no events in the container.

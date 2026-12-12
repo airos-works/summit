@@ -824,6 +824,19 @@ void BrowserWindow::buildMenus()
         };
         add(tiling, QStringLiteral("&Next Tile"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_BracketRight) }, [step] { step(1); });
         add(tiling, QStringLiteral("P&revious Tile"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_BracketLeft) }, [step] { step(-1); });
+        add(tiling, QStringLiteral("&Follower Mode"), {}, [this] {
+            // Links clicked in this tile load in the next one; again: off.
+            auto* tab = selectedTab();
+            const auto* tiled = tab ? m_model->tilingOf(*tab) : nullptr;
+            if (!tiled) {
+                tileWithMessage("Follower mode is for a tiled tab.");
+                return;
+            }
+            const bool on = tiled->leader != static_cast<int64_t>(tab->id());
+            m_model->setFollower(*tab, on);
+            if (on && !m_model->tilingOf(*tab)->leader)
+                tileWithMessage("Follower mode is for two tiles.");
+        });
     }
     view->addSeparator();
     view->addAction(m_reader);

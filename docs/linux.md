@@ -432,8 +432,8 @@ a tab beside one side of another.
   - The tab menu has **Tile with ▸** (the window's other tabs) and **Untile
     Tab**.
   - The main menu's **Tiling** submenu (View › Tiling on KDE) has Tile with
-    Previous Tab, Untile, Side by Side, Stacked, Grid, Next Tile and Previous
-    Tile.
+    Previous Tab, Untile, Side by Side, Stacked, Grid, Next Tile, Previous
+    Tile and Follower Mode.
   - Ctrl+Alt+] and Ctrl+Alt+[ move between tiles.
 - **Focus.** The selected tab is the focused tile, with a ring in the
   accent colour, and the toolbar follows it. A press in another tile focuses
@@ -457,8 +457,12 @@ a tab beside one side of another.
   splitters. `tab_control` takes `tile` (`with`, `side`), `untile`,
   `end_tiling`, `arrange`, `splitter` (`index`, `position`), `follower_on` and
   `follower_off`.
+- **Follower mode.** With two tiles, links clicked in the focused tile load
+  in the other tile. A script in its own world ("summit-follow") listens for
+  clicks on the window, after the page's own listeners. It sends a link only
+  while a handler is registered on the leader's content manager, which is
+  the case only while the mode is on.
 - **Not on Linux yet.** These air/OS features are missing:
-  - Follower mode: the model keeps it, but links don't follow yet.
   - Dragging a tab from the strip onto the page.
   - Tile Group.
   - Open Link in Tiled Tab.

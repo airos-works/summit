@@ -703,6 +703,10 @@ public:
     // this one's label, a window of another (started when it is not
     // running), and making and deleting one (its folders go to the Trash;
     // not this process's own, nor one that is running). Errors as text.
+    // Tab tiling's follower mode (#336): every page gets the script; a
+    // leader's content manager gets the handler while its mode is on.
+    void addFollowerScript(WebKitWebView*);
+    void updateFollowers();
     std::filesystem::path profilesBase() const;
     summit::BrowserProfiles profiles() const;
     ProfileLabel profileLabel() const;
