@@ -143,6 +143,7 @@ private:
     void updateToolbar();
     void updateCapture();
     void updateFeed();
+    void updateOnion();
     // The translate button and the line over the page (#334).
     void updateTranslation();
     void showTranslateMenu();
@@ -227,6 +228,8 @@ private:
     QAction* m_captureAction = nullptr;
     // The page's feeds (#335): one opens its preview, more a menu of them.
     QToolButton* m_feedButton = nullptr;
+    // A site's .onion address (Onion-Location, #556): opens it with Tor.
+    QAction* m_onion = nullptr;
     QAction* m_feedAction = nullptr;
     // Translation (#334): its button, and its line over the page.
     // The MCP server listens (#488): every window says so.

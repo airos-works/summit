@@ -1851,6 +1851,17 @@ Window* Browser::openInTorWindow(const std::string& url)
     return window;
 }
 
+void Browser::openOnionLocation(Tab& tab)
+{
+    const std::string onion = tab.onionLocation();
+    if (onion.empty())
+        return;
+    if (tab.isTor())
+        navigate(tab, onion);
+    else
+        openInTorWindow(onion);
+}
+
 Tab& Browser::insertTab(Window& window, std::unique_ptr<Tab> owned, size_t index, bool select)
 {
     index = std::min(index, window.fTabs.size());
@@ -3479,20 +3490,30 @@ void Browser::configurePage(Tab& tab)
                 return TRUE;
             }
             // Onion-Location (#331, #556): an https site that names its onion
-            // service goes there in a Tor window when Preferences › Privacy ›
-            // Tor says so (as Tor Browser's "prioritize .onion sites").
-            auto& browser = Browser::shared();
-            if (tab->isTor() && browser.fTorChoices.openOnionAutomatically
-                && webkit_response_policy_decision_is_main_frame_main_resource(response)) {
+            // service gets the onion button, and goes there at once in a Tor
+            // window when Preferences › Privacy › Tor says so (as Tor
+            // Browser's "prioritize .onion sites").
+            if (webkit_response_policy_decision_is_main_frame_main_resource(response)) {
                 auto* uriResponse = webkit_response_policy_decision_get_response(response);
                 const char* page = uriResponse ? webkit_uri_response_get_uri(uriResponse) : nullptr;
                 SoupMessageHeaders* headers = uriResponse ? webkit_uri_response_get_http_headers(uriResponse) : nullptr;
                 const char* header = headers ? soup_message_headers_get_one(headers, "Onion-Location") : nullptr;
-                if (auto offer = page && header ? summit::tor::OnionLocationOffer(page, header) : std::nullopt) {
+                auto offer = page && header ? summit::tor::OnionLocationOffer(page, header) : std::nullopt;
+                auto& browser = Browser::shared();
+                if (offer && tab->isTor() && browser.fTorChoices.openOnionAutomatically) {
                     g_message("Summit: Tor: the site's onion address (Onion-Location)");
+                    tab->fOnionPage.clear();
+                    tab->fOnionAddress.clear();
                     webkit_policy_decision_ignore(decision);
                     browser.navigate(*tab, *offer);
                     return TRUE;
+                }
+                std::string onionPage = offer && page ? std::string(page) : std::string();
+                std::string onionAddress = offer ? *offer : std::string();
+                if (onionPage != tab->fOnionPage || onionAddress != tab->fOnionAddress) {
+                    tab->fOnionPage = std::move(onionPage);
+                    tab->fOnionAddress = std::move(onionAddress);
+                    browser.changed(*tab, OnionChanged);
                 }
             }
         }

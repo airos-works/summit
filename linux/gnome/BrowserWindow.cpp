@@ -413,6 +413,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fFeed), "win.feed");
     gtk_widget_set_visible(fFeed, FALSE);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fFeed);
+    // A site's .onion address (Onion-Location, #556): opens it with Tor.
+    fOnion = gtk_button_new_with_label(".onion");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(fOnion), "win.onion-location");
+    gtk_widget_set_visible(fOnion, FALSE);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fOnion);
     // Translation (#334): shown for a page in another language; its menu
     // translates, restores and sets the rules.
     // The window's profile, once there is more than one (#157).
@@ -1066,6 +1071,10 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
                 browser().openInBrowser(tab->url());
         } },
+        { "onion-location", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().openOnionLocation(*tab);
+        } },
         { "feed", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->selectedTab();
             if (!tab)
@@ -1438,6 +1447,16 @@ void BrowserWindow::becomeWebApp()
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), name))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), FALSE);
     updateToolbar();
+}
+
+void BrowserWindow::updateOnion()
+{
+    Tab* tab = selectedTab();
+    const bool shown = tab && !tab->onionLocation().empty();
+    gtk_widget_set_visible(fOnion, shown);
+    if (shown)
+        gtk_widget_set_tooltip_text(fOnion, tab->isTor() ? "This site has a .onion address: open it"
+            : "This site has a .onion address: open it in a Tor window");
 }
 
 void BrowserWindow::updateFeed()
@@ -1828,6 +1847,7 @@ void BrowserWindow::updateToolbar()
     gtk_widget_set_visible(fReader, reader);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fReader), tab && tab->readerActive());
     gtk_widget_set_tooltip_text(fReader, tab && tab->readerActive() ? "Leave Reader View" : "Show Reader View");
+    updateOnion();
     updateCapture();
     updateFeed();
     updateTranslation();
@@ -1847,11 +1867,17 @@ void BrowserWindow::updateToolbar()
     gtk_widget_set_tooltip_text(fBookmark, bookmarked ? "Remove Bookmark" : "Bookmark This Page");
     gtk_entry_set_progress_fraction(GTK_ENTRY(fAddress), loading ? std::max(0.1, tab->progress()) : 0);
     const char* security = nullptr;
-    if (tab && g_str_has_prefix(tab->url().c_str(), "https:"))
+    const char* securityTip = nullptr;
+    // An onion site in a Tor window: end to end encrypted by tor, http or not.
+    if (tab && tab->isTor() && summit::tor::IsOnionURL(tab->url())) {
+        security = "channel-secure-symbolic";
+        securityTip = "Onion site: the connection is encrypted by Tor end to end";
+    } else if (tab && g_str_has_prefix(tab->url().c_str(), "https:"))
         security = tab->secure() ? "channel-secure-symbolic" : "channel-insecure-symbolic";
     else if (tab && g_str_has_prefix(tab->url().c_str(), "http:"))
         security = "channel-insecure-symbolic";
     gtk_entry_set_icon_from_icon_name(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_PRIMARY, security);
+    gtk_entry_set_icon_tooltip_text(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_PRIMARY, securityTip);
     updateShield();
     std::string title = tab ? tab->displayTitle() : std::string("Summit");
     if (fModel && fModel->isTor())
@@ -2167,6 +2193,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateCapture();
     if (changes & FeedsChanged)
         updateFeed();
+    if (changes & OnionChanged)
+        updateOnion();
     if (changes & (TranslationChanged | LoadingChanged | CrashedChanged | ReaderChanged))
         updateTranslation();
     if (changes & ProtectionsChanged)

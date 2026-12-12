@@ -276,6 +276,12 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         updateToolbar();
     });
     addAction(m_reader);
+    m_onion = new QAction(QStringLiteral(".onion"), this);
+    connect(m_onion, &QAction::triggered, this, [this] {
+        if (auto* tab = selectedTab())
+            browser().openOnionLocation(*tab);
+    });
+    m_onion->setVisible(false);
     m_feedButton = new QToolButton(m_toolbar);
     m_feedButton->setAutoRaise(true);
     {
@@ -343,6 +349,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_captureAction = m_toolbar->addWidget(m_captureButton);
     m_captureAction->setVisible(false);
     m_toolbar->addAction(m_reader);
+    m_toolbar->addAction(m_onion);
     buildShieldButton();
     m_toolbar->addAction(m_bookmark);
     m_downloadsButton = new QToolButton(m_toolbar);
@@ -1429,6 +1436,15 @@ void BrowserWindow::showTranslateMenu()
     menu->popup(m_translateButton->mapToGlobal(QPoint(0, m_translateButton->height())));
 }
 
+void BrowserWindow::updateOnion()
+{
+    auto* tab = selectedTab();
+    const bool shown = tab && !tab->onionLocation().empty();
+    m_onion->setVisible(shown);
+    m_onion->setToolTip(tab && tab->isTor() ? QStringLiteral("This site has a .onion address: open it")
+                                            : QStringLiteral("This site has a .onion address: open it in a Tor window"));
+}
+
 void BrowserWindow::updateFeed()
 {
     auto* tab = selectedTab();
@@ -1521,6 +1537,7 @@ void BrowserWindow::updateToolbar()
     m_reader->setText(tab && tab->readerActive() ? QStringLiteral("Leave Reader View") : QStringLiteral("Show Reader View"));
     updateCapture();
     updateFeed();
+    updateOnion();
     updateTranslation();
     remoteControlChanged();
     if (m_hardened) {
@@ -1917,6 +1934,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateCapture();
     if (changes & FeedsChanged)
         updateFeed();
+    if (changes & OnionChanged)
+        updateOnion();
     if (changes & (TranslationChanged | LoadingChanged | CrashedChanged | ReaderChanged))
         updateTranslation();
     if (changes & ProtectionsChanged)

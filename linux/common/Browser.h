@@ -77,6 +77,8 @@ enum TabChange : unsigned {
     // Whether the page can be or is translated, and the line about it
     // (Translation::button, notice): the translate button and the notice bar.
     TranslationChanged = 1 << 17,
+    // The site's .onion address (Tab::onionLocation): the onion button.
+    OnionChanged = 1 << 18,
 };
 
 // What a page can capture (#439), and its state: off, on, paused.
@@ -131,6 +133,9 @@ public:
     // show, or the tab shows one.
     bool readerAvailable() const { return fReaderAvailable; }
     bool readerActive() const { return fReaderActive; }
+    // The .onion address the shown https page names (its Onion-Location
+    // header, #331/#556), or empty: the address field's onion button.
+    std::string onionLocation() const { return fUrl == fOnionPage ? fOnionAddress : std::string(); }
     bool highlighted() const { return fHighlighted; }
     // Extensions' settings (tabs.update autoDiscardable, Firefox's
     // successorTabId, tabs.setZoomSettings mode).
@@ -197,6 +202,8 @@ private:
     std::string fTorPending;
     // An onion address this (non-Tor) tab refused: "Open in a Tor Window".
     std::string fBlockedOnion;
+    // The page whose response named a .onion address, and the address.
+    std::string fOnionPage, fOnionAddress;
 };
 
 // A request a page made that needs the user's answer.
@@ -539,6 +546,9 @@ public:
     void newTorConnection(Tab&);
     // A Tor window showing url (the start page when empty).
     Window* openInTorWindow(const std::string& url);
+    // The onion button: the tab's site's .onion address, in this Tor tab or
+    // in a Tor window.
+    void openOnionLocation(Tab&);
     // tor again (the Tor page's Try Again).
     void restartTor();
     // A tab showing url (empty: the start page) at the end of window; its page

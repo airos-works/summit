@@ -329,6 +329,16 @@ there shows **Open in a Tor Window**.
 - **Preferences.** Privacy › Tor has the bridges, your bridge lines (checked
   as typed), the onion auto-open choice, and whether tor and a transport are
   installed. Changing bridges restarts tor, debounced to once typing pauses.
+- **Onion-Location.** An https page whose response names its onion
+  service (the `Onion-Location` header, checked by core's
+  `OnionLocationOffer`) shows a **.onion** button in the header bar or
+  toolbar while the tab stays on that page. In a normal or private window
+  it opens the onion address in a Tor window; in a Tor window it goes there
+  in the same tab, or at once, with no button, when "Open sites' .onion
+  addresses automatically" is on. An onion site in a Tor window gets the
+  lock in GNOME's address field even over http, because tor encrypts it end
+  to end. The kit's `onion-btn.txt` (GNOME) and `onion-btn-kde.txt` cover
+  www.torproject.org.
 - **MCP.** `open_window` takes `tor`, `tabs` reports a Tor window's tor
   state, and `tab_control` has `new_tor_connection`.
 - **Leak test.** The kit is `kit/ui/steps/tor1.txt` with
@@ -345,9 +355,6 @@ there shows **Open in a Tor Window**.
   `www.*.com` TLS names. A normal tab's deliberate STUN request did show up,
   so the capture does catch WebRTC.
 - **Not yet on Linux.**
-  - Onion-Location's button: only the automatic choice works (a Tor
-    window's https page with the header goes to its onion address when
-    "Open sites' .onion addresses automatically" is on).
   - The warning on capture prompts (cameras and microphones are refused
     anyway: media devices are off).
   - 100 ms timer precision.

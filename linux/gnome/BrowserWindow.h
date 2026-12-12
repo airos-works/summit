@@ -102,6 +102,7 @@ private:
     void updateToolbar();
     void updateCapture();
     void updateFeed();
+    void updateOnion();
     // The translate button and the notice bar over the page (#334).
     void updateTranslation();
     void showTranslateMenu();
@@ -150,6 +151,7 @@ private:
     GtkWidget* fReader = nullptr; // GtkToggleButton: Reader view
     GtkWidget* fCapture = nullptr; // GtkMenuButton: the camera, microphone or screen in use (#439)
     GtkWidget* fFeed = nullptr; // GtkButton: the page's feeds (#335)
+    GtkWidget* fOnion = nullptr; // GtkButton: the site's .onion address (#556)
     GtkWidget* fTranslate = nullptr; // GtkToggleButton: translate the page (#334)
     GtkWidget* fNotice = nullptr; // GtkActionBar: the translation's line over the page
     GtkWidget* fNoticeLabel = nullptr;
