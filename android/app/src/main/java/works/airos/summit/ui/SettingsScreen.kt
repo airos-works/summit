@@ -84,6 +84,8 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       TrackersAndAds(browser, onFilterLists = { filterLists = true })
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Toggle("Prevent cross-site tracking", "preventCrossSiteTracking")
+      Toggle("Tell websites not to sell or share my data", "globalPrivacyControl",
+        "Global Privacy Control, for the pages loaded from now on. Always on in private and Tor tabs.")
       Toggle("Secure connections first (HTTPS)", "httpsFirst")
       Toggle("Reduce motion", "reduceMotion")
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")

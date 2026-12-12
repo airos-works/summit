@@ -290,6 +290,8 @@ struct WebKitWebViewBridge {
     // The autoplay policy of the pages this view loads (WebKitAutoplayPolicy), or -1 for WebKit's default, which
     // the app overrides with its autoplay setting (air/OS: allow, block-audio, block).
     int m_autoplayPolicy {-1};
+    // Global Privacy Control (Sec-GPC and navigator.globalPrivacyControl): -1 the engine's default, 0 off, 1 on.
+    int m_globalPrivacyControl {-1};
     // The icons of the page shown, or null while it has none. WebKit keeps the icons of a page until the next page that
     // loads icons has its own, so the bridge keeps those of the page shown itself (clearPageIcons, startPageIcons).
     WebKitImageList* m_pageIcons {nullptr};
@@ -440,6 +442,7 @@ public:
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeRequestAccessibilityTree", nativeRequestAccessibilityTree),
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeSetScrollHandler", nativeSetScrollHandler),
             JNI::NativeMethod<jboolean(jlong, jfloat)>("nativeSetObscuredBottom", nativeSetObscuredBottom),
+            JNI::NativeMethod<void(jlong, jint)>("nativeSetGlobalPrivacyControl", nativeSetGlobalPrivacyControl),
             JNI::NativeMethod<void(jlong, jlong, jint)>("nativeAccessibilityAction", nativeAccessibilityAction),
             JNI::NativeMethod<void(jlong, jfloat, jfloat, jfloat, jfloat)>(
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
@@ -607,6 +610,7 @@ private:
     static void nativeAccessibilityAction(JNIEnv*, jobject, jlong nativePtr, jlong node, jint action);
     static jboolean nativeSetScrollHandler(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
     static jboolean nativeSetObscuredBottom(JNIEnv*, jobject, jlong nativePtr, jfloat bottom);
+    static void nativeSetGlobalPrivacyControl(JNIEnv*, jobject, jlong nativePtr, jint policy);
     static void onPageScroll(int x, int y, gpointer userData);
     static void onAccessibilityTree(const char* json, gpointer userData);
     static void onAccessibilityChanged(guint64 focusedNode, const char* announcement, gboolean assertive,
@@ -1187,9 +1191,17 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
         countNavigation(bridge, action, isMainFrame, isAppLoad || isOpenedByUser);
         // The page's autoplay policy goes with the navigation of its main frame (as GNOME Web gives its per-site
         // choice); its frames have the page's.
-        if (isMainFrame && bridge->m_autoplayPolicy >= WEBKIT_AUTOPLAY_ALLOW && bridge->m_autoplayPolicy <= WEBKIT_AUTOPLAY_DENY) {
+        // So does Global Privacy Control (#325: Sec-GPC on the page's requests and navigator.globalPrivacyControl).
+        bool hasAutoplay = bridge->m_autoplayPolicy >= WEBKIT_AUTOPLAY_ALLOW && bridge->m_autoplayPolicy <= WEBKIT_AUTOPLAY_DENY;
+        if (isMainFrame && (hasAutoplay || bridge->m_globalPrivacyControl >= 0)) {
+            // The policies' properties are construct-only: unset ones keep their defaults.
+            auto autoplay = hasAutoplay ? static_cast<WebKitAutoplayPolicy>(bridge->m_autoplayPolicy)
+                                        : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND;
+            auto gpc = bridge->m_globalPrivacyControl < 0 ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET
+                : bridge->m_globalPrivacyControl ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED
+                                                 : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_DISABLED;
             g_autoptr(WebKitWebsitePolicies) policies
-                = webkit_website_policies_new_with_policies("autoplay", bridge->m_autoplayPolicy, nullptr);
+                = webkit_website_policies_new_with_policies("autoplay", autoplay, "global-privacy-control", gpc, nullptr);
             webkit_policy_decision_use_with_policies(decision, policies);
             return TRUE;
         }
@@ -2220,6 +2232,11 @@ void JNIWebKitWebViewCache::nativeSetZoomLevel(JNIEnv*, jobject, jlong nativePtr
 void JNIWebKitWebViewCache::nativeSetAutoplayPolicy(JNIEnv*, jobject, jlong nativePtr, jint policy)
 {
     JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_autoplayPolicy = policy;
+}
+
+void JNIWebKitWebViewCache::nativeSetGlobalPrivacyControl(JNIEnv*, jobject, jlong nativePtr, jint policy)
+{
+    JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_globalPrivacyControl = policy;
 }
 
 // Pinch zoom: the page's scale (Summit's engine, WebKitWebView.cpp). Weak: an engine without them has no pinch zoom.

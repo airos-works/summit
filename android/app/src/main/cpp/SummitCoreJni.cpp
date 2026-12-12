@@ -373,6 +373,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "contentBlocking") value = gProfile.contentBlocking;
     else if (key == "extensionDeveloperMode") value = flag(gProfile.extensionDeveloperMode);
     else if (key == "recordDownloadOrigin") value = flag(gProfile.recordDownloadOrigin);
+    else if (key == "globalPrivacyControl") value = flag(gProfile.network.gpc);
     return ToJava(env, value);
 }
 
@@ -404,6 +405,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "fingerprintingProtection") gProfile.fingerprintingProtection = on;
     else if (key == "extensionDeveloperMode") gProfile.extensionDeveloperMode = on;
     else if (key == "recordDownloadOrigin") gProfile.recordDownloadOrigin = on;
+    else if (key == "globalPrivacyControl") gProfile.network.gpc = on;
     else if (key == "contentBlocking") {
         // Preferences › Privacy › Block trackers and ads (#318, #346).
         auto level = summit::contentblocker::ParseLevel(value);

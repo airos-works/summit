@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
     page.getLocationInWindow(pageLocation)
     val x = event.x - pageLocation[0]
     val y = event.y - pageLocation[1]
-    return if (x >= 0 && y >= 0 && x < page.width && y < page.height) page else null
+    return if (x >= 0 && y >= 0 && x < page.width && y < minOf(page.height, browser.pageTouchableHeight)) page else null
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

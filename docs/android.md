@@ -388,6 +388,26 @@ profile format matches the compiler's.
   `data_extraction_rules.xml` keeps everything out of cloud backups and
   device-to-device transfer (`allowBackup="false"` alone does not stop the
   transfer).
+- **Stricter protections in private tabs** (#463, as air/OS's private
+  windows): private and Tor tabs always prevent cross-site tracking, protect
+  against fingerprinting and block trackers at least at the Standard level,
+  whatever Settings says. A site's saved choices apply there only when they
+  raise protection (Aggressive blocking, cookie notices hidden); shields
+  down, the blocker or fingerprinting protection off for a site, and shown
+  cookie notices stay in normal tabs (the engine's
+  `SummitContentBlockerWPE::navigationPolicies` for ephemeral sessions;
+  fingerprinting choices are given to the normal context only). The shield
+  sheet of a private tab shows what was stopped and offers no site choices,
+  so it saves nothing about the site; the page menu's fingerprinting switch
+  lasts the private session. Of the saved site permissions only refusals
+  apply, and answers given in a private tab are not saved.
+- **Global Privacy Control** (#325): Settings › *Tell websites not to sell or
+  share my data*, on by default (the profile's `network.gpc`, shared with
+  air/OS), sends `Sec-GPC: 1` and sets `navigator.globalPrivacyControl` for
+  the pages loaded from then on; always on in private and Tor tabs, as the
+  core's `NetworkSettings` gives private sessions. wpeview gives it with each
+  main-frame navigation's website policies, beside the autoplay policy
+  (`WebSettings.setGlobalPrivacyControl`).
 - **Extensions from elsewhere** (#443): outside Settings › Developer ›
   *Extension developer mode* (the profile's `extensions.developerMode`, as
   air/OS and Linux) a package needs the Chrome Web Store's or Mozilla's
@@ -1050,7 +1070,23 @@ Measured on 30 November 2026:
   back, for a page that fits once they are hidden. smh.com.au, five flings
   down and five up on the POCO C95 Pro: 15-28 slow frames at 52-57 fps
   before, 5-12 at 61 fps after (Chrome 3-4; 4-5 with the toolbars never
-  hiding). An engine without the call keeps the old resizing.
+  hiding). An engine without the call keeps the old resizing. Touches below
+  the bottom toolbar's top are the toolbar's although the page's view goes
+  on under it (`Browser.pageTouchableHeight`, set as `SlidingBars` places
+  the toolbars; `MainActivity.pageUnder` sends a touch to the page directly
+  only above it).
+- Page buffers the display can show by itself (12 Dec 2026). The page's
+  render targets were allocated without
+  `AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY`, so MediaTek's hardware composer
+  refused the page's layer and SurfaceFlinger composed the whole screen with
+  the GPU on every frame (`dumpsys SurfaceFlinger`: the WPE layer's
+  composition `CLIENT`, `clientCompositionFrames` equal to all frames). The
+  engine now asks for the flag on rendering buffers
+  (`AcceleratedSurface.cpp`, retrying without it if a driver refuses), and
+  the layer goes to the display directly: on smh.com.au, client-composed
+  frames went from ~1080 to 0-2 a run. Slow frames in ten flings stay at
+  9-21 a run (Chrome 1-12 over the day, 1-4 beside the last runs): the GPU
+  composition was not what made them.
 - Foldables and tablets (1 Dec 2026, API 36 Pixel 9 Pro Fold and
   2560x1600 tablet emulators, daaaf5a6): unfolding switches to the tab
   strip and back, and the pages stay. The page keeps the paragraph being

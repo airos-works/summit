@@ -142,7 +142,10 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         if (fullscreen) {
-          SideEffect { browser.setToolbarCover(0, now = true) }
+          SideEffect {
+            browser.setToolbarCover(0, now = true)
+            browser.pageTouchableHeight = Int.MAX_VALUE
+          }
           PageHost(browser)
           return@BoxWithConstraints
         }
@@ -167,6 +170,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               hidden = barsHidden,
               fullHeightPage = browser.obscuredBottomSupported,
               onCover = { browser.setToolbarCover(it) },
+              onPageTouchable = { browser.pageTouchableHeight = it },
               onMoving = { barsMoving = it },
               top = {
                 ExtensionToolbarTheme(browser, tab, header = true) {
@@ -281,6 +285,7 @@ private fun SlidingBars(
   hidden: Boolean,
   fullHeightPage: Boolean,
   onCover: (Int) -> Unit,
+  onPageTouchable: (Int) -> Unit,
   onMoving: (Boolean) -> Unit,
   top: @Composable () -> Unit,
   bottom: @Composable () -> Unit,
@@ -313,6 +318,9 @@ private fun SlidingBars(
         y += it.height
       }
       y = height - bottomHeight + Math.round(bottomHeight * f)
+      // Touches below the bottom toolbar's top are the toolbar's, though the page's view goes on under it
+      // (MainActivity.pageUnder).
+      onPageTouchable(y - (topY + topHeight))
       bottomPlaceables.forEach {
         it.placeRelative(0, y)
         y += it.height

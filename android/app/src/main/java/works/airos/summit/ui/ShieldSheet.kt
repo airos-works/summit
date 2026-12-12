@@ -33,15 +33,19 @@ import org.json.JSONObject
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
 
-/** Whether the content blocker is at work on the page's site: the level is on and the site's shields are up. */
-private fun shieldsUp(browser: Browser, choices: JSONObject): Boolean =
-  browser.contentBlocker.level() != "off" && !choices.optBoolean("off") && !choices.optBoolean("blockerOff")
+/**
+ * Whether the content blocker is at work on the page's site: the level is on and the site's shields are up. Always in
+ * private and Tor tabs (#463): the engine blocks at least at Standard there, whatever Settings or the site's choices say.
+ */
+private fun shieldsUp(browser: Browser, tab: Tab, choices: JSONObject): Boolean =
+  tab.private || tab.tor ||
+    (browser.contentBlocker.level() != "off" && !choices.optBoolean("off") && !choices.optBoolean("blockerOff"))
 
 /** The shield in the address field (#319, #346): how many of the page's requests were stopped; hollow when the site's shields are down. */
 @Composable
 fun ShieldButton(browser: Browser, tab: Tab) {
   val choices = remember(tab.url, browser.shieldPanel) { browser.contentBlocker.shieldChoices(tab.url) }
-  val up = shieldsUp(browser, choices)
+  val up = shieldsUp(browser, tab, choices)
   val count = tab.stoppedRequests
   Row(
     Modifier.clickable { browser.shieldPanel = true }.padding(start = 6.dp, top = 4.dp, bottom = 4.dp),
@@ -68,7 +72,10 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
   val choices = remember(tab.url, generation) { blocker.shieldChoices(tab.url) }
   val protections = remember(tab.url, generation, tab.stoppedRequests) { blocker.protections(tab) }
   val site = choices.optString("site")
-  val up = shieldsUp(browser, choices)
+  val up = shieldsUp(browser, tab, choices)
+  // Private and Tor tabs keep their protections up (#463) and save nothing about the sites they visit: the site's
+  // choices are made in normal tabs.
+  val forced = tab.private || tab.tor
   var advanced by remember { mutableStateOf(false) }
 
   // Every change applies from the next load, as on air/OS: the page loads again.
@@ -84,12 +91,13 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
       Text(site.ifEmpty { "This page" }, style = MaterialTheme.typography.titleMedium)
       Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Shields for this site", modifier = Modifier.weight(1f))
-        Switch(checked = up, enabled = blocker.level() != "off" && site.isNotEmpty(), onCheckedChange = { on ->
+        Switch(checked = up, enabled = !forced && blocker.level() != "off" && site.isNotEmpty(), onCheckedChange = { on ->
           change("shields", if (on) -1 else 0)
         })
       }
+      if (forced) Note("Private tabs always block trackers and keep this site's protections up. Choices for the site are made in normal tabs.")
       when {
-        blocker.level() == "off" -> Note("Blocking trackers and ads is off in Settings.")
+        !forced && blocker.level() == "off" -> Note("Blocking trackers and ads is off in Settings.")
         !up -> Note("Shields are down: this site loads everything.")
         else -> {
           val stopped = protections.optInt("stopped")
@@ -124,7 +132,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
               }
             }
           }
-          if (protections.optBoolean("cookieNoticeHidden") || choices.optBoolean("cookieNoticesShown")) {
+          if (!forced && (protections.optBoolean("cookieNoticeHidden") || choices.optBoolean("cookieNoticesShown"))) {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             val shown = choices.optBoolean("cookieNoticesShown")
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -136,10 +144,12 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
           }
         }
       }
+      if (!forced) {
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Text("Advanced", color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.fillMaxWidth().clickable { advanced = !advanced }.padding(vertical = 6.dp))
-      if (advanced && site.isNotEmpty()) {
+      }
+      if (!forced && advanced && site.isNotEmpty()) {
         Text("Blocking on this site", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
         val blocking = choices.optString("blocking")
         for ((value, label) in listOf("" to "Default (${blocker.level().replaceFirstChar { it.uppercase() }})", "standard" to "Standard",

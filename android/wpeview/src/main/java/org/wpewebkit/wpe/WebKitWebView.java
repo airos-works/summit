@@ -266,6 +266,12 @@ public final class WebKitWebView {
             nativeSetZoomLevel(mNativePtr, zoomLevel);
     }
 
+    // Global Privacy Control for the pages this view loads from now on: -1 the engine's default, 0 off, 1 on.
+    public void setGlobalPrivacyControl(int policy) {
+        if (mNativePtr != 0)
+            nativeSetGlobalPrivacyControl(mNativePtr, policy);
+    }
+
     // WebKitAutoplayPolicy: 0 allow, 1 allow without sound, 2 deny; -1 for WebKit's default. Pages loaded from now on
     // get it.
     public void setAutoplayPolicy(int policy) {
@@ -996,6 +1002,7 @@ public final class WebKitWebView {
     private native long nativeGetWebKitWebViewPtr(long nativePtr);
     private native void nativeSetZoomLevel(long nativePtr, double zoomLevel);
     private native void nativeSetAutoplayPolicy(long nativePtr, int policy);
+    private native void nativeSetGlobalPrivacyControl(long nativePtr, int policy);
     private native double nativeGetPageScale(long nativePtr);
     private native double nativeGetMinimumPageScale(long nativePtr);
     private native void nativeScalePage(long nativePtr, double scale, int centerX, int centerY);

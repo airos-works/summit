@@ -133,6 +133,11 @@ class Browser private constructor(private val appContext: Context) {
    * so touches that start on the page can go to it directly (MainActivity.dispatchTouchEvent). Set by BrowserScreen.
    */
   var pageUncovered = false
+  /**
+   * How far down from its top the page's view takes touches: the bottom toolbar slides over the view's lower part
+   * (BrowserScreen's SlidingBars), whose touches are the toolbar's. Set as the toolbars are placed.
+   */
+  var pageTouchableHeight = Int.MAX_VALUE
   private var host: Activity? = null
   private var taskBeforeAttention: ActivityManager.TaskDescription? = null
   private var normalContext: WebContext? = null
@@ -768,10 +773,13 @@ class Browser private constructor(private val appContext: Context) {
   fun applySettings(tab: Tab) {
     // "Prevent cross-site tracking" (as air/OS: WebKit's tracking prevention and third-party cookie blocking)
     // for both kinds of tabs, also when the setting changes.
+    // Private tabs always have it (#463, as air/OS's private windows).
     val preventTracking = SummitCore.flag("preventCrossSiteTracking")
     normalContext?.let { if (it.isTrackingPreventionEnabled != preventTracking) it.isTrackingPreventionEnabled = preventTracking }
-    privateContext?.let { if (it.isTrackingPreventionEnabled != preventTracking) it.isTrackingPreventionEnabled = preventTracking }
+    privateContext?.let { if (!it.isTrackingPreventionEnabled) it.isTrackingPreventionEnabled = true }
     val page = tab.page ?: return
+    // Global Privacy Control (#325): Settings, always in private and Tor tabs (core NetworkSettings: gpc || private).
+    page.settings.globalPrivacyControl = if (tab.private || tab.tor || SummitCore.flag("globalPrivacyControl")) 1 else 0
     if (tab.tor) applyTorPageSettings(tab, page)
     // Settings › Secure connections first (#480): WebKit's HTTPS-First, which the engine turns on for every page.
     page.settings.setFeatureEnabled("HTTPSByDefault", SummitCore.flag("httpsFirst"))
@@ -811,8 +819,8 @@ class Browser private constructor(private val appContext: Context) {
     if (tor) return torContext ?: createTorContext()
     if (private) return privateContext ?: WebContext(appContext, false, true).also {
       privateContext = it
-      // Private tabs get tracking prevention as normal ones do (they had none).
-      it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
+      // Private tabs always prevent cross-site tracking, whatever Settings says (#463).
+      it.isTrackingPreventionEnabled = true
       // Its own noise secret and choices, from the profile's (a new private session reads other values).
       fingerprinting.contextCreated(it, isPrivate = true)
       // The proxy an extension set for private windows (proxy.settings).

@@ -56,6 +56,7 @@ public class WebSettings {
     private boolean disableWebSecurity;
     private boolean audiblePlaybackRequiresPageVisibility;
     private int autoplayPolicy = AUTOPLAY_DEFAULT;
+    private int globalPrivacyControl = -1;
 
     // Autoplay policies for setAutoplayPolicy(): WebKit's own (GLib's: without sound), media start by themselves,
     // muted media do, or none do.
@@ -145,6 +146,17 @@ public class WebSettings {
             settings.setUserAgentString(userAgent);
         else
             this.userAgent = userAgent;
+    }
+
+    /**
+     * Global Privacy Control (Sec-GPC on the page's requests, navigator.globalPrivacyControl) for the pages the view
+     * loads from now on: -1 the engine's default, 0 off, 1 on.
+     */
+    public int getGlobalPrivacyControl() { return globalPrivacyControl; }
+    public void setGlobalPrivacyControl(int policy) {
+        globalPrivacyControl = policy;
+        if (webView != null)
+            webView.setGlobalPrivacyControl(policy);
     }
 
     // Kept here: the view applies it to each page it loads from now on.

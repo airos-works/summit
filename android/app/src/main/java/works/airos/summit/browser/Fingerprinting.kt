@@ -25,8 +25,8 @@ object FingerprintingNative {
  * own noise secret in the engine, so a new session reads other values.
  *
  * A private tab's own choice for a site lasts as long as its private session
- * and is not saved; a normal tab's is saved and applies to private tabs too
- * (air/OS's ChangeShieldChoice).
+ * and is not saved; a normal tab's is saved and does not apply to private
+ * tabs, which are protected everywhere (#463, as air/OS's private windows).
  */
 class Fingerprinting {
   companion object {
@@ -37,10 +37,15 @@ class Fingerprinting {
   private var private: WebContext? = null
   private var scriptsGiven = false
 
-  /** A new engine context: the profile's choices, before its first page. */
+  /**
+   * A new engine context: the profile's choices, before its first page. A private session is protected everywhere,
+   * whatever Settings or the sites turned off in normal tabs say (#463, as air/OS's private windows); its own
+   * choices last the session.
+   */
   fun contextCreated(context: WebContext, isPrivate: Boolean) {
     if (isPrivate) private = context else normal = context
-    give(context)
+    if (isPrivate) FingerprintingNative.setSitePolicy(context.networkSessionHandle, "*", 1)
+    else give(context)
     // Every web process (of any context) gets the known scripts' list.
     if (!scriptsGiven) {
       scriptsGiven = true
@@ -62,9 +67,10 @@ class Fingerprinting {
     }
   }
 
-  private fun contexts() = listOfNotNull(normal, private)
+  // The contexts the profile's choices go to: the normal one (#463: not private sessions).
+  private fun contexts() = listOfNotNull(normal)
 
-  /** A site's policy from its shields (#346: shields down turn protection off there; -1 gives the default back), for both sessions. */
+  /** A site's policy from its shields (#346: shields down turn protection off there; -1 gives the default back). */
   fun applyShieldPolicy(site: String, value: Int) {
     for (context in contexts()) FingerprintingNative.setSitePolicy(context.networkSessionHandle, site, value)
   }
@@ -89,7 +95,7 @@ class Fingerprinting {
 
   /**
    * The site menu's (or the shield's) switch for the tab's site: off or on again from the next load. A private tab's
-   * choice stays in its private session; a normal tab's is saved and given to both contexts.
+   * choice stays in its private session; a normal tab's is saved and given to the normal context.
    */
   fun setSiteProtected(tab: Tab, protect: Boolean) {
     if (tab.private) {
