@@ -613,13 +613,18 @@ std::string Browser::open(WPEDisplay* display)
     // Fraudulent and malicious website warnings (#483).
     fSafeBrowsing = std::make_unique<SafeBrowsing>();
     fSafeBrowsing->start(fDataDir / "safe-browsing");
-    // Summit's own pages: the Privacy Report (#342). A local scheme: web
-    // pages can neither link to it nor load it.
+    // Summit's own pages: the Privacy Report (#342), History, Bookmarks and
+    // the Reading List (Pages.h). A local scheme: web pages can neither link
+    // to it nor load it.
+    fPages = std::make_unique<Pages>(*this);
     webkit_web_context_register_uri_scheme(fContext, "summit", [](WebKitURISchemeRequest* request, gpointer data) {
         auto* browser = static_cast<Browser*>(data);
         const char* uri = webkit_uri_scheme_request_get_uri(request);
-        if (uri && !strcmp(uri, kPrivacyReportURL) && browser->fProtections) {
-            std::string page = browser->fProtections->privacyReportPage();
+        std::optional<std::string> builtIn = uri ? browser->fPages->page(uri) : std::nullopt;
+        if (!builtIn && uri && !strcmp(uri, kPrivacyReportURL) && browser->fProtections)
+            builtIn = browser->fProtections->privacyReportPage();
+        if (builtIn) {
+            std::string& page = *builtIn;
             g_autoptr(GBytes) bytes = g_bytes_new(page.data(), page.size());
             g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_bytes(bytes);
             webkit_uri_scheme_request_finish(request, stream, page.size(), "text/html; charset=utf-8");
@@ -629,6 +634,11 @@ std::string Browser::open(WPEDisplay* display)
         webkit_uri_scheme_request_finish_error(request, error);
     }, this, nullptr);
     webkit_security_manager_register_uri_scheme_as_local(webkit_web_context_get_security_manager(fContext), "summit");
+    // The Reading List's offline copies (#156), local too.
+    webkit_web_context_register_uri_scheme(fContext, Pages::kCopyScheme, [](WebKitURISchemeRequest* request, gpointer data) {
+        static_cast<Browser*>(data)->fPages->serveCopy(request);
+    }, this, nullptr);
+    webkit_security_manager_register_uri_scheme_as_local(webkit_web_context_get_security_manager(fContext), Pages::kCopyScheme);
     // Spelling as the profile says, in the system's languages.
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     const char* const* languages = g_get_language_names();
@@ -1541,6 +1551,8 @@ void Browser::bookmarksEdited(bool byExtension)
     }
     if (!byExtension && fExtensions)
         fExtensions->bookmarksChanged();
+    if (fPages)
+        fPages->refresh(summit::kBookmarksPage);
 }
 
 void Browser::updateIcon(Tab& tab)
@@ -2088,6 +2100,8 @@ void Browser::configurePage(Tab& tab)
             }
             browser.fExtensions->readerPageChanged(*tab, true);
             browser.fExtensions->updateStoreOffer(*tab);
+            // A page added to the Reading List while it loaded: its offline copy.
+            browser.fPages->tabLoaded(*tab);
             break;
         }
         default:
@@ -2271,6 +2285,12 @@ void Browser::configurePage(Tab& tab)
             auto* request = webkit_navigation_action_get_request(action);
             const char* target = webkit_uri_request_get_uri(request);
             if (target && Browser::shared().fExtensions->storeOfferChosen(*tab, target)) {
+                webkit_policy_decision_ignore(decision);
+                return TRUE;
+            }
+            // The links of the Bookmarks and Reading List pages (Pages.h).
+            auto* linkFrame = webkit_navigation_action_get_target_frame_info(action);
+            if (target && (!linkFrame || webkit_frame_info_is_main_frame(linkFrame)) && Browser::shared().fPages->pageLink(*tab, target)) {
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
             }

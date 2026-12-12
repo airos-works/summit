@@ -14,6 +14,7 @@
 
 #include "core/DownloadHistory.h"
 #include "core/ExtensionCatalog.h"
+#include "core/ExtensionShortcut.h"
 
 #include <nlohmann/json.hpp>
 #include <wpe/webkit.h>
@@ -174,6 +175,10 @@ public:
     // After a page loaded: the store card on an extension's store page.
     void updateStoreOffer(Tab&);
     void readerPageChanged(Tab&, bool finished);
+    // Reader view (the toolbar's button, tabs.toggleReaderMode): extracts the
+    // page's article and shows it, or goes back to the page from it. done
+    // gets an error message, "" when it worked.
+    void toggleReader(Tab&, std::function<void(const std::string&)> done);
     // A link of the store card (summit-extension:...); true when it was one.
     bool storeOfferChosen(Tab&, const std::string& url);
     void historyVisited(const std::string& url);
@@ -196,6 +201,12 @@ public:
     void closePopup();
     // Runs an extension's keyboard command (commands API) in a window.
     void performCommand(const std::string& extension, const std::string& command, Window&);
+    // The loaded extensions' commands and the keys each ended up with (none
+    // when Summit or an earlier command has them).
+    const std::vector<summit::ExtensionCommandBinding>& commands() const { return fCommands; }
+    // A key press in a window (Ctrl is ExtensionShortcutKeys::Command, Alt is
+    // Control): runs the command it is the shortcut of; false for none.
+    bool handleShortcut(const summit::ExtensionShortcutKeys&, Window&);
 
     // Context menus: the extensions' items of the menu that just opened.
     std::vector<ExtensionMenu> contextMenuItems();
@@ -266,6 +277,9 @@ private:
     void notifyDesktop(const std::string& title, const std::string& body);
     void forwardBookmarkEvents(const nlohmann::json& events);
     void evaluateReader(Tab&, bool extract, std::function<void(const std::string&)> done = {});
+    // Asks the engine for the commands again (after loading or unloading).
+    void refreshCommands();
+    std::vector<summit::ExtensionCommandBinding> fCommands;
     void reportReader(Tab&, bool available, bool active);
     Tab* tabForPage(uint64_t page) const;
     std::vector<Tab*> tabsNamed(const nlohmann::json& fields, const char* field) const;

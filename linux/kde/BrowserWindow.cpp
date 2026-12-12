@@ -4,6 +4,7 @@
 
 #include "WebViewWidget.h"
 #include "core/Address.h"
+#include "core/ReadingList.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
 
@@ -16,6 +17,8 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <optional>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -134,10 +137,79 @@ constexpr const char* kTabId = "summitTabId";
 
 } // namespace
 
+namespace {
+
+// A key press as an extension command's keys (Ctrl is Command, Alt is
+// Control, as Linux browsers read the commands API's "Ctrl" and "Alt").
+std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(const QKeyEvent& event)
+{
+    using Keys = summit::ExtensionShortcutKeys;
+    unsigned modifiers = 0;
+    if (event.modifiers() & Qt::ControlModifier)
+        modifiers |= Keys::Command;
+    if (event.modifiers() & Qt::AltModifier)
+        modifiers |= Keys::Control;
+    if (event.modifiers() & Qt::ShiftModifier)
+        modifiers |= Keys::Shift;
+    const int code = event.key();
+    unsigned key = 0;
+    if (code >= Qt::Key_A && code <= Qt::Key_Z)
+        key = 'a' + (code - Qt::Key_A);
+    else if (code >= Qt::Key_0 && code <= Qt::Key_9)
+        key = '0' + (code - Qt::Key_0);
+    else if (code == Qt::Key_Comma || code == Qt::Key_Period || code == Qt::Key_Space)
+        key = code == Qt::Key_Comma ? ',' : code == Qt::Key_Period ? '.' : ' ';
+    else if (code >= Qt::Key_F1 && code <= Qt::Key_F19)
+        key = Keys::F1 + (code - Qt::Key_F1);
+    else {
+        static const std::pair<int, unsigned> special[] = {
+            { Qt::Key_Insert, Keys::Insert }, { Qt::Key_Delete, Keys::Delete }, { Qt::Key_Home, Keys::Home },
+            { Qt::Key_End, Keys::End }, { Qt::Key_PageUp, Keys::PageUp }, { Qt::Key_PageDown, Keys::PageDown },
+            { Qt::Key_Up, Keys::Up }, { Qt::Key_Down, Keys::Down }, { Qt::Key_Left, Keys::Left }, { Qt::Key_Right, Keys::Right },
+            { Qt::Key_MediaNext, Keys::MediaNextTrack }, { Qt::Key_MediaPlay, Keys::MediaPlayPause },
+            { Qt::Key_MediaTogglePlayPause, Keys::MediaPlayPause }, { Qt::Key_MediaPause, Keys::MediaPlayPause },
+            { Qt::Key_MediaPrevious, Keys::MediaPrevTrack }, { Qt::Key_MediaStop, Keys::MediaStop },
+        };
+        for (auto [qtKey, ours] : special) {
+            if (code == qtKey)
+                key = ours;
+        }
+    }
+    // Media keys work alone; the others need Ctrl or Alt.
+    if (!key || (key < Keys::MediaNextTrack && !(modifiers & (Keys::Command | Keys::Control))))
+        return std::nullopt;
+    return Keys { key, modifiers };
+}
+
+// Extensions' keyboard commands (commands API), for every window: key presses
+// no menu action took (their keys are never Summit's own), before the page or
+// a field gets them.
+class ExtensionShortcutFilter final : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* object, QEvent* event) override
+    {
+        if (event->type() != QEvent::KeyPress)
+            return QObject::eventFilter(object, event);
+        auto* window = qobject_cast<BrowserWindow*>(QApplication::activeWindow());
+        auto keys = window ? ExtensionKeys(*static_cast<QKeyEvent*>(event)) : std::nullopt;
+        return keys && browser().extensions().handleShortcut(*keys, window->window());
+    }
+};
+
+} // namespace
+
 BrowserWindow::BrowserWindow(bool isPrivate)
 {
     setAttribute(Qt::WA_DeleteOnClose);
     m_model = &browser().newWindow(isPrivate, this);
+    // One filter for every window.
+    static auto* shortcuts = [] {
+        auto* filter = new ExtensionShortcutFilter(qApp);
+        qApp->installEventFilter(filter);
+        return filter;
+    }();
+    (void)shortcuts;
     resize(1280, 860);
     setWindowIcon(QIcon::fromTheme(QStringLiteral("works.airos.Summit")));
 
@@ -177,6 +249,25 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     m_actionMenuButton->setMenu(new QMenu(m_actionMenuButton));
     m_actionMenu = m_toolbar->addWidget(m_actionMenuButton);
     m_actionMenu->setVisible(false);
+    // Reader view, shown for pages with an article.
+    m_reader = new QAction(QIcon::fromTheme(QStringLiteral("view-readermode"), QIcon::fromTheme(QStringLiteral("text-x-generic"))),
+        QStringLiteral("Show Reader View"), this);
+    m_reader->setCheckable(true);
+    m_reader->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R));
+    m_reader->setShortcutContext(Qt::WindowShortcut);
+    connect(m_reader, &QAction::triggered, this, [this] {
+        auto* tab = selectedTab();
+        if (!tab)
+            return;
+        QPointer<BrowserWindow> self(this);
+        browser().extensions().toggleReader(*tab, [self](const std::string& error) {
+            if (self && !error.empty())
+                self->showNotice(qt(error));
+        });
+        updateToolbar();
+    });
+    addAction(m_reader);
+    m_toolbar->addAction(m_reader);
     buildShieldButton();
     m_toolbar->addAction(m_bookmark);
     m_downloadsButton = new QToolButton(m_toolbar);
@@ -342,11 +433,31 @@ BrowserWindow::BrowserWindow(bool isPrivate)
             if (auto* tab = m_model->find(id))
                 browser().setMuted(*tab, !tab->muted());
         });
+        menu.addAction(QStringLiteral("Duplicate Tab"), this, [this, id] {
+            if (auto* tab = m_model->find(id); tab && !tab->url().empty())
+                m_model->newTab(tab->url(), true, tab);
+        });
+        menu.addAction(tab->pinned() ? QStringLiteral("Unpin Tab") : QStringLiteral("Pin Tab"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                browser().setPinned(*tab, !tab->pinned());
+        });
         menu.addSeparator();
+        auto* move = menu.addAction(QStringLiteral("Move Tab to New Window"), this, [this, id] {
+            auto* tab = m_model->find(id);
+            if (!tab || m_model->tabs().size() < 2)
+                return;
+            auto* window = new BrowserWindow(m_model->isPrivate());
+            if (browser().transferTab(*tab, window->window(), 0))
+                window->show();
+            else
+                window->close();
+        });
+        move->setEnabled(m_model->tabs().size() > 1);
         menu.addAction(QStringLiteral("Close Tab"), this, [this, id] {
             if (auto* tab = m_model->find(id))
                 m_model->close(*tab);
         });
+        menu.addAction(m_reopenTab);
         menu.exec(m_tabBar->mapToGlobal(point));
     });
 
@@ -466,6 +577,11 @@ void BrowserWindow::buildMenus()
         window->window().newTab();
         window->show();
     }, "view-private");
+    m_reopenTab = add(file, QStringLiteral("&Reopen Closed Tab"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T) }, [this] {
+        // The newest closed tab or window.
+        if (auto closed = browser().takeClosed(0))
+            browser().reopen(*closed, m_model->isPrivate() ? nullptr : m_model);
+    }, "edit-undo");
     add(file, QStringLiteral("Open &Location"), { QKeySequence(Qt::CTRL | Qt::Key_L), QKeySequence(Qt::ALT | Qt::Key_D), QKeySequence(Qt::Key_F6) },
         [this] { focusAddressField(); });
     file->addSeparator();
@@ -509,6 +625,8 @@ void BrowserWindow::buildMenus()
             browser().zoom(*tab, 0);
     }, "zoom-original");
     view->addSeparator();
+    view->addAction(m_reader);
+    view->addSeparator();
     add(view, QStringLiteral("Reload Ignoring Cache"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), QKeySequence(Qt::SHIFT | Qt::Key_F5) }, [this] {
         if (auto* tab = selectedTab())
             browser().reload(*tab, true);
@@ -539,6 +657,9 @@ void BrowserWindow::buildMenus()
     go->addAction(m_back);
     go->addAction(m_forward);
     add(go, QStringLiteral("&Home"), { QKeySequence(Qt::ALT | Qt::Key_Home) }, [this] { m_model->go(browser().homeUrl()); }, "go-home");
+    add(go, QStringLiteral("Show &History"), { QKeySequence(Qt::CTRL | Qt::Key_H) }, [this] {
+        browser().pages().show(*m_model, summit::kHistoryPage);
+    }, "view-history");
     go->addSeparator();
     add(go, QStringLiteral("Next Tab"), { QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown) }, [this] {
         auto& tabs = m_model->tabs();
@@ -565,11 +686,47 @@ void BrowserWindow::buildMenus()
 
     auto* bookmarks = menuBar()->addMenu(QStringLiteral("&Bookmarks"));
     bookmarks->addAction(m_bookmark);
+    add(bookmarks, QStringLiteral("Show &All Bookmarks"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O) }, [this] {
+        browser().pages().show(*m_model, summit::kBookmarksPage);
+    }, "bookmarks-organize");
+    bookmarks->addSeparator();
+    m_addReadingList = add(bookmarks, QStringLiteral("Add to &Reading List"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_D) }, [this] {
+        if (auto* tab = selectedTab()) {
+            auto message = browser().pages().addToReadingList(*tab);
+            if (!message.empty())
+                showNotice(qt(message));
+        }
+    }, "mail-mark-unread");
+    auto* readingList = bookmarks->addMenu(QIcon::fromTheme(QStringLiteral("view-list-text")), QStringLiteral("Reading &List"));
+    connect(readingList, &QMenu::aboutToShow, this, [this, readingList] {
+        // Show Reading List, then the unread pages, newest first.
+        readingList->clear();
+        readingList->addAction(QStringLiteral("Show Reading List"), this, [this] {
+            browser().pages().show(*m_model, summit::kReadingListPage);
+        });
+        readingList->addSeparator();
+        auto unread = browser().pages().unread();
+        if (unread.empty())
+            readingList->addAction(QStringLiteral("No Unread Pages"))->setEnabled(false);
+        for (const auto& item : unread) {
+            QString id = qt(item.id);
+            readingList->addAction(qt(item.title).left(80), this, [this, id] {
+                if (auto* tab = selectedTab())
+                    browser().pages().openReadingListItem(*tab, id.toStdString());
+            });
+        }
+        if (size_t count = browser().pages().unreadCount(); count > unread.size())
+            readingList->addAction(QStringLiteral("All %1 Unread Pages…").arg(count), this, [this] {
+                browser().pages().show(*m_model, summit::kReadingListPage);
+            });
+    });
+    // A placeholder so the menu has an arrow before it is first shown.
+    readingList->addAction(QStringLiteral("Show Reading List"));
     bookmarks->addSeparator();
     connect(bookmarks, &QMenu::aboutToShow, this, [this, bookmarks] {
         // The bookmarks, newest at the end, as the profile keeps them.
         const auto actions = bookmarks->actions();
-        for (int i = 2; i < actions.size(); ++i) {
+        for (int i = 6; i < actions.size(); ++i) {
             bookmarks->removeAction(actions[i]);
             delete actions[i];
         }
@@ -657,6 +814,15 @@ void BrowserWindow::updateToolbar()
     Tab* tab = selectedTab();
     m_back->setEnabled(tab && tab->canGoBack());
     m_forward->setEnabled(tab && tab->canGoForward());
+    if (m_addReadingList)
+        m_addReadingList->setEnabled(tab && !tab->isPrivate() && summit::IsReadingListURL(tab->url()));
+    if (m_reopenTab)
+        m_reopenTab->setEnabled(!browser().closedSessions().empty());
+    // Reader view's button: pages with an article, and the article shown.
+    bool reader = tab && (tab->readerAvailable() || tab->readerActive());
+    m_reader->setVisible(reader);
+    m_reader->setChecked(tab && tab->readerActive());
+    m_reader->setText(tab && tab->readerActive() ? QStringLiteral("Leave Reader View") : QStringLiteral("Show Reader View"));
     if (m_hardened) {
         // Web pages of normal windows (a private window's choice would be
         // written to the profile).
@@ -986,7 +1152,7 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         return;
     if (changes & AddressChanged)
         updateAddress();
-    if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged))
+    if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged | ReaderChanged))
         updateToolbar();
     if (changes & ProtectionsChanged)
         updateShield();
@@ -1273,6 +1439,20 @@ bool BrowserWindow::showOptionMenu(Tab& tab, WebKitOptionMenu* menu, const WebKi
         popup->setActiveAction(selected);
     popup->popup(page->mapToGlobal(QPoint(rectangle.x, rectangle.y + rectangle.height)));
     return true;
+}
+
+void BrowserWindow::notice(const std::string& text)
+{
+    if (!text.empty())
+        showNotice(qt(text));
+}
+
+void BrowserWindow::chooseFile(const std::string& title, bool save, const std::string& suggestedName,
+    std::function<void(const std::string&)> answer)
+{
+    QString path = save ? QFileDialog::getSaveFileName(this, qt(title), QDir::home().filePath(qt(suggestedName)))
+                        : QFileDialog::getOpenFileName(this, qt(title), QDir::homePath());
+    answer(path.toStdString());
 }
 
 void BrowserWindow::openInNewWindow(const QString& url)

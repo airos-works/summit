@@ -58,6 +58,11 @@ public:
     void windowChromeChanged() override;
     void reportWindowState();
     void confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer) override;
+    void notice(const std::string&) override;
+    void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
+        std::function<void(const std::string&)> answer) override;
+    // The window of a model window's id, while it is open.
+    static BrowserWindow* fromWindowId(uint64_t);
 
 private:
     BrowserWindow() = default;
@@ -65,6 +70,9 @@ private:
     void build(AdwApplication*, bool isPrivate);
     void installActions();
     summit::desktop::Tab* selectedTab() const;
+    // The tab whose tab menu is open (else the selected one).
+    summit::desktop::Tab* menuTab() const;
+    uint64_t fMenuTab = 0;
     summit::desktop::Tab* tabForPage(AdwTabPage*) const;
     AdwTabPage* pageForTab(const summit::desktop::Tab&) const;
     GtkWidget* tabContainer(const summit::desktop::Tab&) const;
@@ -109,6 +117,7 @@ private:
     GtkWidget* fReload = nullptr;
     GtkWidget* fAddress = nullptr; // GtkEntry
     GtkWidget* fBookmark = nullptr;
+    GtkWidget* fReader = nullptr; // GtkToggleButton: Reader view
     GtkWidget* fSuggestions = nullptr; // GtkPopover
     GtkWidget* fSuggestionList = nullptr; // GtkListBox
     GtkWidget* fStatus = nullptr; // link under the pointer

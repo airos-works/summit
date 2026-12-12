@@ -470,6 +470,10 @@ json Extensions::call(json request, Reply reply)
         request["id"] = std::to_string(id);
     }
     char* answer = webkit_summit_extensions_request(request.dump().c_str());
+    // SUMMIT_EXTENSIONS_DEBUG: the requests too, and what they answered.
+    static const bool debug = g_getenv("SUMMIT_EXTENSIONS_DEBUG");
+    if (debug)
+        g_message("Summit: request: %.400s -> %.200s", request.dump().c_str(), answer ? answer : "");
     json result = json::parse(answer ? answer : "{}", nullptr, false);
     g_free(answer);
     return result.is_object() ? result : json::object();
@@ -528,10 +532,76 @@ void Extensions::notifyChanged()
             providers.push_back(*extension.searchProvider);
     }
     summit::SetExtensionSearchEngines(std::move(providers));
+    refreshCommands();
     for (auto& window : fBrowser.windows()) {
         if (window->delegate())
             window->delegate()->extensionsChanged();
     }
+}
+
+namespace {
+
+// Summit's own shortcuts in both interfaces (gnome/main.cpp, kde/BrowserWindow.cpp
+// buildMenus), which extensions' commands cannot take: Ctrl is Command, Alt Control.
+std::string BrowserShortcut(const summit::ExtensionShortcutKeys& keys)
+{
+    using Keys = summit::ExtensionShortcutKeys;
+    const unsigned command = Keys::Command, shift = Keys::Command | Keys::Shift, alt = Keys::Control;
+    struct Use {
+        unsigned modifiers;
+        const char* keys;
+    };
+    // Letters, digits and , . in each modifier set.
+    static const Use uses[] = {
+        { command, "tnwqrldfgpsh0123456789,=-" },
+        { shift, "nprtoyagid" },
+        { command | alt, "dr" },
+        { alt, "d123456789" },
+    };
+    for (const auto& use : uses) {
+        if (keys.modifiers == use.modifiers && keys.key < 0x100 && strchr(use.keys, static_cast<int>(keys.key)))
+            return "one of its own commands";
+    }
+    // Tabs, history and the rest with special keys.
+    if ((keys.modifiers == command || keys.modifiers == shift) && (keys.key == Keys::PageUp || keys.key == Keys::PageDown))
+        return "one of its own commands";
+    if (keys.modifiers == alt && (keys.key == Keys::Left || keys.key == Keys::Right || keys.key == Keys::Home))
+        return "one of its own commands";
+    if (keys.modifiers == shift && keys.key == Keys::Delete)
+        return "one of its own commands";
+    return {};
+}
+
+} // namespace
+
+void Extensions::refreshCommands()
+{
+    if (!fReady)
+        return;
+    call({ { "op", "commands" } }, [this](const json& reply) {
+        std::vector<summit::ExtensionCommandBinding> list;
+        for (auto& item : Messages(reply, "command")) {
+            summit::ExtensionCommandBinding binding;
+            binding.extension = Text(item, "extension_identifier");
+            binding.extensionName = Text(item, "extension_name");
+            binding.command = Text(item, "name");
+            binding.description = Text(item, "description");
+            binding.shortcut = Text(item, "shortcut");
+            binding.suggested = Text(item, "suggested_shortcut");
+            list.push_back(std::move(binding));
+        }
+        summit::ResolveExtensionShortcuts(list, BrowserShortcut);
+        fCommands = std::move(list);
+    });
+}
+
+bool Extensions::handleShortcut(const summit::ExtensionShortcutKeys& keys, Window& window)
+{
+    const auto* binding = summit::FindExtensionShortcut(fCommands, keys);
+    if (!binding || !fReady)
+        return false;
+    performCommand(binding->extension, binding->command, window);
+    return true;
 }
 
 // ---------------------------------------------------------------- installing
@@ -1089,6 +1159,12 @@ Window* Extensions::currentWindow() const
 
 void Extensions::reportReader(Tab& tab, bool available, bool active)
 {
+    // The interfaces' Reader button.
+    if (tab.fReaderAvailable != available || tab.fReaderActive != active) {
+        tab.fReaderAvailable = available;
+        tab.fReaderActive = active;
+        fBrowser.changed(tab, ReaderChanged);
+    }
     if (fReady && tab.view())
         call({ { "op", "setTabReader" }, { "page", std::to_string(pageOf(tab)) }, { "available", available }, { "active", active } });
 }
@@ -1108,6 +1184,29 @@ void Extensions::readerPageChanged(Tab& tab, bool finished)
     }
     if (uri && (g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://")))
         evaluateReader(tab, false);
+}
+
+void Extensions::toggleReader(Tab& tab, std::function<void(const std::string&)> done)
+{
+    if (!tab.view()) {
+        done("The page is not loaded.");
+        return;
+    }
+    const char* uri = webkit_web_view_get_uri(tab.view());
+    if (uri && !tab.fReaderURL.empty() && tab.fReaderURL == uri) {
+        // Back to the page the article came from.
+        if (webkit_web_view_can_go_back(tab.view()))
+            webkit_web_view_go_back(tab.view());
+        else
+            fBrowser.navigate(tab, tab.fReaderSource);
+        done({});
+        return;
+    }
+    if (!uri || !(g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://"))) {
+        done("Reader view shows articles of web pages.");
+        return;
+    }
+    evaluateReader(tab, true, std::move(done));
 }
 
 void Extensions::evaluateReader(Tab& tab, bool extract, std::function<void(const std::string&)> done)

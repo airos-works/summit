@@ -345,6 +345,35 @@ certificate exceptions and bounce tracking protection.
   them when history is cleared on quit), Forget This Site the site's rows.
   `summit:` is a local scheme: web pages can neither link to nor load it.
 
+## History, bookmarks, the reading list and tabs
+
+The pages are air/OS's (`core/InternalPages`), served on the `summit:` scheme
+by `linux/common/Pages.cpp`. Their buttons and links are
+`summit-bookmarks:` and `summit-reading-list:` addresses that act only when
+they carry the run's random token and come from the page itself.
+
+- **History** (`summit:history`; GNOME: menu › History; KDE: Go › Show
+  History; Ctrl+H): the visits by day, searchable.
+- **Bookmarks** (`summit:bookmarks`; menu › Bookmarks; KDE: Bookmarks › Show
+  All Bookmarks; Ctrl+Shift+O): folders, the bookmarks bar, search, edit,
+  move by dragging, new folders. Deleting a folder that still holds bookmarks
+  asks first. *Import…* reads Netscape HTML exports (every browser's) and
+  Firefox's `places.sqlite` (through `libsqlite3.so.0`), into a folder named
+  after the file. *Export…* writes Netscape HTML.
+- **Reading List** (`summit:reading-list`; Add to Reading List, Ctrl+Alt+D;
+  KDE: a Bookmarks › Reading List submenu of the unread pages). An added page
+  is saved for reading offline as MHTML in
+  `~/.local/share/summit/ReadingList/<id>.mhtml`, after it has finished
+  loading. The page's *Saved Copy* opens it as `summit-reading-list-copy:<id>`
+  (a local scheme). Opening a page marks it read.
+- **Reader View**: a toolbar button (and View › Reader View in KDE, menu ›
+  Reader View in GNOME, Ctrl+Alt+R) appears on pages with an article and
+  toggles it, as `tabs.toggleReaderMode` does.
+- **Reopen Closed Tab** (Ctrl+Shift+T) brings back the last closed tab or
+  window.
+- **Tab menus** (right click on a tab): Reload, Duplicate, Pin, Mute, Move Tab
+  to New Window, Close and Reopen Closed Tab.
+
 ## Downloads
 
 Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`). The
@@ -438,6 +467,11 @@ messages.
 - Extensions can open a readable article with `tabs.toggleReaderMode`.
   GNOME and KDE use the same article extraction and sanitization as air/OS.
   Toggling again returns to the original page.
+- Keyboard shortcuts of `commands` (`_execute_action` included) work in
+  every window, read from the engine's `commands` list after each change:
+  `core/ExtensionShortcut` matches the keys, Ctrl on Linux standing for
+  Command, and Alt for Control. A key Summit itself uses is not given to an
+  extension.
 - Refused with an error: tab groups, the sidebar, devtools
   panels and containers (`contextualIdentities`): Summit for Linux has none of
   these.

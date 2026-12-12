@@ -14,6 +14,7 @@
 
 #include "common/Downloads.h"
 #include "common/Extensions.h"
+#include "common/Pages.h"
 #include "common/Passwords.h"
 #include "common/Protections.h"
 #include "common/SafeBrowsing.h"
@@ -56,6 +57,8 @@ enum TabChange : unsigned {
     // The saved accounts for the page's focused login form (Passwords::accounts):
     // the address field's key button.
     PasswordsChanged = 1 << 12,
+    // Whether Reader view can show the page, or shows it (Tab::readerAvailable).
+    ReaderChanged = 1 << 13,
 };
 
 // A tab's favicon: premultiplied BGRA (Cairo's ARGB32) rows.
@@ -98,6 +101,10 @@ public:
     int64_t lastShown() const { return fLastShown; }
     // Pinned tabs come first in their window (Browser::setPinned).
     bool pinned() const { return fPinned; }
+    // Reader view (Extensions::toggleReader): the page has an article it can
+    // show, or the tab shows one.
+    bool readerAvailable() const { return fReaderAvailable; }
+    bool readerActive() const { return fReaderActive; }
     bool highlighted() const { return fHighlighted; }
     // Extensions' settings (tabs.update autoDiscardable, Firefox's
     // successorTabId, tabs.setZoomSettings mode).
@@ -138,6 +145,7 @@ private:
     // The page the engine was last told is pinned (0: none).
     uint64_t fReportedPinned = 0;
     uint64_t fReaderGeneration = 0;
+    bool fReaderAvailable = false, fReaderActive = false;
     std::string fReaderSource, fReaderURL, fReaderHTML;
     const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL ? fReaderSource : fUrl; }
     bool fExtensionPage = false;
@@ -261,6 +269,15 @@ public:
     // A newer Summit is out (#481): offer its release page (page), where the
     // packages are.
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
+    // A short message for the person (a toast, a line over the page).
+    virtual void notice(const std::string&) { }
+    // Asks for a file: one to open, or (save) where to save one named
+    // suggestedName. answer gets its path, "" when the person cancelled.
+    virtual void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
+        std::function<void(const std::string& path)> answer)
+    {
+        answer({});
+    }
     // Asks the person (an extension removing another): answer(true) for accept.
     virtual void confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
     {
@@ -519,6 +536,9 @@ public:
     // extension): windows update, extensions hear of the browser's changes.
     void bookmarksEdited(bool byExtension = false);
 
+    // The built-in pages: History, Bookmarks, Reading List (Pages.h).
+    Pages& pages() { return *fPages; }
+
     // WebExtensions (started with the normal session).
     Extensions& extensions() { return *fExtensions; }
     // A page with the normal session that is not a tab's (a popup's, a placeholder).
@@ -546,6 +566,8 @@ public:
 
 private:
     friend class Window;
+    friend class Extensions;
+    friend class Pages;
     Browser() = default;
     std::string open(WPEDisplay*);
     Tab& insertTab(Window&, std::unique_ptr<Tab>, size_t index, bool select);
@@ -636,6 +658,7 @@ private:
     std::unique_ptr<Protections> fProtections;
     std::unique_ptr<Passwords> fPasswords;
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
+    std::unique_ptr<Pages> fPages;
     WebKitWebsitePolicies* websitePolicies();
 };
 

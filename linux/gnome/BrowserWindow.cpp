@@ -4,10 +4,14 @@
 
 #include "WebViewWidget.h"
 #include "core/Address.h"
+#include "core/ReadingList.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
 
+#include <cstring>
 #include <ctime>
+#include <memory>
+#include <optional>
 #include <string>
 
 using summit::desktop::Browser;
@@ -109,6 +113,47 @@ AdwTabPage* BrowserWindow::pageForTab(const Tab& tab) const
 
 // ---------------------------------------------------------------- building
 
+namespace {
+
+// A key press as an extension command's keys (Ctrl is Command, Alt is
+// Control, as Linux browsers read the commands API's "Ctrl" and "Alt").
+std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, GdkModifierType state)
+{
+    using Keys = summit::ExtensionShortcutKeys;
+    unsigned modifiers = 0;
+    if (state & GDK_CONTROL_MASK)
+        modifiers |= Keys::Command;
+    if (state & GDK_ALT_MASK)
+        modifiers |= Keys::Control;
+    if (state & GDK_SHIFT_MASK)
+        modifiers |= Keys::Shift;
+    guint lower = gdk_keyval_to_lower(keyval);
+    unsigned key = 0;
+    if ((lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9') || lower == ',' || lower == '.' || lower == ' ')
+        key = lower;
+    else if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F19)
+        key = Keys::F1 + (keyval - GDK_KEY_F1);
+    else {
+        static const std::pair<guint, unsigned> special[] = {
+            { GDK_KEY_Insert, Keys::Insert }, { GDK_KEY_Delete, Keys::Delete }, { GDK_KEY_Home, Keys::Home },
+            { GDK_KEY_End, Keys::End }, { GDK_KEY_Page_Up, Keys::PageUp }, { GDK_KEY_Page_Down, Keys::PageDown },
+            { GDK_KEY_Up, Keys::Up }, { GDK_KEY_Down, Keys::Down }, { GDK_KEY_Left, Keys::Left }, { GDK_KEY_Right, Keys::Right },
+            { GDK_KEY_AudioNext, Keys::MediaNextTrack }, { GDK_KEY_AudioPlay, Keys::MediaPlayPause },
+            { GDK_KEY_AudioPause, Keys::MediaPlayPause }, { GDK_KEY_AudioPrev, Keys::MediaPrevTrack }, { GDK_KEY_AudioStop, Keys::MediaStop },
+        };
+        for (auto [gdk, ours] : special) {
+            if (keyval == gdk)
+                key = ours;
+        }
+    }
+    // Media keys work alone; the others need Ctrl or Alt.
+    if (!key || (key < Keys::MediaNextTrack && !(modifiers & (Keys::Command | Keys::Control))))
+        return std::nullopt;
+    return Keys { key, modifiers };
+}
+
+} // namespace
+
 void BrowserWindow::build(AdwApplication* application, bool isPrivate)
 {
     fModel = &browser().newWindow(isPrivate, this);
@@ -119,6 +164,15 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     if (isPrivate)
         gtk_widget_add_css_class(fWindow, "devel"); // the striped header of a different kind of window
     g_object_set_data(G_OBJECT(fWindow), "summit-browser-window", this);
+    // Extensions' keyboard commands (commands API), before the page or a
+    // field takes the keys. They never have Summit's own shortcuts.
+    auto* keys = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
+        auto shortcut = ExtensionKeys(keyval, state);
+        return shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel);
+    }), this);
+    gtk_widget_add_controller(fWindow, keys);
 
     // Header: back, forward, reload | address | bookmark, new tab, menu.
     auto* header = adw_header_bar_new();
@@ -150,6 +204,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "New Tab", "win.new-tab");
     g_menu_append(section, "New Window", "app.new-window");
     g_menu_append(section, "New Private Window", "app.new-private-window");
+    g_menu_append(section, "Reopen Closed Tab", "win.reopen-tab");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     section = g_menu_new();
@@ -160,10 +215,18 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append_section(section, nullptr, G_MENU_MODEL(zoom));
     g_object_unref(zoom);
     g_menu_append(section, "Find…", "win.find");
+    g_menu_append(section, "Reader View", "win.reader");
     g_menu_append(section, "Print…", "win.print");
     g_menu_append(section, "Save Page As…", "win.save-page");
     g_menu_append(section, "Copy Clean Link", "win.copy-clean-link");
     g_menu_append(section, "Hardened Mode for This Site", "win.hardened");
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
+    g_object_unref(section);
+    section = g_menu_new();
+    g_menu_append(section, "History", "win.history");
+    g_menu_append(section, "Bookmarks", "win.show-bookmarks");
+    g_menu_append(section, "Reading List", "win.reading-list");
+    g_menu_append(section, "Add to Reading List", "win.add-reading-list");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     section = g_menu_new();
@@ -200,6 +263,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fBookmark);
     // The shield (#483), left of the star.
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildShieldButton());
+    // Reader view, shown for pages with an article.
+    fReader = gtk_toggle_button_new();
+    gtk_button_set_icon_name(GTK_BUTTON(fReader), "view-paged-symbolic");
+    gtk_widget_set_tooltip_text(fReader, "Show Reader View");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(fReader), "win.reader");
+    gtk_widget_set_visible(fReader, FALSE);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fReader);
     // The extensions' actions, left of the bookmark star.
     fActionButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionButtons);
@@ -414,6 +484,45 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_signal_connect(fTabView, "indicator-activated", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, BrowserWindow* self) {
         if (auto* tab = self->tabForPage(page))
             browser().setMuted(*tab, !tab->muted());
+    }), this);
+    // The tab menu (a right click on a tab): for the tab it opened on.
+    auto* tabMenu = g_menu_new();
+    auto* tabSection = g_menu_new();
+    g_menu_append(tabSection, "Reload", "win.tab-reload");
+    g_menu_append(tabSection, "Duplicate Tab", "win.tab-duplicate");
+    g_menu_append(tabSection, "Pin Tab", "win.tab-pinned");
+    g_menu_append(tabSection, "Mute Tab", "win.tab-muted");
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
+    g_object_unref(tabSection);
+    tabSection = g_menu_new();
+    g_menu_append(tabSection, "Move Tab to New Window", "win.tab-move-window");
+    g_menu_append(tabSection, "Close Tab", "win.tab-close");
+    g_menu_append(tabSection, "Reopen Closed Tab", "win.reopen-tab");
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
+    g_object_unref(tabSection);
+    adw_tab_view_set_menu_model(ADW_TAB_VIEW(fTabView), G_MENU_MODEL(tabMenu));
+    g_object_unref(tabMenu);
+    g_signal_connect(fTabView, "setup-menu", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, BrowserWindow* self) {
+        if (!page) {
+            // Closed: forgotten after its item (if one was chosen) has run.
+            g_idle_add_once([](gpointer data) {
+                if (auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(data)))
+                    self->fMenuTab = 0;
+            }, GSIZE_TO_POINTER(self->fModel->id()));
+            return;
+        }
+        auto* tab = self->tabForPage(page);
+        self->fMenuTab = tab ? tab->id() : 0;
+        if (!tab)
+            return;
+        auto state = [self](const char* name, bool on) {
+            if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), name))
+                g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(on));
+        };
+        state("tab-pinned", tab->pinned());
+        state("tab-muted", tab->muted());
+        if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-move-window"))
+            g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tabs().size() > 1);
     }), this);
     g_signal_connect(fTabView, "create-window", G_CALLBACK(+[](AdwTabView*, BrowserWindow* self) -> AdwTabView* {
         // A tab dragged out of the window: tabs move between windows in a later version.
@@ -691,6 +800,54 @@ void BrowserWindow::installActions()
             }
         } },
         { "downloads", [](BrowserWindow* self, GVariant*) { self->showDownloads(); } },
+        { "history", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kHistoryPage); } },
+        { "show-bookmarks", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kBookmarksPage); } },
+        { "reading-list", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kReadingListPage); } },
+        { "add-reading-list", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab()) {
+                auto message = browser().pages().addToReadingList(*tab);
+                if (!message.empty())
+                    self->toast(message);
+            }
+        } },
+        { "reopen-tab", [](BrowserWindow* self, GVariant*) {
+            // The newest closed tab or window (#: Ctrl+Shift+T).
+            if (auto closed = browser().takeClosed(0))
+                browser().reopen(*closed, self->fModel->isPrivate() ? nullptr : self->fModel);
+        } },
+        { "reader", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            if (!tab)
+                return;
+            const uint64_t window = self->fModel->id();
+            browser().extensions().toggleReader(*tab, [window](const std::string& error) {
+                if (auto* self = BrowserWindow::fromWindowId(window); self && !error.empty())
+                    self->toast(error);
+            });
+        } },
+        { "tab-reload", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                browser().reload(*tab);
+        } },
+        { "tab-duplicate", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab(); tab && !tab->url().empty())
+                self->fModel->newTab(tab->url(), true, tab);
+        } },
+        { "tab-close", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                self->fModel->close(*tab);
+        } },
+        { "tab-move-window", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->menuTab();
+            if (!tab || self->fModel->tabs().size() < 2)
+                return;
+            auto* application = ADW_APPLICATION(gtk_window_get_application(GTK_WINDOW(self->fWindow)));
+            auto* window = BrowserWindow::create(application, self->fModel->isPrivate());
+            if (browser().transferTab(*tab, window->window(), 0))
+                window->present();
+            else
+                gtk_window_destroy(window->gtkWindow());
+        } },
         { "privacy-report", [](BrowserWindow* self, GVariant*) {
             // What the protections did in the last 30 days (#342, #483).
             self->fModel->newTab(summit::desktop::Browser::kPrivacyReportURL, true, self->selectedTab());
@@ -730,6 +887,72 @@ void BrowserWindow::installActions()
     }), this);
     g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(hardened));
     g_object_unref(hardened);
+    // The tab menu's check items: the state setup-menu gave them.
+    for (const char* name : { "tab-pinned", "tab-muted" }) {
+        GSimpleAction* toggle = g_simple_action_new_stateful(name, nullptr, g_variant_new_boolean(FALSE));
+        g_signal_connect(toggle, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, BrowserWindow* self) {
+            auto* tab = self->fModel ? self->menuTab() : nullptr;
+            if (!tab)
+                return;
+            if (!strcmp(g_action_get_name(G_ACTION(action)), "tab-pinned"))
+                browser().setPinned(*tab, !tab->pinned());
+            else
+                browser().setMuted(*tab, !tab->muted());
+        }), this);
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(toggle));
+        g_object_unref(toggle);
+    }
+}
+
+BrowserWindow* BrowserWindow::fromWindowId(uint64_t id)
+{
+    for (auto& window : browser().windows()) {
+        if (window->id() == id)
+            return dynamic_cast<BrowserWindow*>(window->delegate());
+    }
+    return nullptr;
+}
+
+Tab* BrowserWindow::menuTab() const
+{
+    // The tab whose menu is open, else the selected one.
+    if (fMenuTab) {
+        if (auto* tab = fModel->find(fMenuTab))
+            return tab;
+    }
+    return selectedTab();
+}
+
+void BrowserWindow::notice(const std::string& text)
+{
+    if (!text.empty())
+        toast(text);
+}
+
+void BrowserWindow::chooseFile(const std::string& title, bool save, const std::string& suggestedName,
+    std::function<void(const std::string&)> answer)
+{
+    auto* dialog = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(dialog, title.c_str());
+    gtk_file_dialog_set_modal(dialog, TRUE);
+    if (!suggestedName.empty())
+        gtk_file_dialog_set_initial_name(dialog, suggestedName.c_str());
+    auto* callback = new std::function<void(const std::string&)>(std::move(answer));
+    GAsyncReadyCallback done = [](GObject* source, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<std::function<void(const std::string&)>> answer(static_cast<std::function<void(const std::string&)>*>(data));
+        auto* dialog = GTK_FILE_DIALOG(source);
+        // The dialog remembers which it was asked for.
+        bool saving = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(dialog), "summit-save"));
+        g_autoptr(GFile) file = saving ? gtk_file_dialog_save_finish(dialog, result, nullptr) : gtk_file_dialog_open_finish(dialog, result, nullptr);
+        g_autofree char* path = file ? g_file_get_path(file) : nullptr;
+        (*answer)(path ? path : "");
+    };
+    g_object_set_data(G_OBJECT(dialog), "summit-save", GINT_TO_POINTER(save));
+    if (save)
+        gtk_file_dialog_save(dialog, GTK_WINDOW(fWindow), nullptr, done, callback);
+    else
+        gtk_file_dialog_open(dialog, GTK_WINDOW(fWindow), nullptr, done, callback);
+    g_object_unref(dialog);
 }
 
 void BrowserWindow::updateToolbar()
@@ -741,6 +964,14 @@ void BrowserWindow::updateToolbar()
     };
     enable("back", tab && tab->canGoBack());
     enable("forward", tab && tab->canGoForward());
+    enable("add-reading-list", tab && !tab->isPrivate() && summit::IsReadingListURL(tab->url()));
+    enable("reopen-tab", !browser().closedSessions().empty());
+    // Reader view's button: pages with an article, and the article shown.
+    bool reader = tab && (tab->readerAvailable() || tab->readerActive());
+    enable("reader", reader);
+    gtk_widget_set_visible(fReader, reader);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fReader), tab && tab->readerActive());
+    gtk_widget_set_tooltip_text(fReader, tab && tab->readerActive() ? "Leave Reader View" : "Show Reader View");
     // Hardened mode's check item: web pages of normal windows (a private
     // window's choice would be written to the profile).
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "hardened")) {
@@ -1054,7 +1285,7 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         return;
     if (changes & AddressChanged)
         updateAddress();
-    if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged))
+    if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged | ReaderChanged))
         updateToolbar();
     if (changes & ProtectionsChanged)
         updateShield();

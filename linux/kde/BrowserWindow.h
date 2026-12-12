@@ -84,6 +84,9 @@ public:
     void tabPinnedChanged(summit::desktop::Tab& tab) override { updateTab(tab); }
     void windowChromeChanged() override;
     void confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer) override;
+    void notice(const std::string&) override;
+    void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
+        std::function<void(const std::string&)> answer) override;
 
 protected:
     void closeEvent(QCloseEvent*) override;
@@ -139,6 +142,9 @@ private:
     QAction* m_forward = nullptr;
     QAction* m_reload = nullptr;
     QAction* m_bookmark = nullptr;
+    QAction* m_reader = nullptr; // Reader view
+    QAction* m_reopenTab = nullptr; // File › Reopen Closed Tab
+    QAction* m_addReadingList = nullptr; // Bookmarks › Add to Reading List
     QAction* m_hardened = nullptr; // View › Hardened Mode for This Site (#456)
     QAction* m_passwords = nullptr; // the address field's key (#487)
     bool m_updatingTabs = false;
