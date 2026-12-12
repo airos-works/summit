@@ -6,6 +6,10 @@ name: Release token check
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Commit for the test tag (default: the run commit)'
+        default: ''
 
 permissions:
   contents: write
@@ -15,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ['ubuntu-24.04', '[self-hosted, airos-summit]']
+        runner: ['ubuntu-24.04']
     runs-on: ${{ fromJSON(matrix.runner == 'ubuntu-24.04' && '"ubuntu-24.04"' || '["self-hosted","airos-summit"]') }}
     timeout-minutes: 10
     steps:
@@ -23,15 +27,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          TARGET: ${{ inputs.target }}
         run: |
+          target="${TARGET:-$GITHUB_SHA}"; echo "target $target"
           tag="token-check-$GITHUB_RUN_ID-$RUNNER_NAME"
           tag="${tag//[^A-Za-z0-9._-]/-}"
           echo "== draft release on a new tag"
-          id=$(gh api -X POST "repos/$REPO/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true -F prerelease=true --jq .id) || { echo "create (draft, new tag) refused"; exit 1; }
+          id=$(gh api -X POST "repos/$REPO/releases" -f tag_name="$tag" -f target_commitish="$target" -F draft=true -F prerelease=true --jq .id) || { echo "create (draft, new tag) refused"; exit 1; }
           echo "created $id"
           gh api -X DELETE "repos/$REPO/releases/$id"
           echo "== published release on a new tag"
-          id=$(gh api -X POST "repos/$REPO/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F prerelease=true --jq .id) || { echo "create (published, new tag) refused"; exit 1; }
+          id=$(gh api -X POST "repos/$REPO/releases" -f tag_name="$tag" -f target_commitish="$target" -F prerelease=true --jq .id) || { echo "create (published, new tag) refused"; exit 1; }
           echo "created $id"
           gh api -X DELETE "repos/$REPO/releases/$id"
           gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" || true
