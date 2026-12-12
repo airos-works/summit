@@ -1087,6 +1087,16 @@ Measured on 30 November 2026:
   frames went from ~1080 to 0-2 a run. Slow frames in ten flings stay at
   9-21 a run (Chrome 1-12 over the day, 1-4 beside the last runs): the GPU
   composition was not what made them.
+- Muted videos scrolled out of sight (12 Dec 2026). GStreamer's player
+  suspended a muted video that left the viewport by taking its pipeline to
+  `GST_STATE_NULL` on the main thread, which stopped and released the
+  MediaCodec decoder there (the main thread slept in a rendering update until
+  the codec's threads answered), and built it again when the video came back.
+  smh.com.au's looping image videos did that at nearly every fling: ~420 ms
+  of such waits in ten flings. Now the pipeline is paused at once and
+  released only after ten seconds away (`managePlayerSuspend`,
+  `deepSuspendTimerFired`). Slow frames on smh.com.au: 9-21 a run before,
+  7-12 after (Chrome 0-18 in the same session).
 - Foldables and tablets (1 Dec 2026, API 36 Pixel 9 Pro Fold and
   2560x1600 tablet emulators, daaaf5a6): unfolding switches to the tab
   strip and back, and the pages stay. The page keeps the paragraph being
