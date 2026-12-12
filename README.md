@@ -20,9 +20,11 @@ There are three builds of every version:
 - **air/OS** (x86_64 and arm64): [the latest release](https://github.com/airos-works/summit/releases/tag/latest).
   It uses air/OS's GPU drivers, app_server and video decoders where the
   machine has them.
-- **Haiku R1/beta6** (x86_64) and **Haiku arm64** (a stock arm64 nightly,
-  hrev60523 or later; Haiku has no arm64 release): [the latest Haiku release](https://github.com/airos-works/summit/releases/tag/latest-haiku),
-  for a stock Haiku installation without air/OS's changes. It has the same
+- **Haiku R1/beta6** (x86_64) and **Haiku arm64** (a stock arm64 nightly;
+  Haiku has no arm64 release): [the latest Haiku release](https://github.com/airos-works/summit/releases/tag/latest-haiku),
+  for a stock Haiku installation without air/OS's changes. The packages
+  require Haiku R1/beta6 or later (`haiku >= r1~beta6`), so they also install
+  on Haiku's nightlies and on other systems built on Haiku. It has the same
   browser, but some features are better on air/OS: rendering and WebGL on
   the GPU, high-density screens, hardware video decoding and Web Bluetooth.
   Haiku's arm64 nightly is a minimal system without the Media Kit, so the
@@ -75,7 +77,7 @@ Built automatically by air/OS CI from commit `c0e524e` on 2026-12-12 ([all files
 | x86_64 | [summit_tor-0.4.9.18-4-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_tor-0.4.9.18-4-x86_64.hpkg) |
 | x86_64 | [summit_webkit-1.10.1.git20261212.1640-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_webkit-1.10.1.git20261212.1640-1-x86_64.hpkg) |
 
-For a stock Haiku installation, not air/OS. Install the packages together with `pkgman install ./<file>...`, which also installs what they need from HaikuPorts (on x86_64; the arm64 packages need nothing more). Haiku SDK: x86_64 Haiku R1/beta6 (r1~beta6_hrev59866_79); arm64 Haiku hrev60523 (r1~beta6_hrev60523), not air/OS.
+For a stock Haiku installation, not air/OS: Haiku R1/beta6 or any later Haiku, including nightlies and other systems built on Haiku (the packages require `haiku >= r1~beta6`, not the SDK's hrev). Install the packages together with `pkgman install ./<file>...`, which also installs what they need from HaikuPorts (on x86_64; the arm64 packages need nothing more). Haiku SDK: x86_64 Haiku R1/beta6 (r1~beta6_hrev59866_79); arm64 Haiku hrev60523 (r1~beta6_hrev60523), not air/OS.
 <!-- airos-ci:haiku-builds:end -->
 
 <!-- summit-linux:builds:start -->

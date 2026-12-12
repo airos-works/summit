@@ -6,7 +6,7 @@ Summit is built twice from the same source:
 |---|---|---|
 | **air/OS** | air/OS images (x86_64 and arm64), Summit's main platform | the `latest` release |
 | **Haiku R1/beta6** | a stock Haiku R1/beta6 installation, x86_64, without air/OS's changes | the `latest-haiku` release |
-| **Haiku arm64** | a stock Haiku arm64 nightly, hrev60523 or later ([below](#haiku-on-arm64)): Haiku has no arm64 release | the `latest-haiku` release |
+| **Haiku arm64** | a stock Haiku arm64 nightly ([below](#haiku-on-arm64)): Haiku has no arm64 release | the `latest-haiku` release |
 
 Both builds have the same browser: tabs, sessions, bookmarks, private
 windows, extensions, developer tools, the PDF viewer, reader mode, site
@@ -96,11 +96,17 @@ the air/OS build.
   `B_DIRECT_DEVICE_PIXELS` window flag is left out, because a stock
   app_server refuses every `SetFlags()` call that includes it. Its About box
   says *Built for Haiku R1/beta6*.
-- **Packages**: they require `haiku >= r1~beta6_hrev59866_79`, each
-  library they link from the release at the release's version (worked out
-  from the binaries, as HaikuPorts does), and the HaikuPorts libraries
-  above. They have no post-install script, and they never go into the
-  air/OS package pool that images are made from.
+- **Packages**: they require `haiku >= r1~beta6`, each library they link
+  from the release at the release's version (worked out from the binaries,
+  as HaikuPorts does), and the HaikuPorts libraries above. The `haiku`
+  requirement names the release, not the SDK's revision
+  (`r1~beta6_hrev59866_79`, `r1~beta6_hrev60523` on arm64), so the
+  packages install on any Haiku R1/beta6 or later: the release, Haiku's
+  nightlies and other systems built on Haiku that number their revisions
+  differently (#554). The air/OS packages still require the air/OS
+  revision they were built against (#192). They have no post-install
+  script, and they never go into the air/OS package pool that images are
+  made from.
 
 The engine needs no switch for the platform: each air/OS feature is looked
 up when it is used, and is skipped when it is missing.
@@ -111,7 +117,10 @@ Haiku has no arm64 release. Its arm64 nightly images (`haiku-master-hrevN-arm64-
 from [download.haiku-os.org](https://download.haiku-os.org/nightly-images/arm64/))
 are the only stock Haiku for arm64, and CI builds Summit against the nightly of
 hrev60523 (1 December 2026). The packages are in the same `latest-haiku`
-release, named `…-arm64.hpkg`, and need hrev60523 or a later nightly:
+release, named `…-arm64.hpkg`. Like the x86_64 ones they require only
+`haiku >= r1~beta6`, so pkgman takes them on any R1/beta6-era arm64 Haiku;
+hrev60523 and later nightlies are the ones they were built and tested on,
+and an older nightly may lack something they use:
 
 ```sh
 pkgman install ./summit_webkit-*-arm64.hpkg ./summit-*-arm64.hpkg
