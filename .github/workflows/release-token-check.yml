@@ -1,0 +1,38 @@
+# Checks that the workflow token can create and delete a release (the
+# publish steps of the air/OS and Linux builds started failing with
+# "HTTP 403: Resource not accessible by integration" on 11 Dec 2026).
+# Run by hand; it leaves nothing behind.
+name: Release token check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ['ubuntu-24.04', '[self-hosted, airos-summit]']
+    runs-on: ${{ fromJSON(matrix.runner == 'ubuntu-24.04' && '"ubuntu-24.04"' || '["self-hosted","airos-summit"]') }}
+    timeout-minutes: 10
+    steps:
+      - name: Create and delete a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag="token-check-$GITHUB_RUN_ID-$RUNNER_NAME"
+          tag="${tag//[^A-Za-z0-9._-]/-}"
+          echo "== draft release on a new tag"
+          id=$(gh api -X POST "repos/$REPO/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true -F prerelease=true --jq .id) || { echo "create (draft, new tag) refused"; exit 1; }
+          echo "created $id"
+          gh api -X DELETE "repos/$REPO/releases/$id"
+          echo "== published release on a new tag"
+          id=$(gh api -X POST "repos/$REPO/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F prerelease=true --jq .id) || { echo "create (published, new tag) refused"; exit 1; }
+          echo "created $id"
+          gh api -X DELETE "repos/$REPO/releases/$id"
+          gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" || true
+          echo "ok"
