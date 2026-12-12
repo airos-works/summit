@@ -282,7 +282,8 @@ in other windows has **Open Link in New Tor Window**, and an onion address
 there shows **Open in a Tor Window**.
 
 - **tor is the system's.** Summit runs the distribution's tor program
-  (`SUMMIT_TOR` names another; otherwise PATH, `/usr/bin`, `/usr/sbin`). It
+  (`SUMMIT_TOR` names another, a testing switch an installed Summit takes
+  only with `--testing`; otherwise PATH, `/usr/bin`, `/usr/sbin`). It
   runs it as a process of its own, never the system's Tor service or its
   port 9050. That process uses core's torrc: data in
   `~/.local/share/summit/Tor` (0700), automatic loopback ports, cookie
@@ -302,8 +303,10 @@ there shows **Open in a Tor Window**.
   ephemeral session. Before its first page it gets
   `webkit_summit_network_session_set_tor` (the engine's per-site circuits;
   host names go to SOCKS), tracking prevention, third-party cookie blocking
-  and fingerprinting protection at "*" = 1. It does not get the profile's
-  per-site choices, secure DNS, an extension's proxy or hardened sites.
+  and fingerprinting protection at "*" = 1. It gets hardened mode wherever
+  the profile turns it on, everywhere or for a site, but not a site's
+  "off" (#463: only choices that raise protection apply). It does not get
+  the profile's other per-site choices, secure DNS, an extension's proxy or hardened sites.
 - **The pages.** Their settings (`torPageSettings`) turn WebRTC, media
   devices, WebTransport, WebUSB, WebHID, WebBluetooth, WebSerial and DNS
   prefetching off, and use the Safari macOS user agent. The engine puts
@@ -351,4 +354,4 @@ there shows **Open in a Tor Window**.
   - Tor in a network process of its own (#515).
   - The content blocker's per-site exceptions are process-wide on Linux
     (no per-session policy), so a site's "blocker off" applies in Tor
-    windows too.
+    windows too (#558).

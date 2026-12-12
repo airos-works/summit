@@ -1144,6 +1144,8 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor)
             webkit_network_session_set_itp_enabled(fTorSession, TRUE);
             webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(fTorSession), WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
             webkit_summit_fingerprinting_set_site_policy(fTorSession, "*", 1);
+            // Hardened mode where the profile raises it (never where it lowers it).
+            giveHardened(fTorSession, true);
             watchDownloads(fTorSession);
             if (!torService().running())
                 torService().start(fTorChoices);
@@ -1995,14 +1997,16 @@ void Browser::applySettings()
     // policies) and hardened mode apply from each page's next load.
 }
 
-void Browser::giveHardened(WebKitNetworkSession* session)
+void Browser::giveHardened(WebKitNetworkSession* session, bool raiseOnly)
 {
     // As air/OS gives its contexts "hardened": "*" for every site, then each
     // site's own choice (1 on, 0 off even when on everywhere). The engine
-    // applies them to main-frame http(s) navigations.
+    // applies them to main-frame http(s) navigations. The Tor session takes
+    // only what raises security (#463's rule): a site turned off stays on
+    // when hardened mode is on everywhere.
     webkit_summit_hardened_set_site_policy(session, "*", fProfile.hardenedEverywhere ? 1 : -1);
     for (const auto& [site, shields] : fProfile.siteShields) {
-        if (shields.hardened || shields.hardenedOff) {
+        if (shields.hardened || (shields.hardenedOff && !raiseOnly)) {
             webkit_summit_hardened_set_site_policy(session, site.c_str(), shields.hardened ? 1 : 0);
             fHardenedSites.insert(site);
         }
@@ -2072,19 +2076,21 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
 
 void Browser::applyHardened()
 {
-    for (auto* session : { fSession, fPrivateSession }) {
+    for (auto* session : { fSession, fPrivateSession, fTorSession }) {
         if (!session)
             continue;
         for (const auto& site : fHardenedSites) {
             auto found = fProfile.siteShields.find(site);
-            if (found == fProfile.siteShields.end() || (!found->second.hardened && !found->second.hardenedOff))
+            const bool kept = found != fProfile.siteShields.end()
+                && (found->second.hardened || (found->second.hardenedOff && session != fTorSession));
+            if (!kept)
                 webkit_summit_hardened_set_site_policy(session, site.c_str(), -1);
         }
     }
     fHardenedSites.clear();
-    for (auto* session : { fSession, fPrivateSession }) {
+    for (auto* session : { fSession, fPrivateSession, fTorSession }) {
         if (session)
-            giveHardened(session);
+            giveHardened(session, session == fTorSession);
     }
 }
 
