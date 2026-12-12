@@ -1097,6 +1097,26 @@ Measured on 30 November 2026:
   released only after ten seconds away (`managePlayerSuspend`,
   `deepSuspendTimerFired`). Slow frames on smh.com.au: 9-21 a run before,
   7-12 after (Chrome 0-18 in the same session).
+- A page's first paint (12 Dec 2026), from the tap to the first frame with
+  content (`kit/vnav.py`, median of five on the POCO C95 Pro): Wikipedia's
+  Sydney article 1394 -> 966 ms (Chrome ~550), abc.net.au/news 2784 -> 1748,
+  smh.com.au and github.com unchanged within the noise (~2.1 s and ~1.9 s;
+  Chrome ~560 on smh). Three things held it back. A new page's layers are
+  frozen until the page is visually non-empty, and on Android nothing ran a
+  rendering update while they were, so the page could not become non-empty
+  until a timer happened to ask; the update before the page is shown (air/OS's,
+  `updatesBeforeShownHaiku`) now runs on every Summit port, without the layer
+  flush, and is asked for again when only the page-transition freeze is left
+  (`WebPage::unfreezeLayerTree`). An update requested while one ran was
+  dropped on Android (the next one came ~460 ms later on smh.com.au); it now
+  runs after. And the HTML parser kept parsing for its whole time slice with
+  the body's first content ready: once the body exists and the style sheets
+  are in, it yields (every 512 tokens, at most six times, 100 ms in all) until
+  the page has painted (`HTMLParserScheduler::shouldYieldForFirstPaint`).
+  What is left on smh.com.au is main-thread work: of 380 ms sampled in the
+  load, the content blocker's per-load checks took 146 ms (the DFA 100 ms,
+  `dns-prefetch` and `preconnect` links 60 ms) and building its display:none
+  rule set for each document 77 ms.
 - Foldables and tablets (1 Dec 2026, API 36 Pixel 9 Pro Fold and
   2560x1600 tablet emulators, daaaf5a6): unfolding switches to the tab
   strip and back, and the pages stay. The page keeps the paragraph being

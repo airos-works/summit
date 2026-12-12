@@ -38891,6 +38891,115 @@ index 72df25ef600d20512ddd7cf32c3ad06a6d7bad30..aaa2c0762393f44067e3eb8606e0ba78
  }
  
  bool tryFastParsingHTMLFragment(StringView source, Document& document, ContainerNode& destinationParent, Element& contextElement, OptionSet<ParserContentPolicy> policy)
+diff --git a/Source/WebCore/html/parser/HTMLParserScheduler.cpp b/Source/WebCore/html/parser/HTMLParserScheduler.cpp
+index 4cb59f2f7f955a91896eac76a62bf0f7e0f0ae78..237adc3c8ec84d3b2b07c36d04be029a408483c9 100644
+--- a/Source/WebCore/html/parser/HTMLParserScheduler.cpp
++++ b/Source/WebCore/html/parser/HTMLParserScheduler.cpp
+@@ -110,6 +110,31 @@ void HTMLParserScheduler::continueNextChunkTimerFired()
+     if (m_documentHasActiveParserYieldTokens)
+         return;
+ 
++#if USE(SUMMIT)
++    // Until the document has painted, the rendering update that parsing
++    // scheduled runs before parsing goes on. A zero-delay resume parsed on
++    // ahead of it, chunk after chunk: smh.com.au had its first rendering
++    // update only after DOMContentLoaded, 2 s after the tap (Chrome painted at
++    // 0.65 s); Wikipedia parsed 80 ms more before its first layout. Not while
++    // a stylesheet holds painting back, and at most 100 ms per document.
++    auto now = MonotonicTime::now();
++    if (m_firstPaintWaitStart) {
++        m_firstPaintWaitTotal += now - m_firstPaintWaitStart;
++        m_firstPaintWaitStart = { };
++    }
++    if (m_mayYieldForFirstPaint && m_firstPaintWaitTotal < 100_ms) {
++        RefPtr document = m_parser->document();
++        RefPtr view = document ? document->view() : nullptr;
++        if (view && view->isVisuallyNonEmpty() && view->hasEverPainted())
++            m_mayYieldForFirstPaint = false;
++        else if (view && document->body() && document->haveStylesheetsLoaded()) {
++            m_firstPaintWaitStart = now;
++            m_continueNextChunkTimer.startOneShot(4_ms);
++            return;
++        }
++    }
++#endif
++
+     // FIXME: The timer class should handle timer priorities instead of this code.
+     // If a layout is scheduled, wait again to let the layout timer run first.
+     if (m_parser->document()->isLayoutPending()) {
+@@ -177,6 +202,28 @@ bool HTMLParserScheduler::shouldYieldBeforeExecutingScript(const ScriptElement*
+     return true;
+ }
+ 
++#if USE(SUMMIT)
++bool HTMLParserScheduler::shouldYieldForFirstPaint()
++{
++    // Also while a stylesheet is still loading: its response, and the
++    // render that it unblocks, wait for the main thread the parser holds.
++    RefPtr document = m_parser ? m_parser->document() : nullptr;
++    if (!document || !document->body())
++        return false;
++    // A rendering update before the page is shown (WebKit's
++    // LayerTreeHost::updatesBeforeShownHaiku()) counts as a paint, so painted
++    // alone is not shown: Wikipedia then parsed 500 ms more. At most six
++    // yields, for a page that has too little to show until it is parsed.
++    RefPtr view = document->view();
++    if (view && view->isVisuallyNonEmpty() && view->hasEverPainted())
++        m_mayYieldForFirstPaint = false;
++    if (!m_mayYieldForFirstPaint || !view || m_firstPaintYields >= 6)
++        return false;
++    ++m_firstPaintYields;
++    return true;
++}
++#endif
++
+ void HTMLParserScheduler::scheduleForResume()
+ {
+     ASSERT(!m_suspended);
+diff --git a/Source/WebCore/html/parser/HTMLParserScheduler.h b/Source/WebCore/html/parser/HTMLParserScheduler.h
+index 3697954b9dfabba54f1ec39b6ceacc0632924954..4b5d80c4cf643c2a07367bd4c11ff01717c4398e 100644
+--- a/Source/WebCore/html/parser/HTMLParserScheduler.h
++++ b/Source/WebCore/html/parser/HTMLParserScheduler.h
+@@ -81,7 +81,14 @@ public:
+         if (m_documentHasActiveParserYieldTokens) [[unlikely]]
+             return true;
+ 
+-        if (session.processedTokens > session.processedTokensOnLastCheck + numberOfTokensBeforeCheckingForYield || session.didSeeScript) [[unlikely]]
++#if USE(SUMMIT)
++        // Before the first paint the time is looked at more often, so that the
++        // yield for it (checkForYield) comes near its time.
++        unsigned tokensBeforeCheck = m_mayYieldForFirstPaint && m_firstPaintYields < 6 ? 512 : numberOfTokensBeforeCheckingForYield;
++#else
++        unsigned tokensBeforeCheck = numberOfTokensBeforeCheckingForYield;
++#endif
++        if (session.processedTokens > session.processedTokensOnLastCheck + tokensBeforeCheck || session.didSeeScript) [[unlikely]]
+             return checkForYield(session);
+ 
+         ++session.processedTokens;
+@@ -123,8 +130,23 @@ private:
+         session.didSeeScript = false;
+ 
+         Seconds elapsedTime = MonotonicTime::now() - session.startTime;
++#if USE(SUMMIT)
++        // A long document painted nothing until its first 500 ms chunk was
++        // parsed (Wikipedia's article on Sydney: ~550 ms on a phone's big
++        // core). Before the first paint, give it a chance once there is a
++        // body to show.
++        if (elapsedTime > 100_ms && elapsedTime <= m_parserTimeLimit && shouldYieldForFirstPaint())
++            return true;
++#endif
+         return elapsedTime > m_parserTimeLimit;
+     }
++#if USE(SUMMIT)
++    bool shouldYieldForFirstPaint();
++    bool m_mayYieldForFirstPaint { true };
++    MonotonicTime m_firstPaintWaitStart;
++    Seconds m_firstPaintWaitTotal;
++    unsigned m_firstPaintYields { 0 };
++#endif
+ 
+     CheckedPtr<HTMLDocumentParser> m_parser;
+ 
 diff --git a/Source/WebCore/inspector/CommandLineAPIModule.cpp b/Source/WebCore/inspector/CommandLineAPIModule.cpp
 index dd239696fdd09e20d7a0bc1e20508125552043d4..251be4a8357322f833baeb750bbf69344eb34ef6 100644
 --- a/Source/WebCore/inspector/CommandLineAPIModule.cpp
@@ -292109,7 +292218,7 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..bbbd8a8abc035ed67131913b9b027205
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe93c7fe0a 100644
+index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..48b0d2552b910d86d06f5fd124db28e2570aac9d 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -28,6 +28,7 @@
@@ -292120,7 +292229,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
  
  #if USE(COORDINATED_GRAPHICS)
  #include "CoordinatedSceneState.h"
-@@ -52,11 +53,32 @@
+@@ -52,11 +53,42 @@
  #include <WebCore/Settings.h>
  #include <WebCore/ThreadedScrollingTree.h>
  #include <WebCore/WindowEventLoop.h>
@@ -292139,6 +292248,16 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
 +#include <WebCore/RenderingStallHaiku.h>
 +#endif
 +
++#if USE(SUMMIT)
++#include <cstdlib>
++#include <cstring>
++#endif
++
++#if USE(SUMMIT) && !PLATFORM(HAIKU)
++namespace WebCore {
++void summitSkipLayerFlushHaiku(bool);
++}
++#endif
 +#if PLATFORM(HAIKU)
 +namespace WebCore {
 +// Page.cpp: while set, Page::finalizeRenderingUpdate() completes the update
@@ -292153,7 +292272,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
  
  namespace WebKit {
  using namespace WebCore;
-@@ -83,7 +105,18 @@ std::unique_ptr<LayerTreeHost> LayerTreeHost::create(WebPage& webPage)
+@@ -83,7 +115,18 @@ std::unique_ptr<LayerTreeHost> LayerTreeHost::create(WebPage& webPage)
  LayerTreeHost::LayerTreeHost(WebPage& webPage)
      : m_webPage(webPage)
      , m_sceneState(CoordinatedSceneState::create())
@@ -292172,11 +292291,11 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
      {
          auto& rootLayer = m_sceneState->rootLayer();
          const auto& settings = webPage.corePage()->settings();
-@@ -129,20 +162,170 @@ uint64_t LayerTreeHost::surfaceID() const
+@@ -129,21 +172,171 @@ uint64_t LayerTreeHost::surfaceID() const
      return m_compositor->surfaceID();
  }
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +// A page being navigated away from or to keeps its layer tree frozen from the
 +// start of the provisional load until the new document is "visually
 +// non-empty" (WebPage::didStartPageTransition(), LocalFrameView::
@@ -292220,7 +292339,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
 +            m_isWaitingForRenderer, m_scheduledWhileWaitingForRenderer, m_layerTreeStateIsFrozen, m_isSuspended);
 +#endif
 +
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    if ((m_layerTreeStateIsFrozen && !updatesBeforeShownHaiku()) || m_isSuspended || m_webPage->size().isEmpty())
 +        return;
 +#else
@@ -292237,12 +292356,12 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
 +#if PLATFORM(HAIKU)
 +        checkRenderingStallHaiku();
 +#endif
-+        return;
-+    }
-+
-+    scheduleRenderingUpdateRunLoopObserver();
-+}
-+
+         return;
+     }
+ 
+     scheduleRenderingUpdateRunLoopObserver();
+ }
+ 
 +#if PLATFORM(HAIKU)
 +// A page that still runs but has waited seconds for the composition it asked
 +// for has stopped drawing (typing showed only after a tab switch). Asking for
@@ -292269,8 +292388,8 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
 +    if (now - *m_stallRecoveryStartedAtHaiku < 2_s) {
 +        m_compositor->recoverFromStallHaiku(waited);
 +        m_stallWatchdogHaiku.startOneShot(1_s);
-         return;
-     }
++        return;
++    }
 +    std::fprintf(stderr, "Summit layer tree stall: pid=%d no composition for %.1f s; updating the page without it\n",
 +        static_cast<int>(getpid()), waited.seconds());
 +    m_stallRecoveryStartedAtHaiku = std::nullopt;
@@ -292278,7 +292397,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
 +    m_scheduledWhileWaitingForRenderer = false;
 +    scheduleRenderingUpdateRunLoopObserver();
 +}
- 
++
 +// Once a second: a page in view that something asked to draw but that has had
 +// no rendering update for two seconds has stalled somewhere between WebCore's
 +// refresh timer, this host's update observer and the compositor (typed text
@@ -292337,13 +292456,14 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
 +        restartRenderingUpdateSchedulerHaiku(*corePage);
 +    if (m_renderingUpdateRunLoopObserver->isScheduled())
 +        m_renderingUpdateRunLoopObserver->invalidate();
-     scheduleRenderingUpdateRunLoopObserver();
- }
++    scheduleRenderingUpdateRunLoopObserver();
++}
 +#endif
- 
++
  void LayerTreeHost::scheduleRenderingUpdateRunLoopObserver()
  {
-@@ -159,14 +342,69 @@ bool LayerTreeHost::canUpdateRendering() const
+     FrameRenderer::scheduleRenderingUpdateRunLoopObserver();
+@@ -159,14 +352,79 @@ bool LayerTreeHost::canUpdateRendering() const
  
  void LayerTreeHost::updateRendering()
  {
@@ -292376,7 +292496,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
      invalidateRenderingUpdateRunLoopObserver();
  
      RELEASE_ASSERT(!m_isUpdatingRendering);
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    bool beforeShown = false;
 +    if (m_layerTreeStateIsFrozen) {
 +        if (!updatesBeforeShownHaiku())
@@ -292407,16 +292527,39 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
 +        scheduleRenderingUpdate();
 +    });
 +#endif
++#if USE(SUMMIT) && !PLATFORM(HAIKU)
++    // FrameRenderer keeps a request made during the update (the page shown
++    // by it, a largest contentful paint to report); ask again after it.
++    // Android dropped it: smh.com.au, shown during an update, had its next
++    // one 800 ms later.
++    auto scheduleRequestedWhileUpdating = makeScopeExit([this] {
++        if (std::exchange(m_renderingUpdateRequestedWhileUpdatingHaiku, false))
++            scheduleRenderingUpdate();
++    });
++#endif
      SetForScope<bool> reentrancyProtector(m_isUpdatingRendering, true);
  
 +
      TraceScope traceScope(LayerTreeHostRenderingUpdateStart, LayerTreeHostRenderingUpdateEnd);
  
      m_renderingUpdateID++;
-@@ -175,8 +413,33 @@ void LayerTreeHost::updateRendering()
+@@ -175,8 +433,46 @@ void LayerTreeHost::updateRendering()
  
      Ref page = m_webPage;
      page->updateRendering();
++#if USE(SUMMIT) && !PLATFORM(HAIKU)
++    // Android: smh.com.au had no rendering update from the commit until its
++    // scripts forced one after DOMContentLoaded, 1.3 s later, so its first
++    // paint came 2.2 s after the tap (Chrome: 0.65 s).
++    if (beforeShown && m_layerTreeStateIsFrozen) {
++        page->flushPendingEditorStateUpdate();
++        WebCore::summitSkipLayerFlushHaiku(true);
++        page->finalizeRenderingUpdate({ });
++        WebCore::summitSkipLayerFlushHaiku(false);
++        page->didUpdateRendering({ });
++        return;
++    }
++#endif
 +#if PLATFORM(HAIKU)
 +    if (traceRenderPhases)
 +        afterPageUpdate = MonotonicTime::now();
@@ -292447,7 +292590,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
  
      if (m_overlayCompositingLayer)
          m_overlayCompositingLayer->flushCompositingState(visibleContentsRect());
-@@ -189,6 +452,32 @@ void LayerTreeHost::updateRendering()
+@@ -189,6 +485,32 @@ void LayerTreeHost::updateRendering()
      flags.add(FinalizeRenderingUpdateFlags::ApplyScrollingTreeLayerPositions);
  #endif
      page->finalizeRenderingUpdate(flags);
@@ -292480,7 +292623,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
  
      if (m_pendingResize)
          m_sceneState->setViewportSize(page->size(), page->deviceScaleFactor());
-@@ -205,6 +494,10 @@ void LayerTreeHost::updateRendering()
+@@ -205,6 +527,10 @@ void LayerTreeHost::updateRendering()
  
      bool didChangeSceneState = m_sceneState->flush(m_renderingUpdateID);
      m_tileManager->didFinishRenderingUpdate();
@@ -292491,7 +292634,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
      if (m_compositionRequired || m_pendingResize || m_forceFrameSync || didChangeSceneState)
          requestCompositionForRenderingUpdate();
  
-@@ -223,6 +516,17 @@ void LayerTreeHost::updateRendering()
+@@ -223,6 +549,17 @@ void LayerTreeHost::updateRendering()
          m_sceneState->waitUntilPaintingFinished();
          m_waitUntilPaintingFinished = false;
      }
@@ -292509,7 +292652,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
  }
  
  void LayerTreeHost::updateRootLayer()
-@@ -257,6 +561,9 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
+@@ -257,6 +594,9 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
  
  void LayerTreeHost::updateRenderingWithForcedRepaint()
  {
@@ -292519,7 +292662,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
      if (m_webPage->size().isEmpty()) {
          m_pendingForceRepaint = false;
          if (m_forcedRepaintAsyncCallback)
-@@ -307,14 +614,122 @@ void LayerTreeHost::sizeDidChange()
+@@ -307,14 +647,122 @@ void LayerTreeHost::sizeDidChange()
          updateRendering();
  }
  
@@ -292642,7 +292785,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
      m_compositor->resume();
      FrameRenderer::resume();
  }
-@@ -387,6 +802,18 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
+@@ -387,6 +835,18 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
  #endif
  }
  
@@ -292661,7 +292804,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
  RunLoop* LayerTreeHost::compositingRunLoop() const
  {
      return m_compositor->runLoop();
-@@ -420,7 +847,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
+@@ -420,7 +880,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
  {
      auto nativeImageID = nativeImage->uniqueID();
      auto addResult = m_imageBackingStores.ensure(nativeImageID, [&] {
@@ -292673,7 +292816,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
      });
      return addResult.iterator->value;
  }
-@@ -430,14 +861,77 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+@@ -430,14 +894,77 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
      return adoptRef(*new GraphicsLayerCoordinated(layerType, client, CoordinatedPlatformLayer::create(*this)));
  }
  
@@ -292751,7 +292894,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
      Ref webPage = m_webPage;
      if (RefPtr drawingArea = webPage->drawingArea())
          drawingArea->didCompleteRenderingUpdateDisplay();
-@@ -449,9 +943,61 @@ void LayerTreeHost::didRenderFrame()
+@@ -449,9 +976,61 @@ void LayerTreeHost::didRenderFrame()
  
  void LayerTreeHost::requestCompositionForRenderingUpdate()
  {
@@ -292813,13 +292956,13 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
  
          if (!m_pendingForceRepaint && m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
-@@ -463,8 +1009,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
+@@ -463,8 +1042,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
                  updateRenderingWithForcedRepaint();
              else if (m_forcedRepaintAsyncCallback)
                  m_forcedRepaintAsyncCallback();
 -        } else if (!m_isSuspended && !m_layerTreeStateIsFrozen && scheduledWhileWaitingForRenderer)
 +        }
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +        else if (!m_isSuspended && (!m_layerTreeStateIsFrozen || updatesBeforeShownHaiku()) && scheduledWhileWaitingForRenderer)
              scheduleRenderingUpdateRunLoopObserver();
 +#else
@@ -292829,7 +292972,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
  
          WTFEndSignpost(this, DidComposite);
      });
-@@ -607,6 +1159,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+@@ -607,6 +1192,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
@@ -292844,7 +292987,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..893828c8958f3b5b0b92a5bfffe7bfbe
      m_compositor->releaseMemory(critical);
  }
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
-index dcbc79c5a984271e0946d30a5420412df4891ae5..278247192f813b728d7a68b3c7945e7ca39f12b5 100644
+index dcbc79c5a984271e0946d30a5420412df4891ae5..6a336ffad0401d73b8d1f329e5e8739ce22fa356 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 @@ -75,6 +75,12 @@ public:
@@ -292875,7 +293018,7 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..278247192f813b728d7a68b3c7945e7c
      void scheduleRenderingUpdateRunLoopObserver() override;
      bool canUpdateRendering() const override;
      void updateRendering() override;
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    bool updatesWhileFrozenHaiku() const override { return updatesBeforeShownHaiku(); }
 +    bool updatesBeforeShownHaiku() const;
 +#endif
@@ -295458,7 +295601,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4cdae298e5 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..cdee6562cb51ff0407f36fc6d3319e3cefd7df11 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -295737,7 +295880,26 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
      // Maintain the current history item's scroll position up-to-date.
      if (RefPtr frame = m_mainFrame->coreLocalFrame())
          frame->loader().history().saveScrollPositionAndViewStateToItem(protect(frame->loader().history().currentItem()).get());
-@@ -4682,6 +4829,25 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4254,6 +4401,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
+     m_layerTreeFreezeReasons.remove(reason);
+     WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
+     updateDrawingAreaLayerTreeFreezeState();
++#if USE(SUMMIT)
++    // Left frozen for the page transition alone, the tree takes rendering
++    // updates again (LayerTreeHost::updatesBeforeShownHaiku()), but the ones
++    // asked for while another reason held them were dropped, and the drawing
++    // area, frozen all along, schedules none. smh.com.au: its head
++    // stylesheets stopped blocking rendering, and no update ran until a
++    // script asked for one after DOMContentLoaded.
++    if (reason != LayerTreeFreezeReason::PageTransition && m_layerTreeFreezeReasons == OptionSet<LayerTreeFreezeReason> { LayerTreeFreezeReason::PageTransition }) {
++        if (RefPtr drawingArea = m_drawingArea)
++            drawingArea->triggerRenderingUpdate();
++    }
++#endif
+ }
+ 
+ void WebPage::updateDrawingAreaLayerTreeFreezeState()
+@@ -4682,6 +4841,25 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRef, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -295763,7 +295925,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
      const auto& keyboardEvent = keyboardEventRef.get();
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5021,6 +5187,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5021,6 +5199,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -295773,7 +295935,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5331,7 +5500,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5331,7 +5512,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -295791,7 +295953,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5752,6 +5931,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5752,6 +5943,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -295809,7 +295971,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5790,7 +5980,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5790,7 +5992,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -295818,7 +295980,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6211,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,10 +6223,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -295834,7 +295996,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -6950,6 +7141,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -6950,6 +7153,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -295875,7 +296037,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -8277,6 +8502,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8514,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -295889,7 +296051,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8896,6 +9128,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9140,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -295903,7 +296065,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9198,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9210,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -295919,7 +296081,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a09124a08816f39e5a7fc77c59dbbe4c
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9728,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9740,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
