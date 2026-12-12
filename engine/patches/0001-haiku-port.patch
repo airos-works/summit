@@ -135533,8 +135533,185 @@ index 396f5f189db0e47fd72856a6b8445fdeee951d44..47afb390bb1e0ffa03ea57cc3d678bfa
  #endif
  
      if (predicate.isDefaultMode() && m_sharedTimer->isActive())
+diff --git a/Source/WebCore/workers/service/ServiceWorkerClientData.cpp b/Source/WebCore/workers/service/ServiceWorkerClientData.cpp
+index 3c61a31b6718d97ad695ac895fadf8c9aaa7b17f..63449bbbb735b5205b247fe7004b792c3cfd586f 100644
+--- a/Source/WebCore/workers/service/ServiceWorkerClientData.cpp
++++ b/Source/WebCore/workers/service/ServiceWorkerClientData.cpp
+@@ -60,12 +60,20 @@ static ServiceWorkerClientFrameType toServiceWorkerClientFrameType(ScriptExecuti
+ 
+ ServiceWorkerClientData ServiceWorkerClientData::isolatedCopy() const &
+ {
+-    return { identifier, type, frameType, url.isolatedCopy(), ownerURL.isolatedCopy(), pageIdentifier, frameIdentifier, lastNavigationWasAppInitiated, advancedPrivacyProtections, isVisible, isFocused, focusOrder, crossThreadCopy(ancestorOrigins), globalPrivacyControlEnabled };
++    return { identifier, type, frameType, url.isolatedCopy(), ownerURL.isolatedCopy(), pageIdentifier, frameIdentifier, lastNavigationWasAppInitiated, advancedPrivacyProtections, isVisible, isFocused, focusOrder, crossThreadCopy(ancestorOrigins), globalPrivacyControlEnabled
++#if USE(SUMMIT)
++        , noiseInjectionHashSalt
++#endif
++    };
+ }
+ 
+ ServiceWorkerClientData ServiceWorkerClientData::isolatedCopy() &&
+ {
+-    return { identifier, type, frameType, WTF::move(url).isolatedCopy(), WTF::move(ownerURL).isolatedCopy(), pageIdentifier, frameIdentifier, lastNavigationWasAppInitiated, advancedPrivacyProtections, isVisible, isFocused, focusOrder, crossThreadCopy(WTF::move(ancestorOrigins)), globalPrivacyControlEnabled };
++    return { identifier, type, frameType, WTF::move(url).isolatedCopy(), WTF::move(ownerURL).isolatedCopy(), pageIdentifier, frameIdentifier, lastNavigationWasAppInitiated, advancedPrivacyProtections, isVisible, isFocused, focusOrder, crossThreadCopy(WTF::move(ancestorOrigins)), globalPrivacyControlEnabled
++#if USE(SUMMIT)
++        , noiseInjectionHashSalt
++#endif
++    };
+ }
+ 
+ ServiceWorkerClientData ServiceWorkerClientData::from(ScriptExecutionContext& context)
+@@ -95,7 +103,10 @@ ServiceWorkerClientData ServiceWorkerClientData::from(ScriptExecutionContext& co
+             document->hasFocus(),
+             0,
+             WTF::move(ancestorOrigins),
+-            context.settingsValues().globalPrivacyControlEnabled
++            context.settingsValues().globalPrivacyControlEnabled,
++#if USE(SUMMIT)
++            context.noiseInjectionHashSalt(),
++#endif
+         };
+     }
+ 
+@@ -115,7 +126,10 @@ ServiceWorkerClientData ServiceWorkerClientData::from(ScriptExecutionContext& co
+         false,
+         0,
+         { },
+-        context.settingsValues().globalPrivacyControlEnabled
++        context.settingsValues().globalPrivacyControlEnabled,
++#if USE(SUMMIT)
++        context.noiseInjectionHashSalt(),
++#endif
+     };
+ }
+ 
+diff --git a/Source/WebCore/workers/service/ServiceWorkerClientData.h b/Source/WebCore/workers/service/ServiceWorkerClientData.h
+index 00415846c27610094180a409288b311524e31495..81938afc18c0748e0bd34d8558ba554ece02b6e7 100644
+--- a/Source/WebCore/workers/service/ServiceWorkerClientData.h
++++ b/Source/WebCore/workers/service/ServiceWorkerClientData.h
+@@ -58,6 +58,11 @@ struct ServiceWorkerClientData {
+     uint64_t focusOrder { 0 };
+     Vector<String> ancestorOrigins;
+     std::optional<bool> globalPrivacyControlEnabled;
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #538): the client's noise salt, its
++    // top-level site's, which the service workers it starts read with.
++    std::optional<uint64_t> noiseInjectionHashSalt;
++#endif
+ 
+     WEBCORE_EXPORT ServiceWorkerClientData isolatedCopy() const &;
+     WEBCORE_EXPORT ServiceWorkerClientData isolatedCopy() &&;
+diff --git a/Source/WebCore/workers/service/ServiceWorkerContextData.cpp b/Source/WebCore/workers/service/ServiceWorkerContextData.cpp
+index f71a8ddd002b1c31f5a3d4aadc62675418f745b6..3dda39334153b4c2be728042817bdcaed93f51ef 100644
+--- a/Source/WebCore/workers/service/ServiceWorkerContextData.cpp
++++ b/Source/WebCore/workers/service/ServiceWorkerContextData.cpp
+@@ -48,7 +48,10 @@ ServiceWorkerContextData ServiceWorkerContextData::isolatedCopy() const &
+         serviceWorkerPageIdentifier,
+         crossThreadCopy(navigationPreloadState),
+         crossThreadCopy(routes),
+-        globalPrivacyControlEnabled
++        globalPrivacyControlEnabled,
++#if USE(SUMMIT)
++        noiseInjectionHashSalt,
++#endif
+     };
+ }
+ 
+@@ -71,7 +74,10 @@ ServiceWorkerContextData ServiceWorkerContextData::isolatedCopy() &&
+         serviceWorkerPageIdentifier,
+         crossThreadCopy(WTF::move(navigationPreloadState)),
+         crossThreadCopy(WTF::move(routes)),
+-        globalPrivacyControlEnabled
++        globalPrivacyControlEnabled,
++#if USE(SUMMIT)
++        noiseInjectionHashSalt,
++#endif
+     };
+ }
+ 
+@@ -94,7 +100,10 @@ ServiceWorkerContextData ServiceWorkerContextData::copy() const
+         serviceWorkerPageIdentifier,
+         navigationPreloadState,
+         map(routes, [](auto& route) { return route.copy(); }),
+-        globalPrivacyControlEnabled
++        globalPrivacyControlEnabled,
++#if USE(SUMMIT)
++        noiseInjectionHashSalt,
++#endif
+     };
+ }
+ 
+diff --git a/Source/WebCore/workers/service/ServiceWorkerContextData.h b/Source/WebCore/workers/service/ServiceWorkerContextData.h
+index a60eb100d35cc3e0f05213a39dba7638d04cf056..5191e187cbdbe8eec729fc9c835717fa02895121 100644
+--- a/Source/WebCore/workers/service/ServiceWorkerContextData.h
++++ b/Source/WebCore/workers/service/ServiceWorkerContextData.h
+@@ -62,6 +62,12 @@ struct ServiceWorkerContextData {
+     NavigationPreloadState navigationPreloadState;
+     Vector<ServiceWorkerRoute> routes;
+     std::optional<bool> globalPrivacyControlEnabled;
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #538): the noise salt of the
++    // worker's clients (their top-level site's), set by SWServer when it
++    // starts the worker, so the worker reads what its pages read.
++    std::optional<uint64_t> noiseInjectionHashSalt;
++#endif
+ 
+     using ImportedScript = ServiceWorkerImportedScript;
+ 
+diff --git a/Source/WebCore/workers/service/context/ServiceWorkerThreadProxy.cpp b/Source/WebCore/workers/service/context/ServiceWorkerThreadProxy.cpp
+index ac761229a743d823ea0078924a3120462eba46d1..d4a05301937d5f6d6a4c7572d693c4cd12a4ba14 100644
+--- a/Source/WebCore/workers/service/context/ServiceWorkerThreadProxy.cpp
++++ b/Source/WebCore/workers/service/context/ServiceWorkerThreadProxy.cpp
+@@ -70,13 +70,30 @@ NODELETE static ThreadSafeWeakHashSet<ServiceWorkerThreadProxy>& allServiceWorke
+     return set;
+ }
+ 
++static std::optional<uint64_t> serviceWorkerNoiseInjectionHashSalt(const ServiceWorkerContextData& contextData, Document& document)
++{
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #538): the salt of the worker's
++    // clients (their top-level site's, SWServer::noiseInjectionHashSaltFromClient),
++    // not a random one of the worker's own shell document, so the worker
++    // reads what its pages read, and the same after a restart. The shell
++    // document decides whether there is noise at all (its protections are
++    // its clients').
++    if (contextData.noiseInjectionHashSalt && document.noiseInjectionHashSalt())
++        return contextData.noiseInjectionHashSalt;
++#else
++    UNUSED_PARAM(contextData);
++#endif
++    return document.noiseInjectionHashSalt();
++}
++
+ ServiceWorkerThreadProxy::ServiceWorkerThreadProxy(Ref<Page>&& page, ServiceWorkerContextData&& contextData, ServiceWorkerData&& workerData, String&& userAgent, WorkerThreadMode workerThreadMode, CacheStorageProvider& cacheStorageProvider, std::unique_ptr<NotificationClient>&& notificationClient)
+     : m_page(WTF::move(page))
+     , m_document(*m_page->localTopDocument())
+ #if ENABLE(REMOTE_INSPECTOR)
+     , m_remoteDebuggable(ServiceWorkerDebuggable::create(*this, contextData))
+ #endif
+-    , m_serviceWorkerThread(ServiceWorkerThread::create(WTF::move(contextData), WTF::move(workerData), WTF::move(userAgent), workerThreadMode, m_document->settingsValues(), *this, *this, *this, protect(idbConnectionProxy(m_document)).get(), protect(m_document->socketProvider()).get(), WTF::move(notificationClient), m_page->sessionID(), m_document->noiseInjectionHashSalt(), m_document->advancedPrivacyProtections()))
++    , m_serviceWorkerThread(ServiceWorkerThread::create(WTF::move(contextData), WTF::move(workerData), WTF::move(userAgent), workerThreadMode, m_document->settingsValues(), *this, *this, *this, protect(idbConnectionProxy(m_document)).get(), protect(m_document->socketProvider()).get(), WTF::move(notificationClient), m_page->sessionID(), serviceWorkerNoiseInjectionHashSalt(contextData, m_document), m_document->advancedPrivacyProtections()))
+     , m_cacheStorageProvider(cacheStorageProvider)
+     , m_inspectorProxy(*this)
+ {
+diff --git a/Source/WebCore/workers/service/server/SWRegistrationDatabase.cpp b/Source/WebCore/workers/service/server/SWRegistrationDatabase.cpp
+index 913d06efec861860b1d0d2a941008c27a40ae367..0cc0d11f77d8b99b615bf6dbf9696956fd56055d 100644
+--- a/Source/WebCore/workers/service/server/SWRegistrationDatabase.cpp
++++ b/Source/WebCore/workers/service/server/SWRegistrationDatabase.cpp
+@@ -514,7 +514,11 @@ Vector<ServiceWorkerContextData> SWRegistrationDatabase::collectRegistrationsFro
+         auto registrationIdentifier = ServiceWorkerRegistrationIdentifier::generate();
+         auto serviceWorkerData = ServiceWorkerData { workerIdentifier, registrationIdentifier, scriptURL, ServiceWorkerState::Activated, *workerType };
+         auto registration = ServiceWorkerRegistrationData { WTF::move(*key), registrationIdentifier, WTF::move(scopeURL), *updateViaCache, lastUpdateCheckTime, std::nullopt, std::nullopt, WTF::move(serviceWorkerData) };
+-        auto contextData = ServiceWorkerContextData { std::nullopt, WTF::move(registration), workerIdentifier, ScriptBuffer(), WTF::move(*certificateInfo), WTF::move(*contentSecurityPolicy), WTF::move(*coep), WTF::move(referrerPolicy), WTF::move(scriptURL), *workerType, true, LastNavigationWasAppInitiated::Yes, WTF::move(scriptResourceMap), std::nullopt, WTF::move(*navigationPreloadState), WTF::move(*routes), std::nullopt };
++        auto contextData = ServiceWorkerContextData { std::nullopt, WTF::move(registration), workerIdentifier, ScriptBuffer(), WTF::move(*certificateInfo), WTF::move(*contentSecurityPolicy), WTF::move(*coep), WTF::move(referrerPolicy), WTF::move(scriptURL), *workerType, true, LastNavigationWasAppInitiated::Yes, WTF::move(scriptResourceMap), std::nullopt, WTF::move(*navigationPreloadState), WTF::move(*routes), std::nullopt
++#if USE(SUMMIT)
++            , std::nullopt
++#endif
++        };
+ 
+         registrations.append(WTF::move(contextData));
+     }
 diff --git a/Source/WebCore/workers/service/server/SWServer.cpp b/Source/WebCore/workers/service/server/SWServer.cpp
-index 630340bf229c277331c2f323b5011b1a71fb48ed..135aa87c96e36e0ded145dd2155db7a4a4951454 100644
+index 630340bf229c277331c2f323b5011b1a71fb48ed..48166809a7af3fbbd7ff9347827a3c864f0a1e37 100644
 --- a/Source/WebCore/workers/service/server/SWServer.cpp
 +++ b/Source/WebCore/workers/service/server/SWServer.cpp
 @@ -694,7 +694,12 @@ void SWServer::scheduleJob(ServiceWorkerJobData&& jobData)
@@ -135551,7 +135728,86 @@ index 630340bf229c277331c2f323b5011b1a71fb48ed..135aa87c96e36e0ded145dd2155db7a4
              RefPtr protectedThis = weakThis.get();
              if (!protectedThis)
                  return;
-@@ -1982,8 +1987,20 @@ void SWServer::softUpdate(SWServerRegistration& registration)
+@@ -1100,7 +1105,11 @@ void SWServer::unregisterServiceWorkerConnection(Connection& connection, Service
+ 
+ void SWServer::updateWorker(const ServiceWorkerJobDataIdentifier& jobDataIdentifier, const std::optional<ProcessIdentifier>& requestingProcessIdentifier, SWServerRegistration& registration, const URL& url, const ScriptBuffer& script, const CertificateInfo& certificateInfo, const ContentSecurityPolicyResponseHeaders& contentSecurityPolicy, const CrossOriginEmbedderPolicy& coep, const String& referrerPolicy, WorkerType type, MemoryCompactRobinHoodHashMap<URL, ServiceWorkerContextData::ImportedScript>&& scriptResourceMap, std::optional<ScriptExecutionContextIdentifier> serviceWorkerPageIdentifier)
+ {
+-    tryInstallContextData(requestingProcessIdentifier, ServiceWorkerContextData { jobDataIdentifier, registration.data(), ServiceWorkerIdentifier::generate(), script, certificateInfo, contentSecurityPolicy, coep, referrerPolicy, url, type, false, clientIsAppInitiatedForRegistrableDomain(RegistrableDomain(url)), WTF::move(scriptResourceMap), serviceWorkerPageIdentifier, { }, { }, { } });
++    tryInstallContextData(requestingProcessIdentifier, ServiceWorkerContextData { jobDataIdentifier, registration.data(), ServiceWorkerIdentifier::generate(), script, certificateInfo, contentSecurityPolicy, coep, referrerPolicy, url, type, false, clientIsAppInitiatedForRegistrableDomain(RegistrableDomain(url)), WTF::move(scriptResourceMap), serviceWorkerPageIdentifier, { }, { }, { }
++#if USE(SUMMIT)
++        , { }
++#endif
++    });
+ }
+ 
+ LastNavigationWasAppInitiated SWServer::clientIsAppInitiatedForRegistrableDomain(const RegistrableDomain& domain)
+@@ -1219,6 +1228,31 @@ std::optional<bool> SWServer::globalPrivacyControlEnabledFromClient(const Client
+     return result;
+ }
+ 
++#if USE(SUMMIT)
++std::optional<uint64_t> SWServer::noiseInjectionHashSaltFromClient(const ClientOrigin& origin) const
++{
++    // Fingerprinting protection (Summit #538): a service worker reads with
++    // the noise salt of its clients, which is their top-level site's (the
++    // embedder derives it from the site and the browsing session's secret),
++    // so it reads what its pages, their dedicated workers and their shared
++    // workers read. Every client of a top-level site has the same salt, so
++    // a worker shared by several of them has it by construction. With no
++    // client (a restart for a push, a sync or a timer), the salt last seen
++    // for the site in this session keeps the worker's reads the same.
++    std::optional<uint64_t> result;
++    forEachClientForOrigin(origin, [&result](auto& clientData) {
++        if (!result && clientData.noiseInjectionHashSalt)
++            result = clientData.noiseInjectionHashSalt;
++    });
++    if (result)
++        return result;
++    auto iterator = m_noiseInjectionHashSalts.find(origin.topOrigin);
++    if (iterator == m_noiseInjectionHashSalts.end())
++        return std::nullopt;
++    return iterator->value;
++}
++#endif
++
+ void SWServer::addRoutes(ServiceWorkerRegistrationIdentifier identifier, Vector<ServiceWorkerRoute>&& routes, CompletionHandler<void(std::expected<void, ExceptionData>&&)>&& callback)
+ {
+     RefPtr registration = getRegistration(identifier);
+@@ -1271,6 +1305,9 @@ void SWServer::installContextData(const ServiceWorkerContextData& data)
+ 
+     auto contextData = data.copy();
+     contextData.globalPrivacyControlEnabled = globalPrivacyControlEnabledFromClient(worker->registrationKey().clientOrigin());
++#if USE(SUMMIT)
++    contextData.noiseInjectionHashSalt = noiseInjectionHashSaltFromClient(worker->registrationKey().clientOrigin());
++#endif
+     connection->installServiceWorkerContext(contextData, worker->data(), userAgent, worker->workerThreadMode(), advancedPrivacyProtectionsFromClient(worker->registrationKey().clientOrigin()));
+ }
+ 
+@@ -1364,6 +1401,9 @@ bool SWServer::runServiceWorker(SWServerWorker& worker)
+ 
+     auto contextData = worker.contextData();
+     contextData.globalPrivacyControlEnabled = globalPrivacyControlEnabledFromClient(worker.registrationKey().clientOrigin());
++#if USE(SUMMIT)
++    contextData.noiseInjectionHashSalt = noiseInjectionHashSaltFromClient(worker.registrationKey().clientOrigin());
++#endif
+     contextConnection->installServiceWorkerContext(contextData, worker.data(), worker.userAgent(), worker.workerThreadMode(), advancedPrivacyProtectionsFromClient(worker.registrationKey().clientOrigin()));
+ 
+     return true;
+@@ -1492,6 +1532,13 @@ void SWServer::registerServiceWorkerClient(ClientOrigin&& clientOrigin, ServiceW
+ {
+     auto clientIdentifier = data.identifier;
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #538): remembered for this session,
++    // for a worker started when no client of its site is left.
++    if (data.noiseInjectionHashSalt)
++        m_noiseInjectionHashSalts.set(clientOrigin.topOrigin, *data.noiseInjectionHashSalt);
++#endif
++
+     // Update the app-bound value if the new client is app-bound and the current clients for the origin are not marked app-bound.
+     if (data.lastNavigationWasAppInitiated == LastNavigationWasAppInitiated::Yes) {
+         if (clientIsAppInitiatedForRegistrableDomain(clientOrigin.clientRegistrableDomain()) == LastNavigationWasAppInitiated::No)
+@@ -1982,8 +2029,20 @@ void SWServer::softUpdate(SWServerRegistration& registration)
  
  void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::optional<NotificationPayload>&& notificationPayload, URL&& registrationURL, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&& callback)
  {
@@ -135574,7 +135830,7 @@ index 630340bf229c277331c2f323b5011b1a71fb48ed..135aa87c96e36e0ded145dd2155db7a4
          LOG(Push, "ServiceWorker import is complete for origin, can handle push message now");
          RefPtr protectedThis = weakThis;
          if (!protectedThis) {
-@@ -1991,8 +2008,6 @@ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::op
+@@ -1991,8 +2050,6 @@ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::op
              return;
          }
  
@@ -135584,7 +135840,7 @@ index 630340bf229c277331c2f323b5011b1a71fb48ed..135aa87c96e36e0ded145dd2155db7a4
          if (!registration) {
              RELEASE_LOG_ERROR(Push, "Cannot process push message: Failed to find SW registration for scope %" SENSITIVE_LOG_STRING, makeUTF8CString(registrationKey.scope().string()));
 diff --git a/Source/WebCore/workers/service/server/SWServer.h b/Source/WebCore/workers/service/server/SWServer.h
-index dcac994194751c91ee589f8e2b8f50e09dda9ea7..dc18df2087d64d5ddd53162001c7c44636bee025 100644
+index dcac994194751c91ee589f8e2b8f50e09dda9ea7..0bc516b33980dc01ec4d2052b931b056cc548539 100644
 --- a/Source/WebCore/workers/service/server/SWServer.h
 +++ b/Source/WebCore/workers/service/server/SWServer.h
 @@ -269,6 +269,9 @@ public:
@@ -135597,7 +135853,17 @@ index dcac994194751c91ee589f8e2b8f50e09dda9ea7..dc18df2087d64d5ddd53162001c7c446
      WEBCORE_EXPORT void processNotificationEvent(NotificationData&&, NotificationEventType, CompletionHandler<void(bool)>&&);
  
      enum class ShouldSkipEvent : bool { No, Yes };
-@@ -323,6 +326,8 @@ public:
+@@ -308,6 +311,9 @@ public:
+ 
+     WEBCORE_EXPORT OptionSet<AdvancedPrivacyProtections> advancedPrivacyProtectionsFromClient(const ClientOrigin&) const;
+     WEBCORE_EXPORT std::optional<bool> globalPrivacyControlEnabledFromClient(const ClientOrigin&) const;
++#if USE(SUMMIT)
++    std::optional<uint64_t> noiseInjectionHashSaltFromClient(const ClientOrigin&) const;
++#endif
+ 
+     bool isProcessTerminationDelayEnabled() const { return m_isProcessTerminationDelayEnabled; }
+ 
+@@ -323,6 +329,8 @@ public:
      bool hasPendingConnectionDomain(const ContextConnectionKey& key) const { return m_pendingConnectionDomains.contains(key); }
  
  private:
@@ -135606,6 +135872,16 @@ index dcac994194751c91ee589f8e2b8f50e09dda9ea7..dc18df2087d64d5ddd53162001c7c446
      SWServer(SWServerDelegate&, UniqueRef<SWOriginStore>&&, bool processTerminationDelayEnabled, String&& registrationDatabaseDirectory, PAL::SessionID, bool shouldRunServiceWorkersOnMainThreadForTesting, bool hasServiceWorkerEntitlement, std::optional<unsigned> overrideServiceWorkerRegistrationCountTestingValue, ServiceWorkerIsInspectable);
  
      NODELETE unsigned maxRegistrationCount();
+@@ -388,6 +396,9 @@ private:
+     HashMap<ClientOrigin, Clients> m_clientIdentifiersPerOrigin;
+     HashMap<ScriptExecutionContextIdentifier, WeakRef<SWServerRegistration>> m_serviceWorkerPageIdentifierToRegistrationMap;
+     HashMap<ScriptExecutionContextIdentifier, UniqueRef<ServiceWorkerClientData>> m_clientsById;
++#if USE(SUMMIT)
++    HashMap<SecurityOriginData, uint64_t> m_noiseInjectionHashSalts;
++#endif
+     HashMap<ScriptExecutionContextIdentifier, Vector<ServiceWorkerClientPendingMessage>> m_clientsToBeCreatedById;
+     HashMap<ScriptExecutionContextIdentifier, ServiceWorkerRegistrationIdentifier> m_clientToControllingRegistration;
+     Vector<CompletionHandler<void()>> m_controlledClientsBecomesEmptyHandlers;
 diff --git a/Source/WebCore/workers/service/server/SWServerWorker.cpp b/Source/WebCore/workers/service/server/SWServerWorker.cpp
 index d2302f5dfecb7111a729ba716aee86aa067d6f50..b8ac6d766b322845a1b151ace273d5767638177b 100644
 --- a/Source/WebCore/workers/service/server/SWServerWorker.cpp
@@ -138279,7 +138555,7 @@ index 360345e72bdedb234728bd941755a879a09c82fe..0212cab414b9c7e22b39af75ef2077bc
 +#endif
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoadParameters.h b/Source/WebKit/NetworkProcess/NetworkResourceLoadParameters.h
-index 709856c92940bf475151f2fa96919ba05ba43c11..503ff14a0a0a75e202ee79c9b8fb441feecbaa30 100644
+index 709856c92940bf475151f2fa96919ba05ba43c11..1f900a3edc7e41fb10c57c26831ff771ef1c6396 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoadParameters.h
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoadParameters.h
 @@ -32,6 +32,9 @@
@@ -138303,8 +138579,21 @@ index 709856c92940bf475151f2fa96919ba05ba43c11..503ff14a0a0a75e202ee79c9b8fb441f
  #endif
  
      bool linkPreconnectEarlyHintsEnabled { false };
+@@ -145,6 +152,12 @@ struct NetworkResourceLoadParameters {
+     // FIXME: A compromised web process can claim these to skip the permissions policy refusal. https://bugs.webkit.org/show_bug.cgi?id=326009
+     bool localNetworkAllowedByPermissionsPolicy { false };
+     bool loopbackNetworkAllowedByPermissionsPolicy { false };
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #538): the noise salt of the page
++    // (its top-level site's), for a service worker client made from a
++    // navigation (WebSWServerConnection::controlClient).
++    std::optional<uint64_t> noiseInjectionHashSalt;
++#endif
+ };
+ 
+ } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoadParameters.serialization.in b/Source/WebKit/NetworkProcess/NetworkResourceLoadParameters.serialization.in
-index 8a50b9ac5b6818e7f28077c802237048ef5d0ff7..f50e91d5d7e07b3d27b6c5e719978f12967d5990 100644
+index 8a50b9ac5b6818e7f28077c802237048ef5d0ff7..47f58c19f4bb70d3862c5749bf3b03662a70b99d 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoadParameters.serialization.in
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoadParameters.serialization.in
 @@ -103,6 +103,10 @@ enum class WebKit::NavigatingToAppBoundDomain : bool;
@@ -138318,6 +138607,16 @@ index 8a50b9ac5b6818e7f28077c802237048ef5d0ff7..f50e91d5d7e07b3d27b6c5e719978f12
  #endif
  
      bool linkPreconnectEarlyHintsEnabled;
+@@ -119,6 +123,9 @@ enum class WebKit::NavigatingToAppBoundDomain : bool;
+     bool clientIsSecureContext;
+     bool localNetworkAllowedByPermissionsPolicy;
+     bool loopbackNetworkAllowedByPermissionsPolicy;
++#if USE(SUMMIT)
++    std::optional<uint64_t> noiseInjectionHashSalt;
++#endif
+ };
+ 
+ using WebCore::FetchingWorkerIdentifier = Variant<std::monostate, WebCore::SharedWorkerIdentifier, WebCore::ServiceWorkerIdentifier>;
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 index b279f06b03f46f79149ff2978d3f09681f91098a..135903c33c14392c1bb1278a57879e6112e0dc01 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
@@ -140931,7 +141230,7 @@ index 4b22e2662316689b935303ec0e3ea4b4d2ce225c..ac6a0e57f0133a2279533fd87ce712f3
 -#endif // ENABLE(SERVER_PRECONNECT)
 +#endif // ENABLE(SERVER_PRECONNECT) || PLATFORM(HAIKU)
 diff --git a/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp b/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp
-index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..112a0107247e57b1dac51facaea35deb0d69859a 100644
+index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..9f4f8b1cc2e571955273499e7b1d16468e63d9a8 100644
 --- a/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp
 +++ b/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp
 @@ -62,6 +62,9 @@
@@ -140944,7 +141243,27 @@ index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..112a0107247e57b1dac51facaea35deb
  #include <wtf/Borrow.h>
  #include <wtf/MainThread.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -695,9 +698,33 @@ void WebSWServerConnection::updateThrottleState()
+@@ -235,7 +238,18 @@ void WebSWServerConnection::controlClient(const NetworkResourceLoadParameters& p
+ 
+     auto ancestorOrigins = map(parameters.frameAncestorOrigins, [](auto& origin) { return origin->toString(); });
+     auto advancedPrivacyProtections = server->advancedPrivacyProtectionsFromClient(registration.key().clientOrigin());
+-    ServiceWorkerClientData data { clientIdentifier, clientType, ServiceWorkerClientFrameType::None, request.url(), URL(), parameters.webPageID, parameters.webFrameID, request.isAppInitiated() ? WebCore::LastNavigationWasAppInitiated::Yes : WebCore::LastNavigationWasAppInitiated::No, advancedPrivacyProtections, false, false, 0, WTF::move(ancestorOrigins), parameters.globalPrivacyControlEnabled };
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #538): the navigation's own
++    // protections and noise salt (its top-level site's), so that a service
++    // worker started for this navigation, before the document exists and
++    // perhaps with no other client of the site, reads what the page will.
++    advancedPrivacyProtections.add(parameters.advancedPrivacyProtections);
++#endif
++    ServiceWorkerClientData data { clientIdentifier, clientType, ServiceWorkerClientFrameType::None, request.url(), URL(), parameters.webPageID, parameters.webFrameID, request.isAppInitiated() ? WebCore::LastNavigationWasAppInitiated::Yes : WebCore::LastNavigationWasAppInitiated::No, advancedPrivacyProtections, false, false, 0, WTF::move(ancestorOrigins), parameters.globalPrivacyControlEnabled
++#if USE(SUMMIT)
++        , parameters.noiseInjectionHashSalt
++#endif
++    };
+ 
+     registerServiceWorkerClientInternal(ClientOrigin { registration.key().topOrigin(), SecurityOriginData::fromURLWithoutStrictOpaqueness(request.url()) }, WTF::move(data), registration.identifier(), request.httpUserAgent(), WebCore::SWServer::IsBeingCreatedClient::Yes);
+ }
+@@ -695,9 +709,33 @@ void WebSWServerConnection::updateThrottleState()
      }
  }
  
@@ -140979,7 +141298,7 @@ index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..112a0107247e57b1dac51facaea35deb
      UNUSED_PARAM(registrationIdentifier);
      UNUSED_PARAM(applicationServerKey);
      completionHandler(makeUnexpected(ExceptionData { ExceptionCode::AbortError, "Push service not implemented"_s }));
-@@ -735,7 +762,15 @@ void WebSWServerConnection::subscribeToPushService(WebCore::ServiceWorkerRegistr
+@@ -735,7 +773,15 @@ void WebSWServerConnection::subscribeToPushService(WebCore::ServiceWorkerRegistr
  
  void WebSWServerConnection::unsubscribeFromPushService(WebCore::ServiceWorkerRegistrationIdentifier registrationIdentifier, WebCore::PushSubscriptionIdentifier subscriptionIdentifier, CompletionHandler<void(std::expected<bool, ExceptionData>&&)>&& completionHandler)
  {
@@ -140996,7 +141315,7 @@ index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..112a0107247e57b1dac51facaea35deb
      UNUSED_PARAM(registrationIdentifier);
      UNUSED_PARAM(subscriptionIdentifier);
  
-@@ -765,7 +800,15 @@ void WebSWServerConnection::unsubscribeFromPushService(WebCore::ServiceWorkerReg
+@@ -765,7 +811,15 @@ void WebSWServerConnection::unsubscribeFromPushService(WebCore::ServiceWorkerReg
  
  void WebSWServerConnection::getPushSubscription(WebCore::ServiceWorkerRegistrationIdentifier registrationIdentifier, CompletionHandler<void(std::expected<std::optional<PushSubscriptionData>, ExceptionData>&&)>&& completionHandler)
  {
@@ -162971,7 +163290,7 @@ index 458bdcc798c548f6bfa6e836e3ffae9dbdde0982..6292490b603b6e747f1460d6beff2e7e
  
  #endif // ENABLE(CONTENT_EXTENSIONS)
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
-index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..be120d8d8952db1a77aa607dc0c5aaa5dce7bfe0 100644
+index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..eb63091500dd16a20ef60e8a15dc8efe4f182451 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
 +++ b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
 @@ -1780,7 +1780,7 @@ header: <wtf/MachSendRight.h>
@@ -163008,7 +163327,17 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..be120d8d8952db1a77aa607dc0c5aaa5
      HolePunch,
      MediaFoundation,
      MockMSE,
-@@ -4112,7 +4120,11 @@ enum class WebCore::PlatformVideoChromaLocation : uint8_t {
+@@ -3863,6 +3871,9 @@ struct WebCore::ServiceWorkerClientData {
+     uint64_t focusOrder;
+     Vector<String> ancestorOrigins;
+     std::optional<bool> globalPrivacyControlEnabled;
++#if USE(SUMMIT)
++    std::optional<uint64_t> noiseInjectionHashSalt;
++#endif
+ };
+ 
+ struct WebCore::ServiceWorkerClientQueryOptions {
+@@ -4112,7 +4123,11 @@ enum class WebCore::PlatformVideoChromaLocation : uint8_t {
      bool blockedCookies;
      bool hasNotifications;
      bool redirected;
@@ -163020,7 +163349,7 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..be120d8d8952db1a77aa607dc0c5aaa5
      [NotSerialized] Vector<std::pair<WebCore::ContentExtensions::RedirectAction, URL>> redirectActions;
  };
  
-@@ -4403,6 +4415,9 @@ struct WebCore::WorkerInitializationData {
+@@ -4403,6 +4418,9 @@ struct WebCore::WorkerInitializationData {
      String userAgent;
      String navigatorPlatform;
      std::optional<bool> globalPrivacyControlEnabled;
@@ -163030,7 +163359,17 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..be120d8d8952db1a77aa607dc0c5aaa5
  };
  
  struct WebCore::WorkerFetchResult {
-@@ -6942,7 +6957,11 @@ using WebCore::GlyphBufferGlyph = CGGlyph
+@@ -4477,6 +4495,9 @@ struct WebCore::ServiceWorkerContextData {
+     WebCore::NavigationPreloadState navigationPreloadState;
+     Vector<WebCore::ServiceWorkerRoute> routes;
+     std::optional<bool> globalPrivacyControlEnabled;
++#if USE(SUMMIT)
++    std::optional<uint64_t> noiseInjectionHashSalt;
++#endif
+ };
+ 
+ #if HAVE(SCREEN_CAPTURE_KIT)
+@@ -6942,7 +6963,11 @@ using WebCore::GlyphBufferGlyph = CGGlyph
  #else
  using WebCore::GlyphBufferGlyph = WebCore::Glyph
  #endif
@@ -163042,7 +163381,7 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..be120d8d8952db1a77aa607dc0c5aaa5
  
  enum class WebCore::ContentExtensionDefaultEnablement : bool
  using WebCore::ContentExtensionEnablement = std::pair<WebCore::ContentExtensionDefaultEnablement, HashSet<String>>;
-@@ -7052,11 +7071,17 @@ struct WebCore::OwnerPermissionsPolicyData {
+@@ -7052,11 +7077,17 @@ struct WebCore::OwnerPermissionsPolicyData {
      SyncXHR,
      Fullscreen,
      WebShare,
@@ -163060,7 +163399,7 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..be120d8d8952db1a77aa607dc0c5aaa5
  #if ENABLE(WEB_AUTHN)
      PublickeyCredentialsGetRule,
      DigitalCredentialsGetRule,
-@@ -7074,7 +7099,9 @@ struct WebCore::OwnerPermissionsPolicyData {
+@@ -7074,7 +7105,9 @@ struct WebCore::OwnerPermissionsPolicyData {
  
  class WebCore::PermissionsPolicy {
      WebCore::PermissionsPolicy::InheritedPolicy inheritedPolicy()
@@ -287463,7 +287802,7 @@ index 35624f0bb624ed0773b1932c34e2d727487fcf10..8234618c93c537077c74b89ad442cd1f
      CookiesAdded(String host, Vector<WebCore::Cookie> cookies);
      CookiesDeleted(String host, Vector<WebCore::Cookie> cookies);
 diff --git a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
-index 0addc07206a58350cd367088262515145ef5b78f..2a5fc78323daf6664e12c8ab5824c63eed9738d1 100644
+index 0addc07206a58350cd367088262515145ef5b78f..84bf6c7ecb4502c6d5b89dffdd5b3b5f9d29e75b 100644
 --- a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
 +++ b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
 @@ -26,6 +26,11 @@
@@ -287525,7 +287864,20 @@ index 0addc07206a58350cd367088262515145ef5b78f..2a5fc78323daf6664e12c8ab5824c63e
              if (auto* extensionControllerProxy = webPage->webExtensionControllerProxy())
                  parameters.pageHasLoadedWebExtensions = extensionControllerProxy->hasLoadedContexts();
  #endif
-@@ -494,6 +514,9 @@ void WebLoaderStrategy::scheduleLoadFromNetworkProcess(ResourceLoader& resourceL
+@@ -438,6 +458,12 @@ static void addParametersShared(const LocalFrame* frame, NetworkResourceLoadPara
+ 
+     auto advancedPrivacyProtections = policySourceDocumentLoader ? policySourceDocumentLoader->advancedPrivacyProtections() : mainFrame->advancedPrivacyProtections();
+     parameters.advancedPrivacyProtections = advancedPrivacyProtections;
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #538): a service worker started for
++    // a navigation reads with the page's salt.
++    if (policySourceDocumentLoader)
++        parameters.noiseInjectionHashSalt = policySourceDocumentLoader->noiseInjectionHashSalt();
++#endif
+ 
+     if (isMainFrameNavigation)
+         parameters.linkPreconnectEarlyHintsEnabled = mainFrame->settings().linkPreconnectEarlyHintsEnabled();
+@@ -494,6 +520,9 @@ void WebLoaderStrategy::scheduleLoadFromNetworkProcess(ResourceLoader& resourceL
      loadParameters.serviceWorkersMode = resourceLoader.options().loadedFromOpaqueSource == LoadedFromOpaqueSource::No ? resourceLoader.options().serviceWorkersMode : ServiceWorkersMode::None;
      loadParameters.serviceWorkerRegistrationIdentifier = resourceLoader.options().serviceWorkerRegistrationIdentifier;
      loadParameters.workerIdentifier = resourceLoader.options().workerIdentifier;
@@ -287535,7 +287887,7 @@ index 0addc07206a58350cd367088262515145ef5b78f..2a5fc78323daf6664e12c8ab5824c63e
      loadParameters.httpHeadersToKeep = resourceLoader.options().httpHeadersToKeep;
      if (resourceLoader.options().navigationPreloadIdentifier)
          loadParameters.navigationPreloadIdentifier = resourceLoader.options().navigationPreloadIdentifier;
-@@ -521,6 +544,10 @@ void WebLoaderStrategy::scheduleLoadFromNetworkProcess(ResourceLoader& resourceL
+@@ -521,6 +550,10 @@ void WebLoaderStrategy::scheduleLoadFromNetworkProcess(ResourceLoader& resourceL
  #endif
  
      if (document) {
@@ -287546,7 +287898,7 @@ index 0addc07206a58350cd367088262515145ef5b78f..2a5fc78323daf6664e12c8ab5824c63e
          loadParameters.frameURL = document->url();
  #if ENABLE(CONTENT_EXTENSIONS) || (ENABLE(CONTENT_FILTERING) && HAVE(WEBCONTENTRESTRICTIONS))
      if (RefPtr page = document->page())
-@@ -812,7 +839,7 @@ WebLoaderStrategy::SyncLoadResult WebLoaderStrategy::loadDataURLSynchronously(co
+@@ -812,7 +845,7 @@ WebLoaderStrategy::SyncLoadResult WebLoaderStrategy::loadDataURLSynchronously(co
      return result;
  }
  
@@ -287555,7 +287907,7 @@ index 0addc07206a58350cd367088262515145ef5b78f..2a5fc78323daf6664e12c8ab5824c63e
  {
      auto* webFrameLoaderClient = dynamicDowncast<WebLocalFrameLoaderClient>(frameLoader.client());
      auto* webFrame = webFrameLoaderClient ? &webFrameLoaderClient->webFrame() : nullptr;
-@@ -827,12 +854,16 @@ std::optional<WebLoaderStrategy::SyncLoadResult> WebLoaderStrategy::tryLoadingSy
+@@ -827,12 +860,16 @@ std::optional<WebLoaderStrategy::SyncLoadResult> WebLoaderStrategy::tryLoadingSy
      LOG_WITH_STREAM(NetworkScheduling, stream << "(WebProcess) WebLoaderStrategy::scheduleLoad, sync load to URL '"_s << request.url().string() << "' will be handled by a UIProcess URL scheme handler."_s);
  
      SyncLoadResult result;
@@ -287574,7 +287926,7 @@ index 0addc07206a58350cd367088262515145ef5b78f..2a5fc78323daf6664e12c8ab5824c63e
  {
      RefPtr webFrameLoaderClient = dynamicDowncast<WebLocalFrameLoaderClient>(frameLoader.client());
      RefPtr webFrame = webFrameLoaderClient ? &webFrameLoaderClient->webFrame() : nullptr;
-@@ -878,7 +909,7 @@ void WebLoaderStrategy::loadResourceSynchronously(FrameLoader& frameLoader, WebC
+@@ -878,7 +915,7 @@ void WebLoaderStrategy::loadResourceSynchronously(FrameLoader& frameLoader, WebC
          return;
      }
  
@@ -287583,7 +287935,7 @@ index 0addc07206a58350cd367088262515145ef5b78f..2a5fc78323daf6664e12c8ab5824c63e
          WEBLOADERSTRATEGY_WITH_FRAMELOADER_RELEASE_LOG_ERROR("loadResourceSynchronously: failed calling tryLoadingSynchronouslyUsingURLSchemeHandler (error=%d)", syncLoadResult->error.errorCode());
          error = WTF::move(syncLoadResult->error);
          response = WTF::move(syncLoadResult->response);
-@@ -903,6 +934,13 @@ void WebLoaderStrategy::loadResourceSynchronously(FrameLoader& frameLoader, WebC
+@@ -903,6 +940,13 @@ void WebLoaderStrategy::loadResourceSynchronously(FrameLoader& frameLoader, WebC
      loadParameters.shouldClearReferrerOnHTTPSToHTTPRedirect = shouldClearReferrerOnHTTPSToHTTPRedirect(webFrame ? protect(webFrame->coreLocalFrame()).get() : nullptr);
  
      loadParameters.options = options;
@@ -287597,7 +287949,7 @@ index 0addc07206a58350cd367088262515145ef5b78f..2a5fc78323daf6664e12c8ab5824c63e
      loadParameters.sourceOrigin = document->securityOrigin();
      loadParameters.topOrigin = document->topOrigin();
      if (!document->shouldBypassMainWorldContentSecurityPolicy()) {
-@@ -954,6 +992,27 @@ void WebLoaderStrategy::browsingContextRemoved(LocalFrame& frame)
+@@ -954,6 +998,27 @@ void WebLoaderStrategy::browsingContextRemoved(LocalFrame& frame)
      networkProcessConnection->connection().send(Messages::NetworkConnectionToWebProcess::BrowsingContextRemoved(page->webPageProxyIdentifier(), page->identifier(), frame.frameID()), 0);
  }
  
