@@ -64,6 +64,10 @@ public final class WPEServiceConnection implements ServiceConnection {
         this.listener = listener;
     }
 
+    // Summit's hardened mode (#519): the web process starts in Lockdown Mode (no JIT, no WebAssembly).
+    private boolean lockdown;
+    public void setLockdown(boolean lockdown) { this.lockdown = lockdown; }
+
     public long getPid() { return pid; }
     public @NonNull WPEProcessType getProcessType() { return processType; }
 
@@ -105,6 +109,7 @@ public final class WPEServiceConnection implements ServiceConnection {
         Bundle bundle = new Bundle();
         bundle.putLong("pid", pid);
         bundle.putParcelable("fd", fd);
+        bundle.putBoolean("lockdown", lockdown);
         parcelFd = null;
 
         IWPEServiceHost serviceHost = new IWPEServiceHost.Stub() {

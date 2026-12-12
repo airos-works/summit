@@ -26,11 +26,13 @@ constexpr char kScriptSites[] =
 using SetSitePolicyFunction = void (*)(void* session, const char* site, int32_t value);
 using SetScriptHostsFunction = void (*)(const char* const* sites);
 using GetSaltFunction = uint64_t (*)(void* session, const char* uri);
+using SetHardenedSitePolicyFunction = void (*)(void* session, const char* site, int32_t value);
 
 struct Engine {
     SetSitePolicyFunction setSitePolicy = nullptr;
     SetScriptHostsFunction setScriptHosts = nullptr;
     GetSaltFunction getSalt = nullptr;
+    SetHardenedSitePolicyFunction setHardenedSitePolicy = nullptr;
 };
 
 const Engine& engine()
@@ -42,6 +44,8 @@ const Engine& engine()
             e.setSitePolicy = reinterpret_cast<SetSitePolicyFunction>(dlsym(webkit, "webkit_summit_fingerprinting_set_site_policy"));
             e.setScriptHosts = reinterpret_cast<SetScriptHostsFunction>(dlsym(webkit, "webkit_summit_fingerprinting_set_script_hosts"));
             e.getSalt = reinterpret_cast<GetSaltFunction>(dlsym(webkit, "webkit_summit_fingerprinting_get_salt"));
+            // Hardened mode (#456, #519), in the same engine file.
+            e.setHardenedSitePolicy = reinterpret_cast<SetHardenedSitePolicyFunction>(dlsym(webkit, "webkit_summit_hardened_set_site_policy"));
         }
         if (!e.setSitePolicy || !e.setScriptHosts || !e.getSalt)
             __android_log_print(ANDROID_LOG_WARN, "Summit", "the engine has no fingerprinting protection");
@@ -86,6 +90,16 @@ SUMMIT_FP_JNI(jint, giveScriptSites)(JNIEnv*, jclass)
     list.push_back(nullptr);
     engine().setScriptHosts(list.data());
     return static_cast<jint>(sites.size());
+}
+
+// Hardened mode (#456, #519: WebKit's Lockdown Mode, its own web process
+// without the JIT and WebAssembly) for a session's main-frame http(s)
+// navigations: site "*" (1 everywhere, -1 not) or a site (1 on, 0 off, -1
+// forgotten), as air/OS's SetSitePermission("hardened", ...).
+SUMMIT_FP_JNI(void, setHardenedSitePolicy)(JNIEnv* env, jclass, jlong session, jstring site, jint value)
+{
+    if (session && engine().setHardenedSitePolicy)
+        engine().setHardenedSitePolicy(reinterpret_cast<void*>(session), ToString(env, site).c_str(), value);
 }
 
 // The noise salt the session's next load of url gets: 0 when it is not

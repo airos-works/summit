@@ -96,7 +96,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     for (i in 0 until all.length()) {
       val entry = all.getJSONArray(i)
       // Fingerprinting's are given by Fingerprinting (core SitePolicies covers the shields).
-      if (entry.getString(1) == "fingerprinting") continue
+      if (entry.getString(1) == "fingerprinting" || entry.getString(1) == "hardened") continue
       ContentBlockerNative.setSitePolicy(entry.getString(1), entry.getString(0), entry.getInt(2))
     }
   }
@@ -118,6 +118,8 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       val entry = policies.getJSONArray(i)
       // Fingerprinting protection keeps its own choices per session (#350).
       if (entry.getString(0) == "fingerprinting") browser.fingerprinting.applyShieldPolicy(site, entry.getInt(1))
+      // Hardened mode is given per session (#519).
+      else if (entry.getString(0) == "hardened") browser.hardened.applyShieldPolicy(site, entry.getInt(1))
       else ContentBlockerNative.setSitePolicy(entry.getString(0), site, entry.getInt(1))
     }
     return true

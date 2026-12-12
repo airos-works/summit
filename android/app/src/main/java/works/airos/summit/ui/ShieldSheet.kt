@@ -201,6 +201,15 @@ private fun SiteProtections(browser: Browser, tab: Tab, site: String, generation
   SiteSwitch("Block scripts", "The site's pages run no JavaScript; some may not work.", own.optBoolean("scriptsOff")) {
     onChange("javascript", if (it) 0 else -1)
   }
+  // Hardened mode (#519, as Linux's shield): on or off here, back to Settings' choice where that is what was asked for.
+  val hardened = browser.hardened
+  if (hardened.applies(tab)) {
+    val hardenedEverywhere = hardened.everywhere()
+    SiteSwitch("Hardened mode", "No JavaScript compiler, WebAssembly, WebGL or other risky features; slower, and some " +
+      "sites may not work.", remember(tab.url, generation) { hardened.isOn(tab) }) {
+      onChange("hardened", if (it) (if (hardenedEverywhere) -1 else 1) else (if (hardenedEverywhere) 0 else -1))
+    }
+  }
   val httpsState = when {
     own.optBoolean("httpAllowed") -> "Not secure: http allowed for this site until Summit closes."
     tab.url.startsWith("https://") -> "This page came over a secure connection (HTTPS)."

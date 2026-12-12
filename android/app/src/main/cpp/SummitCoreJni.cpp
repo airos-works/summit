@@ -374,6 +374,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "extensionDeveloperMode") value = flag(gProfile.extensionDeveloperMode);
     else if (key == "recordDownloadOrigin") value = flag(gProfile.recordDownloadOrigin);
     else if (key == "globalPrivacyControl") value = flag(gProfile.network.gpc);
+    else if (key == "hardenedEverywhere") value = flag(gProfile.hardenedEverywhere);
     return ToJava(env, value);
 }
 
@@ -406,6 +407,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "extensionDeveloperMode") gProfile.extensionDeveloperMode = on;
     else if (key == "recordDownloadOrigin") gProfile.recordDownloadOrigin = on;
     else if (key == "globalPrivacyControl") gProfile.network.gpc = on;
+    else if (key == "hardenedEverywhere") gProfile.hardenedEverywhere = on;
     else if (key == "contentBlocking") {
         // Preferences › Privacy › Block trackers and ads (#318, #346).
         auto level = summit::contentblocker::ParseLevel(value);
@@ -615,7 +617,8 @@ SUMMIT_JNI(jstring, shieldChoices)(JNIEnv* env, jclass, jstring originString)
     const auto choices = gProfile.ShieldChoices(site);
     return ToJava(env, json({ { "site", site }, { "off", choices.shields.off }, { "blocking", choices.shields.blocking },
         { "blockerOff", choices.blockerOff }, { "cookieNoticesShown", choices.shields.cookieNoticesShown },
-        { "scriptsOff", choices.shields.scriptsOff }, { "httpsOnly", choices.shields.httpsOnly } }).dump());
+        { "scriptsOff", choices.shields.scriptsOff }, { "httpsOnly", choices.shields.httpsOnly },
+        { "hardened", choices.shields.hardened }, { "hardenedOff", choices.shields.hardenedOff } }).dump());
 }
 
 // A change from the shield panel (core ApplyShieldChange's permission and

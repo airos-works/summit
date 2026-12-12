@@ -11,6 +11,8 @@ object FingerprintingNative {
   @JvmStatic external fun setSitePolicy(session: Long, site: String, value: Int)
   @JvmStatic external fun giveScriptSites(): Int
   @JvmStatic external fun salt(session: Long, url: String): Long
+  // Hardened mode (#519): site "*" or a site, 1 on, 0 off, -1 the default.
+  @JvmStatic external fun setHardenedSitePolicy(session: Long, site: String, value: Int)
 }
 
 /**

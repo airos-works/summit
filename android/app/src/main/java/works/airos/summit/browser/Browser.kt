@@ -120,6 +120,7 @@ class Browser private constructor(private val appContext: Context) {
   val extensions = works.airos.summit.extensions.Extensions(appContext, this)
   /** Fingerprinting protection (#350, as air/OS's #322 and #323). */
   val fingerprinting = Fingerprinting()
+  val hardened = Hardened()
   /** The built-in ad and tracker blocker (#346, the same lists and rules as air/OS's). */
   val contentBlocker = ContentBlocker(appContext, this)
   /** Clearing and forgetting, link tracking protection, HTTPS-Only and Block scripts (#529). */
@@ -849,6 +850,7 @@ class Browser private constructor(private val appContext: Context) {
       it.isTrackingPreventionEnabled = true
       // Its own noise secret and choices, from the profile's (a new private session reads other values).
       fingerprinting.contextCreated(it, isPrivate = true)
+      hardened.contextCreated(it, isPrivate = true)
       // The proxy an extension set for private windows (proxy.settings).
       extensions.privateSessionCreated(it.networkSessionHandle)
       // The blocker covers private tabs too (its lists apply to every page of the engine).
@@ -860,6 +862,7 @@ class Browser private constructor(private val appContext: Context) {
       normalContext = it
       it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
       fingerprinting.contextCreated(it, isPrivate = false)
+      hardened.contextCreated(it, isPrivate = false)
       // Before any page is made with the session: pages get the extensions when made.
       extensions.start(it.networkSessionHandle)
       // The blocker's lists compiled at an earlier start, from the first page on (both contexts).
@@ -872,6 +875,7 @@ class Browser private constructor(private val appContext: Context) {
     privateContext?.destroy()
     privateContext = null
     fingerprinting.privateContextEnded()
+    hardened.privateContextEnded()
     if (showingPrivate && selected?.private != true) showingPrivate = false
   }
 

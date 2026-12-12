@@ -154474,10 +154474,10 @@ index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..efb4a4f32ca2e0ebd4ad512ddbba36df0b3293da
+index 0000000000000000000000000000000000000000..b0586d98ce83058902617aee978e5e22b7d8afd2
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,253 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -154639,15 +154639,6 @@ index 0000000000000000000000000000000000000000..efb4a4f32ca2e0ebd4ad512ddbba36df
 +{
 +    ASSERT(RunLoop::isMain());
 +    RefPtr<API::WebsitePolicies> policies = given;
-+#if OS(ANDROID)
-+    // Not on Android yet: its process manager (WPEProcessManagerAndroid)
-+    // cannot start a web process with --lockdown, which would then keep the
-+    // JIT and WebAssembly.
-+    UNUSED_PARAM(session);
-+    UNUSED_PARAM(page);
-+    UNUSED_PARAM(action);
-+    return policies;
-+#else
 +    // Main-frame http(s) navigations of pages that are not an extension's, as
 +    // on air/OS (WebView.cpp); frames go where their page's restrictions say.
 +    if (!action.targetFrame() || !action.targetFrame()->isMainFrame() || isExtensionPage(page))
@@ -154661,7 +154652,6 @@ index 0000000000000000000000000000000000000000..efb4a4f32ca2e0ebd4ad512ddbba36df
 +    policies = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
 +    policies->setLockdownModeEnabled(true);
 +    return policies;
-+#endif
 +}
 +
 +} // namespace WebKit
@@ -224477,10 +224467,24 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  
  #if ENABLE(DEVELOPER_MODE)
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
-index 712700e62fafc5cc14f44ada42953142a9da0acb..7404560dff99b448725713ec3efae73292b95eb9 100644
+index 712700e62fafc5cc14f44ada42953142a9da0acb..2ad30cfc5c33008639e53378742f5c8888695588 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
-@@ -166,6 +166,16 @@ void ProcessLauncher::launchProcess()
+@@ -110,6 +110,13 @@ void ProcessLauncher::launchProcess()
+ 
+         WPEProcessLaunchOptions* options = wpe_process_launch_options_new(processType,
+             static_cast<guint64>(m_launchOptions.processIdentifier.toUInt64()), webkitSocketPair.client.value());
++#if USE(SUMMIT)
++        // Lockdown Mode (summit#456, #519): the service's web process gets
++        // --lockdown from WPEProcessManagerAndroid, as the unix launcher's
++        // below, and sets JavaScriptCore up without the JIT and WebAssembly.
++        wpe_process_launch_options_set_lockdown(options, m_launchOptions.processType == ProcessLauncher::ProcessType::Web
++            && m_launchOptions.extraInitializationData.get<HashTranslatorASCIILiteral>("enable-lockdown-mode"_s) == "1"_s);
++#endif
+         GUniqueOutPtr<GError> error;
+         m_processID = wpe_process_manager_launch(processManager, options, &error.outPtr());
+         wpe_process_launch_options_free(options);
+@@ -166,6 +173,16 @@ void ProcessLauncher::launchProcess()
      realExecutablePath = FileSystem::fileSystemRepresentation(executablePath);
      unsigned nargs = 4; // size of the argv array for g_spawn_async()
  
@@ -224497,7 +224501,7 @@ index 712700e62fafc5cc14f44ada42953142a9da0acb..7404560dff99b448725713ec3efae732
  #if ENABLE(DEVELOPER_MODE)
      Vector<UTF8CString> prefixArgs;
      if (!m_launchOptions.processCmdPrefix.isNull()) {
-@@ -191,6 +201,10 @@ void ProcessLauncher::launchProcess()
+@@ -191,6 +208,10 @@ void ProcessLauncher::launchProcess()
      argv[i++] = const_cast<char*>(realExecutablePath.legacyCStringPointer());
      argv[i++] = processIdentifier.get();
      argv[i++] = webkitSocket.get();
@@ -255589,6 +255593,73 @@ index 815c718c3b29680e11d35b141e370dbcc71628ae..42c9202d3effacb6809ed165d61d0194
  }
  
  /**
+diff --git a/Source/WebKit/WPEPlatform/wpe/WPEProcessManager.cpp b/Source/WebKit/WPEPlatform/wpe/WPEProcessManager.cpp
+index 2880c9bc3a7dd86fb1ec55274cc1d0fba1e271b5..fdbea6d0cc824d5c74bc3cae509a40d28085d6f7 100644
+--- a/Source/WebKit/WPEPlatform/wpe/WPEProcessManager.cpp
++++ b/Source/WebKit/WPEPlatform/wpe/WPEProcessManager.cpp
+@@ -41,6 +41,9 @@ struct _WPEProcessLaunchOptions {
+     WPEProcessType processType;
+     guint64 processID;
+     int ipcSocketFD;
++#if USE(SUMMIT)
++    gboolean lockdown;
++#endif
+ };
+ 
+ /**
+@@ -154,6 +157,37 @@ int wpe_process_launch_options_get_ipc_socket_fd(WPEProcessLaunchOptions* option
+     return options->ipcSocketFD;
+ }
+ 
++#if USE(SUMMIT)
++/**
++ * wpe_process_launch_options_set_lockdown:
++ * @options: a #WPEProcessLaunchOptions
++ * @lockdown: whether the web process runs in Lockdown Mode
++ *
++ * Summit's hardened mode (summit#456, #519): the web process must set
++ * JavaScriptCore up without the JIT and WebAssembly before its first VM,
++ * as the unix launcher's `--lockdown` argument asks.
++ */
++void wpe_process_launch_options_set_lockdown(WPEProcessLaunchOptions* options, gboolean lockdown)
++{
++    g_return_if_fail(options);
++
++    options->lockdown = lockdown;
++}
++
++/**
++ * wpe_process_launch_options_get_lockdown:
++ * @options: a #WPEProcessLaunchOptions
++ *
++ * Returns: whether the web process runs in Lockdown Mode.
++ */
++gboolean wpe_process_launch_options_get_lockdown(WPEProcessLaunchOptions* options)
++{
++    g_return_val_if_fail(options, FALSE);
++
++    return options->lockdown;
++}
++#endif
++
+ /**
+  * WPEProcessManager:
+  *
+diff --git a/Source/WebKit/WPEPlatform/wpe/WPEProcessManager.h b/Source/WebKit/WPEPlatform/wpe/WPEProcessManager.h
+index d98dc9c5f06a2c621fab367944d240b8c666c17f..1fcf225b149dea81b84f99639e913f5e3657ce64 100644
+--- a/Source/WebKit/WPEPlatform/wpe/WPEProcessManager.h
++++ b/Source/WebKit/WPEPlatform/wpe/WPEProcessManager.h
+@@ -62,6 +62,10 @@ WPE_API void                     wpe_process_launch_options_free              (W
+ WPE_API WPEProcessType           wpe_process_launch_options_get_process_type  (WPEProcessLaunchOptions  *options);
+ WPE_API guint64                  wpe_process_launch_options_get_process_id    (WPEProcessLaunchOptions  *options);
+ WPE_API int                      wpe_process_launch_options_get_ipc_socket_fd (WPEProcessLaunchOptions  *options);
++/* Summit's hardened mode (summit#456, #519). */
++WPE_API void                     wpe_process_launch_options_set_lockdown      (WPEProcessLaunchOptions  *options,
++                                                                               gboolean                  lockdown);
++WPE_API gboolean                 wpe_process_launch_options_get_lockdown      (WPEProcessLaunchOptions  *options);
+ 
+ #define WPE_PROCESS_MANAGER_ERROR (wpe_process_manager_error_quark())
+ 
 diff --git a/Source/WebKit/WPEPlatform/wpe/WPEScreenSyncObserver.cpp b/Source/WebKit/WPEPlatform/wpe/WPEScreenSyncObserver.cpp
 index 0f35180a3ebf7b657e4474dd465b4c656259a27b..619687b9305efc48087985bff1d4953f904817a2 100644
 --- a/Source/WebKit/WPEPlatform/wpe/WPEScreenSyncObserver.cpp

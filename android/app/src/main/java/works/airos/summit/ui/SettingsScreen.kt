@@ -108,6 +108,7 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       SecureDnsSettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       FingerprintingSettings(browser)
+      HardenedSettings(browser)
       if (browser.torAvailable) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         TorSettings(browser)

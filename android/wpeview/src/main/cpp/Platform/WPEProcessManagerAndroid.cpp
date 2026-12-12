@@ -22,6 +22,7 @@
 #include "Logging.h"
 #include "WPERuntime.h"
 
+#include <dlfcn.h>
 #include <unistd.h>
 
 struct _WPEProcessManagerAndroid {
@@ -54,7 +55,15 @@ static guint64 wpeProcessManagerAndroidLaunch(WPEProcessManager*, WPEProcessLaun
         return 0;
     }
 
-    if (!wpeRuntimeLaunchProcess(static_cast<int64_t>(processId), static_cast<int>(processType), ipcSocketFD)) {
+    int typeArgument = static_cast<int>(processType);
+    // Summit's hardened mode (#519). Looked up, so that this builds with an engine whose headers do not declare it yet.
+    using GetLockdown = gboolean (*)(WPEProcessLaunchOptions*);
+    static auto getLockdown = reinterpret_cast<GetLockdown>(dlsym(RTLD_DEFAULT, "wpe_process_launch_options_get_lockdown"));
+    if (processType == ProcessType::WebProcess && getLockdown && getLockdown(options)) {
+        Logging::logDebug("WPEProcessManagerAndroid: the web process runs in Lockdown Mode (hardened mode)");
+        typeArgument |= processTypeLockdownFlag;
+    }
+    if (!wpeRuntimeLaunchProcess(static_cast<int64_t>(processId), typeArgument, ipcSocketFD)) {
         g_set_error(error, WPE_PROCESS_MANAGER_ERROR, WPE_PROCESS_MANAGER_ERROR_LAUNCH_FAILED,
             "Failed to launch process (type: %d)", static_cast<int>(processType));
         return 0;

@@ -74,6 +74,8 @@ void setupNativeEnvironment(JNIEnv* /*env*/, jclass /*klass*/, jstringArray envS
 
 void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint type, jint fileDesc) noexcept
 {
+    bool lockdown = (type & processTypeLockdownFlag) != 0;
+    type &= ~processTypeLockdownFlag;
     auto processType = static_cast<ProcessType>(type);
 
     // As this function can exclusively be called from JNI, we just
@@ -115,6 +117,9 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
     char arg3String[NUMBER_BUFFER_SIZE];
 
     int numArgs = 3;
+    // Summit's hardened mode (#519): Shared/unix/AuxiliaryProcessMain.cpp sets JavaScriptCore up without the JIT
+    // and WebAssembly before the first VM, and marks the process as Lockdown Mode's.
+    static char lockdownArgument[] = "--lockdown";
 
     if (processType != ProcessType::WebDriverProcess) {
         (void)snprintf(arg1String, NUMBER_BUFFER_SIZE, "%" PRIu64, static_cast<uint64_t>(pid));
@@ -128,8 +133,9 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
         (void)snprintf(arg3String, NUMBER_BUFFER_SIZE, "--target=127.0.0.1:%d", static_cast<uint32_t>(pid));
     }
 
+    bool addLockdown = lockdown && processType == ProcessType::WebProcess;
     // TODO NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    auto argv = new char*[numArgs];
+    auto argv = new char*[numArgs + (addLockdown ? 1 : 0) + 1];
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast, cppcoreguidelines-owning-memory)
     argv[0] = const_cast<char*>(processName[static_cast<int>(processType)]);
     argv[1] = arg1String;
@@ -137,6 +143,11 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
     if (numArgs > 3) {
         argv[3] = arg3String;
     }
+    if (addLockdown) {
+        Logging::logDebug("initializeNativeMain(): Lockdown Mode (hardened mode)");
+        argv[numArgs++] = lockdownArgument;
+    }
+    argv[numArgs] = nullptr;
 
     (*entrypoint)(numArgs, argv);
     // TODO NOLINTNEXTLINE(cppcoreguidelines-owning-memory)

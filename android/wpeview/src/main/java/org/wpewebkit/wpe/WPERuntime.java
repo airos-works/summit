@@ -181,7 +181,9 @@ public final class WPERuntime {
     @Keep
     @WorkerThread
     public void launchProcess(long pid, int type, int fd) {
-        WPEProcessType processType = WPEProcessType.fromValue(type);
+        // Summit's hardened mode (#519): EntryPoint.cpp's processTypeLockdownFlag.
+        boolean lockdown = (type & 0x100) != 0;
+        WPEProcessType processType = WPEProcessType.fromValue(type & 0xff);
         Log.d(LOGTAG, "launchProcess " + processType.name() + " (pid: " + pid + ", fd: " + fd + ")");
 
         int processSlot = auxiliaryProcesses.getFirstAvailableSlot(processType);
@@ -195,6 +197,7 @@ public final class WPERuntime {
 
             WPEServiceConnection serviceConnection =
                 new WPEServiceConnection(pid, processType, parcelFd, serviceConnectionDelegate);
+            serviceConnection.setLockdown(lockdown);
             if (!applicationContext.bindService(intent, serviceConnection,
                                                 Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT)) {
                 // The service never connects, so it is not registered, as it would keep its slot, and no service takes

@@ -410,6 +410,24 @@ profile format matches the compiler's.
   core's `NetworkSettings` gives private sessions. wpeview gives it with each
   main-frame navigation's website policies, beside the autoplay policy
   (`WebSettings.setGlobalPrivacyControl`).
+- **Hardened mode** (#519, #456; as air/OS and Linux): WebKit's Lockdown
+  Mode for a site's pages, in web processes of their own started without the
+  JavaScript JIT and WebAssembly (and without WebGL, WebGPU, Web Audio and
+  the other features Lockdown Mode turns off). Off by default; Settings ›
+  Privacy › *Hardened mode on every site*, and a switch in each site's shield
+  (normal tabs; private tabs follow the saved choices). The profile's
+  `hardenedEverywhere` and each site's `hardened` / `hardenedOff` are shared
+  with air/OS and Linux; `Hardened.kt` gives them to each context
+  (`webkit_summit_hardened_set_site_policy`, through `FingerprintingJni.cpp`),
+  and the engine applies them to main-frame http(s) navigations
+  (`summitHardenedNavigationPolicies`). Android's service processes are not
+  started with arguments, so the flag travels from the launch options
+  (`wpe_process_launch_options_set_lockdown`, `ProcessLauncherGLib.cpp`)
+  through wpeview's process type (bit `0x100`, `WPEProcessManagerAndroid.cpp`,
+  `WPERuntime`, the service's bind extras) to `--lockdown` in the web
+  process's `argv` (`Service/EntryPoint.cpp`). On the POCO C95 Pro a hardened
+  example.com has no `WebAssembly`, and a 30-million-step loop takes 2607 ms
+  against 142 ms with the JIT.
 - **Clearing and forgetting** (#529, as air/OS and Linux; `PrivacyJni.cpp`,
   `Privacy.kt`, `PrivacySettings.kt`). Settings › History and Data ›
   *Clear Browsing Data…* (also History's *Clear*) clears the last hour, 24

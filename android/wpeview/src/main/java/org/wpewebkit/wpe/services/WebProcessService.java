@@ -204,6 +204,7 @@ public class WebProcessService extends WPEService {
     protected void initializeServiceMain(long pid, @NonNull ParcelFileDescriptor parcelFd) {
         Log.d(LOGTAG,
               "initializeServiceMain() pid: " + pid + ", fd: " + parcelFd + ", native value: " + parcelFd.getFd());
-        initializeNativeMain(pid, WPEProcessType.WebProcess.getValue(), parcelFd.detachFd());
+        // Summit's hardened mode (#519): EntryPoint.cpp's processTypeLockdownFlag.
+        initializeNativeMain(pid, WPEProcessType.WebProcess.getValue() | (lockdown ? 0x100 : 0), parcelFd.detachFd());
     }
 }

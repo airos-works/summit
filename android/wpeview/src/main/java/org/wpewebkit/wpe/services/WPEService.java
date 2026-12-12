@@ -44,6 +44,9 @@ public abstract class WPEService extends Service {
     // Package-private: set from the binder inner class (avoids a synthetic accessor).
     static volatile @Nullable IWPEServiceHost currentServiceHost = null;
 
+    // Summit's hardened mode (#519): set before initializeServiceMain() for WebProcessService.
+    protected volatile boolean lockdown;
+
     private final IWPEService.Stub binder = new IWPEService.Stub() {
         private IWPEServiceHost serviceHost = null;
 
@@ -55,6 +58,7 @@ public abstract class WPEService extends Service {
             currentServiceHost = serviceHost;
 
             long pid = args.getLong("pid");
+            lockdown = args.getBoolean("lockdown", false);
             final ParcelFileDescriptor parcelFd;
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 parcelFd = args.getParcelable("fd", ParcelFileDescriptor.class);

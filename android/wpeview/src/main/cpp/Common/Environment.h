@@ -29,6 +29,10 @@ enum class ProcessType : jint {
     TypesCount = 3
 };
 
+// Summit's hardened mode (#519): added to a web process's type on its way from WPEProcessManagerAndroid to the
+// service (WPERuntime.launchProcess, WPEService, EntryPoint.cpp), which starts WebProcessMain with --lockdown.
+constexpr jint processTypeLockdownFlag = 0x100;
+
 namespace Environment {
 bool configureEnvironment(jstringArray envStringsArray) noexcept;
 } // namespace Environment

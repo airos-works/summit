@@ -74,6 +74,31 @@ fun FingerprintingSettings(browser: Browser) {
 }
 
 /**
+ * Settings › Privacy › Hardened mode (#519), as air/OS's and Linux's: on every site, or (the shield's switch) on the
+ * sites chosen there. From each page's next load.
+ */
+@Composable
+fun HardenedSettings(browser: Browser) {
+  val hardened = browser.hardened
+  var on by remember { mutableStateOf(hardened.everywhere()) }
+  Row(Modifier.fillMaxWidth().clickable {
+    on = !on
+    hardened.setEverywhere(on)
+  }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+      Text("Hardened mode on every site")
+      Text("Pages run without the JavaScript compiler, WebAssembly, WebGL and other risky features: safer, but " +
+        "slower and some sites break. Turn it on or off for a site in its shield.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Switch(checked = on, onCheckedChange = {
+      on = it
+      hardened.setEverywhere(it)
+    })
+  }
+}
+
+/**
  * The shield sheet's switch for the shown page's site (as air/OS's shield panel and Linux's offer it): protection off or
  * on again, from a reload. A private tab's choice lasts as long as its private session.
  */
