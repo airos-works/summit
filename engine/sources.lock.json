@@ -11,6 +11,6 @@
   },
   "patch": {
     "path": "engine/patches/0001-haiku-port.patch",
-    "sha256": "a69ecd0e6eedc702125c2e73a3c90b6ea420aacd26b34b7f3754a94adfe5aa51"
+    "sha256": "5402f878424997f3c8007f4dd55dd5df631e59a185974e16fe804584dfbc4efc"
   }
 }
