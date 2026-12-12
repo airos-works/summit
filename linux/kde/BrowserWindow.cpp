@@ -1,5 +1,6 @@
 // Summit for KDE: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "TileArea.h"
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
 
@@ -411,6 +412,19 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     layout->addWidget(m_translationBar);
     m_stack = new QStackedWidget(central);
     layout->addWidget(m_stack, 1);
+    {
+        TileArea::Callbacks callbacks;
+        callbacks.focus = [this](int64_t id) {
+            if (auto* tab = m_model->find(static_cast<uint64_t>(id)))
+                m_model->select(*tab);
+        };
+        callbacks.splitter = [this](size_t index, float position, const summit::TileRect& area) {
+            if (auto* tab = selectedTab())
+                m_model->moveTileSplitter(*tab, index, position, area);
+        };
+        m_tiles = new TileArea(std::move(callbacks), m_stack);
+        m_stack->addWidget(m_tiles);
+    }
 
     // Find bar.
     m_findBar = new QWidget(central);
@@ -528,6 +542,29 @@ BrowserWindow::BrowserWindow(bool isPrivate)
             if (auto* tab = m_model->find(id))
                 browser().setPinned(*tab, !tab->pinned());
         });
+        // Tab tiling (#336).
+        menu.addSeparator();
+        auto* tileWith = menu.addMenu(QStringLiteral("Tile with"));
+        for (const auto& other : m_model->tabs()) {
+            if (other.get() == tab)
+                continue;
+            QString label = qt(other->title().empty() ? (other->url().empty() ? std::string("New Tab") : other->url()) : other->title());
+            if (label.size() > 60)
+                label = label.left(57) + QStringLiteral("…");
+            const uint64_t otherId = other->id();
+            tileWith->addAction(label, this, [this, id, otherId] {
+                auto* anchor = m_model->find(id);
+                auto* tile = m_model->find(otherId);
+                if (anchor && tile)
+                    tileWithMessage(m_model->tile(*tile, *anchor));
+            });
+        }
+        tileWith->setEnabled(m_model->tabs().size() > 1);
+        auto* untile = menu.addAction(QStringLiteral("Untile Tab"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                m_model->untile(*tab);
+        });
+        untile->setEnabled(m_model->tilingOf(*tab) != nullptr);
         menu.addSeparator();
         auto* move = menu.addAction(QStringLiteral("Move Tab to New Window"), this, [this, id] {
             auto* tab = m_model->find(id);
@@ -751,6 +788,44 @@ void BrowserWindow::buildMenus()
             browser().zoom(*tab, 0);
     }, "zoom-original");
     view->addSeparator();
+    // Tab tiling (#336).
+    {
+        auto* tiling = view->addMenu(QStringLiteral("&Tiling"));
+        add(tiling, QStringLiteral("Tile with &Previous Tab"), {}, [this] {
+            auto* tab = selectedTab();
+            auto index = tab ? m_model->indexOf(*tab) : std::nullopt;
+            if (!index || !*index) {
+                tileWithMessage("There is no tab before this one.");
+                return;
+            }
+            tileWithMessage(m_model->tile(*tab, *m_model->tabs()[*index - 1]));
+        });
+        add(tiling, QStringLiteral("&Untile"), {}, [this] {
+            if (auto* tab = selectedTab())
+                m_model->endTiling(*tab);
+        });
+        tiling->addSeparator();
+        const std::pair<const char*, summit::TileArrangement> arrangements[] = { { "&Side by Side", summit::TileArrangement::SideBySide },
+            { "S&tacked", summit::TileArrangement::Stacked }, { "&Grid", summit::TileArrangement::Grid } };
+        for (const auto& [label, arrangement] : arrangements) {
+            const auto chosen = arrangement;
+            add(tiling, QString::fromUtf8(label), {}, [this, chosen] {
+                if (auto* tab = selectedTab())
+                    m_model->arrangeTiling(*tab, chosen);
+            });
+        }
+        tiling->addSeparator();
+        auto step = [this](int direction) {
+            auto* tab = selectedTab();
+            const auto* tiled = tab ? m_model->tilingOf(*tab) : nullptr;
+            if (tiled)
+                if (auto* next = m_model->find(static_cast<uint64_t>(summit::NextTile(*tiled, static_cast<int64_t>(tab->id()), direction))))
+                    m_model->select(*next);
+        };
+        add(tiling, QStringLiteral("&Next Tile"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_BracketRight) }, [step] { step(1); });
+        add(tiling, QStringLiteral("P&revious Tile"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_BracketLeft) }, [step] { step(-1); });
+    }
+    view->addSeparator();
     view->addAction(m_reader);
     m_viewSource = add(view, QStringLiteral("View Page &Source"), { QKeySequence(Qt::CTRL | Qt::Key_U) }, [this] {
         if (auto* tab = selectedTab()) {
@@ -944,7 +1019,17 @@ QWidget* BrowserWindow::container(const Tab& tab) const
 WebViewWidget* BrowserWindow::pageWidget(const Tab& tab) const
 {
     auto* box = container(tab);
-    return box ? box->findChild<WebViewWidget*>(QString(), Qt::FindDirectChildrenOnly) : nullptr;
+    if (!box)
+        return nullptr;
+    if (auto* page = box->findChild<WebViewWidget*>(QString(), Qt::FindDirectChildrenOnly))
+        return page;
+    // A tile's page is in the tile area (#336).
+    if (m_tiles) {
+        for (auto* page : m_tiles->findChildren<WebViewWidget*>(QString(), Qt::FindDirectChildrenOnly))
+            if (page->property(kTabId).toULongLong() == tab.id())
+                return page;
+    }
+    return nullptr;
 }
 
 // ---------------------------------------------------------------- updating
@@ -1114,6 +1199,63 @@ void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& 
         }
     });
     box->open();
+}
+
+void BrowserWindow::tilingChanged()
+{
+    applyTiling();
+}
+
+summit::TileRect BrowserWindow::tileAreaRect() const
+{
+    if (m_tiles->width() <= 1) {
+        const float margin = summit::kTileMargin;
+        return { margin, margin, static_cast<float>(m_stack->width() - 1) - margin, static_cast<float>(m_stack->height() - 1) - margin };
+    }
+    return m_tiles->area();
+}
+
+void BrowserWindow::tileWithMessage(const std::string& error)
+{
+    if (!error.empty())
+        statusBar()->showMessage(qt(error), 5000);
+}
+
+void BrowserWindow::applyTiling()
+{
+    if (!m_tiles)
+        return;
+    auto release = [this](int64_t id, QWidget* widget) {
+        // Back to its tab, when the tab is still this window's.
+        auto* tab = m_model->find(static_cast<uint64_t>(id));
+        auto* box = tab ? container(*tab) : nullptr;
+        if (box) {
+            widget->setParent(box);
+            box->layout()->addWidget(widget);
+            widget->show();
+        }
+    };
+    const auto* tiling = m_model->shownTiling();
+    Tab* selected = selectedTab();
+    if (!tiling || !selected) {
+        m_tiles->clear(release);
+        if (selected)
+            if (auto* box = container(*selected))
+                m_stack->setCurrentWidget(box);
+        return;
+    }
+    std::vector<QWidget*> widgets;
+    for (int64_t id : tiling->Tabs()) {
+        auto* tab = m_model->find(static_cast<uint64_t>(id));
+        auto* box = tab ? container(*tab) : nullptr;
+        // Only a page still in its tab, or already a tile.
+        auto* page = tab ? pageWidget(*tab) : nullptr;
+        widgets.push_back(box || page ? static_cast<QWidget*>(page) : nullptr);
+    }
+    m_tiles->setTiles(*tiling, widgets, static_cast<int64_t>(selected->id()), release);
+    m_stack->setCurrentWidget(m_tiles);
+    if (auto* page = pageWidget(*selected); page && !m_address->hasFocus())
+        page->setFocus();
 }
 
 void BrowserWindow::profilesChanged()
@@ -1635,6 +1777,9 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
 
 void BrowserWindow::tabRemoving(Tab& tab)
 {
+    // A tile's page goes with its tab.
+    if (auto* page = pageWidget(tab); page && page->parentWidget() == m_tiles)
+        delete page;
     int index = indexOf(tab);
     m_updatingTabs = true;
     if (index >= 0)
@@ -1722,7 +1867,10 @@ void BrowserWindow::pageCreated(Tab& tab)
     if (!box)
         return;
     auto* page = new WebViewWidget(tab.view(), box);
+    page->setProperty(kTabId, QVariant::fromValue<qulonglong>(tab.id()));
     box->layout()->addWidget(page);
+    if (m_model->tilingOf(tab))
+        applyTiling();
     connect(page, &WebViewWidget::navigationButton, this, [this](bool forward) {
         if (auto* tab = selectedTab())
             forward ? browser().goForward(*tab) : browser().goBack(*tab);

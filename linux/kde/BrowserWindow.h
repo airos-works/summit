@@ -109,6 +109,11 @@ public:
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
     void profilesChanged() override;
+    // Tab tiling (#336): the tile area shows the selected tab's tiling.
+    void tilingChanged() override;
+    summit::TileRect tileAreaRect() const override;
+    void applyTiling();
+    void tileWithMessage(const std::string& error);
     void showAutoFill(const summit::desktop::AutoFillList&) override;
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
@@ -163,6 +168,7 @@ private:
     QToolBar* m_toolbar = nullptr;
     ThemeTabBar* m_tabBar = nullptr;
     QStackedWidget* m_stack = nullptr;
+    class TileArea* m_tiles = nullptr; // a page of m_stack while tiles show
     QLineEdit* m_address = nullptr;
     QAction* m_addressAction = nullptr; // the address field's place in the toolbar
     QWidget* m_tabRow = nullptr; // the tabs, New Tab and the tab actions

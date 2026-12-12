@@ -166,6 +166,8 @@ void Startup(GApplication* application, gpointer)
         { "app.preferences", { "<Control>comma" } },
         { "app.clear-data", { "<Control><Shift>Delete" } },
         { "win.new-tab", { "<Control>t" } },
+        { "win.next-tile", { "<Control><Alt>bracketright" } },
+        { "win.previous-tile", { "<Control><Alt>bracketleft" } },
         { "win.close-tab", { "<Control>w", "<Control>F4" } },
         { "win.back", { "<Alt>Left", "Back" } },
         { "win.forward", { "<Alt>Right", "Forward" } },
@@ -225,6 +227,7 @@ void OpenFirstWindows(GApplication* application)
             if (i < saved.pinned)
                 Browser::shared().setPinned(tab, true);
         }
+        model.restoreTilings(saved.tilings);
         if (saved.selected < model.tabs().size())
             model.select(*model.tabs()[saved.selected]);
         window->present();

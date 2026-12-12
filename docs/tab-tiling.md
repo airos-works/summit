@@ -162,6 +162,26 @@ Revisit if extensions start using it.
 mode and frame). `tab_control` takes `tile` (`with`, `side`), `untile`,
 `arrange`, `follower` and `splitter` (index, position).
 
+## Linux
+
+The Linux shells tile too. docs/linux.md ("Tab tiling") covers what is there
+and what is not. The model lives in linux/common's `Window`. GNOME's
+`SummitTileArea` and KDE's `TileArea` lay out the tiles' page widgets with
+`TileFrames` and drag splitters with `MoveTileSplitter`.
+
+Checked on .93's Tesla P4 in the test container (12 Dec 2026), on GNOME and
+on KDE:
+
+- Two, three and four tiles.
+- Grid, and a splitter moved through MCP. Each page's viewport matched its
+  frame, for example 297×311 and 971×311.
+- Next Tile from the keyboard.
+- Untile, and closing a tile.
+- Restoring a session with a custom tiling.
+
+Not checked: pointer presses and splitter drags, because cage's virtual
+pointer delivered no events in the container.
+
 ## Tests
 
 `tests/TabTilingTests.cpp` (host, 53 checks): arrangements, frames that

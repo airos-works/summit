@@ -28,5 +28,8 @@ GtkWidget* summit_web_view_widget_new(WebKitWebView* web_view);
 WebKitWebView* summit_web_view_widget_get_web_view(SummitWebViewWidget* widget);
 // Where the pointer was last over the widget (for menus the page opens).
 void summit_web_view_widget_get_pointer(SummitWebViewWidget* widget, double* x, double* y);
+// Whether frames may go to the compositor as a subsurface (on by default).
+// Off for tiles (#336): an offloaded frame did not follow a tile's resize.
+void summit_web_view_widget_set_offload(SummitWebViewWidget* widget, gboolean enabled);
 
 G_END_DECLS

@@ -862,6 +862,11 @@ static gboolean viewGtkRenderBuffer(WPEView* wpeView, WPEBuffer* buffer, const W
         wpe_view_buffer_released(wpeView, buffer);
         return TRUE;
     }
+    static const bool trace = g_getenv("SUMMIT_TRACE_FRAMES");
+    if (trace)
+        g_message("Summit: frame %p %dx%d for widget %dx%d mapped %d damage %u", static_cast<void*>(view->widget), wpe_buffer_get_width(buffer),
+            wpe_buffer_get_height(buffer), gtk_widget_get_width(GTK_WIDGET(view->widget)), gtk_widget_get_height(GTK_WIDGET(view->widget)),
+            gtk_widget_get_mapped(GTK_WIDGET(view->widget)), nDamage);
     summitWebViewWidgetPresentBuffer(view->widget, buffer, damage, nDamage);
     return TRUE;
 }
@@ -944,7 +949,10 @@ static GdkTexture* textureForBuffer(SummitWebViewWidget* widget, WPEBuffer* buff
             gdk_dmabuf_texture_builder_set_offset(builder, i, wpe_buffer_dma_buf_get_offset(dmabuf, i));
         }
         // What changed since the frame shown now, so GTK redraws only that.
-        if (widget->texture && damage && nDamage) {
+        // Only against a frame of the same size: after a resize (a tile's
+        // splitter, #336) GTK kept showing the old frame for every later one.
+        if (widget->texture && damage && nDamage && gdk_texture_get_width(widget->texture) == width
+            && gdk_texture_get_height(widget->texture) == height) {
             gdk_dmabuf_texture_builder_set_update_texture(builder, widget->texture);
             cairo_region_t* region = cairo_region_create();
             for (guint i = 0; i < nDamage; ++i) {
@@ -1446,4 +1454,15 @@ void summit_web_view_widget_get_pointer(SummitWebViewWidget* widget, double* x, 
     g_return_if_fail(SUMMIT_IS_WEB_VIEW_WIDGET(widget));
     *x = widget->lastX;
     *y = widget->lastY;
+}
+
+void summit_web_view_widget_set_offload(SummitWebViewWidget* widget, gboolean enabled)
+{
+#if GTK_CHECK_VERSION(4, 14, 0)
+    if (GTK_IS_GRAPHICS_OFFLOAD(widget->offload))
+        gtk_graphics_offload_set_enabled(GTK_GRAPHICS_OFFLOAD(widget->offload), enabled ? GTK_GRAPHICS_OFFLOAD_ENABLED : GTK_GRAPHICS_OFFLOAD_DISABLED);
+#else
+    (void)widget;
+    (void)enabled;
+#endif
 }

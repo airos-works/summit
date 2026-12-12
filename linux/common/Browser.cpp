@@ -314,11 +314,23 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
             fDelegate->tabChanged(*candidate, HighlightChanged);
     }
     if (fSelected != &tab) {
+        const summit::TabTiling* before = shownTiling();
         fSelected = &tab;
         tab.fLastShown = NowMs();
         fBrowser->ensurePage(tab);
+        // The tiles beside it are on screen too (#336).
+        if (const auto* tiling = shownTiling()) {
+            for (int64_t id : tiling->Tabs()) {
+                if (Tab* tile = find(static_cast<uint64_t>(id))) {
+                    tile->fLastShown = tab.fLastShown;
+                    fBrowser->ensurePage(*tile);
+                }
+            }
+        }
         if (fDelegate)
             fDelegate->tabSelected(tab);
+        if (fDelegate && (before || shownTiling()))
+            fDelegate->tilingChanged();
         fBrowser->tabsChanged();
         // Later: this may run inside an engine callback (a page opening a
         // window) whose own page must not be destroyed under it.
@@ -353,6 +365,8 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
     if (!fPrivate && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty())
         fBrowser->recordClosed({ summit::PageRecord { tab.restorableURL(), tab.fTitle } }, false, *index);
     bool wasSelected = fSelected == &tab;
+    // A closed tile's neighbour is focused (#336).
+    Tab* neighbour = tilingOf(tab) ? dropTile(tab) : nullptr;
     if (fDelegate) {
         fRemoving = &tab;
         fDelegate->tabRemoving(tab);
@@ -373,7 +387,9 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
             // The tab to the right, as other browsers do, or else the last.
             // A tab its opener made goes back to the opener.
             // An extension's successor (Firefox's successorTabId) first.
-            Tab* next = owned->fSuccessor ? find(owned->fSuccessor) : nullptr;
+            Tab* next = neighbour;
+            if (!next && owned->fSuccessor)
+                next = find(owned->fSuccessor);
             if (!next && owned->fOpenerId)
                 next = find(owned->fOpenerId);
             if (!next)
@@ -385,6 +401,8 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
         }
     }
     owned.reset();
+    if (neighbour && fDelegate)
+        fDelegate->tilingChanged();
     fBrowser->tabsChanged();
     if (fTabs.empty() && !fClosing && fDelegate)
         fDelegate->requestClose();
@@ -455,6 +473,236 @@ void Window::move(Tab& tab, size_t index)
     if (fBrowser->fExtensions)
         fBrowser->fExtensions->syncTabs(this, &tab);
     fBrowser->saveSoon();
+}
+
+// ---------------------------------------------------------------- tab tiling (#336)
+
+summit::TabTiling* Window::tilingOf(uint64_t tab)
+{
+    for (auto& tiling : fTilings)
+        if (tiling.Contains(static_cast<int64_t>(tab)))
+            return &tiling;
+    return nullptr;
+}
+
+const summit::TabTiling* Window::tilingOf(const Tab& tab) const
+{
+    for (auto& tiling : fTilings)
+        if (tiling.Contains(static_cast<int64_t>(tab.id())))
+            return &tiling;
+    return nullptr;
+}
+
+const summit::TabTiling* Window::shownTiling() const
+{
+    return fSelected ? tilingOf(*fSelected) : nullptr;
+}
+
+bool Window::onScreen(const Tab& tab) const
+{
+    if (&tab == fSelected)
+        return true;
+    const auto* tiling = shownTiling();
+    return tiling && tiling->Contains(static_cast<int64_t>(tab.id()));
+}
+
+Tab* Window::dropTile(Tab& tab)
+{
+    auto* tiling = tilingOf(tab.id());
+    if (!tiling)
+        return nullptr;
+    const int64_t next = summit::NextTile(*tiling, static_cast<int64_t>(tab.id()));
+    summit::RemoveTile(*tiling, static_cast<int64_t>(tab.id()));
+    if (tiling->Count() < 2)
+        std::erase_if(fTilings, [&](const summit::TabTiling& each) { return &each == tiling; });
+    return next != static_cast<int64_t>(tab.id()) ? find(static_cast<uint64_t>(next)) : nullptr;
+}
+
+void Window::tilingsChanged()
+{
+    for (auto& tiling : fTilings)
+        summit::NormalizeTiling(tiling);
+    if (const auto* tiling = shownTiling()) {
+        for (int64_t id : tiling->Tabs())
+            if (Tab* tile = find(static_cast<uint64_t>(id)))
+                fBrowser->ensurePage(*tile);
+    }
+    if (fDelegate)
+        fDelegate->tilingChanged();
+    fBrowser->tabsChanged();
+    fBrowser->saveSoon();
+}
+
+std::string Window::tile(Tab& tab, Tab& anchor, summit::TileSide side)
+{
+    if (&tab == &anchor || &tab.window() != this || &anchor.window() != this)
+        return "A tab tiles with another tab of its window.";
+    if (const auto* own = tilingOf(anchor); own && own->Contains(static_cast<int64_t>(tab.id()))) {
+        // Already together: moved to that side of the anchor.
+        auto copy = *own;
+        summit::RemoveTile(copy, static_cast<int64_t>(tab.id()));
+        if (!summit::AddTile(copy, static_cast<int64_t>(tab.id()), static_cast<int64_t>(anchor.id()), side))
+            return "The tile could not move there.";
+        *tilingOf(anchor.id()) = copy;
+        tilingsChanged();
+        return {};
+    }
+    auto* tiling = tilingOf(anchor.id());
+    if (tiling && tiling->Count() >= summit::kMaxTiles)
+        return "A tiling has at most four tabs.";
+    dropTile(tab);
+    tiling = tilingOf(anchor.id());
+    if (!tiling) {
+        summit::TabTiling fresh;
+        fresh.id = fNextTiling++;
+        fTilings.push_back(std::move(fresh));
+        tiling = &fTilings.back();
+    }
+    if (!summit::AddTile(*tiling, static_cast<int64_t>(tab.id()), static_cast<int64_t>(anchor.id()), side)) {
+        if (tiling->Count() < 2)
+            std::erase_if(fTilings, [&](const summit::TabTiling& each) { return &each == tiling; });
+        return "The tab could not be tiled there.";
+    }
+    // Next to its neighbour in the strip, unless pinning keeps it apart.
+    if (auto from = indexOf(tab), at = indexOf(anchor); from && at && tab.fPinned == anchor.fPinned && *from != *at + 1 && *from + 1 != *at)
+        move(tab, *from < *at ? *at : *at + 1);
+    if (!fSelected || !onScreen(*fSelected) || !tilingOf(*fSelected))
+        select(anchor);
+    tilingsChanged();
+    return {};
+}
+
+bool Window::untile(Tab& tab)
+{
+    if (!tilingOf(tab))
+        return false;
+    dropTile(tab);
+    tilingsChanged();
+    return true;
+}
+
+bool Window::endTiling(Tab& tab)
+{
+    auto* tiling = tilingOf(tab.id());
+    if (!tiling)
+        return false;
+    std::erase_if(fTilings, [&](const summit::TabTiling& each) { return &each == tiling; });
+    tilingsChanged();
+    return true;
+}
+
+bool Window::arrangeTiling(Tab& tab, summit::TileArrangement arrangement)
+{
+    auto* tiling = tilingOf(tab.id());
+    if (!tiling)
+        return false;
+    summit::SetTileArrangement(*tiling, arrangement);
+    tilingsChanged();
+    return true;
+}
+
+bool Window::moveTileSplitter(Tab& tab, size_t index, float position, const summit::TileRect& area)
+{
+    auto* tiling = tilingOf(tab.id());
+    if (!tiling)
+        return false;
+    const auto splitters = summit::TileSplitters(*tiling, area, summit::kTileGap);
+    if (index >= splitters.size()
+        || !summit::MoveTileSplitter(*tiling, splitters[index], position, area, summit::kTileGap, summit::kTileMinimum))
+        return false;
+    if (fDelegate)
+        fDelegate->tilingChanged();
+    fBrowser->saveSoon();
+    return true;
+}
+
+bool Window::setFollower(Tab& leader, bool on)
+{
+    auto* tiling = tilingOf(leader.id());
+    if (!tiling)
+        return false;
+    if (on) {
+        tiling->leader = static_cast<int64_t>(leader.id());
+        tiling->follower = summit::NextTile(*tiling, tiling->leader);
+    } else
+        tiling->leader = tiling->follower = 0;
+    tilingsChanged();
+    return true;
+}
+
+std::vector<summit::WindowSession::Tiling> Window::sessionTilings() const
+{
+    std::vector<summit::WindowSession::Tiling> saved;
+    auto index = [&](int64_t id) -> int32_t {
+        for (size_t i = 0; i < fTabs.size(); ++i)
+            if (static_cast<int64_t>(fTabs[i]->id()) == id)
+                return static_cast<int32_t>(i);
+        return -1;
+    };
+    for (const auto& tiling : fTilings) {
+        summit::WindowSession::Tiling entry;
+        entry.columns = tiling.columns;
+        entry.arrangement = summit::TileArrangementName(tiling.arrangement);
+        entry.lineShares = tiling.lineShares;
+        entry.tileShares = tiling.tileShares;
+        bool complete = true;
+        for (const auto& line : tiling.lines) {
+            std::vector<uint32_t> indices;
+            for (int64_t id : line) {
+                int32_t at = index(id);
+                if (at < 0)
+                    complete = false;
+                else
+                    indices.push_back(static_cast<uint32_t>(at));
+            }
+            entry.lines.push_back(std::move(indices));
+        }
+        if (!complete)
+            continue;
+        entry.leader = tiling.leader ? index(tiling.leader) : -1;
+        entry.follower = tiling.follower ? index(tiling.follower) : -1;
+        saved.push_back(std::move(entry));
+    }
+    return saved;
+}
+
+void Window::restoreTilings(const std::vector<summit::WindowSession::Tiling>& saved)
+{
+    fTilings.clear();
+    std::set<int64_t> used;
+    for (const auto& entry : saved) {
+        summit::TabTiling tiling;
+        tiling.id = fNextTiling++;
+        tiling.columns = entry.columns;
+        tiling.arrangement = summit::ParseTileArrangement(entry.arrangement).value_or(summit::TileArrangement::Custom);
+        tiling.lineShares = entry.lineShares;
+        tiling.tileShares = entry.tileShares;
+        bool dropped = false;
+        for (const auto& line : entry.lines) {
+            std::vector<int64_t> ids;
+            for (uint32_t at : line) {
+                if (at < fTabs.size() && !used.contains(static_cast<int64_t>(fTabs[at]->id()))) {
+                    ids.push_back(static_cast<int64_t>(fTabs[at]->id()));
+                    used.insert(ids.back());
+                } else
+                    dropped = true;
+            }
+            tiling.lines.push_back(std::move(ids));
+        }
+        auto idAt = [&](int32_t at) -> int64_t { return at >= 0 && static_cast<size_t>(at) < fTabs.size() ? static_cast<int64_t>(fTabs[at]->id()) : 0; };
+        tiling.leader = idAt(entry.leader);
+        tiling.follower = idAt(entry.follower);
+        // A tiling whose tab did not come back keeps its others, equal.
+        if (dropped) {
+            tiling.lineShares.clear();
+            tiling.tileShares.clear();
+        }
+        summit::NormalizeTiling(tiling);
+        if (tiling.Count() >= 2 && tiling.Count() <= summit::kMaxTiles)
+            fTilings.push_back(std::move(tiling));
+    }
+    if (fDelegate)
+        fDelegate->tilingChanged();
 }
 
 void Window::go(const std::string& text, Tab* target)
@@ -1065,6 +1313,7 @@ void Browser::saveSession()
             if (tab->fPinned)
                 ++session.pinned;
         }
+        session.tilings = window->sessionTilings();
         windows.push_back(std::move(session));
     }
     fProfile.windows = std::move(windows);
@@ -1603,6 +1852,13 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     // Out of the source window first (its interface no longer finds it),
     // keeping the page: the target window's interface shows it.
     bool wasSelected = source.fSelected == &tab;
+    // A tile taken to another window leaves its tiling (#336).
+    const bool wasTiled = source.tilingOf(tab) != nullptr;
+    if (wasTiled) {
+        source.dropTile(tab);
+        if (source.fDelegate)
+            source.fDelegate->tilingChanged();
+    }
     if (tab.fView && source.fDelegate)
         source.fDelegate->pageDestroying(tab);
     auto owned = std::move(source.fTabs[*position]);
@@ -1690,14 +1946,18 @@ void Browser::enforceBudget(Tab& keep)
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
             // tabs.update({autoDiscardable: false}) keeps a tab's page too.
-            if (tab->fView && tab.get() != &keep && tab.get() != window->selected() && now - tab->fPageCreated >= kNewPageGraceMs
+            if (tab->fView && tab.get() != &keep && !window->onScreen(*tab) && now - tab->fPageCreated >= kNewPageGraceMs
                 && tab->fAutoDiscardable)
                 live.push_back(tab.get());
         }
     }
     size_t shown = 0;
-    for (auto& window : fWindows)
-        shown += window->selected() ? 1 : 0;
+    for (auto& window : fWindows) {
+        if (const auto* tiling = window->shownTiling())
+            shown += tiling->Count();
+        else
+            shown += window->selected() ? 1 : 0;
+    }
     if (live.size() + shown <= fMaxLivePages)
         return;
     std::sort(live.begin(), live.end(), [](Tab* a, Tab* b) { return a->fLastShown < b->fLastShown; });

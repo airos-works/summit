@@ -421,6 +421,45 @@ they carry the run's random token and come from the page itself.
  Reload, Duplicate, Pin, Mute, Move Tab
   to New Window, Close and Reopen Closed Tab.
 
+## Tab tiling
+
+Tab tiling (#336) works as it does on air/OS. It uses core `TabTiling`, and
+docs/tab-tiling.md describes the feature. A window shows up to four of its
+tabs at once: side by side, stacked, in a grid, or in a layout made by tiling
+a tab beside one side of another.
+
+- **Menus.** Making and changing tilings:
+  - The tab menu has **Tile with ▸** (the window's other tabs) and **Untile
+    Tab**.
+  - The main menu's **Tiling** submenu (View › Tiling on KDE) has Tile with
+    Previous Tab, Untile, Side by Side, Stacked, Grid, Next Tile and Previous
+    Tile.
+  - Ctrl+Alt+] and Ctrl+Alt+[ move between tiles.
+- **Focus.** The selected tab is the focused tile, with a ring in the
+  accent colour, and the toolbar follows it. A press in another tile focuses
+  that tile first.
+- **Splitters.** The gaps between tiles are splitters: drag them to resize
+  tiles.
+- **Selecting tabs.** Selecting a tiled tab shows its whole tiling. Selecting
+  any other tab shows that tab alone.
+- **Session.** Tilings are saved with the session and come back with it.
+- **In the code.** `Window` (linux/common) keeps the tilings. While a tiling
+  is on screen, its tabs' page widgets move into a tile area that covers the
+  tab view: `SummitTileArea` on GNOME (gnome/TileArea.cpp), `TileArea` on KDE.
+  They go back to their tabs when the tiling leaves the screen.
+- **GNOME and offload.** On GNOME, a page widget composites through GTK while
+  it is a tile, with its graphics offload off. An offloaded frame (a Wayland
+  subsurface) kept showing its old picture after the tile was resized.
+- **MCP.** `tabs` reports each tiled tab's tiling, frame and number of
+  splitters. `tab_control` takes `tile` (`with`, `side`), `untile`,
+  `end_tiling`, `arrange`, `splitter` (`index`, `position`), `follower_on` and
+  `follower_off`.
+- **Not on Linux yet.** These air/OS features are missing:
+  - Follower mode: the model keeps it, but links don't follow yet.
+  - Dragging a tab from the strip onto the page.
+  - Tile Group.
+  - Open Link in Tiled Tab.
+
 ## Profiles
 
 Browser profiles (#157) work as they do on air/OS. Each profile has its own

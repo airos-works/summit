@@ -3,6 +3,7 @@
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
 
+#include "TileArea.h"
 #include "WebViewWidget.h"
 #include "core/Address.h"
 #include "core/ReadingList.h"
@@ -105,6 +106,12 @@ Tab* BrowserWindow::tabForPage(AdwTabPage* page) const
 GtkWidget* BrowserWindow::tabContainer(const Tab& tab) const
 {
     return static_cast<GtkWidget*>(tab.interfaceData);
+}
+
+GtkWidget* BrowserWindow::webWidget(const Tab& tab) const
+{
+    auto* container = tabContainer(tab);
+    return container ? static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(container), "summit-web-widget")) : nullptr;
 }
 
 AdwTabPage* BrowserWindow::pageForTab(const Tab& tab) const
@@ -303,6 +310,31 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "Web Inspector", "win.inspector");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
+    // Tab tiling (#336).
+    section = g_menu_new();
+    {
+        auto* tiling = g_menu_new();
+        auto* part = g_menu_new();
+        g_menu_append(part, "Tile with Previous Tab", "win.tile-previous-tab");
+        g_menu_append(part, "Untile", "win.untile");
+        g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
+        g_object_unref(part);
+        part = g_menu_new();
+        AppendItem(part, "Side by Side", "win.tile-arrange", "side-by-side");
+        AppendItem(part, "Stacked", "win.tile-arrange", "stacked");
+        AppendItem(part, "Grid", "win.tile-arrange", "grid");
+        g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
+        g_object_unref(part);
+        part = g_menu_new();
+        g_menu_append(part, "Next Tile", "win.next-tile");
+        g_menu_append(part, "Previous Tile", "win.previous-tile");
+        g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
+        g_object_unref(part);
+        g_menu_append_submenu(section, "Tiling", G_MENU_MODEL(tiling));
+        g_object_unref(tiling);
+    }
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
+    g_object_unref(section);
     // Profiles (#157): each opens a window of its own Summit.
     section = g_menu_new();
     fProfilesMenu = g_menu_new();
@@ -431,6 +463,24 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
 
     auto* overlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(overlay), fTabView);
+    // Tab tiling (#336): over the tab view while the selected tab is tiled.
+    {
+        const uint64_t windowId = fModel->id();
+        summit::gnome::TileAreaCallbacks callbacks;
+        callbacks.focus = [windowId](int64_t id) {
+            if (auto* self = BrowserWindow::fromWindowId(windowId))
+                if (auto* tab = self->fModel->find(static_cast<uint64_t>(id)))
+                    self->fModel->select(*tab);
+        };
+        callbacks.splitter = [windowId](size_t index, float position, const summit::TileRect& area) {
+            if (auto* self = BrowserWindow::fromWindowId(windowId))
+                if (auto* tab = self->selectedTab())
+                    self->fModel->moveTileSplitter(*tab, index, position, area);
+        };
+        fTileArea = summit::gnome::NewTileArea(std::move(callbacks));
+        gtk_widget_set_visible(fTileArea, FALSE);
+        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), fTileArea);
+    }
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), fStatus);
     auto* toasts = adw_toast_overlay_new();
     adw_toast_overlay_set_child(ADW_TOAST_OVERLAY(toasts), overlay);
@@ -612,6 +662,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(tabSection, "Mute Tab", "win.tab-muted");
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
     g_object_unref(tabSection);
+    // Tab tiling (#336): the window's other tabs, filled as the menu opens.
+    tabSection = g_menu_new();
+    fTileWithMenu = g_menu_new();
+    g_menu_append_submenu(tabSection, "Tile with", G_MENU_MODEL(fTileWithMenu));
+    g_menu_append(tabSection, "Untile Tab", "win.tab-untile");
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
+    g_object_unref(tabSection);
     tabSection = g_menu_new();
     g_menu_append(tabSection, "Move Tab to New Window", "win.tab-move-window");
     g_menu_append(tabSection, "Close Tab", "win.tab-close");
@@ -639,6 +696,17 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
         };
         state("tab-pinned", tab->pinned());
         state("tab-muted", tab->muted());
+        g_menu_remove_all(self->fTileWithMenu);
+        for (const auto& other : self->fModel->tabs()) {
+            if (other.get() == tab)
+                continue;
+            std::string label = other->title().empty() ? (other->url().empty() ? std::string("New Tab") : other->url()) : other->title();
+            if (label.size() > 60)
+                label = label.substr(0, 57) + "…";
+            AppendItem(self->fTileWithMenu, label.c_str(), "win.tab-tile-with", std::to_string(other->id()));
+        }
+        if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-untile"))
+            g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tilingOf(*tab) != nullptr);
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-move-window"))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tabs().size() > 1);
     }), this);
@@ -877,9 +945,55 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab())
                 browser().translation().command(*tab, target.substr(0, bar), bar == std::string::npos ? std::string() : target.substr(bar + 1));
         }, "s" },
+        { "tab-tile-with", [](BrowserWindow* self, GVariant* parameter) {
+            auto* anchor = self->menuTab();
+            auto* other = self->fModel->find(g_ascii_strtoull(g_variant_get_string(parameter, nullptr), nullptr, 10));
+            if (!anchor || !other)
+                return;
+            if (auto error = self->fModel->tile(*other, *anchor); !error.empty())
+                self->toast(error);
+        }, "s" },
+        { "tab-untile", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                self->fModel->untile(*tab);
+        } },
+        { "tile-previous-tab", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            auto index = tab ? self->fModel->indexOf(*tab) : std::nullopt;
+            if (!index || !*index) {
+                self->toast("There is no tab before this one.");
+                return;
+            }
+            Tab& previous = *self->fModel->tabs()[*index - 1];
+            if (auto error = self->fModel->tile(*tab, previous); !error.empty())
+                self->toast(error);
+        } },
+        { "untile", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                self->fModel->endTiling(*tab);
+        } },
+        { "tile-arrange", [](BrowserWindow* self, GVariant* parameter) {
+            auto arrangement = summit::ParseTileArrangement(g_variant_get_string(parameter, nullptr));
+            if (auto* tab = self->selectedTab(); tab && arrangement)
+                self->fModel->arrangeTiling(*tab, *arrangement);
+        }, "s" },
+        { "next-tile", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            const auto* tiling = tab ? self->fModel->tilingOf(*tab) : nullptr;
+            if (tiling)
+                if (auto* next = self->fModel->find(static_cast<uint64_t>(summit::NextTile(*tiling, static_cast<int64_t>(tab->id())))))
+                    self->fModel->select(*next);
+        } },
+        { "previous-tile", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            const auto* tiling = tab ? self->fModel->tilingOf(*tab) : nullptr;
+            if (tiling)
+                if (auto* next = self->fModel->find(static_cast<uint64_t>(summit::NextTile(*tiling, static_cast<int64_t>(tab->id()), -1))))
+                    self->fModel->select(*next);
+        } },
         { "open-profile", [](BrowserWindow* self, GVariant* parameter) {
             if (auto error = browser().openProfile(g_variant_get_string(parameter, nullptr)); !error.empty())
-                self->showToast(error);
+                self->toast(error);
         }, "s" },
         { "new-profile", [](BrowserWindow* self, GVariant*) { self->showNewProfile(); } },
         { "install-app", [](BrowserWindow* self, GVariant*) {
@@ -1415,6 +1529,43 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
+void BrowserWindow::tilingChanged()
+{
+    applyTiling();
+}
+
+summit::TileRect BrowserWindow::tileAreaRect() const
+{
+    // The tile area covers the tab view; while hidden, the tab view's size.
+    GtkWidget* area = gtk_widget_get_visible(fTileArea) ? fTileArea : fTabView;
+    return summit::gnome::TileAreaRect(gtk_widget_get_width(area), gtk_widget_get_height(area));
+}
+
+void BrowserWindow::applyTiling()
+{
+    if (!fTileArea)
+        return;
+    auto release = [this](int64_t id, GtkWidget* widget) {
+        // Back to its tab page, when the tab is still this window's.
+        if (auto* tab = fModel->find(static_cast<uint64_t>(id)); tab && webWidget(*tab) == widget)
+            gtk_box_append(GTK_BOX(tabContainer(*tab)), widget);
+    };
+    const auto* tiling = fModel->shownTiling();
+    Tab* selected = selectedTab();
+    if (!tiling || !selected) {
+        summit::gnome::ClearTiles(SUMMIT_TILE_AREA(fTileArea), release);
+        gtk_widget_set_visible(fTileArea, FALSE);
+        return;
+    }
+    std::vector<GtkWidget*> widgets;
+    for (int64_t id : tiling->Tabs()) {
+        auto* tab = fModel->find(static_cast<uint64_t>(id));
+        widgets.push_back(tab ? webWidget(*tab) : nullptr);
+    }
+    summit::gnome::SetTiles(SUMMIT_TILE_AREA(fTileArea), *tiling, widgets, static_cast<int64_t>(selected->id()), release);
+    gtk_widget_set_visible(fTileArea, TRUE);
+}
+
 void BrowserWindow::profilesChanged()
 {
     const auto label = browser().profileLabel();
@@ -1446,12 +1597,6 @@ void BrowserWindow::profilesChanged()
     g_object_unref(more);
 }
 
-void BrowserWindow::showToast(const std::string& text)
-{
-    if (auto* overlay = g_object_get_data(G_OBJECT(fWindow), "summit-toasts"))
-        adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(overlay), adw_toast_new(text.c_str()));
-}
-
 void BrowserWindow::showNewProfile()
 {
     auto* dialog = adw_alert_dialog_new("New Profile",
@@ -1474,7 +1619,7 @@ void BrowserWindow::showNewProfile()
         if (error.empty())
             error = browser().openProfile(id);
         if (!error.empty())
-            self->showToast(error);
+            self->toast(error);
     }), this);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
     gtk_widget_grab_focus(entry);
@@ -1862,6 +2007,9 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
 
 void BrowserWindow::tabRemoving(Tab& tab)
 {
+    // A tile's page widget leaves the tile area with its tab.
+    if (auto* widget = webWidget(tab))
+        summit::gnome::RemoveTile(SUMMIT_TILE_AREA(fTileArea), widget);
     if (auto* page = pageForTab(tab)) {
         // Adwaita selects a neighbour during removal. The model chooses the
         // successor once it has removed the tab from the selection.
@@ -1889,8 +2037,8 @@ void BrowserWindow::tabSelected(Tab& tab)
         gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(fFindBar), FALSE);
     // The page takes the keyboard, unless the address field should.
     if (tab.view() && !tab.url().empty() && tab.url() != "about:blank") {
-        if (auto* container = tabContainer(tab); container && gtk_widget_get_first_child(container))
-            gtk_widget_grab_focus(gtk_widget_get_first_child(container));
+        if (auto* widget = webWidget(tab))
+            gtk_widget_grab_focus(widget);
     }
 }
 
@@ -1942,6 +2090,9 @@ void BrowserWindow::pageCreated(Tab& tab)
         return;
     auto* widget = summit_web_view_widget_new(tab.view());
     gtk_box_append(GTK_BOX(container), widget);
+    g_object_set_data(G_OBJECT(container), "summit-web-widget", widget);
+    if (fModel->tilingOf(tab))
+        applyTiling();
     if (&tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !addressHasFocus())
         gtk_widget_grab_focus(widget);
 }
@@ -1951,6 +2102,9 @@ void BrowserWindow::pageDestroying(Tab& tab)
     auto* container = tabContainer(tab);
     if (!container)
         return;
+    if (auto* widget = webWidget(tab))
+        summit::gnome::RemoveTile(SUMMIT_TILE_AREA(fTileArea), widget);
+    g_object_set_data(G_OBJECT(container), "summit-web-widget", nullptr);
     while (auto* child = gtk_widget_get_first_child(container))
         gtk_box_remove(GTK_BOX(container), child);
 }
@@ -2075,6 +2229,17 @@ void BrowserWindow::showAutoFill(const summit::desktop::AutoFillList& list)
     GtkWidget* container = tab ? tabContainer(*tab) : nullptr;
     if (!container)
         return;
+    // A tile's page is in the tile area (#336), at its frame.
+    int offsetX = 0, offsetY = 0;
+    if (fModel->shownTiling()) {
+        container = fTileArea;
+        for (const auto& [id, frame] : summit::gnome::TileFrames(SUMMIT_TILE_AREA(fTileArea))) {
+            if (static_cast<uint64_t>(id) == tab->id()) {
+                offsetX = static_cast<int>(frame.left);
+                offsetY = static_cast<int>(frame.top);
+            }
+        }
+    }
     if (fAutoFill && gtk_widget_get_parent(fAutoFill) != container)
         hideAutoFill();
     if (!fAutoFill) {
@@ -2131,7 +2296,7 @@ void BrowserWindow::showAutoFill(const summit::desktop::AutoFillList& list)
         gtk_list_box_append(GTK_LIST_BOX(fAutoFillRows), item);
     }
     gtk_widget_set_size_request(fAutoFill, std::max(220, static_cast<int>(list.right - list.left)), -1);
-    const GdkRectangle field { static_cast<int>(list.left), static_cast<int>(list.top), std::max(1, static_cast<int>(list.right - list.left)),
+    const GdkRectangle field { static_cast<int>(list.left) + offsetX, static_cast<int>(list.top) + offsetY, std::max(1, static_cast<int>(list.right - list.left)),
         std::max(1, static_cast<int>(list.bottom - list.top)) };
     gtk_popover_set_pointing_to(GTK_POPOVER(fAutoFill), &field);
     gtk_popover_popup(GTK_POPOVER(fAutoFill));
@@ -2341,8 +2506,7 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
 
 bool BrowserWindow::showOptionMenu(Tab& tab, WebKitOptionMenu* menu, const WebKitRectangle& rectangle)
 {
-    auto* container = tabContainer(tab);
-    auto* widget = container ? gtk_widget_get_first_child(container) : nullptr;
+    auto* widget = webWidget(tab);
     if (!widget)
         return false;
     auto* popover = gtk_popover_new();
@@ -2400,8 +2564,7 @@ bool BrowserWindow::showOptionMenu(Tab& tab, WebKitOptionMenu* menu, const WebKi
 
 bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
 {
-    auto* container = tabContainer(*info.tab);
-    auto* widget = container ? gtk_widget_get_first_child(container) : nullptr;
+    auto* widget = webWidget(*info.tab);
     if (!widget)
         return false;
     auto* menu = g_menu_new();

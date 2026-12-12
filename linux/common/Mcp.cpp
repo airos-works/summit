@@ -248,6 +248,35 @@ Json TabJson(const Window& window, const Tab& tab)
         { "reader", tab.readerActive() }, { "has_page", tab.view() != nullptr } };
     if (tab.view())
         entry["progress"] = webkit_web_view_get_estimated_load_progress(tab.view());
+    // Tab tiling (#336): its tiling's lines of tiles (tab ids), and this
+    // tile's frame in the page area while the tiling shows.
+    if (const auto* tiling = window.tilingOf(tab)) {
+        auto idOf = [&window](int64_t id) {
+            const Tab* other = window.find(static_cast<uint64_t>(id));
+            return other ? TabId(window, *other) : std::string();
+        };
+        Json lines = Json::array();
+        for (const auto& line : tiling->lines) {
+            Json tiles = Json::array();
+            for (int64_t id : line)
+                tiles.push_back(idOf(id));
+            lines.push_back(tiles);
+        }
+        Json info = { { "lines", lines }, { "columns", tiling->columns }, { "arrangement", summit::TileArrangementName(tiling->arrangement) },
+            { "shown", window.shownTiling() == tiling } };
+        if (tiling->leader)
+            info["follower_mode"] = { { "leader", idOf(tiling->leader) }, { "follower", idOf(tiling->follower) } };
+        if (window.shownTiling() == tiling && window.delegate()) {
+            const auto area = window.delegate()->tileAreaRect();
+            const auto frames = summit::TileFrames(*tiling, area, summit::kTileGap);
+            const auto tabs = tiling->Tabs();
+            for (size_t i = 0; i < tabs.size() && i < frames.size(); ++i)
+                if (static_cast<uint64_t>(tabs[i]) == tab.id())
+                    info["frame"] = { frames[i].left, frames[i].top, frames[i].Width(), frames[i].Height() };
+            info["splitters"] = summit::TileSplitters(*tiling, area, summit::kTileGap).size();
+        }
+        entry["tiling"] = info;
+    }
     return entry;
 }
 
@@ -886,19 +915,52 @@ void McpService::registerTools()
             return ToolResult::Data(state);
         }, false });
 
-    fServer->Add({ "tab_control", "Selects, closes, mutes, pins or zooms a tab, or reloads it.",
+    fServer->Add({ "tab_control", "Selects, closes, mutes, pins or zooms a tab, or reloads it; tiles it (#336): tile it beside "
+                                  "another tab (with, side), untile it, end its tiling, arrange the tiling, move a splitter, or "
+                                  "turn follower mode on or off.",
         Schema().String("tab", "Tab id (empty: the front window's shown tab).")
-            .Enum("action", "What to do.", { "select", "close", "mute", "unmute", "pin", "unpin", "zoom", "discard" }, true)
-            .Number("zoom", "For zoom: the level (1 is 100 %)."),
+            .Enum("action", "What to do.", { "select", "close", "mute", "unmute", "pin", "unpin", "zoom", "discard", "tile", "untile",
+                "end_tiling", "arrange", "splitter", "follower_on", "follower_off" }, true)
+            .Number("zoom", "For zoom: the level (1 is 100 %).")
+            .String("with", "For tile: the tab to tile beside (its tiling is joined).")
+            .Enum("side", "For tile: which side of with (default right).", { "left", "right", "top", "bottom" })
+            .Enum("arrangement", "For arrange.", { "side-by-side", "stacked", "grid" })
+            .Integer("index", "For splitter: which one (tabs gives the count).")
+            .Number("position", "For splitter: where its gap starts, in page-area pixels."),
         [&browser](const Json& arguments) {
             const auto id = mcp::StringArgument(arguments, "tab");
             const auto action = mcp::StringArgument(arguments, "action");
             const double zoom = mcp::NumberArgument(arguments, "zoom", 1);
-            return ToolResult::Data(Sync([&browser, id, action, zoom] {
+            const auto with = mcp::StringArgument(arguments, "with");
+            const auto side = mcp::StringArgument(arguments, "side");
+            const auto arrangement = mcp::StringArgument(arguments, "arrangement");
+            const auto index = mcp::IntegerArgument(arguments, "index", 0, 0, 16);
+            const double position = mcp::NumberArgument(arguments, "position", 0);
+            return ToolResult::Data(Sync([&browser, id, action, zoom, with, side, arrangement, index, position] {
                 Tab& tab = ResolveTab(browser, id);
                 Window& window = tab.window();
                 const std::string tabId = TabId(window, tab);
-                if (action == "select") {
+                if (action == "tile") {
+                    Tab& anchor = ResolveTab(browser, with);
+                    auto where = side == "left" ? summit::TileSide::Left : side == "top" ? summit::TileSide::Top
+                        : side == "bottom" ? summit::TileSide::Bottom : summit::TileSide::Right;
+                    if (auto error = window.tile(tab, anchor, where); !error.empty())
+                        throw ToolError(error);
+                } else if (action == "untile" || action == "end_tiling") {
+                    if (!(action == "untile" ? window.untile(tab) : window.endTiling(tab)))
+                        throw ToolError("The tab is not tiled.");
+                } else if (action == "arrange") {
+                    auto chosen = summit::ParseTileArrangement(arrangement);
+                    if (!chosen || !window.arrangeTiling(tab, *chosen))
+                        throw ToolError("Give an arrangement, for a tiled tab.");
+                } else if (action == "splitter") {
+                    if (window.shownTiling() != window.tilingOf(tab) || !window.delegate()
+                        || !window.moveTileSplitter(tab, static_cast<size_t>(index), static_cast<float>(position), window.delegate()->tileAreaRect()))
+                        throw ToolError("No such splitter (the tab's tiling must be on screen), or it cannot move there.");
+                } else if (action == "follower_on" || action == "follower_off") {
+                    if (!window.setFollower(tab, action == "follower_on"))
+                        throw ToolError("The tab is not tiled.");
+                } else if (action == "select") {
                     window.select(tab);
                     if (window.delegate())
                         window.delegate()->presentWindow();

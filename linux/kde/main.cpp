@@ -79,6 +79,7 @@ void openFirstWindows()
             if (i < saved.pinned)
                 Browser::shared().setPinned(tab, true);
         }
+        model.restoreTilings(saved.tilings);
         if (saved.selected < model.tabs().size())
             model.select(*model.tabs()[saved.selected]);
         else if (!model.tabs().empty())

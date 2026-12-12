@@ -43,7 +43,6 @@ public:
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void profilesChanged() override;
     void showNewProfile();
-    void showToast(const std::string& text);
     void focusAddressField() override;
     bool windowIsActive() const override;
     void setExtensionTheme(const desktop::ExtensionTheme&) override;
@@ -90,6 +89,13 @@ private:
     summit::desktop::Tab* tabForPage(AdwTabPage*) const;
     AdwTabPage* pageForTab(const summit::desktop::Tab&) const;
     GtkWidget* tabContainer(const summit::desktop::Tab&) const;
+    // The tab's page widget, in its tab page or in the tile area.
+    GtkWidget* webWidget(const summit::desktop::Tab&) const;
+    // Tab tiling (#336): the tile area shows the selected tab's tiling.
+    void tilingChanged() override;
+    summit::TileRect tileAreaRect() const override;
+    void applyTiling();
+    GtkWidget* tileArea() const { return fTileArea; }
     void updateToolbar();
     void updateCapture();
     void updateFeed();
@@ -130,6 +136,8 @@ private:
     GtkWidget* fToolbarView = nullptr;
     GtkWidget* fActionOverlay = nullptr;
     GtkWidget* fTabView = nullptr; // AdwTabView
+    GtkWidget* fTileArea = nullptr; // SummitTileArea over it while tiles show
+    GMenu* fTileWithMenu = nullptr; // the tab menu's Tile with ▸
     GtkWidget* fTabBar = nullptr;
     GtkWidget* fBack = nullptr;
     GtkWidget* fForward = nullptr;

@@ -18,6 +18,7 @@
 #include "common/Feeds.h"
 #include "common/AutoFill.h"
 #include "core/BrowserProfiles.h"
+#include "core/TabTiling.h"
 #include "common/Mcp.h"
 #include "common/Pages.h"
 #include "common/WebApps.h"
@@ -308,6 +309,11 @@ public:
     // The MCP server started or stopped (#488): the "Remote control" badge
     // (Browser::mcp().remoteControlDescription(), "" for none).
     virtual void remoteControlChanged() { }
+    // The window's tilings changed (#336): the page area shows the selected
+    // tab's tiling, or the selected tab alone.
+    virtual void tilingChanged() { }
+    // The page area tiles are laid out in (its own coordinates).
+    virtual summit::TileRect tileAreaRect() const { return {}; }
     // profiles.json changed (here or in another profile's Summit): the
     // window's profile label and the menu of profiles.
     virtual void profilesChanged() { }
@@ -361,6 +367,30 @@ public:
     void go(const std::string& text, Tab* tab = nullptr);
     void closeAll();
 
+    // Tab tiling (#336, core TabTiling, docs/tab-tiling.md): up to four of
+    // the window's tabs shown at once. The selected tab is the focused tile,
+    // and selecting a tiled tab shows its whole tiling. Every change tells
+    // the delegate (tilingChanged) and saves the session.
+    const std::vector<summit::TabTiling>& tilings() const { return fTilings; }
+    const summit::TabTiling* tilingOf(const Tab&) const;
+    // The selected tab's tiling (on screen), or null.
+    const summit::TabTiling* shownTiling() const;
+    // Shown: the selected tab or a tile beside it.
+    bool onScreen(const Tab&) const;
+    // tab beside anchor (into anchor's tiling, out of any other); empty or
+    // why not.
+    std::string tile(Tab& tab, Tab& anchor, summit::TileSide side = summit::TileSide::Right);
+    bool untile(Tab&);
+    bool endTiling(Tab&);
+    bool arrangeTiling(Tab&, summit::TileArrangement);
+    // Moves splitter index of TileSplitters(tiling, area, kTileGap).
+    bool moveTileSplitter(Tab&, size_t index, float position, const summit::TileRect& area);
+    // Follower mode (links clicked in tab load in the next tile).
+    bool setFollower(Tab& leader, bool on);
+    // The session's form: tiles as indices into tabs.
+    std::vector<summit::WindowSession::Tiling> sessionTilings() const;
+    void restoreTilings(const std::vector<summit::WindowSession::Tiling>&);
+
     // "normal", or "popup" for a window an extension opened as one (no tab strip).
     const std::string& type() const { return fType; }
     void setType(const std::string&);
@@ -391,6 +421,13 @@ private:
     // to close it again from inside that, which must not close it twice.
     Tab* fRemoving = nullptr;
     std::string fType = "normal", fState = "normal", fTitlePreface;
+    std::vector<summit::TabTiling> fTilings;
+    int64_t fNextTiling = 1;
+    summit::TabTiling* tilingOf(uint64_t tab);
+    // Takes tab out of its tiling (ending a tiling of one); the tile beside
+    // it, or null.
+    Tab* dropTile(Tab&);
+    void tilingsChanged();
 };
 
 // Called first in main() (#486, #411's rule): Summit as the packages install
