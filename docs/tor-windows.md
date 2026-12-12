@@ -373,7 +373,6 @@ there shows **Open in a Tor Window**.
   - The warning on capture prompts (cameras and microphones are refused
     anyway: media devices are off).
   - 100 ms timer precision.
-  - Tor in a network process of its own (#515).
-  - The content blocker's per-site exceptions are process-wide on Linux
-    (no per-session policy), so a site's "blocker off" applies in Tor
-    windows too (#558).
+- **Fixed since:** Tor windows have a network process of their own (#515,
+  9b65ee1c), and the content blocker's site choices are per session, so a
+  site's "blocker off" in a normal window no longer reaches Tor windows (#558).
