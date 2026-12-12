@@ -139785,7 +139785,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..32354b59e697a4f369f2273b45aad65d
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481a6b54b21 100644
+index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef47e5557a 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -100,6 +100,7 @@
@@ -139796,7 +139796,16 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  #include <wtf/CallbackAggregator.h>
  #include <wtf/CryptographicallyRandomNumber.h>
  #include <wtf/NeverDestroyed.h>
-@@ -142,6 +143,10 @@
+@@ -136,12 +137,19 @@
+ #if USE(SOUP)
+ #include "NetworkSessionSoup.h"
+ #include <WebCore/SoupNetworkSession.h>
++#if USE(SUMMIT)
++#include "SummitTLSSessionsSoup.h"
++#endif
+ #endif
+ 
+ #if USE(CURL)
  #include <WebCore/CurlContext.h>
  #endif
  
@@ -139807,7 +139816,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  #if HAVE(WEBCONTENTRESTRICTIONS)
  #include <WebCore/MockParentalControlsURLFilter.h>
  #include <WebCore/ParentalControlsURLFilter.h>
-@@ -945,6 +950,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
+@@ -945,6 +953,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
  void NetworkProcess::destroySession(PAL::SessionID sessionID, CompletionHandler<void()>&& completionHandler)
  {
      RELEASE_ASSERT(RunLoop::isMain());
@@ -139818,7 +139827,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  
      if (auto session = m_networkSessions.take(sessionID)) {
          auto dataStoreIdentifier = session->dataStoreIdentifier();
-@@ -1011,6 +1020,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
+@@ -1011,6 +1023,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
          session->notificationManager().getAllPushSubscriptionOrigins(WTF::move(completionHandler));
          return;
      }
@@ -139830,7 +139839,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  #endif
      completionHandler({ });
  }
-@@ -1981,7 +1995,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
+@@ -1981,7 +1998,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
  
      LOG_WITH_STREAM(Network, stream << "(NetworkProcess) Preconnecting to URL "_s << url.string() << " (storedCredentialsPolicy "_s << (int)storedCredentialsPolicy << ")"_s);
  
@@ -139839,7 +139848,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  #if ENABLE(LEGACY_CUSTOM_PROTOCOL_MANAGER)
      if (RefPtr { supplement<LegacyCustomProtocolManager>() }->supportsScheme(url.protocol().toString()))
          return;
-@@ -2093,7 +2107,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
+@@ -2093,7 +2110,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
          }
      }
  
@@ -139848,7 +139857,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          callbackAggregator->m_websiteData.hostNamesWithHSTSCache = hostNamesWithHSTSCache(sessionID);
  #endif
-@@ -2161,6 +2175,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
+@@ -2161,6 +2178,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
  
  void NetworkProcess::deleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, WallTime modifiedSince, const HashSet<WebCore::ProcessIdentifier>& activeWebProcesses, CompletionHandler<void()>&& completionHandler)
  {
@@ -139859,7 +139868,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
      auto taskIdentifier = TaskIdentifier::generate();
      bool willWait = false;
      m_deleteWebsiteDataTasks.add(taskIdentifier, DeleteWebsiteDataTask { sessionID, websiteDataTypes, modifiedSince, WTF::move(completionHandler) });
-@@ -2215,7 +2233,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2215,7 +2236,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataImpl starts deleting data modified since %f for session %" PRIu64, modifiedSince.secondsSinceEpoch().value(), sessionID.toUInt64());
      CheckedPtr session = networkSession(sessionID);
  
@@ -139868,7 +139877,19 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          clearHSTSCache(sessionID, modifiedSince);
  #endif
-@@ -2238,6 +2256,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2223,6 +2244,11 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+     if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
+         if (CheckedPtr networkStorageSession = storageSession(sessionID))
+             networkStorageSession->deleteAllCookiesModifiedSince(modifiedSince, [clearTasksHandler] { });
++#if USE(SOUP) && USE(SUMMIT)
++        // The TLS sessions servers could know the user by go with the cookies (#515).
++        if (session)
++            SummitTLSSessions::clear(static_cast<NetworkSessionSoup&>(*session).soupSession());
++#endif
+     }
+ 
+     if (websiteDataTypes.contains(WebsiteDataType::Credentials)) {
+@@ -2238,6 +2264,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
@@ -139878,7 +139899,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  #endif
      }
  
-@@ -2327,6 +2348,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+@@ -2327,6 +2356,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
  {
@@ -139889,7 +139910,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigin finished deleting data");
-@@ -2359,6 +2384,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
+@@ -2359,6 +2392,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
  
  void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
  {
@@ -139900,8 +139921,14 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigins finished deleting data");
-@@ -2373,7 +2402,7 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2371,9 +2408,13 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+     if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
+         if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteCookiesForHostnames(borrowedCookieHostNames->span(), [clearTasksHandler] { });
++#if USE(SOUP) && USE(SUMMIT)
++        if (session)
++            SummitTLSSessions::clear(static_cast<NetworkSessionSoup&>(*session).soupSession());
++#endif
      }
  
 -#if PLATFORM(COCOA) || USE(SOUP)
@@ -139909,7 +139936,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
  #endif
-@@ -2401,6 +2430,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2401,6 +2442,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
@@ -139919,7 +139946,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  #endif
          }
      }
-@@ -2475,6 +2507,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2475,6 +2519,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -139930,7 +139957,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2584,6 +2620,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2584,6 +2632,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -139940,7 +139967,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  #endif
                  }
              }
-@@ -3021,6 +3060,11 @@ void NetworkProcess::systemDidWake()
+@@ -3021,6 +3072,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -139952,7 +139979,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3101,6 +3145,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3101,6 +3157,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -140021,7 +140048,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3329,6 +3435,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3329,6 +3447,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -140037,7 +140064,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  #endif
      callback();
  }
-@@ -3340,6 +3455,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3340,6 +3467,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -140049,7 +140076,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  #endif
      callback(0);
  }
-@@ -3832,6 +3952,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3832,6 +3964,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -147476,7 +147503,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..5b49cb52a167780b10e39e66bd0bc23d
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..3265fb889760df675e344d7abec8e8348bdf5faf 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..72db26edf058894ea50564200367e4614df693b8 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,6 +26,9 @@
@@ -147489,13 +147516,14 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..3265fb889760df675e344d7abec8e834
  #include "NetworkProcess.h"
  #include "NetworkSessionCreationParameters.h"
  #include "NetworkStorageSession.h"
-@@ -37,6 +40,17 @@
+@@ -37,6 +40,18 @@
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
  #include <wtf/TZoneMallocInlines.h>
 +#if USE(SUMMIT)
 +#include "Logging.h"
 +#include "SummitSecureDNSSoup.h"
++#include "SummitTLSSessionsSoup.h"
 +#include <WebCore/RegistrableDomain.h>
 +#include <WebCore/ResourceError.h>
 +#include <wtf/JSONValues.h>
@@ -147507,7 +147535,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..3265fb889760df675e344d7abec8e834
  
  namespace WebKit {
  using namespace WebCore;
-@@ -65,6 +79,16 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+@@ -65,6 +80,19 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
  
      if (!parameters.hstsStorageDirectory.isEmpty())
          m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
@@ -147520,11 +147548,14 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..3265fb889760df675e344d7abec8e834
 +    // Secure DNS reaches its provider with the session's proxy (#484).
 +    if (auto json = NetworkProcess::singleton().networkSettingsSoup(m_sessionID); !json.isEmpty())
 +        SummitSecureDNS::setSessionSettings(m_sessionID, json, soupSession());
++    // TLS sessions resume per top-level site (#515), never in a Tor session.
++    if (!m_torSummit.enabled)
++        SummitTLSSessions::attach(soupSession());
 +#endif
  }
  
  NetworkSessionSoup::~NetworkSessionSoup() = default;
-@@ -108,8 +132,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +136,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
@@ -147546,7 +147577,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..3265fb889760df675e344d7abec8e834
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +164,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +168,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -147558,7 +147589,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..3265fb889760df675e344d7abec8e834
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +183,146 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +187,148 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -147638,6 +147669,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..3265fb889760df675e344d7abec8e834
 +    }
 +    // Malformed settings close the session rather than open it.
 +    settings.enabled = true;
++    // A Tor session resumes no TLS session (its sites' SoupSessions keep none either).
++    SummitTLSSessions::detach(soupSession());
 +
 +    if (settings.port == m_torSummit.port && settings.secret == m_torSummit.secret) {
 +        // New circuits for the sites whose generation changed ("New Tor
@@ -149165,6 +149198,243 @@ index 0000000000000000000000000000000000000000..a4c6e12b3c32ce8af44da649063fe3d2
 +String cloakedTrackerFor(const String& host);
 +
 +} // namespace WebKit::SummitSecureDNS
++
++#endif // USE(SOUP) && USE(SUMMIT)
+diff --git a/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8af8fb78c82c77550579f54d6d2bb125ce01af74
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.cpp
+@@ -0,0 +1,178 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "SummitTLSSessionsSoup.h"
++
++#if USE(SOUP) && USE(SUMMIT)
++
++#include "Logging.h"
++#include <WebCore/RegistrableDomain.h>
++#include <gio/gio.h>
++#include <libsoup/soup.h>
++#include <wtf/HashMap.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/URL.h>
++#include <wtf/glib/GRefPtr.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebKit::SummitTLSSessions {
++
++static constexpr unsigned maximumEntries = 64;
++static constexpr Seconds entryLifetime = 10_min;
++static constexpr char cacheKey[] = "summit-tls-sessions";
++static constexpr char messageKey[] = "summit-tls-sessions-message";
++
++namespace {
++struct Entry {
++    // The last connection under the site to the server that finished its
++    // handshake: what a new one resumes (its session, or the ticket the
++    // server gave it). Closed by then, perhaps; its TLS state stays.
++    GRefPtr<GTlsClientConnection> connection;
++    MonotonicTime handshakeAt;
++};
++
++struct Cache {
++    HashMap<String, Entry> entries;
++    gulong requestQueued { 0 };
++};
++}
++
++static bool logs()
++{
++    static const bool logs = !!g_getenv("SUMMIT_TLS_SESSIONS_LOG");
++    return logs;
++}
++
++bool enabled()
++{
++    static const bool enabled = [] {
++        const char* setting = g_getenv("SUMMIT_TLS_RESUMPTION");
++        if (setting && *setting)
++            return false; // "0": none; "1": glib-networking's own cache.
++        // Only the GnuTLS backend copies session state; the OpenSSL backend's
++        // copy_session_state() does nothing (glib-networking 2.90).
++        GTlsBackend* backend = g_tls_backend_get_default();
++        GType type = backend ? g_tls_backend_get_client_connection_type(backend) : G_TYPE_INVALID;
++        bool gnutls = type != G_TYPE_INVALID && !g_strcmp0(g_type_name(type), "GTlsClientConnectionGnutls");
++        RELEASE_LOG(Network, "Summit: TLS session resumption %" PUBLIC_LOG_STRING, gnutls ? "per top-level site" : "off (the TLS backend cannot copy sessions)");
++        return gnutls;
++    }();
++    return enabled;
++}
++
++static Cache* cacheOf(SoupSession* session)
++{
++    return static_cast<Cache*>(g_object_get_data(G_OBJECT(session), cacheKey));
++}
++
++// "scheme://site host:port": the message's top-level site (its first party,
++// or itself for a top-level load), then the server.
++static String keyOf(SoupMessage* message)
++{
++    GUri* server = soup_message_get_uri(message);
++    const char* serverHost = server ? g_uri_get_host(server) : nullptr;
++    if (!serverHost || !*serverHost)
++        return { };
++    GUri* top = soup_message_get_first_party(message);
++    if (!top || !g_uri_get_host(top) || !*g_uri_get_host(top))
++        top = server;
++    String topHost = String::fromUTF8(g_uri_get_host(top)).convertToASCIILowercase();
++    String site = WebCore::RegistrableDomain { URL { makeString("https://"_s, topHost, '/') } }.string();
++    if (site.isEmpty())
++        site = topHost;
++    int port = g_uri_get_port(server);
++    if (port <= 0)
++        port = 443;
++    return makeString(String::fromUTF8(g_uri_get_scheme(top)).convertToASCIILowercase(), "://"_s, site, ' ', String::fromUTF8(serverHost).convertToASCIILowercase(), ':', port);
++}
++
++static void networkEvent(SoupMessage* message, GSocketClientEvent event, GIOStream* connection, SoupSession* session)
++{
++    if (event != G_SOCKET_CLIENT_TLS_HANDSHAKING && event != G_SOCKET_CLIENT_TLS_HANDSHAKED)
++        return;
++    auto* cache = cacheOf(session);
++    if (!cache || !G_IS_TLS_CLIENT_CONNECTION(connection))
++        return;
++    auto key = keyOf(message);
++    if (key.isEmpty())
++        return;
++    auto now = MonotonicTime::now();
++    auto* tlsConnection = G_TLS_CLIENT_CONNECTION(connection);
++
++    if (event == G_SOCKET_CLIENT_TLS_HANDSHAKING) {
++        auto found = cache->entries.find(key);
++        if (found == cache->entries.end())
++            return;
++        if (now - found->value.handshakeAt > entryLifetime) {
++            cache->entries.remove(found);
++            return;
++        }
++        // Before the handshake: the new connection offers that session (no
++        // lookup in glib-networking's process-wide cache, which is empty).
++        g_tls_client_connection_copy_session_state(tlsConnection, found->value.connection.get());
++        if (logs())
++            g_message("Summit TLS sessions: %s resumes", makeUTF8CString(key).legacyCStringPointer());
++        return;
++    }
++
++    // G_SOCKET_CLIENT_TLS_HANDSHAKED: the newest session for the key.
++    cache->entries.set(key, Entry { tlsConnection, now });
++    if (logs())
++        g_message("Summit TLS sessions: %s kept (%u)", makeUTF8CString(key).legacyCStringPointer(), cache->entries.size());
++    if (cache->entries.size() <= maximumEntries)
++        return;
++    cache->entries.removeIf([&](auto& entry) {
++        return now - entry.value.handshakeAt > entryLifetime;
++    });
++    while (cache->entries.size() > maximumEntries) {
++        auto oldest = cache->entries.begin();
++        for (auto it = cache->entries.begin(); it != cache->entries.end(); ++it) {
++            if (it->value.handshakeAt < oldest->value.handshakeAt)
++                oldest = it;
++        }
++        cache->entries.remove(oldest);
++    }
++}
++
++static void requestQueued(SoupSession* session, SoupMessage* message, gpointer)
++{
++    // Once per message (a redirected or authenticated message is queued again).
++    if (g_object_get_data(G_OBJECT(message), messageKey))
++        return;
++    g_object_set_data(G_OBJECT(message), messageKey, GINT_TO_POINTER(1));
++    // The session sends the message while it is queued: it outlives the events.
++    g_signal_connect(message, "network-event", G_CALLBACK(networkEvent), session);
++}
++
++void attach(SoupSession* session)
++{
++    if (!session || !enabled() || cacheOf(session))
++        return;
++    auto* cache = new Cache;
++    cache->requestQueued = g_signal_connect(session, "request-queued", G_CALLBACK(requestQueued), nullptr);
++    g_object_set_data_full(G_OBJECT(session), cacheKey, cache, [](gpointer cache) {
++        delete static_cast<Cache*>(cache);
++    });
++}
++
++void detach(SoupSession* session)
++{
++    auto* cache = session ? cacheOf(session) : nullptr;
++    if (!cache)
++        return;
++    g_signal_handler_disconnect(session, cache->requestQueued);
++    // Messages already queued find no cache.
++    g_object_set_data(G_OBJECT(session), cacheKey, nullptr);
++}
++
++void clear(SoupSession* session)
++{
++    if (auto* cache = session ? cacheOf(session) : nullptr)
++        cache->entries.clear();
++}
++
++} // namespace WebKit::SummitTLSSessions
++
++#endif // USE(SOUP) && USE(SUMMIT)
+diff --git a/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.h b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d36460675f856f9d12f4c90912fdce036c683813
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.h
+@@ -0,0 +1,47 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SOUP) && USE(SUMMIT)
++
++typedef struct _SoupSession SoupSession;
++
++// TLS session resumption partitioned by top-level site, for the libsoup ports
++// (Linux, Android; Summit #515, as Chrome keys its session cache by network
++// anonymization key and air/OS's curl port keeps a third party's TLS sessions
++// per top-level site, #327).
++//
++// glib-networking keeps one TLS session cache for the whole process, keyed by
++// the server's name alone, so the network process stores nothing in it
++// (SoupNetworkSession::disableTLSSessionResumptionSummit, #512). Instead each
++// SoupSession given a cache here keeps, per top-level site and server (host
++// and port), the last connection that finished its handshake, and a new
++// connection under the same site to the same server resumes its session
++// (g_tls_client_connection_copy_session_state). A ticket a server gave under
++// one top-level site is never offered under another, nor in another session:
++// the cache goes with the SoupSession (a private session's when it ends), and
++// with the session's cookies (clear()). Tor sessions get none: they resume
++// nothing (as Tor Browser), and they run in a network process of their own.
++//
++// Entries last ten minutes and a session keeps at most 64, as glib-networking's
++// own cache (50 entries, ten minutes). Only glib-networking's GnuTLS backend
++// (Linux) copies session state; with its OpenSSL backend (Android), which
++// ignores the call, nothing is kept and nothing resumes, as before.
++//
++// SUMMIT_TLS_RESUMPTION=0 turns it off (no session resumes); =1 keeps
++// glib-networking's own process-wide cache instead (for measurements only).
++
++namespace WebKit::SummitTLSSessions {
++
++// Whether sessions get partitioned resumption at all (the backend and the
++// environment allow it).
++bool enabled();
++// Gives session a cache of its own (once), or takes it away with what it kept.
++void attach(SoupSession*);
++void detach(SoupSession*);
++// Forgets what session kept (its cookies were cleared).
++void clear(SoupSession*);
++
++} // namespace WebKit::SummitTLSSessions
 +
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.cpp b/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.cpp
@@ -158518,7 +158788,7 @@ index 0000000000000000000000000000000000000000..0065a109753a5717d6d68801cff7ce42
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index e8079f7ae7982427dca11003c126bf11871f0eb1..db332da6ca98cc714161959bff106e8869b0aa67 100644
+index e8079f7ae7982427dca11003c126bf11871f0eb1..4c4ad4957817bc9b3eeb1cfb8959317bd091d9f0 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -158533,7 +158803,7 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..db332da6ca98cc714161959bff106e88
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -446,6 +451,80 @@ endif ()
+@@ -446,6 +451,82 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -158571,6 +158841,8 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..db332da6ca98cc714161959bff106e88
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitBytecodeCache.cpp)
 +    # DNS over HTTPS for the network process (#484).
 +    list(APPEND WebKit_SOURCES NetworkProcess/soup/SummitSecureDNSSoup.cpp)
++    # TLS session resumption per top-level site (#515).
++    list(APPEND WebKit_SOURCES NetworkProcess/soup/SummitTLSSessionsSoup.cpp)
 +    # The spare web process's warm-up and Android's spare-process policy, shared
 +    # with air/OS.
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitSpareProcess.cpp)
@@ -168790,7 +169062,7 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..0ae820fd9397ff47af99544d0542e4eb
      }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
-index 1ed3c66da4f72a45fe51108b18be760afd623dd3..7aec464061775a580aac373b5a3e94196fe66084 100644
+index 1ed3c66da4f72a45fe51108b18be760afd623dd3..86ba1420e278c513ba717f2db6e0048aa92d2de3 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 @@ -26,6 +26,7 @@
@@ -168814,7 +169086,7 @@ index 1ed3c66da4f72a45fe51108b18be760afd623dd3..7aec464061775a580aac373b5a3e9419
  
  using namespace WebKit;
  
-@@ -668,4 +672,70 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
+@@ -668,4 +672,85 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
      return download.leakRef();
  }
  
@@ -168841,6 +169113,21 @@ index 1ed3c66da4f72a45fe51108b18be760afd623dd3..7aec464061775a580aac373b5a3e9419
 +    else
 +        websiteDataStore->setNetworkProxySettings(WebCore::SoupNetworkProxySettings(WebCore::SoupNetworkProxySettings::Mode::Custom, UTF8CString::unsafeFromUTF8("socks5://127.0.0.1:1"), { }, { }));
 +    NetworkProcessProxy::setTorSettingsSoup(websiteDataStore->sessionID(), WTF::move(json));
++}
++
++// Gives the session a network process of its own (#515), launched when the
++// session first needs one, as Summit's Tor sessions get: glib-networking's
++// TLS state (one session cache per process) and the process's connections
++// then never meet other sessions'. The process goes with the session. Call
++// it right after making the session: FALSE when the session is in a shared
++// network process already.
++extern "C" WEBKIT_API gboolean webkit_summit_network_session_use_own_network_process(WebKitNetworkSession*);
++
++gboolean webkit_summit_network_session_use_own_network_process(WebKitNetworkSession* session)
++{
++    g_return_val_if_fail(WEBKIT_IS_NETWORK_SESSION(session), FALSE);
++    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
++    return websiteDataStore->useOwnNetworkProcessSummit();
 +}
 +
 +// Summit's network settings of a session (#484): core/NetworkSettings'
@@ -227647,7 +227934,7 @@ index 0000000000000000000000000000000000000000..11bba1e8bd25e2df13364a96389580e9
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 18bbe940e7fb60afc54447e77f715b61938fef36..db8b6c9792d6d41ef8d6342a763fe9808fa9904a 100644
+index 18bbe940e7fb60afc54447e77f715b61938fef36..4a5d1bf2b6f15c3c503766dd300cce4711aaf20a 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -25,12 +25,25 @@
@@ -227924,7 +228211,21 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..db8b6c9792d6d41ef8d6342a763fe980
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -2124,6 +2317,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -1576,7 +1769,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
+     if (completionHandler)
+         completionHandler({ });
+ 
++#if USE(SUMMIT) && USE(SOUP)
++    // A session's own network process (#515) is not the default: the
++    // default keeps serving the other sessions.
++    if (m_websiteDataStores.computeIsEmpty() && defaultNetworkProcess() == this)
++#else
+     if (m_websiteDataStores.computeIsEmpty())
++#endif
+         defaultNetworkProcess() = nullptr;
+ }
+ 
+@@ -2124,6 +2323,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -235011,7 +235312,7 @@ index f2902dfb85c80c1cd4427b8967125f817410e248..d932643aec9075fd64a23d3288cd20df
  void WebPasteboardProxy::readStringFromPasteboard(IPC::Connection&, uint64_t, const String&, const String&, std::optional<WebPageProxyIdentifier>, CompletionHandler<void(String&&)>&& completionHandler)
  {
 diff --git a/Source/WebKit/UIProcess/WebProcessCache.cpp b/Source/WebKit/UIProcess/WebProcessCache.cpp
-index a03b0c260c5a50b2a96e574fcb3d94ed468e5348..2faf2df7f292235e08b779d4d28d516933208bd6 100644
+index a03b0c260c5a50b2a96e574fcb3d94ed468e5348..f3164aebea7a05551668f6cfd98a30dc048b5e7b 100644
 --- a/Source/WebKit/UIProcess/WebProcessCache.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessCache.cpp
 @@ -36,17 +36,35 @@
@@ -235100,7 +235401,25 @@ index a03b0c260c5a50b2a96e574fcb3d94ed468e5348..2faf2df7f292235e08b779d4d28d5169
      if (!process.isEligibleForWebProcessCache()) {
          WEBPROCESSCACHE_RELEASE_LOG("canCacheProcess: Not caching process because WebProcessProxy does not allow it", process.processID());
          return false;
-@@ -175,6 +229,8 @@ bool WebProcessCache::addProcess(Ref<CachedProcess>&& cachedProcess)
+@@ -113,6 +167,17 @@ bool WebProcessCache::canCacheProcess(WebProcessProxy& process) const
+             WEBPROCESSCACHE_RELEASE_LOG("canCacheProcess: Not caching process because its website data store is removing data", process.processID());
+             return false;
+         }
++#if USE(SUMMIT) && USE(SOUP)
++        // An ephemeral session whose last page closed has ended
++        // (pageEndUsingWebsiteDataStore cleared its processes): a process
++        // whose responsiveness check ended after that would keep the session,
++        // its cookies and TLS sessions, and a Tor session's network process,
++        // for the cache's 30 minutes (#515).
++        if (websiteDataStore->sessionID().isEphemeral() && !process.processPool().hasPagesUsingWebsiteDataStore(*websiteDataStore)) {
++            WEBPROCESSCACHE_RELEASE_LOG("canCacheProcess: Not caching process because its ephemeral session has no page left", process.processID());
++            return false;
++        }
++#endif
+     }
+ 
+     if (MemoryPressureHandler::singleton().isUnderMemoryPressure()) {
+@@ -175,6 +240,8 @@ bool WebProcessCache::addProcess(Ref<CachedProcess>&& cachedProcess)
  
  #if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE)
          cachedProcess->startSuspensionTimer();
@@ -235109,7 +235428,7 @@ index a03b0c260c5a50b2a96e574fcb3d94ed468e5348..2faf2df7f292235e08b779d4d28d5169
  #endif
  
      if (auto& origin = process->coopCacheOrigin()) {
-@@ -421,6 +477,25 @@ void WebProcessCache::updateCapacity(WebProcessPool& processPool)
+@@ -421,6 +488,25 @@ void WebProcessCache::updateCapacity(WebProcessPool& processPool)
          m_capacity = capacityOverride;
      } else {
          unsigned maxProcesses = 32;
@@ -235135,7 +235454,7 @@ index a03b0c260c5a50b2a96e574fcb3d94ed468e5348..2faf2df7f292235e08b779d4d28d5169
  #if PLATFORM(IOS_FAMILY)
          if (!processPool.hasUsedSiteIsolation())
              maxProcesses = 10;
-@@ -434,7 +509,7 @@ void WebProcessCache::updateCapacity(WebProcessPool& processPool)
+@@ -434,7 +520,7 @@ void WebProcessCache::updateCapacity(WebProcessPool& processPool)
              WEBPROCESSCACHE_RELEASE_LOG("updateCapacity: Cache is disabled because device does not have enough RAM", 0);
          } else {
              // Allow 4 processes in the cache per GB of RAM, up to maxProcesses.
@@ -235635,7 +235954,7 @@ index 99c1e205bdd2f6e8b3f58e052af62dcb0082aa33..295f915b82d4a6469a1559ec3068fb40
      mutable Lock m_requestLock;
      bool m_stopped { false };
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..0e7ef4f606865cf76eb728299a75577d5581ecdf 100644
+index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..949c3ab7dcb64e858701d839c201c57b866944ae 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 @@ -25,17 +25,25 @@
@@ -235687,7 +236006,33 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..0e7ef4f606865cf76eb728299a75577d
      if (sessionID.isEphemeral()) {
          // Reuse a previous persistent session network process for ephemeral sessions.
          for (auto& dataStore : allDataStores().values()) {
-@@ -2225,6 +2238,13 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+@@ -341,10 +354,25 @@ void WebsiteDataStore::setNetworkProcess(NetworkProcessProxy& networkProcess)
+     m_networkProcess = networkProcess;
+ }
+ 
++#if USE(SOUP) && USE(SUMMIT)
++bool WebsiteDataStore::useOwnNetworkProcessSummit()
++{
++    if (m_networkProcess)
++        return m_ownNetworkProcessSummit;
++    m_ownNetworkProcessSummit = true;
++    return true;
++}
++#endif
++
+ NetworkProcessProxy& WebsiteDataStore::networkProcess() LIFETIME_BOUND
+ {
+     if (!m_networkProcess) {
++#if USE(SOUP) && USE(SUMMIT)
++        // Also after the session's own process crashed: a new one of its own.
++        Ref networkProcess = m_ownNetworkProcessSummit ? NetworkProcessProxy::create() : networkProcessForSession(m_sessionID);
++#else
+         Ref networkProcess = networkProcessForSession(m_sessionID);
++#endif
+         m_networkProcess = networkProcess.copyRef();
+         networkProcess->addSession(*this, NetworkProcessProxy::SendParametersToNetworkProcess::Yes);
+         propagateSettingUpdates();
+@@ -2225,6 +2253,13 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
  
  void WebsiteDataStore::finishLocalNetworkAccessPrompt(const LocalNetworkAccessPermissionKey& key, WebCore::PermissionState state, RecordLocalNetworkAccessDecision record)
  {
@@ -235701,7 +236046,7 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..0e7ef4f606865cf76eb728299a75577d
      auto pending = m_pendingLocalNetworkAccessPrompts.take(key);
      if (record == RecordLocalNetworkAccessDecision::Yes)
          m_localNetworkAccessPermissions.set(key, state);
-@@ -2533,7 +2553,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
+@@ -2533,7 +2568,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
  }
  #endif
  
@@ -235710,7 +236055,7 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..0e7ef4f606865cf76eb728299a75577d
  void WebsiteDataStore::setMockWebAuthenticationConfiguration(WebCore::MockWebAuthenticationConfiguration&& configuration)
  {
      if (RefPtr manager = dynamicDowncast<MockAuthenticatorManager>(m_authenticatorManager))
-@@ -2877,6 +2897,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
+@@ -2877,6 +2912,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
  
  bool WebsiteDataStore::showPersistentNotification(IPC::Connection* connection, const WebCore::NotificationData& notificationData)
  {
@@ -235726,7 +236071,7 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..0e7ef4f606865cf76eb728299a75577d
      if (m_client->showNotification(notificationData))
          return true;
  
-@@ -3188,6 +3217,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
+@@ -3188,6 +3232,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
      protect(networkProcess())->sendWithAsyncReply(Messages::WebCookieManager::SetCookie(m_sessionID, WTF::move(cookies), ++m_cookiesVersion), WTF::move(completionHandler));
  }
  
@@ -235742,10 +236087,23 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..0e7ef4f606865cf76eb728299a75577d
  {
      protect(networkProcess())->sendWithAsyncReply(Messages::NetworkProcess::SetStorageAccessPermissionForTesting(m_sessionID, granted, webPageProxyID, WebCore::RegistrableDomain(URL(topFrame)), WebCore::RegistrableDomain(URL(subFrame))), WTF::move(completionHandler));
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
-index 13936e5899f60e4e92f8c6f7dccc5044bc2c7ebb..a24a998e19c5c02a82ffbf623eccbeb5ceffd5cc 100644
+index 13936e5899f60e4e92f8c6f7dccc5044bc2c7ebb..3330e4211e6bd85da88d2ea3794aadb6328f7215 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
-@@ -370,7 +370,11 @@ public:
+@@ -165,6 +165,12 @@ public:
+     NetworkProcessProxy& networkProcess() LIFETIME_BOUND;
+     NetworkProcessProxy* networkProcessIfExists() LIFETIME_BOUND { return m_networkProcess.get(); }
+     void setNetworkProcess(NetworkProcessProxy&);
++#if USE(SOUP) && USE(SUMMIT)
++    // Summit's Tor sessions (#515): a network process of the session's own,
++    // launched when the session first needs one. False once the session is
++    // in a network process already.
++    bool useOwnNetworkProcessSummit();
++#endif
+     
+     NODELETE static WebsiteDataStore* existingDataStoreForSessionID(PAL::SessionID);
+ 
+@@ -370,7 +376,11 @@ public:
      void addSecKeyProxyStore(Ref<SecKeyProxyStore>&&);
  #endif
  
@@ -235758,7 +236116,7 @@ index 13936e5899f60e4e92f8c6f7dccc5044bc2c7ebb..a24a998e19c5c02a82ffbf623eccbeb5
      AuthenticatorManager& authenticatorManager() LIFETIME_BOUND { return m_authenticatorManager.get(); }
      void setMockWebAuthenticationConfiguration(WebCore::MockWebAuthenticationConfiguration&&);
  #if PLATFORM(COCOA)
-@@ -544,6 +548,9 @@ public:
+@@ -544,6 +554,9 @@ public:
  
      bool isRemovingData() const { return!!m_removeDataTaskCounter.value(); }
      uint64_t cookiesVersion() const { return m_cookiesVersion; }
@@ -235768,7 +236126,7 @@ index 13936e5899f60e4e92f8c6f7dccc5044bc2c7ebb..a24a998e19c5c02a82ffbf623eccbeb5
      void setCookies(Vector<WebCore::Cookie>&&, CompletionHandler<void()>&&);
  
      void setStorageAccessPermissionForTesting(bool, WebPageProxyIdentifier, const String& topFrameDomain, const String& subFrameDomain, CompletionHandler<void()>&&);
-@@ -683,7 +690,7 @@ private:
+@@ -683,7 +696,7 @@ private:
      Vector<Ref<SecKeyProxyStore>> m_secKeyProxyStores;
  #endif
  
@@ -235777,6 +236135,16 @@ index 13936e5899f60e4e92f8c6f7dccc5044bc2c7ebb..a24a998e19c5c02a82ffbf623eccbeb5
      Ref<AuthenticatorManager> m_authenticatorManager;
  #endif
  
+@@ -714,6 +727,9 @@ private:
+ 
+     const RefPtr<API::HTTPCookieStore> m_cookieStore;
+     RefPtr<NetworkProcessProxy> m_networkProcess;
++#if USE(SOUP) && USE(SUMMIT)
++    bool m_ownNetworkProcessSummit { false };
++#endif
+ 
+ #if HAVE(APP_SSO)
+     const std::unique_ptr<SOAuthorizationCoordinator> m_soAuthorizationCoordinator;
 diff --git a/Source/WebKit/UIProcess/WebsiteData/haiku/WebsiteDataStoreHaiku.cpp b/Source/WebKit/UIProcess/WebsiteData/haiku/WebsiteDataStoreHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..e545399afbe8b5539a8026d49532e05ab3fbb017
@@ -235849,6 +236217,26 @@ index 0000000000000000000000000000000000000000..e545399afbe8b5539a8026d49532e05a
 +}
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/UIProcess/WebsiteData/soup/WebsiteDataStoreSoup.cpp b/Source/WebKit/UIProcess/WebsiteData/soup/WebsiteDataStoreSoup.cpp
+index f25e8e7424fc50a94bd5200a6b64b95a06c0b26e..7226d2b36dcbaa4d784168853dee9993356eaf2a 100644
+--- a/Source/WebKit/UIProcess/WebsiteData/soup/WebsiteDataStoreSoup.cpp
++++ b/Source/WebKit/UIProcess/WebsiteData/soup/WebsiteDataStoreSoup.cpp
+@@ -63,7 +63,15 @@ void WebsiteDataStore::setIgnoreTLSErrors(bool ignoreTLSErrors)
+         return;
+ 
+     m_ignoreTLSErrors = ignoreTLSErrors;
++#if USE(SUMMIT)
++    // The session's parameters carry it to a network process launched later:
++    // a new WebKitNetworkSession sets it, and must not launch one yet, so that
++    // it can still be given a network process of its own (#515).
++    if (RefPtr networkProcess = networkProcessIfExists())
++        networkProcess->send(Messages::NetworkProcess::SetIgnoreTLSErrors(m_sessionID, m_ignoreTLSErrors), 0);
++#else
+     networkProcess().send(Messages::NetworkProcess::SetIgnoreTLSErrors(m_sessionID, m_ignoreTLSErrors), 0);
++#endif
+ }
+ 
+ void WebsiteDataStore::setNetworkProxySettings(WebCore::SoupNetworkProxySettings&& settings)
 diff --git a/Source/WebKit/UIProcess/glib/AcceleratedBackingStore.messages.in b/Source/WebKit/UIProcess/glib/AcceleratedBackingStore.messages.in
 index 1f6dc1d35743def84909f82f2e707f3b63910513..380144d922b6f5b6de7c3ea45cd68aa3b1070907 100644
 --- a/Source/WebKit/UIProcess/glib/AcceleratedBackingStore.messages.in
