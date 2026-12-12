@@ -235,6 +235,21 @@ certificate exceptions and bounce tracking protection.
   which makes them the data store's persisted sites as air/OS does
   (`WebsiteDataStore::setPersistedSiteURLs`); private windows do not take
   them (#463). Forget This Site removes the exception.
+- **Block Element…** (#320, the page's context menu; `linux/common/ElementPicker.cpp`)
+  runs the blocker's picker (`resources/content-blocker/picker.js`) in the
+  page's isolated world `summit-picker`: an overlay outlines what is under the
+  pointer, a click or Enter picks it, ↑ and ↓ choose a larger or smaller
+  element, Esc cancels. A dialog then offers the candidates as
+  `host##selector` rules (most specific first, with how many elements each
+  matches), to choose, edit, Preview (hides what the rule matches) and
+  Create, which adds the rule to **My filters**
+  (`~/.local/share/summit/content-blocker/my-filters.txt`; Preferences ›
+  Privacy › My filters edits them, naming the lines Summit cannot apply). The
+  lists are converted and compiled again (some 12 seconds); until then the
+  picker keeps a rule for the page's site hiding its elements there. The
+  engine drops a named script world nothing refers to between evaluations,
+  so each page's content manager registers a handler in the picker's (and
+  translation's) world to keep it.
 - **HTTPS-First** (#160) is the engine's, always on as on air/OS
   (`SummitWebPagePreferences`; `SUMMIT_HTTPS_FIRST=0` turns it off). http
   addresses are tried over HTTPS first and loaded over http when that fails.

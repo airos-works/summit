@@ -843,6 +843,11 @@ void BrowserWindow::installActions()
                 browser().translation().translatePage(*tab);
         } },
         { "translate-menu", [](BrowserWindow* self, GVariant*) { self->showTranslateMenu(); } },
+        { "block-element", [](BrowserWindow* self, GVariant* parameter) {
+            double x = 0, y = 0;
+            if (auto* tab = self->selectedTab(); tab && sscanf(g_variant_get_string(parameter, nullptr), "%lf,%lf", &x, &y) == 2)
+                browser().elementPicker().start(*tab, x, y);
+        }, "s" },
         { "translate-command", [](BrowserWindow* self, GVariant* parameter) {
             // "command" or "command|code".
             std::string target = g_variant_get_string(parameter, nullptr);
@@ -1262,6 +1267,137 @@ void BrowserWindow::updateTranslation()
         }
     }
     gtk_action_bar_set_revealed(GTK_ACTION_BAR(fNotice), notice.has_value());
+}
+
+void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Request& request)
+{
+    using summit::desktop::ElementPicker;
+    closeBlockElement(fBlockSession);
+    fBlockSession = request.session;
+    GtkWidget* dialog = GTK_WIDGET(adw_alert_dialog_new("Block Element",
+        "Choose a rule for what you picked, or edit it. It goes to My filters (Preferences › Privacy)."));
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "create", "_Create Rule", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "create", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "create");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    auto* list = gtk_list_box_new();
+    gtk_widget_add_css_class(list, "boxed-list");
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_SINGLE);
+    auto* rules = new std::vector<std::string>;
+    for (const auto& [selector, count] : request.candidates) {
+        auto* row = adw_action_row_new();
+        g_autofree char* title = g_markup_escape_text(selector.c_str(), -1);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        adw_action_row_set_title_lines(ADW_ACTION_ROW(row), 2);
+        const std::string subtitle = count == 1 ? "1 element" : std::to_string(count) + " elements";
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle.c_str());
+        gtk_list_box_append(GTK_LIST_BOX(list), row);
+        rules->push_back(request.host + "##" + selector);
+    }
+    auto* scroller = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroller), 220);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroller), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), list);
+    gtk_box_append(GTK_BOX(box), scroller);
+    auto* entry = gtk_entry_new();
+    gtk_editable_set_text(GTK_EDITABLE(entry), rules->empty() ? (request.host + "##").c_str() : rules->front().c_str());
+    gtk_box_append(GTK_BOX(box), entry);
+    auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    auto* note = gtk_label_new(ElementPicker::idleNote().c_str());
+    gtk_label_set_wrap(GTK_LABEL(note), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(note), 0);
+    gtk_widget_set_hexpand(note, TRUE);
+    gtk_widget_add_css_class(note, "dim-label");
+    auto* preview = gtk_toggle_button_new_with_label("Preview");
+    gtk_widget_set_valign(preview, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(row), note);
+    gtk_box_append(GTK_BOX(row), preview);
+    gtk_box_append(GTK_BOX(box), row);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    if (!rules->empty())
+        gtk_list_box_select_row(GTK_LIST_BOX(list), gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 0));
+
+    struct State {
+        uint64_t session;
+        std::vector<std::string>* rules;
+        GtkWidget *dialog, *entry, *note, *preview;
+        std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+        bool finished = false;
+    };
+    auto* state = new State { request.session, rules, dialog, entry, note, preview };
+    g_object_set_data_full(G_OBJECT(dialog), "summit-block", state, [](gpointer data) {
+        auto* state = static_cast<State*>(data);
+        *state->alive = false;
+        delete state->rules;
+        delete state;
+    });
+    // The preview hides what the rule matches; its count is the note.
+    auto showPreview = [](State* state) {
+        const bool on = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(state->preview));
+        const std::string selector = on ? ElementPicker::selector(gtk_editable_get_text(GTK_EDITABLE(state->entry))) : std::string();
+        std::weak_ptr<bool> alive = state->alive;
+        browser().elementPicker().preview(state->session, selector, [alive, state, on](int count) {
+            if (auto live = alive.lock(); !live || !*live || !on)
+                return;
+            const std::string text = count < 0 ? "That is not a selector the page understands."
+                : count == 0                   ? "The rule matches nothing on this page."
+                                               : "Hides " + std::to_string(count) + (count == 1 ? " element" : " elements") + " on this page.";
+            gtk_label_set_text(GTK_LABEL(state->note), text.c_str());
+        });
+        if (!on)
+            gtk_label_set_text(GTK_LABEL(state->note), ElementPicker::idleNote().c_str());
+    };
+    static void (*const previewFunction)(State*) = showPreview;
+    g_signal_connect(list, "row-selected", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, State* state) {
+        if (!row)
+            return;
+        const int index = gtk_list_box_row_get_index(row);
+        if (index >= 0 && static_cast<size_t>(index) < state->rules->size())
+            gtk_editable_set_text(GTK_EDITABLE(state->entry), (*state->rules)[index].c_str());
+    }), state);
+    g_signal_connect(entry, "changed", G_CALLBACK(+[](GtkEditable* editable, State* state) {
+        const std::string problem = ElementPicker::problem(gtk_editable_get_text(editable));
+        adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(state->dialog), "create", problem.empty());
+        if (!problem.empty())
+            gtk_label_set_text(GTK_LABEL(state->note), problem.c_str());
+        else if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(state->preview)))
+            previewFunction(state);
+        else
+            gtk_label_set_text(GTK_LABEL(state->note), ElementPicker::idleNote().c_str());
+    }), state);
+    g_signal_connect(preview, "toggled", G_CALLBACK(+[](GtkToggleButton* button, State* state) {
+        gtk_button_set_label(GTK_BUTTON(button), gtk_toggle_button_get_active(button) ? "Show Again" : "Preview");
+        previewFunction(state);
+    }), state);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, State* state) {
+        if (state->finished)
+            return;
+        state->finished = true;
+        const std::string rule = !g_strcmp0(response, "create") ? gtk_editable_get_text(GTK_EDITABLE(state->entry)) : "";
+        browser().elementPicker().finish(state->session, rule);
+    }), state);
+    g_signal_connect(dialog, "closed", G_CALLBACK(+[](AdwDialog* dialog, BrowserWindow* self) {
+        if (self->fBlockElement == GTK_WIDGET(dialog)) {
+            self->fBlockElement = nullptr;
+            self->fBlockSession = 0;
+        }
+    }), this);
+    fBlockElement = dialog;
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+void BrowserWindow::closeBlockElement(uint64_t session)
+{
+    if (!fBlockElement || session != fBlockSession)
+        return;
+    auto* dialog = fBlockElement;
+    fBlockElement = nullptr;
+    fBlockSession = 0;
+    // No answer goes back: the picker has stopped.
+    g_signal_handlers_disconnect_matched(dialog, G_SIGNAL_MATCH_ID, g_signal_lookup("response", ADW_TYPE_ALERT_DIALOG), 0, nullptr, nullptr, nullptr);
+    adw_dialog_force_close(ADW_DIALOG(dialog));
 }
 
 void BrowserWindow::showTranslateMenu()
@@ -2080,6 +2216,12 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         g_menu_append(more, "Save Page As…", "win.save-page");
         g_menu_append(more, "Print…", "win.print");
         g_menu_append(more, "View Page Source", "win.view-source");
+    }
+    // Block Element… (#320): web pages.
+    if (!info.editable && (g_str_has_prefix(info.tab->url().c_str(), "https://") || g_str_has_prefix(info.tab->url().c_str(), "http://"))) {
+        char point[64];
+        snprintf(point, sizeof(point), "%.1f,%.1f", info.x, info.y);
+        AppendItem(section(), "Block Element…", "win.block-element", point);
     }
     // The engine's items the menu above has no match for (spelling guesses,
     // Inspect Element, ...).

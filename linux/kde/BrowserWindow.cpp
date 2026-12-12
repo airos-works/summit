@@ -38,6 +38,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QFrame>
+#include <QPointer>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabBar>
@@ -921,6 +922,100 @@ void BrowserWindow::becomeWebApp()
     m_installApp->setVisible(false);
     m_openInBrowser->setVisible(true);
     updateToolbar();
+}
+
+void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Request& request)
+{
+    using summit::desktop::ElementPicker;
+    closeBlockElement(m_blockSession);
+    m_blockSession = request.session;
+    const uint64_t session = request.session;
+    auto* dialog = new QDialog(this);
+    dialog->setWindowTitle(QStringLiteral("Block Element"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* text = new QLabel(QStringLiteral("Choose a rule for what you picked, or edit it. It goes to My filters (Settings › Preferences › Privacy)."), dialog);
+    text->setWordWrap(true);
+    layout->addWidget(text);
+    auto* list = new QListWidget(dialog);
+    QStringList rules;
+    for (const auto& [selector, count] : request.candidates) {
+        auto* item = new QListWidgetItem(qt(selector) + QStringLiteral("  (%1)").arg(count == 1 ? QStringLiteral("1 element") : QStringLiteral("%1 elements").arg(count)), list);
+        item->setData(Qt::UserRole, qt(request.host + "##" + selector));
+        rules << qt(request.host + "##" + selector);
+    }
+    layout->addWidget(list);
+    auto* rule = new QLineEdit(rules.isEmpty() ? qt(request.host + "##") : rules.front(), dialog);
+    layout->addWidget(rule);
+    auto* row = new QHBoxLayout;
+    auto* note = new QLabel(qt(ElementPicker::idleNote()), dialog);
+    note->setWordWrap(true);
+    auto* preview = new QPushButton(QStringLiteral("Preview"), dialog);
+    preview->setCheckable(true);
+    row->addWidget(note, 1);
+    row->addWidget(preview);
+    layout->addLayout(row);
+    auto* buttons = new QDialogButtonBox(dialog);
+    auto* create = buttons->addButton(QStringLiteral("Create Rule"), QDialogButtonBox::AcceptRole);
+    buttons->addButton(QDialogButtonBox::Cancel);
+    create->setDefault(true);
+    layout->addWidget(buttons);
+    if (list->count())
+        list->setCurrentRow(0);
+    QPointer<QLabel> noteGuard(note);
+    auto showPreview = [session, rule, preview, noteGuard] {
+        const bool on = preview->isChecked();
+        preview->setText(on ? QStringLiteral("Show Again") : QStringLiteral("Preview"));
+        browser().elementPicker().preview(session, on ? ElementPicker::selector(rule->text().toStdString()) : std::string(), [noteGuard, on](int count) {
+            if (!noteGuard || !on)
+                return;
+            noteGuard->setText(count < 0 ? QStringLiteral("That is not a selector the page understands.")
+                    : count == 0         ? QStringLiteral("The rule matches nothing on this page.")
+                                         : QStringLiteral("Hides %1 on this page.").arg(count == 1 ? QStringLiteral("1 element") : QStringLiteral("%1 elements").arg(count)));
+        });
+        if (!on)
+            noteGuard->setText(qt(ElementPicker::idleNote()));
+    };
+    connect(list, &QListWidget::currentItemChanged, dialog, [rule](QListWidgetItem* item) {
+        if (item)
+            rule->setText(item->data(Qt::UserRole).toString());
+    });
+    connect(rule, &QLineEdit::textChanged, dialog, [create, note, preview, showPreview](const QString& text) {
+        const std::string problem = ElementPicker::problem(text.toStdString());
+        create->setEnabled(problem.empty());
+        if (!problem.empty())
+            note->setText(qt(problem));
+        else if (preview->isChecked())
+            showPreview();
+        else
+            note->setText(qt(ElementPicker::idleNote()));
+    });
+    connect(preview, &QPushButton::toggled, dialog, [showPreview](bool) { showPreview(); });
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::finished, this, [this, dialog, rule, session](int result) {
+        if (dialog->property("summitClosed").toBool())
+            return;
+        if (m_blockElement == dialog) {
+            m_blockElement = nullptr;
+            m_blockSession = 0;
+        }
+        browser().elementPicker().finish(session, result == QDialog::Accepted ? rule->text().toStdString() : std::string());
+    });
+    m_blockElement = dialog;
+    dialog->open();
+}
+
+void BrowserWindow::closeBlockElement(uint64_t session)
+{
+    if (!m_blockElement || session != m_blockSession)
+        return;
+    QDialog* dialog = m_blockElement;
+    m_blockElement = nullptr;
+    m_blockSession = 0;
+    // No answer goes back: the picker has stopped.
+    dialog->setProperty("summitClosed", true);
+    dialog->close();
 }
 
 void BrowserWindow::updateTranslation()
@@ -1807,6 +1902,16 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 browser().reload(*tab);
         });
         menu->addAction(m_viewSource);
+        menu->addSeparator();
+    }
+    // Block Element… (#320): web pages.
+    if (!info.editable && (info.tab->url().rfind("https://", 0) == 0 || info.tab->url().rfind("http://", 0) == 0)) {
+        const uint64_t tabId = info.tab->id();
+        const double x = info.x, y = info.y;
+        menu->addAction(QStringLiteral("Block Element…"), this, [this, tabId, x, y] {
+            if (auto* tab = selectedTab(); tab && tab->id() == tabId)
+                browser().elementPicker().start(*tab, x, y);
+        });
         menu->addSeparator();
     }
     // The engine's items without a match above (Inspect Element, spelling).

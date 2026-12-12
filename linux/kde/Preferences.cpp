@@ -15,6 +15,8 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QFontDatabase>
+#include <QPlainTextEdit>
 #include <QListWidget>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -127,6 +129,44 @@ QWidget* protectionPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(gpc);
+    // My filters (#320): the rules Block Element… made, and the person's own.
+    auto* editFilters = new QPushButton(QStringLiteral("Edit My Filters…"), group);
+    editFilters->setToolTip(QStringLiteral("Your own rules, in the lists' syntax: Block Element… (the page's menu) adds them here."));
+    QObject::connect(editFilters, &QPushButton::clicked, group, [group] {
+        QDialog dialog(group);
+        dialog.setWindowTitle(QStringLiteral("My Filters"));
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* text = new QLabel(QStringLiteral("One rule per line, as in the block lists: example.com##.banner hides, ||ads.example^ blocks, @@ "
+                                               "allows, ! is a comment."), &dialog);
+        text->setWordWrap(true);
+        layout->addWidget(text);
+        auto* edit = new QPlainTextEdit(&dialog);
+        edit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        edit->setPlainText(QString::fromStdString(summit::ContentBlockerService::Shared().MyFilters()));
+        edit->setMinimumSize(480, 240);
+        layout->addWidget(edit);
+        auto* note = new QLabel(&dialog);
+        note->setWordWrap(true);
+        layout->addWidget(note);
+        auto check = [edit, note] {
+            const auto problems = summit::ContentBlockerService::Problems(edit->toPlainText().toStdString());
+            QStringList lines;
+            for (size_t i = 0; i < problems.size() && i < 3; ++i)
+                lines << QStringLiteral("Line %1: %2").arg(problems[i].first).arg(QString::fromStdString(problems[i].second));
+            if (problems.size() > 3)
+                lines << QStringLiteral("…and %1 more.").arg(problems.size() - 3);
+            note->setText(lines.isEmpty() ? QStringLiteral("Saved rules apply from the next page load on.") : lines.join(QLatin1Char('\n')));
+        };
+        check();
+        QObject::connect(edit, &QPlainTextEdit::textChanged, &dialog, check);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        if (dialog.exec() == QDialog::Accepted)
+            summit::ContentBlockerService::Shared().SetMyFilters(edit->toPlainText().toStdString());
+    });
+    form->addRow(QStringLiteral("My filters:"), editFilters);
     // Safe Browsing (#150, #483): the switch, the lists' state, Update Now.
     auto* safe = new QCheckBox(QStringLiteral("Warn about fraudulent and malicious websites"), group);
     safe->setToolTip(QStringLiteral("Checked against block lists kept on this computer: the pages you visit are not sent anywhere."));

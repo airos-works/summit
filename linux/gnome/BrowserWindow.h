@@ -64,6 +64,8 @@ public:
     void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept, const std::string& option,
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
+    void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
+    void closeBlockElement(uint64_t session) override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string&)> answer) override;
     // The window of a model window's id, while it is open.
@@ -134,6 +136,8 @@ private:
     GtkWidget* fNotice = nullptr; // GtkActionBar: the translation's line over the page
     GtkWidget* fNoticeLabel = nullptr;
     GtkWidget* fNoticeButtons = nullptr; // GtkBox
+    GtkWidget* fBlockElement = nullptr; // AdwAlertDialog: Block Element's rule (#320)
+    uint64_t fBlockSession = 0;
     GtkWidget* fAppTitle = nullptr; // AdwWindowTitle: a web app's window (#75)
     GtkWidget* fSuggestions = nullptr; // GtkPopover
     GtkWidget* fSuggestionList = nullptr; // GtkListBox

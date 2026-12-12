@@ -362,6 +362,8 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
         fBrowser->fFeeds->tabRemoved(tab);
     if (fBrowser->fTranslation)
         fBrowser->fTranslation->tabRemoved(tab);
+    if (fBrowser->fElementPicker)
+        fBrowser->fElementPicker->tabRemoved(tab);
     fBrowser->destroyPage(tab, false);
     auto owned = std::move(fTabs[*index]);
     fTabs.erase(fTabs.begin() + *index);
@@ -639,6 +641,7 @@ std::string Browser::open(WPEDisplay* display)
     fPages = std::make_unique<Pages>(*this);
     fFeeds = std::make_unique<Feeds>(*this);
     fTranslation = std::make_unique<Translation>(*this);
+    fElementPicker = std::make_unique<ElementPicker>(*this);
     fWebApps = std::make_unique<WebApps>(*this);
     webkit_web_context_register_uri_scheme(fContext, "summit", [](WebKitURISchemeRequest* request, gpointer data) {
         auto* browser = static_cast<Browser*>(data);
@@ -2244,6 +2247,7 @@ void Browser::configurePage(Tab& tab)
     fProtections->pageCreated(view);
     fPasswords->pageCreated(view);
     fTranslation->pageCreated(view);
+    fElementPicker->pageCreated(view);
     auto connect = [&](const char* signal, GCallback callback) {
         tab.fSignals.push_back(g_signal_connect(view, signal, callback, &tab));
     };
@@ -2261,6 +2265,7 @@ void Browser::configurePage(Tab& tab)
             tab->fProtections.Clear();
             // The page's translation went with it.
             browser.fTranslation->tabLoadStarted(*tab);
+            browser.fElementPicker->tabLoadStarted(*tab);
             changes |= CrashedChanged | ProtectionsChanged;
             break;
         case WEBKIT_LOAD_COMMITTED: {

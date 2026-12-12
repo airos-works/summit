@@ -13,6 +13,7 @@
 #pragma once
 
 #include "common/Downloads.h"
+#include "common/ElementPicker.h"
 #include "common/Extensions.h"
 #include "common/Feeds.h"
 #include "common/Pages.h"
@@ -289,6 +290,11 @@ public:
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
     // A short message for the person (a toast, a line over the page).
     virtual void notice(const std::string&) { }
+    // Block Element… (#320, ElementPicker.h): an element was picked; ask for
+    // the rule (ElementPicker::preview and finish, once). close: the page
+    // went, the question goes (finish is not called then).
+    virtual void showBlockElement(const ElementPicker::Request&) { }
+    virtual void closeBlockElement(uint64_t session) { }
     // Asks for a file: one to open, or (save) where to save one named
     // suggestedName. answer gets its path, "" when the person cancelled.
     virtual void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
@@ -591,6 +597,8 @@ public:
     Feeds& feeds() { return *fFeeds; }
     // Translating pages on this computer (#334, Translation.h).
     Translation& translation() { return *fTranslation; }
+    // Block Element… (#320, ElementPicker.h).
+    ElementPicker& elementPicker() { return *fElementPicker; }
     // Websites installed as apps (#75, WebApps.h).
     WebApps& webApps() { return *fWebApps; }
     // Makes window the app's window and shows its start page; false when
@@ -730,6 +738,7 @@ private:
     std::unique_ptr<Pages> fPages;
     std::unique_ptr<Feeds> fFeeds;
     std::unique_ptr<Translation> fTranslation;
+    std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<WebApps> fWebApps;
     WebKitWebsitePolicies* websitePolicies();
 };

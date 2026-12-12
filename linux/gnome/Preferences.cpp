@@ -188,6 +188,61 @@ void AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summ
 
 } // namespace
 
+// My filters' editor: one rule per line; the lines Summit cannot apply are
+// named before saving.
+void ShowMyFilters(GtkWidget* parent)
+{
+    auto* dialog = adw_alert_dialog_new("My Filters",
+        "One rule per line, as in the block lists: example.com##.banner hides, ||ads.example^ blocks, @@ allows, ! is a comment.");
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "save", "_Save", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    auto* text = gtk_text_view_new();
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(text), TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text), GTK_WRAP_CHAR);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(text), 6);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(text), 6);
+    const std::string current = summit::ContentBlockerService::Shared().MyFilters();
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), current.c_str(), -1);
+    auto* scroller = gtk_scrolled_window_new();
+    gtk_widget_set_size_request(scroller, 420, 220);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), text);
+    gtk_widget_add_css_class(scroller, "card");
+    gtk_box_append(GTK_BOX(box), scroller);
+    auto* note = gtk_label_new(nullptr);
+    gtk_label_set_wrap(GTK_LABEL(note), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(note), 0);
+    gtk_widget_add_css_class(note, "dim-label");
+    gtk_box_append(GTK_BOX(box), note);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    auto check = +[](GtkTextBuffer* buffer, GtkWidget* note) {
+        GtkTextIter start, end;
+        gtk_text_buffer_get_bounds(buffer, &start, &end);
+        g_autofree char* all = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+        const auto problems = summit::ContentBlockerService::Problems(all ? all : "");
+        std::string text;
+        for (size_t i = 0; i < problems.size() && i < 3; ++i)
+            text += (text.empty() ? "" : "\n") + std::string("Line ") + std::to_string(problems[i].first) + ": " + problems[i].second;
+        if (problems.size() > 3)
+            text += "\n…and " + std::to_string(problems.size() - 3) + " more.";
+        gtk_label_set_text(GTK_LABEL(note), text.empty() ? "Saved rules apply from the next page load on." : text.c_str());
+    };
+    check(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), note);
+    g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), "changed", G_CALLBACK(check), note);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, GtkTextView* text) {
+        if (g_strcmp0(response, "save"))
+            return;
+        GtkTextIter start;
+        GtkTextIter end;
+        auto* buffer = gtk_text_view_get_buffer(text);
+        gtk_text_buffer_get_bounds(buffer, &start, &end);
+        g_autofree char* all = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+        summit::ContentBlockerService::Shared().SetMyFilters(all ? all : "");
+    }), text);
+    adw_dialog_present(ADW_DIALOG(dialog), parent);
+}
+
 void AddProtectionPreferences(AdwPreferencesPage* privacy)
 {
     auto& browser = Browser::shared();
@@ -242,6 +297,15 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), gpc);
+    // My filters (#320): the rules Block Element… made, and the person's own.
+    auto* filters = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(filters), "My filters");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(filters), "Your own rules, in the lists' syntax: Block Element… (the page's menu) adds them here.");
+    auto* editFilters = gtk_button_new_with_label("Edit…");
+    gtk_widget_set_valign(editFilters, GTK_ALIGN_CENTER);
+    g_signal_connect(editFilters, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) { ShowMyFilters(GTK_WIDGET(button)); }), nullptr);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(filters), editFilters);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), filters);
     adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(group));
 
     // Safe Browsing (#150, #483): the switch, the lists' state, Update Now.

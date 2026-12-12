@@ -9,6 +9,7 @@
 
 class QAction;
 class QCheckBox;
+class QDialog;
 class QFrame;
 class QGroupBox;
 class QHBoxLayout;
@@ -98,6 +99,8 @@ public:
     void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept, const std::string& option,
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
+    void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
+    void closeBlockElement(uint64_t session) override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string&)> answer) override;
 
@@ -209,6 +212,9 @@ private:
     QHBoxLayout* m_translationButtons = nullptr;
     QAction* m_downloadsAction = nullptr; // the button's place in the toolbar
     QPointer<QWidget> m_downloadsPanel;
+    // Block Element's rule (#320).
+    QPointer<QDialog> m_blockElement;
+    uint64_t m_blockSession = 0;
     QWidget* m_downloadsRows = nullptr;
     std::string m_downloadsShape; // the rows' downloads and states, as made
 };
