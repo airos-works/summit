@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <meta charset="utf-8">
-<title>Local Network Access in workers (#551)</title>
+<title>Local Network Access in workers (#551, #555)</title>
 <h1>Local Network Access in service workers and shared workers (#551)</h1>
 <p>Serve this folder with <code>python3.12 -m http.server PORT --bind 0.0.0.0</code> and open it from
 http://127.0.0.1:PORT/ (this computer), http://LAN-ADDRESS:PORT/ (local network; service workers need a
@@ -18,6 +18,9 @@ sw4/page.html in a new tab: its title and <code>probeValue</code> must both be s
 network request" in the console.</li>
 <li>swFetch(url) / sharedFetch(url): the service worker / shared worker fetches url. From the public stand-in,
 a loopback or LAN url must be refused unless the site has the local network permission.</li>
+<li>pageSocket(url) / swSocket(url) / sharedSocket(url) (#555): the page / service worker / shared worker opens a
+WebSocket to url (ws://HOST:PORT/ of <code>python3.12 ws-echo.py PORT</code>) and waits for an echo. The same rules
+as for fetches apply.</li>
 </ul>
 <pre id="log"></pre>
 <script src="lna.js"></script>

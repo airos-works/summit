@@ -1,4 +1,19 @@
-// Local Network Access in workers (#551). Each test resolves to a line of text.
+// Local Network Access in workers (#551, #555). Each test resolves to a line of text.
+// Opens a WebSocket to url, sends a line and waits for the echo (#555).
+function socketEcho(url) {
+    return new Promise(resolve => {
+        let socket;
+        try {
+            socket = new WebSocket(url);
+        } catch (error) {
+            return resolve({ ok: false, error: String(error) });
+        }
+        const timer = setTimeout(() => { socket.close(); resolve({ ok: false, error: 'timed out' }); }, 8000);
+        socket.onopen = () => socket.send('echo-ok');
+        socket.onmessage = e => { clearTimeout(timer); socket.close(); resolve({ ok: true, text: `open ${e.data}` }); };
+        socket.onclose = e => { clearTimeout(timer); resolve({ ok: false, error: `closed ${e.code} before an echo` }); };
+    });
+}
 function log(line) { document.getElementById('log').textContent += line + '\n'; return line; }
 function timeout(ms, what) { return new Promise((_, reject) => setTimeout(() => reject(new Error(what + ': timed out')), ms)); }
 
@@ -83,5 +98,27 @@ async function sharedFetch(url) {
         return log(`sharedFetch ${url} from ${location.host}: ${reply(await sharedWorkerMessage({ url }))}`);
     } catch (error) {
         return log(`sharedFetch ${url} from ${location.host}: FAIL ${error}`);
+    }
+}
+
+// WebSockets (#555): url is ws://HOST:PORT/ of ws-echo.py.
+async function pageSocket(url) {
+    return log(`pageSocket ${url} from ${location.host}: ${reply(await socketEcho(url))}`);
+}
+
+async function swSocket(url) {
+    try {
+        const registration = await activeRegistration('sw-fetch.js', 'sw1/');
+        return log(`swSocket ${url} from ${location.host}: ${reply(await messageWorker(registration.active, { ws: url }))}`);
+    } catch (error) {
+        return log(`swSocket ${url} from ${location.host}: FAIL ${error}`);
+    }
+}
+
+async function sharedSocket(url) {
+    try {
+        return log(`sharedSocket ${url} from ${location.host}: ${reply(await sharedWorkerMessage({ ws: url }))}`);
+    } catch (error) {
+        return log(`sharedSocket ${url} from ${location.host}: FAIL ${error}`);
     }
 }
