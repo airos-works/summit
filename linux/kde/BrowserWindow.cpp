@@ -37,6 +37,7 @@
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QFrame>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabBar>
@@ -308,6 +309,19 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     });
     m_feedAction = m_toolbar->addWidget(m_feedButton);
     m_feedAction->setVisible(false);
+    // Translation (#334): shown for a page in another language.
+    m_translateButton = new QToolButton(m_toolbar);
+    m_translateButton->setAutoRaise(true);
+    m_translateButton->setCheckable(true);
+    {
+        QIcon icon = QIcon::fromTheme(QStringLiteral("languages"), QIcon::fromTheme(QStringLiteral("preferences-desktop-locale")));
+        m_translateButton->setIcon(icon);
+        m_translateButton->setText(QStringLiteral("Translate"));
+        m_translateButton->setToolButtonStyle(icon.isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+    }
+    connect(m_translateButton, &QToolButton::clicked, this, [this] { showTranslateMenu(); });
+    m_translateAction = m_toolbar->addWidget(m_translateButton);
+    m_translateAction->setVisible(false);
     m_captureButton = new QToolButton(m_toolbar);
     m_captureButton->setAutoRaise(true);
     m_captureButton->setPopupMode(QToolButton::InstantPopup);
@@ -370,6 +384,22 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     m_noticeTimer->setSingleShot(true);
     connect(m_noticeTimer, &QTimer::timeout, m_notice, &QWidget::hide);
     layout->addWidget(m_notice);
+    // Translation's offer and progress, over the page.
+    m_translationBar = new QFrame(central);
+    m_translationBar->setFrameShape(QFrame::StyledPanel);
+    m_translationBar->setAutoFillBackground(true);
+    m_translationBar->setBackgroundRole(QPalette::AlternateBase);
+    {
+        auto* barLayout = new QHBoxLayout(m_translationBar);
+        barLayout->setContentsMargins(8, 4, 4, 4);
+        m_translationText = new QLabel(m_translationBar);
+        m_translationText->setWordWrap(true);
+        barLayout->addWidget(m_translationText, 1);
+        m_translationButtons = new QHBoxLayout;
+        barLayout->addLayout(m_translationButtons);
+    }
+    m_translationBar->setVisible(false);
+    layout->addWidget(m_translationBar);
     m_stack = new QStackedWidget(central);
     layout->addWidget(m_stack, 1);
 
@@ -810,6 +840,10 @@ void BrowserWindow::buildMenus()
     add(tools, QStringLiteral("&Downloads"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y) }, [this] { showDownloads(); }, "folder-downloads");
     add(tools, QStringLiteral("&Extensions"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A) }, [this] { showExtensions(); }, "preferences-plugin");
     // What the protections did in the last 30 days (#342, #483).
+    add(tools, QStringLiteral("&Translate Page…"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().translation().translatePage(*tab);
+    }, "languages");
     add(tools, QStringLiteral("&Privacy Report"), {}, [this] { m_model->newTab(summit::desktop::Browser::kPrivacyReportURL, true, selectedTab()); },
         "security-high");
     add(tools, QStringLiteral("Web &Inspector"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I), QKeySequence(Qt::Key_F12) }, [this] {
@@ -887,6 +921,69 @@ void BrowserWindow::becomeWebApp()
     m_installApp->setVisible(false);
     m_openInBrowser->setVisible(true);
     updateToolbar();
+}
+
+void BrowserWindow::updateTranslation()
+{
+    auto* tab = selectedTab();
+    const auto button = tab ? browser().translation().button(*tab) : summit::desktop::Translation::Button {};
+    m_translateAction->setVisible(button.visible);
+    m_translateButton->setChecked(button.active);
+    m_translateButton->setToolTip(QString::fromStdString(button.tip));
+    const auto notice = tab ? browser().translation().notice(*tab) : std::nullopt;
+    while (auto* item = m_translationButtons->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    if (notice) {
+        m_translationText->setText(QString::fromStdString(notice->text));
+        for (const auto& [label, command] : notice->buttons) {
+            auto* button = new QPushButton(QString::fromStdString(label), m_translationBar);
+            if (command == "translate")
+                button->setDefault(true);
+            const std::string chosen = command;
+            connect(button, &QPushButton::clicked, this, [this, chosen] {
+                if (auto* tab = selectedTab())
+                    browser().translation().command(*tab, chosen);
+            });
+            m_translationButtons->addWidget(button);
+        }
+    }
+    m_translationBar->setVisible(notice.has_value());
+}
+
+void BrowserWindow::showTranslateMenu()
+{
+    auto* tab = selectedTab();
+    const auto items = tab ? browser().translation().menu(*tab) : std::vector<summit::desktop::Translation::MenuItem> {};
+    // The button keeps showing whether the page is translated.
+    updateTranslation();
+    if (items.empty())
+        return;
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    auto add = [this](QMenu* into, const summit::desktop::Translation::MenuItem& item) {
+        auto* action = into->addAction(QString::fromStdString(item.label));
+        action->setEnabled(item.enabled);
+        action->setCheckable(item.checkable);
+        action->setChecked(item.checked);
+        const std::string command = item.command, code = item.code;
+        connect(action, &QAction::triggered, this, [this, command, code] {
+            if (auto* tab = selectedTab())
+                browser().translation().command(*tab, command, code);
+        });
+    };
+    for (const auto& item : items) {
+        if (item.label.empty())
+            menu->addSeparator();
+        else if (!item.children.empty()) {
+            auto* submenu = menu->addMenu(QString::fromStdString(item.label));
+            for (const auto& child : item.children)
+                add(submenu, child);
+        } else
+            add(menu, item);
+    }
+    menu->popup(m_translateButton->mapToGlobal(QPoint(0, m_translateButton->height())));
 }
 
 void BrowserWindow::updateFeed()
@@ -981,6 +1078,7 @@ void BrowserWindow::updateToolbar()
     m_reader->setText(tab && tab->readerActive() ? QStringLiteral("Leave Reader View") : QStringLiteral("Show Reader View"));
     updateCapture();
     updateFeed();
+    updateTranslation();
     if (m_hardened) {
         // Web pages of normal windows (a private window's choice would be
         // written to the profile).
@@ -1342,6 +1440,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateCapture();
     if (changes & FeedsChanged)
         updateFeed();
+    if (changes & (TranslationChanged | LoadingChanged | CrashedChanged | ReaderChanged))
+        updateTranslation();
     if (changes & ProtectionsChanged)
         updateShield();
     if (changes & PasswordsChanged)

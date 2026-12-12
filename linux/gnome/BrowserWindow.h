@@ -84,6 +84,9 @@ private:
     void updateToolbar();
     void updateCapture();
     void updateFeed();
+    // The translate button and the notice bar over the page (#334).
+    void updateTranslation();
+    void showTranslateMenu();
     void updateAddress(bool force = false);
     // The address field's key button (#487): the saved accounts of the page's
     // login form, and their menu.
@@ -127,6 +130,10 @@ private:
     GtkWidget* fReader = nullptr; // GtkToggleButton: Reader view
     GtkWidget* fCapture = nullptr; // GtkMenuButton: the camera, microphone or screen in use (#439)
     GtkWidget* fFeed = nullptr; // GtkButton: the page's feeds (#335)
+    GtkWidget* fTranslate = nullptr; // GtkToggleButton: translate the page (#334)
+    GtkWidget* fNotice = nullptr; // GtkActionBar: the translation's line over the page
+    GtkWidget* fNoticeLabel = nullptr;
+    GtkWidget* fNoticeButtons = nullptr; // GtkBox
     GtkWidget* fAppTitle = nullptr; // AdwWindowTitle: a web app's window (#75)
     GtkWidget* fSuggestions = nullptr; // GtkPopover
     GtkWidget* fSuggestionList = nullptr; // GtkListBox

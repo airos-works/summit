@@ -195,6 +195,37 @@ QCheckBox* developerModeBox(QWidget* parent)
         &summit::Profile::extensionDeveloperMode);
 }
 
+QGroupBox* translationGroup(QWidget* parent)
+{
+    using summit::desktop::Translation;
+    auto* group = new QGroupBox(QStringLiteral("Translation"), parent);
+    auto* form = new QFormLayout(group);
+    auto* text = new QLabel(QStringLiteral("Pages in other languages are translated on this computer; no text is sent anywhere. A "
+                                           "language's files (20 to 40 MB) download the first time it is used."),
+        group);
+    text->setWordWrap(true);
+    form->addRow(text);
+    auto* target = new QComboBox(group);
+    target->addItem(QStringLiteral("The System's Language"), QString());
+    for (const auto& code : Translation::languages())
+        target->addItem(qt(Translation::languageName(code)), qt(code));
+    const int current = target->findData(qt(Browser::shared().profile().translation.target));
+    target->setCurrentIndex(current < 0 ? 0 : current);
+    QObject::connect(target, &QComboBox::currentIndexChanged, group, [target](int) {
+        Browser::shared().profile().translation.target = target->currentData().toString().toStdString();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Translate pages to:"), target);
+    auto* offer = new QCheckBox(QStringLiteral("Offer to translate pages in other languages"), group);
+    offer->setChecked(Browser::shared().profile().translation.offer);
+    QObject::connect(offer, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().translation.offer = on;
+        Browser::shared().saveSoon();
+    });
+    form->addRow(offer);
+    return group;
+}
+
 QGroupBox* webAppsGroup(QWidget* parent)
 {
     auto* group = new QGroupBox(QStringLiteral("Web Apps"), parent);

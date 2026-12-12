@@ -286,6 +286,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "Reading List", "win.reading-list");
     g_menu_append(section, "Add to Reading List", "win.add-reading-list");
     g_menu_append(section, "Feeds", "win.feeds");
+    g_menu_append(section, "Translate Page…", "win.translate-page");
     g_menu_append(section, "Install as App…", "win.install-app");
     g_menu_append(section, "Open in Summit", "win.open-in-browser");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
@@ -339,6 +340,15 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fFeed), "win.feed");
     gtk_widget_set_visible(fFeed, FALSE);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fFeed);
+    // Translation (#334): shown for a page in another language; its menu
+    // translates, restores and sets the rules.
+    fTranslate = gtk_toggle_button_new();
+    gtk_button_set_icon_name(GTK_BUTTON(fTranslate),
+        gtk_icon_theme_has_icon(gtk_icon_theme_get_for_display(gdk_display_get_default()), "translate-symbolic")
+            ? "translate-symbolic" : "preferences-desktop-locale-symbolic");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(fTranslate), "win.translate-menu");
+    gtk_widget_set_visible(fTranslate, FALSE);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fTranslate);
     fCapture = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fCapture), "camera-web-symbolic");
     gtk_widget_set_visible(fCapture, FALSE);
@@ -404,8 +414,21 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     adw_toast_overlay_set_child(ADW_TOAST_OVERLAY(toasts), overlay);
     g_object_set_data(G_OBJECT(fWindow), "summit-toasts", toasts);
 
+    // The line over the page (translation's offer and progress).
+    fNotice = gtk_action_bar_new();
+    fNoticeLabel = gtk_label_new(nullptr);
+    gtk_label_set_wrap(GTK_LABEL(fNoticeLabel), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(fNoticeLabel), 0);
+    gtk_widget_set_hexpand(fNoticeLabel, TRUE);
+    gtk_widget_set_margin_start(fNoticeLabel, 6);
+    gtk_action_bar_pack_start(GTK_ACTION_BAR(fNotice), fNoticeLabel);
+    fNoticeButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_action_bar_pack_end(GTK_ACTION_BAR(fNotice), fNoticeButtons);
+    gtk_action_bar_set_revealed(GTK_ACTION_BAR(fNotice), FALSE);
+
     auto* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_vexpand(toasts, TRUE);
+    gtk_box_append(GTK_BOX(content), fNotice);
     gtk_box_append(GTK_BOX(content), toasts);
     gtk_box_append(GTK_BOX(content), fFindBar);
 
@@ -815,6 +838,18 @@ void BrowserWindow::installActions()
             (void)tab;
         }, "s" },
         { "feeds", [](BrowserWindow* self, GVariant*) { browser().feeds().show(*self->fModel); } },
+        { "translate-page", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().translation().translatePage(*tab);
+        } },
+        { "translate-menu", [](BrowserWindow* self, GVariant*) { self->showTranslateMenu(); } },
+        { "translate-command", [](BrowserWindow* self, GVariant* parameter) {
+            // "command" or "command|code".
+            std::string target = g_variant_get_string(parameter, nullptr);
+            auto bar = target.find('|');
+            if (auto* tab = self->selectedTab())
+                browser().translation().command(*tab, target.substr(0, bar), bar == std::string::npos ? std::string() : target.substr(bar + 1));
+        }, "s" },
         { "install-app", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 browser().webApps().install(*tab);
@@ -1199,6 +1234,94 @@ void BrowserWindow::updateFeed()
         gtk_widget_set_tooltip_text(fFeed, title.c_str());
 }
 
+void BrowserWindow::updateTranslation()
+{
+    Tab* tab = selectedTab();
+    const auto button = tab ? browser().translation().button(*tab) : summit::desktop::Translation::Button {};
+    gtk_widget_set_visible(fTranslate, button.visible);
+    gtk_widget_set_tooltip_text(fTranslate, button.tip.c_str());
+    // The toggle shows whether the page is translated; clicking it opens the
+    // menu (the action), not the state.
+    g_signal_handlers_block_matched(fTranslate, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fTranslate), button.active);
+    g_signal_handlers_unblock_matched(fTranslate, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
+    const auto notice = tab ? browser().translation().notice(*tab) : std::nullopt;
+    while (auto* child = gtk_widget_get_first_child(fNoticeButtons))
+        gtk_box_remove(GTK_BOX(fNoticeButtons), child);
+    if (notice) {
+        gtk_label_set_text(GTK_LABEL(fNoticeLabel), notice->text.c_str());
+        bool first = true;
+        for (const auto& [label, command] : notice->buttons) {
+            auto* button = gtk_button_new_with_label(label.c_str());
+            gtk_actionable_set_action_name(GTK_ACTIONABLE(button), "win.translate-command");
+            gtk_actionable_set_action_target_value(GTK_ACTIONABLE(button), g_variant_new_string(command.c_str()));
+            if (first && command == "translate")
+                gtk_widget_add_css_class(button, "suggested-action");
+            first = false;
+            gtk_box_append(GTK_BOX(fNoticeButtons), button);
+        }
+    }
+    gtk_action_bar_set_revealed(GTK_ACTION_BAR(fNotice), notice.has_value());
+}
+
+void BrowserWindow::showTranslateMenu()
+{
+    Tab* tab = selectedTab();
+    auto items = tab ? browser().translation().menu(*tab) : std::vector<summit::desktop::Translation::MenuItem> {};
+    // The toggle keeps showing whether the page is translated.
+    updateTranslation();
+    if (items.empty())
+        return;
+    GMenu* menu = g_menu_new();
+    GMenu* section = g_menu_new();
+    std::function<void(GMenu*, const std::vector<summit::desktop::Translation::MenuItem>&)> fill;
+    fill = [&](GMenu* into, const std::vector<summit::desktop::Translation::MenuItem>& list) {
+        for (const auto& item : list) {
+            if (item.label.empty()) {
+                g_menu_append_section(menu, nullptr, G_MENU_MODEL(into));
+                g_object_unref(into);
+                into = section = g_menu_new();
+                continue;
+            }
+            const std::string label = (item.checkable && item.checked ? "✓ " : "") + item.label;
+            if (!item.children.empty()) {
+                GMenu* submenu = g_menu_new();
+                for (const auto& child : item.children) {
+                    const std::string childLabel = (child.checked ? "✓ " : "") + child.label;
+                    g_autoptr(GMenuItem) entry = g_menu_item_new(childLabel.c_str(), nullptr);
+                    g_menu_item_set_action_and_target_value(entry, "win.translate-command",
+                        g_variant_new_string((child.command + "|" + child.code).c_str()));
+                    g_menu_append_item(submenu, entry);
+                }
+                g_menu_append_submenu(into, label.c_str(), G_MENU_MODEL(submenu));
+                g_object_unref(submenu);
+                continue;
+            }
+            g_autoptr(GMenuItem) entry = g_menu_item_new(label.c_str(), nullptr);
+            // A heading: no action, shown dimmed.
+            if (item.enabled)
+                g_menu_item_set_action_and_target_value(entry, "win.translate-command",
+                    g_variant_new_string((item.command + (item.code.empty() ? "" : "|" + item.code)).c_str()));
+            else
+                g_menu_item_set_attribute(entry, "action", "s", "win.translate-heading");
+            g_menu_append_item(into, entry);
+        }
+    };
+    fill(section, items);
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
+    g_object_unref(section);
+    GtkWidget* popover = gtk_popover_menu_new_from_model_full(G_MENU_MODEL(menu), GTK_POPOVER_MENU_NESTED);
+    g_object_unref(menu);
+    gtk_widget_set_parent(popover, fTranslate);
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
+            gtk_widget_unparent(GTK_WIDGET(data));
+            return G_SOURCE_REMOVE;
+        }, g_object_ref(popover), g_object_unref);
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(popover));
+}
+
 void BrowserWindow::updateToolbar()
 {
     Tab* tab = selectedTab();
@@ -1219,6 +1342,7 @@ void BrowserWindow::updateToolbar()
     gtk_widget_set_tooltip_text(fReader, tab && tab->readerActive() ? "Leave Reader View" : "Show Reader View");
     updateCapture();
     updateFeed();
+    updateTranslation();
     // Hardened mode's check item: web pages of normal windows (a private
     // window's choice would be written to the profile).
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "hardened")) {
@@ -1547,6 +1671,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateCapture();
     if (changes & FeedsChanged)
         updateFeed();
+    if (changes & (TranslationChanged | LoadingChanged | CrashedChanged | ReaderChanged))
+        updateTranslation();
     if (changes & ProtectionsChanged)
         updateShield();
     if (changes & PasswordsChanged)

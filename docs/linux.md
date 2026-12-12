@@ -435,6 +435,36 @@ rest:
 - Kept in `~/.local/share/summit/Feeds/` (`feeds.json`, a `posts-ID.json` per
   feed), the same files as air/OS's.
 
+## Translation
+
+Pages are translated on the computer (#334), with air/OS's translator
+(`linux/common/Translation.cpp`; the resources are air/OS's,
+`resources/translation`, built into the binary):
+
+- After a page loads, `document.js` samples its text in the isolated world
+  `summit-translation` and the shared detector (`core/PageLanguage`) names its
+  language. A page in another language than the one pages go to (Preferences
+  › General › Translation, else the system's) shows the translate button, and
+  a line over the page offering to translate it, as the rules say
+  (`DecideTranslation`: never for the site, never or always for the language,
+  whether to offer at all). *Translate Page…* (GNOME menu, KDE Tools) asks
+  whatever the rules say, or says why it cannot.
+- Translating downloads the language pair's models once (pinned in
+  `models.json`, checked by size and SHA-256, kept in
+  `~/.local/share/summit/TranslationModels`, over the profile's network
+  settings), then runs Bergamot (WebAssembly) in a hidden page of Summit's own:
+  an ephemeral session, a random `summit-translate://` origin that only that
+  page is answered on, and a self-only content security policy. The page's
+  text goes over in batches and comes back as text; new text on the page is
+  translated as it appears (once a second, the shown tab). The translator's
+  page goes after five minutes without work.
+- The translate button's menu: Show Original, other languages to translate
+  from or to, always or never this language, never this site, and whether to
+  offer. Nothing leaves the computer but the model downloads.
+- The engine drops a named script world that nothing refers to, and the page
+  script's state with it: each page's content manager registers a message
+  handler in the translation world to keep it (`Translation::pageCreated`).
+
 ## Web apps
 
 A website can be installed as an app (#75), as on air/OS

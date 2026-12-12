@@ -161,6 +161,7 @@ void showPreferences(QWidget* parent)
     startingForm->addRow(QStringLiteral("Home page:"), home);
     startingForm->addRow(updateCheckBox(starting));
     layout->addWidget(starting);
+    layout->addWidget(summit::kde::translationGroup(dialog));
     layout->addWidget(summit::kde::webAppsGroup(dialog));
     auto* developer = new QGroupBox(QStringLiteral("Developer"), dialog);
     auto* developerForm = new QFormLayout(developer);

@@ -354,6 +354,49 @@ void FillWebApps(AdwPreferencesGroup* group)
     }
 }
 
+void AddTranslationGroup(AdwPreferencesPage* page)
+{
+    using summit::desktop::Translation;
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Translation");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
+        "Pages in other languages are translated on this computer; no text is sent anywhere. A language's files (20 to 40 MB) "
+        "download the first time it is used.");
+    auto* codes = new std::vector<std::string>(Translation::languages());
+    GtkStringList* names = gtk_string_list_new(nullptr);
+    gtk_string_list_append(names, "The System's Language");
+    guint selected = 0;
+    const auto& target = Browser::shared().profile().translation.target;
+    for (size_t i = 0; i < codes->size(); ++i) {
+        gtk_string_list_append(names, Translation::languageName((*codes)[i]).c_str());
+        if ((*codes)[i] == target)
+            selected = i + 1;
+    }
+    auto* row = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "Translate pages to");
+    adw_combo_row_set_model(ADW_COMBO_ROW(row), G_LIST_MODEL(names));
+    g_object_unref(names);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(row), selected);
+    g_object_set_data_full(G_OBJECT(row), "summit-codes", codes, [](gpointer data) { delete static_cast<std::vector<std::string>*>(data); });
+    g_signal_connect(row, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        const auto& codes = *static_cast<std::vector<std::string>*>(g_object_get_data(G_OBJECT(row), "summit-codes"));
+        const guint index = adw_combo_row_get_selected(row);
+        Browser::shared().profile().translation.target = index > 0 && index <= codes.size() ? codes[index - 1] : std::string();
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
+    auto* offer = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(offer), "Offer to translate pages");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(offer), "Pages in another language show a line offering to translate them. The translate button shows either way.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(offer), Browser::shared().profile().translation.offer);
+    g_signal_connect(offer, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().translation.offer = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), offer);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+}
+
 void AddWebAppsGroup(AdwPreferencesPage* page)
 {
     auto* group = adw_preferences_group_new();

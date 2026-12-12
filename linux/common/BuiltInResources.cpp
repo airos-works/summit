@@ -1,7 +1,8 @@
 // The files of resources/ that Summit for Linux builds in (as air/OS's
 // Summit.rdef and Android's assets carry them): the content blocker's lists
 // and scripts, link privacy's rules, the known fingerprinting scripts and the
-// autofill helper (Passwords.cpp).
+// autofill helper (Passwords.cpp), and local translation (Translation.cpp: the
+// page script, the translator page, Bergamot's worker and the model registry).
 // SUMMIT_RESOURCES is the repository's resources folder (CMakeLists.txt,
 // which also rebuilds this file when one of them changes).
 #include "Protections.h"
@@ -43,6 +44,13 @@ SUMMIT_INCBIN(summit_reader_parse, "reader/Readability.js")
 SUMMIT_INCBIN(summit_reader_purify, "reader/purify.js")
 SUMMIT_INCBIN(summit_reader_extract, "reader/extract.js")
 SUMMIT_INCBIN(summit_fp_sites, "fingerprinting/script-sites.txt")
+SUMMIT_INCBIN(summit_tr_document, "translation/document.js")
+SUMMIT_INCBIN(summit_tr_service, "translation/service.js")
+SUMMIT_INCBIN(summit_tr_index, "translation/index.html")
+SUMMIT_INCBIN(summit_tr_models, "translation/models.json")
+SUMMIT_INCBIN(summit_tr_worker, "translation/bergamot/translator-worker.js")
+SUMMIT_INCBIN(summit_tr_bworker, "translation/bergamot/bergamot-translator-worker.js")
+SUMMIT_INCBIN(summit_tr_wasm, "translation/bergamot/bergamot-translator-worker.wasm")
 
 namespace summit::desktop {
 
@@ -81,6 +89,13 @@ const std::array kResources {
     SUMMIT_RESOURCE(summit_reader_purify, "reader/purify.js"),
     SUMMIT_RESOURCE(summit_reader_extract, "reader/extract.js"),
     SUMMIT_RESOURCE(summit_fp_sites, "fingerprinting/script-sites.txt"),
+    SUMMIT_RESOURCE(summit_tr_document, "translation/document.js"),
+    SUMMIT_RESOURCE(summit_tr_service, "translation/service.js"),
+    SUMMIT_RESOURCE(summit_tr_index, "translation/index.html"),
+    SUMMIT_RESOURCE(summit_tr_models, "translation/models.json"),
+    SUMMIT_RESOURCE(summit_tr_worker, "translation/bergamot/translator-worker.js"),
+    SUMMIT_RESOURCE(summit_tr_bworker, "translation/bergamot/bergamot-translator-worker.js"),
+    SUMMIT_RESOURCE(summit_tr_wasm, "translation/bergamot/bergamot-translator-worker.wasm"),
 };
 
 } // namespace

@@ -9,7 +9,9 @@
 
 class QAction;
 class QCheckBox;
+class QFrame;
 class QGroupBox;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -35,6 +37,9 @@ QCheckBox* updateCheckBox(QWidget* parent);
 QCheckBox* developerModeBox(QWidget* parent);
 // Preferences › General › Web Apps: the installed apps, each removable (#75).
 QGroupBox* webAppsGroup(QWidget* parent);
+// Preferences › General › Translation: the language pages go to, and whether
+// they are offered (#334).
+QGroupBox* translationGroup(QWidget* parent);
 void showClearDataDialog(QWidget* parent);
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
@@ -112,6 +117,9 @@ private:
     void updateToolbar();
     void updateCapture();
     void updateFeed();
+    // The translate button and the line over the page (#334).
+    void updateTranslation();
+    void showTranslateMenu();
     void updateAddress(bool force = false);
     // The address field's key button (#487): the saved accounts of the page's
     // login form, and their menu.
@@ -193,6 +201,12 @@ private:
     // The page's feeds (#335): one opens its preview, more a menu of them.
     QToolButton* m_feedButton = nullptr;
     QAction* m_feedAction = nullptr;
+    // Translation (#334): its button, and its line over the page.
+    QToolButton* m_translateButton = nullptr;
+    QAction* m_translateAction = nullptr;
+    QFrame* m_translationBar = nullptr;
+    QLabel* m_translationText = nullptr;
+    QHBoxLayout* m_translationButtons = nullptr;
     QAction* m_downloadsAction = nullptr; // the button's place in the toolbar
     QPointer<QWidget> m_downloadsPanel;
     QWidget* m_downloadsRows = nullptr;

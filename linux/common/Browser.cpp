@@ -360,6 +360,8 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
     }
     if (fBrowser->fFeeds)
         fBrowser->fFeeds->tabRemoved(tab);
+    if (fBrowser->fTranslation)
+        fBrowser->fTranslation->tabRemoved(tab);
     fBrowser->destroyPage(tab, false);
     auto owned = std::move(fTabs[*index]);
     fTabs.erase(fTabs.begin() + *index);
@@ -636,6 +638,7 @@ std::string Browser::open(WPEDisplay* display)
     // to it nor load it.
     fPages = std::make_unique<Pages>(*this);
     fFeeds = std::make_unique<Feeds>(*this);
+    fTranslation = std::make_unique<Translation>(*this);
     fWebApps = std::make_unique<WebApps>(*this);
     webkit_web_context_register_uri_scheme(fContext, "summit", [](WebKitURISchemeRequest* request, gpointer data) {
         auto* browser = static_cast<Browser*>(data);
@@ -2240,6 +2243,7 @@ void Browser::configurePage(Tab& tab)
     auto* view = tab.fView;
     fProtections->pageCreated(view);
     fPasswords->pageCreated(view);
+    fTranslation->pageCreated(view);
     auto connect = [&](const char* signal, GCallback callback) {
         tab.fSignals.push_back(g_signal_connect(view, signal, callback, &tab));
     };
@@ -2255,6 +2259,8 @@ void Browser::configurePage(Tab& tab)
             tab->fCrashed = false;
             browser.fExtensions->readerPageChanged(*tab, false);
             tab->fProtections.Clear();
+            // The page's translation went with it.
+            browser.fTranslation->tabLoadStarted(*tab);
             changes |= CrashedChanged | ProtectionsChanged;
             break;
         case WEBKIT_LOAD_COMMITTED: {
@@ -2301,6 +2307,8 @@ void Browser::configurePage(Tab& tab)
             browser.fPages->tabLoaded(*tab);
             // The feeds the page lists: the feed button (Feeds.h).
             browser.fFeeds->tabLoaded(*tab);
+            // The page's language: the translate button and offer (Translation.h).
+            browser.fTranslation->tabLoaded(*tab);
             break;
         }
         default:

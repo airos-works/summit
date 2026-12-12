@@ -20,6 +20,7 @@
 #include "common/Passwords.h"
 #include "common/Protections.h"
 #include "common/SafeBrowsing.h"
+#include "common/Translation.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
 
@@ -67,6 +68,9 @@ enum TabChange : unsigned {
     // The feeds the page lists, or whether one is followed (Feeds::links):
     // the feed button.
     FeedsChanged = 1 << 16,
+    // Whether the page can be or is translated, and the line about it
+    // (Translation::button, notice): the translate button and the notice bar.
+    TranslationChanged = 1 << 17,
 };
 
 // What a page can capture (#439), and its state: off, on, paused.
@@ -585,6 +589,8 @@ public:
     Pages& pages() { return *fPages; }
     // Feeds (#335): the feed button, the Feeds page, the refresher (Feeds.h).
     Feeds& feeds() { return *fFeeds; }
+    // Translating pages on this computer (#334, Translation.h).
+    Translation& translation() { return *fTranslation; }
     // Websites installed as apps (#75, WebApps.h).
     WebApps& webApps() { return *fWebApps; }
     // Makes window the app's window and shows its start page; false when
@@ -628,6 +634,7 @@ private:
     friend class Extensions;
     friend class Pages;
     friend class Feeds;
+    friend class Translation;
     Browser() = default;
     std::string open(WPEDisplay*);
     Tab& insertTab(Window&, std::unique_ptr<Tab>, size_t index, bool select);
@@ -722,6 +729,7 @@ private:
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     std::unique_ptr<Pages> fPages;
     std::unique_ptr<Feeds> fFeeds;
+    std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<WebApps> fWebApps;
     WebKitWebsitePolicies* websitePolicies();
 };

@@ -32,8 +32,10 @@
     let source = '', target = '', originalLang = null, changedLangElement = null;
     let totalBytes = 0, translatedCount = 0, truncated = false;
     const limits = {visit: 50000, entries: 20000, retained: 4000000, node: 50000, batch: 24000, group: 6000};
-    const escape = text => text.replace(/[&<>"']/g,
-        c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    // Text only (it goes between tags): quotes stay as they are, since the
+    // translator copies an entity like &#39; into its output as text
+    // ("n&#39; had more").
+    const escape = text => text.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
     const htmlDocument = doc => ['text/html', 'application/xhtml+xml'].includes(doc.contentType) && !!doc.body;
     const supported = () => ['http:', 'https:'].includes(location.protocol) && htmlDocument(document);
     // A same-origin frame's document (#334); cross-origin frames throw or
