@@ -5406,7 +5406,7 @@ index 3098707af8048d8c2976e63fb86c6e5c1135ec12..076fceb244b5186bac738edeb2b8f32f
  
  void RunLoop::registerTimer(TimerBase& timer)
 diff --git a/Source/WTF/wtf/RunLoop.h b/Source/WTF/wtf/RunLoop.h
-index 47ab0cf2bc5428f56b068bcbd2839a901f4b8b09..78efdf11945b53939441bd51992237e7fc452ed2 100644
+index 47ab0cf2bc5428f56b068bcbd2839a901f4b8b09..070c5394200686dd248f686874e35486274457d3 100644
 --- a/Source/WTF/wtf/RunLoop.h
 +++ b/Source/WTF/wtf/RunLoop.h
 @@ -56,6 +56,12 @@
@@ -5422,7 +5422,17 @@ index 47ab0cf2bc5428f56b068bcbd2839a901f4b8b09..78efdf11945b53939441bd51992237e7
  #if USE(GENERIC_EVENT_LOOP)
  #include <wtf/RedBlackTree.h>
  #endif
-@@ -210,6 +216,10 @@ public:
+@@ -207,9 +213,20 @@ public:
+         RetainPtr<CFRunLoopTimerRef> m_timer;
+ #elif USE(GLIB_EVENT_LOOP)
+         void updateReadyTime();
++#if USE(SUMMIT)
++        // The source is attached to the run loop's context only while the timer is used: made when
++        // it starts and destroyed when it stops (see RunLoopGLib.cpp).
++        void summitEnsureSource() WTF_REQUIRES_LOCK(m_summitSourceLock);
++        mutable Lock m_summitSourceLock;
++        int m_summitPriority;
++#endif
          GRefPtr<GSource> m_source;
          bool m_isRepeating { false };
          Seconds m_interval { 0 };
@@ -5433,7 +5443,7 @@ index 47ab0cf2bc5428f56b068bcbd2839a901f4b8b09..78efdf11945b53939441bd51992237e7
  #elif USE(GENERIC_EVENT_LOOP)
          bool isActiveWithLock() const WTF_REQUIRES_LOCK(m_runLoop->m_loopLock);
          void stopWithLock() WTF_REQUIRES_LOCK(m_runLoop->m_loopLock);
-@@ -394,6 +404,10 @@ private:
+@@ -394,6 +411,10 @@ private:
  
      int m_nestedLoopLevel { 0 };
      std::atomic<bool> m_shouldStop { false };
@@ -5777,6 +5787,155 @@ index 6f873d07712d59da0b72512bf2fa433a67adc5d5..5d2e121d96e2b5c97ee58e4202b29846
  }
  
  bool isMainThread()
+diff --git a/Source/WTF/wtf/glib/RunLoopGLib.cpp b/Source/WTF/wtf/glib/RunLoopGLib.cpp
+index ff2c897decb36db691730ddb7762d642f35f8602..9e4a71813014151726d3af684bf251fafbd98492 100644
+--- a/Source/WTF/wtf/glib/RunLoopGLib.cpp
++++ b/Source/WTF/wtf/glib/RunLoopGLib.cpp
+@@ -346,6 +346,137 @@ void RunLoop::notifyEvent(RunLoop::Event event, const char* name)
+     });
+ }
+ 
++#if USE(SUMMIT)
++// Every source attached to a GLib context is visited by each iteration of its loop (prepare and
++// check), whether its ready time is set or not, and a timer's source used to stay attached from
++// the timer's construction to its destruction. Each WebPageProxy has about 13 timers that mostly
++// never run, and the Android app keeps a page for each tab (a placeholder, for extensions): with
++// 121 tabs the UI process's main context had 1617 sources, nearly all idle, and its loop spent
++// ~110 ms a second of the UI thread in g_main_context_prepare/check while a page scrolled. A
++// timer's source is now made when the timer starts and destroyed when it stops on its own thread.
++// The lock guards m_source against a start on another thread (dispatchAfter and the like).
++RunLoop::TimerBase::TimerBase(Ref<RunLoop>&& runLoop, ASCIILiteral description)
++    : m_runLoop(WTF::move(runLoop))
++    , m_description(description)
++    , m_summitPriority(RunLoopSourcePriority::RunLoopTimer)
++{
++}
++
++void RunLoop::TimerBase::summitEnsureSource()
++{
++    if (m_source)
++        return;
++    m_source = adoptGRef(g_source_new(&RunLoop::s_runLoopSourceFunctions, sizeof(RunLoopSource)));
++    auto& runLoopSource = *reinterpret_cast<RunLoopSource*>(m_source.get());
++    runLoopSource.runLoop = m_runLoop.ptr();
++#if HAVE(TIMERFD)
++    runLoopSource.timerFd = -1;
++#endif
++
++    g_source_set_priority(m_source.get(), m_summitPriority);
++    g_source_set_name(m_source.get(), m_description);
++    g_source_set_callback(m_source.get(), [](gpointer userData) -> gboolean {
++        // fired() executes the user's callback. It may destroy the timer, or stop it (which destroys
++        // the source), so the source is checked afterwards before the timer is used again.
++        RunLoop::TimerBase* timer = static_cast<RunLoop::TimerBase*>(userData);
++        GSource* source = timer->m_source.get();
++        if (timer->m_isRepeating)
++            timer->updateReadyTime();
++        timer->fired();
++        if (g_source_is_destroyed(source))
++            return G_SOURCE_REMOVE;
++        return G_SOURCE_CONTINUE;
++    }, this, nullptr);
++    g_source_attach(m_source.get(), m_runLoop->m_mainContext.get());
++}
++
++RunLoop::TimerBase::~TimerBase()
++{
++    Locker locker { m_summitSourceLock };
++    if (!m_source)
++        return;
++    if (g_source_get_ready_time(m_source.get()) != -1)
++        assertIsCurrent(m_runLoop);
++    g_source_destroy(m_source.get());
++}
++
++void RunLoop::TimerBase::setPriority(int priority)
++{
++    Locker locker { m_summitSourceLock };
++    m_summitPriority = priority;
++    if (m_source)
++        g_source_set_priority(m_source.get(), priority);
++}
++
++void RunLoop::TimerBase::updateReadyTime()
++{
++    if (!m_interval) {
++        g_source_set_ready_time(m_source.get(), 0);
++        return;
++    }
++
++    gint64 currentTime = g_get_monotonic_time();
++    gint64 targetTime = currentTime + std::min<gint64>(G_MAXINT64 - currentTime, m_interval.microsecondsAs<gint64>());
++    ASSERT(targetTime >= currentTime);
++    g_source_set_ready_time(m_source.get(), targetTime);
++}
++
++void RunLoop::TimerBase::start(Seconds interval, bool repeat)
++{
++    Locker locker { m_summitSourceLock };
++    summitEnsureSource();
++#if HAVE(TIMERFD)
++    auto& runLoopSource = *reinterpret_cast<RunLoopSource*>(m_source.get());
++    if (interval && runLoopSource.timerFd < 0) {
++        runLoopSource.timerFd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
++        if (runLoopSource.timerFd > -1) [[likely]]
++            g_source_add_unix_fd(m_source.get(), runLoopSource.timerFd, G_IO_IN);
++        else
++            LOG_ERROR("Could not create timerfd: %s", safeStrerror(errno));
++    }
++#endif
++
++    m_interval = interval;
++    m_isRepeating = repeat;
++    updateReadyTime();
++}
++
++void RunLoop::TimerBase::stop()
++{
++    Locker locker { m_summitSourceLock };
++    m_interval = { };
++    m_isRepeating = false;
++    if (!m_source)
++        return;
++    if (g_source_get_ready_time(m_source.get()) != -1)
++        assertIsCurrent(m_runLoop);
++    if (m_runLoop->isCurrent()) {
++        // A source being dispatched (the timer stopping itself in fired()) is kept alive by GLib
++        // until its dispatch returns.
++        g_source_destroy(m_source.get());
++        m_source = nullptr;
++        return;
++    }
++    g_source_set_ready_time(m_source.get(), -1);
++}
++
++bool RunLoop::TimerBase::isActive() const
++{
++    Locker locker { m_summitSourceLock };
++    return m_source && g_source_get_ready_time(m_source.get()) != -1;
++}
++
++Seconds RunLoop::TimerBase::secondsUntilFire() const
++{
++    Locker locker { m_summitSourceLock };
++    if (!m_source)
++        return 0_s;
++    gint64 time = g_source_get_ready_time(m_source.get());
++    if (time != -1)
++        return std::max<Seconds>(Seconds::fromMicroseconds(time - g_get_monotonic_time()), 0_s);
++    return 0_s;
++}
++#else
+ RunLoop::TimerBase::TimerBase(Ref<RunLoop>&& runLoop, ASCIILiteral description)
+     : m_runLoop(WTF::move(runLoop))
+     , m_description(description)
+@@ -447,4 +578,6 @@ Seconds RunLoop::TimerBase::secondsUntilFire() const
+     return 0_s;
+ }
+ 
++#endif // USE(SUMMIT)
++
+ } // namespace WTF
 diff --git a/Source/WTF/wtf/haiku/CurrentProcessMemoryStatus.h b/Source/WTF/wtf/haiku/CurrentProcessMemoryStatus.h
 index ffb790bad80bb6c7966318666978122a7c5b90b0..2eae4d59640d110896538dc0fa809c192c949c5a 100644
 --- a/Source/WTF/wtf/haiku/CurrentProcessMemoryStatus.h

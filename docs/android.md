@@ -1298,6 +1298,18 @@ Measured on 30 November 2026:
   sets 156-204 -> 34 ms a load; tap to first paint (median of five, with the first
   paint work above): Wikipedia 966 -> 796 ms, smh.com.au 2148 -> 1187 ms,
   abc.net.au 1748 -> 1511 ms.
+- The UI thread's GLib loop (12 Dec 2026). Every source attached to a GLib
+  context is visited by each loop iteration, and WTF's RunLoop timers kept
+  theirs attached from construction to destruction. Each WebPageProxy has
+  about 13 timers that mostly never run, and every tab has a page (a
+  placeholder for extensions while it has no live one), so with 121 tabs the
+  UI process's main context held 1617 sources and the pump spent ~110 ms a
+  second of the UI thread in `g_main_context_prepare`/`check` while a page
+  scrolled. A timer's source is now made when it starts and destroyed when it
+  stops on its own thread (RunLoopGLib.cpp, USE(SUMMIT)): 12 sources, and the
+  UI thread's time over eight Reddit flings 1487 -> 374 ms. The web and
+  network processes' loops gain the same way. `SUMMIT_TRACE_FRAMES=1
+  SUMMIT_COUNT_SOURCES=1` in summit.env logs the attached sources by name.
 - Foldables and tablets (1 Dec 2026, API 36 Pixel 9 Pro Fold and
   2560x1600 tablet emulators, daaaf5a6): unfolding switches to the tab
   strip and back, and the pages stay. The page keeps the paragraph being

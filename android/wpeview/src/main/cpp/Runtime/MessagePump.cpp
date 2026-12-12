@@ -26,6 +26,8 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <string>
 #include <thread>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
@@ -137,6 +139,32 @@ MessagePump::MessagePump()
                 uint64_t value = 0;
                 read(fileDesc, &value, sizeof(value));
                 auto* pump = reinterpret_cast<MessagePump*>(userData);
+                // SUMMIT_COUNT_SOURCES=1 as well: the sources attached to the main context, by name, once a second
+                // (each one costs every loop iteration; idle WebPageProxy timers were 1617 of them with 121 tabs).
+                if (getenv("SUMMIT_COUNT_SOURCES")) {
+                    GSource* probe = g_idle_source_new();
+                    guint maxId = g_source_attach(probe, pump->m_context);
+                    g_source_destroy(probe);
+                    g_source_unref(probe);
+                    std::map<std::string, std::pair<int, int>> byName;
+                    int total = 0;
+                    for (guint id = 1; id < maxId; ++id) {
+                        GSource* source = g_main_context_find_source_by_id(pump->m_context, id);
+                        if (!source)
+                            continue;
+                        ++total;
+                        const char* name = g_source_get_name(source);
+                        auto& entry = byName[name ? name : "(unnamed)"];
+                        ++entry.first;
+                        if (g_source_get_ready_time(source) == -1)
+                            ++entry.second;
+                    }
+                    Logging::logDebug("MessagePump: %d sources (ids to %u)", total, maxId);
+                    for (auto& [name, counts] : byName) {
+                        if (counts.first >= 5)
+                            Logging::logDebug("MessagePump:   %5d (%d idle) %s", counts.first, counts.second, name.c_str());
+                    }
+                }
                 if (g_main_context_pending(pump->m_context)) {
                     Logging::logDebug("MessagePump: GLib had work ready that no wake-up dispatched (pending dispatch %d)",
                         pump->m_pendingDispatch);
