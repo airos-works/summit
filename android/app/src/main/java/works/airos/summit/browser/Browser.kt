@@ -929,7 +929,8 @@ class Browser private constructor(private val appContext: Context) {
     return newTab(url, select = true, after = after, tor = true)
   }
 
-  private fun createTorContext(): WebContext = WebContext(appContext, false, true).also {
+  // Its network process is its own (#515): tor's circuits never meet normal tabs' TLS sessions or connections.
+  private fun createTorContext(): WebContext = WebContext(appContext, false, true, null, null, true).also {
     torContext = it
     torSecret = TorNative.newSecret()
     torGenerations.clear()

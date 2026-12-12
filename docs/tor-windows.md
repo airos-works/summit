@@ -268,8 +268,17 @@ from the header only (not from `<meta http-equiv>`).
   ticket cache for the whole network process, keyed by the server's name
   only, so a Tor tab's connection offered tickets from other sites' circuits
   and from normal tabs' direct connections (seen with a SOCKS stand-in for
-  tor). The network process stores no tickets at all
-  (`SoupNetworkSession::disableTLSSessionResumptionSummit`).
+  tor). No network process stores tickets in that cache
+  (`SoupNetworkSession::disableTLSSessionResumptionSummit`), and the Tor
+  session's SoupSessions get no per-site cache either (#515).
+- **A network process of its own** (#515, Linux and Android): the Tor
+  session is made with `webkit_summit_network_session_use_own_network_process`
+  (Android: `WebContext(..., ownNetworkProcess = true)`), so its network
+  process starts with the first Tor tab or window and ends with the last.
+  Its TLS state and connections never meet normal or private browsing's. It
+  gets what every network process gets (the sessions' Tor and network
+  settings, the blocker's cloaked hosts, Certificate Transparency's log
+  list) and, on Linux, the same bubblewrap confinement (#486).
 
 ## Linux: Tor windows (#556)
 

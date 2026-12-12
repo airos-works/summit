@@ -110,6 +110,15 @@ public class WebContext {
      */
     public WebContext(@NonNull android.content.Context context, boolean automationMode, boolean ephemeralSession,
                       @Nullable String dataDirectory, @Nullable String cacheDirectory) {
+        this(context, automationMode, ephemeralSession, dataDirectory, cacheDirectory, false);
+    }
+
+    /**
+     * As above; with {@code ownNetworkProcess} an ephemeral session's requests run in a network process of its own
+     * (Summit's Tor tabs), started when the session first needs it and ended with the context.
+     */
+    public WebContext(@NonNull android.content.Context context, boolean automationMode, boolean ephemeralSession,
+                      @Nullable String dataDirectory, @Nullable String cacheDirectory, boolean ownNetworkProcess) {
         this.appContext = context.getApplicationContext();
         WPERuntime.getInstance().initialize(appContext);
 
@@ -120,7 +129,7 @@ public class WebContext {
         this.networkSession = new WebKitNetworkSession(
             webContext, automationMode, ephemeralSession || (automationMode && dataDirectory == null),
             dataDirectory != null ? dataDirectory : appContext.getFilesDir().getAbsolutePath(),
-            cacheDirectory != null ? cacheDirectory : appContext.getCacheDir().getAbsolutePath());
+            cacheDirectory != null ? cacheDirectory : appContext.getCacheDir().getAbsolutePath(), ownNetworkProcess);
         this.webKitCookieManager = new WebKitCookieManager(networkSession);
         this.websiteDataManager = networkSession.getWebsiteDataManager();
         this.webKitCookieManager.setAcceptPolicy(WebKitCookieManager.WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);

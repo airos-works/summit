@@ -42,6 +42,8 @@ extern "C" void webkit_summit_network_session_set_network_settings(WebKitNetwork
 // Tor windows (#556): the session's every request through tor's SOCKS port
 // (core tor::EngineSettingsJSON), and its fingerprinting protection.
 extern "C" void webkit_summit_network_session_set_tor(WebKitNetworkSession*, const char* settingsJSON);
+// A network process of the session's own (#515): the Tor session's.
+extern "C" gboolean webkit_summit_network_session_use_own_network_process(WebKitNetworkSession*);
 extern "C" void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // The sites whose third parties keep their cookies (#483, UIProcess/API/glib/WebKitNetworkSession.cpp).
 extern "C" void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession*, const char* const* sites);
@@ -1143,6 +1145,10 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor)
             // prevention, third-party cookie blocking and the strictest
             // fingerprinting protection for every site.
             fTorSession = webkit_network_session_new_ephemeral();
+            // In a network process of its own, started now and ended with
+            // the session (#515): its TLS session cache and connections
+            // never meet the other windows'.
+            webkit_summit_network_session_use_own_network_process(fTorSession);
             fTorSecret = summit::tor::NewSecret();
             fTorGenerations.clear();
             giveTorSettings();

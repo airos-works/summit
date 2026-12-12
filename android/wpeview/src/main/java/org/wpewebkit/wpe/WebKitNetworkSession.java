@@ -36,11 +36,20 @@ public final class WebKitNetworkSession {
 
     public WebKitNetworkSession(@Nullable WebKitWebContext webContext, boolean automationMode, boolean ephemeral,
                                 @NonNull String dataDir, @NonNull String cacheDir) {
+        this(webContext, automationMode, ephemeral, dataDir, cacheDir, false);
+    }
+
+    /**
+     * With {@code ownNetworkProcess}, the session's network requests run in a network process of its own (Summit's
+     * Tor tabs), started when the session first needs it and ended with the session.
+     */
+    public WebKitNetworkSession(@Nullable WebKitWebContext webContext, boolean automationMode, boolean ephemeral,
+                                @NonNull String dataDir, @NonNull String cacheDir, boolean ownNetworkProcess) {
         if (automationMode && webContext == null)
             throw new IllegalArgumentException("automationMode requires a WebKitWebContext");
 
         mNativePtr = nativeInit(webContext != null ? webContext.getWebKitWebContextPtr() : 0, automationMode, ephemeral,
-                                dataDir, cacheDir);
+                                ownNetworkProcess, dataDir, cacheDir);
     }
 
     public void destroy() {
@@ -168,8 +177,8 @@ public final class WebKitNetworkSession {
      */
     public static @NonNull String getWebsiteDataName(@NonNull String host) { return nativeGetWebsiteDataName(host); }
 
-    private native long nativeInit(long contextPtr, boolean automationMode, boolean ephemeral, String dataDir,
-                                   String cacheDir);
+    private native long nativeInit(long contextPtr, boolean automationMode, boolean ephemeral,
+                                   boolean ownNetworkProcess, String dataDir, String cacheDir);
     private native void nativeDestroy(long nativePtr);
     private native long nativeWebsiteDataManager(long nativePtr);
     private native void nativeSetTLSErrorsPolicy(long nativePtr, int policy);

@@ -30,6 +30,8 @@
 // without it keeps WebKit's ephemeral one.
 extern "C" __attribute__((weak)) void webkit_web_context_set_network_session_for_automation(
     WebKitWebContext*, WebKitNetworkSession*);
+// Summit's engine (WebKitNetworkSession.cpp, #515): a network process of the session's own.
+extern "C" __attribute__((weak)) gboolean webkit_summit_network_session_use_own_network_process(WebKitNetworkSession*);
 
 DECLARE_JNI_CLASS_SIGNATURE(JNIWebKitNetworkSession, "org/wpewebkit/wpe/WebKitNetworkSession");
 DECLARE_JNI_CLASS_SIGNATURE(
@@ -150,7 +152,7 @@ public:
         : JNI::TypedClass<JNIWebKitNetworkSession>(true)
     {
         registerNativeMethods(
-            JNI::NativeMethod<jlong(jlong, jboolean, jboolean, jstring, jstring)>("nativeInit", nativeInit),
+            JNI::NativeMethod<jlong(jlong, jboolean, jboolean, jboolean, jstring, jstring)>("nativeInit", nativeInit),
             JNI::NativeMethod<void(jlong)>("nativeDestroy", nativeDestroy),
             JNI::NativeMethod<jlong(jlong)>("nativeWebsiteDataManager", nativeWebsiteDataManager),
             JNI::NativeMethod<void(jlong, jint)>("nativeSetTLSErrorsPolicy", nativeSetTLSErrorsPolicy),
@@ -165,7 +167,7 @@ public:
 
 private:
     static jlong nativeInit(JNIEnv*, jobject, jlong contextPtr, jboolean automationMode, jboolean ephemeral,
-        jstring dataDir, jstring cacheDir)
+        jboolean ownNetworkProcess, jstring dataDir, jstring cacheDir)
     {
         WebKitNetworkSession* session = nullptr;
         if (automationMode && ephemeral) {
@@ -175,9 +177,15 @@ private:
                 return 0;
             }
             session = g_object_ref(webkit_web_context_get_network_session_for_automation(context));
-        } else if (ephemeral)
+        } else if (ephemeral) {
             session = webkit_network_session_new_ephemeral();
-        else {
+            // Summit's Tor tabs (#515): a network process of the session's own, before anything reaches one, so
+            // that glib-networking's TLS session cache and the connections never meet other sessions'.
+            if (ownNetworkProcess
+                && (!webkit_summit_network_session_use_own_network_process
+                    || !webkit_summit_network_session_use_own_network_process(session)))
+                Logging::logError("WebKitNetworkSession: the engine gives the session no network process of its own");
+        } else {
             // The JNI::String must outlive its content, whose release uses the Java string.
             auto dataDirectory = JNI::String(dataDir);
             auto dataDirectoryContent = dataDirectory.getContent();
