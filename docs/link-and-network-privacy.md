@@ -423,14 +423,28 @@ settings above reach them differently:
   hook with the certificate parsing and the root lookup 1.1-1.9 ms), almost
   all of it OpenSSL verifying 2-3 SCT signatures (about 200 µs each here) and
   rebuilding the precertificate for each; a leaf found compliant is
-  remembered (128 leaves, 20-30 µs). The handshake itself is untouched, but
-  when a page opens a burst of connections their checks queue on the network
-  thread: handshake medians were 206-570 ms with CT and 178-500 ms without
-  (the same machine under other builds' load), so a cold page with 100 new
-  hosts can wait up to about the sum of its checks (110-190 ms here); a
-  typical page has a fifth of that. A chain to a private root costs the
-  hook 0.3-0.4 ms (the root lookup). `SUMMIT_CT_TRACE=1` prints each check, its
-  time and each handshake's.
+  remembered (128 leaves, 20-30 µs). The check is kept off the network
+  thread for a host's first connection (`sendWhenCertificateCheckedSummit`):
+  the first request to a host opens the connection first (a preconnection)
+  and waits, with any other request to that host, until its certificate has
+  been checked on a worker thread ("Summit CT", 4 threads); a page's cold
+  connections are then checked in parallel and the network thread, which
+  also finishes every handshake's certificate verification for
+  glib-networking, does not queue them. Later connections to a host (nearly
+  always a remembered leaf), WebSockets and WebKit's own preconnections are
+  checked on the network thread as before. A refused first connection is
+  closed and the requests open their own, whose check gives the error or
+  takes the exception. No request is sent on the first connection before its
+  verdict: requests to the host that come meanwhile wait (http:// ones too,
+  which HSTS may make https://), and no first connection is opened this way
+  while the session already has a request to the host in libsoup's queue
+  (which could take it): that request's connection is then checked on the
+  network thread. Measured on the same 110 connections (13 Dec, three
+  rounds against no CT, back to back): the network thread spends 1.6-1.8 ms
+  per cold page on CT instead of 130-230 ms; a request waits 5-7 ms (median;
+  p90 11-18 ms) for its check; the median fetch was 420-448 ms against
+  379-423 ms without CT. `SUMMIT_CT_TRACE=1` prints each check, its time,
+  each handshake's and, for a worker's check, how long the request waited.
 - **Not on Linux and Android yet**: connections kept
   per top-level site. libsoup 3 pools connections per SoupSession and host
   only (its connection manager is private), so a pool per site needs a
