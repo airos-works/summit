@@ -155661,10 +155661,10 @@ index 0000000000000000000000000000000000000000..b7e61c20f49444f022e88f07ca5e0382
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b45c286b44223bc32562ef6ce92e2c0a15d5eee1
+index 0000000000000000000000000000000000000000..b36ae45daef1bb5ab9b7d3b6613b902a19b14f62
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,539 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -155696,6 +155696,13 @@ index 0000000000000000000000000000000000000000..b45c286b44223bc32562ef6ce92e2c0a
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/text/MakeString.h>
++
++#if ENABLE(2022_GLIB_API)
++#include "WebKitNetworkSessionPrivate.h"
++#include "WebKitWebsiteDataManagerPrivate.h"
++#include "WebsiteDataStore.h"
++#include <wtf/glib/GRefPtr.h>
++#endif
 +
 +namespace WebKit {
 +
@@ -155794,37 +155801,76 @@ index 0000000000000000000000000000000000000000..b45c286b44223bc32562ef6ce92e2c0a
 +    applyEverywhere();
 +}
 +
-+void SummitContentBlockerWPE::setSitePolicy(const String& policy, const String& site, int32_t value)
++void SummitContentBlockerWPE::setPolicy(SitePolicies& table, const String& policy, const String& site, int32_t value)
 +{
-+    ASSERT(RunLoop::isMain());
 +    if (policy.isEmpty() || site.isEmpty())
 +        return;
-+    auto& sites = m_sitePolicies.ensure(policy, [] { return HashMap<String, int32_t> { }; }).iterator->value;
++    auto& sites = table.ensure(policy, [] { return HashMap<String, int32_t> { }; }).iterator->value;
 +    if (value < 0)
 +        sites.remove(site.convertToASCIILowercase());
 +    else
 +        sites.set(site.convertToASCIILowercase(), value);
 +}
 +
-+std::optional<int32_t> SummitContentBlockerWPE::sitePolicyForHost(const String& policy, const String& host) const
++void SummitContentBlockerWPE::setSitePolicy(const String& policy, const String& site, int32_t value)
 +{
-+    auto sites = m_sitePolicies.find(policy);
-+    if (sites == m_sitePolicies.end() || sites->value.isEmpty())
++    ASSERT(RunLoop::isMain());
++    setPolicy(m_sitePolicies, policy, site, value);
++}
++
++void SummitContentBlockerWPE::setSessionSitePolicy(PAL::SessionID sessionID, const String& policy, const String& site, int32_t value)
++{
++    ASSERT(RunLoop::isMain());
++    if (!sessionID.isValid())
++        return;
++    // From the first choice on (even one forgotten), the session's own.
++    setPolicy(m_sessionSitePolicies.ensure(sessionID, [] { return SitePolicies { }; }).iterator->value, policy, site, value);
++}
++
++void SummitContentBlockerWPE::forgetSession(PAL::SessionID sessionID)
++{
++    ASSERT(RunLoop::isMain());
++    if (sessionID.isValid())
++        m_sessionSitePolicies.remove(sessionID);
++}
++
++// Read once per main-frame navigation, without building strings: the URL
++// parser gives http(s) hosts in lower case, as the sites are kept.
++using SitePolicyTable = HashMap<String, HashMap<String, int32_t>>;
++
++static const HashMap<String, int32_t>* sitesOfPolicy(const SitePolicyTable& table, ASCIILiteral policy)
++{
++    auto sites = table.find<StringViewHashTranslator>(StringView { policy });
++    return sites == table.end() || sites->value.isEmpty() ? nullptr : &sites->value;
++}
++
++static std::optional<int32_t> defaultSitePolicy(const SitePolicyTable& table, ASCIILiteral policy)
++{
++    auto* sites = sitesOfPolicy(table, policy);
++    if (!sites)
++        return std::nullopt;
++    if (auto fallback = sites->find<StringViewHashTranslator>(StringView { "*"_s }); fallback != sites->end())
++        return fallback->value;
++    return std::nullopt;
++}
++
++static std::optional<int32_t> sitePolicyForHost(const SitePolicyTable& table, ASCIILiteral policy, StringView host)
++{
++    auto* sites = sitesOfPolicy(table, policy);
++    if (!sites)
 +        return std::nullopt;
 +    // example.com covers www.example.com and its other subdomains; "*" is
 +    // the default (WebViewContextHaiku::sitePolicyForHost and sitePolicy).
-+    String name = host.convertToASCIILowercase();
++    StringView name = host;
 +    while (!name.isEmpty()) {
-+        if (auto found = sites->value.find(name); found != sites->value.end())
++        if (auto found = sites->find<StringViewHashTranslator>(name); found != sites->end())
 +            return found->value;
 +        auto dot = name.find('.');
 +        if (dot == notFound)
 +            break;
 +        name = name.substring(dot + 1);
 +    }
-+    if (auto fallback = sites->value.find("*"_s); fallback != sites->value.end())
-+        return fallback->value;
-+    return std::nullopt;
++    return defaultSitePolicy(table, policy);
 +}
 +
 +void SummitContentBlockerWPE::setEventHandler(EventHandler&& handler)
@@ -155900,26 +155946,24 @@ index 0000000000000000000000000000000000000000..b45c286b44223bc32562ef6ce92e2c0a
 +    if (m_active.isEmpty() || isExtensionPageWPE(page) || !action.targetFrame() || !action.targetFrame()->isMainFrame()
 +        || !action.request().url().protocolIsInHTTPFamily())
 +        return policies;
-+    const auto host = action.request().url().host().toString();
-+    int32_t blockingLevel = sitePolicyForHost("content-blocker"_s, host).value_or(1);
-+    bool cookieNoticesShown = sitePolicyForHost("cookie-notices"_s, host) == 0;
-+    bool annoyancesShown = sitePolicyForHost("annoyances"_s, host) == 0;
++    // The session's own choices (#558: the application gives the normal
++    // session the profile's and private and Tor sessions theirs), else the
++    // ones every session shares.
++    const auto sessionID = page.sessionID();
++    auto own = m_sessionSitePolicies.find(sessionID);
++    const SitePolicyTable& table = own != m_sessionSitePolicies.end() ? own->value : m_sitePolicies;
++    const auto host = action.request().url().host();
++    int32_t blockingLevel = sitePolicyForHost(table, "content-blocker"_s, host).value_or(1);
++    bool cookieNoticesShown = sitePolicyForHost(table, "cookie-notices"_s, host) == 0;
++    bool annoyancesShown = sitePolicyForHost(table, "annoyances"_s, host) == 0;
 +    // Private and Tor pages (#463, as air/OS's private windows): a site's
-+    // saved choice applies there only when it raises protection (Aggressive,
++    // choice applies there only when it raises protection (Aggressive,
 +    // notices hidden), and trackers are blocked at least at Standard whatever
 +    // the default level is.
-+    if (page.sessionID().isEphemeral()) {
-+        auto defaultPolicy = [&](ASCIILiteral policy) -> std::optional<int32_t> {
-+            auto sites = m_sitePolicies.find(String { policy });
-+            if (sites == m_sitePolicies.end())
-+                return std::nullopt;
-+            if (auto fallback = sites->value.find("*"_s); fallback != sites->value.end())
-+                return fallback->value;
-+            return std::nullopt;
-+        };
-+        blockingLevel = std::max<int32_t>({ blockingLevel, defaultPolicy("content-blocker"_s).value_or(1), 1 });
-+        cookieNoticesShown = cookieNoticesShown && defaultPolicy("cookie-notices"_s) == 0;
-+        annoyancesShown = annoyancesShown && defaultPolicy("annoyances"_s) == 0;
++    if (sessionID.isEphemeral()) {
++        blockingLevel = std::max<int32_t>({ blockingLevel, defaultSitePolicy(table, "content-blocker"_s).value_or(1), 1 });
++        cookieNoticesShown = cookieNoticesShown && defaultSitePolicy(table, "cookie-notices"_s) == 0;
++        annoyancesShown = annoyancesShown && defaultSitePolicy(table, "annoyances"_s) == 0;
 +    }
 +    bool contentBlockerOff = !blockingLevel;
 +    // The network process checks the page's requests for cloaked trackers
@@ -156025,6 +156069,11 @@ index 0000000000000000000000000000000000000000..b45c286b44223bc32562ef6ce92e2c0a
 +SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_remove(const char* storePath, const char* identifier);
 +SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsize count);
 +SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value);
++#if ENABLE(2022_GLIB_API)
++// The same for one network session's pages (#558); once a session has a
++// choice of its own, the ones above no longer apply to it.
++SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_session_site_policy(WebKitNetworkSession*, const char* policy, const char* site, gint32 value);
++#endif
 +SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
 +// CNAME uncloaking (#484): the hosts of the blocker's tracker rules (count
 +// names; none turns it off).
@@ -156114,6 +156163,32 @@ index 0000000000000000000000000000000000000000..b45c286b44223bc32562ef6ce92e2c0a
 +    });
 +}
 +
++#if ENABLE(2022_GLIB_API)
++static GQuark sessionSitePoliciesQuark()
++{
++    static GQuark quark = g_quark_from_static_string("summit-content-blocker-session");
++    return quark;
++}
++
++void webkit_summit_content_blocker_set_session_site_policy(WebKitNetworkSession* session, const char* policy, const char* site, gint32 value)
++{
++    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
++    onMainThreadWPE([session = GRefPtr<WebKitNetworkSession> { session }, policy = fromC(policy), site = fromC(site), value] {
++        auto sessionID = webkitWebsiteDataManagerGetDataStore(webkit_network_session_get_website_data_manager(session.get())).sessionID();
++        // The session's choices go with it.
++        if (!g_object_get_qdata(G_OBJECT(session.get()), sessionSitePoliciesQuark())) {
++            g_object_set_qdata_full(G_OBJECT(session.get()), sessionSitePoliciesQuark(), new PAL::SessionID(sessionID), [](gpointer data) {
++                std::unique_ptr<PAL::SessionID> sessionID(static_cast<PAL::SessionID*>(data));
++                onMainThreadWPE([sessionID = *sessionID] {
++                    SummitContentBlockerWPE::singleton().forgetSession(sessionID);
++                });
++            });
++        }
++        SummitContentBlockerWPE::singleton().setSessionSitePolicy(sessionID, policy, site, value);
++    });
++}
++#endif
++
 +void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc handler, gpointer userData)
 +{
 +    onMainThreadWPE([handler, userData] {
@@ -156131,16 +156206,17 @@ index 0000000000000000000000000000000000000000..b45c286b44223bc32562ef6ce92e2c0a
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..03a8f2527251bd35be6b8f9f9e5e5fda777983ab
+index 0000000000000000000000000000000000000000..f3e1b41fd530900dc553e184e382a6700752810f
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,114 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +
++#include <pal/SessionID.h>
 +#include <system_error>
 +#include <wtf/Forward.h>
 +#include <wtf/Function.h>
@@ -156190,8 +156266,16 @@ index 0000000000000000000000000000000000000000..03a8f2527251bd35be6b8f9f9e5e5fda
 +    void setActive(Vector<String>&&);
 +    // "content-blocker" (0 off, 1 Standard, 2 Aggressive), "cookie-notices"
 +    // and "annoyances" (0 shown), for a site (its subdomains too) or "*"
-+    // (the default); a negative value forgets it.
++    // (the default); a negative value forgets it. For the pages of every
++    // network session without choices of its own.
 +    void setSitePolicy(const String& policy, const String& site, int32_t value);
++    // The same for one network session's pages (#558), as air/OS keeps them
++    // per context: a session given choices of its own uses only those, so
++    // the normal session's per-site choices never reach a private or Tor
++    // session. Ephemeral sessions still take only what raises protection
++    // (#463). forgetSession: the session is gone.
++    void setSessionSitePolicy(PAL::SessionID, const String& policy, const String& site, int32_t value);
++    void forgetSession(PAL::SessionID);
 +
 +    using EventHandler = Function<void(uint64_t page, const String& kind, const String& url, const String& list, const String& type,
 +        const String& cname, const String& pageURL)>;
@@ -156224,12 +156308,15 @@ index 0000000000000000000000000000000000000000..03a8f2527251bd35be6b8f9f9e5e5fda
 +    void releaseCompileMemory();
 +    void apply(WebUserContentControllerProxy&);
 +    void applyEverywhere();
-+    std::optional<int32_t> sitePolicyForHost(const String& policy, const String& host) const;
++    // policy -> site ("*" the default) -> value.
++    using SitePolicies = HashMap<String, HashMap<String, int32_t>>;
++    static void setPolicy(SitePolicies&, const String& policy, const String& site, int32_t value);
 +    void sendEvent(WebPageProxy&, const String& kind, const URL&, const String& list, const String& type, const String& cname);
 +
 +    HashMap<String, Ref<API::ContentRuleList>> m_lists;
 +    Vector<String> m_active;
-+    HashMap<String, HashMap<String, int32_t>> m_sitePolicies;
++    SitePolicies m_sitePolicies;
++    HashMap<PAL::SessionID, SitePolicies> m_sessionSitePolicies;
 +    WeakHashSet<WebUserContentControllerProxy> m_controllers;
 +    EventHandler m_eventHandler;
 +};
