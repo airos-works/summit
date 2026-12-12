@@ -1010,6 +1010,78 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
     dialog->open();
 }
 
+void BrowserWindow::showAutoFill(const summit::desktop::AutoFillList& list)
+{
+    Tab* tab = selectedTab();
+    QWidget* host = tab ? static_cast<QWidget*>(pageWidget(*tab)) : nullptr;
+    if (!host)
+        return;
+    if (m_autoFill && m_autoFillHost != host)
+        hideAutoFill();
+    if (!m_autoFill) {
+        m_autoFill = new QListWidget(host);
+        m_autoFill->setFocusPolicy(Qt::NoFocus);
+        m_autoFill->setFrameShape(QFrame::StyledPanel);
+        m_autoFill->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_autoFill->setUniformItemSizes(false);
+        connect(m_autoFill, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+            browser().autoFill().choose(m_autoFillSerial, m_autoFill->row(item));
+        });
+        m_autoFillHost = host;
+        host->installEventFilter(this);
+    }
+    m_autoFillSerial = list.serial;
+    m_autoFill->clear();
+    for (const auto& row : list.rows) {
+        auto* item = new QListWidgetItem(row.detail.empty() ? qt(row.label) : qt(row.label) + QLatin1Char('\n') + qt(row.detail), m_autoFill);
+        item->setToolTip(item->text());
+    }
+    const int width = std::max(220, static_cast<int>(list.right - list.left));
+    int height = m_autoFill->frameWidth() * 2;
+    for (int i = 0; i < m_autoFill->count(); ++i)
+        height += m_autoFill->sizeHintForRow(i);
+    height = std::min(height, 280);
+    int x = static_cast<int>(list.left), y = static_cast<int>(list.bottom) + 2;
+    // Above the field when it does not fit below.
+    if (y + height > host->height() && list.top - height - 2 >= 0)
+        y = static_cast<int>(list.top) - height - 2;
+    x = std::max(0, std::min(x, host->width() - width));
+    m_autoFill->setGeometry(x, y, width, height);
+    m_autoFill->show();
+    m_autoFill->raise();
+}
+
+void BrowserWindow::hideAutoFill()
+{
+    if (!m_autoFill)
+        return;
+    if (m_autoFillHost)
+        m_autoFillHost->removeEventFilter(this);
+    m_autoFill->deleteLater();
+    m_autoFill = nullptr;
+    m_autoFillHost = nullptr;
+}
+
+void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& offer)
+{
+    auto* box = new QMessageBox(QMessageBox::Question, QStringLiteral("Save Address"), QStringLiteral("Save this address for AutoFill?"),
+        QMessageBox::NoButton, this);
+    box->setInformativeText(qt(offer.summary) + QStringLiteral("\n\nSummit fills it into forms when you choose it in the list under a field."));
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto* save = box->addButton(QStringLiteral("Save"), QMessageBox::AcceptRole);
+    box->addButton(QStringLiteral("Not Now"), QMessageBox::RejectRole);
+    box->setDefaultButton(save);
+    auto answer = std::make_shared<std::function<void(bool)>>(offer.answer);
+    connect(box, &QMessageBox::finished, this, [box, save, answer](int) {
+        if (*answer) {
+            auto once = std::move(*answer);
+            *answer = nullptr;
+            once(box->clickedButton() == save);
+        }
+    });
+    box->open();
+}
+
 void BrowserWindow::remoteControlChanged()
 {
     const auto description = browser().mcp().remoteControlDescription();
@@ -1296,6 +1368,32 @@ void BrowserWindow::updateTab(Tab& tab)
 
 bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
 {
+    if (object == m_autoFillHost && m_autoFill && m_autoFill->isVisible() && event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        const int count = m_autoFill->count(), row = m_autoFill->currentRow();
+        switch (key->key()) {
+        case Qt::Key_Down:
+        case Qt::Key_Up:
+            if (count) {
+                m_autoFill->setCurrentRow(key->key() == Qt::Key_Down ? (row + 1) % count : (row <= 0 ? count - 1 : row - 1));
+                return true;
+            }
+            break;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            // Enter without a row chosen is the page's (it sends the form).
+            if (row >= 0) {
+                browser().autoFill().choose(m_autoFillSerial, row);
+                return true;
+            }
+            break;
+        case Qt::Key_Escape:
+            browser().autoFill().dismiss();
+            return true;
+        default:
+            break;
+        }
+    }
     if (object == m_address) {
         // Ctrl+U is View Page Source there too (as in Chrome and Firefox),
         // not the field's Delete Line (QKeySequence::DeleteCompleteLine on
@@ -1501,6 +1599,8 @@ void BrowserWindow::tabRemoving(Tab& tab)
 
 void BrowserWindow::tabSelected(Tab& tab)
 {
+    if (m_autoFill)
+        browser().autoFill().dismiss();
     int index = indexOf(tab);
     m_updatingTabs = true;
     if (index >= 0)

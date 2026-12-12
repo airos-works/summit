@@ -3,6 +3,8 @@
 // update checks (#481) and Clear History and Website Data.
 #include "Preferences.h"
 
+#include "core/AutoFill.h"
+
 #include "common/Browser.h"
 #include "core/Address.h"
 #include "core/ContentBlockerService.h"
@@ -459,6 +461,102 @@ void AddTranslationGroup(AdwPreferencesPage* page)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), offer);
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+}
+
+// The saved addresses (#149), each removable; the switches and the form
+// history's Clear stay above them.
+void FillAddresses(AdwPreferencesGroup* group)
+{
+    RemoveRows(group);
+    auto* rows = static_cast<std::vector<GtkWidget*>*>(g_object_get_data(G_OBJECT(group), "summit-rows"));
+    const auto& addresses = Browser::shared().profile().autoFillAddresses;
+    if (addresses.empty()) {
+        auto* row = adw_action_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "No address is saved");
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), "Sending a form with a new address offers to save it.");
+        adw_preferences_group_add(group, row);
+        rows->push_back(row);
+        return;
+    }
+    for (const auto& address : addresses) {
+        auto* row = adw_action_row_new();
+        std::string name = summit::autofill::AddressName(address), summary = summit::autofill::AddressSummary(address);
+        if (name.empty())
+            std::swap(name, summary);
+        g_autofree char* title = g_markup_escape_text(name.c_str(), -1);
+        g_autofree char* subtitle = g_markup_escape_text(summary.c_str(), -1);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
+        auto* remove = gtk_button_new_from_icon_name("user-trash-symbolic");
+        gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(remove, "Remove");
+        gtk_widget_add_css_class(remove, "flat");
+        g_object_set_data_full(G_OBJECT(remove), "summit-address", g_strdup(address.id.c_str()), g_free);
+        g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
+            const std::string id = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-address"));
+            std::erase_if(Browser::shared().profile().autoFillAddresses, [&](const AutoFillAddress& item) { return item.id == id; });
+            Browser::shared().saveSoon();
+            g_object_ref(group);
+            g_idle_add_once([](gpointer data) {
+                FillAddresses(ADW_PREFERENCES_GROUP(data));
+                g_object_unref(data);
+            }, group);
+        }), group);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
+        adw_preferences_group_add(group, row);
+        rows->push_back(row);
+    }
+}
+
+void AddAutoFillGroup(AdwPreferencesPage* page)
+{
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "AutoFill");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
+        "Fields of a form list what fits them, in Summit's own list, which the page cannot read; only what you choose goes "
+        "to the page. Private windows fill in but never save.");
+    auto& profile = Browser::shared().profile();
+    auto* addresses = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(addresses), "Fill in addresses");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(addresses), "Names, addresses, e-mail addresses and telephone numbers you saved.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(addresses), profile.autoFill);
+    g_signal_connect(addresses, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().autoFill = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), addresses);
+    auto* history = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(history), "Remember what you type into forms");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(history), "Offered again under fields of the same name. Never passwords or card numbers.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(history), profile.formHistory);
+    g_signal_connect(history, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().formHistory = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), history);
+    auto* clear = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(clear), "Form history");
+    const auto count = Browser::shared().autoFill().formHistory().Count();
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(clear), (std::to_string(count) + (count == 1 ? " value" : " values")).c_str());
+    auto* clearButton = gtk_button_new_with_label("Clear");
+    gtk_widget_set_valign(clearButton, GTK_ALIGN_CENTER);
+    gtk_widget_set_sensitive(clearButton, count > 0);
+    g_signal_connect(clearButton, "clicked", G_CALLBACK(+[](GtkButton* button, AdwActionRow* row) {
+        Browser::shared().autoFill().formHistory().Clear(0);
+        adw_action_row_set_subtitle(row, "0 values");
+        gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+    }), clear);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(clear), clearButton);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), clear);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+
+    auto* saved = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(saved), "Saved Addresses");
+    g_object_set_data_full(G_OBJECT(saved), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
+        delete static_cast<std::vector<GtkWidget*>*>(data);
+    });
+    FillAddresses(ADW_PREFERENCES_GROUP(saved));
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(saved));
 }
 
 void AddWebAppsGroup(AdwPreferencesPage* page)

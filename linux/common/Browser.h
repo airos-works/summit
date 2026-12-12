@@ -16,6 +16,7 @@
 #include "common/ElementPicker.h"
 #include "common/Extensions.h"
 #include "common/Feeds.h"
+#include "common/AutoFill.h"
 #include "common/Mcp.h"
 #include "common/Pages.h"
 #include "common/WebApps.h"
@@ -250,6 +251,15 @@ public:
     // Ask whether to save a password the person signed in with (#487); call
     // the offer's answer once (the offer itself goes after this returns).
     virtual void offerToSavePassword(const PasswordSaveOffer&) { }
+    // AutoFill (#149): the list under a field of the shown tab, shown or
+    // shown again as typing filters it (Browser::autoFill().choose() with
+    // the list's serial and the row; dismiss() for Escape or a click
+    // elsewhere), and closed. While it shows, Up, Down, Enter and Escape are
+    // the list's, and the page keeps the keyboard.
+    virtual void showAutoFill(const AutoFillList&) { }
+    virtual void hideAutoFill() { }
+    // A sent form had a new address: ask whether to save it; answer once.
+    virtual void offerToSaveAddress(const AddressSaveOffer&) { }
     // The address field should take the keyboard (a new empty tab).
     virtual void focusAddressField() = 0;
     virtual bool windowIsActive() const = 0;
@@ -453,6 +463,7 @@ public:
     Protections& protections() { return *fProtections; }
     // Saved passwords of web forms (#487).
     Passwords& passwords() { return *fPasswords; }
+    AutoFill& autoFill() { return *fAutoFill; }
     // Fraudulent and malicious website warnings (#150, #483).
     SafeBrowsing& safeBrowsing() { return *fSafeBrowsing; }
     // The Privacy Report's page (#342, #483).
@@ -740,6 +751,7 @@ private:
     std::unique_ptr<Downloads> fDownloads;
     std::unique_ptr<Protections> fProtections;
     std::unique_ptr<Passwords> fPasswords;
+    std::unique_ptr<AutoFill> fAutoFill;
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     std::unique_ptr<Pages> fPages;
     std::unique_ptr<Feeds> fFeeds;

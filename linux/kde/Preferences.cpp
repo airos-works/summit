@@ -2,6 +2,7 @@
 // (#483), saved site permissions (#485), the proxy (#484), update checks
 // (#481) and Clear History and Website Data.
 #include "BrowserWindow.h"
+#include "core/AutoFill.h"
 
 #include "core/Address.h"
 #include "core/ContentBlockerService.h"
@@ -371,6 +372,70 @@ QGroupBox* webAppsGroup(QWidget* parent)
         }
         fill();
     });
+    return group;
+}
+
+QGroupBox* autoFillGroup(QWidget* parent)
+{
+    auto& profile = Browser::shared().profile();
+    auto* group = new QGroupBox(QStringLiteral("AutoFill"), parent);
+    auto* layout = new QVBoxLayout(group);
+    auto* text = new QLabel(QStringLiteral("Fields of a form list what fits them, in Summit's own list, which the page cannot read; "
+                                           "only what you choose goes to the page. Private windows fill in but never save."),
+        group);
+    text->setWordWrap(true);
+    layout->addWidget(text);
+    auto* addresses = new QCheckBox(QStringLiteral("Fill in addresses (names, addresses, e-mail addresses, telephone numbers)"), group);
+    addresses->setChecked(profile.autoFill);
+    QObject::connect(addresses, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().autoFill = on;
+        Browser::shared().saveSoon();
+    });
+    layout->addWidget(addresses);
+    auto* history = new QCheckBox(QStringLiteral("Remember what you type into forms (never passwords or card numbers)"), group);
+    history->setChecked(profile.formHistory);
+    QObject::connect(history, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().formHistory = on;
+        Browser::shared().saveSoon();
+    });
+    layout->addWidget(history);
+    auto* list = new QListWidget(group);
+    list->setMaximumHeight(110);
+    auto fill = [list] {
+        list->clear();
+        for (const auto& address : Browser::shared().profile().autoFillAddresses) {
+            std::string name = summit::autofill::AddressName(address), summary = summit::autofill::AddressSummary(address);
+            auto* item = new QListWidgetItem(qt(name.empty() ? summary : name + " — " + summary), list);
+            item->setData(Qt::UserRole, qt(address.id));
+        }
+        if (!list->count())
+            list->addItem(QStringLiteral("No address is saved: sending a form with a new address offers to save it."));
+    };
+    fill();
+    layout->addWidget(list);
+    auto* buttons = new QHBoxLayout;
+    const auto count = Browser::shared().autoFill().formHistory().Count();
+    auto* clear = new QPushButton(QStringLiteral("Clear Form History (%1)").arg(count), group);
+    clear->setEnabled(count > 0);
+    QObject::connect(clear, &QPushButton::clicked, group, [clear] {
+        Browser::shared().autoFill().formHistory().Clear(0);
+        clear->setText(QStringLiteral("Clear Form History (0)"));
+        clear->setEnabled(false);
+    });
+    auto* remove = new QPushButton(QStringLiteral("Remove Address"), group);
+    QObject::connect(remove, &QPushButton::clicked, group, [list, fill] {
+        for (auto* item : list->selectedItems()) {
+            const auto id = item->data(Qt::UserRole).toString().toStdString();
+            if (!id.empty())
+                std::erase_if(Browser::shared().profile().autoFillAddresses, [&](const summit::AutoFillAddress& saved) { return saved.id == id; });
+        }
+        Browser::shared().saveSoon();
+        fill();
+    });
+    buttons->addWidget(clear);
+    buttons->addStretch();
+    buttons->addWidget(remove);
+    layout->addLayout(buttons);
     return group;
 }
 

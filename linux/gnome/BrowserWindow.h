@@ -38,6 +38,9 @@ public:
     bool showColorChooser(summit::desktop::Tab&, WebKitColorChooserRequest*) override;
     bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
     void offerToSavePassword(const summit::desktop::PasswordSaveOffer&) override;
+    void showAutoFill(const summit::desktop::AutoFillList&) override;
+    void hideAutoFill() override;
+    void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void focusAddressField() override;
     bool windowIsActive() const override;
     void setExtensionTheme(const desktop::ExtensionTheme&) override;
@@ -137,6 +140,12 @@ private:
     GtkWidget* fNotice = nullptr; // GtkActionBar: the translation's line over the page
     GtkWidget* fNoticeLabel = nullptr;
     GtkWidget* fNoticeButtons = nullptr; // GtkBox
+    // AutoFill's list under a field (#149): a popover over the tab's page,
+    // which keeps the keyboard; the list's serial.
+    GtkWidget* fAutoFill = nullptr;
+    GtkWidget* fAutoFillRows = nullptr;
+    uint64_t fAutoFillSerial = 0;
+    bool autoFillKey(guint keyval);
     GtkWidget* fRemoteControl = nullptr; // GtkLabel: the MCP server listens (#488)
     GtkWidget* fBlockElement = nullptr; // AdwAlertDialog: Block Element's rule (#320)
     uint64_t fBlockSession = 0;

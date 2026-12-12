@@ -43,6 +43,8 @@ QGroupBox* webAppsGroup(QWidget* parent);
 QGroupBox* translationGroup(QWidget* parent);
 // Preferences › General › Debugging Tools: the built-in MCP server (Mcp.h).
 QGroupBox* mcpGroup(QWidget* parent);
+// Preferences › Privacy › AutoFill: addresses and form history (#149).
+QGroupBox* autoFillGroup(QWidget* parent);
 void showClearDataDialog(QWidget* parent);
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
@@ -104,6 +106,9 @@ public:
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
+    void showAutoFill(const summit::desktop::AutoFillList&) override;
+    void hideAutoFill() override;
+    void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string&)> answer) override;
 
@@ -210,6 +215,11 @@ private:
     // Translation (#334): its button, and its line over the page.
     // The MCP server listens (#488): every window says so.
     QLabel* m_remoteControl = nullptr;
+    // AutoFill's list under a field (#149): over the tab's page, which keeps
+    // the keyboard (its Up, Down, Enter and Escape are the list's).
+    QListWidget* m_autoFill = nullptr;
+    QWidget* m_autoFillHost = nullptr;
+    uint64_t m_autoFillSerial = 0;
     QAction* m_remoteControlAction = nullptr;
     QToolButton* m_translateButton = nullptr;
     QAction* m_translateAction = nullptr;

@@ -227,6 +227,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     auto* keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
+        // AutoFill's list, while it shows, has Up, Down, Enter and Escape.
+        if (self->autoFillKey(keyval))
+            return TRUE;
         auto shortcut = ExtensionKeys(keyval, state);
         return shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel);
     }), this);
@@ -1791,6 +1794,8 @@ void BrowserWindow::tabRemoving(Tab& tab)
 
 void BrowserWindow::tabSelected(Tab& tab)
 {
+    if (fAutoFill)
+        browser().autoFill().dismiss();
     if (auto* page = pageForTab(tab); page && adw_tab_view_get_selected_page(ADW_TAB_VIEW(fTabView)) != page)
         adw_tab_view_set_selected_page(ADW_TAB_VIEW(fTabView), page);
     fEditingAddress = false;
@@ -1967,6 +1972,146 @@ void BrowserWindow::offerToSavePassword(const summit::desktop::PasswordSaveOffer
         + "Summit keeps it in your keyring, encrypted, and fills it when you choose the key in the address field.";
     auto* dialog = adw_alert_dialog_new(heading.c_str(), body.c_str());
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "not-now", "_Not Now", "save", offer.update ? "_Update" : "_Save", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "not-now");
+    auto* callback = new std::function<void(bool)>(offer.answer);
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        auto& answer = *static_cast<std::function<void(bool)>*>(data);
+        if (answer) {
+            auto once = std::move(answer);
+            answer = nullptr;
+            once(!g_strcmp0(response, "save"));
+        }
+    }), callback, [](gpointer data, GClosure*) { delete static_cast<std::function<void(bool)>*>(data); }, GConnectFlags(0));
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+void BrowserWindow::showAutoFill(const summit::desktop::AutoFillList& list)
+{
+    Tab* tab = selectedTab();
+    GtkWidget* container = tab ? tabContainer(*tab) : nullptr;
+    if (!container)
+        return;
+    if (fAutoFill && gtk_widget_get_parent(fAutoFill) != container)
+        hideAutoFill();
+    if (!fAutoFill) {
+        // Not modal and never focused: typing goes on in the page, which
+        // filters the list.
+        fAutoFill = gtk_popover_new();
+        gtk_popover_set_autohide(GTK_POPOVER(fAutoFill), FALSE);
+        gtk_popover_set_has_arrow(GTK_POPOVER(fAutoFill), FALSE);
+        gtk_popover_set_position(GTK_POPOVER(fAutoFill), GTK_POS_BOTTOM);
+        gtk_widget_set_focusable(fAutoFill, FALSE);
+        gtk_widget_set_halign(fAutoFill, GTK_ALIGN_START);
+        fAutoFillRows = gtk_list_box_new();
+        gtk_list_box_set_selection_mode(GTK_LIST_BOX(fAutoFillRows), GTK_SELECTION_SINGLE);
+        gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(fAutoFillRows), TRUE);
+        gtk_widget_set_focusable(fAutoFillRows, FALSE);
+        gtk_widget_add_css_class(fAutoFillRows, "navigation-sidebar");
+        g_signal_connect(fAutoFillRows, "row-activated", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, BrowserWindow* self) {
+            const uint64_t serial = self->fAutoFillSerial;
+            const size_t index = gtk_list_box_row_get_index(row);
+            browser().autoFill().choose(serial, index);
+        }), this);
+        auto* scroller = gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroller), TRUE);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroller), 280);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), fAutoFillRows);
+        gtk_popover_set_child(GTK_POPOVER(fAutoFill), scroller);
+        gtk_widget_set_parent(fAutoFill, container);
+    }
+    fAutoFillSerial = list.serial;
+    while (auto* child = gtk_widget_get_first_child(fAutoFillRows))
+        gtk_list_box_remove(GTK_LIST_BOX(fAutoFillRows), child);
+    for (const auto& row : list.rows) {
+        auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+        gtk_widget_set_margin_top(box, 4);
+        gtk_widget_set_margin_bottom(box, 4);
+        auto* label = gtk_label_new(row.label.c_str());
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(label), 48);
+        gtk_box_append(GTK_BOX(box), label);
+        if (!row.detail.empty()) {
+            auto* detail = gtk_label_new(row.detail.c_str());
+            gtk_label_set_xalign(GTK_LABEL(detail), 0);
+            gtk_label_set_ellipsize(GTK_LABEL(detail), PANGO_ELLIPSIZE_END);
+            gtk_label_set_max_width_chars(GTK_LABEL(detail), 48);
+            gtk_widget_add_css_class(detail, "dim-label");
+            gtk_widget_add_css_class(detail, "caption");
+            gtk_box_append(GTK_BOX(box), detail);
+        }
+        auto* item = gtk_list_box_row_new();
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(item), box);
+        gtk_widget_set_focusable(item, FALSE);
+        gtk_list_box_append(GTK_LIST_BOX(fAutoFillRows), item);
+    }
+    gtk_widget_set_size_request(fAutoFill, std::max(220, static_cast<int>(list.right - list.left)), -1);
+    const GdkRectangle field { static_cast<int>(list.left), static_cast<int>(list.top), std::max(1, static_cast<int>(list.right - list.left)),
+        std::max(1, static_cast<int>(list.bottom - list.top)) };
+    gtk_popover_set_pointing_to(GTK_POPOVER(fAutoFill), &field);
+    gtk_popover_popup(GTK_POPOVER(fAutoFill));
+}
+
+void BrowserWindow::hideAutoFill()
+{
+    if (!fAutoFill)
+        return;
+    gtk_popover_popdown(GTK_POPOVER(fAutoFill));
+    gtk_widget_unparent(fAutoFill);
+    fAutoFill = nullptr;
+    fAutoFillRows = nullptr;
+}
+
+bool BrowserWindow::autoFillKey(guint keyval)
+{
+    if (!fAutoFill || !gtk_widget_get_visible(fAutoFill))
+        return false;
+    auto* selected = gtk_list_box_get_selected_row(GTK_LIST_BOX(fAutoFillRows));
+    const int index = selected ? gtk_list_box_row_get_index(selected) : -1;
+    switch (keyval) {
+    case GDK_KEY_Down:
+    case GDK_KEY_Up: {
+        int count = 0;
+        for (auto* child = gtk_widget_get_first_child(fAutoFillRows); child; child = gtk_widget_get_next_sibling(child))
+            ++count;
+        if (!count)
+            return false;
+        const int next = keyval == GDK_KEY_Down ? (index + 1) % count : (index <= 0 ? count - 1 : index - 1);
+        auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fAutoFillRows), next);
+        gtk_list_box_select_row(GTK_LIST_BOX(fAutoFillRows), row);
+        // In view in a long list.
+        if (auto* adjustment = gtk_list_box_get_adjustment(GTK_LIST_BOX(fAutoFillRows))) {
+            graphene_rect_t bounds;
+            if (gtk_widget_compute_bounds(GTK_WIDGET(row), fAutoFillRows, &bounds))
+                gtk_adjustment_clamp_page(adjustment, bounds.origin.y, bounds.origin.y + bounds.size.height);
+        }
+        return true;
+    }
+    case GDK_KEY_Return:
+    case GDK_KEY_KP_Enter:
+    case GDK_KEY_ISO_Enter:
+        // Enter without a row chosen is the page's (it sends the form).
+        if (index < 0)
+            return false;
+        browser().autoFill().choose(fAutoFillSerial, index);
+        return true;
+    case GDK_KEY_Escape:
+        browser().autoFill().dismiss();
+        return true;
+    default:
+        return false;
+    }
+}
+
+void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& offer)
+{
+    auto* dialog = adw_alert_dialog_new("Save this address for AutoFill?",
+        (offer.summary + "\n\nSummit fills it into forms when you choose it in the list under a field. "
+                         "Preferences › Privacy › AutoFill lists what is saved.").c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "not-now", "_Not Now", "save", "_Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "not-now");

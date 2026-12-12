@@ -15,6 +15,8 @@ void AddWebAppsGroup(AdwPreferencesPage*);
 // Preferences › General › Translation: the language pages go to, and
 // whether they are offered (#334).
 void AddTranslationGroup(AdwPreferencesPage*);
+// Preferences › Privacy › AutoFill: addresses and form history (#149).
+void AddAutoFillGroup(AdwPreferencesPage*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);
 void AddNetworkPage(AdwPreferencesDialog*);
 void AddUpdateCheckRow(AdwPreferencesGroup*);

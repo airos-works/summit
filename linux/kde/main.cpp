@@ -145,9 +145,13 @@ void showPreferences(QWidget* parent)
     auto* layout = new QVBoxLayout(generalPage);
     generalScroll->setWidget(generalPage);
     tabs->addTab(generalScroll, QStringLiteral("General"));
-    auto* privacyPage = new QWidget(tabs);
+    auto* privacyScroll = new QScrollArea(tabs);
+    privacyScroll->setWidgetResizable(true);
+    privacyScroll->setFrameShape(QFrame::NoFrame);
+    auto* privacyPage = new QWidget(privacyScroll);
     auto* privacyLayout = new QVBoxLayout(privacyPage);
-    tabs->addTab(privacyPage, QStringLiteral("Privacy"));
+    privacyScroll->setWidget(privacyPage);
+    tabs->addTab(privacyScroll, QStringLiteral("Privacy"));
 
     auto* starting = new QGroupBox(QStringLiteral("Starting"), dialog);
     auto* startingForm = new QFormLayout(starting);
@@ -250,6 +254,7 @@ void showPreferences(QWidget* parent)
     privacyForm->addRow(QStringLiteral("Identify as:"), agent);
     privacyLayout->addWidget(privacy);
     privacyLayout->addWidget(protectionPreferences(privacyPage));
+    privacyLayout->addWidget(summit::kde::autoFillGroup(privacyPage));
     privacyLayout->addStretch();
     layout->addStretch();
     tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));

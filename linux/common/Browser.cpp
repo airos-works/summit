@@ -632,6 +632,7 @@ std::string Browser::open(WPEDisplay* display)
     fProtections = std::make_unique<Protections>(*this);
     fProtections->start(fDataDir / "content-blocker");
     fPasswords = std::make_unique<Passwords>(*this);
+    fAutoFill = std::make_unique<AutoFill>(*this);
     // Fraudulent and malicious website warnings (#483).
     fSafeBrowsing = std::make_unique<SafeBrowsing>();
     fSafeBrowsing->start(fDataDir / "safe-browsing");
@@ -1365,6 +1366,8 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     });
     if (fPasswords)
         fPasswords->pageChanged(tab);
+    if (fAutoFill)
+        fAutoFill->pageChanged(tab);
     if (auto* delegate = tab.window().delegate())
         delegate->pageDestroying(tab);
     for (gulong id : tab.fSignals)
@@ -2250,6 +2253,7 @@ void Browser::configurePage(Tab& tab)
     auto* view = tab.fView;
     fProtections->pageCreated(view);
     fPasswords->pageCreated(view);
+    fAutoFill->pageCreated(view);
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
     auto connect = [&](const char* signal, GCallback callback) {
@@ -2275,6 +2279,7 @@ void Browser::configurePage(Tab& tab)
         case WEBKIT_LOAD_COMMITTED: {
             // The last document's login form went with it.
             browser.fPasswords->pageChanged(*tab);
+            browser.fAutoFill->pageChanged(*tab);
             // Another page than Safe Browsing's warning: its links are dead.
             if (const char* uri = webkit_web_view_get_uri(view); !tab->fSafetyToken.empty() && (!uri || tab->fSafetyURL != uri)) {
                 tab->fSafetyToken.clear();

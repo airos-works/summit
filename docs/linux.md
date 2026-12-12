@@ -450,6 +450,37 @@ rest:
 - Kept in `~/.local/share/summit/Feeds/` (`feeds.json`, a `posts-ID.json` per
   feed), the same files as air/OS's.
 
+## AutoFill
+
+Added 12 December 2026, as air/OS's (#149): addresses and form history.
+air/OS's page script (`kAutoFillScript` in `src/ui/PageScripts.cpp`, which
+Linux builds too) runs in every frame in a script world of Summit's own,
+`summit-autofill-forms`, that pages can neither see nor post from; Summit
+adds the sending frame's origin to its messages there, since Linux's script
+messages do not say. When a field of an address form gets the focus after a
+click or a key, the saved addresses that have something for the form are
+listed under it (`linux/common/AutoFill.cpp`; GNOME: a popover that never
+takes the focus; KDE: a list over the page). Typing filters the list, Up and
+Down choose, Enter fills the form from the chosen address (only the fields
+it has), and Escape, a click elsewhere or another tab closes it. Only the
+top document and frames of the page's own site get a list. Any other text
+field offers what was typed into fields of its name before (the form
+history, `form-history.json` in the profile, `core/FormHistory`). A form
+sent with a new address asks "Save this address for AutoFill?"; private
+windows fill but never save, and their forms add nothing to the history.
+Preferences › Privacy › AutoFill turns each part on or off, lists the saved
+addresses (each removable) and clears the form history. The helpers shared
+with air/OS are in `src/core/AutoFill` (#552 moves air/OS onto them).
+Payment cards are air/OS's only for now: card fields get no list.
+
+Checked in the test container (GNOME and KDE), with the MCP `click` tool
+for the trusted input the script waits for and wtype for the keys: the list
+showed the saved address under First name, Down and Enter filled first and
+last name, street, city, postcode and e-mail; a sent form saved its "Pet's
+name" value to the form history (that field then offered the address: the
+shared script takes "Pet's name" for a name, #552); a form sent
+with a new address offered to save it, and Save put it in the profile.
+
 ## Translation
 
 Pages are translated on the computer (#334), with air/OS's translator
