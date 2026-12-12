@@ -21,6 +21,9 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDrag>
+#include <QDropEvent>
+#include <QMimeData>
 #include <optional>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -52,7 +55,9 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <ctime>
+#include <functional>
 
 using summit::desktop::Browser;
 using summit::desktop::ContextMenuInfo;
@@ -65,6 +70,10 @@ namespace summit::kde {
 class ThemeTabBar final : public QTabBar {
 public:
     using QTabBar::QTabBar;
+    // A tab pulled up or down out of the strip (onto the page, to tile it):
+    // the strip's own move ends and this starts the drag. shown: the tab
+    // selected before the press (which selected index).
+    std::function<void(int index, int shown)> dragOut;
     void setFrameImage(const std::string& bytes)
     {
         m_frame = QPixmap();
@@ -81,9 +90,38 @@ protected:
         }
         QTabBar::paintEvent(event);
     }
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        m_pressed = event->button() == Qt::LeftButton ? tabAt(event->position().toPoint()) : -1;
+        m_shown = currentIndex();
+        QTabBar::mousePressEvent(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        const int y = event->position().toPoint().y(), slop = QApplication::startDragDistance() * 2;
+        if (m_pressed >= 0 && (event->buttons() & Qt::LeftButton) && dragOut && (y > height() + slop || y < -slop)) {
+            const int index = m_pressed;
+            m_pressed = -1;
+            QMouseEvent release(QEvent::MouseButtonRelease, event->position(), event->globalPosition(), Qt::LeftButton,
+                Qt::NoButton, event->modifiers());
+            QTabBar::mouseReleaseEvent(&release);
+            dragOut(index, m_shown);
+            return;
+        }
+        QTabBar::mouseMoveEvent(event);
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        m_pressed = -1;
+        QTabBar::mouseReleaseEvent(event);
+    }
 private:
     QPixmap m_frame;
+    int m_pressed = -1, m_shown = -1;
 };
+
+// A tab's drag from the strip: "window:tab".
+constexpr auto kTabMime = "application/x-summit-tab";
 
 namespace {
 
@@ -471,6 +509,45 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     setCentralWidget(central);
 
     // The link under the pointer, over the page's bottom left corner.
+    // A tab dragged from the strip onto the page tiles it (as air/OS): the
+    // panel covers the half of the tile it would take.
+    m_tileDrop = new QLabel(QStringLiteral("Drop to tile"), m_stack);
+    m_tileDrop->setAlignment(Qt::AlignCenter);
+    m_tileDrop->setAttribute(Qt::WA_TransparentForMouseEvents);
+    {
+        const QColor accent = palette().color(QPalette::Highlight);
+        m_tileDrop->setStyleSheet(QStringLiteral("QLabel { background: rgba(%1, %2, %3, 80); border: 2px solid %4;"
+            " border-radius: 8px; color: %5; font-weight: bold; }")
+            .arg(accent.red()).arg(accent.green()).arg(accent.blue()).arg(accent.name(), palette().color(QPalette::HighlightedText).name()));
+    }
+    m_tileDrop->setVisible(false);
+    m_stack->setAcceptDrops(true);
+    m_stack->installEventFilter(this);
+    m_tabBar->dragOut = [this](int index, int shown) {
+        Tab* tab = tabAt(index);
+        if (!tab)
+            return;
+        // The page shows another tab while this one is dragged (as GNOME's
+        // tab bar): the one shown before, else a neighbour. It comes back if
+        // the tab is not dropped.
+        Tab* other = shown != index ? tabAt(shown) : nullptr;
+        if (!other)
+            other = tabAt(index + 1) ? tabAt(index + 1) : tabAt(index - 1);
+        if (!other)
+            return;
+        m_model->select(*other);
+        const uint64_t id = tab->id();
+        auto* drag = new QDrag(m_tabBar);
+        auto* data = new QMimeData;
+        data->setData(QString::fromLatin1(kTabMime), QByteArray::number(static_cast<qulonglong>(m_model->id())) + ':'
+            + QByteArray::number(static_cast<qulonglong>(tab->id())));
+        drag->setMimeData(data);
+        drag->setPixmap(m_tabBar->grab(m_tabBar->tabRect(index)));
+        if (drag->exec(Qt::MoveAction) != Qt::MoveAction)
+            if (Tab* again = m_model->find(id))
+                m_model->select(*again);
+    };
+
     m_status = new QLabel(m_stack);
     m_status->setAutoFillBackground(true);
     m_status->setFrameShape(QFrame::StyledPanel);
@@ -1650,8 +1727,79 @@ void BrowserWindow::updateTab(Tab& tab)
 
 // ---------------------------------------------------------------- address field
 
+Tab* BrowserWindow::draggedTab(const QMimeData* data) const
+{
+    if (!data || !data->hasFormat(QString::fromLatin1(kTabMime)))
+        return nullptr;
+    const auto parts = data->data(QString::fromLatin1(kTabMime)).split(':');
+    if (parts.size() != 2 || parts[0].toULongLong() != m_model->id())
+        return nullptr;
+    return m_model->find(parts[1].toULongLong());
+}
+
+bool BrowserWindow::tileDropEvent(QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::DragEnter:
+    case QEvent::DragMove:
+    case QEvent::Drop: {
+        auto* drag = static_cast<QDropEvent*>(event);
+        Tab* tab = draggedTab(drag->mimeData());
+        if (!tab) {
+            m_tileDrop->setVisible(false);
+            return false;
+        }
+        const QPointF point = drag->position();
+        auto drop = m_model->tileDropAt(*tab, static_cast<float>(point.x()), static_cast<float>(point.y()));
+        if (event->type() == QEvent::Drop) {
+            m_tileDrop->setVisible(false);
+            if (!drop) {
+                drag->ignore();
+                return true;
+            }
+            drag->setDropAction(Qt::MoveAction);
+            drag->accept();
+            {
+                // After the drag (the strip is still in its mouse handler).
+                const uint64_t id = tab->id();
+                QTimer::singleShot(0, this, [this, id, target = *drop] {
+                    Tab* tab = m_model->find(id);
+                    Tab* anchor = m_model->find(target.anchor);
+                    if (tab && anchor && m_model->tile(*tab, *anchor, target.side).empty())
+                        m_model->select(*tab);
+                });
+            }
+            return true;
+        }
+        if (drop) {
+            m_tileDrop->setGeometry(static_cast<int>(drop->panel.left), static_cast<int>(drop->panel.top),
+                std::max(1, static_cast<int>(drop->panel.Width())), std::max(1, static_cast<int>(drop->panel.Height())));
+            m_tileDrop->setVisible(true);
+            m_tileDrop->raise();
+        } else {
+            m_tileDrop->setVisible(false);
+        }
+        // Entering is accepted so that moves follow; a move only where the tab can go.
+        drag->setDropAction(Qt::MoveAction);
+        if (drop || event->type() == QEvent::DragEnter)
+            drag->accept();
+        else
+            drag->ignore();
+        return true;
+    }
+    case QEvent::DragLeave:
+        m_tileDrop->setVisible(false);
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
 {
+    if (object == m_stack && m_tileDrop)
+        if (tileDropEvent(event))
+            return true;
     if (object == m_autoFillHost && m_autoFill && m_autoFill->isVisible() && event->type() == QEvent::KeyPress) {
         auto* key = static_cast<QKeyEvent*>(event);
         const int count = m_autoFill->count(), row = m_autoFill->currentRow();

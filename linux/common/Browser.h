@@ -399,6 +399,17 @@ public:
     // tab beside anchor (into anchor's tiling, out of any other); empty or
     // why not.
     std::string tile(Tab& tab, Tab& anchor, summit::TileSide side = summit::TileSide::Right);
+    // A tab dragged from the strip over the page area (as air/OS): the tile
+    // under the point (tileAreaRect's coordinates: the shown tiling's tiles,
+    // else the selected tab's whole area), the side of it the tab would go
+    // and the "Drop to tile" panel's rect. None over the tab's own tile or
+    // onto a full tiling.
+    struct TileDrop {
+        uint64_t anchor = 0;
+        summit::TileSide side = summit::TileSide::Right;
+        summit::TileRect panel;
+    };
+    std::optional<TileDrop> tileDropAt(const Tab& dragged, float x, float y) const;
     bool untile(Tab&);
     bool endTiling(Tab&);
     bool arrangeTiling(Tab&, summit::TileArrangement);

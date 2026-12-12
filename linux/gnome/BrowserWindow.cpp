@@ -11,11 +11,13 @@
 #include "core/Tor.h"
 #include "core/Zoom.h"
 
+#include <algorithm>
 #include <cstring>
 #include <ctime>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 using summit::desktop::Browser;
 using summit::desktop::Capture;
@@ -526,6 +528,61 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         gtk_overlay_add_overlay(GTK_OVERLAY(overlay), fTileArea);
     }
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), fStatus);
+    // A tab dragged from the strip onto the page tiles it (as air/OS). The
+    // target captures, ahead of the drop target the tab bar puts on the tab
+    // view (which moves a tab to the strip's end); other windows' tabs are
+    // left to that one.
+    fTileDropPanel = gtk_label_new("Drop to tile");
+    gtk_widget_add_css_class(fTileDropPanel, "summit-tile-drop");
+    gtk_widget_set_halign(fTileDropPanel, GTK_ALIGN_START);
+    gtk_widget_set_valign(fTileDropPanel, GTK_ALIGN_START);
+    gtk_widget_set_can_target(fTileDropPanel, FALSE);
+    gtk_widget_set_visible(fTileDropPanel, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), fTileDropPanel);
+    {
+        static bool styled = false;
+        if (!styled) {
+            styled = true;
+            auto* provider = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(provider,
+                ".summit-tile-drop { background: alpha(@accent_bg_color, 0.3); border: 2px solid @accent_bg_color;"
+                " border-radius: 8px; color: @accent_fg_color; font-weight: bold; }");
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(provider);
+        }
+        auto* drop = gtk_drop_target_new(ADW_TYPE_TAB_PAGE, GDK_ACTION_MOVE);
+        gtk_drop_target_set_preload(drop, TRUE);
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drop), GTK_PHASE_CAPTURE);
+        auto motion = +[](GtkDropTarget* target, double x, double y, BrowserWindow* self) -> GdkDragAction {
+            return self->showTileDrop(target, x, y) ? GDK_ACTION_MOVE : static_cast<GdkDragAction>(0);
+        };
+        g_signal_connect(drop, "enter", G_CALLBACK(motion), this);
+        g_signal_connect(drop, "motion", G_CALLBACK(motion), this);
+        g_signal_connect(drop, "leave", G_CALLBACK(+[](GtkDropTarget*, BrowserWindow* self) {
+            gtk_widget_set_visible(self->fTileDropPanel, FALSE);
+        }), this);
+        g_signal_connect(drop, "drop", G_CALLBACK(+[](GtkDropTarget*, const GValue* value, double x, double y, BrowserWindow* self) -> gboolean {
+            gtk_widget_set_visible(self->fTileDropPanel, FALSE);
+            Tab* tab = G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE) ? self->tabForPage(ADW_TAB_PAGE(g_value_get_object(value))) : nullptr;
+            if (!tab)
+                return FALSE;
+            // Dropped where it cannot tile: the page goes back to its place.
+            if (auto drop = self->fModel->tileDropAt(*tab, static_cast<float>(x), static_cast<float>(y))) {
+                self->fTileDropTab = tab->id();
+                self->fTileDropAnchor = drop->anchor;
+                self->fTileDropSide = drop->side;
+                // The tab bar attaches the page again when the drag ends
+                // (create-window, below); page-attached applies it then.
+                g_idle_add_once([](gpointer data) {
+                    if (auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(data)))
+                        self->applyTileDrop();
+                }, GSIZE_TO_POINTER(self->fModel->id()));
+            }
+            return TRUE;
+        }), this);
+        gtk_widget_add_controller(overlay, GTK_EVENT_CONTROLLER(drop));
+    }
     auto* toasts = adw_toast_overlay_new();
     adw_toast_overlay_set_child(ADW_TOAST_OVERLAY(toasts), overlay);
     g_object_set_data(G_OBJECT(fWindow), "summit-toasts", toasts);
@@ -753,6 +810,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tilingOf(*tab) != nullptr);
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-move-window"))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tabs().size() > 1);
+    }), this);
+    g_signal_connect(fTabView, "page-attached", G_CALLBACK(+[](AdwTabView*, AdwTabPage*, int, BrowserWindow* self) {
+        if (self->fTileDropTab)
+            g_idle_add_once([](gpointer data) {
+                if (auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(data)))
+                    self->applyTileDrop();
+            }, GSIZE_TO_POINTER(self->fModel->id()));
     }), this);
     g_signal_connect(fTabView, "create-window", G_CALLBACK(+[](AdwTabView*, BrowserWindow* self) -> AdwTabView* {
         // A tab dragged out of the window: tabs move between windows in a later version.
@@ -1652,6 +1716,36 @@ void BrowserWindow::applyTiling()
     }
     summit::gnome::SetTiles(SUMMIT_TILE_AREA(fTileArea), *tiling, widgets, static_cast<int64_t>(selected->id()), release);
     gtk_widget_set_visible(fTileArea, TRUE);
+}
+
+bool BrowserWindow::showTileDrop(GtkDropTarget* target, double x, double y)
+{
+    const GValue* value = gtk_drop_target_get_value(target);
+    Tab* tab = value && G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE) ? tabForPage(ADW_TAB_PAGE(g_value_get_object(value))) : nullptr;
+    auto drop = tab ? fModel->tileDropAt(*tab, static_cast<float>(x), static_cast<float>(y)) : std::nullopt;
+    if (!drop) {
+        gtk_widget_set_visible(fTileDropPanel, FALSE);
+        return tab;
+    }
+    gtk_widget_set_margin_start(fTileDropPanel, static_cast<int>(drop->panel.left));
+    gtk_widget_set_margin_top(fTileDropPanel, static_cast<int>(drop->panel.top));
+    gtk_widget_set_size_request(fTileDropPanel, std::max(1, static_cast<int>(drop->panel.Width())), std::max(1, static_cast<int>(drop->panel.Height())));
+    gtk_widget_set_visible(fTileDropPanel, TRUE);
+    return true;
+}
+
+void BrowserWindow::applyTileDrop()
+{
+    // Until the tab view has every tab's page again (the dragged one comes
+    // back when the drag ends).
+    if (!fTileDropTab || adw_tab_view_get_n_pages(ADW_TAB_VIEW(fTabView)) < static_cast<int>(fModel->tabs().size()))
+        return;
+    Tab* tab = fModel->find(std::exchange(fTileDropTab, 0));
+    Tab* anchor = fModel->find(fTileDropAnchor);
+    if (!tab || !anchor)
+        return;
+    if (fModel->tile(*tab, *anchor, fTileDropSide).empty())
+        fModel->select(*tab);
 }
 
 void BrowserWindow::roundTorSize()

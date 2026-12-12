@@ -17,6 +17,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QMessageBox;
+class QMimeData;
 class QProgressBar;
 class QStackedWidget;
 
@@ -131,6 +132,10 @@ protected:
     bool m_torSized = false;
     void changeEvent(QEvent*) override;
     bool eventFilter(QObject*, QEvent*) override;
+    // A tab dragged from the strip onto the page (as air/OS): this window's
+    // tab named by the drag, and the page's drag events (true when handled).
+    summit::desktop::Tab* draggedTab(const QMimeData*) const;
+    bool tileDropEvent(QEvent*);
 
 private:
     void buildActions();
@@ -186,6 +191,7 @@ private:
     QProgressBar* m_progress = nullptr;
     QListWidget* m_suggestions = nullptr;
     QLabel* m_status = nullptr;
+    QLabel* m_tileDrop = nullptr; // "Drop to tile", over the page
     QWidget* m_findBar = nullptr;
     QLineEdit* m_findEntry = nullptr;
     QLabel* m_findCount = nullptr;

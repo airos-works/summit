@@ -585,6 +585,47 @@ std::string Window::tile(Tab& tab, Tab& anchor, summit::TileSide side)
     return {};
 }
 
+std::optional<Window::TileDrop> Window::tileDropAt(const Tab& dragged, float x, float y) const
+{
+    if (!fDelegate || &dragged.window() != this)
+        return std::nullopt;
+    const auto area = fDelegate->tileAreaRect();
+    if (area.Width() < 2 || area.Height() < 2)
+        return std::nullopt;
+    // Points in the area's margin count as the nearest tile.
+    x = std::clamp(x, area.left, area.right);
+    y = std::clamp(y, area.top, area.bottom);
+    std::vector<std::pair<int64_t, summit::TileRect>> tiles;
+    const auto* tiling = shownTiling();
+    if (tiling) {
+        const auto frames = summit::TileFrames(*tiling, area, summit::kTileGap);
+        const auto tabs = tiling->Tabs();
+        for (size_t i = 0; i < tabs.size() && i < frames.size(); ++i)
+            tiles.emplace_back(tabs[i], frames[i]);
+    } else if (fSelected) {
+        tiles.emplace_back(static_cast<int64_t>(fSelected->id()), area);
+    }
+    // In a gap between tiles: the nearest tile.
+    const std::pair<int64_t, summit::TileRect>* under = nullptr;
+    float best = 0;
+    for (const auto& each : tiles) {
+        const auto& frame = each.second;
+        float dx = x < frame.left ? frame.left - x : (x > frame.right ? x - frame.right : 0);
+        float dy = y < frame.top ? frame.top - y : (y > frame.bottom ? y - frame.bottom : 0);
+        if (!under || dx + dy < best) {
+            under = &each;
+            best = dx + dy;
+        }
+    }
+    if (!under || under->first == static_cast<int64_t>(dragged.id()))
+        return std::nullopt;
+    const bool together = tiling && tiling->Contains(static_cast<int64_t>(dragged.id()));
+    if (tiling && !together && tiling->Count() >= summit::kMaxTiles)
+        return std::nullopt;
+    const auto side = summit::TileDropSide(under->second, x, y);
+    return TileDrop { static_cast<uint64_t>(under->first), side, summit::TileDropRect(under->second, side) };
+}
+
 bool Window::untile(Tab& tab)
 {
     if (!tilingOf(tab))

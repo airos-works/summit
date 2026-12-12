@@ -98,6 +98,11 @@ private:
     void tilingChanged() override;
     summit::TileRect tileAreaRect() const override;
     void applyTiling();
+    // A tab dragged from the strip onto the page (as air/OS): the panel shows
+    // the half of a tile it would take; a drop tiles it there once the tab
+    // view has the dragged page back. Whether the drag is this window's tab.
+    bool showTileDrop(GtkDropTarget*, double x, double y);
+    void applyTileDrop();
     GtkWidget* tileArea() const { return fTileArea; }
     void updateToolbar();
     void updateCapture();
@@ -142,6 +147,9 @@ private:
     GtkWidget* fTabView = nullptr; // AdwTabView
     GtkWidget* fTileArea = nullptr; // SummitTileArea over it while tiles show
     GMenu* fTileWithMenu = nullptr; // the tab menu's Tile with ▸
+    GtkWidget* fTileDropPanel = nullptr; // "Drop to tile", over the page
+    uint64_t fTileDropTab = 0, fTileDropAnchor = 0; // a drop to apply
+    summit::TileSide fTileDropSide = summit::TileSide::Right;
     GtkWidget* fTabBar = nullptr;
     GtkWidget* fBack = nullptr;
     GtkWidget* fForward = nullptr;

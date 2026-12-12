@@ -472,9 +472,27 @@ a tab beside one side of another.
   clicks on the window, after the page's own listeners. It sends a link only
   while a handler is registered on the leader's content manager, which is
   the case only while the mode is on.
-- **Not on Linux yet.** These air/OS features are missing:
-  - Dragging a tab from the strip onto the page.
-  - Tile Group.
+- **Dragging a tab onto the page.** A tab dragged from the strip over the
+  page shows a "Drop to tile" panel on the half of the tile under the
+  pointer where the tab would go: the side nearest the pointer, as on
+  air/OS. Dropping tiles it there and focuses it. A tile dragged onto
+  another tile of its tiling moves to that side. Nothing happens over the
+  tab's own tile or on a full tiling: the tab goes back to its place.
+  `Window::tileDropAt` (linux/common) works out the tile and side with
+  core's `TileDropSide` and `TileDropRect`.
+  - GNOME: the tab bar detaches a dragged page and hands it back when the
+    drag ends (`create-window`, which keeps it in its window). A drop
+    target on the page area captures the drop ahead of the one the tab bar
+    puts on the tab view, which would move the tab to the strip's end.
+    The tiling is made once the page is back.
+  - KDE: a tab pulled up or down out of the strip starts a drag
+    (`application/x-summit-tab`). While it is dragged, the page shows the
+    tab that was selected before the press, or a neighbour, as GNOME's
+    does. The page stack takes the drop.
+  - Test: `kit/ui/steps/tiledrag.txt` (GNOME) and `tiledrag-kde.txt`, with
+    the kit's `vptr` (a pointer for cage through wlroots' virtual pointer
+    protocol: the `ptr` step) dragging the tab.
+- **Not on Linux yet.** Tile Group: Linux has no tab groups yet.
 
 ## Tor windows
 
