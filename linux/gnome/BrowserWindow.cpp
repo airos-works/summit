@@ -8,6 +8,7 @@
 #include "core/Address.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
+#include "core/Tor.h"
 #include "core/Zoom.h"
 
 #include <cstring>
@@ -240,6 +241,16 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }
     }
     g_object_set_data(G_OBJECT(fWindow), "summit-browser-window", this);
+    if (tor) {
+        // Its page rounded to Tor Browser's steps once it is shown (#556).
+        g_signal_connect(fWindow, "map", G_CALLBACK(+[](GtkWidget* window, gpointer) {
+            g_timeout_add_full(G_PRIORITY_DEFAULT, 300, [](gpointer data) -> gboolean {
+                if (auto* self = static_cast<BrowserWindow*>(g_object_get_data(G_OBJECT(data), "summit-browser-window")))
+                    self->roundTorSize();
+                return G_SOURCE_REMOVE;
+            }, g_object_ref(window), g_object_unref);
+        }), nullptr);
+    }
     // Its own shortcuts window: GTK adds win.show-help-overlay for it.
     {
         auto* overlay = ShortcutsWindow();
@@ -1622,6 +1633,40 @@ void BrowserWindow::applyTiling()
     }
     summit::gnome::SetTiles(SUMMIT_TILE_AREA(fTileArea), *tiling, widgets, static_cast<int64_t>(selected->id()), release);
     gtk_widget_set_visible(fTileArea, TRUE);
+}
+
+void BrowserWindow::roundTorSize()
+{
+    // As air/OS's Tor windows and Tor Browser's letterboxing: the page's
+    // size, which sites can read, is rounded down to steps of 200 x 100, so
+    // that it tells less about the screen and the window. A window that fills
+    // the screen (maximized, full screen, tiled) keeps its size; Wayland does
+    // not let it be moved, so only its size changes.
+    Tab* tab = selectedTab();
+    GtkWidget* page = tab ? webWidget(*tab) : nullptr;
+    GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(fWindow));
+    if (!page || !surface || gtk_window_is_maximized(GTK_WINDOW(fWindow)) || gtk_window_is_fullscreen(GTK_WINDOW(fWindow)))
+        return;
+    if (GDK_IS_TOPLEVEL(surface) && (gdk_toplevel_get_state(GDK_TOPLEVEL(surface)) & (GDK_TOPLEVEL_STATE_TILED | GDK_TOPLEVEL_STATE_MAXIMIZED)))
+        return;
+    const int pageWidth = gtk_widget_get_width(page), pageHeight = gtk_widget_get_height(page);
+    const int windowWidth = gtk_widget_get_width(fWindow), windowHeight = gtk_widget_get_height(fWindow);
+    if (pageWidth <= 0 || pageHeight <= 0)
+        return;
+    const int chromeWidth = windowWidth - pageWidth, chromeHeight = windowHeight - pageHeight;
+    int screenWidth = 1 << 14, screenHeight = 1 << 14;
+    if (GdkMonitor* monitor = gdk_display_get_monitor_at_surface(gtk_widget_get_display(fWindow), surface)) {
+        GdkRectangle area;
+        gdk_monitor_get_geometry(monitor, &area);
+        screenWidth = area.width;
+        screenHeight = area.height;
+    }
+    const auto size = summit::tor::RoundedContentSize({ pageWidth, pageHeight },
+        { screenWidth - chromeWidth - 10, screenHeight - chromeHeight - 40 });
+    if (size.width == pageWidth && size.height == pageHeight)
+        return;
+    g_message("Summit: Tor: window page %dx%d rounded to %dx%d", pageWidth, pageHeight, size.width, size.height);
+    gtk_window_set_default_size(GTK_WINDOW(fWindow), size.width + chromeWidth, size.height + chromeHeight);
 }
 
 void BrowserWindow::showTorSettings()

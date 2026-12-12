@@ -317,6 +317,20 @@ void Downloads::open(uint64_t id)
     // Programs, scripts, packages and web pages ask first, naming the site
     // (#436, as Chrome and Firefox warn on dangerous types).
     Window* window = fBrowser.focusedWindow();
+    // A Tor window's download opens in another program, outside Tor (as
+    // air/OS's Downloads panel, #556): it asks every time, whatever the type.
+    if (item->isTor) {
+        if (!window || !window->delegate())
+            return;
+        window->delegate()->confirm("Open Outside Tor?",
+            "Another application opens this file outside Tor. If the file loads anything from the internet (a document's "
+            "images or fonts, a playlist, a media stream), it does so without Tor, which shows sites your real address.",
+            "Open", [launch](bool open) {
+                if (open)
+                    launch();
+            });
+        return;
+    }
     if (!summit::RiskyToOpen(item->record.filename.empty() ? item->record.path : item->record.filename) || !window || !window->delegate()) {
         launch();
         return;

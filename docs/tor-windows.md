@@ -315,7 +315,14 @@ there shows **Open in a Tor Window**.
   `Extensions::syncTabs` leaves Tor windows out. Translation is off. GPC is
   always sent. Location is refused. Certificate exceptions last only for
   the Tor session (slot 2), and the profile's exceptions don't apply.
-  Downloads are retried only through tor.
+  Downloads are retried only through tor, and opening one asks first,
+  because another program opens it outside Tor.
+- **Rounded size.** When a Tor window is shown, its page is rounded down
+  to steps of 200 x 100 (core `RoundedContentSize`, as air/OS), unless the
+  window is maximized, full screen or tiled. Wayland gives windows no
+  position, so only the size changes. Under weston (the kit's
+  `COMPOSITOR=weston`; cage maximizes every window) a 1280x774 page became
+  1200x700 on GNOME and KDE.
 - **Preferences.** Privacy › Tor has the bridges, your bridge lines (checked
   as typed), the onion auto-open choice, and whether tor and a transport are
   installed. Changing bridges restarts tor, debounced to once typing pauses.
@@ -335,11 +342,11 @@ there shows **Open in a Tor Window**.
   `www.*.com` TLS names. A normal tab's deliberate STUN request did show up,
   so the capture does catch WebRTC.
 - **Not yet on Linux.**
-  - Rounded window sizes.
   - Onion-Location's button: only the automatic choice works (a Tor
     window's https page with the header goes to its onion address when
     "Open sites' .onion addresses automatically" is on).
-  - The warnings on capture prompts and when opening downloads.
+  - The warning on capture prompts (cameras and microphones are refused
+    anyway: media devices are off).
   - 100 ms timer precision.
   - Tor in a network process of its own (#515).
   - The content blocker's per-site exceptions are process-wide on Linux

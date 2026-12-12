@@ -10,6 +10,7 @@
 #include "core/Suggest.h"
 #include "core/Zoom.h"
 
+#include "core/Tor.h"
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -40,6 +41,8 @@
 #include <QPushButton>
 #include <QFrame>
 #include <QPointer>
+#include <QScreen>
+#include <QShowEvent>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabBar>
@@ -641,6 +644,37 @@ void BrowserWindow::changeEvent(QEvent* event)
                 : state & Qt::WindowMaximized ? "maximized" : "normal");
     }
     QMainWindow::changeEvent(event);
+}
+
+void BrowserWindow::showEvent(QShowEvent* event)
+{
+    QMainWindow::showEvent(event);
+    // A Tor window's page rounded to Tor Browser's steps once it is laid out (#556).
+    if (m_model && m_model->isTor() && !m_torSized) {
+        m_torSized = true;
+        QTimer::singleShot(300, this, [this] { roundTorSize(); });
+    }
+}
+
+void BrowserWindow::roundTorSize()
+{
+    // As air/OS's Tor windows and Tor Browser's letterboxing: the page's
+    // size, which sites can read, is rounded down to steps of 200 x 100. A
+    // window that fills the screen keeps its size.
+    summit::desktop::Tab* tab = selectedTab();
+    QWidget* page = tab ? static_cast<QWidget*>(pageWidget(*tab)) : nullptr;
+    if (!page || isMaximized() || isFullScreen() || page->width() <= 0 || page->height() <= 0)
+        return;
+    const int chromeWidth = width() - page->width(), chromeHeight = height() - page->height();
+    QSize available(1 << 14, 1 << 14);
+    if (QScreen* display = screen())
+        available = display->availableGeometry().size();
+    const auto size = summit::tor::RoundedContentSize({ page->width(), page->height() },
+        { available.width() - chromeWidth - 10, available.height() - chromeHeight - 40 });
+    if (size.width == page->width() && size.height == page->height())
+        return;
+    qInfo("Summit: Tor: window page %dx%d rounded to %dx%d", page->width(), page->height(), size.width, size.height);
+    resize(size.width + chromeWidth, size.height + chromeHeight);
 }
 
 void BrowserWindow::closeEvent(QCloseEvent* event)

@@ -126,6 +126,9 @@ public:
 
 protected:
     void closeEvent(QCloseEvent*) override;
+    void showEvent(QShowEvent*) override;
+    void roundTorSize();
+    bool m_torSized = false;
     void changeEvent(QEvent*) override;
     bool eventFilter(QObject*, QEvent*) override;
 

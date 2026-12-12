@@ -44,6 +44,7 @@ public:
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void profilesChanged() override;
     void showTorSettings() override;
+    void roundTorSize();
     void showNewProfile();
     void focusAddressField() override;
     bool windowIsActive() const override;
