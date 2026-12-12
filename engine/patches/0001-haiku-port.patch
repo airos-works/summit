@@ -114166,10 +114166,10 @@ index 4a7c1864234f3b4ac29941eaaa3f7bf3fa4276ae..abb75345bcbec1f3964ea0be3319b501
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/SummitCertificateTransparency.cpp b/Source/WebCore/platform/network/SummitCertificateTransparency.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8847474a9462d631fa8d81e97ae80d22e4a104ba
+index 0000000000000000000000000000000000000000..7f531a608b0eaeb27b5cd5a3a3316b4ee57fa4a4
 --- /dev/null
 +++ b/Source/WebCore/platform/network/SummitCertificateTransparency.cpp
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,468 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -114186,6 +114186,7 @@ index 0000000000000000000000000000000000000000..8847474a9462d631fa8d81e97ae80d22
 +#include <cstdlib>
 +#include <ctime>
 +#include <limits>
++#include <mutex>
 +#include <openssl/ct.h>
 +#include <openssl/err.h>
 +#include <openssl/evp.h>
@@ -114256,7 +114257,11 @@ index 0000000000000000000000000000000000000000..8847474a9462d631fa8d81e97ae80d22
 +
 +State& state()
 +{
-+    static NeverDestroyed<State> state;
++    // Checks run on worker threads too (libsoup), and statics here are not
++    // thread-safe (-fno-threadsafe-statics).
++    static LazyNeverDestroyed<State> state;
++    static std::once_flag once;
++    std::call_once(once, [] { state.construct(); });
 +    return state;
 +}
 +
@@ -114476,6 +114481,11 @@ index 0000000000000000000000000000000000000000..8847474a9462d631fa8d81e97ae80d22
 +        state.file = file;
 +}
 +
++bool SummitCertificateTransparency::hasLogList()
++{
++    return loadedSnapshot();
++}
++
 +std::optional<bool> SummitCertificateTransparency::isListedPublicRoot(std::span<const uint8_t> der)
 +{
 +    const Snapshot* snapshot = loadedSnapshot();
@@ -114483,6 +114493,19 @@ index 0000000000000000000000000000000000000000..8847474a9462d631fa8d81e97ae80d22
 +        return std::nullopt;
 +    auto digest = sha256(der.data(), der.size());
 +    return digest && std::binary_search(snapshot->publicRoots.begin(), snapshot->publicRoots.end(), *digest);
++}
++
++bool SummitCertificateTransparency::isRememberedCompliant(X509* leaf)
++{
++    auto& state = WebCore::state();
++    if (!leaf || !state.snapshot.load(std::memory_order_acquire))
++        return false;
++    auto leafDigest = certificateDigest(leaf);
++    if (!leafDigest)
++        return false;
++    Locker locker { state.cacheLock };
++    auto end = state.compliant.begin() + std::min(state.compliantCount, state.compliant.size());
++    return std::find(state.compliant.begin(), end, *leafDigest) != end;
 +}
 +
 +bool SummitCertificateTransparency::allows(const Certificate& certificate, bool (*chainsToPublicRoot)(void*), void* context)
@@ -114617,10 +114640,10 @@ index 0000000000000000000000000000000000000000..8847474a9462d631fa8d81e97ae80d22
 +#endif
 diff --git a/Source/WebCore/platform/network/SummitCertificateTransparency.h b/Source/WebCore/platform/network/SummitCertificateTransparency.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5baa475b6b3a9bb8cf66b4668a573807f9386434
+index 0000000000000000000000000000000000000000..33d7c5270ba25991b039ed9f7ea2ad05ab6fad59
 --- /dev/null
 +++ b/Source/WebCore/platform/network/SummitCertificateTransparency.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,71 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -114660,6 +114683,9 @@ index 0000000000000000000000000000000000000000..5baa475b6b3a9bb8cf66b4668a573807
 +    // The network process: the list file from the network settings; read
 +    // once, at the first check after it is set.
 +    WEBCORE_EXPORT static void setLogListFile(const String&);
++    // Whether a list is in use (set and read), so that certificates are
++    // checked. The first call reads it.
++    static bool hasLogList();
 +
 +    struct Certificate {
 +        X509* leaf { nullptr };
@@ -114673,6 +114699,9 @@ index 0000000000000000000000000000000000000000..5baa475b6b3a9bb8cf66b4668a573807
 +    // Whether the connection may be used. chainsToPublicRoot is asked only
 +    // when the leaf is not one found compliant before (they are remembered).
 +    static bool allows(const Certificate&, bool (*chainsToPublicRoot)(void* context), void* context);
++    // Whether allows() would find the leaf among those found compliant
++    // before (so it answers at once). Safe on any thread, as allows() is.
++    static bool isRememberedCompliant(X509* leaf);
 +
 +    // Whether a root (its DER) is one of the public roots the list names
 +    // (tools/ct-log-list.py: Mozilla's, as curl's cacert.pem has them).
@@ -127111,10 +127140,39 @@ index 0000000000000000000000000000000000000000..69b54e60d6ab5063bba15c0845dc7afb
 +
 +#endif // ResourceResponse_h
 diff --git a/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp b/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
-index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..ef3cf01966cad34731ed01485d242db9af0f3491 100644
+index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..f16ee551fbeb9444333a49c67b35fef2bf3a7ff7 100644
 --- a/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
 +++ b/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
-@@ -122,8 +122,7 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
+@@ -29,10 +29,12 @@
+ #if USE(SOUP)
+ 
+ #include "LocalizedStrings.h"
++#include "SoupNetworkSession.h"
+ #include "URLSoup.h"
+ #include <libsoup/soup.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/glib/GUniquePtr.h>
++#include <wtf/text/MakeString.h>
+ 
+ namespace WebCore {
+ 
+@@ -103,7 +105,14 @@ ResourceError ResourceError::genericGError(const URL& failingURL, GError* error)
+ 
+ ResourceError ResourceError::tlsError(const URL& failingURL, unsigned tlsErrors, GTlsCertificate* certificate)
+ {
+-    ResourceError resourceError(String::fromLatin1(g_quark_to_string(G_TLS_ERROR)), G_TLS_ERROR_BAD_CERTIFICATE, failingURL, unacceptableTLSCertificate());
++    String description = unacceptableTLSCertificate();
++#if USE(SUMMIT)
++    // Certificate Transparency (#408): the reason, for error pages that only
++    // have the error's text (Android's), in the words Linux's warning uses.
++    if (tlsErrors & SoupNetworkSession::certificateNotLoggedErrorSummit)
++        description = makeString(description, ": it was not publicly logged as browsers require (Certificate Transparency)"_s);
++#endif
++    ResourceError resourceError(String::fromLatin1(g_quark_to_string(G_TLS_ERROR)), G_TLS_ERROR_BAD_CERTIFICATE, failingURL, description);
+     resourceError.setTLSErrors(tlsErrors);
+     resourceError.setCertificate(certificate);
+     return resourceError;
+@@ -122,8 +131,7 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
      static const NeverDestroyed<String> ioErrorDomain = String::fromLatin1(g_quark_to_string(G_IO_ERROR));
  
      // Only failures that suggest the host does not serve HTTPS at all are
@@ -127124,7 +127182,7 @@ index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..ef3cf01966cad34731ed01485d242db9
      bool isRecoverableError = false;
      if (m_domain == ioErrorDomain.get()) {
          switch (m_errorCode) {
-@@ -135,6 +134,18 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
+@@ -135,6 +143,18 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
          }
      } else if (m_domain == errorDomainWebKitNetwork)
          isRecoverableError = m_errorCode == errorCodeHTTPSUpgradeRedirectLoop || m_errorCode == errorCodeTimeout;
@@ -127353,10 +127411,19 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..6fc521ca97e2acef7ffd17413ea6f1b7
      auto* responseHeaders = soup_message_get_response_headers(soupMessage);
      updateFromSoupMessageHeaders(responseHeaders);
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..07efe971e09ac6788cb1cce02dbd579f51f6cfd7 100644
+index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..4a044aecd2651f8791c6255ef3735aca307d0930 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-@@ -45,6 +45,14 @@
+@@ -38,6 +38,8 @@
+ #include <pal/crypto/CryptoDigest.h>
+ #include <wtf/FileSystem.h>
+ #include <wtf/HashSet.h>
++#include <wtf/HashCountedSet.h>
++#include <wtf/ListHashSet.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/glib/GLibExtras.h>
+@@ -45,6 +47,18 @@
  #include <wtf/text/Base64.h>
  #include <wtf/text/CString.h>
  
@@ -127365,13 +127432,17 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..07efe971e09ac6788cb1cce02dbd579f
 +#include <atomic>
 +#include <mutex>
 +#include <wtf/Lock.h>
++#include <wtf/RunLoop.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/WorkerPool.h>
++#include <wtf/glib/RunLoopSourcePriority.h>
 +#include <openssl/x509.h>
 +#endif
 +
  namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(SoupNetworkSession);
-@@ -123,6 +131,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -123,6 +137,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_AUTH_NTLM);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_HSTS_ENFORCER);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_WEBSOCKET_EXTENSION_MANAGER);
@@ -127382,7 +127453,7 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..07efe971e09ac6788cb1cce02dbd579f
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +160,212 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +166,433 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -127499,6 +127570,157 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..07efe971e09ac6788cb1cce02dbd579f
 +    return accepted;
 +}
 +
++// The first connection to a host is opened (preconnected) before its first
++// request is sent, and its certificate checked on a worker thread: a page's
++// cold connections are then checked in parallel, and the network thread does
++// not wait for the checks. Other connections are checked on the network
++// thread when their handshake is done (most of them in microseconds: a leaf
++// found compliant before is remembered).
++struct CertificateGateSummit : ThreadSafeRefCounted<CertificateGateSummit> {
++    static Ref<CertificateGateSummit> create(SoupSession* session, const String& host) { return adoptRef(*new CertificateGateSummit(session, host)); }
++
++    GRefPtr<SoupSession> session;
++    String host;
++    Vector<Function<void()>> waiting;
++    GRefPtr<GIOStream> connection;
++    bool connected { false };
++    bool checking { false };
++    bool wantsClientCertificate { false };
++
++private:
++    CertificateGateSummit(SoupSession* session, const String& host)
++        : session(session)
++        , host(host)
++    {
++    }
++};
++
++// Per session, on the network thread.
++struct CertificateGatesSummit {
++    HashMap<String, Ref<CertificateGateSummit>> pending;
++    // Hosts whose first connection was checked (requests go straight on),
++    // the most recently used last; at most maximumOpened.
++    ListHashSet<String> opened;
++    static constexpr unsigned maximumOpened = 4096;
++    // The session's messages per host from request-queued to
++    // request-unqueued: those libsoup may hand a connection to.
++    HashCountedSet<String> queued;
++};
++
++static String certificateHostSummit(SoupMessage* message)
++{
++    GUri* uri = soup_message_get_uri(message);
++    const char* host = uri ? g_uri_get_host(uri) : nullptr;
++    return host ? String::fromUTF8(host).convertToASCIILowercase() : String();
++}
++
++static CertificateGatesSummit& certificateGatesSummit(SoupSession* session)
++{
++    auto* gates = static_cast<CertificateGatesSummit*>(g_object_get_data(G_OBJECT(session), "summit-ct-gates"));
++    if (!gates) {
++        gates = new CertificateGatesSummit;
++        g_object_set_data_full(G_OBJECT(session), "summit-ct-gates", gates, [](gpointer data) {
++            delete static_cast<CertificateGatesSummit*>(data);
++        });
++    }
++    return *gates;
++}
++
++static WorkerPool& certificateCheckersSummit()
++{
++    static LazyNeverDestroyed<Ref<WorkerPool>> pool;
++    static std::once_flag once;
++    std::call_once(once, [] { pool.construct(WorkerPool::create("Summit CT"_s, 4, 10_s)); });
++    return pool.get().get();
++}
++
++// When the gate's connection is open and its certificate checked: the
++// requests that waited are sent (on it, or on connections of their own).
++static void releaseCertificateGateSummit(CertificateGateSummit& gate)
++{
++    if (!gate.connected || gate.checking)
++        return;
++    Ref protectedGate = gate;
++    auto& gates = certificateGatesSummit(gate.session.get());
++    gates.opened.appendOrMoveToLast(gate.host);
++    if (gates.opened.size() > CertificateGatesSummit::maximumOpened)
++        gates.opened.removeFirst();
++    if (auto it = gates.pending.find(gate.host); it != gates.pending.end() && it->value.ptr() == &gate)
++        gates.pending.remove(it);
++    // The server asked for a client certificate, which the gate's message
++    // does not give: the requests' own messages answer it.
++    if (gate.wantsClientCertificate && gate.connection)
++        g_io_stream_close(gate.connection.get(), nullptr, nullptr);
++    gate.connection = nullptr;
++    auto session = std::exchange(gate.session, nullptr);
++    for (auto& send : std::exchange(gate.waiting, { }))
++        send();
++}
++
++void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession* session, SoupMessage* message, Function<void()>&& send)
++{
++    GUri* uri = soup_message_get_uri(message);
++    const char* hostName = uri ? g_uri_get_host(uri) : nullptr;
++    if (!hostName || !g_object_get_data(G_OBJECT(session), "summit-ct") || !SummitCertificateTransparency::hasLogList()) {
++        send();
++        return;
++    }
++    auto host = String::fromUTF8(hostName).convertToASCIILowercase();
++    auto& gates = certificateGatesSummit(session);
++    if (gates.opened.contains(host)) {
++        gates.opened.appendOrMoveToLast(host);
++        send();
++        return;
++    }
++    // Requests to a host whose first connection is being opened wait for it,
++    // http:// ones too (HSTS may make them https:// and use it).
++    if (auto it = gates.pending.find(host); it != gates.pending.end()) {
++        it->value->waiting.append(WTF::move(send));
++        return;
++    }
++    if (g_ascii_strcasecmp(g_uri_get_scheme(uri), "https")) {
++        send();
++        return;
++    }
++    // No gate while the session has a message to the host in libsoup's queue
++    // (an http:// one that HSTS made https://, a WebKit preconnection, one
++    // sent before the host left the opened set): libsoup could hand it the
++    // gate's open connection before the verdict. So the gate's connection is
++    // only ever used before its verdict by messages that cannot carry a
++    // request on it: requests to the host that arrive later wait in the gate
++    // (http:// ones too), WebSockets ask for a new connection (one that takes
++    // over the gate's while it is connecting gets the handshake event and is
++    // checked on this thread), preconnections send nothing. This request's
++    // connection is then checked on this thread when its handshake is done.
++    if (gates.queued.contains(host)) {
++        if (SummitCertificateTransparency::tracing())
++            fprintf(stderr, "Summit CT: %s no gate: %u messages to it queued\n", hostName, gates.queued.count(host));
++        send();
++        return;
++    }
++
++    auto gate = CertificateGateSummit::create(session, host);
++    gate->waiting.append(WTF::move(send));
++    gates.pending.add(host, gate.copyRef());
++
++    GRefPtr<SoupMessage> preconnect = adoptGRef(soup_message_new_from_uri(SOUP_METHOD_HEAD, uri));
++    soup_message_set_force_http1(preconnect.get(), soup_message_get_force_http1(message));
++    g_object_set_data_full(G_OBJECT(preconnect.get()), "summit-ct-gate", &gate.copyRef().leakRef(), [](gpointer data) {
++        static_cast<CertificateGateSummit*>(data)->deref();
++    });
++    g_signal_connect(preconnect.get(), "request-certificate", G_CALLBACK(+[](SoupMessage* preconnect, GTlsClientConnection*, gpointer) -> gboolean {
++        static_cast<CertificateGateSummit*>(g_object_get_data(G_OBJECT(preconnect), "summit-ct-gate"))->wantsClientCertificate = true;
++        return FALSE;
++    }), nullptr);
++    soup_session_preconnect_async(session, preconnect.get(), RunLoopSourcePriority::AsyncIONetwork, nullptr, [](GObject* session, GAsyncResult* result, gpointer data) {
++        Ref gate = adoptRef(*static_cast<CertificateGateSummit*>(data));
++        // An error (no connection) is the requests' to report, on their own.
++        soup_session_preconnect_finish(SOUP_SESSION(session), result, nullptr);
++        gate->connected = true;
++        releaseCertificateGateSummit(gate);
++    }, &gate.leakRef());
++}
++
 +static void certificateTransparencyNetworkEventSummit(SoupMessage* message, GSocketClientEvent event, GIOStream* connection, gpointer)
 +{
 +    // SUMMIT_CT_TRACE also times each handshake (to weigh the check against it).
@@ -127506,6 +127728,14 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..07efe971e09ac6788cb1cce02dbd579f
 +        g_object_set_data(G_OBJECT(connection), "summit-ct-handshake", GSIZE_TO_POINTER(g_get_monotonic_time()));
 +    if (event != G_SOCKET_CLIENT_TLS_HANDSHAKED || !G_IS_TLS_CONNECTION(connection))
 +        return;
++    if (!SummitCertificateTransparency::hasLogList()) {
++        if (SummitCertificateTransparency::tracing()) {
++            gint64 handshakeStart = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(connection), "summit-ct-handshake"));
++            GUri* uri = soup_message_get_uri(message);
++            fprintf(stderr, "Summit CT: %s handshake %.1f ms, no list\n", uri ? g_uri_get_host(uri) : "?", handshakeStart ? (g_get_monotonic_time() - handshakeStart) / 1000.0 : -1.0);
++        }
++        return;
++    }
 +    gint64 checkStart = SummitCertificateTransparency::tracing() ? g_get_monotonic_time() : 0;
 +    auto* tlsConnection = G_TLS_CONNECTION(connection);
 +    // Errors here mean that an accept-certificate handler took the
@@ -127527,6 +127757,44 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..07efe971e09ac6788cb1cce02dbd579f
 +    X509* leaf = certificateX509Summit(peer);
 +    X509* issuerX509 = certificateX509Summit(issuer);
 +    GUri* uri = soup_message_get_uri(message);
++
++    auto* gate = static_cast<CertificateGateSummit*>(g_object_get_data(G_OBJECT(message), "summit-ct-gate"));
++    if (gate && leaf && issuerX509 && !SummitCertificateTransparency::isRememberedCompliant(leaf)) {
++        gate->checking = true;
++        gate->connection = connection;
++        gint64 handshakeStart = checkStart ? GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(connection), "summit-ct-handshake")) : 0;
++        GUniquePtr<char> host(g_strdup(uri && g_uri_get_host(uri) ? g_uri_get_host(uri) : "?"));
++        certificateCheckersSummit().postTask([gate = Ref { *gate }, runLoop = Ref { RunLoop::currentSingleton() }, peer = GRefPtr<GTlsCertificate>(peer),
++            database = GRefPtr<GTlsDatabase>(database), leaf, issuerX509, host = WTF::move(host), checkStart, handshakeStart]() mutable {
++            gint64 workStart = checkStart ? g_get_monotonic_time() : 0;
++            CertificateChainSummit chain { database.get(), peer.get() };
++            bool allowed = SummitCertificateTransparency::allows({ leaf, issuerX509, nullptr, host.get() }, chainsToPublicRootSummit, &chain);
++            X509_free(leaf);
++            X509_free(issuerX509);
++            gint64 workTime = checkStart ? g_get_monotonic_time() - workStart : 0;
++            runLoop->dispatch([gate = WTF::move(gate), allowed, host = WTF::move(host), checkStart, handshakeStart, workTime] {
++                if (checkStart) {
++                    fprintf(stderr, "Summit CT: %s handshake %.1f ms, check %lld us on a worker, answered after %lld us\n", host.get(),
++                        handshakeStart ? (checkStart - handshakeStart) / 1000.0 : -1.0, static_cast<long long>(workTime), static_cast<long long>(g_get_monotonic_time() - checkStart));
++                }
++                gate->checking = false;
++                // Refused: the connection is closed, and the requests that
++                // waited open their own, where the check (on the network
++                // thread, as for any later connection) gives the certificate
++                // error or takes the exception the user made.
++                if (!allowed) {
++                    if (SummitCertificateTransparency::tracing())
++                        fprintf(stderr, "Summit CT: %s connection closed\n", host.get());
++                    if (gate->connection)
++                        g_io_stream_close(gate->connection.get(), nullptr, nullptr);
++                    gate->connection = nullptr;
++                }
++                releaseCertificateGateSummit(gate);
++            });
++        });
++        return;
++    }
++
 +    CertificateChainSummit chain { database, peer };
 +    bool allowed = !leaf || !issuerX509
 +        || SummitCertificateTransparency::allows({ leaf, issuerX509, nullptr, uri ? g_uri_get_host(uri) : nullptr }, chainsToPublicRootSummit, &chain);
@@ -127575,14 +127843,38 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..07efe971e09ac6788cb1cce02dbd579f
 +
 +void SoupNetworkSession::checkCertificateTransparencySummit(SoupSession* session)
 +{
-+    g_signal_connect(session, "request-queued", G_CALLBACK(+[](SoupSession*, SoupMessage* message, gpointer) {
++    g_object_set_data(G_OBJECT(session), "summit-ct", GINT_TO_POINTER(1));
++    g_signal_connect(session, "request-queued", G_CALLBACK(+[](SoupSession* session, SoupMessage* message, gpointer) {
 +        g_signal_connect(message, "network-event", G_CALLBACK(certificateTransparencyNetworkEventSummit), nullptr);
++        // Counted under the host it was queued with (kept on the message, so
++        // that request-unqueued takes off the same one).
++        if (g_object_get_data(G_OBJECT(message), "summit-ct-queued"))
++            return;
++        auto host = certificateHostSummit(message);
++        if (host.isEmpty())
++            return;
++        certificateGatesSummit(session).queued.add(host);
++        g_object_set_data_full(G_OBJECT(message), "summit-ct-queued", new String(WTF::move(host)), [](gpointer data) {
++            delete static_cast<String*>(data);
++        });
++    }), nullptr);
++    g_signal_connect(session, "request-unqueued", G_CALLBACK(+[](SoupSession* session, SoupMessage* message, gpointer) {
++        auto* host = static_cast<String*>(g_object_get_data(G_OBJECT(message), "summit-ct-queued"));
++        if (!host)
++            return;
++        certificateGatesSummit(session).queued.remove(*host);
++        g_object_set_data(G_OBJECT(message), "summit-ct-queued", nullptr);
 +    }), nullptr);
 +}
 +WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
 +#else
 +void SoupNetworkSession::checkCertificateTransparencySummit(SoupSession*)
 +{
++}
++
++void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, Function<void()>&& send)
++{
++    send();
 +}
 +
 +unsigned SoupNetworkSession::acceptedCertificateErrorsSummit(GTlsCertificate*)
@@ -127596,10 +127888,10 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..07efe971e09ac6788cb1cce02dbd579f
  {
      soup_session_abort(m_soupSession.get());
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.h b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
-index e80851eec48b53019340b533b8e82d25c020c70c..a7aa1a97316adbc9396cfeb5e92e650044d19243 100644
+index e80851eec48b53019340b533b8e82d25c020c70c..b4b79a2b924cb0ee3b3a550ea9cca8aa9a8d4de2 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.h
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
-@@ -77,6 +77,21 @@ public:
+@@ -77,6 +77,26 @@ public:
      void deleteHSTSCacheForHostNames(const Vector<String>&);
      void clearHSTSCache(WallTime);
  
@@ -127616,6 +127908,11 @@ index e80851eec48b53019340b533b8e82d25c020c70c..a7aa1a97316adbc9396cfeb5e92e6500
 +    // reported none (Certificate Transparency's), else 0: its responses carry
 +    // them, so its pages show as not secure.
 +    static unsigned acceptedCertificateErrorsSummit(GTlsCertificate*);
++    // Runs send (which sends the message) now, or, for the first request to
++    // a host, once a connection to it is open and its certificate has been
++    // checked on a worker thread, so that a page's cold connections are
++    // checked in parallel and the network thread does not wait for them.
++    WEBCORE_EXPORT static void sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, Function<void()>&& send);
 +#endif
 +
  private:
@@ -146627,7 +146924,7 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79625989f556e584260ba37e6627504d38a70d6d 100644
+index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f043ac50729 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -146800,7 +147097,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79625989f556e584260ba37e6627504d
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +405,16 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +405,26 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -146811,6 +147108,16 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79625989f556e584260ba37e6627504d
          } else {
              // We need to protect cancellable here, because soup_session_send_async uses it after emitting SoupSession::request-queued, and we
              // might cancel the operation in a feature callback emitted on request-queued, for example hsts-enforced.
++#if USE(SUMMIT)
++            // Certificate Transparency (#408): the first request to a host
++            // waits until its connection's certificate has been checked.
++            SoupNetworkSession::sendWhenCertificateCheckedSummit(soupSession(), m_soupMessage.get(), [this, protectedThis = WTF::move(protectedThis), message = m_soupMessage]() mutable {
++                // Cleared (or another request) meanwhile. A request cancelled
++                // meanwhile is still sent, at once ended by its cancellable,
++                // so that its callback clears it as usual.
++                if (!m_soupMessage || m_soupMessage != message)
++                    return;
++#endif
              GRefPtr<GCancellable> protectCancellable(m_cancellable);
 -            soup_session_send_async(static_cast<NetworkSessionSoup&>(*m_session).soupSession(), m_soupMessage.get(), RunLoopSourcePriority::AsyncIONetwork, m_cancellable.get(),
 +            if (isTopLevelNavigation())
@@ -146819,7 +147126,17 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79625989f556e584260ba37e6627504d
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -324,7 +441,7 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +432,9 @@ void NetworkDataTaskSoup::resume()
+                 if (!m_networkLoadMetrics.redirectStart)
+                     m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
+             }
++#if USE(SUMMIT)
++            });
++#endif
+         }
+         return;
+     }
+@@ -324,7 +454,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -146828,7 +147145,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79625989f556e584260ba37e6627504d
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -416,12 +533,76 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +546,76 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -146905,7 +147222,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79625989f556e584260ba37e6627504d
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -635,6 +816,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +829,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -146922,7 +147239,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79625989f556e584260ba37e6627504d
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1543,6 +1734,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1747,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
