@@ -535,6 +535,11 @@ public:
     static bool isExternalLink(const std::string& url);
     // Pauses (MUTED), resumes (ACTIVE) or stops (NONE) the page's capture.
     void setCapture(Tab&, Capture, WebKitMediaCaptureState);
+    // The capture menu's "Always Ask on This Site" (#439): whether the page's
+    // origin has saved camera, microphone or screen answers, and forgetting
+    // them (the capture goes on; the next request asks again).
+    bool hasCaptureAnswers(const Tab&);
+    void forgetCaptureAnswers(const Tab&);
 
     void reload(Tab&, bool bypassCache = false);
     void stop(Tab&);

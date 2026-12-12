@@ -385,9 +385,12 @@ they carry the run's random token and come from the page itself.
   last 20 sources (64 MB at most) are kept in memory only.
 - **Camera, microphone and screen in use** (#439): a toolbar button shows
   while the page captures them (red while any of it runs, plain when all of
-  it is paused); its menu pauses, resumes or stops each. Summit never unloads
-  such a tab to save memory. Tests: `SUMMIT_TEST_MOCK_CAPTURE=1` gives pages
-  the engine's test camera and microphone.
+  it is paused); its menu pauses, resumes or stops each, and, when the site
+  has saved camera, microphone or screen answers, "Always Ask on This Site"
+  forgets them (the capture goes on; the next request asks). Summit never
+  unloads such a tab to save memory. Tests: `SUMMIT_TEST_MOCK_CAPTURE=1` (with
+  `--testing` in the installed packages) gives pages the engine's test camera
+  and microphone.
 - **Links for other applications** (#437: `mailto:`, `tel:`, `magnet:`,
   `zoommtg:`...): opened in the desktop's default application for the scheme
   (GIO, `xdg-mime`), after asking. The question names the site and the

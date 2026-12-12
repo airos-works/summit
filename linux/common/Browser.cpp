@@ -1633,6 +1633,45 @@ void Browser::setCapture(Tab& tab, Capture kind, WebKitMediaCaptureState state)
     changed(tab, CaptureChanged);
 }
 
+// The page's origin (scheme://host[:port]), as saved answers are keyed.
+static std::string PageOrigin(WebKitWebView* view)
+{
+    std::string origin;
+    if (const char* uri = webkit_web_view_get_uri(view)) {
+        if (GUri* parsed = g_uri_parse(uri, G_URI_FLAGS_NONE, nullptr)) {
+            origin = std::string(g_uri_get_scheme(parsed)) + "://" + (g_uri_get_host(parsed) ? g_uri_get_host(parsed) : "");
+            if (g_uri_get_port(parsed) > 0)
+                origin += ":" + std::to_string(g_uri_get_port(parsed));
+            g_uri_unref(parsed);
+        }
+    }
+    return origin;
+}
+
+static const char* const kCapturePermissions[] = { "camera", "microphone", "screen" };
+
+bool Browser::hasCaptureAnswers(const Tab& tab)
+{
+    const std::string origin = tab.fView ? PageOrigin(tab.fView) : std::string();
+    if (origin.empty())
+        return false;
+    for (const char* permission : kCapturePermissions) {
+        auto list = fProfile.sitePermissions.find(permission);
+        if (list != fProfile.sitePermissions.end() && list->second.count(origin))
+            return true;
+    }
+    return false;
+}
+
+void Browser::forgetCaptureAnswers(const Tab& tab)
+{
+    const std::string origin = tab.fView ? PageOrigin(tab.fView) : std::string();
+    if (origin.empty())
+        return;
+    for (const char* permission : kCapturePermissions)
+        removeSavedPermission(permission, origin);
+}
+
 void Browser::setMuted(Tab& tab, bool muted)
 {
     tab.fMuted = muted;
@@ -2086,15 +2125,8 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         auto* access = WEBKIT_WEBSITE_DATA_ACCESS_PERMISSION_REQUEST(request);
         origin = std::string(webkit_website_data_access_permission_request_get_current_domain(access)) + " "
             + webkit_website_data_access_permission_request_get_requesting_domain(access);
-    } else if (const char* uri = webkit_web_view_get_uri(view)) {
-        // The page's origin (scheme://host[:port]).
-        if (GUri* parsed = g_uri_parse(uri, G_URI_FLAGS_NONE, nullptr)) {
-            origin = std::string(g_uri_get_scheme(parsed)) + "://" + (g_uri_get_host(parsed) ? g_uri_get_host(parsed) : "");
-            if (g_uri_get_port(parsed) > 0)
-                origin += ":" + std::to_string(g_uri_get_port(parsed));
-            g_uri_unref(parsed);
-        }
-    }
+    } else
+        origin = PageOrigin(view);
 
     // Saved answers (Profile::sitePermissions, as air/OS and Android keep
     // them); answers given for a time lapse (#344).

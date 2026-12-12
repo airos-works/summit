@@ -813,6 +813,11 @@ void BrowserWindow::installActions()
             if (!tab || colon == std::string::npos)
                 return;
             auto name = target.substr(0, colon), verb = target.substr(colon + 1);
+            if (name == "site") {
+                browser().forgetCaptureAnswers(*tab);
+                self->updateCapture();
+                return;
+            }
             Capture kind = name == "camera" ? Capture::Camera : name == "microphone" ? Capture::Microphone : Capture::Display;
             browser().setCapture(*tab, kind, verb == "pause" ? WEBKIT_MEDIA_CAPTURE_STATE_MUTED
                 : verb == "resume" ? WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE : WEBKIT_MEDIA_CAPTURE_STATE_NONE);
@@ -1077,6 +1082,15 @@ void BrowserWindow::updateCapture()
         target = std::string(kind.name) + ":stop";
         item = g_menu_item_new(label.c_str(), nullptr);
         g_menu_item_set_action_and_target_value(item, "win.capture", g_variant_new_string(target.c_str()));
+        g_menu_append_item(part, item);
+        g_object_unref(item);
+        g_menu_append_section(menu, nullptr, G_MENU_MODEL(part));
+        g_object_unref(part);
+    }
+    if (icon && tab && browser().hasCaptureAnswers(*tab)) {
+        auto* part = g_menu_new();
+        GMenuItem* item = g_menu_item_new("Always Ask on This Site", nullptr);
+        g_menu_item_set_action_and_target_value(item, "win.capture", g_variant_new_string("site:forget"));
         g_menu_append_item(part, item);
         g_object_unref(item);
         g_menu_append_section(menu, nullptr, G_MENU_MODEL(part));

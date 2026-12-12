@@ -869,6 +869,15 @@ void BrowserWindow::updateCapture()
             apply(paused ? WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE : WEBKIT_MEDIA_CAPTURE_STATE_MUTED));
         menu->addAction(QStringLiteral("Stop ") + label, this, apply(WEBKIT_MEDIA_CAPTURE_STATE_NONE));
     }
+    if (icon && browser().hasCaptureAnswers(*tab)) {
+        menu->addSeparator();
+        const uint64_t id = tab->id();
+        menu->addAction(QStringLiteral("Always Ask on This Site"), this, [this, id] {
+            if (auto* found = m_model->find(id))
+                browser().forgetCaptureAnswers(*found);
+            updateCapture();
+        });
+    }
     m_captureAction->setVisible(icon != nullptr);
     if (icon) {
         // Red while something is captured.
