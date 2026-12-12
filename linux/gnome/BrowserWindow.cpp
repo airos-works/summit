@@ -182,7 +182,7 @@ GtkWidget* ShortcutsWindow()
             { "View Page Source", "win.view-source" }, { "Web Inspector", "win.inspector" } } },
         { "Bookmarks, History and More", {
             { "Bookmark This Page", "win.bookmark" }, { "Show Bookmarks", "win.show-bookmarks" },
-            { "Show History", "win.history" }, { "Add to Reading List", "win.add-reading-list" },
+            { "Show History", "win.history" }, { "Add to Reading List", "win.add-reading-list" }, { "Feeds", "win.feeds" },
             { "Downloads", "win.downloads" }, { "Extensions", "win.extensions" },
             { "Clear History and Website Data", "app.clear-data" }, { "Preferences", "app.preferences" } } },
     };
@@ -284,6 +284,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "Bookmarks", "win.show-bookmarks");
     g_menu_append(section, "Reading List", "win.reading-list");
     g_menu_append(section, "Add to Reading List", "win.add-reading-list");
+    g_menu_append(section, "Feeds", "win.feeds");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     section = g_menu_new();
@@ -330,6 +331,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fReader);
     // The capture button (#439): shown while the page uses the camera,
     // microphone or screen; its menu pauses or stops each.
+    // The page's feeds (#335): one opens its preview, more a menu of them.
+    fFeed = gtk_button_new_from_icon_name("application-rss+xml-symbolic");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(fFeed), "win.feed");
+    gtk_widget_set_visible(fFeed, FALSE);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fFeed);
     fCapture = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fCapture), "camera-web-symbolic");
     gtk_widget_set_visible(fCapture, FALSE);
@@ -805,6 +811,51 @@ void BrowserWindow::installActions()
             Tab& tab = self->fModel->newTab(g_variant_get_string(parameter, nullptr), false, self->selectedTab());
             (void)tab;
         }, "s" },
+        { "feeds", [](BrowserWindow* self, GVariant*) { browser().feeds().show(*self->fModel); } },
+        { "feed", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            if (!tab)
+                return;
+            auto links = browser().feeds().links(*tab);
+            if (links.size() == 1) {
+                browser().feeds().openPreview(*tab, links.front().url);
+                return;
+            }
+            if (links.empty())
+                return;
+            GMenu* menu = g_menu_new();
+            GMenu* heading = g_menu_new();
+            for (const auto& link : links) {
+                std::string label = link.title.empty() ? link.url : link.title;
+                if (g_utf8_strlen(label.c_str(), -1) > 80) {
+                    g_autofree char* shortened = g_utf8_substring(label.c_str(), 0, 77);
+                    label = std::string(shortened) + "…";
+                }
+                if (browser().feeds().follows(link.url))
+                    label = "✓ " + label;
+                g_autoptr(GMenuItem) item = g_menu_item_new(label.c_str(), nullptr);
+                g_menu_item_set_action_and_target_value(item, "win.feed-open", g_variant_new_string(link.url.c_str()));
+                g_menu_append_item(heading, item);
+            }
+            g_menu_append_section(menu, "Feeds of This Page", G_MENU_MODEL(heading));
+            g_object_unref(heading);
+            GtkWidget* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
+            g_object_unref(menu);
+            gtk_widget_set_parent(popover, self->fFeed);
+            g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+                // After the item's action ran.
+                g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
+                    gtk_widget_unparent(GTK_WIDGET(data));
+                    return G_SOURCE_REMOVE;
+                }, g_object_ref(popover), g_object_unref);
+            }), nullptr);
+            gtk_popover_popup(GTK_POPOVER(popover));
+        } },
+        { "feed-open", [](BrowserWindow* self, GVariant* parameter) {
+            std::string url = g_variant_get_string(parameter, nullptr);
+            if (auto* tab = self->selectedTab(); tab && (g_str_has_prefix(url.c_str(), "https://") || g_str_has_prefix(url.c_str(), "http://")))
+                browser().feeds().openPreview(*tab, url);
+        }, "s" },
         { "capture", [](BrowserWindow* self, GVariant* parameter) {
             // "camera:pause", "microphone:resume", "screen:stop"...
             std::string target = g_variant_get_string(parameter, nullptr);
@@ -1110,6 +1161,15 @@ void BrowserWindow::updateCapture()
     g_object_unref(menu);
 }
 
+void BrowserWindow::updateFeed()
+{
+    Tab* tab = selectedTab();
+    const std::string title = tab ? browser().feeds().buttonTitle(*tab) : std::string();
+    gtk_widget_set_visible(fFeed, !title.empty());
+    if (!title.empty())
+        gtk_widget_set_tooltip_text(fFeed, title.c_str());
+}
+
 void BrowserWindow::updateToolbar()
 {
     Tab* tab = selectedTab();
@@ -1128,6 +1188,7 @@ void BrowserWindow::updateToolbar()
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fReader), tab && tab->readerActive());
     gtk_widget_set_tooltip_text(fReader, tab && tab->readerActive() ? "Leave Reader View" : "Show Reader View");
     updateCapture();
+    updateFeed();
     // Hardened mode's check item: web pages of normal windows (a private
     // window's choice would be written to the profile).
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "hardened")) {
@@ -1445,6 +1506,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateToolbar();
     else if (changes & CaptureChanged)
         updateCapture();
+    if (changes & FeedsChanged)
+        updateFeed();
     if (changes & ProtectionsChanged)
         updateShield();
     if (changes & PasswordsChanged)

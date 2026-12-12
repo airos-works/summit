@@ -268,6 +268,45 @@ BrowserWindow::BrowserWindow(bool isPrivate)
         updateToolbar();
     });
     addAction(m_reader);
+    m_feedButton = new QToolButton(m_toolbar);
+    m_feedButton->setAutoRaise(true);
+    {
+        QIcon icon = QIcon::fromTheme(QStringLiteral("application-rss+xml"), QIcon::fromTheme(QStringLiteral("application-rss+xml-symbolic")));
+        m_feedButton->setIcon(icon);
+        m_feedButton->setText(QStringLiteral("Feed"));
+        m_feedButton->setToolButtonStyle(icon.isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+    }
+    connect(m_feedButton, &QToolButton::clicked, this, [this] {
+        auto* tab = selectedTab();
+        if (!tab)
+            return;
+        auto links = browser().feeds().links(*tab);
+        if (links.size() == 1) {
+            browser().feeds().openPreview(*tab, links.front().url);
+            return;
+        }
+        if (links.empty())
+            return;
+        auto* menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->addSection(QStringLiteral("Feeds of This Page"));
+        for (const auto& link : links) {
+            QString label = QString::fromStdString(link.title.empty() ? link.url : link.title);
+            if (label.size() > 80)
+                label = label.left(77) + QStringLiteral("…");
+            auto* action = menu->addAction(label);
+            action->setCheckable(true);
+            action->setChecked(browser().feeds().follows(link.url));
+            const std::string url = link.url;
+            connect(action, &QAction::triggered, this, [this, url] {
+                if (auto* tab = selectedTab())
+                    browser().feeds().openPreview(*tab, url);
+            });
+        }
+        menu->popup(m_feedButton->mapToGlobal(QPoint(0, m_feedButton->height())));
+    });
+    m_feedAction = m_toolbar->addWidget(m_feedButton);
+    m_feedAction->setVisible(false);
     m_captureButton = new QToolButton(m_toolbar);
     m_captureButton->setAutoRaise(true);
     m_captureButton->setPopupMode(QToolButton::InstantPopup);
@@ -674,6 +713,9 @@ void BrowserWindow::buildMenus()
     add(go, QStringLiteral("Show &History"), { QKeySequence(Qt::CTRL | Qt::Key_H) }, [this] {
         browser().pages().show(*m_model, summit::kHistoryPage);
     }, "view-history");
+    add(go, QStringLiteral("Show &Feeds"), {}, [this] {
+        browser().feeds().show(*m_model);
+    }, "application-rss+xml");
     go->addSeparator();
     add(go, QStringLiteral("Next Tab"), { QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown) }, [this] {
         auto& tabs = m_model->tabs();
@@ -823,6 +865,14 @@ WebViewWidget* BrowserWindow::pageWidget(const Tab& tab) const
 
 // ---------------------------------------------------------------- updating
 
+void BrowserWindow::updateFeed()
+{
+    auto* tab = selectedTab();
+    const std::string title = tab ? browser().feeds().buttonTitle(*tab) : std::string();
+    m_feedAction->setVisible(!title.empty());
+    m_feedButton->setToolTip(QString::fromStdString(title));
+}
+
 void BrowserWindow::updateCapture()
 {
     struct Kind {
@@ -906,6 +956,7 @@ void BrowserWindow::updateToolbar()
     m_reader->setChecked(tab && tab->readerActive());
     m_reader->setText(tab && tab->readerActive() ? QStringLiteral("Leave Reader View") : QStringLiteral("Show Reader View"));
     updateCapture();
+    updateFeed();
     if (m_hardened) {
         // Web pages of normal windows (a private window's choice would be
         // written to the profile).
@@ -1247,6 +1298,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateToolbar();
     else if (changes & CaptureChanged)
         updateCapture();
+    if (changes & FeedsChanged)
+        updateFeed();
     if (changes & ProtectionsChanged)
         updateShield();
     if (changes & PasswordsChanged)

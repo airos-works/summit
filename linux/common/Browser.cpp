@@ -357,6 +357,8 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
         fDelegate->tabRemoving(tab);
         fRemoving = nullptr;
     }
+    if (fBrowser->fFeeds)
+        fBrowser->fFeeds->tabRemoved(tab);
     fBrowser->destroyPage(tab, false);
     auto owned = std::move(fTabs[*index]);
     fTabs.erase(fTabs.begin() + *index);
@@ -632,10 +634,13 @@ std::string Browser::open(WPEDisplay* display)
     // the Reading List (Pages.h). A local scheme: web pages can neither link
     // to it nor load it.
     fPages = std::make_unique<Pages>(*this);
+    fFeeds = std::make_unique<Feeds>(*this);
     webkit_web_context_register_uri_scheme(fContext, "summit", [](WebKitURISchemeRequest* request, gpointer data) {
         auto* browser = static_cast<Browser*>(data);
         const char* uri = webkit_uri_scheme_request_get_uri(request);
         std::optional<std::string> builtIn = uri ? browser->fPages->page(uri) : std::nullopt;
+        if (!builtIn && uri)
+            builtIn = browser->fFeeds->page(uri);
         if (!builtIn && uri && !strcmp(uri, kPrivacyReportURL) && browser->fProtections)
             builtIn = browser->fProtections->privacyReportPage();
         if (builtIn) {
@@ -2255,6 +2260,8 @@ void Browser::configurePage(Tab& tab)
             browser.fExtensions->updateStoreOffer(*tab);
             // A page added to the Reading List while it loaded: its offline copy.
             browser.fPages->tabLoaded(*tab);
+            // The feeds the page lists: the feed button (Feeds.h).
+            browser.fFeeds->tabLoaded(*tab);
             break;
         }
         default:
@@ -2455,7 +2462,8 @@ void Browser::configurePage(Tab& tab)
             }
             // The links of the Bookmarks and Reading List pages (Pages.h).
             auto* linkFrame = webkit_navigation_action_get_target_frame_info(action);
-            if (target && (!linkFrame || webkit_frame_info_is_main_frame(linkFrame)) && Browser::shared().fPages->pageLink(*tab, target)) {
+            if (target && (!linkFrame || webkit_frame_info_is_main_frame(linkFrame))
+                && (Browser::shared().fPages->pageLink(*tab, target) || Browser::shared().fFeeds->pageLink(*tab, target))) {
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
             }

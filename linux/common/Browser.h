@@ -14,6 +14,7 @@
 
 #include "common/Downloads.h"
 #include "common/Extensions.h"
+#include "common/Feeds.h"
 #include "common/Pages.h"
 #include "common/Passwords.h"
 #include "common/Protections.h"
@@ -62,6 +63,9 @@ enum TabChange : unsigned {
     // The camera, microphone or screen the page captures (Tab::capture): the
     // capture button.
     CaptureChanged = 1 << 14,
+    // The feeds the page lists, or whether one is followed (Feeds::links):
+    // the feed button.
+    FeedsChanged = 1 << 16,
 };
 
 // What a page can capture (#439), and its state: off, on, paused.
@@ -571,6 +575,8 @@ public:
 
     // The built-in pages: History, Bookmarks, Reading List (Pages.h).
     Pages& pages() { return *fPages; }
+    // Feeds (#335): the feed button, the Feeds page, the refresher (Feeds.h).
+    Feeds& feeds() { return *fFeeds; }
 
     // WebExtensions (started with the normal session).
     Extensions& extensions() { return *fExtensions; }
@@ -601,6 +607,7 @@ private:
     friend class Window;
     friend class Extensions;
     friend class Pages;
+    friend class Feeds;
     Browser() = default;
     std::string open(WPEDisplay*);
     Tab& insertTab(Window&, std::unique_ptr<Tab>, size_t index, bool select);
@@ -694,6 +701,7 @@ private:
     std::unique_ptr<Passwords> fPasswords;
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     std::unique_ptr<Pages> fPages;
+    std::unique_ptr<Feeds> fFeeds;
     WebKitWebsitePolicies* websitePolicies();
 };
 

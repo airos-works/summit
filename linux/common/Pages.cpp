@@ -496,23 +496,30 @@ std::string Pages::addToReadingList(Tab& tab)
         return {};
     if (!summit::IsReadingListURL(tab.url()))
         return "The Reading List keeps web pages (http and https addresses).";
-    std::vector<std::string> dropped;
-    auto& list = fBrowser.profile().readingList;
-    const std::string id = summit::AddToReadingList(list, tab.url(), tab.title(), std::time(nullptr), &dropped);
-    std::error_code ignored;
-    for (const auto& gone : dropped) {
-        if (summit::IsReadingListID(gone))
-            std::filesystem::remove(readingListFolder() / summit::ReadingListArchiveName(gone), ignored);
-    }
+    const std::string id = addReadingListItem(tab.url(), tab.title());
     if (id.empty())
         return {};
-    readingListChanged();
     // The page as it is now; one still loading is saved once it has loaded.
     if (tab.loading() || !tab.view())
         fPendingCopies[tab.id()] = id;
     else
         archive(tab, id);
     return "Added to the Reading List";
+}
+
+std::string Pages::addReadingListItem(const std::string& url, const std::string& title)
+{
+    std::vector<std::string> dropped;
+    auto& list = fBrowser.profile().readingList;
+    const std::string id = summit::AddToReadingList(list, url, title, std::time(nullptr), &dropped);
+    std::error_code ignored;
+    for (const auto& gone : dropped) {
+        if (summit::IsReadingListID(gone))
+            std::filesystem::remove(readingListFolder() / summit::ReadingListArchiveName(gone), ignored);
+    }
+    if (!id.empty())
+        readingListChanged();
+    return id;
 }
 
 void Pages::tabLoaded(Tab& tab)

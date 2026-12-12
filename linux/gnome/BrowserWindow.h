@@ -80,6 +80,7 @@ private:
     GtkWidget* tabContainer(const summit::desktop::Tab&) const;
     void updateToolbar();
     void updateCapture();
+    void updateFeed();
     void updateAddress(bool force = false);
     // The address field's key button (#487): the saved accounts of the page's
     // login form, and their menu.
@@ -122,6 +123,7 @@ private:
     GtkWidget* fBookmark = nullptr;
     GtkWidget* fReader = nullptr; // GtkToggleButton: Reader view
     GtkWidget* fCapture = nullptr; // GtkMenuButton: the camera, microphone or screen in use (#439)
+    GtkWidget* fFeed = nullptr; // GtkButton: the page's feeds (#335)
     GtkWidget* fSuggestions = nullptr; // GtkPopover
     GtkWidget* fSuggestionList = nullptr; // GtkListBox
     GtkWidget* fStatus = nullptr; // link under the pointer

@@ -406,6 +406,35 @@ they carry the run's random token and come from the page itself.
  Reload, Duplicate, Pin, Mute, Move Tab
   to New Window, Close and Reopen Closed Tab.
 
+## Feeds
+
+Feeds (#335) work as on air/OS, with the shared core's store, parser and pages
+(`src/core/Feeds`, `src/core/FeedPages`) and `linux/common/Feeds.cpp` for the
+rest:
+
+- **The feed button** beside the address field (GNOME: the RSS icon in the
+  header bar; KDE: the toolbar's Feed button) shows when the page lists feeds
+  (`<link rel=alternate>` of RSS, Atom, JSON Feed or RDF). One feed opens its
+  preview, more a menu of them, the followed ones marked. Not in private
+  windows.
+- **The preview** (`summit:feed?url=`) shows the feed's posts before it is
+  followed, with its name, folder, how often to look and *Notify me of new
+  posts*. A feed document opened directly (an XML page that is a feed) shows
+  as its preview once; *Show the feed file* and Back show the file.
+- **The Feeds page** (GNOME: menu › Feeds; KDE: Go › Show Feeds;
+  `summit:feeds`): unread, all, starred, per feed and folder, search, mark
+  read, star, save to the Reading List, each feed's settings, Refresh,
+  Unfollow (asked first), Import OPML and Export OPML.
+- **The refresher** fetches due feeds every minute (four at once, the first
+  look 15 s after start) with conditional requests (ETag, Last-Modified) and
+  each feed's interval, Cache-Control max-age and back-off after failures.
+  Summit's own requests' user agent, TLS 1.2+ and the system's CA bundle,
+  8 MB at most. New posts of a feed with notifications on show as a desktop
+  notification (`org.freedesktop.Notifications`) whose click opens the Feeds
+  page. `Summit feeds:` lines in the log say what each fetch found.
+- Kept in `~/.local/share/summit/Feeds/` (`feeds.json`, a `posts-ID.json` per
+  feed), the same files as air/OS's.
+
 ## Downloads
 
 Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`). The

@@ -50,7 +50,7 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 # ---------------------------------------------------------------- the shared browser
 
 add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Downloads.cpp common/Extensions.cpp
-    common/Keymap.cpp common/Pages.cpp common/Passwords.cpp common/Protections.cpp common/SafeBrowsing.cpp common/Secrets.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp)
+    common/Feeds.cpp common/Keymap.cpp common/Pages.cpp common/Passwords.cpp common/Protections.cpp common/SafeBrowsing.cpp common/Secrets.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # The resources built into Summit (common/BuiltInResources.cpp: .incbin).
 file(GLOB SUMMIT_BUILT_IN_RESOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/resources/content-blocker/*"
