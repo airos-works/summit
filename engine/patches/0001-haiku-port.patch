@@ -30604,7 +30604,7 @@ index 0000000000000000000000000000000000000000..12641e83ea983c3afe92391dc67306ad
 +
 +#endif
 diff --git a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a8e00e148 100644
+index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18bb27bcbb 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 @@ -49,6 +49,16 @@
@@ -30740,7 +30740,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a
      auto requestId = WTF::UUID::createVersion4Weak().toString();
      double frameId;
      double parentFrameId;
-@@ -269,16 +327,145 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -269,16 +327,158 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          frameURL = url;
  
      ResourceLoadInfo resourceLoadInfo { url, mainDocumentURL, frameURL, resourceType, mainFrameContext, requestMethod };
@@ -30781,8 +30781,21 @@ index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a
 +    // was 15% of Speedometer's NewsSite suites.
 +    const bool summitSkipsOwn = summitStandard && firstParty && !resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument });
 +    const bool ownHost = summitSkipsOwn && url.host() == mainDocumentURL.host();
++    // Summit's element hiding lists ("-hiding", "-aggressive") are for
++    // documents: their sites' rules, scriptlets and the generic lookup are
++    // document-only, those for every site are the shared style sheet, and
++    // what is left matching other loads (generic rules with sites excepted,
++    // the page exceptions) the document's own load has applied. Their tens of
++    // thousands of site rules were tested for every request: on smh.com.au
++    // most of the 1.15 s the main thread spent in the lists' DFAs.
++    const bool summitDocumentLoad = resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument });
++    auto summitHidingOnly = [&](const String& identifier) {
++        return !summitDocumentLoad && isSummitContentRuleList(identifier) && (identifier.endsWith("-hiding"_s) || identifier.endsWith("-aggressive"_s));
++    };
 +    auto actions = actionsForLoad(resourceLoadInfo, [&](const String& identifier) {
 +        if (summitSkipsOwn && (summitSpares(identifier) || (ownHost && isSummitContentRuleList(identifier))))
++            return ShouldSkipRuleList::Yes;
++        if (summitHidingOnly(identifier))
 +            return ShouldSkipRuleList::Yes;
 +        return ruleListFilter(identifier);
 +    });
@@ -30886,7 +30899,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a
              WTF::switchOn(action.data(), [&](const BlockLoadAction&) {
                  if (results.summary.redirected)
                      return;
-@@ -309,7 +496,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -309,7 +509,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }, [&] (const ModifyHeadersAction& action) {
                  if (initiatingDocumentLoader.allowsActiveContentRuleListActionsForURL(contentRuleListIdentifier, url)) {
                      result.modifiedHeaders = true;
@@ -30899,7 +30912,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a
                  }
              }, [&] (const RedirectAction& redirectAction) {
                  auto extensionBaseURL = m_contentExtensions.get(contentRuleListIdentifier)->extensionBaseURL();
-@@ -358,6 +550,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -358,6 +563,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          }
  
          if (!actionsFromContentRuleList.sawIgnorePreviousRules) {
@@ -30918,7 +30931,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a
              if (RefPtr styleSheetContents = globalDisplayNoneStyleSheet(contentRuleListIdentifier)) {
                  if (resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument }))
                      initiatingDocumentLoader.addPendingContentExtensionSheet(contentRuleListIdentifier, *styleSheetContents);
-@@ -366,9 +570,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -366,9 +583,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }
          }
  
@@ -30952,7 +30965,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a
      if (currentDocument) {
          if (results.summary.madeHTTPS) {
              ASSERT(url.protocolIs("http"_s) || url.protocolIs("ws"_s));
-@@ -480,6 +708,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
+@@ -480,6 +721,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
  
  void applyResultsToRequest(ContentRuleListResults&& results, Page* page, ResourceRequest& request, const URL& redirectURL)
  {
@@ -30964,7 +30977,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a
      if (results.summary.blockedCookies)
          request.setAllowCookies(false);
  
-@@ -488,11 +721,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -488,11 +734,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          request.upgradeInsecureRequest();
      }
  
@@ -30991,7 +31004,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a
  
      if (redirectURL.isEmpty()) {
          for (auto& pair : results.summary.redirectActions)
-@@ -504,7 +750,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -504,7 +763,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          results.results.removeAllMatching([](const auto& pair) {
              return !pair.second.shouldNotifyApplication();
          });
@@ -31039,10 +31052,10 @@ index dcc939bd5573613c47e142db2978577d8c612680..6f885c137b70b24bcb1e7beca1164ed5
  
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3b1fe90c90a3a698078be8657aa83a144e79094
+index 0000000000000000000000000000000000000000..60a65ffdb72f9910c0ca68190306807dc443d8f2
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,670 @@
+@@ -0,0 +1,692 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -31144,25 +31157,41 @@ index 0000000000000000000000000000000000000000..e3b1fe90c90a3a698078be8657aa83a1
 +    // "token\x1Fselector\x1Fexcluded,hosts" lines.
 +    auto map = object->getString("genericMap"_s);
 +    if (!library->generic.isEmpty() && !map.isEmpty()) {
-+        for (auto line : StringView(map).split('\n')) {
-+            auto first = line.find(unitSeparator);
-+            if (first == notFound)
-+                continue;
-+            auto second = line.find(unitSeparator, first + 1);
-+            auto token = line.left(first).toString();
-+            GenericSelector entry;
-+            entry.selector = (second == notFound ? line.substring(first + 1) : line.substring(first + 1, second - first - 1)).toString();
-+            if (second != notFound) {
-+                for (auto host : line.substring(second + 1).split(','))
-+                    entry.excludedHosts.append(host.toString());
-+            }
-+            if (token.isEmpty() || entry.selector.isEmpty())
-+                continue;
-+            auto& index = token.startsWith('#') ? library->genericIDs : library->genericClasses;
-+            index.ensure(token.substring(1), [] { return Vector<GenericSelector> { }; }).iterator->value.append(WTF::move(entry));
-+        }
++        library->m_hasGenericSelectors = true;
++        library->m_genericIndexReady = false;
++        // The library outlives the thread (its destructor waits for it), and
++        // the thread has its own copy of the map.
++        library->m_genericIndexThread = Thread::create("Summit generic index"_s, [library = library.ptr(), map = map.isolatedCopy()] {
++            library->buildGenericIndex(map);
++        });
 +    }
 +    return library;
++}
++
++SummitLibrary::~SummitLibrary()
++{
++    waitForGenericIndex();
++}
++
++void SummitLibrary::buildGenericIndex(const String& map)
++{
++    for (auto line : StringView(map).split('\n')) {
++        auto first = line.find(unitSeparator);
++        if (first == notFound)
++            continue;
++        auto second = line.find(unitSeparator, first + 1);
++        auto token = line.left(first).toString();
++        GenericSelector entry;
++        entry.selector = (second == notFound ? line.substring(first + 1) : line.substring(first + 1, second - first - 1)).toString();
++        if (second != notFound) {
++            for (auto host : line.substring(second + 1).split(','))
++                entry.excludedHosts.append(host.toString());
++        }
++        if (token.isEmpty() || entry.selector.isEmpty())
++            continue;
++        auto& index = token.startsWith('#') ? genericIDs : genericClasses;
++        index.ensure(token.substring(1), [] { return Vector<GenericSelector> { }; }).iterator->value.append(WTF::move(entry));
++    }
 +}
 +
 +RefPtr<SummitLibrary> summitLibrary(const ContentExtension& list)
@@ -31347,6 +31376,11 @@ index 0000000000000000000000000000000000000000..e3b1fe90c90a3a698078be8657aa83a1
 +
 +void SummitGenericWatch::consider(Element& element)
 +{
++    if (!m_indexesReady) {
++        for (auto& library : m_libraries)
++            library->waitForGenericIndex();
++        m_indexesReady = true;
++    }
 +    auto matches = [&](const auto& token, auto index) {
 +        return m_libraries.containsIf([&](const auto& library) { return (library.get()->*index).contains(token); });
 +    };
@@ -31596,6 +31630,7 @@ index 0000000000000000000000000000000000000000..e3b1fe90c90a3a698078be8657aa83a1
 +{
 +    ListHashSet<String> selectors;
 +    auto look = [&](const SummitLibrary& library, ASCIILiteral mark) {
++        library.waitForGenericIndex();
 +        for (auto& token : tokens) {
 +            for (const auto* index : { &library.genericClasses, &library.genericIDs }) {
 +                auto found = index->find(token);
@@ -31715,10 +31750,10 @@ index 0000000000000000000000000000000000000000..e3b1fe90c90a3a698078be8657aa83a1
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.h b/Source/WebCore/contentextensions/SummitContentBlocker.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..99ba45601313c9c84539c47acdb34b07415d69bc
+index 0000000000000000000000000000000000000000..cbdac24ec5d52291fdc50d9151f43ebfdfee71b2
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.h
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,168 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -31728,6 +31763,7 @@ index 0000000000000000000000000000000000000000..99ba45601313c9c84539c47acdb34b07
 +#include <wtf/HashMap.h>
 +#include <wtf/RefCounted.h>
 +#include <wtf/RefPtr.h>
++#include <wtf/Threading.h>
 +#include <wtf/Vector.h>
 +#include <wtf/WeakHashSet.h>
 +#include <wtf/text/StringHash.h>
@@ -31765,6 +31801,7 @@ index 0000000000000000000000000000000000000000..99ba45601313c9c84539c47acdb34b07
 +class SummitLibrary : public RefCounted<SummitLibrary> {
 +public:
 +    static Ref<SummitLibrary> create(StringView json);
++    ~SummitLibrary();
 +
 +    struct Scriptlet {
 +        String functionName;
@@ -31783,12 +31820,30 @@ index 0000000000000000000000000000000000000000..99ba45601313c9c84539c47acdb34b07
 +        Vector<String> excludedHosts;
 +    };
 +    using GenericMap = HashMap<String, Vector<GenericSelector>>;
++    // Built on a thread of their own (18 ms of the library's 28 ms on the
++    // POCO C95 Pro, in each new web process, during its first load): read
++    // them after waitForGenericIndex(), which the element watch and the
++    // selector lookups call.
 +    GenericMap genericClasses;
 +    GenericMap genericIDs;
-+    bool hasGenericSelectors() const { return !genericClasses.isEmpty() || !genericIDs.isEmpty(); }
++    bool hasGenericSelectors() const { return m_hasGenericSelectors; }
++    void waitForGenericIndex() const
++    {
++        if (m_genericIndexReady) [[likely]]
++            return;
++        if (m_genericIndexThread)
++            m_genericIndexThread->waitForCompletion();
++        m_genericIndexThread = nullptr;
++        m_genericIndexReady = true;
++    }
 +
 +private:
 +    SummitLibrary() = default;
++    void buildGenericIndex(const String& map);
++
++    bool m_hasGenericSelectors { false };
++    mutable bool m_genericIndexReady { true };
++    mutable RefPtr<Thread> m_genericIndexThread;
 +};
 +
 +// The library of one of Summit's compiled lists, read once (null when it has
@@ -31813,6 +31868,7 @@ index 0000000000000000000000000000000000000000..99ba45601313c9c84539c47acdb34b07
 +    Vector<RefPtr<SummitLibrary>> m_libraries;
 +    WeakHashSet<Element, WeakPtrImplWithEventTargetData> m_candidates;
 +    bool m_scheduled { false };
++    bool m_indexesReady { false };
 +};
 +
 +// What Summit's lists asked for a document being loaded: its DocumentLoader
@@ -55794,7 +55850,7 @@ index 233456fb612e7470782680292656d67bf6f543f2..a1fc662ec89c2e27da88947ffce76510
      IntRect m_contentsRect;
      IntRect m_visibleRect;
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
-index 11b93b182730045184a5cf396c8f7b5faf0a1cd7..f00d1bdd8ecad418b44b7bdb3d7a8ab298e61d2b 100644
+index 11b93b182730045184a5cf396c8f7b5faf0a1cd7..9b3035210786ce44525580038094583c71040d40 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
 @@ -39,6 +39,10 @@
@@ -55986,7 +56042,18 @@ index 11b93b182730045184a5cf396c8f7b5faf0a1cd7..f00d1bdd8ecad418b44b7bdb3d7a8ab2
      bool shouldCreateDestroyTiles = m_needsTilesUpdate;
      auto tilesUpdate = m_backingStoreProxy->updateIfNeeded(m_transformedVisibleRect, m_transformedCoverageRect, sizeOnMainThread(), m_visibleRect, m_contentsScale, m_contentsOpaque, m_scrollDirection, shouldCreateDestroyTiles, m_dirtyRegion, *this);
      m_dirtyRegion.clear();
-@@ -1425,9 +1563,26 @@ void CoordinatedPlatformLayer::flushCompositingStateVideoContents(const OptionSe
+@@ -1278,6 +1416,10 @@ void CoordinatedPlatformLayer::flushCompositingStateProperties(const OptionSet<C
+ 
+     auto& layer = ensureTarget();
+     const auto& changes = properties->changes;
++#if USE(SUMMIT)
++    if (!changes.containsOnly({ Change::Position, Change::BoundsOrigin, Change::AnchorPoint, Change::Transform, Change::ChildrenTransform, Change::Children }))
++        layer.summitContentChanged();
++#endif
+     if (changes.contains(Change::Position)) {
+         Locker locker { m_scrollingPosition.lock };
+         bool scrollingIsNewer = isScrollingPositionNewer(properties->positionScrollingSequence);
+@@ -1425,9 +1567,26 @@ void CoordinatedPlatformLayer::flushCompositingStateVideoContents(const OptionSe
      auto& layer = ensureTarget();
  
      auto buffer = std::exchange(m_videoContents.buffer, std::nullopt);
@@ -88809,7 +88876,7 @@ index 0000000000000000000000000000000000000000..0ee8e19e890e23f689b1cf412d4daec2
 +
 +#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
-index 1c084521554a27a9ae983f883135cd3288a0af25..be4019d5daa5d3c3e4131eaa0e2b5c77a32391c8 100644
+index 1c084521554a27a9ae983f883135cd3288a0af25..b026cd3bc7659a9c2c276492ae2708f2b76b5b21 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
 @@ -26,7 +26,7 @@
@@ -88821,7 +88888,46 @@ index 1c084521554a27a9ae983f883135cd3288a0af25..be4019d5daa5d3c3e4131eaa0e2b5c77
  #include "BitmapTexture.h"
  #include "CoordinatedAnimatedBackingStoreClient.h"
  #include "CoordinatedImageBackingStore.h"
-@@ -1432,7 +1432,12 @@ void SkiaCompositingLayer::paintBackdrop(SkCanvas& canvas, PaintContext& context
+@@ -182,6 +182,10 @@ void SkiaCompositingLayer::processPendingTileUpdates()
+ {
+     if (!m_backingStore)
+         return;
++#if USE(SUMMIT)
++    if (hasPendingBackingStoreTileUpdates())
++        summitContentChanged();
++#endif
+ 
+     if (damagePropagationEnabled() && !m_layerDamage && !m_rect.isEmpty())
+         m_layerDamage.emplace(m_rect.size(), Damage::Mode::Rectangles, Damage::MaxRectanglesForHighResolution);
+@@ -193,6 +197,10 @@ bool SkiaCompositingLayer::processPendingTileUpdatesIncludingPreRendered(const F
+ {
+     if (!m_backingStore)
+         return false;
++#if USE(SUMMIT)
++    if (hasPendingBackingStoreTileUpdates())
++        summitContentChanged();
++#endif
+ 
+     if (damagePropagationEnabled() && !m_layerDamage && !m_rect.isEmpty())
+         m_layerDamage.emplace(m_rect.size(), Damage::Mode::Rectangles, Damage::MaxRectanglesForHighResolution);
+@@ -616,8 +624,16 @@ bool SkiaCompositingLayer::computeTransformsAndAnimations(const TransformationMa
+     return hasRunningAnimations;
+ }
+ 
++#if USE(SUMMIT)
++// The frames this thread's compositor has drawn (each page's compositor has a thread of its own).
++static thread_local uint64_t summitFrameNumber;
++#endif
++
+ bool SkiaCompositingLayer::paint(SkCanvas& canvas, std::optional<Damage>& frameDamage, const std::optional<Damage>& priorTargetDamage, std::optional<SkColor> clearColor)
+ {
++#if USE(SUMMIT)
++    ++summitFrameNumber;
++#endif
+     // Both walks below assume the animations have been applied and the transforms computed.
+     bool hasRunningAnimations = computeTransformsAndAnimations({ }, { }, MonotonicTime::now());
+ 
+@@ -1432,7 +1448,12 @@ void SkiaCompositingLayer::paintBackdrop(SkCanvas& canvas, PaintContext& context
      const auto clipTransform = combinedTransform(context);
      if (m_backdrop.clipPath)
          canvas.clipPath(m_backdrop.clipPath->makeTransform(SkM44(clipTransform).asM33()), true);
@@ -88834,7 +88940,43 @@ index 1c084521554a27a9ae983f883135cd3288a0af25..be4019d5daa5d3c3e4131eaa0e2b5c77
          clipRect(canvas, m_backdrop.clipRect, clipTransform);
  
      // Paint the backdrop root's subtree into a fresh surface (spec step 1),
-@@ -1593,6 +1598,24 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
+@@ -1574,6 +1595,35 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
+     if (outputRect.isEmpty())
+         return;
+ 
++#if USE(SUMMIT)
++    // A leaf layer's own filter (not a backdrop), its surface aligned with the device pixels: its filtered
++    // image depends on its content, the filter, the surface's scale and sub-pixel offset, and the opacity,
++    // color filter and blend mode it is painted with, not on where it is. Keep it, filtered in full, and
++    // draw it again while those stay the same.
++    const bool summitCacheable = shouldReuseFilteredBackdrop == ShouldReuseFilteredBackdrop::No && deviceAlignedTransform
++        && m_children.isEmpty() && !m_replica && !m_mask && !m_backdrop.filter && !m_contentsBuffer && !m_repaintCount;
++    auto summitCacheMatches = [&](const SummitFilterCache& cache) {
++        auto near = [](float a, float b) { return std::abs(a - b) < 1.f / 256; };
++        return cache.generation == m_summitContentGeneration && cache.filter.get() == layerPaint.getImageFilter()
++            && cache.surfaceSize == surfaceRect.size() && cache.localBounds == localBounds && cache.opacity == context.opacity
++            && cache.colorFilter == context.colorFilter && cache.blendMode == context.blendMode
++            && near(cache.layerToSurface.getScaleX(), layerToSurface.getScaleX()) && near(cache.layerToSurface.getScaleY(), layerToSurface.getScaleY())
++            && near(cache.layerToSurface.getTranslateX(), layerToSurface.getTranslateX()) && near(cache.layerToSurface.getTranslateY(), layerToSurface.getTranslateY());
++    };
++    if (!summitCacheable)
++        m_summitFilterCache = std::nullopt;
++    else if (m_summitFilterCache && !summitCacheMatches(*m_summitFilterCache))
++        m_summitFilterCache = std::nullopt;
++    if (summitCacheable) {
++        // The whole output, not only the visible part, so it serves as the layer moves.
++        outputRect = enclosingIntRect(FloatRect(filter->computeFastBounds(sourceBounds)));
++        outputRect.setWidth(std::min(outputRect.width(), maxSurfaceSize));
++        outputRect.setHeight(std::min(outputRect.height(), maxSurfaceSize));
++        if (outputRect.isEmpty())
++            return;
++    }
++#endif
++
+     auto drawFiltered = [&](const FilteredImage& filtered) {
+         SkAutoCanvasRestore autoRestore(&canvas, true);
+ 
+@@ -1593,9 +1643,36 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
          paint.setAntiAlias(true);
          const auto destinationRect = SkRect::MakeXYWH(filtered.offset.x(), filtered.offset.y(), filtered.subset.width(), filtered.subset.height());
          const auto sampling = SkSamplingOptions(deviceAlignedTransform ? SkFilterMode::kNearest : SkFilterMode::kLinear);
@@ -88859,14 +89001,52 @@ index 1c084521554a27a9ae983f883135cd3288a0af25..be4019d5daa5d3c3e4131eaa0e2b5c77
          canvas.drawImageRect(filtered.image.get(), SkRect::Make(filtered.subset), destinationRect, sampling, &paint, SkCanvas::kStrict_SrcRectConstraint);
      };
  
-@@ -2061,4 +2084,4 @@ void SkiaCompositingLayer::recursiveCleanUpAfterPaint()
++#if USE(SUMMIT)
++    if (summitCacheable && m_summitFilterCache) {
++        m_summitFilterCache->lastUsedFrame = summitFrameNumber;
++        context.imageSetBatch.flushIfNeeded(canvas);
++        drawFiltered(m_summitFilterCache->filtered);
++        return;
++    }
++#endif
++
+     // A backdrop filtered earlier in this frame from the same inputs gives the same result, so draw that again.
+     std::optional<PaintContext::FilteredBackdrop::Key> filteredBackdropKey;
+     if (shouldReuseFilteredBackdrop == ShouldReuseFilteredBackdrop::Yes) {
+@@ -1641,6 +1718,13 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
+ 
+     drawFiltered(filtered);
+ 
++#if USE(SUMMIT)
++    if (summitCacheable) {
++        m_summitFilterCache = SummitFilterCache { m_summitContentGeneration, sk_ref_sp(layerPaint.getImageFilter()), layerToSurface,
++            surfaceRect.size(), localBounds, context.opacity, context.colorFilter, context.blendMode, filtered, summitFrameNumber };
++    }
++#endif
++
+     if (filteredBackdropKey)
+         context.filteredBackdrops.append({ WTF::move(*filteredBackdropKey), WTF::move(filtered) });
+ 
+@@ -2043,6 +2127,11 @@ void SkiaCompositingLayer::paintWith3DRenderingContext(SkCanvas& canvas, PaintCo
+ 
+ void SkiaCompositingLayer::recursiveCleanUpAfterPaint()
+ {
++#if USE(SUMMIT)
++    // A filtered image not drawn for a few frames (the layer left the screen) is let go.
++    if (m_summitFilterCache && m_summitFilterCache->lastUsedFrame + 3 < summitFrameNumber)
++        m_summitFilterCache = std::nullopt;
++#endif
+     m_layerDamage = std::nullopt;
+     m_groupPropertyChanged = false;
+     m_clipGeometryChanged = false;
+@@ -2061,4 +2150,4 @@ void SkiaCompositingLayer::recursiveCleanUpAfterPaint()
  
  } // namespace WebCore
  
 -#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA)
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.h b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.h
-index fe7e303d912c34de2e96b634e42fc3a2a36c6ee2..54c712b5b485a5925a68b9fbb1f3cba0727d7841 100644
+index fe7e303d912c34de2e96b634e42fc3a2a36c6ee2..229bff1530416004cac32745b129abc19d08f086 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.h
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.h
 @@ -25,7 +25,7 @@
@@ -88878,7 +89058,46 @@ index fe7e303d912c34de2e96b634e42fc3a2a36c6ee2..54c712b5b485a5925a68b9fbb1f3cba0
  #include "AcceleratedAnimations.h"
  #include "BoxExtents.h"
  #include "Color.h"
-@@ -421,4 +421,4 @@ private:
+@@ -311,6 +311,13 @@ private:
+     void computeOverlapRegions(ComputeOverlapRegionData&, const TransformationMatrix& accumulatedReplicaTransform, IncludesReplica = IncludesReplica::Yes, IncludesFilterOutsets = IncludesFilterOutsets::Yes);
+ 
+     void groupPropertyChanged() { m_groupPropertyChanged = true; }
++#if USE(SUMMIT)
++public:
++    // What the layer paints may have changed (a commit changed more than its geometry, or tiles were
++    // updated): a filtered image kept from an earlier frame no longer holds.
++    void summitContentChanged() { ++m_summitContentGeneration; }
++private:
++#endif
+     bool damagePropagationEnabled() const { return m_damagePropagationEnabled; }
+     bool hasLayerDamage() const { return m_layerDamage && !m_layerDamage->isEmpty(); }
+     bool hasGroupPropertyDamage() const;
+@@ -415,10 +422,29 @@ private:
+     std::optional<TransformationMatrix> m_transformAtLastDamage;
+     std::optional<IntRect> m_descendantClipRectInFrame;
+     bool m_groupPropertyChanged { false };
++#if USE(SUMMIT)
++    // The filtered image of a leaf layer with a filter, drawn again in later frames while nothing it
++    // depends on changed: scrolling moves it, and Reddit's feed (a 24px blur behind each picture) spent
++    // ~60% of the compositor's time filtering the same pictures again (30 fps on the POCO C95 Pro).
++    struct SummitFilterCache {
++        uint64_t generation { 0 };
++        sk_sp<SkImageFilter> filter;
++        SkMatrix layerToSurface;
++        IntSize surfaceSize;
++        FloatRect localBounds;
++        float opacity { 1 };
++        sk_sp<SkColorFilter> colorFilter;
++        std::optional<SkBlendMode> blendMode;
++        FilteredImage filtered;
++        uint64_t lastUsedFrame { 0 };
++    };
++    uint64_t m_summitContentGeneration { 0 };
++    std::optional<SummitFilterCache> m_summitFilterCache;
++#endif
+     bool m_clipGeometryChanged { false };
+     bool m_movedOnScreen { false };
+ };
  
  } // namespace WebCore
  
@@ -133396,6 +133615,51 @@ index 870803bd6f46158f7e64556f28beee18735c191c..328f6a7c0d26f6f791b49be3b608cd65
      // Compute the bounding box of the fragments.
      // Location is relative to the fragmented flow.
      CheckedPtr anchorRenderBox = dynamicDowncast<RenderBox>(&anchorBox);
+diff --git a/Source/WebCore/style/ElementRuleCollector.cpp b/Source/WebCore/style/ElementRuleCollector.cpp
+index 688c478936e9ae0db6db53f726d2b2012d90319e..00baef32caa6800328802c9c693bdff55a8abd32 100644
+--- a/Source/WebCore/style/ElementRuleCollector.cpp
++++ b/Source/WebCore/style/ElementRuleCollector.cpp
+@@ -103,6 +103,9 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, const ScopeRu
+     : m_element(element)
+     , m_authorStyle(ruleSets.authorStyle())
+     , m_userStyle(ruleSets.userStyle())
++#if USE(SUMMIT)
++    , m_summitSharedUserStyles(&ruleSets.summitSharedUserStyles())
++#endif
+     , m_quirkStyle(ruleSets.quirkStyle())
+     , m_userAgentMediaQueryStyle(ruleSets.userAgentMediaQueryStyle())
+     , m_dynamicViewTransitionsStyle(ruleSets.dynamicViewTransitionsStyle())
+@@ -190,6 +193,15 @@ void ElementRuleCollector::collectMatchingRules(DeclarationOrigin origin)
+             if (isFirstMatchModeAndHasMatchedAnyRules())
+                 return;
+         }
++#if USE(SUMMIT)
++        if (m_summitSharedUserStyles) {
++            for (auto& shared : *m_summitSharedUserStyles) {
++                collectMatchingRules(shared.get(), MatchRequest { });
++                if (isFirstMatchModeAndHasMatchedAnyRules())
++                    return;
++            }
++        }
++#endif
+         break;
+ 
+     case DeclarationOrigin::Quirk:
+diff --git a/Source/WebCore/style/ElementRuleCollector.h b/Source/WebCore/style/ElementRuleCollector.h
+index aae217970978664693cfb3172a093aad65be7981..6871583c2a653361c2280f6a8b71d734339f1130 100644
+--- a/Source/WebCore/style/ElementRuleCollector.h
++++ b/Source/WebCore/style/ElementRuleCollector.h
+@@ -127,6 +127,10 @@ private:
+     const Ref<const Element> m_element;
+     const Ref<const RuleSet> m_authorStyle;
+     const RefPtr<const RuleSet> m_userStyle;
++#if USE(SUMMIT)
++    // ScopeRuleSets::summitSharedUserStyles(), which outlives the collector.
++    const Vector<Ref<RuleSet>>* m_summitSharedUserStyles { nullptr };
++#endif
+     const RefPtr<const RuleSet> m_quirkStyle;
+     const RefPtr<const RuleSet> m_userAgentMediaQueryStyle;
+     const RefPtr<const RuleSet> m_dynamicViewTransitionsStyle;
 diff --git a/Source/WebCore/style/RuleSetBuilder.cpp b/Source/WebCore/style/RuleSetBuilder.cpp
 index 9a1299e655df85011989bee2ce25a719ef043e4b..040af806c5b52166d7d20ad228a4544198ee5622 100644
 --- a/Source/WebCore/style/RuleSetBuilder.cpp
@@ -134139,10 +134403,129 @@ index 41d7bdc95ea7d0e37c8467bdbc5c70e1517e7311..9030b85611e05b447dd945443e1eeac0
      struct StyleSheetChange {
          ResolverUpdateType resolverUpdateType;
 diff --git a/Source/WebCore/style/StyleScopeRuleSets.cpp b/Source/WebCore/style/StyleScopeRuleSets.cpp
-index 1f061051e0243a5a8e32304b628df6b9923cdfae..a83cbc59ae5ae7bdf24d66b04fc40a331f4f3e0b 100644
+index 1f061051e0243a5a8e32304b628df6b9923cdfae..f239e57d26252be44ca4e14d94b6849e2f89e3de 100644
 --- a/Source/WebCore/style/StyleScopeRuleSets.cpp
 +++ b/Source/WebCore/style/StyleScopeRuleSets.cpp
-@@ -267,9 +267,9 @@ std::optional<DynamicMediaQueryEvaluationChanges> ScopeRuleSets::evaluateDynamic
+@@ -47,6 +47,13 @@
+ #include "StyleDocumentScope.h"
+ #include "StyleResolver.h"
+ #include "StyleSheetContents.h"
++#if USE(SUMMIT)
++#include "CSSKeywordValueInlines.h"
++#include "CSSPropertyNames.h"
++#include "CSSValueKeywords.h"
++#include "StyleProperties.h"
++#include "StyleRule.h"
++#endif
+ #include <JavaScriptCore/ConsoleTypes.h>
+ #include <ranges>
+ #include <wtf/MainThread.h>
+@@ -103,6 +110,80 @@ RuleSet* ScopeRuleSets::userStyle() const
+     return m_userStyle.get();
+ }
+ 
++#if USE(SUMMIT)
++const Vector<Ref<RuleSet>>& ScopeRuleSets::summitSharedUserStyles() const
++{
++    if (m_usesSharedUserStyle)
++        return protect(m_styleResolver->document().styleScope())->resolver().ruleSets().summitSharedUserStyles();
++    return m_summitSharedUserStyles;
++}
++
++// The rule set of a user sheet that documents share, built once: a sheet of
++// "display: none !important" style rules alone (64 selectors or more), whose
++// rule set then depends on nothing but the sheet (no media queries, no
++// @font-face or @keyframes for the resolver, no nesting). Each of the content
++// blocker's lists has such a sheet, one rule with all its selectors (EasyList's
++// has 431): on smh.com.au building them again for each style resolver took
++// 113-150 ms of a load's main thread. A sheet whose rules change gets a new
++// rule set at the next resolver. The sheet is kept with its rule set, which is
++// dropped when nothing else uses the sheet.
++static RefPtr<RuleSet> summitSharedUserRuleSet(StyleSheetContents& contents, const MQ::MediaQueryEvaluator& mediaQueryEvaluator)
++{
++    static constexpr unsigned minimumSelectors = 64;
++    static constexpr size_t maximumEntries = 32;
++    if (contents.childRules().isEmpty() || !contents.importRules().isEmpty() || !contents.namespaceRules().isEmpty() || !contents.layerRulesBeforeImportRules().isEmpty())
++        return nullptr;
++
++    struct Entry {
++        Ref<StyleSheetContents> contents;
++        size_t ruleCount;
++        Ref<RuleSet> ruleSet;
++    };
++    static NeverDestroyed<Vector<Entry>> cache;
++    cache->removeAllMatching([](auto& entry) {
++        return entry.contents->hasOneRef();
++    });
++    for (auto& entry : cache.get()) {
++        if (entry.contents.ptr() == &contents && entry.ruleCount == contents.childRules().size())
++            return entry.ruleSet.ptr();
++    }
++
++    // Only "display: none !important" rules, the content blocker's: their order
++    // among the other user rules then makes no difference.
++    unsigned selectors = 0;
++    for (auto& rule : contents.childRules()) {
++        if (rule->type() != StyleRuleType::Style)
++            return nullptr;
++        selectors += downcast<StyleRule>(rule.get()).selectorList().size();
++        auto& properties = downcast<StyleRule>(rule.get()).properties();
++        if (properties.propertyCount() != 1)
++            return nullptr;
++        auto property = properties.propertyAt(0);
++        if (property.id() != CSSPropertyID::Display || !property.isImportant())
++            return nullptr;
++        if (valueID(property.value()) != CSSValueID::None)
++            return nullptr;
++    }
++    if (selectors < minimumSelectors)
++        return nullptr;
++
++    auto ruleSet = RuleSet::create();
++    {
++        RuleSetBuilder builder(ruleSet, mediaQueryEvaluator);
++        builder.addRulesFromSheet(contents);
++    }
++    if (ruleSet->hasViewportDependentMediaQueries() || ruleSet->hasContainerQueries())
++        return nullptr;
++    cache->removeAllMatching([&](auto& entry) {
++        return entry.contents.ptr() == &contents;
++    });
++    if (cache->size() >= maximumEntries)
++        cache->removeAt(0);
++    cache->append({ contents, contents.childRules().size(), ruleSet });
++    return ruleSet.ptr();
++}
++#endif
++
+ RuleSet* ScopeRuleSets::quirkStyle() const
+ {
+     if (m_usesSharedUserStyle)
+@@ -156,7 +237,23 @@ void ScopeRuleSets::initializeUserStyle()
+ #else
+     collectRulesFromUserStyleSheets(extensionStyleSheets->injectedUserStyleSheets(), userStyle, mediaQueryEvaluator);
+ #endif
++#if USE(SUMMIT)
++    m_summitSharedUserStyles.clear();
++    {
++        RuleSetBuilder builder(userStyle, mediaQueryEvaluator, styleResolver.ptr());
++        for (auto& sheet : extensionStyleSheets->documentUserStyleSheets()) {
++            ASSERT(sheet->contents().isUserStyleSheet());
++            Ref contents = sheet->contents();
++            if (RefPtr shared = summitSharedUserRuleSet(contents, mediaQueryEvaluator)) {
++                m_summitSharedUserStyles.append(shared.releaseNonNull());
++                continue;
++            }
++            builder.addRulesFromSheet(contents);
++        }
++    }
++#else
+     collectRulesFromUserStyleSheets(extensionStyleSheets->documentUserStyleSheets(), userStyle, mediaQueryEvaluator);
++#endif
+ 
+     if (userStyle->ruleCount() > 0 || userStyle->pageRules().size() > 0)
+         m_userStyle = WTF::move(userStyle);
+@@ -267,9 +364,9 @@ std::optional<DynamicMediaQueryEvaluationChanges> ScopeRuleSets::evaluateDynamic
      return evaluationChanges;
  }
  
@@ -134154,11 +134537,49 @@ index 1f061051e0243a5a8e32304b628df6b9923cdfae..a83cbc59ae5ae7bdf24d66b04fc40a33
  
      RefPtr<CSSStyleSheet> previous;
      for (auto& cssSheet : styleSheets) {
+@@ -308,6 +405,10 @@ void ScopeRuleSets::collectFeatures() const
+         m_features.add(m_authorStyle->features());
+     if (RefPtr userStyle = this->userStyle())
+         m_features.add(userStyle->features());
++#if USE(SUMMIT)
++    for (auto& shared : summitSharedUserStyles())
++        m_features.add(shared->features());
++#endif
+     if (RefPtr quirkStyle = this->quirkStyle())
+         m_features.add(quirkStyle->features());
+ 
+@@ -527,6 +628,12 @@ bool ScopeRuleSets::hasMatchingUserOrAuthorStyle(NOESCAPE const WTF::Function<bo
+ 
+     if (RefPtr userStyle = this->userStyle(); userStyle && predicate(*userStyle))
+         return true;
++#if USE(SUMMIT)
++    for (auto& shared : summitSharedUserStyles()) {
++        if (predicate(shared.get()))
++            return true;
++    }
++#endif
+ 
+     if (RefPtr quirkStyle = this->quirkStyle(); quirkStyle && predicate(*quirkStyle))
+         return true;
 diff --git a/Source/WebCore/style/StyleScopeRuleSets.h b/Source/WebCore/style/StyleScopeRuleSets.h
-index d5954f2c38a336d286dc59c40e4a8356743eaa58..90d9c0fa14649a972874e26eca50c41f7fdc4b79 100644
+index d5954f2c38a336d286dc59c40e4a8356743eaa58..c4719f0db609677d8c96558034a59fcf3b8a1f03 100644
 --- a/Source/WebCore/style/StyleScopeRuleSets.h
 +++ b/Source/WebCore/style/StyleScopeRuleSets.h
-@@ -109,7 +109,7 @@ public:
+@@ -90,6 +90,13 @@ public:
+     NODELETE RuleSet* dynamicViewTransitionsStyle() const;
+     RuleSet& authorStyle() const { return *m_authorStyle; }
+     RuleSet* userStyle() const;
++#if USE(SUMMIT)
++    // User sheets shared by the documents of the process, too big to build
++    // again for each (the content blocker's display:none sheets, EasyList's
++    // tens of thousands of selectors): their rule sets, built once, matched
++    // at the user level beside userStyle().
++    const Vector<Ref<RuleSet>>& summitSharedUserStyles() const;
++#endif
+     RuleSet* quirkStyle() const;
+     RuleSet* styleForDeclarationOrigin(DeclarationOrigin);
+ 
+@@ -109,7 +116,7 @@ public:
      void initializeUserStyle();
  
      void resetAuthorStyle();
@@ -134167,6 +134588,16 @@ index d5954f2c38a336d286dc59c40e4a8356743eaa58..90d9c0fa14649a972874e26eca50c41f
  
      void resetUserAgentMediaQueryStyle();
  
+@@ -139,6 +146,9 @@ private:
+     mutable RefPtr<RuleSet> m_userAgentMediaQueryStyle;
+     mutable RefPtr<RuleSet> m_dynamicViewTransitionsStyle;
+     RefPtr<RuleSet> m_userStyle;
++#if USE(SUMMIT)
++    Vector<Ref<RuleSet>> m_summitSharedUserStyles;
++#endif
+     RefPtr<RuleSet> m_quirkStyle;
+ 
+     const SingleThreadWeakRef<Resolver> m_styleResolver;
 diff --git a/Source/WebCore/style/StyleTreeResolver.cpp b/Source/WebCore/style/StyleTreeResolver.cpp
 index 78608244ab32658fc0f873b7f2ed1a3859dd1aa8..ff67ee766530da69c135c6b90ba654cf12e34753 100644
 --- a/Source/WebCore/style/StyleTreeResolver.cpp

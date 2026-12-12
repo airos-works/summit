@@ -1265,6 +1265,39 @@ Measured on 30 November 2026:
   load, the content blocker's per-load checks took 146 ms (the DFA 100 ms,
   `dns-prefetch` and `preconnect` links 60 ms) and building its display:none
   rule set for each document 77 ms.
+- Filtered layers while scrolling (12 Dec 2026). Reddit's feed puts each
+  picture over a copy of itself blurred by 24 px (a composited `<img>` with
+  `filter: blur()`), and the compositor filtered every such layer again in
+  every frame: ~60 % of its time in `SkiaCompositingLayer::paintWithFilter`
+  and the Mali driver's framebuffer switches, so flings ran at 30 fps (frame
+  gaps of 33 ms). A leaf layer's filtered image is now kept and drawn again
+  while its content, filter, scale, sub-pixel offset, opacity, color filter
+  and blend mode stay the same (any commit that changes more than the
+  layer's geometry, or new tiles, count as a content change:
+  `summitContentChanged`), and let go three frames after it was last drawn.
+  Five flings on reddit.com (POCO C95 Pro, SurfaceFlinger timestats of the
+  page's layer): frames over 20 ms apart 36 -> 15, janky frames 34 -> 17,
+  95th percentile frame interval 33 -> 17 ms; blurred pictures still update
+  when their image changes.
+- The content blocker's cost per page load (12 Dec 2026). On smh.com.au the
+  web process's main thread spent ~1.5 s of a load in the blocker's
+  per-request checks, most of it the element hiding lists' DFAs, whose tens
+  of thousands of site rules were tested for every request. Those lists
+  (`-hiding`, `-aggressive`) now run for document loads only: their site
+  rules, scriptlets and generic lookup are document-only, their rules for
+  every site are the shared style sheet, and what else matched other loads
+  (generic rules with sites excepted, page exceptions) the document's load
+  had applied already. 1563 -> 775 ms in the same load, with the same 67
+  elements hidden. Each list's display:none sheet (one rule of all its
+  selectors) was also built into a rule set again for every style resolver
+  (113-150 ms a load); sheets of `display: none !important` rules alone now
+  share one rule set per process (`summitSharedUserRuleSet`, matched at the
+  user level beside the resolver's own). The generic hiding index of a new
+  web process (18 ms) is built on a thread of its own while the main
+  resource loads (`SummitLibrary::waitForGenericIndex`). Building user rule
+  sets 156-204 -> 34 ms a load; tap to first paint (median of five, with the first
+  paint work above): Wikipedia 966 -> 796 ms, smh.com.au 2148 -> 1187 ms,
+  abc.net.au 1748 -> 1511 ms.
 - Foldables and tablets (1 Dec 2026, API 36 Pixel 9 Pro Fold and
   2560x1600 tablet emulators, daaaf5a6): unfolding switches to the tab
   strip and back, and the pages stay. The page keeps the paragraph being
