@@ -48,13 +48,33 @@ adds when it is installed (docs/linux.md, "Package repositories"); key
 \`SHA256SUMS.minisig\` is the minisign signature of \`SHA256SUMS\` with Summit's release key.
 EOF
 fi
+# The commit to tag. GitHub refuses the workflow token a tag on a commit whose
+# workflow files differ from the default branch's ("HTTP 403: Resource not
+# accessible by integration"), which happens when .github/workflows changed on
+# main while this build waited or ran. A draft release on a probe tag finds
+# that out before the old release is deleted; then the release is tagged at
+# the default branch's head instead (its notes still name the built commit).
+release_target() {
+    local repo=$1 probe id branch
+    probe="publish-probe-${GITHUB_RUN_ID:-0}-$$"
+    if id=$(gh api -X POST "repos/$repo/releases" -f tag_name="$probe" -f target_commitish="$GITHUB_SHA" \
+        -F draft=true --jq .id 2>/dev/null); then
+        gh api -X DELETE "repos/$repo/releases/$id" >/dev/null 2>&1 || true
+        echo "$GITHUB_SHA"
+        return
+    fi
+    branch=$(gh api "repos/$repo" --jq .default_branch)
+    gh api "repos/$repo/commits/$branch" --jq .sha
+    echo "release: the workflow token may not tag ${GITHUB_SHA:0:7} (workflow files changed on $branch since); tagging $branch's head" >&2
+}
+target=$(release_target "$GITHUB_REPOSITORY")
 gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
-gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$target" \
     --title "Latest Linux build ($short)" --notes-file "$notes" "${FILES[@]}"
 # The dnf repository's metadata, after the packages it names are up.
 if [ -n "$SIGNED" ]; then
     gh release delete repodata --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
-    gh release create repodata --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+    gh release create repodata --repo "$GITHUB_REPOSITORY" --prerelease --target "$target" \
         --title "dnf repository metadata (Summit for Linux)" \
         --notes "The dnf repository of Summit for Linux (docs/linux.md, \"Package repositories\"): with baseurl https://github.com/$GITHUB_REPOSITORY/releases/download/ dnf reads repodata/repomd.xml here; the packages are in latest-linux. Written by CI from $short (tools/linux/sign-repo.sh)." \
         "$DIR"/repodata/*
