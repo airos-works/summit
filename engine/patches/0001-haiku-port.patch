@@ -129266,7 +129266,7 @@ index ff9946eb38d95575676496c9e14007a6ced2e76b..6ca3f40b8b6fd82fc39db90594f5c64d
  
  inline bool PositionedLayoutConstraints::isOpposing() const
 diff --git a/Source/WebCore/rendering/RenderBlock.cpp b/Source/WebCore/rendering/RenderBlock.cpp
-index 35ce84a228f59b25b82782431b25f0bf8d25adbb..d4f0df87267a62996a23b6eb05302a98e515879e 100644
+index 35ce84a228f59b25b82782431b25f0bf8d25adbb..f17d883c93de9f0ea07e64c37537644c40e8dbb8 100644
 --- a/Source/WebCore/rendering/RenderBlock.cpp
 +++ b/Source/WebCore/rendering/RenderBlock.cpp
 @@ -100,6 +100,11 @@
@@ -130307,7 +130307,35 @@ index 35ce84a228f59b25b82782431b25f0bf8d25adbb..d4f0df87267a62996a23b6eb05302a98
  }
  
  RenderBlockRareData* RenderBlock::blockRareData() const
-@@ -1865,6 +2849,12 @@ std::pair<LayoutUnit, LayoutUnit> RenderBlock::computeIntrinsicLogicalWidthContr
+@@ -773,7 +1757,17 @@ bool RenderBlock::simplifiedLayout()
+     auto checkForRepaint = !needsSimplifiedNormalFlowLayout() ? std::optional { LayoutRepainter::CheckForRepaint::No } : std::nullopt;
+     auto repainter = LayoutRepainter { *this, checkForRepaint };
+ 
++#if USE(SUMMIT)
++    // The state is this block's, for its descendants: it has to be gone before the repaint
++    // below, as it is in layoutBlock(). Without a repaint container (the page painted without
++    // compositing, #553) the rects after layout are mapped with the paint offset cache, which
++    // then held this block's offset on top of its location: every block taking this path (the
++    // ancestors of an element with a transform animation) was found to have moved and was
++    // repainted whole, a hero section with gradients, masks and blurs on every frame.
++    std::optional<LayoutStateMaintainer> statePusher(std::in_place, *this, locationOffset(), isTransformed() || hasReflection() || writingMode().isBlockFlipped());
++#else
+     LayoutStateMaintainer statePusher(*this, locationOffset(), isTransformed() || hasReflection() || writingMode().isBlockFlipped());
++#endif
+     bool didOutOfFlowMovement = false;
+     if (needsOutOfFlowMovementLayout()) {
+         if (!tryLayoutDoingOutOfFlowMovementOnly())
+@@ -807,6 +1801,9 @@ bool RenderBlock::simplifiedLayout()
+     if (didOutOfFlowMovement)
+         updateLayerTransform();
+ 
++#if USE(SUMMIT)
++    statePusher.reset();
++#endif
+     {
+         RelayoutScopeForScrollbarChange relayoutScope { *this, InOverflowRelayout::No };
+     }
+@@ -1865,6 +2862,12 @@ std::pair<LayoutUnit, LayoutUnit> RenderBlock::computeIntrinsicLogicalWidthContr
      }
  
      auto [minContentLogicalWidth, maxContentLogicalWidth] = computeIntrinsicLogicalWidths();
@@ -296282,6 +296310,66 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..6a336ffad0401d73b8d1f329e5e8739c
      bool m_forceFrameSync { false };
      bool m_compositionRequired { false };
  #if ENABLE(SCROLLING_THREAD)
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
+index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..d452df1d4bcb2b47efa8b2a2a2eb607a5909c2bb 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
+@@ -85,6 +85,43 @@ NonCompositedFrameRenderer::~NonCompositedFrameRenderer()
+     m_surface->willDestroyCompositingRunLoop();
+ }
+ 
++#if USE(SUMMIT)
++// The rects to paint for a frame's damage. Until a Damage holds as many rects as its grid has cells
++// it keeps them as they were added, and they overlap: an animated element adds where it was and where
++// it is in every frame, and a target of the swap chain gets the damage of each frame it missed. Each
++// rect is a separate paint of the page, and on a page with filters, masks or shadows a paint costs far
++// more than its pixels (a blur paints and filters its whole input around the rect again): three
++// bobbing badges under a blurred glow on summitbrowser.works were six overlapping paints of 35 ms a
++// frame (#553). Two rects are united when their bounding box is no larger than the two together, so
++// no more pixels are painted than before, only fewer times.
++static Vector<IntRect, 1> summitRectsToPaint(const Damage& damage)
++{
++    Vector<IntRect, 1> rects;
++    for (const auto& rect : damage) {
++        if (!rect.isEmpty())
++            rects.append(rect);
++    }
++    auto area = [](const IntRect& rect) {
++        return static_cast<uint64_t>(rect.width()) * static_cast<uint64_t>(rect.height());
++    };
++    for (bool united = true; united && rects.size() > 1;) {
++        united = false;
++        for (size_t i = 0; i < rects.size() && !united; ++i) {
++            for (size_t j = i + 1; j < rects.size(); ++j) {
++                auto bounds = unionRect(rects[i], rects[j]);
++                if (area(bounds) > area(rects[i]) + area(rects[j]))
++                    continue;
++                rects[i] = bounds;
++                rects.removeAt(j);
++                united = true;
++                break;
++            }
++        }
++    }
++    return rects;
++}
++#endif
++
+ void NonCompositedFrameRenderer::addDirtyRect(const IntRect& rect)
+ {
+     if (!m_frameDamage)
+@@ -244,7 +281,11 @@ void NonCompositedFrameRenderer::updateRendering()
+                 clearPaint.setBlendMode(SkBlendMode::kSrc);
+             }
+ 
++#if USE(SUMMIT)
++            for (const auto& rect : summitRectsToPaint(*renderTargetDamage)) {
++#else
+             for (const auto& rect : *renderTargetDamage) {
++#endif
+                 auto scaledRect = rect;
+                 scaledRect.scale(1 / webPage->deviceScaleFactor());
+                 if (clearColor)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
 index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..293515db1b7113a70ac980e8b8e570ad37f07b56 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h

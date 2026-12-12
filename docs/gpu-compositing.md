@@ -185,6 +185,33 @@ llvmpipe composites the same burst at 55-60 frames a second (2x, 4 cores),
 as fast as painting without layers, and stays composited: the wpt and
 reftest kits run on it.
 
+Painting without compositing costs what the page's pixels cost, so it must
+paint only what changed, and once. Two things broke that (#553,
+summitbrowser.works on an arm64 VM, a core at 100% while hovering the menu):
+
+- `RenderBlock::simplifiedLayout()` (upstream code) measured the block's
+  rects after layout while its own layout state was still pushed. Without a
+  repaint container those rects come from the paint offset cache, so the
+  block's offset was counted twice and every block on that path "moved" and
+  was repainted whole. A transform animation lays out its ancestors that way
+  on every frame: three bobbing badges below the fold repainted the visible
+  hero (gradients, masks, a 40 px blur) at 10 frames a second, 80 ms a paint
+  on the X399 (1121x538). The state is now popped before the repaint, as in
+  `layoutBlock()`. `SUMMIT_FULL_REPAINT_TRACE=1` lists such repaints ("because
+  it moved").
+- The renderer painted each rect of the target's damage separately, and a
+  `Damage` keeps rects as they come (overlapping) until its grid fills: an
+  animated element's old and new places, for every frame the swap chain
+  target missed. With a blur behind them each paint filtered its whole input
+  again: six overlapping paints of 35 ms a frame. Rects are now united when
+  their bounding box is no larger than the two together (no more pixels,
+  fewer paints): 7.7 to 38 frames a second with the badges on screen.
+
+Hovering the menu then paints the link (0.3 ms) instead of waiting behind the
+hero: the web process went from a whole core to 0.02. Scrolling still paints
+the whole view every frame (no scroll blit without layers), 80-130 ms a frame
+over that hero on the X399.
+
 A page painted without compositing has no layers, and the non-composited
 renderer asserts when WebCore asks it for any (`FrameRenderer.h`), so nothing
 may enter compositing mode there. View transitions did: `startViewTransition()`
