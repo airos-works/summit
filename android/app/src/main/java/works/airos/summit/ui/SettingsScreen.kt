@@ -87,12 +87,17 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       Toggle("Tell websites not to sell or share my data", "globalPrivacyControl",
         "Global Privacy Control, for the pages loaded from now on. Always on in private and Tor tabs.")
       Toggle("Secure connections first (HTTPS)", "httpsFirst")
+      // #529: HTTPS-Only, link tracking protection and bounce tracking (PrivacySettings.kt).
+      HttpsOnlySetting(browser)
+      LinkPrivacySettings(browser)
       Toggle("Reduce motion", "reduceMotion")
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
       Toggle("Record where downloads came from", "recordDownloadOrigin",
         "Apps that list your Downloads can show the address of each file (never for private tabs).")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       TextButton(onClick = { sitePermissions = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Site Permissions") }
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      HistoryAndDataSettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       SecuritySettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))

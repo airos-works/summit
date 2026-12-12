@@ -4,7 +4,7 @@ import android.text.Html
 
 /** The page a tab shows when its page cannot load; the words come from the shared core. */
 object ErrorPage {
-  /** action: a button's words and the link it follows (instead of Try Again). */
+  /** action: a button's words and the link it follows (instead of Try Again); a link, so it works where scripts are blocked. */
   fun html(title: String, explanation: String, action: Pair<String, String>? = null): String {
     val t = Html.escapeHtml(title)
     val e = Html.escapeHtml(explanation)
@@ -16,9 +16,9 @@ body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:15vh 24px;max-width:36e
 h1{font-size:22px;font-weight:600;margin:0 0 12px}
 p{color:#666;overflow-wrap:anywhere}
 @media (prefers-color-scheme:dark){p{color:#aaa}}
-button{font:inherit;padding:10px 20px;border-radius:20px;border:0;background:#2f6fb5;color:#fff;margin-top:12px}
+button,a.button{display:inline-block;font:inherit;padding:10px 20px;border-radius:20px;border:0;background:#2f6fb5;color:#fff;margin-top:12px;text-decoration:none}
 </style></head><body><h1>$t</h1><p>$e</p>
 ${if (action == null) "<button onclick=\"location.reload()\">Try Again</button>"
-  else "<button onclick=\"location.href='${Html.escapeHtml(action.second)}'\">${Html.escapeHtml(action.first)}</button>"}</body></html>"""
+  else "<a class=\"button\" href=\"${Html.escapeHtml(action.second)}\">${Html.escapeHtml(action.first)}</a>"}</body></html>"""
   }
 }

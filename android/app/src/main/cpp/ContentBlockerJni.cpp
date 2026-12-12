@@ -334,6 +334,15 @@ json ListJson(const summit::ContentBlockerService::ListState& state)
 
 } // namespace
 
+// Also PrivacyJni.cpp's: link privacy's lists (#529), fetched as the
+// blocker's are (Summit's own request, no cookies). Blocking.
+summit::ContentBlockerPlatform::Download SummitFetchList(const std::string& url, std::string& error)
+{
+    static const std::atomic<bool> never { false };
+    PlatformAndroid platform;
+    return platform.Fetch(url, { }, { }, false, never, error);
+}
+
 #define SUMMIT_BLOCKER_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_ContentBlockerNative_##name
 
 // Once the engine is loaded: reads what was compiled before, applies it and

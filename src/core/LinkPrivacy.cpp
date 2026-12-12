@@ -76,9 +76,30 @@ std::vector<MatchPattern> Patterns(const nlohmann::json& list)
     return patterns;
 }
 
-bool AnyMatch(const std::vector<MatchPattern>& patterns, std::string_view url)
+bool MatchesParts(const MatchPattern& pattern, const Parts& parts)
 {
-    return std::any_of(patterns.begin(), patterns.end(), [&](const auto& pattern) { return pattern.Matches(url); });
+    if (pattern.scheme != "*" && pattern.scheme != parts.scheme) return false;
+    if (!pattern.host.empty()) {
+        const std::string& host = pattern.host;
+        if (parts.host != host && !(pattern.subdomains && parts.host.size() > host.size()
+                && parts.host.compare(parts.host.size() - host.size(), host.size(), host) == 0
+                && parts.host[parts.host.size() - host.size() - 1] == '.'))
+            return false;
+    }
+    return Glob(pattern.path, parts.path);
+}
+
+// The address is split once for all the patterns of the lists (a few hundred
+// of them run on every navigation that leaves a site, on its way to the
+// first paint).
+bool AnyMatch(const std::vector<MatchPattern>& patterns, const Parts& parts)
+{
+    return std::any_of(patterns.begin(), patterns.end(), [&](const auto& pattern) { return MatchesParts(pattern, parts); });
+}
+
+bool AppliesTo(const ParameterRule& rule, const Parts& parts)
+{
+    return AnyMatch(rule.include, parts) && !AnyMatch(rule.exclude, parts);
 }
 
 bool AddParameterRules(std::vector<ParameterRule>& rules, std::string_view json, std::string* error)
@@ -141,20 +162,13 @@ std::optional<MatchPattern> ParseMatchPattern(std::string_view text)
 bool MatchPattern::Matches(std::string_view url) const
 {
     const auto parts = Split(url);
-    if (!parts) return false;
-    if (scheme != "*" && scheme != parts->scheme) return false;
-    if (!host.empty()) {
-        if (parts->host != host && !(subdomains && parts->host.size() > host.size()
-                && parts->host.compare(parts->host.size() - host.size(), host.size(), host) == 0
-                && parts->host[parts->host.size() - host.size() - 1] == '.'))
-            return false;
-    }
-    return Glob(path, parts->path);
+    return parts && MatchesParts(*this, *parts);
 }
 
 bool ParameterRule::AppliesTo(std::string_view url) const
 {
-    return AnyMatch(include, url) && !AnyMatch(exclude, url);
+    const auto parts = Split(url);
+    return parts && linkprivacy::AppliesTo(*this, *parts);
 }
 
 std::string HostOf(std::string_view url)
@@ -334,9 +348,11 @@ std::optional<std::string> Rules::CleanNavigation(std::string_view url, std::str
     // Brave's rule: only between sites. A site's own links keep their
     // parameters (it already knows where the user is).
     if (!sourceURL.empty() && SameSite(sourceURL, url)) return std::nullopt;
+    const auto parts = Split(url);
+    if (!parts) return std::nullopt;
     std::vector<std::string> names;
     for (const auto& rule : fQuery)
-        if (rule.AppliesTo(url)) names.insert(names.end(), rule.params.begin(), rule.params.end());
+        if (AppliesTo(rule, *parts)) names.insert(names.end(), rule.params.begin(), rule.params.end());
     if (names.empty()) return std::nullopt;
     std::string cleaned(url);
     if (!RemoveParameters(cleaned, names)) return std::nullopt;
@@ -351,9 +367,11 @@ std::string Rules::CleanForSharing(std::string_view url) const
     // everything else a page may need: ids, search terms, positions).
     std::vector<std::string> names { "utm_*", "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "mc_cid", "mc_eid",
         "igshid", "igsh", "_hsenc", "_hsmi", "mkt_tok", "yclid", "twclid", "ttclid", "li_fat_id" };
+    const auto parts = Split(url);
+    if (!parts) return cleaned;
     for (const auto& rules : { &fQuery, &fClean })
         for (const auto& rule : *rules)
-            if (rule.AppliesTo(url)) names.insert(names.end(), rule.params.begin(), rule.params.end());
+            if (AppliesTo(rule, *parts)) names.insert(names.end(), rule.params.begin(), rule.params.end());
     RemoveParameters(cleaned, names);
     return cleaned;
 }
@@ -363,7 +381,7 @@ std::optional<std::string> Rules::DebounceOnce(std::string_view url, bool amp) c
     const auto parts = Split(url);
     if (!parts) return std::nullopt;
     for (const auto& rule : fDebounce) {
-        if ((rule.amp && !amp) || !AnyMatch(rule.include, url) || AnyMatch(rule.exclude, url)) continue;
+        if ((rule.amp && !amp) || !AnyMatch(rule.include, *parts) || AnyMatch(rule.exclude, *parts)) continue;
         std::string destination;
         switch (rule.action) {
         case DebounceRule::Action::Redirect: {

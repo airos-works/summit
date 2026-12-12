@@ -56,9 +56,35 @@ public final class WebKitWebsiteDataManager {
     WebKitWebsiteDataManager(long nativePtr) { this.mNativePtr = nativePtr; }
 
     public void clear(@NonNull EnumSet<WebsiteDataType> websiteDataTypes, @Nullable Callback callback) {
+        clear(websiteDataTypes, 0, callback);
+    }
+
+    /**
+     * Clears the data of the given types that changed in the last {@code timeSpanSeconds} seconds, or all of it for 0.
+     */
+    public void clear(@NonNull EnumSet<WebsiteDataType> websiteDataTypes, long timeSpanSeconds,
+                      @Nullable Callback callback) {
         int flags = flagsOf(websiteDataTypes);
         if (!answeredAtOnce(flags, callback))
-            nativeClear(mNativePtr, flags, callback != null ? new CallbackHolder(callback) : null);
+            nativeClear(mNativePtr, flags, Math.max(0, timeSpanSeconds),
+                        callback != null ? new CallbackHolder(callback) : null);
+    }
+
+    /**
+     * Removes the data of the given types of every site but {@code keptSites}, names that
+     * {@link WebKitNetworkSession#getWebsiteDataName} gives.
+     */
+    public void clearExcept(@NonNull EnumSet<WebsiteDataType> websiteDataTypes, @NonNull Iterable<String> keptSites,
+                            @Nullable Callback callback) {
+        int flags = flagsOf(websiteDataTypes);
+        if (answeredAtOnce(flags, callback))
+            return;
+        StringBuilder lines = new StringBuilder();
+        for (String site : keptSites) {
+            if (!site.isEmpty() && site.indexOf('\n') < 0)
+                lines.append(site).append('\n');
+        }
+        nativeClearExcept(mNativePtr, flags, lines.toString(), callback != null ? new CallbackHolder(callback) : null);
     }
 
     /**
@@ -120,6 +146,9 @@ public final class WebKitWebsiteDataManager {
 
     private native void nativeRemoveForSite(long nativePtr, int typesToRemove, @NonNull String site,
                                             @Nullable CallbackHolder callbackHolder);
-    private native void nativeClear(long nativePtr, int typesToClear, @Nullable CallbackHolder callbackHolder);
+    private native void nativeClear(long nativePtr, int typesToClear, long timeSpanSeconds,
+                                    @Nullable CallbackHolder callbackHolder);
+    private native void nativeClearExcept(long nativePtr, int typesToRemove, @NonNull String keptSites,
+                                          @Nullable CallbackHolder callbackHolder);
     private native void nativeClearFavicons(long nativePtr);
 }

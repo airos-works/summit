@@ -42,8 +42,16 @@ class MainActivity : ComponentActivity() {
   }
 
   private val appLifecycle = object : DefaultLifecycleObserver {
-    override fun onStop(owner: LifecycleOwner) = browser.onBackground()
-    override fun onStart(owner: LifecycleOwner) = browser.onForeground()
+    override fun onStop(owner: LifecycleOwner) {
+      browser.onBackground()
+      works.airos.summit.browser.Privacy.instanceOrNull()?.save()
+    }
+    override fun onStart(owner: LifecycleOwner) {
+      browser.onForeground()
+      // Clear on quit (#529): the watch for the task's removal, started while Summit is in the foreground.
+      val privacy = browser.privacy
+      works.airos.summit.browser.QuitWatch.update(this@MainActivity, privacy.quitChoices().isNotEmpty())
+    }
   }
 
   // chrome.idle: the person's touches and keys (Extensions.noteUserActivity).
@@ -56,9 +64,17 @@ class MainActivity : ComponentActivity() {
     if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
       touchToPage = pageUnder(event)
       if (touchToPage != null) onUserInteraction()
+      tapStartX = event.rawX
+      tapStartY = event.rawY
     }
     val page = touchToPage ?: return super.dispatchTouchEvent(event)
     browser.pageTouch(event)
+    // A tap on the page (not a scroll) acts on its site: not a bounce tracker (#529).
+    if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
+      val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+      if (kotlin.math.abs(event.rawX - tapStartX) < slop && kotlin.math.abs(event.rawY - tapStartY) < slop)
+        works.airos.summit.browser.Privacy.instanceOrNull()?.interacted(browser.selected)
+    }
     if (event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
       touchToPage = null
     if (!page.isAttachedToWindow) return super.dispatchTouchEvent(event)
@@ -72,6 +88,8 @@ class MainActivity : ComponentActivity() {
   }
 
   private var touchToPage: android.view.View? = null
+  private var tapStartX = 0f
+  private var tapStartY = 0f
   private val pageLocation = IntArray(2)
 
   private fun pageUnder(event: android.view.MotionEvent): android.view.View? {

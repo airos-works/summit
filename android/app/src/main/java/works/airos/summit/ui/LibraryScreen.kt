@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -97,20 +96,8 @@ fun LibraryScreen(browser: Browser, onOpen: (String) -> Unit, onDone: () -> Unit
     }
   }
 
+  // Clear History for a time range, and the other browsing data if wanted (#529).
   if (confirmClear) {
-    AlertDialog(
-      onDismissRequest = { confirmClear = false },
-      title = { Text("Clear history?") },
-      text = { Text("Every page in History is removed. Bookmarks and the Reading List are kept.") },
-      confirmButton = {
-        TextButton(onClick = {
-          SummitCore.clearHistory(0)
-          browser.saveSession()
-          revision++
-          confirmClear = false
-        }) { Text("Clear History") }
-      },
-      dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
-    )
+    ClearBrowsingDataDialog(browser, onDismiss = { confirmClear = false }, historyOnly = true, onCleared = { revision++ })
   }
 }

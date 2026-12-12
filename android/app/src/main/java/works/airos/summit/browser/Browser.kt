@@ -122,6 +122,8 @@ class Browser private constructor(private val appContext: Context) {
   val fingerprinting = Fingerprinting()
   /** The built-in ad and tracker blocker (#346, the same lists and rules as air/OS's). */
   val contentBlocker = ContentBlocker(appContext, this)
+  /** Clearing and forgetting, link tracking protection, HTTPS-Only and Block scripts (#529). */
+  val privacy: Privacy by lazy { Privacy.get(this, appContext) }
   private val notifications = PageNotifications(appContext)
 
   /** The view of the activity's window, which shows the selected tab's page. */
@@ -495,7 +497,9 @@ class Browser private constructor(private val appContext: Context) {
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
   fun go(text: String, tab: Tab? = selected) {
     val target = tab ?: newTab()
-    val url = (if (target.tor) torAddress(text.trim()) else null) ?: SummitCore.resolve(text.trim()).url.ifEmpty { return }
+    val resolved = (if (target.tor) torAddress(text.trim()) else null) ?: SummitCore.resolve(text.trim()).url.ifEmpty { return }
+    // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
+    val url = privacy.appNavigation(target, resolved)
     target.focusAddress = false
     // A Tor tab waits on the Tor page until tor is connected.
     if (target.tor && !torState.ready) return waitForTor(target, url)
@@ -509,7 +513,10 @@ class Browser private constructor(private val appContext: Context) {
       destroyPage(target, keepState = false)
       page = null
     }
-    if (page != null) page.loadUrl(url) else if (target === selected) show(target)
+    if (page != null) {
+      privacy.applyScripts(target, page, url)
+      page.loadUrl(url)
+    } else if (target === selected) show(target)
   }
 
   /** An address or text another app sent (#478): a new tab with the http(s) address or a search, nothing else. */
@@ -597,6 +604,9 @@ class Browser private constructor(private val appContext: Context) {
     } else if (state != null && page.restoreState(state)) {
       Log.i(TAG, "restored tab ${tab.id}")
     } else if (tab.url.isNotEmpty() && tab.url != "about:blank") {
+      // A new tab's address (a link opened in a new tab, a restored tab): as go()'s (#529).
+      if (!tab.extensionPage) tab.url = privacy.appNavigation(tab, tab.url)
+      privacy.applyScripts(tab, page, tab.url)
       page.loadUrl(tab.url)
     }
     return page
@@ -620,6 +630,8 @@ class Browser private constructor(private val appContext: Context) {
         tab.crashed = false
         tab.url = url
         contentBlocker.pageStarted(tab, url)
+        // Block scripts (#529) also for loads not asked about: back, forward, reload.
+        privacy.applyScripts(tab, page, url)
       }
 
       override fun onPageFinished(page: WebPage, url: String) {
@@ -642,6 +654,9 @@ class Browser private constructor(private val appContext: Context) {
           torPageAction(tab, url)
           return true
         }
+        // #529: the HTTPS-Only page's link, bounce tracking, link tracking protection, HTTPS-Only, Block scripts.
+        if (privacy.pageNavigation(tab, page, url, request.method, request.isForMainFrame, request.hasGesture(),
+            request.isRedirect)) return true
         return extensions.storeOfferChosen(tab, url)
       }
 
@@ -652,6 +667,11 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onReceivedError(page: WebPage, request: WPEResourceRequest, error: WPEResourceError) {
+        // HTTPS-Only's https address failed (#529): its page offers the http one. A bad certificate keeps its own page
+        // (as Linux's certificate warning); a server that answers https with http is a failed handshake like others.
+        if (request.isForMainFrame && privacy.showHttpsOnlyPage(tab, request.url.toString(),
+            error.errorCode == WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE
+              && error.description.contains("certificate", ignoreCase = true))) return
         if (request.isForMainFrame) showLoadError(tab, page, request.url.toString(), error)
       }
 
@@ -783,6 +803,8 @@ class Browser private constructor(private val appContext: Context) {
     if (tab.tor) applyTorPageSettings(tab, page)
     // Settings › Secure connections first (#480): WebKit's HTTPS-First, which the engine turns on for every page.
     page.settings.setFeatureEnabled("HTTPSByDefault", SummitCore.flag("httpsFirst"))
+    // Block scripts (#529): the site's choice, for the page's next load.
+    privacy.applyScripts(tab, page, tab.url)
     // The keyboard does not learn what is typed in private tabs (#479), as Chrome's incognito keyboard.
     if (tab.private) page.settings.personalizedLearningEnabled = false
     val preset = SummitCore.setting("userAgent")

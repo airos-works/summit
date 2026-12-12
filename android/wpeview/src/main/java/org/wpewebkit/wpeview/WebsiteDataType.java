@@ -60,7 +60,13 @@ public enum WebsiteDataType {
      * The hosts that asked to be loaded over https only, with the {@code Strict-Transport-Security} header, which pages
      * then load over https even from an http address.
      */
-    HSTS(WebKitWebsiteDataManager.WebsiteDataType.HSTSCache);
+    HSTS(WebKitWebsiteDataManager.WebsiteDataType.HSTSCache),
+    /**
+     * What tracking prevention noted about the site: the other sites it was seen in, and whether the user acted on it.
+     * {@link WebContext#clearTrackingPreventionData} clears it for every site; a browser that forgets one site removes
+     * it with the site's other data.
+     */
+    TrackingPrevention(WebKitWebsiteDataManager.WebsiteDataType.ITP);
 
     private final EnumSet<WebKitWebsiteDataManager.WebsiteDataType> webKitTypes;
 

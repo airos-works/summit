@@ -89,14 +89,16 @@ kotlin {
 }
 
 // The content blocker's built-in lists, scriptlets and scripts (resources/content-blocker, as air/OS's Summit.rdef
-// imports them), as assets under content-blocker/ (ContentBlockerJni.cpp reads them).
+// imports them), as assets under content-blocker/ (ContentBlockerJni.cpp reads them); and link privacy's built-in lists
+// (resources/link-privacy) under link-privacy/ (LinkPrivacy.kt).
 abstract class ContentBlockerAssets : DefaultTask() {
   @get:InputDirectory abstract val source: DirectoryProperty
+  @get:Input abstract val folder: Property<String>
   @get:OutputDirectory abstract val output: DirectoryProperty
 
   @TaskAction
   fun copy() {
-    val target = output.get().asFile.resolve("content-blocker")
+    val target = output.get().asFile.resolve(folder.get())
     target.deleteRecursively()
     target.mkdirs()
     source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js") }?.forEach {
@@ -107,11 +109,17 @@ abstract class ContentBlockerAssets : DefaultTask() {
 
 val contentBlockerAssets = tasks.register<ContentBlockerAssets>("contentBlockerAssets") {
   source.set(rootProject.layout.projectDirectory.dir("../resources/content-blocker"))
+  folder.set("content-blocker")
+}
+val linkPrivacyAssets = tasks.register<ContentBlockerAssets>("linkPrivacyAssets") {
+  source.set(rootProject.layout.projectDirectory.dir("../resources/link-privacy"))
+  folder.set("link-privacy")
 }
 
 androidComponents {
   onVariants { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(contentBlockerAssets, ContentBlockerAssets::output)
+    variant.sources.assets?.addGeneratedSourceDirectory(linkPrivacyAssets, ContentBlockerAssets::output)
   }
 }
 

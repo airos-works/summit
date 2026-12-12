@@ -21,6 +21,7 @@
 #include "Logging.h"
 
 #include <memory>
+#include <set>
 #include <string>
 #include <wpe/webkit.h>
 
@@ -60,12 +61,14 @@ public:
     JNIWebKitWebsiteDataManagerCache()
         : JNI::TypedClass<JNIWebKitWebsiteDataManager>(true)
     {
-        registerNativeMethods(JNI::NativeMethod<void(jlong, jint, JNIWebKitWebsiteDataManagerCallbackHolder)>(
+        registerNativeMethods(JNI::NativeMethod<void(jlong, jint, jlong, JNIWebKitWebsiteDataManagerCallbackHolder)>(
                                   "nativeClear", JNIWebKitWebsiteDataManagerCache::nativeClear),
             JNI::NativeMethod<void(jlong)>(
                 "nativeClearFavicons", JNIWebKitWebsiteDataManagerCache::nativeClearFavicons),
             JNI::NativeMethod<void(jlong, jint, jstring, JNIWebKitWebsiteDataManagerCallbackHolder)>(
-                "nativeRemoveForSite", JNIWebKitWebsiteDataManagerCache::nativeRemoveForSite));
+                "nativeRemoveForSite", JNIWebKitWebsiteDataManagerCache::nativeRemoveForSite),
+            JNI::NativeMethod<void(jlong, jint, jstring, JNIWebKitWebsiteDataManagerCallbackHolder)>(
+                "nativeClearExcept", JNIWebKitWebsiteDataManagerCache::nativeClearExcept));
     }
 
 private:
@@ -79,14 +82,16 @@ private:
             commitResult(*holder, clearResult);
     }
 
-    static void nativeClear(JNIEnv* env, jobject, jlong nativePtr, jint typesToClear,
+    // timeSpanSeconds: the data that changed in that many seconds up to now; 0 for all of it.
+    static void nativeClear(JNIEnv* env, jobject, jlong nativePtr, jint typesToClear, jlong timeSpanSeconds,
         JNIWebKitWebsiteDataManagerCallbackHolder callbackHolder)
     {
         auto* holder = callbackHolder
             ? new JNI::GlobalRef<JNIWebKitWebsiteDataManagerCallbackHolder>(env, callbackHolder)
             : nullptr;
+        const GTimeSpan timeSpan = timeSpanSeconds > 0 ? static_cast<GTimeSpan>(timeSpanSeconds) * G_TIME_SPAN_SECOND : 0;
         webkit_website_data_manager_clear(JNI::from_jlong<WebKitWebsiteDataManager>(nativePtr),
-            static_cast<WebKitWebsiteDataTypes>(typesToClear), 0, nullptr, onClearReady, holder);
+            static_cast<WebKitWebsiteDataTypes>(typesToClear), timeSpan, nullptr, onClearReady, holder);
     }
 
     // Clears the icons and the addresses of their pages from the database, and the icons that WebKit keeps in memory.
@@ -146,6 +151,70 @@ private:
             commitResult(removal->holder, TRUE);
         }
         g_list_free_full(allData, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
+    }
+
+    // A removal of the data of every site but some (the sites a browser keeps signed in to).
+    struct ExceptRemoval {
+        JNI::GlobalRef<JNIWebKitWebsiteDataManagerCallbackHolder> holder;
+        WebKitWebsiteDataTypes types;
+        std::set<std::string> keptSites;
+    };
+
+    static void onRemoveExceptReady(GObject* object, GAsyncResult* result, gpointer userData)
+    {
+        std::unique_ptr<ExceptRemoval> removal(static_cast<ExceptRemoval*>(userData));
+        commitResult(removal->holder,
+            webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, nullptr));
+    }
+
+    static void onFetchExceptReady(GObject* object, GAsyncResult* result, gpointer userData)
+    {
+        std::unique_ptr<ExceptRemoval> removal(static_cast<ExceptRemoval*>(userData));
+        auto* manager = WEBKIT_WEBSITE_DATA_MANAGER(object);
+        g_autoptr(GError) error = nullptr;
+        GList* allData = webkit_website_data_manager_fetch_finish(manager, result, &error);
+        if (error) {
+            commitResult(removal->holder, FALSE);
+            return;
+        }
+        GList* chosen = nullptr;
+        for (GList* item = allData; item; item = g_list_next(item)) {
+            auto* data = static_cast<WebKitWebsiteData*>(item->data);
+            const char* name = webkit_website_data_get_name(data);
+            if (!name || !removal->keptSites.count(name))
+                chosen = g_list_prepend(chosen, data);
+        }
+        if (chosen) {
+            auto types = removal->types;
+            webkit_website_data_manager_remove(manager, types, chosen, nullptr, onRemoveExceptReady, removal.release());
+            g_list_free(chosen);
+        } else
+            commitResult(removal->holder, TRUE);
+        g_list_free_full(allData, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
+    }
+
+    // keptSites: website data names (as nativeRemoveForSite's site), one per line.
+    static void nativeClearExcept(JNIEnv* env, jobject, jlong nativePtr, jint typesToRemove, jstring keptSites,
+        JNIWebKitWebsiteDataManagerCallbackHolder callbackHolder)
+    {
+        auto javaSites = JNI::String(keptSites);
+        auto sitesContent = javaSites.getContent();
+        std::set<std::string> kept;
+        std::string lines = sitesContent ? sitesContent.get() : "";
+        size_t start = 0;
+        while (start <= lines.size()) {
+            size_t end = lines.find('\n', start);
+            if (end == std::string::npos)
+                end = lines.size();
+            if (end > start)
+                kept.insert(lines.substr(start, end - start));
+            start = end + 1;
+        }
+        auto types = static_cast<WebKitWebsiteDataTypes>(typesToRemove);
+        auto* removal = new ExceptRemoval {
+            JNI::GlobalRef<JNIWebKitWebsiteDataManagerCallbackHolder>(env, callbackHolder), types, std::move(kept)};
+        webkit_website_data_manager_fetch(
+            JNI::from_jlong<WebKitWebsiteDataManager>(nativePtr), types, nullptr, onFetchExceptReady, removal);
     }
 
     static void nativeRemoveForSite(JNIEnv* env, jobject, jlong nativePtr, jint typesToRemove, jstring site,

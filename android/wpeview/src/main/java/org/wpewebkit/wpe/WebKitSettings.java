@@ -83,6 +83,10 @@ public final class WebKitSettings {
     public boolean getZoomTextOnly() { return nativeGetZoomTextOnly(mNativePtr); }
     public void setZoomTextOnly(boolean zoomTextOnly) { nativeSetZoomTextOnly(mNativePtr, zoomTextOnly); }
 
+    /** Summit: whether the page runs JavaScript (a site's "Block scripts" turns it off). */
+    public boolean getJavaScriptEnabled() { return nativeGetJavaScriptEnabled(mNativePtr); }
+    public void setJavaScriptEnabled(boolean enabled) { nativeSetJavaScriptEnabled(mNativePtr, enabled); }
+
     /** Summit: turns a WebKit feature (its glib identifier) on or off; false when WebKit has no such feature. */
     public boolean setFeatureEnabled(@NonNull String identifier, boolean enabled) {
         return nativeSetFeatureEnabled(mNativePtr, identifier, enabled);
@@ -107,6 +111,8 @@ public final class WebKitSettings {
     private native void nativeSetDisableWebSecurity(long nativePtr, boolean disable);
     private native boolean nativeGetAudiblePlaybackRequiresPageVisibility(long nativePtr);
     private native void nativeSetAudiblePlaybackRequiresPageVisibility(long nativePtr, boolean requires);
+    private native boolean nativeGetJavaScriptEnabled(long nativePtr);
+    private native void nativeSetJavaScriptEnabled(long nativePtr, boolean enabled);
     private native boolean nativeGetZoomTextOnly(long nativePtr);
     private native void nativeSetZoomTextOnly(long nativePtr, boolean zoomTextOnly);
 }

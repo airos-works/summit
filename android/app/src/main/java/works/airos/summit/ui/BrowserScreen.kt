@@ -717,10 +717,17 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
       SummitCore.addToReadingList(tab.url, tab.title)
       onDismiss()
     }
+    // The address without its tracking parameters (#529, Copy Clean Link as on air/OS and Linux).
+    val privacy = browser.privacy
     SheetAction("Share…") {
-      val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url)
+      val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, privacy.cleanLink(tab.url))
         .putExtra(Intent.EXTRA_SUBJECT, tab.title)
       context.startActivity(Intent.createChooser(send, null))
+      onDismiss()
+    }
+    if (tab.url.startsWith("http")) SheetAction("Copy Clean Link") {
+      context.getSystemService(android.content.ClipboardManager::class.java)
+        ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", privacy.cleanLink(tab.url)))
       onDismiss()
     }
     SheetAction("Find on Page") {
@@ -733,8 +740,6 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
       tab.page?.reload()
       onDismiss()
     }
-    // Tor tabs always have the strictest protection (their session's own policy).
-    if (!tab.tor) FingerprintingSiteSwitch(browser, tab, onChanged = onDismiss)
     HorizontalDivider()
     SheetAction("New Tab") {
       browser.newTab()
@@ -766,6 +771,11 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
     SheetAction("Close Tab", destructive = true) {
       browser.close(tab)
       onDismiss()
+    }
+    // Settings › When Summit quits, clear (#529): offered while something is to be cleared, as Firefox for Android's.
+    if (privacy.quitChoices().isNotEmpty()) SheetAction("Quit", destructive = true) {
+      onDismiss()
+      (context as? android.app.Activity)?.let { privacy.quit(it) }
     }
   }
 }
@@ -864,8 +874,11 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
       if (!tab.private) add("Open in private tab" to { browser.newTab(url, private = true, select = true); Unit })
       if (!tab.tor && browser.torAvailable) add("Open in Tor tab" to { browser.newTorTab(url); Unit })
       add("Copy link" to { copy("Link", url) })
+      // #529: without its tracking parameters, as Firefox's Copy Clean Link; Share sends the clean link too.
+      val clean = browser.privacy.cleanLink(url)
+      if (clean != url) add("Copy clean link" to { copy("Link", clean) })
       if (menu.linkText.isNotBlank()) add("Copy link text" to { copy("Link text", menu.linkText.trim()) })
-      add("Share link" to { share(url) })
+      add("Share link" to { share(clean) })
       add("Download link" to { browser.downloadFromPage(tab, url) })
     }
     if (menu.imageUrl.isNotEmpty()) {

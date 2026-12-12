@@ -60,6 +60,8 @@ public:
                 "nativeGetAudiblePlaybackRequiresPageVisibility", nativeGetAudiblePlaybackRequiresPageVisibility),
             JNI::NativeMethod<void(jlong, jboolean)>(
                 "nativeSetAudiblePlaybackRequiresPageVisibility", nativeSetAudiblePlaybackRequiresPageVisibility),
+            JNI::NativeMethod<jboolean(jlong)>("nativeGetJavaScriptEnabled", nativeGetJavaScriptEnabled),
+            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetJavaScriptEnabled", nativeSetJavaScriptEnabled),
             JNI::NativeMethod<jboolean(jlong)>("nativeGetZoomTextOnly", nativeGetZoomTextOnly),
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetZoomTextOnly", nativeSetZoomTextOnly),
             JNI::NativeMethod<jboolean(jlong, jstring, jboolean)>("nativeSetFeatureEnabled", nativeSetFeatureEnabled));
@@ -150,6 +152,8 @@ private:
     DEFINE_BOOL_SETTER_GETTER(JavaScriptCanOpenWindowsAutomatically, javascript_can_open_windows_automatically)
     DEFINE_BOOL_SETTER_GETTER(DisableWebSecurity, disable_web_security)
     DEFINE_BOOL_SETTER_GETTER(ZoomTextOnly, zoom_text_only)
+    // Summit: a site's "Block scripts" (#529).
+    DEFINE_BOOL_SETTER_GETTER(JavaScriptEnabled, enable_javascript)
 
     // Summit: turns one of WebKit's features (its glib identifier, as webkit_feature_get_identifier gives it) on or
     // off for the page, for example WebRTC in Tor tabs (#357). False when WebKit has no such feature.

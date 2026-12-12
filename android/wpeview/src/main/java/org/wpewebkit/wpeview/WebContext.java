@@ -245,13 +245,50 @@ public class WebContext {
      * @throws IllegalStateException if called on a thread other than the main one, or once the context is destroyed.
      */
     public void clearWebsiteData(@NonNull Set<WebsiteDataType> types, @Nullable WPECallback<Boolean> callback) {
+        clearWebsiteData(types, 0, callback);
+    }
+
+    /**
+     * {@link #clearWebsiteData(Set, WPECallback)} for the data that changed since {@code modifiedSince}, in
+     * milliseconds since the epoch, as a browser clears "the last hour" or "the last 7 days"; 0 or a time to come
+     * clears all of it. The compiled code of scripts, kept beside the cache, goes whole with {@link WebsiteDataType#Cache}.
+     */
+    public void clearWebsiteData(@NonNull Set<WebsiteDataType> types, long modifiedSince,
+                                 @Nullable WPECallback<Boolean> callback) {
         checkUsable();
+        clearBytecodeCache(types);
+        long now = System.currentTimeMillis();
+        long timeSpanSeconds = modifiedSince > 0 && modifiedSince < now ? (now - modifiedSince + 999) / 1000 : 0;
+        websiteDataManager.clear(WebsiteDataType.toWebKit(types), timeSpanSeconds, whileAlive(callback));
+    }
+
+    /**
+     * {@link #clearWebsiteData(Set, WPECallback)} for every site but those of {@code keptUrls}, such as the sites a
+     * browser keeps the user signed in to when it clears cookies on quit. Each address names its site as
+     * {@link #getWebsiteDataSite} does; one with no site keeps nothing.
+     */
+    public void clearWebsiteDataExcept(@NonNull Set<WebsiteDataType> types, @NonNull Set<String> keptUrls,
+                                       @Nullable WPECallback<Boolean> callback) {
+        checkUsable();
+        clearBytecodeCache(types);
+        Set<String> keptSites = new java.util.HashSet<>();
+        for (String url : keptUrls) {
+            String site = getWebsiteDataSite(url);
+            if (!site.isEmpty())
+                keptSites.add(site);
+        }
+        if (keptSites.isEmpty())
+            websiteDataManager.clear(WebsiteDataType.toWebKit(types), whileAlive(callback));
+        else
+            websiteDataManager.clearExcept(WebsiteDataType.toWebKit(types), keptSites, whileAlive(callback));
+    }
+
+    private void clearBytecodeCache(@NonNull Set<WebsiteDataType> types) {
         if (types.contains(WebsiteDataType.Cache) && !networkSession.isEphemeral()) {
             // The compiled code of the scripts that pages loaded, which web processes keep beside WebKit's cache.
             File bytecode = WebProcessService.bytecodeCacheDirectory(appContext);
             new Thread(() -> deleteRecursively(bytecode), "Bytecode cache removal").start();
         }
-        websiteDataManager.clear(WebsiteDataType.toWebKit(types), whileAlive(callback));
     }
 
     private static void deleteRecursively(@NonNull File file) {

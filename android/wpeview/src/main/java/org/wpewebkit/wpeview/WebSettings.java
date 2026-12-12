@@ -55,6 +55,7 @@ public class WebSettings {
     private boolean javaScriptCanOpenWindowsAutomatically;
     private boolean disableWebSecurity;
     private boolean audiblePlaybackRequiresPageVisibility;
+    private boolean javaScriptEnabled = true;
     private int autoplayPolicy = AUTOPLAY_DEFAULT;
     private int globalPrivacyControl = -1;
 
@@ -135,6 +136,7 @@ public class WebSettings {
         javaScriptCanOpenWindowsAutomatically = settings.getJavaScriptCanOpenWindowsAutomatically();
         disableWebSecurity = settings.getDisableWebSecurity();
         audiblePlaybackRequiresPageVisibility = settings.getAudiblePlaybackRequiresPageVisibility();
+        javaScriptEnabled = settings.getJavaScriptEnabled();
         settings = null;
         webView = null;
         followingFontScale.remove(this);
@@ -165,6 +167,20 @@ public class WebSettings {
         autoplayPolicy = policy;
         if (webView != null)
             webView.setAutoplayPolicy(policy);
+    }
+
+    /**
+     * Summit: whether the page runs JavaScript (a site's "Block scripts" turns it off). Set it before the page of the
+     * site loads, as when its navigation is decided on; the default is true.
+     */
+    public boolean getJavaScriptEnabled() {
+        return settings != null ? settings.getJavaScriptEnabled() : javaScriptEnabled;
+    }
+    public void setJavaScriptEnabled(boolean enabled) {
+        if (settings != null)
+            settings.setJavaScriptEnabled(enabled);
+        else
+            javaScriptEnabled = enabled;
     }
 
     public boolean getMediaPlaybackRequiresUserGesture() {

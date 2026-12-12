@@ -398,8 +398,8 @@ profile format matches the compiler's.
   `SummitContentBlockerWPE::navigationPolicies` for ephemeral sessions;
   fingerprinting choices are given to the normal context only). The shield
   sheet of a private tab shows what was stopped and offers no site choices,
-  so it saves nothing about the site; the page menu's fingerprinting switch
-  lasts the private session. Of the saved site permissions only refusals
+  so it saves nothing about the site; its fingerprinting switch lasts the
+  private session. Of the saved site permissions only refusals
   apply, and answers given in a private tab are not saved.
 - **Global Privacy Control** (#325): Settings › *Tell websites not to sell or
   share my data*, on by default (the profile's `network.gpc`, shared with
@@ -408,6 +408,85 @@ profile format matches the compiler's.
   core's `NetworkSettings` gives private sessions. wpeview gives it with each
   main-frame navigation's website policies, beside the autoplay policy
   (`WebSettings.setGlobalPrivacyControl`).
+- **Clearing and forgetting** (#529, as air/OS and Linux; `PrivacyJni.cpp`,
+  `Privacy.kt`, `PrivacySettings.kt`). Settings › History and Data ›
+  *Clear Browsing Data…* (also History's *Clear*) clears the last hour, 24
+  hours, 7 days, 4 weeks or all of history, cookies and site data, the cache
+  and the downloads list. The profile's backup copies are scrubbed after it
+  is saved (`Profile::ScrubBackups`). libsoup cannot remove cookies by time
+  (`deleteAllCookiesModifiedSince` works only for all of them), so a time
+  range removes the cookies of the sites visited in that range, as their
+  history says; other data goes by time. The shield's *Forget This Site…*
+  removes the registrable domain's cookies, data and cache, history,
+  downloads, saved choices of each of its hosts, permissions and http
+  allowance, and loads its normal tabs again (as Linux: the pages would
+  otherwise store what they read again).
+- **Clearing when Summit quits**: Settings › *When Summit quits, clear*
+  history, cookies and site data, the cache and/or the downloads list; sites
+  set to *Stay signed in* in the shield keep their cookies and data. Android
+  has no quit, so it follows Firefox for Android (*Delete browsing data on
+  quit*, which adds *Quit* to the menu) and Brave for Android (*Clear data on
+  exit*, which counts swiping the app away): while something is chosen the
+  page menu has **Quit**, and removing Summit from the recent apps counts
+  too. Closing the last tab does not (a home tab opens, as before), nor does
+  Android ending a background Summit. Quit hides the task at once and ends
+  the process once the engine finished (at most 10 s). For the recent apps a
+  service that runs only while something is chosen (`QuitWatch`,
+  `stopWithTask="false"`) gets `onTaskRemoved`; Android has already ended the
+  engine's processes then, so history and downloads go at once and the rest
+  is written to `profile/clear-on-quit.json` and cleared as Summit next
+  starts, before its tabs load (also for a Quit cut short). Android stops
+  services a few minutes after an app went to the background: a removal
+  after that is not seen.
+- **Bounce tracking** (#326): Settings › *Forget sites that pages only
+  bounce through* (on), as Linux's: a site a main-frame navigation went
+  through to another site without a tap (server redirect, a page that moved
+  on by itself) waits an hour (`forgetting::Bounces`, `profile/bounce-sites.json`),
+  then is forgotten as Forget This Site does, unless it was tapped, typed or
+  opened from outside meanwhile (or in the last 45 days), is kept signed in,
+  allowed cross-site cookies, or open in a tab. Swept every ten minutes
+  (`SUMMIT_TEST_BOUNCE_SWEEP` in `files/summit.env`: seconds, for tests).
+  Private and Tor tabs record nothing.
+- **Link tracking protection** (#324, as air/OS and Linux; core
+  `LinkPrivacy`): Settings › *Remove tracking parameters from links* and
+  *Skip tracking redirects* (with AMP pages), on by default; always on in
+  private and Tor tabs. Brave's lists (`query-filter`, `debounce`,
+  `clean-urls`, built in from `resources/link-privacy`, fetched again weekly
+  into `files/link-privacy`, all three or none) apply to main-frame `GET`
+  navigations that leave a site and to addresses Summit loads itself
+  (typed, other apps, new tabs), decided in `shouldOverrideUrlLoading`
+  (wpeview's decide-policy) and loaded again at the clean address. The
+  lists load on a thread of their own as Summit starts (about 25 ms on the
+  emulator); a navigation decided before they are in goes through as it is.
+  The clean itself splits the address once for the few hundred patterns: on
+  the x86_64 emulator (busy host, optimized native code) 20 cross-site
+  navigations took 100 / 143 / 493 µs (min / median / max) for the clean and
+  157 / 216 / 573 µs for the whole decision; the same work natively takes
+  about 4 µs. The
+  shield's *Remove tracking parameters from links* keeps a site's
+  parameters (not in private tabs, #463). *Copy Clean Link* in the page
+  menu and the link menu, and *Share*, give the address without any listed
+  parameter (`clean-urls` too).
+- **HTTPS-Only** (#343): Settings › *Always use HTTPS*, and the shield's
+  *Only HTTPS* per site (on where Settings is off, or off where it is on).
+  A main-frame http navigation goes to its https address instead, except
+  for the local network (single-label, `.local` and similar names,
+  addresses) and onion sites; when that fails (not a bad certificate: its
+  own page), *This site doesn't offer a secure connection* offers
+  *Continue to the http Page*, which allows http on the registrable domain
+  until Summit's process ends. In private tabs Settings' HTTPS-Only applies
+  even where a site turned it off; a site's *Only HTTPS* applies there too.
+  Tor tabs are left to Tor.
+- **Block scripts** (#319): the shield's *Block scripts* turns JavaScript
+  off for a site's pages (`WebSettings.setJavaScriptEnabled`, wpeview's
+  `enable-javascript`, set as each navigation is decided and on back,
+  forward and reload), as Linux. It raises protection, so private tabs keep
+  it. Extension pages keep their scripts. Error pages use links, not
+  scripts, so they work on such sites.
+- **The shield's site switches** (normal tabs): Fingerprinting protection,
+  Remove tracking parameters from links, Block scripts, Only HTTPS, Stay
+  signed in, and Forget This Site…; each applies as the page loads again.
+  Private tabs show only the session's fingerprinting switch.
 - **Extensions from elsewhere** (#443): outside Settings › Developer ›
   *Extension developer mode* (the profile's `extensions.developerMode`, as
   air/OS and Linux) a package needs the Chrome Web Store's or Mozilla's
@@ -835,8 +914,8 @@ Done:
 - [x] Fingerprinting protection as on air/OS (#350; `docs/fingerprinting.md`,
       *Android*): per-site noise and reduced values for main-frame `http(s)`
       pages, the known-scripts list, Android's standard fonts only, and
-      Settings › Privacy › Fingerprinting with a per-site switch in the page
-      menu (private tabs too).
+      Settings › Privacy › Fingerprinting with a per-site switch in the shield
+      sheet, as on Linux (private tabs too, for their session).
 - [x] Autoplay follows Summit's setting as on air/OS (allow, block audio,
       block: WebKit's autoplay policy, applied per page by wpeview).
 - [x] Fetch upload streams (a `ReadableStream` request body) on libsoup, as

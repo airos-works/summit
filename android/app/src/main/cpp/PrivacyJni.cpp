@@ -1,0 +1,672 @@
+// The Android app's bridge to the privacy decisions air/OS and Linux make in
+// src/core (#529): clearing and forgetting (history by time range, Forget
+// This Site, what to clear on quit, bounce tracking with
+// core/SiteForgetting's Bounces), link tracking protection (core/LinkPrivacy's
+// rules over Brave's lists, updated weekly, as linux/common/Protections.cpp)
+// and HTTPS-Only and Block scripts (the profile's httpsOnly and the shields'
+// own choices, as linux/common/Browser.cpp). The website data itself is
+// removed by the app through wpeview's WebContext. Kotlin:
+// works.airos.summit.browser.PrivacyNative.
+#include "core/ContentBlockerService.h"
+#include "core/LinkPrivacy.h"
+#include "core/LoadError.h"
+#include "core/PrivacyStats.h"
+#include "core/Profile.h"
+#include "core/SiteForgetting.h"
+
+#include <jni.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <string>
+
+using nlohmann::json;
+
+// SummitCoreJni.cpp's profile, and its lock.
+extern std::mutex gLock;
+extern summit::Profile gProfile;
+// ContentBlockerJni.cpp: a list fetched as Summit's own request (no cookies).
+summit::ContentBlockerPlatform::Download SummitFetchList(const std::string& url, std::string& error);
+
+namespace {
+
+// Brave's lists, as Linux's and air/OS's LinkPrivacyService fetch them.
+constexpr const char* kLinkListBase = "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/";
+constexpr const char* kLinkLists[] = { "query-filter.json", "clean-urls.json", "debounce.json" };
+
+// The rules, the bounces and the http pages allowed: this file's own state.
+std::mutex gPrivacyLock;
+std::shared_ptr<const summit::linkprivacy::Rules> gRules;
+summit::forgetting::Bounces gBounces;
+bool gBouncesDirty = false;
+// HTTPS-Only's "Continue to the http Page" (#343): until the app's process ends.
+std::set<std::string> gHttpAllowedSites;
+
+std::string ToString(JNIEnv* env, jstring value)
+{
+    if (!value)
+        return {};
+    const char* chars = env->GetStringUTFChars(value, nullptr);
+    std::string result(chars ? chars : "");
+    if (chars)
+        env->ReleaseStringUTFChars(value, chars);
+    return result;
+}
+
+jstring ToJava(JNIEnv* env, const std::string& value)
+{
+    // Through a byte array: NewStringUTF wants modified UTF-8.
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(value.size()));
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(value.size()), reinterpret_cast<const jbyte*>(value.data()));
+    jclass stringClass = env->FindClass("java/lang/String");
+    jmethodID constructor = env->GetMethodID(stringClass, "<init>", "([BLjava/lang/String;)V");
+    jstring charset = env->NewStringUTF("UTF-8");
+    auto result = static_cast<jstring>(env->NewObject(stringClass, constructor, bytes, charset));
+    env->DeleteLocalRef(bytes);
+    env->DeleteLocalRef(charset);
+    env->DeleteLocalRef(stringClass);
+    return result;
+}
+
+int64_t Now()
+{
+    return static_cast<int64_t>(std::time(nullptr));
+}
+
+std::string ReadText(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream text;
+    if (file)
+        text << file.rdbuf();
+    return text.str();
+}
+
+bool AddLinkList(summit::linkprivacy::Rules& rules, const std::string& name, const std::string& text, std::string* error)
+{
+    if (name == "query-filter.json")
+        return rules.AddQueryFilter(text, error);
+    if (name == "clean-urls.json")
+        return rules.AddCleanURLs(text, error);
+    return rules.AddDebounce(text, error);
+}
+
+// The host of an http(s) address, lower case ("" for other addresses).
+std::string WebHost(const std::string& url)
+{
+    if (url.rfind("http://", 0) && url.rfind("https://", 0))
+        return {};
+    return summit::linkprivacy::HostOf(url);
+}
+
+// The site of a web address ("" for other addresses), as the shields file
+// their choices.
+std::string WebSite(const std::string& url)
+{
+    return WebHost(url).empty() ? std::string() : summit::CrossSiteCookieSite(url);
+}
+
+// What "Continue to the http Page" allows: the whole registrable domain, so
+// a site that sends its http pages to another of its hosts (neverssl.com's
+// random subdomains, www.) loads after one answer.
+std::string HttpAllowance(const std::string& url)
+{
+    if (WebHost(url).empty())
+        return {};
+    std::string domain = summit::RegistrableDomain(url);
+    return domain.empty() ? WebSite(url) : domain;
+}
+
+// Hosts HTTPS-Only leaves alone, as Linux's LocalNetworkHost and air/OS's
+// engine (isLocalNetworkHostHaiku): this device, the local network
+// (single-label names, .local and the other home suffixes, addresses) and
+// onion sites.
+bool LocalNetworkHost(const std::string& host)
+{
+    if (host.empty() || host.find('.') == std::string::npos || host.find(':') != std::string::npos || host.front() == '[')
+        return true;
+    if (host.find_first_not_of("0123456789.") == std::string::npos)
+        return true;
+    for (const char* suffix : { ".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".onion" }) {
+        if (host.ends_with(suffix))
+            return true;
+    }
+    return false;
+}
+
+json SettingsJson()
+{
+    return { { "removeTrackingParameters", gProfile.removeTrackingParameters }, { "skipTrackingRedirects", gProfile.skipTrackingRedirects },
+        { "skipAMP", gProfile.skipAMP }, { "forgetBounceTrackers", gProfile.forgetBounceTrackers }, { "httpsOnly", gProfile.httpsOnly },
+        { "clearOnQuit", gProfile.clearOnQuit } };
+}
+
+} // namespace
+
+#define SUMMIT_PRIVACY_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_PrivacyNative_##name
+
+// ---------------------------------------------------------------- settings
+
+// Settings › Privacy's choices kept here: {"removeTrackingParameters",
+// "skipTrackingRedirects", "skipAMP", "forgetBounceTrackers", "httpsOnly",
+// "clearOnQuit": ["history", "cache", "cookies", "downloads"]}.
+SUMMIT_PRIVACY_JNI(jstring, settings)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, SettingsJson().dump());
+}
+
+// One of them: a boolean as "true"/"false", clearOnQuit as a JSON array.
+SUMMIT_PRIVACY_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring valueString)
+{
+    std::lock_guard lock(gLock);
+    const std::string key = ToString(env, keyString), value = ToString(env, valueString);
+    const bool on = value == "true";
+    if (key == "removeTrackingParameters") gProfile.removeTrackingParameters = on;
+    else if (key == "skipTrackingRedirects") gProfile.skipTrackingRedirects = on;
+    else if (key == "skipAMP") gProfile.skipAMP = on;
+    else if (key == "forgetBounceTrackers") gProfile.forgetBounceTrackers = on;
+    else if (key == "httpsOnly") gProfile.httpsOnly = on;
+    else if (key == "clearOnQuit") {
+        auto list = json::parse(value, nullptr, false);
+        if (!list.is_array())
+            return false;
+        std::set<std::string> choices;
+        for (const auto& item : list) {
+            if (item.is_string() && (item == "history" || item == "cache" || item == "cookies" || item == "downloads"))
+                choices.insert(item.get<std::string>());
+        }
+        gProfile.clearOnQuit = std::move(choices);
+    } else
+        return false;
+    return true;
+}
+
+// ---------------------------------------------------------------- clearing and forgetting
+
+// Clear History for a time range (#529, as air/OS's and Linux's ranges): the
+// visits from since on (seconds since 1970; 0 all of them) and the recently
+// closed tabs of that time. Returns how many pages went.
+SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since)
+{
+    std::lock_guard lock(gLock);
+    const size_t before = gProfile.history.size();
+    gProfile.ForgetVisitsSince(since > 0 ? since : 0);
+    return static_cast<jint>(before - gProfile.history.size());
+}
+
+// Forget This Site (#529, #328 on air/OS): the site of url's history and
+// every other record the profile keeps about it (choices, permissions, zoom,
+// ...), its bounce record and its http pages allowed. Returns the site (""
+// for an address that has none). The app clears its website data and
+// downloads, saves the profile, then calls scrubBackups.
+SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
+{
+    // As the profile forgets it (ForgetSiteHistory, ForgetSite) and Linux's
+    // Forget This Site: the registrable domain, every host under it.
+    const std::string site = WebHost(ToString(env, url)).empty() ? std::string() : summit::RegistrableDomain(ToString(env, url));
+    if (site.empty())
+        return ToJava(env, "");
+    {
+        std::lock_guard lock(gLock);
+        gProfile.ForgetSiteHistory(site);
+        gProfile.ForgetSite(site);
+    }
+    std::lock_guard lock(gPrivacyLock);
+    gBounces.Forgotten(site);
+    gBouncesDirty = true;
+    gHttpAllowedSites.erase(HttpAllowance(ToString(env, url)));
+    return ToJava(env, site);
+}
+
+// After a clearing was saved: the same removal in the copies the profile
+// keeps beside profileJson (#425), so that they cannot give it back. kind
+// "history" (argument: since, as seconds) or "site" (argument: the site).
+SUMMIT_PRIVACY_JNI(void, scrubBackups)(JNIEnv* env, jclass, jstring profileJson, jstring kindString, jstring argumentString)
+{
+    const std::filesystem::path path = ToString(env, profileJson);
+    const std::string kind = ToString(env, kindString), argument = ToString(env, argumentString);
+    if (kind == "history") {
+        const int64_t since = std::max<int64_t>(0, std::atoll(argument.c_str()));
+        summit::Profile::ScrubBackups(path, [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); });
+    } else if (kind == "site" && !argument.empty()) {
+        summit::Profile::ScrubBackups(path, [argument](summit::Profile& profile) {
+            profile.ForgetSiteHistory(argument);
+            profile.ForgetSite(argument);
+        });
+    }
+}
+
+// The sites whose cookies and data stay when everything else is cleared
+// (the shields' "keep signed in", SiteShields::keepSignedIn).
+SUMMIT_PRIVACY_JNI(jstring, keptSites)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    json sites = json::array();
+    for (const auto& [site, shields] : gProfile.siteShields) {
+        if (shields.keepSignedIn)
+            sites.push_back(site);
+    }
+    return ToJava(env, sites.dump());
+}
+
+// The site of url as the shields and Forget This Site name it ("" for none).
+SUMMIT_PRIVACY_JNI(jstring, siteOf)(JNIEnv* env, jclass, jstring url)
+{
+    return ToJava(env, WebSite(ToString(env, url)));
+}
+
+// The registrable domain of url ("" for addresses that have none): what
+// Forget This Site and the bounce records go by.
+SUMMIT_PRIVACY_JNI(jstring, domainOf)(JNIEnv* env, jclass, jstring url)
+{
+    const std::string text = ToString(env, url);
+    return ToJava(env, WebHost(text).empty() ? std::string() : summit::RegistrableDomain(text));
+}
+
+// The hosts under domain with shield choices of their own (the shields file
+// them by host), as a JSON array: Forget This Site forgets them through the
+// content blocker, which tells the engine.
+SUMMIT_PRIVACY_JNI(jstring, shieldSitesOf)(JNIEnv* env, jclass, jstring domainString)
+{
+    const std::string domain = ToString(env, domainString);
+    nlohmann::json sites = nlohmann::json::array();
+    std::lock_guard lock(gLock);
+    for (const auto& [site, shields] : gProfile.siteShields) {
+        if (!domain.empty() && summit::RegistrableDomain(site) == domain)
+            sites.push_back(site);
+    }
+    return ToJava(env, sites.dump());
+}
+
+// ---------------------------------------------------------------- bounce tracking
+
+// Bounce tracking (#326, Settings' "Forget sites that pages only bounce
+// through"), as Linux's Protections: read from the file the app keeps it in.
+SUMMIT_PRIVACY_JNI(void, loadBounces)(JNIEnv* env, jclass, jstring pathString)
+{
+    const std::string text = ReadText(ToString(env, pathString));
+    auto saved = json::parse(text, nullptr, false);
+    std::lock_guard lock(gPrivacyLock);
+    gBounces = saved.is_object() ? summit::forgetting::Bounces::FromJSON(saved) : summit::forgetting::Bounces();
+    gBounces.Expire(Now());
+    gBouncesDirty = false;
+}
+
+// A normal tab's main-frame navigation from source to target (as air/OS's
+// navigation filter reports them): what the user acted on, and the sites a
+// navigation only went through (a server redirect, or a page that moved on by
+// itself to another site).
+SUMMIT_PRIVACY_JNI(void, navigationDecided)(JNIEnv* env, jclass, jstring sourceString, jstring targetString, jboolean redirect,
+    jboolean userGesture, jboolean formSubmission, jboolean browserInitiated)
+{
+    {
+        std::lock_guard lock(gLock);
+        if (!gProfile.forgetBounceTrackers)
+            return;
+    }
+    const std::string sourceSite = WebSite(ToString(env, sourceString)), targetSite = WebSite(ToString(env, targetString));
+    const int64_t now = Now();
+    std::lock_guard lock(gPrivacyLock);
+    if (!sourceSite.empty() && (formSubmission || (userGesture && !redirect))) {
+        gBounces.Interacted(sourceSite, now);
+        gBouncesDirty = true;
+    }
+    if (browserInitiated && !targetSite.empty()) {
+        gBounces.Interacted(targetSite, now);
+        gBouncesDirty = true;
+    }
+    const bool crossSite = !sourceSite.empty() && !targetSite.empty() && sourceSite != targetSite;
+    if (crossSite && (redirect || (!userGesture && !browserInitiated && !formSubmission)) && gBounces.Record(sourceSite, now))
+        gBouncesDirty = true;
+}
+
+// The user touched or typed in a normal tab's page of url.
+SUMMIT_PRIVACY_JNI(void, interacted)(JNIEnv* env, jclass, jstring url)
+{
+    const std::string site = WebSite(ToString(env, url));
+    if (site.empty())
+        return;
+    {
+        std::lock_guard lock(gLock);
+        if (!gProfile.forgetBounceTrackers)
+            return;
+    }
+    std::lock_guard lock(gPrivacyLock);
+    gBounces.Interacted(site, Now());
+    gBouncesDirty = true;
+}
+
+// The sweep (every ten minutes): the sites to forget now, a JSON array.
+// openUrls: the addresses of the open tabs, whose sites are kept, as are
+// those kept signed in or allowed cross-site cookies. The app removes their
+// data; they are no longer waited for.
+SUMMIT_PRIVACY_JNI(jstring, dueBounces)(JNIEnv* env, jclass, jstring openUrlsJson)
+{
+    const int64_t now = Now();
+    std::set<std::string> exempt;
+    bool on;
+    {
+        std::lock_guard lock(gLock);
+        on = gProfile.forgetBounceTrackers;
+        exempt.insert(gProfile.crossSiteCookieSites.begin(), gProfile.crossSiteCookieSites.end());
+        for (const auto& [site, shields] : gProfile.siteShields) {
+            if (shields.keepSignedIn)
+                exempt.insert(site);
+        }
+    }
+    auto open = json::parse(ToString(env, openUrlsJson), nullptr, false);
+    if (open.is_array()) {
+        for (const auto& url : open) {
+            if (url.is_string())
+                exempt.insert(WebSite(url.get<std::string>()));
+        }
+    }
+    json result = json::array();
+    std::lock_guard lock(gPrivacyLock);
+    gBounces.Expire(now);
+    gBouncesDirty = true;
+    if (!on)
+        return ToJava(env, result.dump());
+    for (const auto& site : gBounces.Due(now)) {
+        if (exempt.contains(site)) {
+            gBounces.Interacted(site, now);
+            continue;
+        }
+        gBounces.Forgotten(site);
+        result.push_back(site);
+    }
+    return ToJava(env, result.dump());
+}
+
+// How many sites wait to be forgotten (for tests and the log).
+SUMMIT_PRIVACY_JNI(jint, waitingBounces)(JNIEnv*, jclass)
+{
+    std::lock_guard lock(gPrivacyLock);
+    return static_cast<jint>(gBounces.WaitingCount());
+}
+
+// Writes the bounce records when they changed (a new file renamed over the
+// old one). Returns false when it could not.
+SUMMIT_PRIVACY_JNI(jboolean, saveBounces)(JNIEnv* env, jclass, jstring pathString)
+{
+    const std::string path = ToString(env, pathString);
+    std::string text;
+    {
+        std::lock_guard lock(gPrivacyLock);
+        if (!gBouncesDirty)
+            return true;
+        text = gBounces.ToJSON().dump();
+        gBouncesDirty = false;
+    }
+    {
+        std::ofstream file(path + ".new", std::ios::binary | std::ios::trunc);
+        file << text;
+        if (!file.good())
+            return false;
+    }
+    std::error_code error;
+    std::filesystem::rename(path + ".new", path, error);
+    return !error;
+}
+
+// ---------------------------------------------------------------- link tracking protection
+
+// The rules from the lists fetched into directory when they parse, else the
+// built-in ones the app passes (its assets, resources/link-privacy), plus
+// Summit's own query filter. Returns how many rules apply.
+SUMMIT_PRIVACY_JNI(jint, loadLinkRules)(JNIEnv* env, jclass, jstring directoryString, jstring builtInQuery, jstring builtInClean,
+    jstring builtInDebounce, jstring summitQuery)
+{
+    const std::filesystem::path directory = ToString(env, directoryString);
+    const std::string builtIn[] = { ToString(env, builtInQuery), ToString(env, builtInClean), ToString(env, builtInDebounce) };
+    auto rules = std::make_shared<summit::linkprivacy::Rules>();
+    for (size_t i = 0; i < std::size(kLinkLists); ++i) {
+        const std::string name = kLinkLists[i];
+        if (!directory.empty()) {
+            const std::string text = ReadText(directory / name);
+            summit::linkprivacy::Rules probe;
+            if (!text.empty() && AddLinkList(probe, name, text, nullptr)) {
+                AddLinkList(*rules, name, text, nullptr);
+                continue;
+            }
+        }
+        AddLinkList(*rules, name, builtIn[i], nullptr);
+    }
+    rules->AddQueryFilter(ToString(env, summitQuery));
+    const auto count = rules->QueryRuleCount() + rules->CleanRuleCount() + rules->DebounceRuleCount();
+    std::lock_guard lock(gPrivacyLock);
+    gRules = std::move(rules);
+    return static_cast<jint>(count);
+}
+
+// When the lists in directory were fetched (seconds since 1970; 0 never).
+SUMMIT_PRIVACY_JNI(jlong, linkListsUpdated)(JNIEnv* env, jclass, jstring directoryString)
+{
+    std::error_code error;
+    const auto time = std::filesystem::last_write_time(std::filesystem::path(ToString(env, directoryString)) / kLinkLists[0], error);
+    if (error)
+        return 0;
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::file_clock::to_sys(time).time_since_epoch()).count();
+}
+
+// Fetches the three lists into directory, all of them or none (blocking: a
+// background thread). Returns "" or why it failed; the app then reloads the
+// rules.
+SUMMIT_PRIVACY_JNI(jstring, updateLinkLists)(JNIEnv* env, jclass, jstring directoryString)
+{
+    const std::filesystem::path directory = ToString(env, directoryString);
+    std::string error;
+    std::vector<std::pair<std::string, std::string>> lists;
+    for (const char* name : kLinkLists) {
+        auto download = SummitFetchList(std::string(kLinkListBase) + name, error);
+        if (error.empty() && download.status != 200)
+            error = "HTTP " + std::to_string(download.status);
+        summit::linkprivacy::Rules probe;
+        if (error.empty() && !AddLinkList(probe, name, download.body, &error))
+            error = std::string(name) + ": " + error;
+        if (!error.empty())
+            return ToJava(env, error);
+        lists.emplace_back(name, std::move(download.body));
+    }
+    std::error_code ignored;
+    std::filesystem::create_directories(directory, ignored);
+    for (const auto& [name, text] : lists) {
+        const auto path = directory / name;
+        {
+            std::ofstream file(path.string() + ".new", std::ios::binary | std::ios::trunc);
+            file << text;
+            if (!file.good())
+                return ToJava(env, "could not save the lists");
+        }
+        std::error_code renamed;
+        std::filesystem::rename(path.string() + ".new", path, renamed);
+        if (renamed)
+            return ToJava(env, "could not save the lists");
+    }
+    return ToJava(env, "");
+}
+
+// A tab's navigation to url from the page at source ("" for one the browser
+// started): where it should go instead (a known tracking redirector skipped,
+// tracking parameters removed), or "" to let it go. Private tabs always,
+// and there the sites' choices to keep the parameters (which lower
+// protection, #463) do not count.
+SUMMIT_PRIVACY_JNI(jstring, filterNavigation)(JNIEnv* env, jclass, jstring urlString, jstring sourceString, jboolean isPrivate)
+{
+    const std::string url = ToString(env, urlString), source = ToString(env, sourceString);
+    std::shared_ptr<const summit::linkprivacy::Rules> rules;
+    {
+        std::lock_guard lock(gPrivacyLock);
+        rules = gRules;
+    }
+    if (!rules || WebHost(url).empty())
+        return ToJava(env, "");
+    bool skipRedirects, removeParameters, skipAMP;
+    std::set<std::string> keptSites;
+    {
+        std::lock_guard lock(gLock);
+        skipRedirects = isPrivate || gProfile.skipTrackingRedirects;
+        removeParameters = isPrivate || gProfile.removeTrackingParameters;
+        skipAMP = isPrivate || gProfile.skipAMP;
+        if (!isPrivate) {
+            // Sites that keep their parameters (the shield's choice, #324), and those whose shields are down.
+            for (const auto& [site, shields] : gProfile.siteShields) {
+                if (shields.linkTrackingKept || shields.off)
+                    keptSites.insert(site);
+            }
+        }
+    }
+    if (!skipRedirects && !removeParameters)
+        return ToJava(env, "");
+    // The shields file their choices by host (www. aside): its own, or its registrable domain's.
+    auto kept = [&](const std::string& address) {
+        const std::string host = WebSite(address), site = summit::RegistrableDomain(address);
+        return (!host.empty() && keptSites.contains(host)) || (!site.empty() && keptSites.contains(site));
+    };
+    if (kept(url) || (!source.empty() && kept(source)))
+        return ToJava(env, "");
+    std::string current = url;
+    bool changed = false;
+    if (skipRedirects) {
+        if (auto next = rules->Debounce(current, skipAMP); next && !kept(*next)) {
+            current = std::move(*next);
+            changed = true;
+        }
+    }
+    if (removeParameters) {
+        if (auto cleaned = rules->CleanNavigation(current, source)) {
+            current = std::move(*cleaned);
+            changed = true;
+        }
+    }
+    return ToJava(env, changed ? current : std::string());
+}
+
+// Copy Clean Link and Share: url without any tracking parameter the lists
+// name, on any site.
+SUMMIT_PRIVACY_JNI(jstring, cleanForSharing)(JNIEnv* env, jclass, jstring urlString)
+{
+    const std::string url = ToString(env, urlString);
+    std::shared_ptr<const summit::linkprivacy::Rules> rules;
+    {
+        std::lock_guard lock(gPrivacyLock);
+        rules = gRules;
+    }
+    return ToJava(env, rules && !WebHost(url).empty() ? rules->CleanForSharing(url) : url);
+}
+
+// ---------------------------------------------------------------- HTTPS-Only and Block scripts
+
+// HTTPS-Only (#343, Settings or the site's shield): the https address a
+// main-frame navigation to the http address url goes to instead, as the
+// engine writes it (an empty path is "/"), or "" to let it go: not an http
+// address, the local network, a site whose http pages the user allowed until
+// the app closes, or HTTPS-Only off for it. In private tabs a site's choice
+// to turn it off does not count (#463).
+SUMMIT_PRIVACY_JNI(jstring, httpsOnlyAddress)(JNIEnv* env, jclass, jstring urlString, jboolean isPrivate)
+{
+    const std::string url = ToString(env, urlString);
+    if (url.size() < 8 || url.compare(0, 7, "http://"))
+        return ToJava(env, "");
+    const std::string host = WebHost(url);
+    const std::string site = WebSite(url);
+    if (LocalNetworkHost(host) || site.empty())
+        return ToJava(env, "");
+    {
+        std::lock_guard lock(gPrivacyLock);
+        if (gHttpAllowedSites.contains(HttpAllowance(url)))
+            return ToJava(env, "");
+    }
+    {
+        std::lock_guard lock(gLock);
+        const auto shields = gProfile.ShieldChoices(site).shields;
+        const bool on = shields.httpsOnly || (gProfile.httpsOnly && (isPrivate || !shields.httpsOnlyOff));
+        if (!on)
+            return ToJava(env, "");
+    }
+    std::string secure = "https://" + url.substr(7);
+    size_t end = secure.find_first_of("/?#", 8);
+    if (end == std::string::npos || secure[end] != '/')
+        secure.insert(end == std::string::npos ? secure.size() : end, "/");
+    return ToJava(env, secure);
+}
+
+// The HTTPS-Only page's "Continue to the http Page": the site's http pages
+// load until the app's process ends.
+SUMMIT_PRIVACY_JNI(void, allowHttp)(JNIEnv* env, jclass, jstring url)
+{
+    const std::string allowance = HttpAllowance(ToString(env, url));
+    if (allowance.empty())
+        return;
+    std::lock_guard lock(gPrivacyLock);
+    gHttpAllowedSites.insert(allowance);
+}
+
+// Block scripts (the site's shield, SiteShields::scriptsOff): no JavaScript in
+// the site's pages. Raises protection, so private tabs keep it too.
+SUMMIT_PRIVACY_JNI(jboolean, scriptsOff)(JNIEnv* env, jclass, jstring url)
+{
+    const std::string site = WebSite(ToString(env, url));
+    if (site.empty())
+        return false;
+    std::lock_guard lock(gLock);
+    return gProfile.ShieldChoices(site).shields.scriptsOff;
+}
+
+// The HTTPS-Only page's words (core/LoadError, as air/OS's and Linux's):
+// {"title", "explanation"}.
+SUMMIT_PRIVACY_JNI(jstring, describeHttpsOnly)(JNIEnv* env, jclass, jstring url)
+{
+    const auto text = summit::DescribeLoadFailure(summit::LoadFailure::HttpsOnly, ToString(env, url), "");
+    return ToJava(env, json({ { "title", text.title }, { "explanation", text.explanation } }).dump());
+}
+
+// The shield's rows this file adds (#529) for url's site: {"site",
+// "scriptsOff", "httpsOnly" (on for the site, its own choice or Settings'),
+// "httpsOnlyEverywhere" (Settings'), "httpAllowed" (until the app closes),
+// "linkTrackingKept", "keepSignedIn"}; {} for an address without a site.
+SUMMIT_PRIVACY_JNI(jstring, siteChoices)(JNIEnv* env, jclass, jstring url)
+{
+    const std::string site = WebSite(ToString(env, url));
+    if (site.empty())
+        return ToJava(env, "{}");
+    bool httpAllowed;
+    {
+        std::lock_guard lock(gPrivacyLock);
+        httpAllowed = gHttpAllowedSites.contains(HttpAllowance(ToString(env, url)));
+    }
+    std::lock_guard lock(gLock);
+    const auto shields = gProfile.ShieldChoices(site).shields;
+    return ToJava(env, json({ { "site", site }, { "scriptsOff", shields.scriptsOff },
+        { "httpsOnly", shields.httpsOnly || (gProfile.httpsOnly && !shields.httpsOnlyOff) }, { "httpsOnlyEverywhere", gProfile.httpsOnly },
+        { "httpAllowed", httpAllowed }, { "linkTrackingKept", shields.linkTrackingKept }, { "keepSignedIn", shields.keepSignedIn } }).dump());
+}
+
+// The sites of the pages visited from since on (seconds since 1970), a JSON
+// array: Clear Browsing Data for a time range removes their cookies, as the
+// engine's soup backend cannot clear cookies by the time they were set.
+SUMMIT_PRIVACY_JNI(jstring, historySitesSince)(JNIEnv* env, jclass, jlong since)
+{
+    std::set<std::string> sites;
+    {
+        std::lock_guard lock(gLock);
+        for (const auto& page : gProfile.history) {
+            if (page.visited < since)
+                continue;
+            if (auto site = WebSite(page.url); !site.empty())
+                sites.insert(std::move(site));
+        }
+    }
+    return ToJava(env, json(sites).dump());
+}

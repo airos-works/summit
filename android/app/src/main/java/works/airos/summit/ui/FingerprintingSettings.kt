@@ -74,8 +74,8 @@ fun FingerprintingSettings(browser: Browser) {
 }
 
 /**
- * The page menu's switch for the shown page's site (as air/OS's shield panel offers it): protection off or on again,
- * from a reload. A private tab's choice lasts as long as its private session.
+ * The shield sheet's switch for the shown page's site (as air/OS's shield panel and Linux's offer it): protection off or
+ * on again, from a reload. A private tab's choice lasts as long as its private session.
  */
 @Composable
 fun FingerprintingSiteSwitch(browser: Browser, tab: Tab, onChanged: () -> Unit) {
@@ -88,9 +88,9 @@ fun FingerprintingSiteSwitch(browser: Browser, tab: Tab, onChanged: () -> Unit) 
     tab.page?.reload()
     onChanged()
   }
-  Row(Modifier.fillMaxWidth().clickable { change(!on) }.padding(horizontal = 20.dp, vertical = 4.dp),
+  Row(Modifier.fillMaxWidth().clickable { change(!on) }.padding(vertical = 4.dp),
     verticalAlignment = Alignment.CenterVertically) {
-    Text("Fingerprinting Protection", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+    Text("Fingerprinting Protection", modifier = Modifier.weight(1f))
     Switch(checked = on, onCheckedChange = { change(it) })
   }
 }

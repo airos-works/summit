@@ -93,6 +93,8 @@
         <data android:mimeType="text/plain" />
       </intent-filter>
     </activity>
+    <!-- Sees Summit's task removed from the recent apps, to clear what Settings says to clear on quit (#529). -->
+    <service android:name=".browser.QuitWatch" android:exported="false" android:stopWithTask="false" />
     <service android:name=".extensions.ScreenProjectionService" android:exported="false"
         android:foregroundServiceType="mediaProjection" />
   </application>

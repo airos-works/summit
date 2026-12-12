@@ -77,6 +77,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
   // choices are made in normal tabs.
   val forced = tab.private || tab.tor
   var advanced by remember { mutableStateOf(false) }
+  var forgetting by remember { mutableStateOf(false) }
 
   // Every change applies from the next load, as on air/OS: the page loads again.
   fun change(permission: String, state: Int) {
@@ -144,6 +145,16 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
           }
         }
       }
+      // The site's own protections (#529, as Linux's and air/OS's shield): normal tabs only; a private tab keeps the
+      // choices that raise protection (Block scripts, Only HTTPS) without offering any.
+      if (!forced && site.isNotEmpty()) {
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        SiteProtections(browser, tab, site, generation, onChange = { p, v -> change(p, v) }, onForget = { forgetting = true })
+      } else if (tab.private && !tab.tor && site.isNotEmpty()) {
+        // As the page menu offered it (#463): the private session's own, saved nowhere. Tor tabs keep theirs.
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        FingerprintingSiteSwitch(browser, tab, onChanged = {})
+      }
       if (!forced) {
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Text("Advanced", color = MaterialTheme.colorScheme.primary,
@@ -167,6 +178,52 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
         TextButton(onClick = onSettings) { Text("Trackers and Ads Settings") }
       }
     }
+  }
+  if (forgetting) ForgetSiteDialog(browser, works.airos.summit.browser.PrivacyNative.domainOf(tab.url).ifEmpty { site }, onDismiss = { forgetting = false }, onForgotten = {
+    generation++
+    onDismiss()
+  })
+}
+
+/**
+ * The site's switches (#529): fingerprinting protection (moved here from the page menu, as in Linux's shield), tracking
+ * parameters, Block scripts, Only HTTPS and Stay signed in, then Forget This Site. Each applies as the page loads again.
+ */
+@Composable
+private fun SiteProtections(browser: Browser, tab: Tab, site: String, generation: Int, onChange: (String, Int) -> Unit,
+  onForget: () -> Unit) {
+  val own = remember(tab.url, generation) { JSONObject(works.airos.summit.browser.PrivacyNative.siteChoices(tab.url)) }
+  val everywhere = own.optBoolean("httpsOnlyEverywhere")
+  FingerprintingSiteSwitch(browser, tab, onChanged = {})
+  SiteSwitch("Remove tracking parameters from links", null, !own.optBoolean("linkTrackingKept")) {
+    onChange("link-tracking", if (it) -1 else 0)
+  }
+  SiteSwitch("Block scripts", "The site's pages run no JavaScript; some may not work.", own.optBoolean("scriptsOff")) {
+    onChange("javascript", if (it) 0 else -1)
+  }
+  val httpsState = when {
+    own.optBoolean("httpAllowed") -> "Not secure: http allowed for this site until Summit closes."
+    tab.url.startsWith("https://") -> "This page came over a secure connection (HTTPS)."
+    else -> "Not secure: this page came over http."
+  }
+  SiteSwitch("Only HTTPS", httpsState, own.optBoolean("httpsOnly") && !own.optBoolean("httpAllowed")) {
+    // Back to Settings' choice where that is what was asked for.
+    onChange("https-only", if (it) (if (everywhere) -1 else 1) else (if (everywhere) 0 else -1))
+  }
+  SiteSwitch("Stay signed in", "Keep its cookies when Summit clears data as it quits.", own.optBoolean("keepSignedIn")) {
+    onChange("forget-on-close", if (it) 0 else -1)
+  }
+  TextButton(onClick = onForget) { Text("Forget This Site…", color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+private fun SiteSwitch(label: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+  Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+      Text(label)
+      if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Switch(checked = checked, onCheckedChange = onChange)
   }
 }
 
