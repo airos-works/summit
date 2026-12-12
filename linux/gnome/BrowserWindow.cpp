@@ -973,6 +973,16 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab())
                 self->fModel->endTiling(*tab);
         } },
+        { "open-link-tiled", [](BrowserWindow* self, GVariant* parameter) {
+            if (auto* tab = self->selectedTab())
+                if (auto error = self->fModel->openTiled(*tab, g_variant_get_string(parameter, nullptr), false); !error.empty())
+                    self->toast(error);
+        }, "s" },
+        { "open-link-follower", [](BrowserWindow* self, GVariant* parameter) {
+            if (auto* tab = self->selectedTab())
+                if (auto error = self->fModel->openTiled(*tab, g_variant_get_string(parameter, nullptr), true); !error.empty())
+                    self->toast(error);
+        }, "s" },
         { "tile-follower", [](BrowserWindow* self, GVariant*) {
             // Links clicked in this tile load in the next one; again: off.
             auto* tab = self->selectedTab();
@@ -2592,6 +2602,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         auto* part = section();
         AppendItem(part, "Open Link in New Tab", "win.open-new-tab", info.linkUrl);
         AppendItem(part, "Open Link in New Window", "win.open-new-window", info.linkUrl);
+        AppendItem(part, "Open Link in Tiled Tab", "win.open-link-tiled", info.linkUrl);
+        AppendItem(part, "Open Link in Tiled Follower Tab", "win.open-link-follower", info.linkUrl);
         AppendItem(part, "Download Linked File", "win.download", info.linkUrl);
         AppendItem(part, "Copy Link", "win.copy-text", info.linkUrl);
         if (auto clean = browser().protections().cleanForSharing(info.linkUrl); clean != info.linkUrl)

@@ -631,6 +631,20 @@ bool Window::setFollower(Tab& leader, bool on)
     return true;
 }
 
+std::string Window::openTiled(Tab& source, const std::string& url, bool follower)
+{
+    if (const auto* tiling = tilingOf(source); tiling && tiling->Count() >= summit::kMaxTiles)
+        return "A tiling has at most four tabs.";
+    Tab& tab = newTab(url, false, &source);
+    auto error = tile(tab, source, summit::TileSide::Right);
+    if (error.empty() && follower) {
+        setFollower(source, true);
+        if (const auto* tiling = tilingOf(source); !tiling || !tiling->leader)
+            return "Follower mode is for two tiles.";
+    }
+    return error;
+}
+
 std::vector<summit::WindowSession::Tiling> Window::sessionTilings() const
 {
     std::vector<summit::WindowSession::Tiling> saved;

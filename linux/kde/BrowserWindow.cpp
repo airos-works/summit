@@ -2180,7 +2180,17 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         QString address = qt(url);
         menu->addAction(open, this, [this, address] { m_model->newTab(address.toStdString(), false, selectedTab()); });
         if (open.contains(QLatin1String("Link")))
+        {
             menu->addAction(QStringLiteral("Open Link in New Window"), this, [this, address] { openInNewWindow(address); });
+            // Tab tiling (#336).
+            for (bool follower : { false, true }) {
+                menu->addAction(follower ? QStringLiteral("Open Link in Tiled Follower Tab") : QStringLiteral("Open Link in Tiled Tab"), this,
+                    [this, address, follower] {
+                        if (auto* tab = selectedTab())
+                            tileWithMessage(m_model->openTiled(*tab, address.toStdString(), follower));
+                    });
+            }
+        }
         menu->addAction(save, this, [view, address] {
             browser().noteUserGesture();
             webkit_web_view_download_uri(view, address.toUtf8().constData());

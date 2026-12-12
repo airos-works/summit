@@ -387,6 +387,9 @@ public:
     bool moveTileSplitter(Tab&, size_t index, float position, const summit::TileRect& area);
     // Follower mode (links clicked in tab load in the next tile).
     bool setFollower(Tab& leader, bool on);
+    // A link in a new tab tiled to the right of source (Open Link in Tiled
+    // Tab), with source leading it in follower mode if asked.
+    std::string openTiled(Tab& source, const std::string& url, bool follower);
     // The session's form: tiles as indices into tabs.
     std::vector<summit::WindowSession::Tiling> sessionTilings() const;
     void restoreTilings(const std::vector<summit::WindowSession::Tiling>&);

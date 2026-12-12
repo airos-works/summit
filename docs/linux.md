@@ -435,6 +435,8 @@ a tab beside one side of another.
     Previous Tab, Untile, Side by Side, Stacked, Grid, Next Tile, Previous
     Tile and Follower Mode.
   - Ctrl+Alt+] and Ctrl+Alt+[ move between tiles.
+  - The link menu has **Open Link in Tiled Tab** and **Open Link in Tiled
+    Follower Tab**.
 - **Focus.** The selected tab is the focused tile, with a ring in the
   accent colour, and the toolbar follows it. A press in another tile focuses
   that tile first.
@@ -465,7 +467,6 @@ a tab beside one side of another.
 - **Not on Linux yet.** These air/OS features are missing:
   - Dragging a tab from the strip onto the page.
   - Tile Group.
-  - Open Link in Tiled Tab.
 
 ## Profiles
 
