@@ -1328,6 +1328,21 @@ Measured on 30 November 2026:
   saves ~165 ms of a 108 ms press. `SUMMIT_NET_TRACE=1` in summit.env logs
   a main-frame load's steps (cache, socket events, preconnects, headers)
   to logcat tag SummitNet.
+- Phone scroll bars (13 Dec 2026). A tap reaches the page as simulated
+  mouse events, and WebKit's overlay scroll bars took those for a mouse
+  arriving: they faded in over a second and out over three after a 2 s
+  delay, each step repainting the bars (Adwaita painter, a Skia save
+  layer) and making a rendering update and a scrolling-tree commit. So
+  every tap cost ~4 s of 60 fps updates, on the page being left too while
+  the next one loaded (25 updates and 24 composites in the 4 s after a
+  tap on a static page; now 3 and 1). On Android the bars now behave as
+  Chrome's (ScrollbarsControllerGeneric.cpp, USE(SUMMIT)): shown only
+  for scrolling, at once, fading out 0.5 s after it in 250 ms; not for
+  mouse movement or a page being shown. First paint is unchanged; the
+  saving is CPU and battery after each tap. Tried and backed out: keeping
+  a busy timer's GLib source across stops (to save the timerfd syscalls
+  of each restart) made Wikipedia's first paint ~45 ms slower in an A/B
+  (12 rounds each), cause not found.
 - Foldables and tablets (1 Dec 2026, API 36 Pixel 9 Pro Fold and
   2560x1600 tablet emulators, daaaf5a6): unfolding switches to the tab
   strip and back, and the pages stay. The page keeps the paragraph being

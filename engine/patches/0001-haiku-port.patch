@@ -53531,14 +53531,32 @@ index 5d0d7711b84a9ed539167c922cbb5252579649c5..8e8cde7991bb47fa6d80bc8745e89c08
      void updateLicense(const String&, LicenseType, Ref<SharedBuffer>&&, LicenseUpdateCallback&&) final;
      void loadSession(LicenseType, const String&, const String&, LoadSessionCallback&&) final;
 diff --git a/Source/WebCore/platform/generic/ScrollbarsControllerGeneric.cpp b/Source/WebCore/platform/generic/ScrollbarsControllerGeneric.cpp
-index adf46331029f327d25300dad93080554eb57f2ff..2d2f1d9b5e934b47edcdc31bfc2114659f9aed6d 100644
+index adf46331029f327d25300dad93080554eb57f2ff..6deea0125cf94a742615f7086a4a672acabb76f4 100644
 --- a/Source/WebCore/platform/generic/ScrollbarsControllerGeneric.cpp
 +++ b/Source/WebCore/platform/generic/ScrollbarsControllerGeneric.cpp
-@@ -161,6 +161,21 @@ void ScrollbarsControllerGeneric::showOverlayScrollbars()
+@@ -34,8 +34,17 @@
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++// Phone scroll bars, as Chrome's on Android: they show only while the page scrolls (at once) and
++// fade out quickly. Each step of the fade repaints the bars and makes a rendering update; with the
++// desktop timings a tap (whose simulated mouse events showed the bars) cost about four seconds of
++// updates at 60 fps, on the page being left too while the next one loaded.
++static const Seconds overflowScrollbarsAnimationDuration { 250_ms };
++static const Seconds overflowScrollbarsAnimationHideDelay { 500_ms };
++#else
+ static const Seconds overflowScrollbarsAnimationDuration { 1_s };
+ static const Seconds overflowScrollbarsAnimationHideDelay { 2_s };
++#endif
+ 
+ std::unique_ptr<ScrollbarsController> ScrollbarsController::create(ScrollableArea& scrollableArea)
+ {
+@@ -161,6 +170,21 @@ void ScrollbarsControllerGeneric::showOverlayScrollbars()
      if (!m_horizontalOverlayScrollbar && !m_verticalOverlayScrollbar)
          return;
  
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && OS(ANDROID))
 +    // Overlay scroll bars show at once, as macOS's and GTK 4's do, and
 +    // only fade away. Faded in over a second, the frame in which a page
 +    // scrolled had none: a view transition started then pictured the
@@ -53556,6 +53574,45 @@ index adf46331029f327d25300dad93080554eb57f2ff..2d2f1d9b5e934b47edcdc31bfc211465
      m_overlayScrollbarAnimationSource = m_overlayScrollbarAnimationCurrent;
      m_overlayScrollbarAnimationTarget = 1;
      if (m_overlayScrollbarAnimationTarget != m_overlayScrollbarAnimationCurrent) {
+@@ -185,13 +209,20 @@ void ScrollbarsControllerGeneric::hideOverlayScrollbars()
+     if (m_overlayScrollbarAnimationTarget == m_overlayScrollbarAnimationCurrent)
+         return;
+     m_overlayScrollbarAnimationStartTime = MonotonicTime::now() + overflowScrollbarsAnimationHideDelay;
++#if USE(SUMMIT) && OS(ANDROID)
++    m_overlayScrollbarAnimationEndTime = m_overlayScrollbarAnimationStartTime + overflowScrollbarsAnimationDuration;
++#else
+     m_overlayScrollbarAnimationEndTime = m_overlayScrollbarAnimationStartTime + overflowScrollbarsAnimationDuration + overflowScrollbarsAnimationHideDelay;
++#endif
+     m_overlayScrollbarAnimationTimer.startOneShot(overflowScrollbarsAnimationHideDelay);
+ }
+ 
+ void ScrollbarsControllerGeneric::mouseEnteredContentArea()
+ {
++#if !(USE(SUMMIT) && OS(ANDROID))
++    // On Android mouse events are nearly always a tap's simulated ones: the bars show for scrolling only.
+     showOverlayScrollbars();
++#endif
+ }
+ 
+ void ScrollbarsControllerGeneric::mouseExitedContentArea()
+@@ -201,12 +232,17 @@ void ScrollbarsControllerGeneric::mouseExitedContentArea()
+ 
+ void ScrollbarsControllerGeneric::mouseMovedInContentArea()
+ {
++#if !(USE(SUMMIT) && OS(ANDROID))
+     showOverlayScrollbars();
++#endif
+ }
+ 
+ void ScrollbarsControllerGeneric::contentAreaDidShow()
+ {
++#if !(USE(SUMMIT) && OS(ANDROID))
++    // Chrome on Android does not flash the bars when a page is shown.
+     showOverlayScrollbars();
++#endif
+ }
+ 
+ void ScrollbarsControllerGeneric::contentAreaDidHide()
 diff --git a/Source/WebCore/platform/graphics/Color.h b/Source/WebCore/platform/graphics/Color.h
 index 5cd5de92ab14853d28c5b51fdf6f5ea9cf4d5b52..cb7eb39270e8af15998f8e9606c1709d5cebb2ec 100644
 --- a/Source/WebCore/platform/graphics/Color.h
