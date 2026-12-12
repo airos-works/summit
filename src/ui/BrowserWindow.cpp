@@ -1199,7 +1199,9 @@ static BrowserWindow::AccessibilityAids ReadAccessibilityAids(SharedProfile& sha
         return BrowserWindow::AccessibilityAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast, profile.minimumFontSize,
             profile.overrideColors, profile.httpsFirst,
             profile.preloadPages && !privateWindow && profile.contentBlocking != "aggressive",
-            profile.deviceAccess && !privateWindow, WebRTCIPPolicyInForce(profile, privateWindow), ExtensionNamespaces::FontSettingsKey() };
+            // Private windows keep the device objects (a page would see their
+            // absence, #533); the engine gives them no devices there (#470).
+            profile.deviceAccess, WebRTCIPPolicyInForce(profile, privateWindow), ExtensionNamespaces::FontSettingsKey() };
     });
 }
 

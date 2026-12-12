@@ -44,13 +44,17 @@ private session lasts). So:
 
 The salt reaches the engine with the navigation's website policies
 (`WebsitePoliciesData::noiseInjectionHashSalt`, then the `DocumentLoader`, then
-`Document::noiseInjectionHashSalt()`), and workers get it from their document.
+`Document::noiseInjectionHashSalt()`), and workers get it from their document:
+dedicated workers directly, shared workers from the page that starts them
+(`WorkerInitializationData::noiseInjectionHashSalt`, #538), so the page, its
+dedicated workers and its shared workers read the same values. Service workers
+still get a salt of their own (#538 stays open for them).
 Salt 0 means "no noise" to the canvas code, so it is never used.
 
 | API | Noise |
 | --- | --- |
 | 2D canvas `getImageData`, `toDataURL`, `toBlob` | WebKit's noise injection: pixels of the drawn (dirty) area change by ±1 in one channel, chosen by a hash of the salt and the pixel |
-| `measureText` | width and the bounding box ×(1 ± a few 10⁻⁵), fixed for the salt |
+| `measureText` | width and the bounding box ± 1 or 2 64ths of a pixel, by the salt, the string and the font size (#536): the same text reads the same on a site, and the ratio of two measurements differs between sites (a factor, as before, cancelled out of a ratio). Whole numbers (emoji, monospaced runs at whole sizes) stay whole, as an engine gives them |
 | WebGL `readPixels` of the canvas's own drawing buffer (RGBA, UNSIGNED_BYTE) | one pixel in four (by a hash of salt, position and colour) changes by ±1 in one channel; transparent pixels are left alone. Framebuffers the page made (GPU picking, computed results) read exactly |
 | WebGL and WebGPU canvas export | WebKit's full-buffer noise |
 | WebGPU buffer read-back (`mapAsync`) after `copyTextureToBuffer` from a texture of any uncompressed format | as `readPixels` (8-bit), low bits (other formats) |
@@ -94,22 +98,27 @@ has a Vulkan driver; Hardened mode turns it off, as it does WebGL.
 
 | Value | Protected page sees |
 | --- | --- |
-| Fonts | only the Noto families of Haiku's own font packages (`/boot/system/data/fonts`) and Summit's emoji fonts, plus the generic families, which resolve to their Noto candidates. Applies to CSS, `local()` in `@font-face`, `document.fonts.check()` and canvas text (also on canvases outside the document and in workers). Web fonts work as before. |
+| Fonts | only the Noto families of Haiku's own font packages (`/boot/system/data/fonts`) and Summit's emoji fonts, plus the generic families, which resolve to their Noto candidates (never the user's interface font, #535), and the common web and Mac names (Arial, Helvetica, Verdana, Tahoma, Trebuchet MS, Geneva, Times New Roman, Georgia, Palatino, Courier New, Menlo, Monaco, Andale Mono, `-apple-system`, `BlinkMacSystemFont`), which resolve to the generic family they look like (#532; also unprotected, after the font itself where one is installed). Applies to CSS, `local()` in `@font-face`, `document.fonts.check()` and canvas text (also on canvases outside the document and in workers). Web fonts work as before. |
 | `navigator.hardwareConcurrency` | 8 |
 | `AudioContext.sampleRate` (unless the page asks for a rate) | 48000; the output is resampled to the device's own rate (192 kHz on the X399's card) |
-| `screen.*`, `outerWidth/Height`, `screenX/Y`, `availLeft/Top`, `device-width` media queries | the page's window: the screen is the window's size, at 0,0 (WebKit's screen fingerprinting protections) |
+| `screen.*`, `outerWidth/Height`, `screenX/Y`, `availLeft/Top`, `device-width` media queries | the page's window: the screen is the window's size, at 0,0 (WebKit's screen fingerprinting protections), in frames too (#537: WebKit answered a frame with its own size, 0 x 0 in a frame just inserted) |
+| System font keywords (`font: menu`, `caption`, ..., unstyled form controls) | a default install's: Noto Sans, 12px (10px for `-webkit-mini-control`), whatever font and size the user chose in Appearance (#535) |
 | `navigator.languages`, `Accept-Language` | the first language only (`en-AU,en;q=0.9` for an `en-AU` user). WebKit already reported one language to scripts; the header used to list them all. Private windows send the same: a generic `en-US` would give sites the wrong language and is itself rare outside the US |
 | `speechSynthesis.getVoices()` | the voices of the user's language (else the default voice) |
 | WebGL `VENDOR`/`RENDERER`, `UNMASKED_*` | "WebKit", "WebKit WebGL", "Apple Inc.", "Apple GPU" (as WebKit reports everywhere) |
 | WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 25 WebGL 1 and 2 extensions, where the GPU has them |
 | WebGPU `GPUAdapterInfo` | empty vendor, architecture, device and description |
-| `navigator.platform`, `navigator.vendor` | the user agent's: a Chrome-on-Windows preset (#123) reports `Win32` and `Google Inc.`, Firefox on macOS `MacIntel` and an empty vendor, Summit's own agent `Haiku` and `Apple Computer, Inc.` (in workers too; also without protection, because they must agree with the user agent anyway) |
+| `navigator.platform`, `navigator.vendor` | the user agent's: a Chrome-on-Windows preset (#123) reports `Win32` and `Google Inc.`, Firefox on macOS `MacIntel` and an empty vendor, Summit's own agent (which says "Macintosh; Intel Haiku") `MacIntel` (#531: `Haiku` contradicted the agent's Mac token) and `Apple Computer, Inc.` (in workers too; also without protection, because they must agree with the user agent anyway) |
 | WebGL limits (#465): `MAX_TEXTURE_SIZE`, `MAX_VIEWPORT_DIMS`, uniform and varying vectors, texture units, point and line ranges, WebGL 2's block, sample and component limits | Safari-on-Apple-silicon values (16384, 1024, 30, 16/32, [1, 511], [1, 1]; WebGL 2 mostly its guaranteed minimums), or the GPU's own where lower |
 | `getShaderPrecisionFormat` (#465) | 127/127/23 for floats and 31/30/0 for integers, every precision |
 | WebGPU features, limits, subgroup sizes (#465) | 9 common features; each limit rounded down to a power of two but not under its default (Chrome's tiers do the same); alignments 256; subgroups 4 to 128 |
 | Generic Sensor API, `devicemotion`, `deviceorientation` | readings rounded as Chromium rounds them: 0.1 m/s², 0.1 °/s, 1 µT, 0.001 of a quaternion, so a sensor's calibration error does not identify the device |
 
-Already so without protection: `navigator.deviceMemory` and `userAgentData`
+Already so without protection: `screen.colorDepth` and `pixelDepth` are 24,
+as in every other browser (#534; the 32-bit screen modes' alpha byte is not
+colour), and the speech voices' `voiceURI` is the voice's name, as in Chrome
+(#539; it was an address that named Summit).
+`navigator.deviceMemory` and `userAgentData`
 are not exposed, `enumerateDevices()` gives no labels or ids before a
 permission is granted, and gamepads appear only after input.
 
@@ -192,7 +201,7 @@ and `fingerprinters`. The Privacy Report counts "Fingerprinting attempts seen" (
   controlled by WebDriver.
 - **WebCore**, all under `USE(SUMMIT)`:
   - `Document::noiseInjectionHashSalt` (salt from the main frame's loader);
-  - CanvasNoiseInjection (`addReadbackNoise`, `measurementNoiseFactor`).
+  - CanvasNoiseInjection (`addReadbackNoise`, `measurementNoiseOffset`).
     WebKit's own 2D noise (`postProcessPixelBufferResults`) now skips pixels
     it would leave as they are: those whose bounding neighbours are within 1
     of them, which makes flat areas 6 times cheaper. The output is identical,
@@ -326,10 +335,16 @@ cool-downs:
   Safari's user agent on macOS instead, and `platform` (`MacIntel`) follows
   it; a user agent preset (#123) is left as chosen. Pages told "Mac" take
   shortcuts from the Command key (`metaKey`), so on every page whose user
-  agent names a Mac (Blend in or a Mac preset) Haiku's keys arrive as a
-  Mac's: Command as `metaKey`, Control as `ctrlKey`, Option as `altKey`
-  (`WebPage::keyEvent`, `frameSeesMacHaiku` in `EditingCommandsHaiku.h`);
-  elsewhere Command stays `ctrlKey` as before. Text editing (copy, paste,
+  agent names a Mac (Summit's own agent, which says "Macintosh; Intel
+  Haiku" so that sites take it for desktop Safari, Blend in or a Mac
+  preset) `navigator.platform` is `MacIntel` (#531) and Haiku's keys arrive
+  as a Mac's: Command as `metaKey`, Control as `ctrlKey`, Option as `altKey`
+  (`WebPage::keyEvent`, `frameSeesMacHaiku` in `EditingCommandsHaiku.h`).
+  Before #531 the default agent said Mac while `platform` said `Haiku` and
+  Command came as `ctrlKey`: editors that read the platform (CodeMirror,
+  ProseMirror) and those that read the agent (VS Code) disagreed about
+  which key was Command. Only another system's preset keeps Command as
+  `ctrlKey`. Text editing (copy, paste,
   undo, word moves) uses the same physical keys either way, and Summit's own
   shortcuts are untouched (the browser keeps the event it sent). That
   removes the reason Blend in was off by default; whether to turn it on is

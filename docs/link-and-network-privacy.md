@@ -580,7 +580,12 @@ From the privacy audit of 5 December 2026 (#406).
   websites ask to use USB, HID and Bluetooth devices* (on, for WebHID
   keyboards and headsets and Zoom). Off, `navigator.usb`, `navigator.hid` and
   `navigator.bluetooth` (and their interfaces) are not there at all. Private
-  and Tor windows never have them (preferences `WebUSBEnabled`,
+  windows have the objects as a normal window does (#533: their absence told
+  a page it was in a private window, `'usb' in navigator`), but reach no
+  device: the chooser finds nothing (`requestDevice()` rejects with
+  `NotFoundError`), `getDevices()` is empty and no device is ever granted
+  (`WebView::usbRequest` and `bluetoothRequest` answer for a private
+  context). Tor windows never have them (preferences `WebUSBEnabled`,
   `WebHIDEnabled`, `WebBluetoothEnabled`; page setting `deviceAPIs`).
 - **WebRTC IP handling** (#339): Preferences › Privacy › *WebRTC may use*:
   *Every network connection* (every interface), *The main connection* (the
