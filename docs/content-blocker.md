@@ -52,7 +52,14 @@ any. A private window's choices last for its session only. The MCP tool
     is hidden only if it loads or links to another site, or is empty).
   - *Aggressive*: the network rules apply to first-party requests too, and
     the generic hiding rules hide what they match on every site.
-  - *Off*: nothing is blocked; extensions are not affected.
+  - *Off*: nothing is blocked in normal windows; extensions are not
+    affected. Private and Tor windows still block at Standard (#463): at Off
+    the lists are looked up, or compiled, when the first private or Tor
+    window opens and are in use while one is open (#559; normal windows'
+    pages leave every list off). The first private page may load unblocked
+    while they are made. While the lists are in use, normal windows' loads
+    the engine chooses no lists for (service workers, pages that are not web
+    addresses) can meet them.
 - **Hide cookie notices** (on by default, EasyList – Cookie Notices: notices
   are hidden, never answered), and the optional **Hide social media buttons
   and sign-in prompts**, **Hide newsletter and open-in-app pop-ups** and

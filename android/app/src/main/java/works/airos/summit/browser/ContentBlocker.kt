@@ -13,6 +13,7 @@ object ContentBlockerNative {
   @JvmStatic external fun start(assets: android.content.res.AssetManager, directory: String, level: String, languages: String): Boolean
   @JvmStatic external fun setLevel(level: String)
   @JvmStatic external fun setSessionSitePolicy(session: Long, policy: String, site: String, value: Int)
+  @JvmStatic external fun setPrivateSessions(open: Boolean)
   @JvmStatic external fun status(): String
   @JvmStatic external fun lists(): String
   @JvmStatic external fun setListEnabled(name: String, enabled: Boolean)
@@ -32,7 +33,7 @@ object ContentBlockerNative {
   @JvmStatic external fun pageStarted(page: Long, url: String)
   @JvmStatic external fun pageProtections(page: Long): String
   @JvmStatic external fun embedsScript(): String
-  @JvmStatic external fun embedsStopped(site: String): Boolean
+  @JvmStatic external fun embedsStopped(site: String, privateTab: Boolean): Boolean
   @JvmStatic external fun allowEmbeds(site: String, always: Boolean, frames: Array<String>): Boolean
   @JvmStatic external fun forgetEmbeds(site: String)
 
@@ -75,11 +76,18 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     val session = context.networkSessionHandle
     sessions[session] = raiseOnly
     if (running) giveSitePolicies(session, raiseOnly)
+    if (raiseOnly) privateSessionsChanged()
   }
 
   /** A private or Tor context is about to be destroyed. */
   fun contextEnded(context: WebContext) {
-    sessions.remove(context.networkSessionHandle)
+    if (sessions.remove(context.networkSessionHandle) == true) privateSessionsChanged()
+  }
+
+  // Private and Tor sessions block at least at Standard (#463), also at Off (#559): the lists are in use while one
+  // exists, and the normal session's "*" 0 leaves them off for its pages.
+  private fun privateSessionsChanged() {
+    if (running) ContentBlockerNative.setPrivateSessions(sessions.values.any { it })
   }
 
   private fun start() {
@@ -95,6 +103,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       return
     }
     running = true
+    privateSessionsChanged()
   }
 
   fun level(): String = SummitCore.setting("contentBlocking").ifEmpty { "standard" }
@@ -182,7 +191,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
           reply.reply(if (ContentBlockerNative.allowEmbeds(site, type == "always" && !tab.private, frames)) "ok" else "no")
         }.start()
       } else {
-        reply.reply(if (!choices.optBoolean("off") && ContentBlockerNative.embedsStopped(site)) "on" else "off")
+        reply.reply(if (!choices.optBoolean("off") && ContentBlockerNative.embedsStopped(site, tab.private || tab.tor)) "on" else "off")
       }
     }
   }

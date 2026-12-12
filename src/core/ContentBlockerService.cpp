@@ -164,6 +164,22 @@ void ContentBlockerService::SetLevel(Level level)
     fWake.notify_all();
 }
 
+void ContentBlockerService::SetPrivateSessions(bool open)
+{
+    if (fPrivateSessions.exchange(open) == open || fLevel.load() != Level::Off) return;
+    {
+        // At Off: the lists come into use or go.
+        std::lock_guard lock(fMutex);
+        fListsChanged = true;
+    }
+    fWake.notify_all();
+}
+
+bool ContentBlockerService::ListsWanted() const
+{
+    return fLevel.load() != Level::Off || fPrivateSessions.load();
+}
+
 void ContentBlockerService::UpdateNow(const std::string& name)
 {
     {
@@ -777,7 +793,7 @@ void ContentBlockerService::Apply()
 {
     // Called with fMutex held.
     std::vector<std::string> identifiers;
-    if (fLevel.load() != Level::Off) {
+    if (ListsWanted()) {
         for (const auto& spec : kGroups) {
             auto compiled = fCompiled.find(contentblocker::GroupPrefix(spec.group));
             if (compiled != fCompiled.end())
@@ -1002,7 +1018,7 @@ void ContentBlockerService::SendTrackerHosts(std::unique_lock<std::mutex>& lock)
 {
     fTrackerHostsPending = false;
     std::vector<std::string> texts;
-    if (fLevel.load() != Level::Off) {
+    if (ListsWanted()) {
         for (const auto& list : EnabledLists()) {
             const Group group = contentblocker::GroupOf(list.category);
             if (group != Group::Main && group != Group::Cname)
@@ -1196,8 +1212,9 @@ void ContentBlockerService::Run()
     int64_t next = Now() + kFirstCheckDelay;
     while (!fStopping) {
         // Load the saved lists into this engine on first use, including
-        // when the browser started with blocking off.
-        if (restorePending && fLevel.load() != Level::Off) {
+        // when the browser started with blocking off (then when it is
+        // turned on or a private or Tor session opens, #559).
+        if (restorePending && ListsWanted()) {
             restorePending = false;
             if (UseCompiled(lock)) {
                 IndexLists(lock);
@@ -1206,7 +1223,7 @@ void ContentBlockerService::Run()
         }
         if (rebuild && Now() >= rebuildAt) {
             rebuild = false;
-            if (fLevel.load() == Level::Off) {
+            if (!ListsWanted()) {
                 Apply();
                 fListsChanged = false;
             } else {
@@ -1250,7 +1267,7 @@ void ContentBlockerService::Run()
         if (!fUpdateRequested && Now() < next) continue;
         const bool requested = std::exchange(fUpdateRequested, false);
         const std::string only = std::exchange(fUpdateOnly, std::string());
-        if (fLevel.load() == Level::Off && !requested) {
+        if (!ListsWanted() && !requested) {
             next = Now() + 3600;
             continue;
         }

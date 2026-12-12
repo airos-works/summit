@@ -1628,6 +1628,8 @@ void Browser::endPrivateBrowsing()
     fAllowedCertificates[1].clear();
     if (fExtensions)
         fExtensions->privateSessionCreated(nullptr);
+    if (fProtections)
+        fProtections->privateSessionsChanged();
 }
 
 // ---------------------------------------------------------------- Tor windows (#556)
@@ -1726,6 +1728,8 @@ void Browser::endTorBrowsing()
     if (fTorSession)
         g_message("Summit: the last Tor window closed: Tor session ended");
     g_clear_object(&fTorSession);
+    if (fProtections)
+        fProtections->privateSessionsChanged();
     fAllowedCertificates[2].clear();
     fTorGenerations.clear();
     fTorSecret.clear();

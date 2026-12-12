@@ -306,7 +306,8 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
             }
             return;
         }
-        const bool on = mainFrame && !site.empty() && blocker.CurrentLevel() != contentblocker::Level::Off && blocker.SwitchOn("embeds")
+        // Private and Tor tabs block also at Off (#559).
+        const bool on = mainFrame && !site.empty() && (blocker.CurrentLevel() != contentblocker::Level::Off || Unrecorded(*tab)) && blocker.SwitchOn("embeds")
             && !blocker.EmbedsAllowed(site) && !ShieldChoicesFor(site, Unrecorded(*tab)).shields.off;
         reply = on ? "on" : "off";
     } else if (tab && name == "summitPopups") {

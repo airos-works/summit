@@ -2196,7 +2196,15 @@ private:
         // Private windows never ask to visit off the record (#345).
         context->SetSitePermission("request-otr", "*", 0);
         fPrivateContext = std::move(context);
+        GivePrivateSessionsToBlocker();
         return fPrivateContext;
+    }
+    // Private and Tor windows block at least at Standard (#463): at Off the
+    // blocker's lists are in use while any private or Tor session is open
+    // (#559); the normal context's "*" 0 leaves them off for its pages.
+    void GivePrivateSessionsToBlocker()
+    {
+        summit::ContentBlockerService::Shared().SetPrivateSessions(fPrivateContext || fTorContext || !fOffTheRecord.empty());
     }
     // What a private session's context is given (private windows', and an
     // off-the-record visit's, #345): its downloads, the trusted
@@ -2263,6 +2271,7 @@ private:
                 token = ++fNextOffTheRecord;
                 summit::AddOffTheRecordContext(token, context);
                 fOffTheRecord.emplace(token, OffTheRecordSession { context, std::move(permissions) });
+                GivePrivateSessionsToBlocker();
                 ApplyExtensionPrivacy();
                 std::fprintf(stderr, "Summit: off-the-record session %llu made\n", static_cast<unsigned long long>(token));
             }
@@ -2280,6 +2289,7 @@ private:
         if (found == fOffTheRecord.end()) return;
         auto session = std::move(found->second);
         fOffTheRecord.erase(found);
+        GivePrivateSessionsToBlocker();
         if (auto listener = fDownloadListeners.find(session.context.get()); listener != fDownloadListeners.end())
             listener->second->Deactivate();
         if (session.permissions) RemoveHandler(session.permissions.get());
@@ -2331,6 +2341,7 @@ private:
         AddHandler(fTorSitePermissions.get());
         context->SetPermissionListener(BMessenger(fTorSitePermissions.get()));
         fTorContext = std::move(context);
+        GivePrivateSessionsToBlocker();
         fTorSecret = summit::tor::NewSecret();
         fTorGenerations.clear();
         GiveTorNetworkSettings();
@@ -3450,6 +3461,7 @@ private:
             fPrivateContext->CancelAllDownloads();
         }
         fRetiredPrivateContexts.push_back(std::move(fPrivateContext));
+        GivePrivateSessionsToBlocker();
         ReleaseRetiredPrivateContexts();
 #endif
     }

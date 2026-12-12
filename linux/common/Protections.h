@@ -51,6 +51,9 @@ public:
     // A network session was made (the normal, private or Tor one): its
     // fingerprinting and content blocker choices.
     void sessionCreated(WebKitNetworkSession*);
+    // The private or Tor session was made or ended: at Off the blocker's
+    // lists are in use while one exists (#559).
+    void privateSessionsChanged();
     // Preferences changed: the blocker's level and fingerprinting protection
     // for the pages loaded from now on.
     void apply();

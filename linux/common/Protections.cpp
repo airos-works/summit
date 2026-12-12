@@ -563,7 +563,8 @@ void Protections::embedsMessage(WebKitUserContentManager* manager, JSCValue* val
         }).detach();
         return;
     }
-    const bool on = self->fStarted && blocker.CurrentLevel() != blocker::Level::Off && blocker.SwitchOn("embeds")
+    // Private and Tor tabs block also at Off (#559).
+    const bool on = self->fStarted && (blocker.CurrentLevel() != blocker::Level::Off || tab->isPrivate()) && blocker.SwitchOn("embeds")
         && !blocker.EmbedsAllowed(site) && !self->fBrowser.profile().ShieldChoices(site).shields.off;
     answer(on ? "on" : "off");
 }
@@ -793,6 +794,16 @@ void Protections::sessionCreated(WebKitNetworkSession* session)
             webkit_summit_fingerprinting_set_site_policy(session, site.c_str(), value);
     }
     giveBlockerChoices(session);
+    if (webkit_network_session_is_ephemeral(session))
+        privateSessionsChanged();
+}
+
+void Protections::privateSessionsChanged()
+{
+    // Private and Tor sessions block at least at Standard (#463), also at
+    // Off (#559): the normal session's "*" 0 leaves the lists off for its
+    // pages.
+    summit::ContentBlockerService::Shared().SetPrivateSessions(fBrowser.existingSession(true) || fBrowser.existingTorSession());
 }
 
 void Protections::apply()

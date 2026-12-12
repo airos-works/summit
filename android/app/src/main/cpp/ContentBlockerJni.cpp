@@ -395,6 +395,13 @@ SUMMIT_BLOCKER_JNI(void, setLevel)(JNIEnv* env, jclass, jstring level)
         summit::ContentBlockerService::Shared().SetLevel(*parsed);
 }
 
+// Whether private or Tor sessions exist: at Off their pages still block at
+// Standard (#463), so the lists are in use while one does (#559).
+SUMMIT_BLOCKER_JNI(void, setPrivateSessions)(JNIEnv*, jclass, jboolean open)
+{
+    summit::ContentBlockerService::Shared().SetPrivateSessions(open);
+}
+
 // A site's choice ("content-blocker", "cookie-notices", "annoyances"...; site
 // "*" the default; -1 forgets it) in one engine context's network session
 // (#558: private and Tor sessions have their own), for the pages that load
@@ -462,10 +469,11 @@ SUMMIT_BLOCKER_JNI(jstring, embedsScript)(JNIEnv* env, jclass)
 
 // Whether a site's embeds are stopped (placeholders), when the blocker runs and
 // the site's shields are up: the switch is on and the site is not allowed.
-SUMMIT_BLOCKER_JNI(jboolean, embedsStopped)(JNIEnv* env, jclass, jstring site)
+// Private and Tor tabs block also at Off (#559).
+SUMMIT_BLOCKER_JNI(jboolean, embedsStopped)(JNIEnv* env, jclass, jstring site, jboolean privateTab)
 {
     auto& blocker = summit::ContentBlockerService::Shared();
-    return blocker.CurrentLevel() != summit::contentblocker::Level::Off && blocker.SwitchOn("embeds")
+    return (blocker.CurrentLevel() != summit::contentblocker::Level::Off || privateTab) && blocker.SwitchOn("embeds")
         && !blocker.EmbedsAllowed(ToString(env, site));
 }
 

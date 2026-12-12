@@ -100,6 +100,14 @@ public:
     void PageLoadStarted();
     void SetLevel(contentblocker::Level);
     contentblocker::Level CurrentLevel() const { return fLevel.load(); }
+    // Whether private or Tor sessions exist (#559). They block at least at
+    // Standard whatever the level (#463), so at Off the lists are looked up
+    // or compiled when the first one opens and are in use while any is
+    // open; the application gives normal sessions "*" = 0 (Off), which
+    // leaves every list off for their pages. Nothing changes at Standard
+    // and Aggressive. The first private page may load unblocked while the
+    // lists are made, as the first page after a start does.
+    void SetPrivateSessions(bool open);
     // Preferences › Privacy › Update Now: every list (name empty) or one.
     void UpdateNow(const std::string& name = { });
     // What Preferences shows (kept here by the application).
@@ -258,6 +266,9 @@ private:
     const contentblocker::Resources& Resources();
     // Waits for the engine's answer to request; false when it failed.
     bool WaitForEngine(std::unique_lock<std::mutex>&, uint64_t request, std::string& error, int64_t* size = nullptr, double* seconds = nullptr);
+    // Whether pages use the lists: the level is not Off, or private or Tor
+    // sessions exist (SetPrivateSessions).
+    bool ListsWanted() const;
     void Apply();
     void LoadSettings();
     void SaveSettings();
@@ -265,6 +276,7 @@ private:
     std::unique_ptr<ContentBlockerPlatform> fPlatform;
     std::filesystem::path fDirectory;
     std::atomic<contentblocker::Level> fLevel { contentblocker::Level::Standard };
+    std::atomic<bool> fPrivateSessions { false };
     std::atomic<bool> fStopping { false };
     // CNAME uncloaking's hosts wait for the first page load (#484).
     std::atomic<bool> fPageLoadStarted { false };

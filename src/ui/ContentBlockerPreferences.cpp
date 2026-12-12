@@ -458,7 +458,7 @@ void FilterListsWindow::Refresh()
     if (!fNote.empty()) text = fNote;
     else if (!status.error.empty()) text = status.error;
     else if (!status.activity.empty()) text = status.activity;
-    else if (status.level == Level::Off) text = "Blocking is off (Preferences › Privacy): the lists are not used.";
+    else if (status.level == Level::Off) text = "Blocking is off in normal windows (Preferences › Privacy); private and Tor windows block at Standard.";
     else if (status.active) text = Count(status.networkRules + status.hidingRules) + " rules in use.";
     else text = "The lists are not in use yet.";
     if (text != fStatus->Text()) fStatus->SetText(text.c_str());
