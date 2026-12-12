@@ -271,6 +271,19 @@ certificate exceptions and bounce tracking protection.
   counts the sites of the last 45 days' history as acted on, so that a
   sign-in provider a page redirects through is not forgotten at once. The
   state is in `~/.local/share/summit/bounce-sites.json`.
+- **Clear History and Website Data** (Preferences › Privacy, Ctrl+Shift+Delete)
+  clears the browsing history, cookies and website data, the cache
+  and the downloads list of a time range or of all time, in normal windows;
+  Preferences can also clear them when Summit quits. WebKit's soup cookie
+  store does not record when a cookie was set and clears cookies for all
+  time only, so for a range Summit removes all cookies of the sites visited
+  in it (from the history, read before it is cleared), except sites kept
+  signed in; cookies of other sites stay (#530). What is cleared from the
+  history, Forget This Site and a removed certificate exception also leave
+  the profile's backup copies (`profile.json.1` and the daily
+  `profile-backup-*.json` ones), and its damaged copies are deleted: the
+  profile is saved first, then the copies are scrubbed
+  (`Browser::saveAndScrub`, as air/OS's `SharedProfile`).
 - **Not on Linux yet: containers and browser profiles** (#106, #157). The
   profile already keeps the containers (`containers`, `containerProxies`)
   and `BrowserProfiles` reads `profiles.json`, so most of it is the

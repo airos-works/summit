@@ -351,6 +351,13 @@ public:
     bool saveProfile(std::string* error = nullptr);
     // Saves the profile soon (after changes that come in bursts, as visits).
     void saveSoon();
+    // Saves the profile now, then removes from its backup copies what
+    // removal removed from it (and deletes the damaged copies): for what
+    // was cleared or forgotten (#530).
+    void saveAndScrub(const std::function<void(summit::Profile&)>& removal);
+    // Removes the history of the last seconds since the epoch (0: all of it,
+    // with the recently closed tabs).
+    static std::function<void(summit::Profile&)> historyRemoval(int64_t since);
 
     const std::vector<std::unique_ptr<Window>>& windows() const { return fWindows; }
     Window& newWindow(bool isPrivate, WindowDelegate* delegate);
@@ -394,6 +401,9 @@ public:
     // Preferences › Privacy › Clear History and Website Data (#483): what was
     // recorded since (seconds since the epoch; 0: everything) in the normal
     // session. done(error) on the main loop ("" when it went).
+    // For a range, cookies go for the sites visited in it (all of theirs;
+    // WebKit's soup backend clears cookies for all time only), except sites
+    // kept signed in. History goes from the profile's backup copies too.
     struct ClearChoices {
         bool history = true, cookies = true, cache = true, downloads = false;
     };

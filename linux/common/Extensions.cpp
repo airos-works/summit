@@ -292,9 +292,10 @@ public:
     }
     void ClearHistory() override
     {
-        fBrowser.profile().history.clear();
-        fBrowser.profile().closedSessions.clear();
-        fBrowser.saveSoon();
+        // As the browser's own clearing: also from the profile's backup copies.
+        auto removal = Browser::historyRemoval(0);
+        removal(fBrowser.profile());
+        fBrowser.saveAndScrub(removal);
     }
 
 private:

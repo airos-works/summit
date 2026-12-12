@@ -770,6 +770,30 @@ bool Browser::saveProfile(std::string* error)
     return saved;
 }
 
+void Browser::saveAndScrub(const std::function<void(summit::Profile&)>& removal)
+{
+    // Saved first, as air/OS's SharedProfile does: the save makes the file
+    // it replaces profile.json.1 (#93), with what was just removed still in
+    // it. Then the backup copies (that one and the daily ones) forget the
+    // same, and the damaged copies go (Profile::ScrubBackups, #425).
+    saveProfile();
+    if (fProfileWritable)
+        summit::Profile::ScrubBackups(fProfilePath, removal);
+}
+
+std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since)
+{
+    // All time: every page, also those of older profiles that have no visit
+    // times, and the recently closed tabs (as air/OS's ClearHistory).
+    if (since <= 0) {
+        return [](summit::Profile& profile) {
+            profile.history.clear();
+            profile.closedSessions.clear();
+        };
+    }
+    return [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); };
+}
+
 void Browser::saveSoon()
 {
     if (fSaveSource)
@@ -1868,16 +1892,21 @@ std::vector<summit::TrustedCertificate> Browser::trustedCertificates()
 
 void Browser::removeTrustedCertificate(const std::string& host, const std::string& sha256)
 {
-    if (std::erase_if(fProfile.trustedCertificates, [&](const auto& entry) { return entry.host == host && entry.sha256 == sha256; }))
-        saveSoon();
+    // Also from the backup copies: a copy restored later would trust it again.
+    auto removal = [host, sha256](summit::Profile& profile) {
+        return std::erase_if(profile.trustedCertificates, [&](const auto& entry) { return entry.host == host && entry.sha256 == sha256; }) > 0;
+    };
+    if (removal(fProfile))
+        saveAndScrub(removal);
 }
 
 void Browser::removeAllTrustedCertificates()
 {
     if (fProfile.trustedCertificates.empty())
         return;
-    fProfile.trustedCertificates.clear();
-    saveSoon();
+    auto removal = [](summit::Profile& profile) { profile.trustedCertificates.clear(); };
+    removal(fProfile);
+    saveAndScrub(removal);
 }
 
 void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
@@ -2316,36 +2345,71 @@ void Browser::configurePage(Tab& tab)
 
 void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std::function<void(const std::string&)> done)
 {
+    // WebKit's soup cookie store does not know when a cookie was set: it
+    // clears cookies for all time only. For a range, the cookies of the
+    // sites visited in it go instead (read before the history goes), all of
+    // them, except those of sites kept signed in (as clearing on quit).
+    std::vector<std::string> visitedSites;
+    if (choices.cookies && since > 0) {
+        std::set<std::string> sites;
+        for (const auto& page : fProfile.history) {
+            if (page.visited >= since) {
+                if (auto site = webSite(page.url); !site.empty())
+                    sites.insert(std::move(site));
+            }
+        }
+        for (const auto& [site, shields] : fProfile.siteShields) {
+            if (shields.keepSignedIn)
+                sites.erase(site);
+        }
+        visitedSites.assign(sites.begin(), sites.end());
+    }
     if (choices.history) {
-        fProfile.ForgetVisitsSince(since);
+        auto removal = historyRemoval(since);
+        removal(fProfile);
         // The Privacy Report's counts say which sites were visited.
         fProtections->forgetStatisticsSince(since);
-        saveSoon();
-        saveProfile();
+        saveAndScrub(removal);
     }
     if (choices.downloads)
         fDownloads->clear();
     const unsigned types = DataTypes(choices.cookies, choices.cache);
-    if (!types) {
-        if (done)
-            done({ });
-        return;
+    // done once the engine finished every part, with the first error.
+    struct Pending {
+        int count = 1;
+        std::string error;
+        std::function<void(const std::string&)> done;
+        void finished(const std::string& message = { })
+        {
+            if (error.empty())
+                error = message;
+            if (--count == 0 && done)
+                done(error);
+        }
+    };
+    auto pending = std::make_shared<Pending>();
+    pending->done = std::move(done);
+    if (!visitedSites.empty()) {
+        ++pending->count;
+        clearWebsiteData(WEBKIT_WEBSITE_DATA_COOKIES, { }, std::move(visitedSites), [pending] { pending->finished(); });
     }
-    auto* manager = webkit_network_session_get_website_data_manager(session(false));
-    // WebKit removes what changed in the span up to now.
-    const int64_t now = NowSeconds();
-    GTimeSpan span = since > 0 && since < now ? static_cast<GTimeSpan>(now - since) * G_TIME_SPAN_SECOND : 0;
-    auto* callback = new std::function<void(const std::string&)>(std::move(done));
-    webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), span, nullptr,
-        [](GObject* object, GAsyncResult* result, gpointer data) {
-            std::unique_ptr<std::function<void(const std::string&)>> done(static_cast<std::function<void(const std::string&)>*>(data));
-            GError* error = nullptr;
-            webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
-            std::string message = error && error->message ? error->message : "";
-            g_clear_error(&error);
-            if (*done)
-                (*done)(message);
-        }, callback);
+    if (types) {
+        ++pending->count;
+        auto* manager = webkit_network_session_get_website_data_manager(session(false));
+        // WebKit removes what changed in the span up to now.
+        const int64_t now = NowSeconds();
+        GTimeSpan span = since > 0 && since < now ? static_cast<GTimeSpan>(now - since) * G_TIME_SPAN_SECOND : 0;
+        webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), span, nullptr,
+            [](GObject* object, GAsyncResult* result, gpointer data) {
+                std::unique_ptr<std::shared_ptr<Pending>> pending(static_cast<std::shared_ptr<Pending>*>(data));
+                GError* error = nullptr;
+                webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
+                std::string message = error && error->message ? error->message : "";
+                g_clear_error(&error);
+                (*pending)->finished(message);
+            }, new std::shared_ptr<Pending>(pending));
+    }
+    pending->finished();
 }
 
 std::vector<Browser::SavedPermission> Browser::savedPermissions()
@@ -2502,7 +2566,6 @@ void Browser::forgetSite(const std::string& site)
         std::erase_if(profile.trustedCertificates, [&](const auto& certificate) { return summit::RegistrableDomain(certificate.host) == site; });
     };
     forget(fProfile);
-    summit::Profile::ScrubBackups(fProfilePath, forget);
     fHttpAllowedSites.erase(site);
     fProtections->forgetBouncesSite(site);
     fProtections->forgetStatisticsSite(site);
@@ -2518,7 +2581,7 @@ void Browser::forgetSite(const std::string& site)
     fProtections->siteChanged(site);
     applyHardened();
     applyCrossSiteCookies();
-    saveProfile();
+    saveAndScrub(forget);
 }
 
 void Browser::clearOnQuit()
@@ -2529,14 +2592,18 @@ void Browser::clearOnQuit()
     const auto choices = fProfile.clearOnQuit;
     if (choices.empty())
         return;
+    std::function<void(summit::Profile&)> removal;
     if (choices.contains("history")) {
-        fProfile.ForgetVisitsSince(0);
+        removal = historyRemoval(0);
+        removal(fProfile);
         fProtections->forgetStatisticsSince(0);
-        summit::Profile::ScrubBackups(fProfilePath, [](summit::Profile& profile) { profile.ForgetVisitsSince(0); });
     }
     if (choices.contains("downloads"))
         fDownloads->clear();
-    saveProfile();
+    if (removal)
+        saveAndScrub(removal);
+    else
+        saveProfile();
     const unsigned types = DataTypes(choices.contains("cookies"), choices.contains("cache"));
     if (!types)
         return;
