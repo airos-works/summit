@@ -115,11 +115,17 @@ val linkPrivacyAssets = tasks.register<ContentBlockerAssets>("linkPrivacyAssets"
   source.set(rootProject.layout.projectDirectory.dir("../resources/link-privacy"))
   folder.set("link-privacy")
 }
+// Brave's Request-OTR list (resources/request-otr, MPL-2.0) under request-otr/ (OffTheRecord.kt, #345).
+val requestOtrAssets = tasks.register<ContentBlockerAssets>("requestOtrAssets") {
+  source.set(rootProject.layout.projectDirectory.dir("../resources/request-otr"))
+  folder.set("request-otr")
+}
 
 androidComponents {
   onVariants { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(contentBlockerAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(linkPrivacyAssets, ContentBlockerAssets::output)
+    variant.sources.assets?.addGeneratedSourceDirectory(requestOtrAssets, ContentBlockerAssets::output)
   }
 }
 

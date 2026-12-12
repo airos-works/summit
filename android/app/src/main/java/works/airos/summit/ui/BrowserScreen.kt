@@ -202,13 +202,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                   else {
                     PageHost(browser)
                     if (tab?.crashed == true) Crashed(tab)
+                    else PrivacyStatsCard(browser, tab)
                   }
                 }
               },
             )
           }
         }
-        browser.permissionPrompt?.let { PermissionDialog(browser, it) }
+        browser.permissionPrompt?.let { PermissionPromptDialog(browser, it) }
+        PrivacyReportHost(browser)
         browser.question?.let { question ->
           androidx.compose.material3.AlertDialog(
             onDismissRequest = { browser.answerQuestion(false) },
@@ -802,48 +804,6 @@ fun SheetAction(label: String, destructive: Boolean = false, onClick: () -> Unit
     Text(label, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge,
       color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
   }
-}
-
-private val permissionWords = mapOf(
-  "camera" to "use your camera",
-  "microphone" to "use your microphone",
-  "geolocation" to "know your location",
-  "notifications" to "show notifications",
-  "display" to "see your screen",
-  "storage-access" to "use its cookies and data on this site",
-  "clipboard" to "read the clipboard",
-)
-
-/** A site asks for a permission: Allow or Block, remembered for the site unless the tab is private. */
-@Composable
-private fun PermissionDialog(browser: Browser, prompt: Browser.PermissionPrompt) {
-  val kinds = prompt.permissions
-  val what = when {
-    "camera" in kinds && "microphone" in kinds -> "use your camera and microphone"
-    else -> kinds.firstNotNullOfOrNull { permissionWords[it] } ?: "use a feature of this device"
-  }
-  val canRemember = prompt.permissions.isNotEmpty() && !prompt.tab.private
-  // Off until the person ticks it (#485), as Chrome and Firefox; screen sharing and the clipboard are never kept
-  // (the profile does not take them).
-  var remember by remember(prompt) { mutableStateOf(false) }
-  // As air/OS's Tor windows: what is shared can show who you are.
-  val torWarning = if (prompt.tab.tor) "Sharing this can identify you, which Tor otherwise hides." else null
-  androidx.compose.material3.AlertDialog(
-    onDismissRequest = { browser.answerPermission(allow = false, remember = false) },
-    title = { Text("${prompt.site} wants to $what") },
-    text = if (canRemember) {
-      {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { remember = !remember }) {
-          androidx.compose.material3.Checkbox(checked = remember, onCheckedChange = { remember = it })
-          Text("Remember for this site")
-        }
-      }
-    } else if (torWarning != null) {
-      { Text(torWarning) }
-    } else null,
-    confirmButton = { TextButton(onClick = { browser.answerPermission(true, canRemember && remember) }) { Text("Allow") } },
-    dismissButton = { TextButton(onClick = { browser.answerPermission(false, canRemember && remember) }) { Text("Block") } },
-  )
 }
 
 /**

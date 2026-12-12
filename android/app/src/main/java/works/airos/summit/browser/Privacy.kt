@@ -108,6 +108,8 @@ class Privacy private constructor(private val appContext: Context, private val b
     if (started) return
     started = true
     loadLinkRules()
+    // Off-the-record visits' list (#345), read in the background before the first navigation.
+    OffTheRecord.get(browser, appContext)
     handler.postDelayed({ updateLinkLists() }, 180_000)
     PrivacyNative.loadBounces(bouncesFile)
     handler.postDelayed(bounceSweep, BOUNCE_SWEEP_MS)
@@ -157,6 +159,8 @@ class Privacy private constructor(private val appContext: Context, private val b
     val visitedSites = if (choices.cookies && since > 0) JSONArray(PrivacyNative.historySitesSince(since)) else JSONArray()
     if (choices.history) {
       PrivacyNative.forgetHistorySince(since)
+      // The privacy statistics go with the history, for the days the range touches (#342).
+      PrivacyReport.get(appContext).forgetSince(since)
       saveAndScrub("history", since.toString())
     }
     if (choices.downloads) browser.downloads.clearFinished()
@@ -203,6 +207,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     val hosts = JSONArray(PrivacyNative.shieldSitesOf(site))
     for (i in 0 until hosts.length()) browser.contentBlocker.changeShield("https://${hosts.getString(i)}/", "forget", 0)
     PrivacyNative.forgetSite("https://$site/")
+    PrivacyReport.get(appContext).forgetSite(site)
     saveAndScrub("site", site)
     browser.downloads.items.removeAll { it.state != "active" && PrivacyNative.domainOf(it.url) == site }
     val all = EnumSet.allOf(WebsiteDataType::class.java)
@@ -379,7 +384,11 @@ class Privacy private constructor(private val appContext: Context, private val b
   fun pageNavigation(tab: Tab, page: org.wpewebkit.wpeview.WebPage, url: String, method: String, mainFrame: Boolean,
     gesture: Boolean, redirect: Boolean): Boolean {
     if (httpsPageAction(tab, url)) return true
+    val offTheRecord = OffTheRecord.get(browser, appContext)
+    if (offTheRecord.pageAction(tab, url)) return true
     if (!mainFrame || !url.startsWith("http")) return false
+    // A site on the Request-OTR list asks first (#345).
+    if (offTheRecord.intercept(tab, page, url)) return true
     val current = page.url
     // A server redirect comes from where the navigation it follows went.
     val source = if (redirect) tab.lastNavigationTarget.ifEmpty { current } else current
@@ -403,6 +412,8 @@ class Privacy private constructor(private val appContext: Context, private val b
    */
   fun appNavigation(tab: Tab, url: String): String {
     if (!url.startsWith("http")) return url
+    // A site on the Request-OTR list asks first (#345).
+    OffTheRecord.get(browser, appContext).interceptApp(tab, url)?.let { return it }
     var target = url
     filterNavigation(tab, url, "")?.let { target = it }
     httpsOnlyAddress(tab, target)?.let { target = it }
@@ -462,6 +473,7 @@ class Privacy private constructor(private val appContext: Context, private val b
    */
   fun filterNavigation(tab: Tab, url: String, source: String): String? =
     PrivacyNative.filterNavigation(url, source, tab.private || tab.tor).ifEmpty { null }
+      ?.also { PrivacyReport.get(appContext).parametersStripped(tab) }
 
   /** Copy Clean Link and Share: the address without the tracking parameters the lists know. */
   fun cleanLink(url: String): String = if (url.startsWith("http")) PrivacyNative.cleanForSharing(url) else url

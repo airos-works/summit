@@ -42,7 +42,7 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
   }
   var sitePermissions by remember { mutableStateOf(false) }
   if (sitePermissions) {
-    SitePermissionsScreen(onDone = { sitePermissions = false })
+    SitePermissionsScreen(browser, onDone = { sitePermissions = false })
     return
   }
   Column(Modifier.fillMaxSize()) {
@@ -90,6 +90,8 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       // #529: HTTPS-Only, link tracking protection and bounce tracking (PrivacySettings.kt).
       HttpsOnlySetting(browser)
       LinkPrivacySettings(browser)
+      // #416 preloading, #342 privacy statistics (PrivacyReportScreen.kt).
+      PreloadAndReportSettings(browser)
       Toggle("Reduce motion", "reduceMotion")
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
       Toggle("Record where downloads came from", "recordDownloadOrigin",
@@ -526,6 +528,7 @@ private fun SecuritySettings(browser: Browser) {
   AndroidToggle("Lock private tabs when you leave Summit", AndroidSettings.LOCK_PRIVATE_TABS,
     if (screenLock) "They open again with your fingerprint, face or screen lock."
     else "Needs a screen lock (Android's Settings › Security).", enabled = screenLock)
+  if (screenLock) PrivateLockDelaySetting()
   AndroidToggle("Allow screenshots of private tabs", AndroidSettings.PRIVATE_SCREENSHOTS,
     "Off: private tabs cannot be captured and are blank in Recents.")
   if (BuildConfig.VERSION_CODE > 1 && !UpdateCheck.fromPlay(context)) {
@@ -538,59 +541,3 @@ private fun SecuritySettings(browser: Browser) {
       (if (installed == 0) "None are installed." else "$installed installed.") + " Applies when Summit starts again.",
     onChange = { UserCertificates.update(context) })
 }
-
-/** Settings › Site Permissions (#485): the answers sites were given, which can be removed (the site then asks again). */
-@Composable
-private fun SitePermissionsScreen(onDone: () -> Unit) {
-  var entries by remember { mutableStateOf(sitePermissionEntries()) }
-  Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Site Permissions", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
-      TextButton(onClick = onDone) { Text("Done") }
-    }
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-      if (entries.isEmpty()) {
-        Text("No site has a saved answer. Sites ask when they need your camera, microphone, location or notifications.",
-          color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
-      }
-      for ((origin, answers) in entries.groupBy { it.origin }.toSortedMap()) {
-        Text(SummitCore.shortAddress(origin), style = MaterialTheme.typography.titleSmall,
-          modifier = Modifier.padding(start = 16.dp, top = 12.dp))
-        for (entry in answers) {
-          Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${permissionNames[entry.permission] ?: entry.permission}: ${if (entry.allowed) "Allowed" else "Blocked"}",
-              modifier = Modifier.weight(1f))
-            TextButton(onClick = {
-              SummitCore.setSitePermission(entry.permission, entry.origin, "")
-              SummitCore.save()
-              entries = sitePermissionEntries()
-            }) { Text("Remove") }
-          }
-        }
-      }
-      if (entries.isNotEmpty()) {
-        TextButton(onClick = {
-          for (entry in entries) SummitCore.setSitePermission(entry.permission, entry.origin, "")
-          SummitCore.save()
-          entries = sitePermissionEntries()
-        }, modifier = Modifier.padding(8.dp)) { Text("Remove All") }
-      }
-    }
-  }
-}
-
-private data class SitePermissionEntry(val permission: String, val origin: String, val allowed: Boolean)
-
-private val permissionNames = mapOf(
-  "camera" to "Camera", "microphone" to "Microphone", "geolocation" to "Location", "notifications" to "Notifications",
-  "popups" to "Pop-ups", "autoplay" to "Autoplay", "storage-access" to "Cookies on other sites",
-  "local-network" to "Local network", "loopback-network" to "This device's servers",
-)
-
-private fun sitePermissionEntries(): List<SitePermissionEntry> {
-  val list = org.json.JSONArray(SummitCore.sitePermissions())
-  return (0 until list.length()).map { list.getJSONObject(it) }
-    .map { SitePermissionEntry(it.getString("permission"), it.getString("origin"), it.getBoolean("allowed")) }
-    .filter { it.permission in permissionNames }
-}
-

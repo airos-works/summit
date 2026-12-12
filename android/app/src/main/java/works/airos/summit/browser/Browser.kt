@@ -239,7 +239,7 @@ class Browser private constructor(private val appContext: Context) {
     saveSession()
     // Private tabs open with the device's unlock after Summit was left (#479).
     if (AndroidSettings.flag(appContext, AndroidSettings.LOCK_PRIVATE_TABS) && tabs.any { it.private } && !leftForResult &&
-      deviceSecure()) privateLocked = true
+      deviceSecure() && PrivateTabLock.left(appContext)) privateLocked = true
     handler.removeCallbacks(backgroundDiscard)
     handler.postDelayed(backgroundDiscard, BACKGROUND_DISCARD_MS)
   }
@@ -249,6 +249,8 @@ class Browser private constructor(private val appContext: Context) {
 
   fun onForeground() {
     handler.removeCallbacks(backgroundDiscard)
+    // Or once Summit was away longer than Settings › Lock private tabs says (#345).
+    if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
     updateCheck.checkIfDue()
     selected?.let { show(it) }
   }
@@ -805,6 +807,8 @@ class Browser private constructor(private val appContext: Context) {
     page.settings.setFeatureEnabled("HTTPSByDefault", SummitCore.flag("httpsFirst"))
     // Block scripts (#529): the site's choice, for the page's next load.
     privacy.applyScripts(tab, page, tab.url)
+    // Preloading and connecting ahead (#416).
+    Preload.apply(tab, page)
     // The keyboard does not learn what is typed in private tabs (#479), as Chrome's incognito keyboard.
     if (tab.private) page.settings.personalizedLearningEnabled = false
     val preset = SummitCore.setting("userAgent")
@@ -1245,24 +1249,19 @@ class Browser private constructor(private val appContext: Context) {
         else -> it
       }
     }
-    val saved = permissions.map { SummitCore.sitePermission(it, origin) }
-    when {
-      !tab.private && saved.isNotEmpty() && saved.all { it == "allow" } ->
-        grantSystem(permissions) { granted -> if (granted) request.grant() else request.deny() }
-      saved.any { it == "deny" } -> request.deny()
+    // Saved, timed and this visit's answers (#344, Permissions.kt).
+    when (Permissions.get(this).answer(tab, origin, permissions)) {
+      "allow" -> grantSystem(permissions) { granted -> if (granted) request.grant() else request.deny() }
+      "deny" -> request.deny()
       else -> permissionPrompt = PermissionPrompt(tab, request, origin, permissions)
     }
   }
 
-  /** The interface answered [permissionPrompt]. */
-  fun answerPermission(allow: Boolean, remember: Boolean) {
+  /** The interface answered [permissionPrompt], for how long (null: this request only). */
+  fun answerPermission(allow: Boolean, duration: Permissions.Duration?) {
     val prompt = permissionPrompt ?: return
     permissionPrompt = null
-    fun save(answer: Boolean) {
-      if (remember && !prompt.tab.private) {
-        for (p in prompt.permissions) SummitCore.setSitePermission(p, prompt.origin, if (answer) "allow" else "deny")
-      }
-    }
+    fun save(answer: Boolean) = Permissions.get(this).remember(prompt.tab, prompt.origin, prompt.permissions, answer, duration)
     if (!allow) {
       save(false)
       prompt.request.deny()

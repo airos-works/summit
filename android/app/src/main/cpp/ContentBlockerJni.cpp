@@ -33,6 +33,10 @@
 
 using nlohmann::json;
 
+// PrivacyReportJni.cpp: the privacy statistics' count of an engine event.
+void SummitPrivacyStatsEvent(uint64_t page, const std::string& kind, const char* url, const char* list, const char* type,
+    const char* cname, const char* pageURL);
+
 namespace {
 
 using ReadyFunction = void (*)(uint64_t request, const char* error, int64_t size, double seconds, void* userData);
@@ -303,6 +307,8 @@ void OnEngineEvent(uint64_t page, const char* kind, const char* url, const char*
     // the new page's; an HTTPS upgrade is the new page's own.
     if (!state.left.empty() && pageText == state.left && kindText != "https")
         return;
+    // The privacy statistics (#342, PrivacyReportJni.cpp) count every event of a normal tab's page.
+    SummitPrivacyStatsEvent(page, kindText, url, list, type, cname, pageURL);
     if (state.pageURL.empty())
         state.pageURL = pageText;
     if (!state.protections.Add(kindText, url ? url : "", list ? list : "", cname ? cname : ""))

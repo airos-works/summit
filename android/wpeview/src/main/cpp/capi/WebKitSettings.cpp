@@ -164,7 +164,9 @@ private:
         auto name = javaIdentifier.getContent();
         if (!name)
             return JNI_FALSE;
-        g_autoptr(WebKitFeatureList) features = webkit_settings_get_all_features();
+        // WebKit's list is the same for the whole process; making it takes a millisecond or two (#416: the preload
+        // switch sets four features for each new page).
+        static WebKitFeatureList* const features = webkit_settings_get_all_features();
         WebKitFeature* feature = webkit_feature_list_find(features, name.get());
         if (!feature) {
             Logging::logError("WebKitSettings: WebKit has no %s feature", name.get());

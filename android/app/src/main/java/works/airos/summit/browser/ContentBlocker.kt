@@ -161,12 +161,14 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     val id = browser.extensions.pageIdOf(tab)
     if (id == 0L || !started) return
     ContentBlockerNative.pageStarted(id, url)
+    PrivacyReport.get(context).pageStarted(id, tab)
     tab.stoppedRequests = 0
   }
 
   /** A page that goes (its tab closed or discarded). */
   fun pageClosed(id: Long) {
     if (id != 0L && started) ContentBlockerNative.pageStarted(id, "")
+    PrivacyReport.instanceOrNull()?.pageClosed(id)
   }
 
   internal fun onEvent(page: Long, stopped: Int) {
