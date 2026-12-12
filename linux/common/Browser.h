@@ -59,7 +59,13 @@ enum TabChange : unsigned {
     PasswordsChanged = 1 << 12,
     // Whether Reader view can show the page, or shows it (Tab::readerAvailable).
     ReaderChanged = 1 << 13,
+    // The camera, microphone or screen the page captures (Tab::capture): the
+    // capture button.
+    CaptureChanged = 1 << 14,
 };
+
+// What a page can capture (#439), and its state: off, on, paused.
+enum class Capture { Camera, Microphone, Display };
 
 // A tab's favicon: premultiplied BGRA (Cairo's ARGB32) rows.
 struct Icon {
@@ -85,6 +91,9 @@ public:
     bool canGoBack() const { return fCanGoBack; }
     bool canGoForward() const { return fCanGoForward; }
     bool playingAudio() const { return fPlayingAudio; }
+    // Whether the page captures the camera, microphone or screen (NONE, ACTIVE or MUTED).
+    WebKitMediaCaptureState capture(Capture) const;
+    bool capturing() const;
     bool muted() const { return fMuted; }
     bool crashed() const { return fCrashed; }
     // https with a certificate the engine trusts.
@@ -507,6 +516,8 @@ public:
     void setZoom(Tab&, double zoom);
     void zoom(Tab&, int direction); // +1 in, -1 out, 0 back to 100 %
     void setMuted(Tab&, bool muted);
+    // Pauses (MUTED), resumes (ACTIVE) or stops (NONE) the page's capture.
+    void setCapture(Tab&, Capture, WebKitMediaCaptureState);
 
     void reload(Tab&, bool bypassCache = false);
     void stop(Tab&);

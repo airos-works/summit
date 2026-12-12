@@ -383,6 +383,11 @@ they carry the run's random token and come from the page itself.
   scripts made of it) in a new tab, `summit:source?id=<random id>`, with line
   numbers and Wrap Lines. A page not in UTF-8 is read as Windows-1252. The
   last 20 sources (64 MB at most) are kept in memory only.
+- **Camera, microphone and screen in use** (#439): a toolbar button shows
+  while the page captures them (red while any of it runs, plain when all of
+  it is paused); its menu pauses, resumes or stops each. Summit never unloads
+  such a tab to save memory. Tests: `SUMMIT_TEST_MOCK_CAPTURE=1` gives pages
+  the engine's test camera and microphone.
 - **Keyboard Shortcuts** (GNOME: menu › Keyboard Shortcuts) lists the keys of
   the window's actions.
  Reload, Duplicate, Pin, Mute, Move Tab

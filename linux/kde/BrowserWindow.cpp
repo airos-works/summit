@@ -51,6 +51,7 @@ using summit::desktop::Browser;
 using summit::desktop::ContextMenuInfo;
 using summit::desktop::PermissionPrompt;
 using summit::desktop::Tab;
+using summit::desktop::Capture;
 
 namespace summit::kde {
 
@@ -267,6 +268,12 @@ BrowserWindow::BrowserWindow(bool isPrivate)
         updateToolbar();
     });
     addAction(m_reader);
+    m_captureButton = new QToolButton(m_toolbar);
+    m_captureButton->setAutoRaise(true);
+    m_captureButton->setPopupMode(QToolButton::InstantPopup);
+    m_captureButton->setMenu(new QMenu(m_captureButton));
+    m_captureAction = m_toolbar->addWidget(m_captureButton);
+    m_captureAction->setVisible(false);
     m_toolbar->addAction(m_reader);
     buildShieldButton();
     m_toolbar->addAction(m_bookmark);
@@ -816,6 +823,65 @@ WebViewWidget* BrowserWindow::pageWidget(const Tab& tab) const
 
 // ---------------------------------------------------------------- updating
 
+void BrowserWindow::updateCapture()
+{
+    struct Kind {
+        Capture kind;
+        const char* label;
+        const char* icon;
+    };
+    static const Kind kinds[] = {
+        { Capture::Camera, "Camera", "camera-web" },
+        { Capture::Microphone, "Microphone", "audio-input-microphone" },
+        { Capture::Display, "Screen", "video-display" },
+    };
+    Tab* tab = selectedTab();
+    QMenu* menu = m_captureButton->menu();
+    menu->clear();
+    const char* icon = nullptr;
+    const char* firstLabel = nullptr;
+    bool active = false;
+    QString tip;
+    for (const auto& kind : kinds) {
+        auto state = tab ? tab->capture(kind.kind) : WEBKIT_MEDIA_CAPTURE_STATE_NONE;
+        if (state == WEBKIT_MEDIA_CAPTURE_STATE_NONE)
+            continue;
+        const bool paused = state == WEBKIT_MEDIA_CAPTURE_STATE_MUTED;
+        if (!icon) {
+            icon = kind.icon;
+            firstLabel = kind.label;
+        }
+        active = active || !paused;
+        const QString label = QString::fromLatin1(kind.label);
+        tip += (tip.isEmpty() ? QStringLiteral("This page is using your ") : QStringLiteral(", ")) + label.toLower()
+            + (paused ? QStringLiteral(" (paused)") : QString());
+        if (!menu->isEmpty())
+            menu->addSeparator();
+        const uint64_t id = tab->id();
+        const Capture which = kind.kind;
+        auto apply = [this, id, which](WebKitMediaCaptureState next) {
+            return [this, id, which, next] {
+                if (auto* found = m_model->find(id))
+                    browser().setCapture(*found, which, next);
+            };
+        };
+        menu->addAction((paused ? QStringLiteral("Resume ") : QStringLiteral("Pause ")) + label, this,
+            apply(paused ? WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE : WEBKIT_MEDIA_CAPTURE_STATE_MUTED));
+        menu->addAction(QStringLiteral("Stop ") + label, this, apply(WEBKIT_MEDIA_CAPTURE_STATE_NONE));
+    }
+    m_captureAction->setVisible(icon != nullptr);
+    if (icon) {
+        // Red while something is captured.
+        const QIcon themed = QIcon::fromTheme(QString::fromLatin1(icon));
+        m_captureButton->setIcon(themed);
+        m_captureButton->setText(QString::fromLatin1(firstLabel));
+        // The word where the theme has no such icon.
+        m_captureButton->setToolButtonStyle(themed.isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+        m_captureButton->setStyleSheet(active ? QStringLiteral("QToolButton { color: #c01c28; }") : QString());
+        m_captureButton->setToolTip(tip);
+    }
+}
+
 void BrowserWindow::updateToolbar()
 {
     Tab* tab = selectedTab();
@@ -830,6 +896,7 @@ void BrowserWindow::updateToolbar()
     m_reader->setVisible(reader);
     m_reader->setChecked(tab && tab->readerActive());
     m_reader->setText(tab && tab->readerActive() ? QStringLiteral("Leave Reader View") : QStringLiteral("Show Reader View"));
+    updateCapture();
     if (m_hardened) {
         // Web pages of normal windows (a private window's choice would be
         // written to the profile).
@@ -1169,6 +1236,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateAddress();
     if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged | ReaderChanged))
         updateToolbar();
+    else if (changes & CaptureChanged)
+        updateCapture();
     if (changes & ProtectionsChanged)
         updateShield();
     if (changes & PasswordsChanged)

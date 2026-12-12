@@ -1027,6 +1027,9 @@ WebKitSettings* Browser::settings(bool scriptsOff)
             webkit_settings_set_javascript_can_access_clipboard(settings, FALSE);
             webkit_settings_set_enable_webrtc(settings, TRUE);
             webkit_settings_set_enable_media_stream(settings, TRUE);
+            // Tests: the engine's own camera and microphone (a test pattern and a tone).
+            if (g_getenv("SUMMIT_TEST_MOCK_CAPTURE"))
+                webkit_settings_set_enable_mock_capture_devices(settings, TRUE);
             webkit_settings_set_enable_encrypted_media(settings, FALSE);
             webkit_settings_set_enable_webgl(settings, TRUE);
             // As air/OS (main.cpp AutoplayValue): WebKit's gesture preference
@@ -1306,7 +1309,8 @@ void Browser::destroyPage(Tab& tab, bool keepState)
 
 void Browser::discard(Tab& tab)
 {
-    if (!tab.fView || (tab.fPlayingAudio && !tab.fMuted))
+    // Never a page that plays sound or uses the camera, microphone or screen.
+    if (!tab.fView || (tab.fPlayingAudio && !tab.fMuted) || tab.capturing())
         return;
     destroyPage(tab, true);
     // No address (#429): the journal keeps it.
@@ -1510,6 +1514,48 @@ void Browser::setZoom(Tab& tab, double zoom)
 void Browser::zoom(Tab& tab, int direction)
 {
     setZoom(tab, direction ? summit::NextZoomLevel(tab.fZoom, direction) : 1.0);
+}
+
+WebKitMediaCaptureState Tab::capture(Capture kind) const
+{
+    if (!fView)
+        return WEBKIT_MEDIA_CAPTURE_STATE_NONE;
+    switch (kind) {
+    case Capture::Camera:
+        return webkit_web_view_get_camera_capture_state(fView);
+    case Capture::Microphone:
+        return webkit_web_view_get_microphone_capture_state(fView);
+    case Capture::Display:
+        return webkit_web_view_get_display_capture_state(fView);
+    }
+    return WEBKIT_MEDIA_CAPTURE_STATE_NONE;
+}
+
+bool Tab::capturing() const
+{
+    for (auto kind : { Capture::Camera, Capture::Microphone, Capture::Display }) {
+        if (capture(kind) != WEBKIT_MEDIA_CAPTURE_STATE_NONE)
+            return true;
+    }
+    return false;
+}
+
+void Browser::setCapture(Tab& tab, Capture kind, WebKitMediaCaptureState state)
+{
+    if (!tab.fView || tab.capture(kind) == WEBKIT_MEDIA_CAPTURE_STATE_NONE)
+        return;
+    switch (kind) {
+    case Capture::Camera:
+        webkit_web_view_set_camera_capture_state(tab.fView, state);
+        break;
+    case Capture::Microphone:
+        webkit_web_view_set_microphone_capture_state(tab.fView, state);
+        break;
+    case Capture::Display:
+        webkit_web_view_set_display_capture_state(tab.fView, state);
+        break;
+    }
+    changed(tab, CaptureChanged);
 }
 
 void Browser::setMuted(Tab& tab, bool muted)
@@ -2153,6 +2199,12 @@ void Browser::configurePage(Tab& tab)
         tab->fPlayingAudio = webkit_web_view_is_playing_audio(view);
         Browser::shared().changed(*tab, AudioChanged);
     }));
+    // The capture button (#439): the camera, microphone or screen in use.
+    for (const char* property : { "notify::camera-capture-state", "notify::microphone-capture-state", "notify::display-capture-state" }) {
+        connect(property, G_CALLBACK(+[](WebKitWebView*, GParamSpec*, Tab* tab) {
+            Browser::shared().changed(*tab, CaptureChanged);
+        }));
+    }
     connect("mouse-target-changed", G_CALLBACK(+[](WebKitWebView*, WebKitHitTestResult* hit, guint, Tab* tab) {
         std::string link = webkit_hit_test_result_context_is_link(hit) ? webkit_hit_test_result_get_link_uri(hit) : "";
         if (link == tab->fHoveredLink)

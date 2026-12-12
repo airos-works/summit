@@ -102,6 +102,7 @@ private:
     QWidget* container(const summit::desktop::Tab&) const;
     class WebViewWidget* pageWidget(const summit::desktop::Tab&) const;
     void updateToolbar();
+    void updateCapture();
     void updateAddress(bool force = false);
     // The address field's key button (#487): the saved accounts of the page's
     // login form, and their menu.
@@ -171,6 +172,9 @@ private:
     QPointer<QLabel> m_shieldSummary; // the open panel's count line
     std::string m_shieldPanelSite;
     QToolButton* m_downloadsButton = nullptr;
+    // The camera, microphone or screen the page uses (#439), with a menu to pause or stop each.
+    QToolButton* m_captureButton = nullptr;
+    QAction* m_captureAction = nullptr;
     QAction* m_downloadsAction = nullptr; // the button's place in the toolbar
     QPointer<QWidget> m_downloadsPanel;
     QWidget* m_downloadsRows = nullptr;

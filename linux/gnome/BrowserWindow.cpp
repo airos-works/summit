@@ -15,6 +15,7 @@
 #include <string>
 
 using summit::desktop::Browser;
+using summit::desktop::Capture;
 using summit::desktop::ContextMenuInfo;
 using summit::desktop::PermissionPrompt;
 using summit::desktop::Tab;
@@ -327,6 +328,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fReader), "win.reader");
     gtk_widget_set_visible(fReader, FALSE);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fReader);
+    // The capture button (#439): shown while the page uses the camera,
+    // microphone or screen; its menu pauses or stops each.
+    fCapture = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fCapture), "camera-web-symbolic");
+    gtk_widget_set_visible(fCapture, FALSE);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fCapture);
     // The extensions' actions, left of the bookmark star.
     fActionButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionButtons);
@@ -798,6 +805,18 @@ void BrowserWindow::installActions()
             Tab& tab = self->fModel->newTab(g_variant_get_string(parameter, nullptr), false, self->selectedTab());
             (void)tab;
         }, "s" },
+        { "capture", [](BrowserWindow* self, GVariant* parameter) {
+            // "camera:pause", "microphone:resume", "screen:stop"...
+            std::string target = g_variant_get_string(parameter, nullptr);
+            auto colon = target.find(':');
+            auto* tab = self->selectedTab();
+            if (!tab || colon == std::string::npos)
+                return;
+            auto name = target.substr(0, colon), verb = target.substr(colon + 1);
+            Capture kind = name == "camera" ? Capture::Camera : name == "microphone" ? Capture::Microphone : Capture::Display;
+            browser().setCapture(*tab, kind, verb == "pause" ? WEBKIT_MEDIA_CAPTURE_STATE_MUTED
+                : verb == "resume" ? WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE : WEBKIT_MEDIA_CAPTURE_STATE_NONE);
+        }, "s" },
         { "open-new-window", [](BrowserWindow* self, GVariant* parameter) {
             auto* application = ADW_APPLICATION(gtk_window_get_application(GTK_WINDOW(self->fWindow)));
             auto* window = BrowserWindow::create(application, self->fModel->isPrivate());
@@ -1019,6 +1038,64 @@ void BrowserWindow::chooseFile(const std::string& title, bool save, const std::s
     g_object_unref(dialog);
 }
 
+void BrowserWindow::updateCapture()
+{
+    struct Kind {
+        Capture kind;
+        const char* name;
+        const char* label;
+        const char* icon;
+    };
+    static const Kind kinds[] = {
+        { Capture::Camera, "camera", "Camera", "camera-web-symbolic" },
+        { Capture::Microphone, "microphone", "Microphone", "audio-input-microphone-symbolic" },
+        { Capture::Display, "screen", "Screen", "video-display-symbolic" },
+    };
+    Tab* tab = selectedTab();
+    auto* menu = g_menu_new();
+    const char* icon = nullptr;
+    bool active = false;
+    std::string tip;
+    for (const auto& kind : kinds) {
+        auto state = tab ? tab->capture(kind.kind) : WEBKIT_MEDIA_CAPTURE_STATE_NONE;
+        if (state == WEBKIT_MEDIA_CAPTURE_STATE_NONE)
+            continue;
+        const bool paused = state == WEBKIT_MEDIA_CAPTURE_STATE_MUTED;
+        if (!icon)
+            icon = kind.icon;
+        active = active || !paused;
+        std::string lower = kind.name == std::string("screen") ? "screen" : kind.name;
+        tip += std::string(tip.empty() ? "This page is using your " : ", ") + lower + (paused ? " (paused)" : "");
+        auto* part = g_menu_new();
+        std::string label = std::string(paused ? "Resume " : "Pause ") + kind.label;
+        std::string target = std::string(kind.name) + (paused ? ":resume" : ":pause");
+        GMenuItem* item = g_menu_item_new(label.c_str(), nullptr);
+        g_menu_item_set_action_and_target_value(item, "win.capture", g_variant_new_string(target.c_str()));
+        g_menu_append_item(part, item);
+        g_object_unref(item);
+        label = std::string("Stop ") + kind.label;
+        target = std::string(kind.name) + ":stop";
+        item = g_menu_item_new(label.c_str(), nullptr);
+        g_menu_item_set_action_and_target_value(item, "win.capture", g_variant_new_string(target.c_str()));
+        g_menu_append_item(part, item);
+        g_object_unref(item);
+        g_menu_append_section(menu, nullptr, G_MENU_MODEL(part));
+        g_object_unref(part);
+    }
+    gtk_widget_set_visible(fCapture, icon != nullptr);
+    if (icon) {
+        gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fCapture), icon);
+        gtk_widget_set_tooltip_text(fCapture, tip.c_str());
+        // Red while something is captured; plain when all of it is paused.
+        if (active)
+            gtk_widget_add_css_class(fCapture, "error");
+        else
+            gtk_widget_remove_css_class(fCapture, "error");
+    }
+    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(fCapture), G_MENU_MODEL(menu));
+    g_object_unref(menu);
+}
+
 void BrowserWindow::updateToolbar()
 {
     Tab* tab = selectedTab();
@@ -1036,6 +1113,7 @@ void BrowserWindow::updateToolbar()
     gtk_widget_set_visible(fReader, reader);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fReader), tab && tab->readerActive());
     gtk_widget_set_tooltip_text(fReader, tab && tab->readerActive() ? "Leave Reader View" : "Show Reader View");
+    updateCapture();
     // Hardened mode's check item: web pages of normal windows (a private
     // window's choice would be written to the profile).
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "hardened")) {
@@ -1351,6 +1429,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateAddress();
     if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged | ReaderChanged))
         updateToolbar();
+    else if (changes & CaptureChanged)
+        updateCapture();
     if (changes & ProtectionsChanged)
         updateShield();
     if (changes & PasswordsChanged)
