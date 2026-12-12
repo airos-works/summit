@@ -46,9 +46,18 @@ The salt reaches the engine with the navigation's website policies
 (`WebsitePoliciesData::noiseInjectionHashSalt`, then the `DocumentLoader`, then
 `Document::noiseInjectionHashSalt()`), and workers get it from their document:
 dedicated workers directly, shared workers from the page that starts them
-(`WorkerInitializationData::noiseInjectionHashSalt`, #538), so the page, its
-dedicated workers and its shared workers read the same values. Service workers
-still get a salt of their own (#538 stays open for them).
+(`WorkerInitializationData::noiseInjectionHashSalt`, #538), service workers
+from their clients (#538): each client tells the network process its salt
+(`ServiceWorkerClientData::noiseInjectionHashSalt`; a navigation that a service
+worker may handle sends it with its load, `NetworkResourceLoadParameters`), and
+`SWServer` puts it in the worker's `ServiceWorkerContextData` when it starts the
+worker. So the page, its dedicated workers, its shared workers and its service
+workers read the same values. Every client of a top-level site has the same
+salt, so a service worker shared by several tabs has it by construction; one
+started with no client left (a push, a sync) gets the salt last seen for the
+site in this session, so a restarted worker reads as before. Only a worker
+started before any page of its site was opened in the session (a push right
+after launch) gets a random salt of its own, as WebKit gives it.
 Salt 0 means "no noise" to the canvas code, so it is never used.
 
 | API | Noise |

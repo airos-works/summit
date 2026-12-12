@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Service worker noise probe</title>
+<!-- Summit #538: the page, dedicated, shared and service workers must read the same canvas/measureText
+     values on a protected site (another site: other values). Serve this folder over http://127.0.0.1 and
+     http://localhost, then evaluate `await probeAll()`. worker.js and sw.js carry the probe inline: their
+     importScripts of a loopback URL failed on air/OS. -->
+<script src="probe.js"></script>
+<p>Summit #538 probe: <code>await probeAll()</code></p>
+<script>
+const timeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r('timeout'), ms))]);
+async function swRead() {
+  if (!navigator.serviceWorker) return 'no serviceWorker';
+  const reg = await navigator.serviceWorker.register('sw.js');
+  await navigator.serviceWorker.ready;
+  const w = reg.active;
+  const ch = new MessageChannel();
+  const p = new Promise(r => ch.port1.onmessage = e => r(e.data));
+  w.postMessage(0, [ch.port2]);
+  return timeout(p, 8000);
+}
+async function probeAll() {
+  const out = { page: await probeRun(), dedicated: [], shared: [], controlled: !!navigator.serviceWorker?.controller };
+  for (let i = 0; i < 2; i++) out.dedicated.push(await timeout(new Promise(res => { const w = new Worker('worker.js'); w.onmessage = e => res(e.data); }), 4000));
+  for (let i = 0; i < 3; i++) out.shared.push(await timeout(new Promise(res => { const w = new SharedWorker('worker.js', 'n' + i + '-' + Math.random()); w.port.onmessage = e => res(e.data); }), 4000));
+  try { out.sw = await swRead(); } catch (e) { out.sw = String(e); }
+  const key = v => v && v.mt + '/' + v.canvas;
+  const all = [out.page, ...out.dedicated, ...out.shared, out.sw].map(key);
+  out.summary = { all, page: key(out.page), allSame: all.every(k => k === all[0]), distinct: [...new Set(all)], swStarted: out.sw && out.sw.started, swFetches: out.sw && out.sw.fetches };
+  return JSON.stringify(out.summary);
+}
+</script>
