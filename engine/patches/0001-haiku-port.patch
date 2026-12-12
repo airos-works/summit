@@ -114223,10 +114223,10 @@ index 4a7c1864234f3b4ac29941eaaa3f7bf3fa4276ae..abb75345bcbec1f3964ea0be3319b501
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/SummitCertificateTransparency.cpp b/Source/WebCore/platform/network/SummitCertificateTransparency.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7f531a608b0eaeb27b5cd5a3a3316b4ee57fa4a4
+index 0000000000000000000000000000000000000000..5a1e80e3054defa7b622d352833e2efdba83fbf0
 --- /dev/null
 +++ b/Source/WebCore/platform/network/SummitCertificateTransparency.cpp
-@@ -0,0 +1,468 @@
+@@ -0,0 +1,486 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -114253,7 +114253,9 @@ index 0000000000000000000000000000000000000000..7f531a608b0eaeb27b5cd5a3a3316b4e
 +#include <string_view>
 +#include <wtf/FileSystem.h>
 +#include <wtf/Lock.h>
++#include <wtf/MainThread.h>
 +#include <wtf/NeverDestroyed.h>
++#include <wtf/Threading.h>
 +#include <wtf/Vector.h>
 +#include <wtf/text/CString.h>
 +#include <wtf/text/WTFString.h>
@@ -114302,6 +114304,7 @@ index 0000000000000000000000000000000000000000..7f531a608b0eaeb27b5cd5a3a3316b4e
 +    Lock lock;
 +    String file WTF_GUARDED_BY_LOCK(lock);
 +    bool loadTried WTF_GUARDED_BY_LOCK(lock) { false };
++    bool loadingAhead WTF_GUARDED_BY_LOCK(lock) { false };
 +    std::atomic<const Snapshot*> snapshot { nullptr };
 +    std::atomic<uint64_t> checked { 0 };
 +    std::atomic<uint64_t> refused { 0 };
@@ -114509,7 +114512,8 @@ index 0000000000000000000000000000000000000000..7f531a608b0eaeb27b5cd5a3a3316b4e
 +    auto* snapshot = load(state.file);
 +    state.snapshot.store(snapshot, std::memory_order_release);
 +    if (tracing())
-+        fprintf(stderr, "Summit CT: list loaded in %.1f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
++        fprintf(stderr, "Summit CT: list loaded in %.1f ms%s\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
++            isMainThread() ? " (by a check on the main thread)" : " (ahead, on its own thread)");
 +    return snapshot;
 +}
 +
@@ -114536,6 +114540,20 @@ index 0000000000000000000000000000000000000000..7f531a608b0eaeb27b5cd5a3a3316b4e
 +    // Every session names the same file; the first one is kept.
 +    if (state.file.isEmpty())
 +        state.file = file;
++}
++
++void SummitCertificateTransparency::loadLogListAhead()
++{
++    auto& state = WebCore::state();
++    {
++        Locker locker { state.lock };
++        if (state.loadTried || state.loadingAhead || state.file.isEmpty())
++            return;
++        state.loadingAhead = true;
++    }
++    Thread::create("Summit CT list"_s, [] {
++        loadedSnapshot();
++    })->detach();
 +}
 +
 +bool SummitCertificateTransparency::hasLogList()
@@ -114697,10 +114715,10 @@ index 0000000000000000000000000000000000000000..7f531a608b0eaeb27b5cd5a3a3316b4e
 +#endif
 diff --git a/Source/WebCore/platform/network/SummitCertificateTransparency.h b/Source/WebCore/platform/network/SummitCertificateTransparency.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..33d7c5270ba25991b039ed9f7ea2ad05ab6fad59
+index 0000000000000000000000000000000000000000..c0418943e325cb0bfb6ba9b63247da774bdd131b
 --- /dev/null
 +++ b/Source/WebCore/platform/network/SummitCertificateTransparency.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,75 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -114738,8 +114756,12 @@ index 0000000000000000000000000000000000000000..33d7c5270ba25991b039ed9f7ea2ad05
 +class SummitCertificateTransparency {
 +public:
 +    // The network process: the list file from the network settings; read
-+    // once, at the first check after it is set.
++    // once, at the first check after it is set, or ahead by loadLogListAhead.
 +    WEBCORE_EXPORT static void setLogListFile(const String&);
++    // Reads the list set on a thread of its own now (once), so that the
++    // first connection does not wait for it (libsoup ports: about 20 ms on
++    // a phone). A check meanwhile waits for it, as it would have read it.
++    WEBCORE_EXPORT static void loadLogListAhead();
 +    // Whether a list is in use (set and read), so that certificates are
 +    // checked. The first call reads it.
 +    static bool hasLogList();
@@ -127468,7 +127490,7 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..6fc521ca97e2acef7ffd17413ea6f1b7
      auto* responseHeaders = soup_message_get_response_headers(soupMessage);
      updateFromSoupMessageHeaders(responseHeaders);
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..4a044aecd2651f8791c6255ef3735aca307d0930 100644
+index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..9d0a86772c7c495c771f1a7d72dbf0e0daa0f784 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 @@ -38,6 +38,8 @@
@@ -127510,7 +127532,7 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..4a044aecd2651f8791c6255ef3735aca
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +166,433 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +166,459 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -127642,7 +127664,12 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..4a044aecd2651f8791c6255ef3735aca
 +    GRefPtr<GIOStream> connection;
 +    bool connected { false };
 +    bool checking { false };
++    // The certificate was found compliant: the requests need not wait for
++    // the rest of the preconnection (they take over the connection).
++    bool allowed { false };
 +    bool wantsClientCertificate { false };
++    // SUMMIT_CT_TRACE: when the handshake was done (monotonic, us).
++    gint64 handshaked { 0 };
 +
 +private:
 +    CertificateGateSummit(SoupSession* session, const String& host)
@@ -127691,12 +127718,18 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..4a044aecd2651f8791c6255ef3735aca
 +    return pool.get().get();
 +}
 +
-+// When the gate's connection is open and its certificate checked: the
-+// requests that waited are sent (on it, or on connections of their own).
++// When the gate's certificate was found compliant, or its connection is open
++// (or failed) and no check is running: the requests that waited are sent (on
++// it, or on connections of their own). A refused connection is first closed
++// and the preconnection finished, so that no request can take it over.
 +static void releaseCertificateGateSummit(CertificateGateSummit& gate)
 +{
-+    if (!gate.connected || gate.checking)
++    if (!gate.session || gate.checking || !(gate.connected || gate.allowed))
 +        return;
++    if (SummitCertificateTransparency::tracing() && gate.handshaked) {
++        fprintf(stderr, "Summit CT: %s released %lld us after its handshake (%s, %zu waiting)\n", makeUTF8CString(gate.host).legacyCStringPointer(),
++            static_cast<long long>(g_get_monotonic_time() - gate.handshaked), gate.connected ? "connection ready" : "found compliant", gate.waiting.size());
++    }
 +    Ref protectedGate = gate;
 +    auto& gates = certificateGatesSummit(gate.session.get());
 +    gates.opened.appendOrMoveToLast(gate.host);
@@ -127773,6 +127806,10 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..4a044aecd2651f8791c6255ef3735aca
 +        Ref gate = adoptRef(*static_cast<CertificateGateSummit*>(data));
 +        // An error (no connection) is the requests' to report, on their own.
 +        soup_session_preconnect_finish(SOUP_SESSION(session), result, nullptr);
++        if (SummitCertificateTransparency::tracing() && gate->handshaked && !gate->session) {
++            fprintf(stderr, "Summit CT: %s connection ready %lld us after its handshake (requests already sent)\n", makeUTF8CString(gate->host).legacyCStringPointer(),
++                static_cast<long long>(g_get_monotonic_time() - gate->handshaked));
++        }
 +        gate->connected = true;
 +        releaseCertificateGateSummit(gate);
 +    }, &gate.leakRef());
@@ -127816,6 +127853,8 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..4a044aecd2651f8791c6255ef3735aca
 +    GUri* uri = soup_message_get_uri(message);
 +
 +    auto* gate = static_cast<CertificateGateSummit*>(g_object_get_data(G_OBJECT(message), "summit-ct-gate"));
++    if (gate && checkStart)
++        gate->handshaked = g_get_monotonic_time();
 +    if (gate && leaf && issuerX509 && !SummitCertificateTransparency::isRememberedCompliant(leaf)) {
 +        gate->checking = true;
 +        gate->connection = connection;
@@ -127835,6 +127874,7 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..4a044aecd2651f8791c6255ef3735aca
 +                        handshakeStart ? (checkStart - handshakeStart) / 1000.0 : -1.0, static_cast<long long>(workTime), static_cast<long long>(g_get_monotonic_time() - checkStart));
 +                }
 +                gate->checking = false;
++                gate->allowed = allowed && !gate->wantsClientCertificate;
 +                // Refused: the connection is closed, and the requests that
 +                // waited open their own, where the check (on the network
 +                // thread, as for any later connection) gives the certificate
@@ -127861,6 +127901,14 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..4a044aecd2651f8791c6255ef3735aca
 +        gint64 handshakeStart = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(connection), "summit-ct-handshake"));
 +        fprintf(stderr, "Summit CT: %s handshake %.1f ms, check %lld us\n", uri ? g_uri_get_host(uri) : "?",
 +            handshakeStart ? (checkStart - handshakeStart) / 1000.0 : -1.0, static_cast<long long>(g_get_monotonic_time() - checkStart));
++    }
++    // The gate's leaf was found compliant before (or there is nothing to
++    // check): its requests go now, without waiting for the preconnection to
++    // finish or a hop. (A server that asked for a client certificate: the
++    // connection is closed when the preconnection is done, as above.)
++    if (allowed && gate && !gate->wantsClientCertificate) {
++        gate->allowed = true;
++        releaseCertificateGateSummit(*gate);
 +    }
 +    if (allowed)
 +        return;
@@ -147350,7 +147398,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..abd85790848a9576d9ab42e3e2f330dd
      GRefPtr<GInputStream> m_inputStream;
      GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..860a297198a0e8bdede8b9a483d3b4a4ea090c92 100644
+index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..5b49cb52a167780b10e39e66bd0bc23db28f201a 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 @@ -34,8 +34,16 @@
@@ -147384,7 +147432,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..860a297198a0e8bdede8b9a483d3b4a4
      g_resolver_set_default(cachedResolver.get());
  
      if (!parameters.localhostAliasesForTesting.isEmpty()) {
-@@ -188,6 +202,40 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
+@@ -188,6 +202,42 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
          static_cast<NetworkSessionSoup&>(*session).setProxySettings(settings);
  }
  
@@ -147410,8 +147458,10 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..860a297198a0e8bdede8b9a483d3b4a4
 +#if USE(OPENSSL)
 +    // Certificate Transparency's log list (#408): {"ct": {"logs": path}}.
 +    if (auto value = JSON::Value::parseJSON(json); value && value->asObject()) {
-+        if (auto ct = value->asObject()->getObject("ct"_s))
++        if (auto ct = value->asObject()->getObject("ct"_s)) {
 +            SummitCertificateTransparency::setLogListFile(ct->getString("logs"_s));
++            SummitCertificateTransparency::loadLogListAhead();
++        }
 +    }
 +#endif
 +}
