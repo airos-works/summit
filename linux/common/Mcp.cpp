@@ -1016,7 +1016,7 @@ void McpService::registerTools()
                             context->fail(std::string("The engine made no picture: ") + (error ? error->message : "unknown"));
                             return;
                         }
-                        g_autoptr(GBytes) bytes = webkit_image_as_bytes(image);
+                        GBytes* bytes = webkit_image_as_bytes(image); // The image's (transfer none).
                         gsize size = 0;
                         auto* data8 = static_cast<const uint8_t*>(g_bytes_get_data(bytes, &size));
                         context->reply({ { "width", webkit_image_get_width(image) }, { "height", webkit_image_get_height(image) },

@@ -2724,6 +2724,8 @@ void Browser::updateIcon(Tab& tab)
     }
     if (!best)
         return;
+    // The image's own bytes (transfer none): unreferencing them freed them
+    // under the image, which later unreferenced them again (#561).
     GBytes* bytes = webkit_image_as_bytes(best);
     if (!bytes)
         return;
@@ -2733,7 +2735,6 @@ void Browser::updateIcon(Tab& tab)
     tab.fIcon.height = webkit_image_get_height(best);
     tab.fIcon.stride = webkit_image_get_stride(best);
     tab.fIcon.pixels.assign(data, data + size);
-    g_bytes_unref(bytes);
 }
 
 void Browser::showLoadError(Tab& tab, const char* uri, GError* error)
