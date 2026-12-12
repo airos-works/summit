@@ -1,0 +1,1 @@
+self.probeValue = 'probe-ok';

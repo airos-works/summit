@@ -642,6 +642,20 @@ From the privacy audit of 5 December 2026 (#406).
   handshake, and WebTransport asks for local address literals and drops
   local addresses that a name resolves to. `SUMMIT_LOCAL_NETWORK_ACCESS=0`
   turns it off.
+- **Service workers and shared workers** (#551) are judged as their own
+  context: the network process checks that the worker runs in the process
+  that sent the load and takes the worker's origin and top-level site from its
+  own records. The worker's address space comes from its script URL:
+  loopback or local only for an address literal, `localhost` or a `.local`
+  name (which DNS cannot move), public for any other host. So a worker on
+  http://127.0.0.1 or http://192.168.x.y loads its own server's files, and a
+  public site's worker cannot reach this computer or the local network unless
+  the site already has the permission (a worker has no page to ask in). A
+  page a service worker answered gets the worker's address space (or the
+  network response's, when the worker let the load fall back to the
+  network). Testing: `SUMMIT_LNA_PUBLIC_ADDRESSES_FOR_TESTING=127.0.0.2`
+  counts 127.0.0.2 as public (it stays a secure context);
+  `tests/fixtures/local-network-workers` has the tests.
 - **Older cached files on local HTTP dashboards.** An earlier Summit may have
   cached a script without recording the address space of the server that sent
   it. Home Assistant can then connect and show its page title while the

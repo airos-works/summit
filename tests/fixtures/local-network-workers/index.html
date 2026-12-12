@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Local Network Access in workers (#551)</title>
+<h1>Local Network Access in service workers and shared workers (#551)</h1>
+<p>Serve this folder with <code>python3.12 -m http.server PORT --bind 0.0.0.0</code> and open it from
+http://127.0.0.1:PORT/ (this computer), http://LAN-ADDRESS:PORT/ (local network; service workers need a
+secure context, so only the shared worker tests run there) and, with
+<code>SUMMIT_LNA_PUBLIC_ADDRESSES_FOR_TESTING=127.0.0.2</code> set, from http://127.0.0.2:PORT/ (counted as a
+public site, but still a secure context). Each test returns a line; run them from the console or with
+<code>await lnaRun('t1')</code>.</p>
+<ul>
+<li>t1: a service worker answers a frame and its script with <code>fetch()</code>.</li>
+<li>t2: a service worker that starts with <code>importScripts</code> registers.</li>
+<li>t3: a shared worker that starts with <code>importScripts</code> replies.</li>
+<li>t4: a page whose service worker lets its loads fall back to the network loads its script. The case that
+failed: run t4 once, close every tab of the site, wait 15 s (the worker stops when idle), then open
+sw4/page.html in a new tab: its title and <code>probeValue</code> must both be set, with no "Blocked a local
+network request" in the console.</li>
+<li>swFetch(url) / sharedFetch(url): the service worker / shared worker fetches url. From the public stand-in,
+a loopback or LAN url must be refused unless the site has the local network permission.</li>
+</ul>
+<pre id="log"></pre>
+<script src="lna.js"></script>
