@@ -647,6 +647,36 @@ void BrowserWindow::confirm(const std::string& title, const std::string& message
     box->open();
 }
 
+void BrowserWindow::confirmWithOption(const std::string& title, const std::string& message, const std::string& accept,
+    const std::string& option, std::function<void(bool, bool)> answer)
+{
+    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(message), QMessageBox::NoButton, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto* yes = box->addButton(qt(accept), QMessageBox::AcceptRole);
+    box->addButton(QMessageBox::Cancel);
+    box->setDefaultButton(QMessageBox::Cancel);
+    if (!option.empty())
+        box->setCheckBox(new QCheckBox(qt(option), box));
+    auto shared = std::make_shared<std::function<void(bool, bool)>>(std::move(answer));
+    connect(box, &QMessageBox::finished, this, [box, yes, shared](int) {
+        if (*shared) {
+            auto once = std::move(*shared);
+            *shared = nullptr;
+            once(box->clickedButton() == yes, box->checkBox() && box->checkBox()->isChecked());
+        }
+    });
+    // Closed without an answer (the window went away): cancelled.
+    connect(box, &QObject::destroyed, [shared] {
+        if (*shared) {
+            auto once = std::move(*shared);
+            *shared = nullptr;
+            once(false, false);
+        }
+    });
+    presentWindow();
+    box->open();
+}
+
 // ---------------------------------------------------------------- windows
 
 void BrowserWindow::presentWindow()

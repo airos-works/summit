@@ -9,6 +9,7 @@
 #include "core/NetworkSettings.h"
 #include "core/DownloadText.h"
 #include "core/PrivacyStats.h"
+#include "core/Protocol.h"
 #include "core/Suggest.h"
 #include "core/TestingSwitches.h"
 #include "core/UpdateCheck.h"
@@ -1530,6 +1531,66 @@ void Browser::zoom(Tab& tab, int direction)
     setZoom(tab, direction ? summit::NextZoomLevel(tab.fZoom, direction) : 1.0);
 }
 
+bool Browser::isExternalLink(const std::string& url)
+{
+    const std::string scheme = summit::URLScheme(url);
+    // Summit's and the engine's own schemes are no other application's.
+    return !scheme.empty() && summit::IsExternalScheme(scheme) && scheme.rfind("summit", 0) != 0 && scheme.rfind("webkit", 0) != 0
+        && scheme != "ws" && scheme != "wss" && scheme != "resource";
+}
+
+void Browser::openExternal(Tab& tab, const std::string& url, bool userGesture, bool typed)
+{
+    auto* delegate = tab.window().delegate();
+    const std::string scheme = summit::URLScheme(url);
+    if (!delegate || !isExternalLink(url) || url.size() > 64 * 1024)
+        return;
+    GAppInfo* application = g_app_info_get_default_for_uri_scheme(scheme.c_str());
+    if (!application) {
+        delegate->notice("No application on this computer opens " + scheme + ": links");
+        return;
+    }
+    const std::string name = g_app_info_get_display_name(application) ?: scheme;
+    g_object_unref(application);
+    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
+    const std::string origin = typed ? std::string() : summit::ProtocolOrigin(current ? current : "");
+    auto launch = [url, window = tab.window().id()] {
+        g_app_info_launch_default_for_uri_async(url.c_str(), nullptr, nullptr, +[](GObject*, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<uint64_t> window(static_cast<uint64_t*>(data));
+            GError* error = nullptr;
+            if (g_app_info_launch_default_for_uri_finish(result, &error))
+                return;
+            g_warning("Summit: opening a link in another application: %s", error ? error->message : "");
+            for (auto& each : Browser::shared().windows()) {
+                if (each->id() == *window && each->delegate())
+                    each->delegate()->notice("The application for this link did not start");
+            }
+            g_clear_error(&error);
+        }, new uint64_t(window));
+    };
+    // Without asking: a click on a site that was always allowed, in a normal window.
+    const bool privateTab = tab.isPrivate();
+    if (userGesture && !privateTab && !origin.empty() && fProfile.ExternalApplicationAllowed(scheme, origin)) {
+        launch();
+        return;
+    }
+    // One question at a time: a page cannot stack them.
+    if (fExternalPrompt)
+        return;
+    fExternalPrompt = true;
+    std::string shown = url.size() > 200 ? url.substr(0, 200) + "…" : url;
+    std::string message = (origin.empty() ? std::string("Open this link in ") + name + "?" : origin + " wants to open a link in " + name + ".")
+        + "\n\n" + shown;
+    const std::string option = !privateTab && !origin.empty() ? "Always allow " + origin + " to open " + scheme + ": links" : std::string();
+    delegate->confirmWithOption("Open in " + name + "?", message, "Open", option, [this, scheme, origin, launch](bool accepted, bool always) {
+        fExternalPrompt = false;
+        if (accepted && always && !origin.empty() && fProfile.AllowExternalApplication(scheme, origin, true))
+            saveSoon();
+        if (accepted)
+            launch();
+    });
+}
+
 WebKitMediaCaptureState Tab::capture(Capture kind) const
 {
     if (!fView)
@@ -2329,6 +2390,12 @@ void Browser::configurePage(Tab& tab)
             unsigned modifiers = webkit_navigation_action_get_modifiers(action);
             unsigned button = webkit_navigation_action_get_mouse_button(action);
             bool background = button == 2 || (modifiers & WPE_MODIFIER_KEYBOARD_CONTROL);
+            // A link for another application opens there, not in a new tab.
+            if (uri && Browser::isExternalLink(uri)) {
+                webkit_policy_decision_ignore(decision);
+                Browser::shared().openExternal(*tab, uri, webkit_navigation_action_is_user_gesture(action));
+                return TRUE;
+            }
             if (webkit_navigation_action_is_user_gesture(action) && uri && (background || button == 1)) {
                 Tab& created = tab->window().newTab(uri, !background, tab);
                 created.fOpenerId = tab->fId;
@@ -2364,6 +2431,14 @@ void Browser::configurePage(Tab& tab)
             if (target && g_str_has_prefix(target, kSafetyScheme) && target[strlen(kSafetyScheme)] == ':') {
                 webkit_policy_decision_ignore(decision);
                 Browser::shared().safetyLink(*tab, target);
+                return TRUE;
+            }
+            // A link for another application (mailto:, tel:, ...) (#437).
+            if (target && Browser::isExternalLink(target)) {
+                webkit_policy_decision_ignore(decision);
+                const bool typed = !webkit_navigation_action_is_redirect(action) && !tab->fBrowserNavigation.empty();
+                tab->fBrowserNavigation.clear();
+                Browser::shared().openExternal(*tab, target, webkit_navigation_action_is_user_gesture(action), typed);
                 return TRUE;
             }
             // Link tracking protection (#324, #326): a page's own navigation

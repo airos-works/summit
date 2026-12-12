@@ -471,6 +471,43 @@ void BrowserWindow::confirm(const std::string& title, const std::string& message
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
+void BrowserWindow::confirmWithOption(const std::string& title, const std::string& message, const std::string& accept,
+    const std::string& option, std::function<void(bool, bool)> answer)
+{
+    auto* dialog = adw_alert_dialog_new(title.c_str(), message.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "accept", accept.c_str(), nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "accept", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    GtkWidget* check = nullptr;
+    if (!option.empty()) {
+        check = gtk_check_button_new_with_label(option.c_str());
+        gtk_widget_set_halign(check, GTK_ALIGN_CENTER);
+        adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), check);
+    }
+    struct Pending {
+        std::function<void(bool, bool)> answer;
+        GtkWidget* check;
+    };
+    auto* pending = new Pending { std::move(answer), check };
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        auto& pending = *static_cast<Pending*>(data);
+        if (pending.answer) {
+            auto once = std::move(pending.answer);
+            pending.answer = nullptr;
+            once(!g_strcmp0(response, "accept"), pending.check && gtk_check_button_get_active(GTK_CHECK_BUTTON(pending.check)));
+        }
+    }), pending, [](gpointer data, GClosure*) {
+        // Closed without an answer (the window went away): cancelled.
+        auto* pending = static_cast<Pending*>(data);
+        if (pending->answer)
+            pending->answer(false, false);
+        delete pending;
+    }, GConnectFlags(0));
+    present();
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
 void BrowserWindow::extensionStatus(const std::string& status)
 {
     // With the Extensions dialog open, it says it (the dialog covers the

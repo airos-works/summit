@@ -388,6 +388,16 @@ they carry the run's random token and come from the page itself.
   it is paused); its menu pauses, resumes or stops each. Summit never unloads
   such a tab to save memory. Tests: `SUMMIT_TEST_MOCK_CAPTURE=1` gives pages
   the engine's test camera and microphone.
+- **Links for other applications** (#437: `mailto:`, `tel:`, `magnet:`,
+  `zoommtg:`...): opened in the desktop's default application for the scheme
+  (GIO, `xdg-mime`), after asking. The question names the site and the
+  application and offers *Always allow this site to open these links*
+  (never in private windows); a click on such a site then opens the
+  application without asking, while a page's own script still asks.
+  Addresses typed in the address field (or given by a bookmark or an
+  extension) are asked about without a site and never remembered. One
+  question shows at a time. `externalApplications` in the profile keeps the
+  sites allowed.
 - **Keyboard Shortcuts** (GNOME: menu › Keyboard Shortcuts) lists the keys of
   the window's actions.
  Reload, Duplicate, Pin, Mute, Move Tab

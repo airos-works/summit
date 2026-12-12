@@ -292,6 +292,13 @@ public:
     {
         answer(false);
     }
+    // As confirm, with a check box (option, unticked) that the answer reports;
+    // accept is the suggested (not destructive) choice.
+    virtual void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept,
+        const std::string& option, std::function<void(bool accepted, bool option)> answer)
+    {
+        confirm(title, message, accept, [answer](bool accepted) { answer(accepted, false); });
+    }
 };
 
 class Window {
@@ -517,6 +524,15 @@ public:
     void setZoom(Tab&, double zoom);
     void zoom(Tab&, int direction); // +1 in, -1 out, 0 back to 100 %
     void setMuted(Tab&, bool muted);
+    // A link of a scheme another application opens (mailto:, tel:, magnet:,
+    // zoommtg:...): opened in the desktop's application for it, after asking,
+    // unless the site was always allowed (#437). userGesture: a click, not a
+    // page's own script. typed: not the page's link but an address the
+    // browser was given (the address field, a bookmark, an extension): asked
+    // about without naming the page, and never remembered.
+    void openExternal(Tab&, const std::string& url, bool userGesture, bool typed = false);
+    // Whether the decide-policy hook hands the address to openExternal.
+    static bool isExternalLink(const std::string& url);
     // Pauses (MUTED), resumes (ACTIVE) or stops (NONE) the page's capture.
     void setCapture(Tab&, Capture, WebKitMediaCaptureState);
 
@@ -661,6 +677,8 @@ private:
     uint64_t fNextTabId = 1;
     guint fSaveSource = 0;
     bool fQuitting = false;
+    // An "open in another application" question is showing (one at a time).
+    bool fExternalPrompt = false;
     size_t fMaxLivePages = 8;
     std::string fInspectorAddress;
     uint64_t fNextWindowId = 1000;
