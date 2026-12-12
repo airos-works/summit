@@ -101,7 +101,7 @@ abstract class ContentBlockerAssets : DefaultTask() {
     val target = output.get().asFile.resolve(folder.get())
     target.deleteRecursively()
     target.mkdirs()
-    source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js") }?.forEach {
+    source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js", "cnf") }?.forEach {
       it.copyTo(target.resolve(it.name), overwrite = true)
     }
   }
@@ -120,12 +120,19 @@ val requestOtrAssets = tasks.register<ContentBlockerAssets>("requestOtrAssets") 
   source.set(rootProject.layout.projectDirectory.dir("../resources/request-otr"))
   folder.set("request-otr")
 }
+// Certificate Transparency's log list (resources/ct/logs.cnf, tools/ct-log-list.py, #408) under ct/
+// (CertificateTransparency.kt copies it where the network process reads it).
+val ctAssets = tasks.register<ContentBlockerAssets>("ctAssets") {
+  source.set(rootProject.layout.projectDirectory.dir("../resources/ct"))
+  folder.set("ct")
+}
 
 androidComponents {
   onVariants { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(contentBlockerAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(linkPrivacyAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(requestOtrAssets, ContentBlockerAssets::output)
+    variant.sources.assets?.addGeneratedSourceDirectory(ctAssets, ContentBlockerAssets::output)
   }
 }
 

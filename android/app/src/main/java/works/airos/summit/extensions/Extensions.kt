@@ -934,8 +934,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
    */
   fun reapplyNetwork() {
     val servers = nameServers()
-    if (normalSession != 0L) SummitCore.applyNetworkSettings(normalSession, false, servers)
-    if (privateSession != 0L) SummitCore.applyNetworkSettings(privateSession, true, servers)
+    val ctLogList = works.airos.summit.browser.CertificateTransparency.logListFile(context)
+    if (normalSession != 0L) SummitCore.applyNetworkSettings(normalSession, false, servers, ctLogList)
+    if (privateSession != 0L) SummitCore.applyNetworkSettings(privateSession, true, servers, ctLogList)
     if (watchingNetwork) return
     watchingNetwork = true
     val main = android.os.Handler(android.os.Looper.getMainLooper())

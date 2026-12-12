@@ -528,7 +528,8 @@ SUMMIT_JNI(jstring, setSecureDnsSettings)(JNIEnv* env, jclass, jstring settingsJ
 // webkit_summit_network_session_set_network_settings; the normal tabs' session
 // is the profile's own ("processDefault"), whose choice the network process
 // follows. nameServersJson: the network's name servers (Automatic mode).
-SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, jboolean isPrivate, jstring nameServersJson)
+// ctLogList: Certificate Transparency's log list file (#408), or "".
+SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, jboolean isPrivate, jstring nameServersJson, jstring ctLogList)
 {
     using SetNetworkSettings = void (*)(void*, const char*);
     static auto setNetworkSettings = [] {
@@ -550,6 +551,13 @@ SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, j
     {
         std::lock_guard lock(gLock);
         settings = summit::network::EngineSettingsJSON(gProfile.network, servers, isPrivate, !isPrivate);
+    }
+    // Certificate Transparency's log list (#408), as Linux's Browser::applyNetworkSettings names it.
+    if (auto logs = ToString(env, ctLogList); !logs.empty()) {
+        if (auto value = json::parse(settings, nullptr, false); value.is_object()) {
+            value["ct"] = { { "logs", logs } };
+            settings = value.dump();
+        }
     }
     setNetworkSettings(reinterpret_cast<void*>(session), settings.c_str());
     return true;

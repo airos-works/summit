@@ -24,6 +24,8 @@ class Connection(val errors: Int, val certificates: List<X509Certificate>) {
       if (errors and 16 != 0) add("It has been revoked.")
       if (errors and 32 != 0) add("It uses an insecure algorithm.")
       if (errors and 64 != 0) add("It could not be checked.")
+      // The engine's flag for Certificate Transparency (#408, SoupNetworkSession::certificateNotLoggedErrorSummit).
+      if (errors and (1 shl 24) != 0) add("It was not publicly logged as browsers require (Certificate Transparency).")
     }
 
   companion object {
