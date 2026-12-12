@@ -364,25 +364,52 @@ settings above reach them differently:
   neither upgraded its later `http://` loads under another site nor was
   used after the top-level site had set it; the top-level site's own
   `http://` navigation was upgraded.
-- **TLS sessions** (#484, #512): none is resumed. glib-networking keeps one
-  ticket cache for the whole network process, keyed by the server's name
-  alone, so the next connection to a name offered a ticket from any earlier
-  one: another top-level site's, a private or Tor session's, another Tor
-  circuit's. Its `session-resumption-enabled` only stops a connection from
-  storing tickets (the lookup ignores it, in the GnuTLS and the OpenSSL
-  backend), so keeping first-party resumption would still hand first-party
-  tickets to third parties. Every connection of the network process's
-  SoupSessions (pages, WebSockets, preconnections, the Secure DNS client)
-  stores none (`SoupNetworkSession::disableTLSSessionResumptionSummit`, at
-  network-event `TLS_HANDSHAKING`). Cost, 10 news pages in fresh
-  processes, 3 rounds each way (Linux, 11 Dec): with GIO's resumption 45-52 %
-  of the 738-836 ClientHellos resumed, without it none of 779-969; network
-  process CPU 16.0-17.4 s either way (no difference above the noise), page
-  loads within the sites' run-to-run spread. A full TLS 1.3 handshake takes
-  the same round trips as a resumed one and about 1 ms more CPU here (a
-  certificate check); TLS 1.2 servers (about 6 % of handshakes) pay one
-  round trip more.
-  `SUMMIT_TLS_RESUMPTION=1` keeps GIO's resumption, for measurements.
+- **TLS sessions** (#484, #512, #515): resumed per top-level site, as Chrome
+  keys its session cache by network anonymization key and air/OS's curl
+  port keeps a third party's TLS sessions per site (#327). glib-networking
+  keeps one ticket cache for the whole network process, keyed by the
+  server's name alone, so the next connection to a name offered a ticket
+  from any earlier one: another top-level site's, a private or Tor
+  session's, another Tor circuit's. Its `session-resumption-enabled` only
+  stops a connection from storing tickets (the lookup ignores it, in the
+  GnuTLS and the OpenSSL backend), so no connection of the network
+  process's SoupSessions (pages, WebSockets, preconnections, the Secure DNS
+  client) stores any there
+  (`SoupNetworkSession::disableTLSSessionResumptionSummit`, at network-event
+  `TLS_HANDSHAKING`). Instead a normal or private session's SoupSession
+  keeps its own cache (`NetworkProcess/soup/SummitTLSSessionsSoup.cpp`):
+  per top-level site (the message's first party, scheme and registrable
+  domain) and server (host and port), the last connection that finished
+  its handshake (network-event `TLS_HANDSHAKED`), whose session the next
+  connection under the same site to the same server resumes
+  (`g_tls_client_connection_copy_session_state` before its handshake).
+  Entries last ten minutes, 64 per session (glib-networking's own cache:
+  50, ten minutes). The cache goes with the session (a private window's
+  when its session ends), and with the session's cookies (clearing
+  website data, Forget This Site). Tor sessions keep none and resume
+  nothing, as Tor Browser, and run in a network process of their own
+  (tor-windows.md). Only GnuTLS (Linux's glib-networking) copies a
+  session; with the OpenSSL backend (Android's cerbero glib-networking
+  2.90) `copy_session_state` does nothing, so Android still resumes none
+  (enabling it there takes a glib-networking patch: keep each connection's
+  newest `SSL_SESSION` and set it in `copy_session_state`).
+  Checked with a local CA and a test server that reports resumption (12
+  Dec, Linux): `tracker.test` under `site-a.test` made a full handshake and
+  then resumed; its first connection under `site-b.test` made a full
+  handshake again (not site A's ticket), then resumed site B's; back under
+  site A it resumed site A's; a private window's first connection was full;
+  the same over TLS 1.2. With 40 ms round trips on loopback, ten new
+  connections in a row to a TLS 1.2 server took 1.29 s resumed against
+  1.69 s with resumption off (125 against 169 ms each: one round trip);
+  TLS 1.3 126 against 129 ms (the same round trips, a certificate check
+  less). On news and Wikipedia pages loaded one after another in fresh
+  processes (one round each way), 17 of 59 handshakes resumed; page loads
+  differed in both directions by more than that could explain (the
+  sites' own spread). `SUMMIT_TLS_RESUMPTION=0` turns resumption off,
+  `=1` gives glib-networking's own cache back (both for measurements);
+  `SUMMIT_TLS_SESSIONS_LOG=1` logs each kept and resumed session.
+  Connections themselves are not partitioned: libsoup reuses an idle
+  connection to a host for any top-level site while it stays open (115 s).
 - CNAME uncloaking on Linux and Android: see content-blocker.md (#484).
 - **Certificates** (#408): Certificate Transparency with air/OS's policy and
   log list (`SummitCertificateTransparency`, shared with
