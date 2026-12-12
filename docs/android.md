@@ -1310,6 +1310,24 @@ Measured on 30 November 2026:
   UI thread's time over eight Reddit flings 1487 -> 374 ms. The web and
   network processes' loops gain the same way. `SUMMIT_TRACE_FRAMES=1
   SUMMIT_COUNT_SOURCES=1` in summit.env logs the attached sources by name.
+- Connections after a return from the background (13 Dec 2026). Android
+  takes a cached app's network away seconds after it leaves the screen and
+  the network process's sockets die with it, so every navigation after a
+  return (from Chrome, the home screen, a call) paid for a new TCP and TLS
+  handshake: ~230 ms of a ~750 ms Wikipedia load on the POCO C95 Pro, while
+  the same load with Summit kept in front took ~530 ms. Two engine changes
+  (USE(SUMMIT)): a page shown again after 5 s or more hidden opens a
+  connection to its own site (Page.cpp; it reaches no one the page was not
+  already talking to, so it is not behind the preload switch), and a press
+  on a link opens one to the link's site while the finger is still down, as
+  Chrome does (HTMLAnchorElement.cpp; behind Settings › Preload pages and
+  connect ahead, so not in private and Tor tabs or with aggressive
+  blocking; once per site in 10 s). A same-site navigation after a return
+  now gets its response in 126-140 ms from the request (a warm
+  connection's time) instead of ~360 ms; on a cross-site link the press
+  saves ~165 ms of a 108 ms press. `SUMMIT_NET_TRACE=1` in summit.env logs
+  a main-frame load's steps (cache, socket events, preconnects, headers)
+  to logcat tag SummitNet.
 - Foldables and tablets (1 Dec 2026, API 36 Pixel 9 Pro Fold and
   2560x1600 tablet emulators, daaaf5a6): unfolding switches to the tab
   strip and back, and the pages stay. The page keeps the paragraph being

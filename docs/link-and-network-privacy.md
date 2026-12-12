@@ -549,7 +549,12 @@ supported (the network process there has no PAC evaluator).
 `<a ping>` is off. One switch, **Preload pages and connect to sites ahead of
 time** (Preferences › Privacy), covers prefetch, preconnect, DNS prefetch,
 speculation rules and the address bar's preconnect; it is off in private
-windows and with aggressive blocking.
+windows and with aggressive blocking. A press on a link connects to its
+site before the click under the same switch. One connection is not behind
+it: on Android a page shown again after 5 s or more in the background
+reconnects to its own site (Android closes a backgrounded app's sockets),
+which reaches no one the page was not already talking to and carries no
+cookies or request.
 
 ### Captive portals (#343, air/OS)
 
