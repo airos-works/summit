@@ -450,6 +450,9 @@ a tab beside one side of another.
 - **GNOME and offload.** On GNOME, a page widget composites through GTK while
   it is a tile, with its graphics offload off. An offloaded frame (a Wayland
   subsurface) kept showing its old picture after the tile was resized.
+  `SUMMIT_TRACE_FRAMES=1` logs every frame the engine hands a GNOME page
+  widget, with the frame's size and the widget's, which is how this was
+  found.
 - **MCP.** `tabs` reports each tiled tab's tiling, frame and number of
   splitters. `tab_control` takes `tile` (`with`, `side`), `untile`,
   `end_tiling`, `arrange`, `splitter` (`index`, `position`), `follower_on` and
