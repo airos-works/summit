@@ -5,8 +5,9 @@ onconnect = e => {
     port.onmessage = m => {
         if (!m.data.url)
             return port.postMessage({ ok: self.probeValue === 'probe-ok', text: String(self.probeValue) });
-        fetch(m.data.url, { cache: 'no-store' }).then(r => r.text()).then(
-            text => port.postMessage({ ok: true, text: text.slice(0, 40) }),
+        // no-cors: the test servers send no CORS headers; a Local Network Access refusal still rejects.
+        fetch(m.data.url, { cache: 'no-store', mode: 'no-cors' }).then(async r => `${r.type} ${(await r.text()).slice(0, 40)}`).then(
+            text => port.postMessage({ ok: true, text }),
             error => port.postMessage({ ok: false, error: String(error) }));
     };
 };
