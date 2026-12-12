@@ -152,6 +152,56 @@ std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, GdkModi
     return Keys { key, modifiers };
 }
 
+// Menu › Keyboard Shortcuts (win.show-help-overlay): the shortcuts window.
+// Each entry names its action, whose keys GTK reads from the application.
+GtkWidget* ShortcutsWindow()
+{
+    struct Entry {
+        const char* title;
+        const char* action;
+    };
+    struct Group {
+        const char* title;
+        std::initializer_list<Entry> entries;
+    };
+    static const Group groups[] = {
+        { "Windows and Tabs", {
+            { "New Window", "app.new-window" }, { "New Private Window", "app.new-private-window" },
+            { "New Tab", "win.new-tab" }, { "Close Tab", "win.close-tab" }, { "Reopen Closed Tab", "win.reopen-tab" },
+            { "Next Tab", "win.next-tab" }, { "Previous Tab", "win.previous-tab" }, { "Full Screen", "win.fullscreen" },
+            { "Quit", "app.quit" } } },
+        { "Navigation", {
+            { "Back", "win.back" }, { "Forward", "win.forward" }, { "Reload", "win.reload" },
+            { "Reload Without the Cache", "win.reload-bypass-cache" }, { "Stop", "win.stop" },
+            { "Go to the Address Field", "win.focus-address" } } },
+        { "Page", {
+            { "Find", "win.find" }, { "Find Next", "win.find-next" }, { "Find Previous", "win.find-previous" },
+            { "Zoom In", "win.zoom-in" }, { "Zoom Out", "win.zoom-out" }, { "Actual Size", "win.zoom-reset" },
+            { "Reader View", "win.reader" }, { "Save Page", "win.save-page" }, { "Print", "win.print" },
+            { "View Page Source", "win.view-source" }, { "Web Inspector", "win.inspector" } } },
+        { "Bookmarks, History and More", {
+            { "Bookmark This Page", "win.bookmark" }, { "Show Bookmarks", "win.show-bookmarks" },
+            { "Show History", "win.history" }, { "Add to Reading List", "win.add-reading-list" },
+            { "Downloads", "win.downloads" }, { "Extensions", "win.extensions" },
+            { "Clear History and Website Data", "app.clear-data" }, { "Preferences", "app.preferences" } } },
+    };
+    std::string xml = "<interface><object class=\"GtkShortcutsWindow\" id=\"window\"><property name=\"modal\">1</property>"
+        "<child><object class=\"GtkShortcutsSection\"><property name=\"section-name\">shortcuts</property>";
+    for (const auto& group : groups) {
+        xml += "<child><object class=\"GtkShortcutsGroup\"><property name=\"title\">" + summit::EscapeHTML(group.title) + "</property>";
+        for (const auto& entry : group.entries) {
+            xml += "<child><object class=\"GtkShortcutsShortcut\"><property name=\"title\">" + summit::EscapeHTML(entry.title)
+                + "</property><property name=\"action-name\">" + entry.action + "</property></object></child>";
+        }
+        xml += "</object></child>";
+    }
+    xml += "</object></child></object></interface>";
+    auto* builder = gtk_builder_new_from_string(xml.c_str(), -1);
+    auto* window = GTK_WIDGET(g_object_ref(gtk_builder_get_object(builder, "window")));
+    g_object_unref(builder);
+    return window;
+}
+
 } // namespace
 
 void BrowserWindow::build(AdwApplication* application, bool isPrivate)
@@ -164,6 +214,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     if (isPrivate)
         gtk_widget_add_css_class(fWindow, "devel"); // the striped header of a different kind of window
     g_object_set_data(G_OBJECT(fWindow), "summit-browser-window", this);
+    // Its own shortcuts window: GTK adds win.show-help-overlay for it.
+    {
+        auto* overlay = ShortcutsWindow();
+        gtk_application_window_set_help_overlay(GTK_APPLICATION_WINDOW(fWindow), GTK_SHORTCUTS_WINDOW(overlay));
+        g_object_unref(overlay);
+    }
     // Extensions' keyboard commands (commands API), before the page or a
     // field takes the keys. They never have Summit's own shortcuts.
     auto* keys = gtk_event_controller_key_new();
@@ -234,6 +290,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "Extensions", "win.extensions");
     g_menu_append(section, "Privacy Report", "win.privacy-report");
     g_menu_append(section, "Clear History and Website Data…", "app.clear-data");
+    g_menu_append(section, "View Page Source", "win.view-source");
     g_menu_append(section, "Web Inspector", "win.inspector");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
@@ -806,6 +863,13 @@ void BrowserWindow::installActions()
         { "add-reading-list", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab()) {
                 auto message = browser().pages().addToReadingList(*tab);
+                if (!message.empty())
+                    self->toast(message);
+            }
+        } },
+        { "view-source", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab()) {
+                auto message = browser().pages().viewSource(*tab);
                 if (!message.empty())
                     self->toast(message);
             }
@@ -1693,6 +1757,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         auto* more = section();
         g_menu_append(more, "Save Page As…", "win.save-page");
         g_menu_append(more, "Print…", "win.print");
+        g_menu_append(more, "View Page Source", "win.view-source");
     }
     // The engine's items the menu above has no match for (spelling guesses,
     // Inspect Element, ...).

@@ -626,6 +626,13 @@ void BrowserWindow::buildMenus()
     }, "zoom-original");
     view->addSeparator();
     view->addAction(m_reader);
+    m_viewSource = add(view, QStringLiteral("View Page &Source"), { QKeySequence(Qt::CTRL | Qt::Key_U) }, [this] {
+        if (auto* tab = selectedTab()) {
+            auto message = browser().pages().viewSource(*tab);
+            if (!message.empty())
+                showNotice(QString::fromStdString(message));
+        }
+    }, "text-html");
     view->addSeparator();
     add(view, QStringLiteral("Reload Ignoring Cache"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), QKeySequence(Qt::SHIFT | Qt::Key_F5) }, [this] {
         if (auto* tab = selectedTab())
@@ -927,6 +934,14 @@ void BrowserWindow::updateTab(Tab& tab)
 bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
 {
     if (object == m_address) {
+        // Ctrl+U is View Page Source there too (as in Chrome and Firefox),
+        // not the field's Delete Line (QKeySequence::DeleteCompleteLine on
+        // X11): the field does not claim it, so the window's action runs.
+        if (event->type() == QEvent::ShortcutOverride) {
+            auto* key = static_cast<QKeyEvent*>(event);
+            if (key->key() == Qt::Key_U && (key->modifiers() & ~Qt::KeypadModifier) == Qt::ControlModifier)
+                return true;
+        }
         if (event->type() == QEvent::KeyPress) {
             auto* key = static_cast<QKeyEvent*>(event);
             bool shown = m_suggestions->isVisible();
@@ -1518,6 +1533,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             if (auto* tab = selectedTab())
                 browser().reload(*tab);
         });
+        menu->addAction(m_viewSource);
         menu->addSeparator();
     }
     // The engine's items without a match above (Inspect Element, spelling).

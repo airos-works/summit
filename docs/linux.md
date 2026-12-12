@@ -371,7 +371,15 @@ they carry the run's random token and come from the page itself.
   toggles it, as `tabs.toggleReaderMode` does.
 - **Reopen Closed Tab** (Ctrl+Shift+T) brings back the last closed tab or
   window.
-- **Tab menus** (right click on a tab): Reload, Duplicate, Pin, Mute, Move Tab
+- **View Page Source** (Ctrl+U, also from the address field; GNOME: menu ›
+  View Page Source; KDE: View › View Page Source; and the page's context
+  menu): the document as the server sent it (the main resource, not what
+  scripts made of it) in a new tab, `summit:source?id=<random id>`, with line
+  numbers and Wrap Lines. A page not in UTF-8 is read as Windows-1252. The
+  last 20 sources (64 MB at most) are kept in memory only.
+- **Keyboard Shortcuts** (GNOME: menu › Keyboard Shortcuts) lists the keys of
+  the window's actions.
+ Reload, Duplicate, Pin, Mute, Move Tab
   to New Window, Close and Reopen Closed Tab.
 
 ## Downloads

@@ -553,7 +553,7 @@ std::string BrowserShortcut(const summit::ExtensionShortcutKeys& keys)
     };
     // Letters, digits and , . in each modifier set.
     static const Use uses[] = {
-        { command, "tnwqrldfgpsh0123456789,=-" },
+        { command, "tnwqrldfgpshu0123456789,=-" },
         { shift, "nprtoyagid" },
         { command | alt, "dr" },
         { alt, "d123456789" },

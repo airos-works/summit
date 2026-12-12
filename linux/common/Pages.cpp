@@ -66,20 +66,37 @@ bool Shows(const Tab& tab, const char* page)
     return !strcmp(page, summit::kBookmarksPage) ? IsBookmarksPage(url) : url == page;
 }
 
+// Random hex digits, two a byte, from the system's random source.
+std::string RandomHex(size_t bytes)
+{
+    std::vector<guint8> random(bytes);
+    FILE* source = fopen("/dev/urandom", "rb");
+    if (!source || fread(random.data(), 1, bytes, source) != bytes) {
+        for (auto& byte : random)
+            byte = static_cast<guint8>(g_random_int_range(0, 256));
+    }
+    if (source)
+        fclose(source);
+    static const char hex[] = "0123456789abcdef";
+    std::string text;
+    for (auto byte : random) {
+        text += hex[byte >> 4];
+        text += hex[byte & 15];
+    }
+    return text;
+}
+
+// View Page Source keeps this many sources, and at most this much text.
+constexpr size_t kMaxSources = 20;
+constexpr size_t kMaxSourceBytes = 64 * 1024 * 1024;
+
 } // namespace
 
 Pages::Pages(Browser& browser)
     : fBrowser(browser)
 {
     // This run's secret for the pages' own links.
-    guint8 random[16];
-    for (auto& byte : random)
-        byte = static_cast<guint8>(g_random_int_range(0, 256));
-    static const char hex[] = "0123456789abcdef";
-    for (auto byte : random) {
-        fToken += hex[byte >> 4];
-        fToken += hex[byte & 15];
-    }
+    fToken = RandomHex(16);
 }
 
 std::optional<std::string> Pages::page(const std::string& url)
@@ -94,7 +111,129 @@ std::optional<std::string> Pages::page(const std::string& url)
             summit::BookmarkPageToken(fToken), query->second);
     if (url == summit::kReadingListPage)
         return summit::RenderReadingListPage(profile.readingList, std::time(nullptr), NoIcon, fToken);
+    if (const std::string prefix = std::string(kSourcePage) + "?id="; url.rfind(prefix, 0) == 0)
+        return sourcePage(url.substr(prefix.size()));
     return std::nullopt;
+}
+
+// ---------------------------------------------------------------- page source
+
+std::string Pages::viewSource(Tab& tab)
+{
+    WebKitWebView* view = tab.view();
+    WebKitWebResource* resource = view ? webkit_web_view_get_main_resource(view) : nullptr;
+    if (!resource)
+        return "This page has no source to show";
+    struct Asked {
+        Pages* pages;
+        uint64_t window, tab;
+        std::string url;
+    };
+    const char* uri = webkit_web_resource_get_uri(resource);
+    auto* asked = new Asked { this, tab.window().id(), tab.id(), uri ? uri : "" };
+    webkit_web_resource_get_data(resource, nullptr, +[](GObject* object, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<Asked> asked(static_cast<Asked*>(data));
+        gsize length = 0;
+        GError* error = nullptr;
+        guchar* bytes = webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(object), result, &length, &error);
+        if (!bytes) {
+            g_warning("Summit: page source of %s: %s", asked->url.c_str(), error ? error->message : "no data");
+            g_clear_error(&error);
+            bytes = static_cast<guchar*>(g_malloc0(1));
+            length = 0;
+        }
+        std::string text(reinterpret_cast<const char*>(bytes), length);
+        g_free(bytes);
+        asked->pages->addSource(asked->window, asked->tab, asked->url, std::move(text));
+    }, asked);
+    return {};
+}
+
+void Pages::addSource(uint64_t windowId, uint64_t tabId, const std::string& url, std::string text)
+{
+    // Shown as UTF-8: a page in another encoding is read as Windows-1252
+    // (what the web takes Latin-1 to mean), so that nothing is lost.
+    if (!g_utf8_validate(text.data(), text.size(), nullptr)) {
+        gsize written = 0;
+        if (char* converted = g_convert(text.data(), text.size(), "UTF-8", "WINDOWS-1252", nullptr, &written, nullptr)) {
+            text.assign(converted, written);
+            g_free(converted);
+        } else {
+            char* valid = g_utf8_make_valid(text.data(), text.size());
+            text = valid;
+            g_free(valid);
+        }
+    }
+    Source source { RandomHex(12), url, std::move(text) };
+    const std::string page = std::string(kSourcePage) + "?id=" + source.id;
+    fSources.push_back(std::move(source));
+    size_t total = 0;
+    for (auto& kept : fSources)
+        total += kept.text.size();
+    while (fSources.size() > 1 && (fSources.size() > kMaxSources || total > kMaxSourceBytes)) {
+        total -= fSources.front().text.size();
+        fSources.erase(fSources.begin());
+    }
+    // In the window of the tab it came from, after that tab (or wherever
+    // that window now has its selection).
+    for (auto& window : fBrowser.windows()) {
+        if (window->id() != windowId)
+            continue;
+        Tab* after = window->find(tabId);
+        window->newTab(page, true, after ? after : window->selected());
+        return;
+    }
+}
+
+std::string Pages::sourcePage(const std::string& id) const
+{
+    auto found = std::find_if(fSources.begin(), fSources.end(), [&](const Source& source) { return source.id == id; });
+    std::string html = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\n<title>";
+    html += found == fSources.end() ? std::string("Page Source") : "Source of " + summit::EscapeHTML(found->url);
+    html += "</title>\n<style>\n"
+        ":root{color-scheme:light dark}\n"
+        "body{margin:0;font:13px/1.5 ui-monospace,\"DejaVu Sans Mono\",monospace;background:#fff;color:#1d2420}\n"
+        "header{position:sticky;top:0;display:flex;gap:16px;align-items:center;padding:7px 14px;"
+        "font:13px system-ui,sans-serif;background:#f3f6f4;border-bottom:1px solid #d9e0dc;z-index:1}\n"
+        "header .url{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4a5a52}\n"
+        "header a{color:inherit}\n"
+        "ol{margin:0;padding:8px 0;list-style:none;counter-reset:line}\n"
+        "li{counter-increment:line;white-space:pre;padding:0 14px 0 6em;position:relative;min-height:1.5em}\n"
+        "li::before{content:counter(line);position:absolute;left:0;width:4.6em;text-align:right;color:#8a968f;user-select:none}\n"
+        "body:has(#wrap:checked) li{white-space:pre-wrap;overflow-wrap:anywhere}\n"
+        ".note{font:15px system-ui,sans-serif;padding:40px;max-width:40em;margin:auto;color:#4a5a52}\n"
+        "@media (prefers-color-scheme:dark){body{background:#17201c;color:#dfe7e2}"
+        "header{background:#1f2a25;border-color:#2e3a34}header .url{color:#a8b5ae}li::before{color:#66756d}.note{color:#a8b5ae}}\n"
+        "</style></head><body>\n";
+    if (found == fSources.end()) {
+        html += "<p class=\"note\">This page's source is no longer kept. Open the page and choose View Page Source "
+            "again.</p>\n</body></html>\n";
+        return summit::WithPagePolicy(std::move(html));
+    }
+    const bool web = found->url.rfind("http://", 0) == 0 || found->url.rfind("https://", 0) == 0;
+    html += "<header><span class=\"url\">";
+    html += web ? "<a href=\"" + summit::EscapeHTML(found->url) + "\">" + summit::EscapeHTML(found->url) + "</a>" : summit::EscapeHTML(found->url);
+    size_t lines = found->text.empty() ? 0 : 1 + std::count(found->text.begin(), found->text.end(), '\n');
+    if (lines && found->text.back() == '\n')
+        --lines;
+    html += "</span><span>" + Count(lines, "line", "lines") + "</span>"
+        "<label><input type=\"checkbox\" id=\"wrap\"> Wrap Lines</label></header>\n<ol>";
+    html.reserve(html.size() + found->text.size() * 11 / 10 + lines * 10);
+    size_t start = 0;
+    for (size_t line = 0; line < lines; ++line) {
+        size_t end = found->text.find('\n', start);
+        if (end == std::string::npos)
+            end = found->text.size();
+        std::string_view text(found->text.data() + start, end - start);
+        if (!text.empty() && text.back() == '\r')
+            text.remove_suffix(1);
+        html += "<li>";
+        html += summit::EscapeHTML(text);
+        html += "</li>\n";
+        start = end + 1;
+    }
+    html += "</ol>\n</body></html>\n";
+    return summit::WithPagePolicy(std::move(html));
 }
 
 bool Pages::pageLink(Tab& tab, const std::string& target)

@@ -18,6 +18,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace summit::desktop {
 
@@ -62,6 +63,13 @@ public:
     // Opens an item in the tab (marked read); offline: its saved copy.
     void openReadingListItem(Tab&, const std::string& id, bool offline = false);
 
+    // View Page Source: the tab's document as the server sent it (the main
+    // resource, not the DOM scripts made), shown in a new tab as
+    // summit:source?id=ID. Kept in memory, the newest few, under an
+    // unguessable id. Returns the message to show ("" for none).
+    static constexpr const char* kSourcePage = "summit:source";
+    std::string viewSource(Tab&);
+
     // Bookmarks › Import (any browser's export, Firefox's places.sqlite,
     // Chrome's Bookmarks) and Export (Netscape HTML): what to tell the person.
     std::string importBookmarks(const std::filesystem::path&);
@@ -74,8 +82,16 @@ private:
     void bookmarkLink(Tab&, const summit::BookmarkPageLink&);
     void readingListLink(Tab&, const summit::ReadingListPageLink&);
 
+    std::string sourcePage(const std::string& id) const;
+    void addSource(uint64_t window, uint64_t tab, const std::string& url, std::string text);
+
     Browser& fBrowser;
     std::string fToken;
+    // View Page Source: the sources shown, newest last.
+    struct Source {
+        std::string id, url, text;
+    };
+    std::vector<Source> fSources;
     // Tabs whose page waits to load for its Reading List copy: tab id, item id.
     std::map<uint64_t, std::string> fPendingCopies;
 };

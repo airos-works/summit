@@ -143,6 +143,7 @@ private:
     QAction* m_reload = nullptr;
     QAction* m_bookmark = nullptr;
     QAction* m_reader = nullptr; // Reader view
+    QAction* m_viewSource = nullptr;
     QAction* m_reopenTab = nullptr; // File › Reopen Closed Tab
     QAction* m_addReadingList = nullptr; // Bookmarks › Add to Reading List
     QAction* m_hardened = nullptr; // View › Hardened Mode for This Site (#456)

@@ -159,6 +159,7 @@ void Startup(GApplication* application, gpointer)
         { "win.print", { "<Control>p" } },
         { "win.save-page", { "<Control>s" } },
         { "win.inspector", { "<Control><Shift>i", "F12" } },
+        { "win.view-source", { "<Control>u" } },
         { "win.fullscreen", { "F11" } },
         { "win.stop", { "Escape" } },
     };
