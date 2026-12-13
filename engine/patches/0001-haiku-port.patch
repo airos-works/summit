@@ -140356,7 +140356,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..32354b59e697a4f369f2273b45aad65d
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef47e5557a 100644
+index 61607bf0aa293c2022b790d813bb739f322ac9ec..a7187be2635ef240c2f5de59a03f4b33391be02f 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -100,6 +100,7 @@
@@ -140448,19 +140448,21 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          clearHSTSCache(sessionID, modifiedSince);
  #endif
-@@ -2223,6 +2244,11 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2223,6 +2244,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteAllCookiesModifiedSince(modifiedSince, [clearTasksHandler] { });
 +#if USE(SOUP) && USE(SUMMIT)
 +        // The TLS sessions servers could know the user by go with the cookies (#515).
 +        if (session)
-+            SummitTLSSessions::clear(static_cast<NetworkSessionSoup&>(*session).soupSession());
++            static_cast<NetworkSessionSoup&>(*session).forEachSoupNetworkSessionSummit([](auto& soupSession) {
++                SummitTLSSessions::clear(soupSession.soupSession());
++            });
 +#endif
      }
  
      if (websiteDataTypes.contains(WebsiteDataType::Credentials)) {
-@@ -2238,6 +2264,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2238,6 +2266,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
@@ -140470,7 +140472,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
  #endif
      }
  
-@@ -2327,6 +2356,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+@@ -2327,6 +2358,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
  {
@@ -140481,7 +140483,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigin finished deleting data");
-@@ -2359,6 +2392,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
+@@ -2359,6 +2394,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
  
  void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
  {
@@ -140492,13 +140494,15 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigins finished deleting data");
-@@ -2371,9 +2408,13 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2371,9 +2410,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteCookiesForHostnames(borrowedCookieHostNames->span(), [clearTasksHandler] { });
 +#if USE(SOUP) && USE(SUMMIT)
 +        if (session)
-+            SummitTLSSessions::clear(static_cast<NetworkSessionSoup&>(*session).soupSession());
++            static_cast<NetworkSessionSoup&>(*session).forEachSoupNetworkSessionSummit([](auto& soupSession) {
++                SummitTLSSessions::clear(soupSession.soupSession());
++            });
 +#endif
      }
  
@@ -140507,7 +140511,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
  #endif
-@@ -2401,6 +2442,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2401,6 +2446,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
@@ -140517,7 +140521,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
  #endif
          }
      }
-@@ -2475,6 +2519,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2475,6 +2523,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -140528,7 +140532,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2584,6 +2632,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2584,6 +2636,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -140538,7 +140542,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
  #endif
                  }
              }
-@@ -3021,6 +3072,11 @@ void NetworkProcess::systemDidWake()
+@@ -3021,6 +3076,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -140550,7 +140554,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3101,6 +3157,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3101,6 +3161,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -140619,7 +140623,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3329,6 +3447,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3329,6 +3451,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -140635,7 +140639,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
  #endif
      callback();
  }
-@@ -3340,6 +3467,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3340,6 +3471,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -140647,7 +140651,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..b7a105d5178e2d0078af0c0f7ef934ef
  #endif
      callback(0);
  }
-@@ -3832,6 +3964,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3832,6 +3968,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -147627,7 +147631,7 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f043ac50729 100644
+index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe449e836df 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -147688,7 +147692,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
  namespace WebKit {
  using namespace WebCore;
  
-@@ -169,16 +206,63 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -169,16 +206,64 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -147707,8 +147711,9 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
 +#if USE(SUMMIT)
 +    {
 +        // Onion names only in the Tor session, refused before any lookup
-+        // (RFC 7686, #357); no Referer from an onion site to another host. In
-+        // the Tor session each top-level site has a SoupSession of its own.
++        // (RFC 7686, #357); no Referer from an onion site to another host.
++        // Each top-level site has a SoupSession of its own, so its own
++        // connections (#560; in the Tor session its own circuits too).
 +        auto& session = static_cast<NetworkSessionSoup&>(*m_session);
 +        if (NetworkSessionSoup::isOnionHostSummit(m_currentRequest.url().host()) && !session.isTorSummit()) {
 +            // As scheduleFailure: the task may still be in its constructor.
@@ -147723,7 +147728,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
 +            return;
 +        }
 +        NetworkSessionSoup::stripOnionReferrerSummit(m_currentRequest);
-+        m_soupSessionSummit = session.isTorSummit() ? session.soupSessionForSummit(m_currentRequest.url(), m_currentRequest.firstPartyForCookies()) : nullptr;
++        m_soupSessionSummit = session.soupSessionForSummit(m_currentRequest.url(), m_currentRequest.firstPartyForCookies());
 +    }
 +    // CNAME uncloaking (#484, as air/OS's #341): a request whose host is an
 +    // alias of a tracker on another site is stopped before it is sent; at
@@ -147752,7 +147757,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
  
      m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
      if (!m_soupMessage) {
-@@ -186,6 +270,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -186,6 +271,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -147769,7 +147774,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
  #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
      // libsoup writes Available-Dictionary and Dictionary-ID, extends Accept-Encoding, and asks for
      // the dictionary itself only if the server answers with dcb or dcz.
-@@ -244,10 +338,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -244,10 +339,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      g_signal_connect(m_soupMessage.get(), "request-certificate-password", G_CALLBACK(requestCertificatePasswordCallback), this);
      g_signal_connect(m_soupMessage.get(), "restarted", G_CALLBACK(restartedCallback), this);
      g_signal_connect(m_soupMessage.get(), "starting", G_CALLBACK(startingCallback), this);
@@ -147800,7 +147805,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +405,26 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +406,26 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -147829,7 +147834,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -305,6 +432,9 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +433,9 @@ void NetworkDataTaskSoup::resume()
                  if (!m_networkLoadMetrics.redirectStart)
                      m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
              }
@@ -147839,7 +147844,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
          }
          return;
      }
-@@ -324,7 +454,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +455,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -147848,7 +147853,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -416,12 +546,76 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +547,76 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -147925,7 +147930,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -635,6 +829,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +830,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -147942,7 +147947,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8b0bdeda49d166b7722ed318028c3f04
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1543,6 +1747,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1748,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -147996,7 +148001,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..abd85790848a9576d9ab42e3e2f330dd
      GRefPtr<GInputStream> m_inputStream;
      GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..a77fd6d24ee17b14dedc8c182ac0407e5b23535f 100644
+index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..d6babf0a2049bffd963a9da8cc4f79fc3065267c 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 @@ -34,8 +34,16 @@
@@ -148016,7 +148021,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..a77fd6d24ee17b14dedc8c182ac0407e
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
  #include <wtf/CallbackAggregator.h>
-@@ -118,13 +126,24 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
+@@ -118,13 +126,31 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
      auto acceptLanguages = buildAcceptLanguages(languages);
      SoupNetworkSession::setInitialAcceptLanguages(acceptLanguages);
      forEachNetworkSession([&acceptLanguages](const auto& session) {
@@ -148025,7 +148030,14 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..a77fd6d24ee17b14dedc8c182ac0407e
 +        if (static_cast<const NetworkSessionSoup&>(session).isTorSummit())
 +            return;
 +#endif
++#if USE(SUMMIT)
++        // Its sites' SoupSessions too (#560).
++        static_cast<const NetworkSessionSoup&>(session).forEachSoupNetworkSessionSummit([&](auto& soupSession) {
++            soupSession.setAcceptLanguages(acceptLanguages);
++        });
++#else
          static_cast<const NetworkSessionSoup&>(session).soupNetworkSession().setAcceptLanguages(acceptLanguages);
++#endif
      });
  }
  
@@ -148041,7 +148053,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..a77fd6d24ee17b14dedc8c182ac0407e
      g_resolver_set_default(cachedResolver.get());
  
      if (!parameters.localhostAliasesForTesting.isEmpty()) {
-@@ -188,6 +207,48 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
+@@ -188,6 +214,50 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
          static_cast<NetworkSessionSoup&>(*session).setProxySettings(settings);
  }
  
@@ -148070,6 +148082,8 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..a77fd6d24ee17b14dedc8c182ac0407e
 +        m_networkSettingsSoup.set(sessionID, json);
 +    auto* session = networkSession(sessionID);
 +    SummitSecureDNS::setSessionSettings(sessionID, json, session ? static_cast<NetworkSessionSoup&>(*session).soupSession() : nullptr);
++    if (session)
++        static_cast<NetworkSessionSoup&>(*session).setNetworkSettingsSummit(json);
 +#if USE(OPENSSL)
 +    // Certificate Transparency's log list (#408): {"ct": {"logs": path}}.
 +    if (auto value = JSON::Value::parseJSON(json); value && value->asObject()) {
@@ -148091,7 +148105,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..a77fd6d24ee17b14dedc8c182ac0407e
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb4d915b70 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c102653384e 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,6 +26,9 @@
@@ -148123,7 +148137,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
  
  namespace WebKit {
  using namespace WebCore;
-@@ -65,6 +80,22 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+@@ -65,6 +80,24 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
  
      if (!parameters.hstsStorageDirectory.isEmpty())
          m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
@@ -148137,8 +148151,10 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
 +            m_networkSession->setAcceptLanguages(torAcceptLanguagesSummit());
 +    }
 +    // Secure DNS reaches its provider with the session's proxy (#484).
-+    if (auto json = NetworkProcess::singleton().networkSettingsSoup(m_sessionID); !json.isEmpty())
++    if (auto json = NetworkProcess::singleton().networkSettingsSoup(m_sessionID); !json.isEmpty()) {
 +        SummitSecureDNS::setSessionSettings(m_sessionID, json, soupSession());
++        setNetworkSettingsSummit(json);
++    }
 +    // TLS sessions resume per top-level site (#515), never in a Tor session.
 +    if (!m_torSummit.enabled)
 +        SummitTLSSessions::attach(soupSession());
@@ -148146,7 +148162,21 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
  }
  
  NetworkSessionSoup::~NetworkSessionSoup() = default;
-@@ -108,8 +139,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -96,7 +129,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+ 
+ void NetworkSessionSoup::clearCredentials(WallTime)
+ {
++#if USE(SUMMIT)
++    forEachSoupNetworkSessionSummit([](auto& session) {
++        soup_auth_manager_clear_cached_credentials(SOUP_AUTH_MANAGER(soup_session_get_feature(session.soupSession(), SOUP_TYPE_AUTH_MANAGER)));
++    });
++#else
+     soup_auth_manager_clear_cached_credentials(SOUP_AUTH_MANAGER(soup_session_get_feature(soupSession(), SOUP_TYPE_AUTH_MANAGER)));
++#endif
+ }
+ 
+ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +147,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
@@ -148168,7 +148198,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +171,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +179,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -148180,7 +148210,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +190,154 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +198,296 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -148192,6 +148222,16 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
      m_networkSession->setProxySettings(settings);
 +#if USE(SUMMIT)
 +    SummitSecureDNS::sessionProxyChanged(m_sessionID, soupSession());
++    // The sites' SoupSessions take the session's proxy, and drop what they
++    // had open (as setProxySettings does).
++    auto* resolver = soup_session_get_proxy_resolver(soupSession());
++    for (auto& entry : m_siteSessionsSummit.values()) {
++        auto* session = entry.session->soupSession();
++        if (soup_session_get_proxy_resolver(session) == resolver)
++            continue;
++        soup_session_set_proxy_resolver(session, resolver);
++        soup_session_abort(session);
++    }
 +#endif
 +}
 +
@@ -148200,6 +148240,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
 +// while tor is not ready, and anything that would use the session's own
 +// SoupSession instead of a site's can never leave outside tor.
 +static constexpr uint16_t closedTorPortSummit = 1;
++// The site of a request with no host (torSiteSummit).
++static constexpr auto unknownSiteSummit = "--unknown--"_s;
 +
 +static SoupNetworkProxySettings torProxySummit(uint16_t port, const String& site, const String& password)
 +{
@@ -148254,8 +148296,10 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
 +    if (!settings.enabled && json.isEmpty()) {
 +        bool wasTor = m_torSummit.enabled;
 +        m_torSummit = { };
-+        if (wasTor)
++        if (wasTor) {
++            m_siteSessionsSummit.clear();
 +            m_networkSession->setProxySettings(SoupNetworkProxySettings(SoupNetworkProxySettings::Mode::NoProxy));
++        }
 +        return;
 +    }
 +    // Malformed settings close the session rather than open it.
@@ -148263,16 +148307,20 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
 +    // A Tor session resumes no TLS session (its sites' SoupSessions keep none either).
 +    SummitTLSSessions::detach(soupSession());
 +
-+    if (settings.port == m_torSummit.port && settings.secret == m_torSummit.secret) {
++    if (m_torSummit.enabled && settings.port == m_torSummit.port && settings.secret == m_torSummit.secret) {
 +        // New circuits for the sites whose generation changed ("New Tor
 +        // Connection for This Site"): their sessions, and connections, go.
-+        settings.sites = WTF::move(m_torSummit.sites);
-+        settings.sites.removeIf([&](auto& entry) {
++        m_siteSessionsSummit.removeIf([&](auto& entry) {
 +            return settings.generations.get(entry.key) != m_torSummit.generations.get(entry.key);
 +        });
++    } else {
++        // Tor restarted (another port) or the session becomes Tor's: every
++        // site's session goes, first closed to anything not yet sent (a
++        // request made before may still hold one).
++        for (auto& entry : m_siteSessionsSummit.values())
++            entry.session->setProxySettings(torProxySummit(0, { }, { }));
++        m_siteSessionsSummit.clear();
 +    }
-+    // Otherwise tor restarted (another port) or the session is new: every
-+    // site's session is dropped with m_torSummit's.
 +    m_torSummit = WTF::move(settings);
 +    m_networkSession->setProxySettings(torProxySummit(0, { }, { }));
 +    RELEASE_LOG(Network, "Summit: Tor session %" PRIu64 " on port %u, %u sites with circuits", m_sessionID.toUInt64(), m_torSummit.port, m_torSummit.generations.size());
@@ -148283,21 +148331,143 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
 +    return "en-US,en;q=0.5"_s;
 +}
 +
++static bool partitionsConnectionsSummit()
++{
++    static const bool partitions = g_strcmp0(g_getenv("SUMMIT_CONNECTION_PARTITION"), "0");
++    return partitions;
++}
++
++// SUMMIT_SITE_SESSIONS_LOG=1: the sites' SoupSessions as they are made and dropped.
++static bool logsSiteSessionsSummit()
++{
++    static const bool logs = !!g_getenv("SUMMIT_SITE_SESSIONS_LOG");
++    return logs;
++}
++
++static constexpr auto siteSessionIdleLifetimeSummit = 10_min;
++static constexpr unsigned maximumSiteSessionsSummit = 48;
++static constexpr auto siteSessionSweepIntervalSummit = 1_min;
++
++// The messages a site's SoupSession has queued (from request-queued to
++// request-unqueued): one with any is never dropped, as dropping aborts them.
++static unsigned queuedMessagesSummit(SoupSession* session)
++{
++    return GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(session), "summit-site-queued"));
++}
++
++static void countQueuedMessagesSummit(SoupSession* session)
++{
++    g_signal_connect(session, "request-queued", G_CALLBACK(+[](SoupSession* session, SoupMessage*, gpointer) {
++        g_object_set_data(G_OBJECT(session), "summit-site-queued", GUINT_TO_POINTER(queuedMessagesSummit(session) + 1));
++    }), nullptr);
++    g_signal_connect(session, "request-unqueued", G_CALLBACK(+[](SoupSession* session, SoupMessage*, gpointer) {
++        if (unsigned queued = queuedMessagesSummit(session))
++            g_object_set_data(G_OBJECT(session), "summit-site-queued", GUINT_TO_POINTER(queued - 1));
++    }), nullptr);
++}
++
++std::unique_ptr<SoupNetworkSession> NetworkSessionSoup::createSiteSessionSummit(const String& site)
++{
++    auto siteSession = makeUnique<SoupNetworkSession>(m_sessionID);
++    SoupSession* session = siteSession->soupSession();
++    SoupSession* own = soupSession();
++    if (CheckedPtr storageSession = networkStorageSession())
++        siteSession->setCookieJar(storageSession->cookieStorage());
++    // The session's HSTS enforcer (a normal session's is stored), for the
++    // requests here that use HSTS (a Tor session's first-party ones, an
++    // extension page's): it only ever applies to a top-level site's own
++    // requests (#484, NetworkDataTaskSoup), so sharing it carries nothing
++    // across sites. An enforcer cancels a message on the last SoupSession it
++    // was added to, so it is added to the session's own again, which outlives
++    // the sites'.
++    if (GRefPtr<SoupSessionFeature> enforcer = soup_session_get_feature(own, SOUP_TYPE_HSTS_ENFORCER)) {
++        soup_session_remove_feature_by_type(session, SOUP_TYPE_HSTS_ENFORCER);
++        soup_session_add_feature(session, enforcer.get());
++        soup_session_remove_feature(own, enforcer.get());
++        soup_session_add_feature(own, enforcer.get());
++    }
++    if (const char* languages = soup_session_get_accept_language(own))
++        soup_session_set_accept_language(session, languages);
++    if (m_torSummit.enabled) {
++        // The site's own circuits (IsolateSOCKSAuth); no TLS session resumed.
++        auto generation = m_torSummit.generations.get(site);
++        siteSession->setProxySettings(torProxySummit(m_torSummit.port, site, makeString(m_torSummit.secret, '-', generation.isEmpty() ? "0"_s : generation)));
++        siteSession->setAcceptLanguages(torAcceptLanguagesSummit());
++    } else {
++        soup_session_set_proxy_resolver(session, soup_session_get_proxy_resolver(own));
++        SummitTLSSessions::attach(session);
++    }
++    countQueuedMessagesSummit(session);
++    return siteSession;
++}
++
++void NetworkSessionSoup::sweepSiteSessionsSummit(MonotonicTime now)
++{
++    if (now - m_siteSessionsSweptSummit >= siteSessionSweepIntervalSummit) {
++        m_siteSessionsSweptSummit = now;
++        m_siteSessionsSummit.removeIf([&](auto& entry) {
++            bool drops = now - entry.value.lastUsed >= siteSessionIdleLifetimeSummit && !queuedMessagesSummit(entry.value.session->soupSession());
++            if (drops && logsSiteSessionsSummit())
++                fprintf(stderr, "Summit sites: session %" PRIu64 " dropped %s (unused)\n", m_sessionID.toUInt64(), makeUTF8CString(entry.key).legacyCStringPointer());
++            return drops;
++        });
++    }
++    while (m_siteSessionsSummit.size() >= maximumSiteSessionsSummit) {
++        auto oldest = m_siteSessionsSummit.end();
++        for (auto it = m_siteSessionsSummit.begin(); it != m_siteSessionsSummit.end(); ++it) {
++            if (queuedMessagesSummit(it->value.session->soupSession()))
++                continue;
++            if (oldest == m_siteSessionsSummit.end() || it->value.lastUsed < oldest->value.lastUsed)
++                oldest = it;
++        }
++        if (oldest == m_siteSessionsSummit.end())
++            break;
++        if (logsSiteSessionsSummit())
++            fprintf(stderr, "Summit sites: session %" PRIu64 " dropped %s (least recently used)\n", m_sessionID.toUInt64(), makeUTF8CString(oldest->key).legacyCStringPointer());
++        m_siteSessionsSummit.remove(oldest);
++    }
++}
++
++void NetworkSessionSoup::setNetworkSettingsSummit(const String& json)
++{
++    // core/NetworkSettings' "partition" (#327), on unless the settings say otherwise.
++    auto value = JSON::Value::parseJSON(json);
++    auto object = value ? value->asObject() : nullptr;
++    m_partitionsSummit = !object || object->getBoolean("partition"_s).value_or(true);
+ }
+ 
 +SoupSession* NetworkSessionSoup::soupSessionForSummit(const URL& url, const URL& firstPartyForCookies)
 +{
-+    if (!m_torSummit.enabled)
++    if (!m_torSummit.enabled && (!m_partitionsSummit || !partitionsConnectionsSummit()))
 +        return soupSession();
 +    auto site = torSiteSummit(url, firstPartyForCookies);
-+    auto& session = m_torSummit.sites.ensure(site, [&] {
-+        auto session = makeUnique<SoupNetworkSession>(m_sessionID);
-+        session->setAcceptLanguages(torAcceptLanguagesSummit());
-+        if (CheckedPtr storageSession = networkStorageSession())
-+            session->setCookieJar(storageSession->cookieStorage());
-+        auto generation = m_torSummit.generations.get(site);
-+        session->setProxySettings(torProxySummit(m_torSummit.port, site, makeString(m_torSummit.secret, '-', generation.isEmpty() ? "0"_s : generation)));
-+        return session;
-+    }).iterator->value;
-+    return session->soupSession();
++    if (!m_torSummit.enabled) {
++        // No host (nothing that reaches the network), or a request to the
++        // top-level site itself: the session's own SoupSession, whose
++        // connections to a host then only ever carry requests under that
++        // host's own site (as air/OS's CurlPartitionShareHaiku). Navigations,
++        // their preconnections and first-party loads keep one pool. A Tor
++        // session's own is closed: there every request has its site's.
++        if (site == unknownSiteSummit || site == torSiteSummit(url, { }))
++            return soupSession();
++    }
++    auto now = MonotonicTime::now();
++    sweepSiteSessionsSummit(now);
++    auto result = m_siteSessionsSummit.ensure(site, [&] {
++        return SiteSessionSummit { createSiteSessionSummit(site), now };
++    });
++    if (result.isNewEntry && logsSiteSessionsSummit())
++        fprintf(stderr, "Summit sites: session %" PRIu64 " made %s (%u)\n", m_sessionID.toUInt64(), makeUTF8CString(site).legacyCStringPointer(), m_siteSessionsSummit.size());
++    auto& entry = result.iterator->value;
++    entry.lastUsed = now;
++    return entry.session->soupSession();
++}
++
++void NetworkSessionSoup::forEachSoupNetworkSessionSummit(NOESCAPE const Function<void(SoupNetworkSession&)>& function) const
++{
++    function(*m_networkSession);
++    for (auto& entry : m_siteSessionsSummit.values())
++        function(*entry.session);
 +}
 +
 +bool NetworkSessionSoup::isOnionHostSummit(StringView host)
@@ -148309,9 +148479,11 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
 +
 +String NetworkSessionSoup::torSiteSummit(const URL& url, const URL& firstPartyForCookies)
 +{
++    if (!firstPartyForCookies.protocolIsInHTTPFamily() && !firstPartyForCookies.host().isEmpty())
++        return makeString(firstPartyForCookies.protocol().convertToASCIILowercase(), "://"_s, firstPartyForCookies.host().convertToASCIILowercase());
 +    const URL& top = firstPartyForCookies.protocolIsInHTTPFamily() && !firstPartyForCookies.host().isEmpty() ? firstPartyForCookies : url;
 +    if (top.host().isEmpty())
-+        return "--unknown--"_s;
++        return unknownSiteSummit;
 +    RegistrableDomain site { top };
 +    return site.isEmpty() ? top.host().convertToASCIILowercase() : site.string();
 +}
@@ -148331,20 +148503,22 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..66789fa7d921edc88dfa2c181ab938fb
 +        request.clearHTTPReferrer();
 +    if (auto origin = request.httpOrigin(); !origin.isEmpty() && origin != "null"_s && leaves(origin))
 +        request.setHTTPOrigin("null"_s);
- }
++}
 +#endif
- 
++
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
-index a9d89e25d7196f428f5c7e46e1582644f922ad6d..f75bdeb95fc9256a1b7c9d2cc0067e83464dfc88 100644
+index a9d89e25d7196f428f5c7e46e1582644f922ad6d..a9cd0ec85faad616ce858101b3c3648ddc4a7acc 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
-@@ -29,11 +29,18 @@
+@@ -29,11 +29,20 @@
  #include "SoupCookiePersistentStorageType.h"
  #include "WebPageProxyIdentifier.h"
  #include <wtf/TZoneMalloc.h>
 +#if USE(SUMMIT)
++#include <wtf/Function.h>
 +#include <wtf/HashMap.h>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/glib/GRefPtr.h>
 +#include <wtf/text/StringHash.h>
 +#endif
@@ -148358,7 +148532,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..f75bdeb95fc9256a1b7c9d2cc0067e83
  class SoupNetworkSession;
  struct SoupNetworkProxySettings;
  }
-@@ -67,6 +74,39 @@ public:
+@@ -67,6 +76,61 @@ public:
      void allowSpecificHTTPSCertificateForHost(const WebCore::CertificateInfo&, const String&);
      void setProxySettings(const WebCore::SoupNetworkProxySettings&);
  
@@ -148371,21 +148545,43 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..f75bdeb95fc9256a1b7c9d2cc0067e83
 +    // resolved by tor, each top-level site with SOCKS credentials of its own
 +    // (user: the site, password: the secret and the site's generation), so
 +    // that tor gives each site its own circuits (IsolateSOCKSAuth). libsoup
-+    // pools connections per host whatever the proxy credentials, so each site
-+    // has a SoupSession of its own, sharing the session's cookie jar. Port 0
-+    // (tor not ready) is a closed loopback port: nothing loads.
++    // pools connections per host whatever the proxy credentials; each site
++    // has a SoupSession of its own anyway (soupSessionForSummit). Port 0 (tor
++    // not ready) is a closed loopback port: nothing loads.
 +    void setTorSettingsSummit(const String& json);
 +    bool isTorSummit() const { return m_torSummit.enabled; }
 +    // Tor Browser's Accept-Language, for every request of a Tor session.
 +    static UTF8CString torAcceptLanguagesSummit();
 +    // The SoupSession a request to url under the top-level firstParty goes
-+    // through: the site's in a Tor session, else the session's own.
++    // through (#560). libsoup reuses an open connection to a host for any
++    // request of its SoupSession (for up to idle-timeout, 115 s), so with one
++    // SoupSession a third party embedded on two sites would see both visits
++    // on one connection. As Chrome and Firefox partition their connection
++    // pools by top-level site (and air/OS its curl shares, #327), a request
++    // to another site than its top-level one goes through a SoupSession of
++    // that top-level site (torSiteSummit); requests to the top-level site
++    // itself keep the session's own. In a Tor session every request has its
++    // top-level site's (its circuits). The sites' SoupSessions share the
++    // session's cookie jar, HSTS enforcer, proxy, Accept-Language and
++    // TLS-error exceptions; each keeps its own connections, HTTP
++    // authentication cache, TLS sessions (#515) and Certificate Transparency
++    // state (#408). One goes after ten minutes unused (its TLS sessions'
++    // lifetime), or, past 48, the least recently used one with nothing
++    // queued. Off when the session's network settings say "partition": false
++    // (core/NetworkSettings; not in Tor sessions), or with
++    // SUMMIT_CONNECTION_PARTITION=0 (to measure what it costs).
 +    SoupSession* soupSessionForSummit(const URL&, const URL& firstPartyForCookies);
++    // The session's network settings (NetworkProcess::setNetworkSettingsSoup).
++    void setNetworkSettingsSummit(const String& json);
++    // The session's own SoupNetworkSession, then its sites'.
++    void forEachSoupNetworkSessionSummit(NOESCAPE const Function<void(WebCore::SoupNetworkSession&)>&) const;
 +
 +    // A name under .onion (RFC 7686).
 +    static bool isOnionHostSummit(StringView host);
-+    // The site a request's circuit belongs to: the registrable domain (or
-+    // host) of its top-level document, else of the request itself.
++    // The site a request's circuit and SoupSession belong to: the
++    // registrable domain (or host) of its top-level document, else of the
++    // request itself; for a top-level document that is not on the web (an
++    // extension's page), its scheme and host.
 +    static String torSiteSummit(const URL&, const URL& firstPartyForCookies);
 +    // The error of a request to .onion outside the Tor session (domain
 +    // "SummitOnion"), which the browser shows as "Open in a Tor tab".
@@ -148398,7 +148594,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..f75bdeb95fc9256a1b7c9d2cc0067e83
  private:
      RefPtr<WebSocketTask> createWebSocketTask(WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, NetworkSocketChannel&, const WebCore::ResourceRequest&, const String& protocol, const WebCore::ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker) final;
      void clearCredentials(WallTime) final;
-@@ -74,6 +114,16 @@ private:
+@@ -74,6 +138,24 @@ private:
  
      const std::unique_ptr<WebCore::SoupNetworkSession> m_networkSession;
      bool m_persistentCredentialStorageEnabled { true };
@@ -148408,9 +148604,17 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..f75bdeb95fc9256a1b7c9d2cc0067e83
 +        uint16_t port { 0 };
 +        String secret;
 +        HashMap<String, String> generations;
-+        HashMap<String, std::unique_ptr<WebCore::SoupNetworkSession>> sites;
 +    };
 +    TorSummit m_torSummit;
++    struct SiteSessionSummit {
++        std::unique_ptr<WebCore::SoupNetworkSession> session;
++        MonotonicTime lastUsed;
++    };
++    std::unique_ptr<WebCore::SoupNetworkSession> createSiteSessionSummit(const String& site);
++    void sweepSiteSessionsSummit(MonotonicTime now);
++    HashMap<String, SiteSessionSummit> m_siteSessionsSummit;
++    MonotonicTime m_siteSessionsSweptSummit;
++    bool m_partitionsSummit { true };
 +#endif
  };
  
