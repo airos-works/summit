@@ -198,6 +198,14 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   270 µs a request in the network list, for 25.6 MB of compiled list
   instead of 19.8 and 21.5 s to compile it instead of 13.5 (when it
   changes, in the background).
+  On air/OS (X399, the same engine with 500 and 2 000, `SUMMIT_BLOCKER_TRACE=1`,
+  eight sites loaded twice): 203 DFAs to 153, 225 to 176 µs a request,
+  19.6 to 25.3 MB, compiled in 7.1 s instead of 4.6. In those builds the
+  interpreter (`DFABytecodeInterpreter::interpret`, changed for the hiding
+  lists' root actions) no longer matches the PGO profile of 6 December and is
+  compiled without it: with the profiled interpreter of the build before,
+  the network list took 78-80 µs a request, so the profile is to be
+  retrained (`performance.md`, PGO).
 - **P-hiding**: element hiding (`css-display-none`) for sites, `$generichide`
   and `$elemhide` page exceptions; and as `notify` actions on document loads:
   scriptlets (`##+js(...)`), procedural filters (`:has-text()`, `:upward()`,
@@ -218,6 +226,16 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   follows. As addresses they made their own small DFAs, the entities' most
   (`[^/:]+` after the name), 308 in the list, which every document load
   went through (3 ms on the POCO, 11 ms for a web process's first).
+  On air/OS (X399, 13 December 2026, fresh profiles): `summit-hiding`
+  compiled in 2.7 s and 11.2 MB instead of 4.8 s and 20.7 MB (2.9 s and
+  12.8 MB with the 2 000-node DFAs), the cookie notice list in 2.9 s and
+  12.0 MB instead of 3.3 s and 14.4 MB, and the main list cost 1.1-1.2 ms
+  a document instead of 1.4-1.6 ms (5 DFAs instead of 308). The same at
+  Standard and Aggressive, in normal and private windows: `www.google.*`'s
+  `rwt` scriptlet and hiding rules on www.google.com, .co.uk and .com.au
+  and not on news.google.com, scholar.google.com or Wikipedia;
+  www.youtube.com's and bbc.com's site scriptlets; smh.com.au's `:style()`
+  rules, site hiding and `:has()` rule.
 - **P-aggressive**: generic procedural filters; off at Standard. Its
   generic selectors that start with a class or an id are P-hiding's lookup,
   which the engine takes at Aggressive as hiding what they match whoever's
