@@ -31591,10 +31591,10 @@ index 4bdd6c1cf426634949dd641ae2d66bfd2f9c6836..0a2fca2ca5b65eaea2791fa0bf13cce0
  } // namespace WebCore::ContentExtensions
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..96c2611b03dbca8fc90086a011337d2a68832df0
+index 0000000000000000000000000000000000000000..8ad39ebd9874bdb9dfaa218731f94c11fd4ab004
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,857 @@
+@@ -0,0 +1,864 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -31664,14 +31664,15 @@ index 0000000000000000000000000000000000000000..96c2611b03dbca8fc90086a011337d2a
 +    return identifier.startsWith("summit-"_s) && !identifier.startsWith("summit-pkg-"_s);
 +}
 +
-+Ref<SummitLibrary> SummitLibrary::create(StringView text)
++Ref<SummitLibrary> SummitLibrary::create(Ref<const CompiledContentExtension>&& list, std::span<const uint8_t> utf8)
 +{
 +    Ref library = adoptRef(*new SummitLibrary);
 +    library->m_ready = false;
 +    // The library outlives the thread (its destructor waits for it), and the
-+    // thread has its own copy of the text.
-+    library->m_thread = Thread::create("Summit library"_s, [library = library.ptr(), text = text.toString().isolatedCopy()] {
-+        library->parse(text);
++    // thread keeps the compiled list whose actions hold the text: the main
++    // thread spent some 10 ms a list decoding and copying its 900 KB.
++    library->m_thread = Thread::create("Summit library"_s, [library = library.ptr(), list = WTF::move(list), utf8] {
++        library->parse(String::fromUTF8(utf8));
 +    });
 +    return library;
 +}
@@ -31739,18 +31740,34 @@ index 0000000000000000000000000000000000000000..96c2611b03dbca8fc90086a011337d2a
 +    }
 +}
 +
++// The text of the notify action at offset in a list's serialized actions, read in place: a notify action is its
++// kind (one byte), its length (four, counting themselves) and its UTF-8 text.
++static std::optional<std::span<const uint8_t>> summitNotifyText(std::span<const uint8_t> actions, size_t offset)
++{
++    constexpr size_t header = 1 + sizeof(uint32_t);
++    if (actions.size() <= offset + header || actions[offset] != WTF::alternativeIndexV<NotifyAction, ActionData>)
++        return std::nullopt;
++    size_t length = reinterpretCastSpanStartTo<const uint32_t>(actions.subspan(offset + 1));
++    if (length < sizeof(uint32_t) || offset + 1 + length > actions.size())
++        return std::nullopt;
++    return actions.subspan(offset + header, length - sizeof(uint32_t));
++}
++
++static constexpr auto summitLibraryPrefix = "summit:library:"_span;
++
++static bool summitTextStartsWith(std::span<const uint8_t> text, std::span<const char> prefix)
++{
++    return text.size() >= prefix.size() && equalSpans(text.first(prefix.size()), byteCast<uint8_t>(prefix));
++}
++
 +RefPtr<SummitLibrary> summitLibrary(const ContentExtension& list)
 +{
 +    if (list.m_summitLibrary)
 +        return *list.m_summitLibrary;
 +    RefPtr<SummitLibrary> library;
 +    // The list's first rule, so its first action.
-+    auto actions = list.compiledExtension().serializedActions();
-+    if (!actions.empty()) {
-+        auto action = DeserializedAction::deserialize(actions, 0);
-+        if (auto* notify = std::get_if<NotifyAction>(&action.data()); notify && notify->string.startsWith("summit:library:"_s))
-+            library = SummitLibrary::create(StringView(notify->string).substring(15));
-+    }
++    if (auto text = summitNotifyText(list.compiledExtension().serializedActions(), 0); text && summitTextStartsWith(*text, summitLibraryPrefix))
++        library = SummitLibrary::create(Ref { list.compiledExtension() }, text->subspan(summitLibraryPrefix.size()));
 +    list.m_summitLibrary = library;
 +    return library;
 +}
@@ -31877,20 +31894,10 @@ index 0000000000000000000000000000000000000000..96c2611b03dbca8fc90086a011337d2a
 +    // table, of the sites of its scriptlets and procedural filters, the second.
 +    auto actions = list.compiledExtension().serializedActions();
 +    static constexpr auto prefix = "summit:hosts:"_span;
-+    static constexpr auto libraryPrefix = "summit:library:"_span;
-+    constexpr size_t header = 1 + sizeof(uint32_t);
-+    auto notifyText = [&](size_t offset) -> std::optional<std::span<const uint8_t>> {
-+        if (actions.size() <= offset + header || actions[offset] != WTF::alternativeIndexV<NotifyAction, ActionData>)
-+            return std::nullopt;
-+        size_t length = reinterpretCastSpanStartTo<const uint32_t>(actions.subspan(offset + 1));
-+        if (length < sizeof(uint32_t) || offset + 1 + length > actions.size())
-+            return std::nullopt;
-+        return actions.subspan(offset + header, length - sizeof(uint32_t));
-+    };
-+    auto first = notifyText(0);
-+    if (first && first->size() >= libraryPrefix.size() && equalSpans(first->first(libraryPrefix.size()), byteCast<uint8_t>(libraryPrefix)))
-+        first = notifyText(header + first->size());
-+    if (first && first->size() >= prefix.size() && equalSpans(first->first(prefix.size()), byteCast<uint8_t>(prefix)))
++    auto first = summitNotifyText(actions, 0);
++    if (first && summitTextStartsWith(*first, summitLibraryPrefix))
++        first = summitNotifyText(actions, 1 + sizeof(uint32_t) + first->size());
++    if (first && summitTextStartsWith(*first, prefix))
 +        table = SummitHostTable::create(first->subspan(prefix.size()));
 +    list.m_summitHostTable = table;
 +    return table;
@@ -32454,10 +32461,10 @@ index 0000000000000000000000000000000000000000..96c2611b03dbca8fc90086a011337d2a
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.h b/Source/WebCore/contentextensions/SummitContentBlocker.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2bb1d6081730fa690cfac4424d1ef0285777c08
+index 0000000000000000000000000000000000000000..ede18221bac5797c2d3b8788887207ad25a4d749
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.h
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,210 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -32483,6 +32490,7 @@ index 0000000000000000000000000000000000000000..e2bb1d6081730fa690cfac4424d1ef02
 +
 +namespace ContentExtensions {
 +
++class CompiledContentExtension;
 +class ContentExtension;
 +
 +// Summit's own content rule lists ("summit-*", the application's
@@ -32506,7 +32514,8 @@ index 0000000000000000000000000000000000000000..e2bb1d6081730fa690cfac4424d1ef02
 +// isolated one; styles as user style sheets.
 +class SummitLibrary : public RefCounted<SummitLibrary> {
 +public:
-+    static Ref<SummitLibrary> create(StringView json);
++    // utf8: the JSON, in list's serialized actions.
++    static Ref<SummitLibrary> create(Ref<const CompiledContentExtension>&& list, std::span<const uint8_t> utf8);
 +    ~SummitLibrary();
 +
 +    struct Scriptlet {
