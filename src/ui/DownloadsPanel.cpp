@@ -6,6 +6,7 @@
 #include <Node.h>
 #if SUMMIT_MODERN_WEBKIT
 #include "Messages.h"
+#include "compat/MobileKit.h"
 #include "Chrome.h"
 #include <Alert.h>
 #include <WebKit/WebKitView.h>
@@ -33,6 +34,7 @@ namespace summit {
 namespace {
 // Actions of a row (to the panel, "identifier").
 constexpr uint32 kOpenDownload = 'dpop', kShowDownload = 'dpsh', kCancelDownload = 'dpcn', kRetryDownload = 'dprt',
+    kDeferRemove = 'dsrm', kUndoRemove = 'dsun', kCommitRemove = 'dscm',
     kRemoveDownload = 'dprm', kCopyDownloadLink = 'dpcp', kClearDownloads = 'dpcl', kPauseDownload = 'dpps',
     kResumeDownload = 'dprs';
 // Rows the panel shows; older downloads are in the Downloads folder.
@@ -104,7 +106,7 @@ std::shared_ptr<BBitmap> FileIcon(const DownloadList::Entry& entry, int pixels)
 
 class DownloadsView final : public BView {
 public:
-    DownloadsView() : BView("downloads-list", B_WILL_DRAW | B_FRAME_EVENTS)
+    explicit DownloadsView(bool mobile) : BView("downloads-list", B_WILL_DRAW | B_FRAME_EVENTS), fMobile(mobile)
     {
         SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
     }
@@ -149,7 +151,11 @@ public:
         for (size_t i = 0; i < fRows.size(); ++i) {
             const auto& row = fRows[i];
             const auto& entry = row.entry;
-            const BRect frame(0, i * rowHeight, Bounds().right, (i + 1) * rowHeight - 1);
+            BRect frame(0, i * rowHeight, Bounds().right, (i + 1) * rowHeight - 1);
+            if (fSwiping && entry.identifier == fSwiping) {
+                SetHighColor(Mix(background, text, std::min(0.25f, std::fabs(fSwipe) / Bounds().Width())));
+                FillRect(frame);
+            }
             if (!frame.Intersects(update)) continue;
             const bool active = entry.state == DownloadStatus::State::Active;
             const bool paused = entry.state == DownloadStatus::State::Paused;
@@ -252,6 +258,35 @@ public:
         message.AddUInt64("identifier", entry.identifier);
         Window()->PostMessage(&message);
     }
+    void MessageReceived(BMessage* message) override
+    {
+        if (!fMobile || message->what != B_MOUSE_WHEEL_CHANGED)
+            return BView::MessageReceived(message);
+        const int32 phase = message->GetInt32("be:wheel_phase", 0);
+        const bool glide = message->GetBool("be:wheel_momentum", false);
+        if (phase == BMobileKit::Detail::kWheelPhaseBegan) {
+            fSwipe = 0;
+            fSwiping = 0;
+            BPoint start;
+            if (message->FindPoint("mobile:origin", &start) == B_OK) {
+                int32 index = RowAt(ConvertFromScreen(start));
+                if (index >= 0 && fRows[index].entry.state == DownloadStatus::State::Succeeded)
+                    fSwiping = fRows[index].entry.identifier;
+            }
+        }
+        if (!fSwiping) return BView::MessageReceived(message);
+        if (!glide) fSwipe += message->GetFloat("be:wheel_pixel_delta_x", 0);
+        if (glide || phase == BMobileKit::Detail::kWheelPhaseEnded) {
+            if (std::fabs(fSwipe) > Bounds().Width() * 0.4f) {
+                BMessage dismiss(kDeferRemove);
+                dismiss.AddUInt64("identifier", fSwiping);
+                Window()->PostMessage(&dismiss);
+            }
+            fSwiping = 0;
+        }
+        Invalidate();
+    }
+
     void SetMenusCancelled(std::shared_ptr<std::atomic<bool>> cancelled) { fMenusCancelled = std::move(cancelled); }
 
 private:
@@ -339,6 +374,9 @@ private:
         menu->Go(ConvertToScreen(where), true, false, true);
     }
 
+    bool fMobile;
+    uint64 fSwiping = 0;
+    float fSwipe = 0;
     std::vector<Row> fRows;
     std::shared_ptr<std::atomic<bool>> fMenusCancelled;
     int32 fHover = -1, fPressed = -1;
@@ -405,16 +443,26 @@ DownloadsPanel::DownloadsPanel(BWindow* owner, bool privateBrowsing, BRect ancho
             | B_WILL_ACCEPT_FIRST_CLICK | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner), fPrivate(privateBrowsing), fTor(IsTorWindow(owner)), fAnchor(anchor), fWidth(width), fMenusCancelled(std::move(menusCancelled))
 {
-    fList = new DownloadsView;
+    fList = new DownloadsView(fWidth > 0);
     fList->SetMenusCancelled(fMenusCancelled);
-    fClear = new BButton("downloads-clear", "Clear List", new BMessage(kClearDownloads));
-    auto* folder = new BButton("downloads-folder", "Show Downloads Folder", new BMessage(kShowDownloads));
+    auto button = [this](const char* name, const char* title, uint32 command) -> BControl* {
+        if (fWidth > 0) return new BMobileKit::MetalButton(name, title, new BMessage(command));
+        return new BButton(name, title, new BMessage(command));
+    };
+    fClear = button("downloads-clear", "Clear List", kClearDownloads);
+    auto* folder = button("downloads-folder", fWidth > 0 ? "Show Folder" : "Show Downloads Folder", kShowDownloads);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
         .Add(fList)
         .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
             .SetInsets(B_USE_SMALL_SPACING)
             .Add(fClear).AddGlue().Add(folder)
         .End();
+    if (fWidth > 0) {
+        fUndo = new BMobileKit::InlineBanner("Removed from list. File kept.",
+            BMobileKit::B_TONE_INFO, new BMobileKit::MetalButton("undo", "Undo", new BMessage(kUndoRemove)));
+        GetLayout()->AddView(fUndo);
+        fUndo->Hide();
+    }
     AddToSubset(owner);
     DownloadList::Default().AddListener(BMessenger(this));
     Refresh();
@@ -428,9 +476,9 @@ DownloadsPanel::~DownloadsPanel()
 void DownloadsPanel::Place()
 {
     BSize size = GetLayout()->PreferredSize();
-    if (fWidth > 0) size.width = fWidth;
-    ResizeTo(size.width, size.height);
     const BRect screen = BScreen(this).Frame();
+    if (fWidth > 0) size.width = std::min(fWidth, screen.Width() - 8);
+    ResizeTo(size.width, size.height);
     float left = std::round(fWidth > 0 ? fAnchor.left : fAnchor.right - size.width);
     left = std::clamp(left, screen.left + 4, std::max(screen.left + 4, screen.right - size.width - 4));
     float top = std::round(fAnchor.bottom + 3);
@@ -441,6 +489,8 @@ void DownloadsPanel::Place()
 void DownloadsPanel::Refresh()
 {
     auto entries = DownloadList::Default().Entries(fPrivate);
+    if (fPending)
+        std::erase_if(entries, [&](const auto& entry) { return entry.identifier == fPending; });
     if (entries.size() > kShownRows) entries.resize(kShownRows);
     // Icons are kept while a row stays, and made again when it finishes or
     // its file name arrives (after the download started).
@@ -585,6 +635,35 @@ void DownloadsPanel::MessageReceived(BMessage* message)
 {
     switch (message->what) {
     case kDownloadsChanged: Refresh(); break;
+    case kDeferRemove: {
+        if (!fUndo || fPending || message->IsSourceRemote()) break;
+        const auto entry = DownloadList::Default().Find(message->GetUInt64("identifier", 0));
+        if (!entry || entry->privateBrowsing != fPrivate || entry->state != DownloadStatus::State::Succeeded) break;
+        BMessage commit(kCommitRemove);
+        commit.AddInt64("generation", ++fGeneration);
+        if (BMessageRunner::StartSending(BMessenger(this), &commit, 6000000, 1) != B_OK) break;
+        fPending = entry->identifier;
+        fUndo->Show();
+        Refresh();
+        Place();
+        break;
+    }
+    case kUndoRemove:
+    case kCommitRemove: {
+        if (!fPending || message->IsSourceRemote()) break;
+        if (message->what == kCommitRemove) {
+            if (message->GetInt64("generation", -1) != fGeneration) break;
+            // Only finished entries. Removing a partial entry would discard its file.
+            const auto entry = DownloadList::Default().Find(fPending);
+            if (entry && entry->state == DownloadStatus::State::Succeeded)
+                DownloadList::Default().Remove(fPending);
+        }
+        fPending = 0;
+        fUndo->Hide();
+        Refresh();
+        Place();
+        break;
+    }
     case kClearDownloads: DownloadList::Default().ClearFinished(fPrivate); break;
     case kShowDownloads:
         fOwner.SendMessage(kShowDownloads);

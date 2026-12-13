@@ -6,7 +6,7 @@
 #include <atomic>
 #include <memory>
 
-class BButton;
+class BControl;
 namespace summit {
 class DownloadsView;
 // The toolbar's downloads button: while files download, a progress bar
@@ -52,7 +52,10 @@ private:
     float fWidth = 0;
     std::shared_ptr<std::atomic<bool>> fMenusCancelled;
     DownloadsView* fList;
-    BButton* fClear;
+    BView* fUndo = nullptr;
+    uint64 fPending = 0;
+    int64 fGeneration = 0;
+    BControl* fClear;
     bool fWasActive = false;
     bool fDeactivated = false;
 };

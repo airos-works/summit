@@ -51,6 +51,68 @@ namespace summit {
 namespace {
 using namespace BMobileKit;
 
+// Keep the browser's existing command messages and resolve the owner through
+// a messenger. A tab or even the whole browser may close under the drawer.
+class BrowserActions final : public BottomSheet {
+public:
+    BrowserActions(BWindow* owner, const char* title)
+        : BrowserActions(owner, title, new BGroupView(B_VERTICAL, Metrics::Space()))
+    {
+    }
+
+    void AddActivity(const char* title, Glyph glyph, const BMessage& action)
+    {
+        if (!fRow || fRow->CountChildren() >= fColumns) {
+            fRow = new BGroupView(B_HORIZONTAL, Metrics::Space());
+            fBody->GroupLayout()->AddView(fRow, 0);
+        }
+        AddButton(fRow, title, glyph, action);
+    }
+
+    void AddAction(const char* title, const BMessage& action, ActionStyle style = B_ACTION_DEFAULT)
+    {
+        if (style == B_ACTION_DESTRUCTIVE)
+            fBody->GroupLayout()->AddItem(BSpaceLayoutItem::CreateGlue());
+        AddButton(fBody, title, style == B_ACTION_DESTRUCTIVE ? B_GLYPH_CLOSE : B_GLYPH_NONE, action);
+    }
+
+    void MessageReceived(BMessage* message) override
+    {
+        if (message->what != kPick) return BottomSheet::MessageReceived(message);
+        BMessage action;
+        if (message->FindMessage("command", &action) == B_OK && fOwner.IsValid()) {
+            fOwner.SendMessage(&action, (BHandler*)nullptr, 100000);
+            fOwner = BMessenger();
+        }
+        PostMessage(B_QUIT_REQUESTED);
+    }
+
+private:
+    static constexpr uint32 kPick = 'sDPk';
+
+    BrowserActions(BWindow* owner, const char* title, BGroupView* body)
+        : BottomSheet(owner, title, body), fBody(body), fOwner(owner)
+    {
+        fColumns = owner->Frame().Width() >= TargetSize() * 8 ? 2 : 1;
+        body->GroupLayout()->SetInsets(Metrics::Space(2));
+    }
+
+    void AddButton(BGroupView* group, const char* title, Glyph glyph, const BMessage& action)
+    {
+        auto* pick = new BMessage(kPick);
+        pick->AddMessage("command", &action);
+        auto* button = new MetalButton(title, title, pick, B_ROUNDED_BUTTON, glyph);
+        button->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, TargetSize()));
+        group->GroupLayout()->AddView(button, group == fBody ? 0 : 1);
+    }
+
+    int fColumns;
+    BGroupView* fBody;
+    BGroupView* fRow = nullptr;
+    BMessenger fOwner;
+};
+
+
 // The panels and their controls, to the window.
 constexpr uint32 kMobileTabs = 'mTab';          // the tab switcher
 constexpr uint32 kMobileMore = 'mMor';          // the actions sheet
@@ -811,7 +873,7 @@ void BrowserWindow::ShowMobileActions()
     if (!tab) return;
     if (fMobileSheet.IsValid()) fMobileSheet.SendMessage(B_QUIT_REQUESTED);
     const std::string title = tab->ShownTitle().empty() ? HostOf(tab->url) : tab->ShownTitle();
-    auto* sheet = new ActionSheet(this, title.c_str());
+    auto* sheet = new BrowserActions(this, title.c_str());
     const bool web = tab->url.starts_with("https://") || tab->url.starts_with("http://");
     const bool bookmarked = fShared->Read([&](const Profile& profile) { return profile.bookmarks.Contains(tab->url); });
     if (IsBookmarkableURL(tab->url) && !fPrivate)
@@ -833,7 +895,7 @@ void BrowserWindow::ShowMobileActions()
     sheet->AddAction("Settings", BMessage(kMobileSettings));
     sheet->AddAction("Close Tab", BMessage(kCloseTab), B_ACTION_DESTRUCTIVE);
     fMobileSheet = BMessenger(sheet);
-    sheet->Open();
+    sheet->Open(true);
 }
 
 void BrowserWindow::OpenMobileEditor(int32 mode, int64 id, int32 returnTo)
