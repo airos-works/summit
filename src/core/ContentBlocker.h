@@ -137,6 +137,14 @@ struct Options {
     // ConvertRule, which shows a line's rules. On every port (air/OS's
     // engine lookup checked on the X399 against the old rule shapes, #539).
     bool hostTable = true;
+    // With hostTable, the network rules that hold a word of the address
+    // whole (/ads/banner., ||ads.*/vast?), as uBlock Origin files them: one
+    // of their words, the longest that is not a common one, in the host
+    // table too, and the rules as rules for "~t:", the word's hash and ':'
+    // before the address, which the engine runs a request through for each
+    // word of its address in the table. They were the network list's
+    // unanchored rules, which made most of its DFAs.
+    bool tokenTable = true;
     // Aggressive's generic selectors that start with a class or id hidden
     // by the hiding list's lookup ("summit:generic", which the engine takes
     // at Aggressive as hiding whoever's content they are) instead of as

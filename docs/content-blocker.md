@@ -181,20 +181,37 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   instead of the scheme and host; the table lists those hosts too (every
   part has them, as every part has the exceptions), and a request to one
   of them or to a subdomain is also run through the list as `summit-h:`,
-  the hash and the address after the host. Only rules whose host has a
-  wildcard, and those without a host, are still tested against every
+  the hash and the address after the host. Rules without a host, or whose
+  host has a wildcard or no end (`/ads/banner.gif`, `||cdn-ads.*/vast^`:
+  6 300), are filed by a **word** they hold whole, as uBlock Origin files
+  them: a run of letters, digits and `%` with something else, a separator
+  or the end of the address on each side, so that every address the rule
+  matches has it as one of its own words. It is the rule's longest word
+  that is not a common one (`www`, `js`, `consent`, `google`...;
+  `CommonAddressWord`). The table's fourth field lists those words' hashes;
+  the rule's address filter starts with `~t:`, the word's hash and `:`
+  before the address it had; and the engine runs a request through the
+  list as that, once for each word of its address in the table (1.5 times
+  a request on news sites). Only some 700 rules (with no word, or common
+  words alone, or a regular expression) are still tested against every
   address. The table is searched where it is, in the compiled list's
   shared memory, and what it says for a host is remembered for the last
   512 hosts. WebKit's compiler (`ContentExtensionCompiler.cpp`) builds the
   `^summit-` filters apart and writes their DFAs after all the others, and
   those host lookups run only them (`interpretSummitURLFilters`): the rest
-  of the list (rules with no host or a wildcard one, some 6 000 of them
-  unanchored) would only scan the `summit-h:` address for what the
-  request's own address already gave. It also combines small DFAs until
+  of the list would only scan the `summit-h:` address for what the
+  request's own address already gave. The `^~` filters, the rules routed by
+  a word, come after those, and only the word lookups run them
+  (`interpretSummitTokenURLFilters`). On x86, over 3 341 addresses from
+  ten news sites, every request matched the same rules as before, and the
+  network list took 60 µs a request instead of 208, in 93 DFAs instead of
+  162 and 10.8 MB of compiled list instead of 18.4. On the POCO: about 120
+  µs a request instead of 270, and 17.3 MB compiled in 19 s instead of 25.6
+  MB in 21.5 s. It also combines small DFAs until
   they have 2 000 nodes (WebKit's 100; 3 000 for the `^summit-` ones): each
   filter with a quantifier in it (`/ads/*.gif`) makes a DFA of its own, the
   interpreter runs every DFA for every address, and the network list had
-  746 of them; 142 now. From 500 to 2 000 took the POCO from about 340 to
+  746 of them; 142 before the word table, 89 with it. From 500 to 2 000 took the POCO from about 340 to
   270 µs a request in the network list, for 25.6 MB of compiled list
   instead of 19.8 and 21.5 s to compile it instead of 13.5 (when it
   changes, in the background).

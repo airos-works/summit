@@ -463,7 +463,8 @@ int main(int argc, char** argv)
             std::sort(routed.begin(), routed.end());
             std::string routedText;
             for (const auto& text : routed) routedText += text;
-            Expect(rules.at(0)["action"]["notification"] == "summit:hosts:" + hex("ads.example") + "|" + hex("third.example") + "|" + routedText,
+            // ||prefix.example, which has no end, is routed by its word "prefix" (Options::tokenTable).
+            Expect(rules.at(0)["action"]["notification"] == "summit:hosts:" + hex("ads.example") + "|" + hex("third.example") + "|" + routedText + "|" + hex("prefix"),
                 "host table: the hashes " + rules.at(0).dump());
             Expect(!Matches(rules[0], "https://ads.example/") && !Matches(rules[0], "summit-hosts:a"), "host table: its rule matches nothing");
             Expect(HostTableHash("Ads.Example") == HostTableHash("ads.example"), "host table: hashes ignore case");
@@ -510,6 +511,49 @@ int main(int argc, char** argv)
                     && parted.network[1].hosts == 0,
                 "host table: later parts carry the routed hosts");
             Expect(ConvertRule("||ads.example^", Aggressive()).size() == 1, "ConvertRule shows the rule, not a table");
+        }
+        // Rules that hold a word of the address whole, routed by their longest uncommon one: "~t:", its hash
+        // and ':' before the address. The others stay as they were.
+        {
+            const std::string lines = "/ads/banner.gif\n||cdn-ads.*/vast^\n@@/ads/banner.gif$domain=ok.example\n/api/v\n/banner[0-9]+x/\n"
+                                      "adstrack.\n||plain.example/x\n";
+            const Converted words = Convert({ lines }, WithHostTable(Aggressive()));
+            const json rules = json::parse(words.network.at(0).json);
+            CheckList(words.network[0], "word table");
+            auto hex = [](std::string_view word) { return HostTableHex(HostTableHash(word)); };
+            auto filterOf = [&](size_t index) { return rules.at(index)["trigger"]["url-filter"].get<std::string>(); };
+            auto ruleFor = [&](std::string_view head) -> json {
+                for (const auto& rule : rules)
+                    if (rule["trigger"]["url-filter"].get<std::string>().rfind(head, 0) == 0) return rule;
+                return json::object();
+            };
+            std::vector<std::string> table { hex("banner"), hex("vast") };
+            std::sort(table.begin(), table.end());
+            const std::string notification = rules.at(0)["action"]["notification"];
+            Expect(notification == "summit:hosts:||" + hex("plain.example") + "|" + table[0] + table[1], "word table: the words " + notification);
+            const std::string banner = "~t:" + hex("banner") + ":", vast = "~t:" + hex("vast") + ":";
+            const json block = ruleFor("^" + banner), video = ruleFor("^" + vast);
+            Expect(block["action"]["type"] == "block" && Matches(block, banner + "https://a.example/ads/banner.gif")
+                    && !Matches(block, banner + "https://a.example/ads/bannerx.gif") && !Matches(block, "https://a.example/ads/banner.gif"),
+                "word table: an unanchored rule " + block.dump());
+            Expect(Matches(video, vast + "https://cdn-ads.example.com/vast?x=1") && Matches(video, vast + "https://www.cdn-ads.example.com/vast")
+                    && !Matches(video, vast + "https://cdn-ads.example.com/vastly") && !Matches(video, vast + "https://x.example/cdn-ads.a/vast"),
+                "word table: a host-anchored rule and its alternative " + video.dump());
+            bool exception = false;
+            for (const auto& rule : rules)
+                exception = exception || (rule["action"]["type"] == "ignore-previous-rules" && rule["trigger"]["url-filter"].get<std::string>().rfind("^" + banner, 0) == 0
+                    && rule["trigger"].contains("if-domain"));
+            Expect(exception, "word table: an exception is routed with its options");
+            const std::string dump = rules.dump();
+            Expect(dump.find("\"url-filter\":\"/api/v\"") != std::string::npos, "word table: a rule with common words alone stays " + dump);
+            Expect(dump.find("\"url-filter\":\"/banner[0-9]+x/\"") != std::string::npos || dump.find("banner[0-9]+x") != std::string::npos,
+                "word table: a regular expression stays");
+            Expect(dump.find("\"url-filter\":\"adstrack\\\\.\"") != std::string::npos, "word table: a word without a bound on each side stays " + dump);
+            Expect(ruleFor("^summit-h:" + hex("plain.example"))["action"]["type"] == "block", "word table: host routing comes first");
+            (void)filterOf;
+            Options off = WithHostTable(Aggressive());
+            off.tokenTable = false;
+            Expect(Convert({ lines }, off).network.at(0).json.find("~t:") == std::string::npos, "word table: off with tokenTable false");
         }
         Expect(Convert({ list }, Standard()).hiding.json.find("css-display-none\",\"selector\":\".ad\"") == std::string::npos,
             "the hiding list has no class rule by rule alone");

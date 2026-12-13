@@ -846,6 +846,8 @@ private:
     std::vector<uint64_t> fTableAny, fTable3p;
     // And the hosts of the rules routed through it (Trigger).
     mutable std::vector<uint64_t> fRouted;
+    // And the words of the rules routed by a word (Options::tokenTable).
+    mutable std::vector<uint64_t> fTokens;
 };
 
 // The rule text a $badfilter rule names: the same rule without that option.
@@ -1135,6 +1137,97 @@ bool Converter::ParseOptions(std::string_view options, NetworkRule& rule)
     return true;
 }
 
+// Words too common in addresses to route rules by: a request would be run
+// through the list once more for most of them.
+static bool CommonAddressWord(std::string_view word)
+{
+    static const std::unordered_set<std::string_view> words = {
+        "http", "https", "www", "com", "net", "org", "js", "css", "html", "htm", "php", "jpg", "jpeg", "png", "gif",
+        "svg", "webp", "api", "cdn", "static", "assets", "img", "images", "image", "min", "v1", "v2", "v3", "v4",
+        "v5", "id", "json", "xml", "txt", "www2", "en", "us", "uk", "de", "fr", "src", "index", "default", "page",
+        "cgi", "bin", "asp", "aspx", "jsp", "do", "gdpr", "consent", "sync", "media", "co", "amazon", "google",
+        "googleapis", "gstatic", "facebook", "width", "height", "user", "uid", "sid", "pid", "cid", "web", "prod",
+        "production", "custom", "auto", "fill", "url", "the", "app", "apps", "cb", "external", "ref", "lang",
+        "locale", "size", "format", "data", "event", "events", "type", "types", "utm", "source", "medium",
+        "campaign", "content", "name", "value", "version", "ver", "rev", "hash", "key", "token", "session",
+        "client", "callback", "cache", "ts", "time", "timestamp", "rand", "random", "mobile", "desktop", "amp",
+        "video", "videos", "player", "embed", "public", "lib", "libs", "dist", "build", "bundle", "main",
+        "vendor", "common", "core", "file", "files", "upload", "uploads", "download", "wp", "includes",
+        "plugins", "themes", "news", "article", "articles", "story", "stories", "post", "posts",
+    };
+    return words.count(word);
+}
+
+// The words a URL filter of PatternToFilter's holds whole, lower case:
+// runs of letters, digits and '%' (the words of an address, as the engine
+// splits it) with something that is none of them on each side (another
+// character, a separator, the host anchor before or the end of the
+// address after), so that any address it matches has the word as one of
+// its own. None when the filter is a regular expression or anchored other
+// than at the host.
+static std::vector<std::string> FilterWords(std::string_view filter)
+{
+    enum class Kind { Literal, Boundary, Any };
+    struct Atom {
+        Kind kind;
+        char character;
+    };
+    std::vector<Atom> atoms;
+    size_t i = 0;
+    if (StartsWith(filter, kHostAnchor)) {
+        atoms.push_back({ Kind::Boundary, 0 });
+        i = kHostAnchor.size();
+    }
+    while (i < filter.size()) {
+        if (filter.substr(i, kSeparator.size()) == kSeparator) {
+            atoms.push_back({ Kind::Boundary, 0 });
+            i += kSeparator.size();
+            continue;
+        }
+        if (filter.substr(i, 2) == ".*") {
+            atoms.push_back({ Kind::Any, 0 });
+            i += 2;
+            continue;
+        }
+        const char c = filter[i];
+        if (c == '\\' && i + 1 < filter.size()) {
+            atoms.push_back({ Kind::Literal, filter[i + 1] });
+            i += 2;
+            continue;
+        }
+        if (c == '$' && i + 1 == filter.size()) {
+            atoms.push_back({ Kind::Boundary, 0 });
+            ++i;
+            continue;
+        }
+        if (std::string_view("[]()|?+{}.^$*").find(c) != std::string_view::npos)
+            return { };
+        atoms.push_back({ Kind::Literal, c });
+        ++i;
+    }
+    auto wordCharacter = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '%';
+    };
+    auto bounds = [&](size_t index) {
+        return index < atoms.size() && (atoms[index].kind == Kind::Boundary || (atoms[index].kind == Kind::Literal && !wordCharacter(atoms[index].character)));
+    };
+    std::vector<std::string> words;
+    for (size_t start = 0; start < atoms.size();) {
+        if (atoms[start].kind != Kind::Literal || !wordCharacter(atoms[start].character)) {
+            ++start;
+            continue;
+        }
+        size_t end = start;
+        std::string word;
+        for (; end < atoms.size() && atoms[end].kind == Kind::Literal && wordCharacter(atoms[end].character); ++end)
+            word += char(std::tolower(static_cast<unsigned char>(atoms[end].character)));
+        if (start && bounds(start - 1) && bounds(end))
+            words.push_back(std::move(word));
+        start = end;
+    }
+    return words;
+}
+
 std::string Converter::Trigger(const NetworkRule& rule, bool route) const
 {
     // A rule for a host (||host/path, ||host^$script...) through the host
@@ -1156,6 +1249,35 @@ std::string Converter::Trigger(const NetworkRule& rule, bool route) const
                 routed.alternatives.push_back(head + alternative.substr(rule.filter.hostEnd));
             filter = &routed;
             fRouted.push_back(hash);
+        }
+    }
+    // Otherwise one that holds a word of the address whole (FilterWords),
+    // through the table by that word: "~t:", the word's hash and ':' before
+    // the address, which the engine runs a request through for each word of
+    // its address in the table. Every alternative has to hold the word.
+    if (filter == &rule.filter && route && fOptions.hostTable && fOptions.tokenTable
+        && (!StartsWith(rule.filter.urlFilter, "^") || StartsWith(rule.filter.urlFilter, kHostAnchor))) {
+        std::vector<std::string> words = FilterWords(rule.filter.urlFilter);
+        for (const auto& alternative : rule.filter.alternatives) {
+            const std::vector<std::string> others = FilterWords(alternative);
+            std::erase_if(words, [&](const std::string& word) { return std::find(others.begin(), others.end(), word) == others.end(); });
+        }
+        const std::string* longest = nullptr;
+        for (const auto& word : words) {
+            if (word.size() >= 2 && !CommonAddressWord(word) && (!longest || word.size() > longest->size()))
+                longest = &word;
+        }
+        if (longest) {
+            const uint64_t hash = HostTableHash(*longest);
+            const std::string head = "^~t:" + HostTableHex(hash) + ":";
+            auto routedFilter = [&](const std::string& urlFilter) {
+                return StartsWith(urlFilter, "^") ? head + urlFilter.substr(1) : head + ".*" + urlFilter;
+            };
+            routed.urlFilter = routedFilter(rule.filter.urlFilter);
+            for (const auto& alternative : rule.filter.alternatives)
+                routed.alternatives.push_back(routedFilter(alternative));
+            filter = &routed;
+            fTokens.push_back(hash);
         }
     }
     std::string out = "{\"url-filter\":";
@@ -1953,12 +2075,15 @@ Converted Converter::Finish(bool keepAlone)
     // first rule (so the list's first action) carries the table:
     // "summit:hosts:" then the hashes (16 hex digits each, sorted) for any
     // request, '|', those for third-party requests, '|', the hosts of the
-    // routed rules (Trigger). A request whose host or a parent domain is
+    // routed rules (Trigger), '|', the words of the rules routed by a word
+    // (Options::tokenTable). A request whose host or a parent domain is
     // in the first two is run through the list as "summit-hosts:a" or
     // "summit-hosts:3", which only those block rules match; one whose host
     // or a parent domain has routed rules, as "summit-h:" and that host's
-    // hash, then the address after the host. Later parts have the routed
-    // hosts alone: every part has the exceptions.
+    // hash, then the address after the host; and for each word of its
+    // address with routed rules, as "~t:", the word's hash, ':' and the
+    // address. Later parts have the routed hosts and words alone: every
+    // part has the exceptions.
     std::vector<std::string> table, laterTable;
     size_t tableHosts = 0;
     auto hexList = [](std::vector<uint64_t>& hashes) {
@@ -1973,11 +2098,12 @@ Converted Converter::Finish(bool keepAlone)
     auto notify = [](const std::string& notification) {
         return "{\"trigger\":{\"url-filter\":\"^summit-hosts:table$\"},\"action\":{\"type\":\"notify\",\"notification\":\"summit:hosts:" + notification + "\"}}";
     };
-    if (!fTableAny.empty() || !fTable3p.empty() || !fRouted.empty()) {
+    if (!fTableAny.empty() || !fTable3p.empty() || !fRouted.empty() || !fTokens.empty()) {
         const std::string any = hexList(fTableAny), thirdParty = hexList(fTable3p), routed = hexList(fRouted);
+        const std::string tokens = fTokens.empty() ? std::string() : '|' + hexList(fTokens);
         tableHosts = fTableAny.size() + fTable3p.size();
-        table.push_back(notify(any + '|' + thirdParty + '|' + routed));
-        laterTable.push_back(notify("||" + routed));
+        table.push_back(notify(any + '|' + thirdParty + '|' + routed + tokens));
+        laterTable.push_back(notify("||" + routed + tokens));
         NetworkRule sentinel;
         sentinel.types = kDefaultTypes;
         sentinel.filter.urlFilter = "^summit-hosts:a";
@@ -2651,7 +2777,7 @@ bool LooksLikeFilterList(std::string_view text, bool small)
 std::string ConversionKey(const std::vector<std::string_view>& lists)
 {
     // Bump when the converter's output changes for the same input.
-    constexpr std::string_view converterVersion = "summit-content-blocker-11"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart; 7: the host table on air/OS too; 8: Aggressive's class and id selectors looked up (Options::aggressiveByLookup); 9: the same on air/OS; 10: the sites of scriptlets, procedural filters, styles and site entities through the hiding list's host table; 11: lists compiled again with the engine's main DFAs combined up to 2000 nodes
+    constexpr std::string_view converterVersion = "summit-content-blocker-12"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart; 7: the host table on air/OS too; 8: Aggressive's class and id selectors looked up (Options::aggressiveByLookup); 9: the same on air/OS; 10: the sites of scriptlets, procedural filters, styles and site entities through the hiding list's host table; 11: lists compiled again with the engine's main DFAs combined up to 2000 nodes; 12: rules routed by a word of the address (Options::tokenTable)
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!context || !EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr))
         return { };
