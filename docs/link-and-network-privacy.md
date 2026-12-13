@@ -408,8 +408,41 @@ settings above reach them differently:
   sites' own spread). `SUMMIT_TLS_RESUMPTION=0` turns resumption off,
   `=1` gives glib-networking's own cache back (both for measurements);
   `SUMMIT_TLS_SESSIONS_LOG=1` logs each kept and resumed session.
-  Connections themselves are not partitioned: libsoup reuses an idle
-  connection to a host for any top-level site while it stays open (115 s).
+- **Connections** (#560): libsoup reuses an open connection to a host for
+  any request of its `SoupSession` (idle ones for up to 115 s), so with one
+  `SoupSession` per network session a third party embedded on two sites saw
+  both visits on one TCP and TLS connection. As Chrome and Firefox partition
+  their pools by top-level site (and air/OS its curl shares, above), a
+  request to another site than its top-level page's (`firstPartyForCookies`,
+  scheme-less registrable domain; an extension page's scheme and host) goes
+  through a `SoupSession` of that top-level site
+  (`NetworkSessionSoup::soupSessionForSummit`, chosen where the task is made:
+  pages, redirects, beacons, preconnections, service workers, downloads and
+  WebSockets alike). Requests to the top-level site itself keep the
+  session's own `SoupSession`, whose connections to a host then only ever
+  carry requests under that host's own site: navigations, the
+  preconnections made for them (link press, return to the app on Android,
+  WebKit's at a click) and first-party loads share one pool, as before. In a
+  Tor session every request has its top-level site's `SoupSession` (its
+  circuits, #357). A site's `SoupSession` shares the session's cookie jar,
+  HSTS enforcer, proxy, Accept-Language and certificate exceptions, and
+  keeps its own connections, HTTP authentication cache, TLS sessions and
+  Certificate Transparency checks; it goes after ten minutes unused, or,
+  past 48, the least recently used one with nothing queued (as air/OS: 48
+  shares, ten minutes). Normal, private and Tor sessions alike; off only
+  when the session's network settings say `"partition": false` (air/OS's
+  Preferences choice; Linux and Android always send true), and with
+  `SUMMIT_CONNECTION_PARTITION=0` for measurements.
+  `SUMMIT_SITE_SESSIONS_LOG=1` logs each site's `SoupSession` as it is made
+  and dropped. Test server: `tests/connection-partition/server.py` (two
+  sites embedding one third party: each site reuses its own connections and
+  never another's, private windows apart). Measured on Linux (same engine,
+  partitioning on and off, twice each): a site that uses Google Fonts and
+  cdnjs after another one opens its own three connections and loads in
+  about 470 ms instead of 210 ms; browsing 13 real sites opened 127-131
+  connections instead of 120-124 and ended with about 100 sockets instead of
+  95, ten site sessions and the network process 2-3 MB larger (Pss); back
+  and forward and a news page's warm load did not change.
 - CNAME uncloaking on Linux and Android: see content-blocker.md (#484).
 - **Certificates** (#408): Certificate Transparency with air/OS's policy and
   log list (`SummitCertificateTransparency`, shared with
