@@ -799,7 +799,16 @@ private:
     std::string Trigger(const NetworkRule&, bool route = false) const;
     static std::string BadfilterKey(std::string_view line);
     // The rules a list of injections becomes, exceptions applied.
-    void Emit(std::vector<Injection>&, std::vector<std::string>& specific, std::vector<std::string>& generic);
+    void Emit(std::vector<Injection>&, std::vector<std::string>& specific, std::vector<std::string>& generic, std::vector<uint64_t>& routed);
+    // The URL filter of a site's documents. With the host table, "summit-h:"
+    // and the site's hash ("example.*" for an entity; Trigger), which the
+    // engine runs a document through when its host or a parent domain is
+    // the site (or an entity's name, then any domain), with the hash added
+    // to routed. As addresses, the sites of the hiding list's 12 000
+    // scriptlets, procedural filters and styles and of its rules for site
+    // entities made their own small DFAs, 308, which every document load
+    // went through (3 ms on the POCO, 11 ms for a web process's first).
+    std::string SiteFilter(const Host&, std::vector<uint64_t>& routed) const;
     // genericMap: Standard's generic selectors by leading class or id
     // ("token\x1fselector\x1fexcluded hosts" lines), empty when none.
     std::string Library(const std::string& genericMap) const;
@@ -1615,7 +1624,8 @@ void Converter::AddCosmetic(std::string_view line, size_t at, const CosmeticKind
         ++fStats.unsupportedKinds["domain-exclusion"];
 }
 
-void Converter::Emit(std::vector<Injection>& injections, std::vector<std::string>& specific, std::vector<std::string>& generic)
+void Converter::Emit(std::vector<Injection>& injections, std::vector<std::string>& specific, std::vector<std::string>& generic,
+    std::vector<uint64_t>& routed)
 {
     for (auto& injection : injections) {
         std::set<std::string> exclude = injection.hosts.exclude;
@@ -1637,7 +1647,7 @@ void Converter::Emit(std::vector<Injection>& injections, std::vector<std::string
         std::vector<std::string> filters;
         for (const auto& host : injection.hosts.include) {
             if (!exclude.count(host.name + (host.entity ? ".*" : "")))
-                filters.push_back(HostFilter(host));
+                filters.push_back(SiteFilter(host, routed));
         }
         // Only the exclusions inside the sites it is for matter.
         if (!injection.hosts.include.empty()) {
@@ -1691,6 +1701,15 @@ void Converter::Emit(std::vector<Injection>& injections, std::vector<std::string
         (filters.empty() ? generic : specific).push_back(std::move(json));
     }
     injections.clear();
+}
+
+std::string Converter::SiteFilter(const Host& host, std::vector<uint64_t>& routed) const
+{
+    if (!fOptions.hostTable)
+        return HostFilter(host);
+    const uint64_t hash = HostTableHash(host.entity ? host.name + ".*" : host.name);
+    routed.push_back(hash);
+    return "^summit-h:" + HostTableHex(hash) + "[/:]";
 }
 
 // The scriptlets the rules use (with what they need) and the procedural
@@ -1788,6 +1807,8 @@ Converted Converter::Finish(bool keepAlone)
     // SummitDocumentRequests::add). Without Options::aggressiveByLookup the
     // aggressive list hides them by rule instead.
     std::vector<std::string> universal, genericExcept, specific, keyedUniversal, keyedExcept;
+    // The sites of the hiding list's rules through its host table (SiteFilter).
+    std::vector<uint64_t> routedSites;
     std::string keyed;
     size_t keyedCount = 0;
     for (const auto& selector : fSelectors) {
@@ -1856,7 +1877,7 @@ Converted Converter::Finish(bool keepAlone)
         if (!rule.entities.empty()) {
             std::vector<std::string> filters;
             for (const auto& entity : rule.entities)
-                filters.push_back(HostFilter({ entity, true }));
+                filters.push_back(SiteFilter({ entity, true }, routedSites));
             std::string trigger = "{\"trigger\":{\"url-filter\":";
             AppendJSONString(trigger, filters.front());
             if (filters.size() > 1) {
@@ -1880,7 +1901,7 @@ Converted Converter::Finish(bool keepAlone)
         ++fStats.hiding;
     }
     std::vector<std::string> injections, genericInjections;
-    Emit(fInjections, injections, genericInjections);
+    Emit(fInjections, injections, genericInjections, routedSites);
     std::vector<std::string> library;
     if (std::string rule = Library(keyed); !rule.empty())
         library.push_back(std::move(rule));
@@ -1990,9 +2011,16 @@ Converted Converter::Finish(bool keepAlone)
         injections.insert(injections.end(), genericInjections.begin(), genericInjections.end());
         genericInjections.clear();
     }
+    // The routed sites (SiteFilter), as the table of a later
+    // network part ("summit:hosts:||" and the hashes), after the library,
+    // which is the first rule.
+    std::vector<std::string> hidingTable;
+    if (!routedSites.empty())
+        hidingTable.push_back("{\"trigger\":{\"url-filter\":\"^summit-hosts:table$\"},\"action\":{\"type\":\"notify\",\"notification\":\"summit:hosts:||"
+            + hexList(routedSites) + "\"}}");
     if (!library.empty() || !generic.empty() || !universal.empty() || !genericExcept.empty() || !specific.empty() || !injections.empty()
         || (keepAlone && anyHiding)) {
-        assemble(result.hiding, { { &library }, { &generic }, { &universal }, { &genericExcept }, { &fGenericHidePageExceptions }, { &specific },
+        assemble(result.hiding, { { &library }, { &hidingTable }, { &generic }, { &universal }, { &genericExcept }, { &fGenericHidePageExceptions }, { &specific },
             { &injections }, { &fHidePageExceptions } });
     }
     if (!keyedUniversal.empty() || !keyedExcept.empty() || !genericInjections.empty()) {
@@ -2623,7 +2651,7 @@ bool LooksLikeFilterList(std::string_view text, bool small)
 std::string ConversionKey(const std::vector<std::string_view>& lists)
 {
     // Bump when the converter's output changes for the same input.
-    constexpr std::string_view converterVersion = "summit-content-blocker-9"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart; 7: the host table on air/OS too; 8: Aggressive's class and id selectors looked up (Options::aggressiveByLookup); 9: the same on air/OS
+    constexpr std::string_view converterVersion = "summit-content-blocker-10"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart; 7: the host table on air/OS too; 8: Aggressive's class and id selectors looked up (Options::aggressiveByLookup); 9: the same on air/OS; 10: the sites of scriptlets, procedural filters, styles and site entities through the hiding list's host table
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!context || !EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr))
         return { };

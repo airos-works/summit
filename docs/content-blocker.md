@@ -205,7 +205,16 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   Each web process reads it on a thread of its own, from its first document
   request that needs it to that document's start (`SummitLibrary::waitUntilReady`):
   on the POCO, 10 to 20 ms a list that the main thread spent at the start of
-  each navigation to a new web process.
+  each navigation to a new web process. With the host table, the sites of
+  its scriptlets, procedural filters and styles (12 000 rules) and of its
+  rules for site entities are `summit-h:` and the site's hash, and the
+  list's second rule is its table of them (`summit:hosts:||` and the
+  hashes), which the engine reads after the library. An entity
+  (`example.*`, `news.example.*`) is the hash of its name and `.*`, which
+  the engine looks up for every run of labels of the host that something
+  follows. As addresses they made their own small DFAs, the entities' most
+  (`[^/:]+` after the name), 308 in the list, which every document load
+  went through (3 ms on the POCO, 11 ms for a web process's first).
 - **P-aggressive**: generic procedural filters; off at Standard. Its
   generic selectors that start with a class or an id are P-hiding's lookup,
   which the engine takes at Aggressive as hiding what they match whoever's

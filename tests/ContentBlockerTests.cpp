@@ -612,6 +612,40 @@ int main(int argc, char** argv)
                 && !payload["scriptlets"].contains("trusted-set-constant.js") && payload["prelude"] == "const scriptletGlobals = {};"
                 && payload["procedural"] == "",
             "library " + payload.dump());
+        // With the host table, the sites of injections and of rules for
+        // site entities are routed through the hiding list's own table,
+        // second after the library; an entity ("shop.*") as its name and
+        // ".*".
+        {
+            const Converted routed = Convert({ "example.com,news.example.org,shop.*##+js(set-constant, a, 1)\n~sub.example.net,example.net##+js(set, b, 2)\nshop.*##.banner\n" },
+                WithHostTable(WithResources()));
+            const json rules = json::parse(routed.hiding.json);
+            const auto hex = [](std::string_view host) { return HostTableHex(HostTableHash(host)); };
+            Expect(rules.size() == 5 && rules.at(0)["action"]["notification"].get<std::string>().rfind("summit:library:", 0) == 0
+                    && rules.at(1)["trigger"] == json({ { "url-filter", "^summit-hosts:table$" } }),
+                "routed: library, then the table " + routed.hiding.json.substr(0, 200));
+            if (rules.size() == 5) {
+                std::vector<std::string> hashes = { hex("example.com"), hex("example.net"), hex("news.example.org"), hex("shop.*") };
+                std::sort(hashes.begin(), hashes.end());
+                Expect(rules.at(1)["action"]["notification"] == "summit:hosts:||" + hashes[0] + hashes[1] + hashes[2] + hashes[3], "routed table " + rules.at(1).dump());
+                const json entity = rules.at(2), first = rules.at(3), second = rules.at(4);
+                Expect(entity["trigger"]["url-filter"] == "^summit-h:" + hex("shop.*") + "[/:]" && entity["action"]["selector"] == ".banner",
+                    "routed entity rule " + entity.dump());
+                Expect(first["trigger"]["url-filter"] == "^summit-h:" + hex("example.com") + "[/:]"
+                        && first["trigger"]["url-filter-alternatives"] == json::array({ "^summit-h:" + hex("news.example.org") + "[/:]",
+                            "^summit-h:" + hex("shop.*") + "[/:]" })
+                        && first["trigger"]["resource-type"] == json::array({ "document" }),
+                    "routed sites " + first.dump());
+                Expect(Matches(first, "summit-h:" + hex("example.com") + "/watch") && Matches(first, "summit-h:" + hex("example.com") + ":8080/")
+                        && !Matches(first, "https://example.com/"),
+                    "routed addresses " + first.dump());
+                Expect(second["action"]["notification"] == std::string("summit:js:sub.example.net\x1eset-constant.js\x1f" "b\x1f" "2"),
+                    "an exclusion stays in the payload " + second.dump());
+            }
+            const Converted plain = Convert({ "example.com##+js(set-constant, a, 1)\n" }, [] { Options o = WithResources(); o.hostTable = false; return o; }());
+            Expect(plain.hiding.json.find("summit-h:") == std::string::npos && plain.hiding.json.find("summit:hosts:") == std::string::npos,
+                "no routing without the host table");
+        }
         // Arguments: quotes, escaped commas.
         const json quoted = One("example.com##+js(set, 'a, b', \"c\\\"d\", e\\,f)", WithResources());
         Expect(quoted["action"]["notification"] == std::string("summit:js:\x1eset-constant.js\x1f" "a, b\x1f" "c\"d\x1f" "e,f"), "arguments " + quoted.dump());
