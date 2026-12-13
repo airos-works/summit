@@ -30275,7 +30275,7 @@ index 792e41defc5e401d24fe331c4b0e8353c2ad3aae..393e3999d52cbac10caae6687cdd7d70
  
  struct WEBCORE_EXPORT RedirectAction {
 diff --git a/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp b/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp
-index 0d65e0d5e9730706c721966600843b3360331b3a..de8dd5bd941341bab2d7badc073927deb8fbe94f 100644
+index 0d65e0d5e9730706c721966600843b3360331b3a..f21bda4dad1883034fae6149bd34cc8c6bb449d2 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp
 @@ -109,7 +109,7 @@ static Vector<unsigned> serializeActions(const Vector<ContentExtensionRule>& rul
@@ -30287,17 +30287,19 @@ index 0d65e0d5e9730706c721966600843b3360331b3a..de8dd5bd941341bab2d7badc073927de
              actionLocations.append(actions.size());
  
              actions.append(actionData.index());
-@@ -204,8 +204,17 @@ static void addUniversalActionsToDFA(DFA& dfa, UniversalActionSet&& universalAct
+@@ -204,8 +204,19 @@ static void addUniversalActionsToDFA(DFA& dfa, UniversalActionSet&& universalAct
      root.setActions(actionsStart, static_cast<uint16_t>(actionsLength));
  }
  
 +// Small DFAs are combined until they reach smallDFASize nodes. WebKit's 100 leaves Summit's
 +// lists with hundreds of DFAs of a few rules each (every rule with a quantifier in it makes its
-+// own), and the interpreter runs every DFA for every address: 500 for the main set takes a
++// own), and the interpreter runs every DFA for every address: 500 for the main set took a
 +// news site's addresses through its network list in 0.3 of the time for 1.2 times the
-+// bytecode and 1.3 times the compile time; the "^summit-" set, whose DFAs part after a shared
-+// prefix, merges cheaply at 3000.
-+static constexpr unsigned defaultSmallDFASize = 500;
++// bytecode and 1.3 times the compile time, and 2000 (192 DFAs to 142) in 0.8 of that for 1.5
++// times the bytecode (POCO C95 Pro: about 340 to 270 us a request; the list compiles in 21 s
++// instead of 13.5, when it changes); the "^summit-" set, whose DFAs part after a shared prefix,
++// merges cheaply at 3000.
++static constexpr unsigned defaultSmallDFASize = 2000;
 +static constexpr unsigned summitSmallDFASize = 3000;
 +
  template<typename Functor>
@@ -30306,7 +30308,7 @@ index 0d65e0d5e9730706c721966600843b3360331b3a..de8dd5bd941341bab2d7badc073927de
  {
      // Smaller maxNFASizes risk high compiling and interpreting times from having too many DFAs,
      // larger maxNFASizes use too much memory when compiling.
-@@ -234,7 +243,6 @@ static bool compileToBytecode(CombinedURLFilters&& filters, UniversalActionSet&&
+@@ -234,7 +245,6 @@ static bool compileToBytecode(CombinedURLFilters&& filters, UniversalActionSet&&
          firstNFASeen = true;
      };
  
@@ -30314,7 +30316,7 @@ index 0d65e0d5e9730706c721966600843b3360331b3a..de8dd5bd941341bab2d7badc073927de
      DFACombiner smallDFACombiner;
      bool processedSuccessfully = filters.processNFAs(maxNFASize, [&](NFA&& nfa) {
  #if CONTENT_EXTENSIONS_STATE_MACHINE_DEBUGGING
-@@ -306,6 +314,12 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
+@@ -306,6 +316,12 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
      UniversalActionSet universalActions;
      URLFilterParser urlFilterParser(urlFilters);
  
@@ -30327,7 +30329,7 @@ index 0d65e0d5e9730706c721966600843b3360331b3a..de8dd5bd941341bab2d7badc073927de
      CombinedURLFilters topURLFilters;
      UniversalActionSet topURLUniversalActions;
      URLFilterParser topURLFilterParser(topURLFilters);
-@@ -322,20 +336,19 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
+@@ -322,20 +338,19 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
          // High bits are used for flags. This should match how they are used in DFABytecodeCompiler::compileNode.
          ASSERT(!(~ActionFlagMask & (static_cast<uint64_t>(trigger.flags) << 32)));
          uint64_t actionLocationAndFlags = (static_cast<uint64_t>(trigger.flags) << 32) | static_cast<uint64_t>(actionLocations[ruleIndex]);
@@ -30356,7 +30358,7 @@ index 0d65e0d5e9730706c721966600843b3360331b3a..de8dd5bd941341bab2d7badc073927de
                  ASSERT_NOT_REACHED();
                  break;
              case ActionCondition::IfTopURL:
-@@ -390,6 +403,13 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
+@@ -390,6 +405,13 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
      });
      if (!success)
          return ContentExtensionError::ErrorWritingSerializedNFA;

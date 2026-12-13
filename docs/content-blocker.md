@@ -191,10 +191,13 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   of the list (rules with no host or a wildcard one, some 6 000 of them
   unanchored) would only scan the `summit-h:` address for what the
   request's own address already gave. It also combines small DFAs until
-  they have 500 nodes (WebKit's 100; 3 000 for the `^summit-` ones): each
+  they have 2 000 nodes (WebKit's 100; 3 000 for the `^summit-` ones): each
   filter with a quantifier in it (`/ads/*.gif`) makes a DFA of its own, the
   interpreter runs every DFA for every address, and the network list had
-  746 of them.
+  746 of them; 142 now. From 500 to 2 000 took the POCO from about 340 to
+  270 µs a request in the network list, for 25.6 MB of compiled list
+  instead of 19.8 and 21.5 s to compile it instead of 13.5 (when it
+  changes, in the background).
 - **P-hiding**: element hiding (`css-display-none`) for sites, `$generichide`
   and `$elemhide` page exceptions; and as `notify` actions on document loads:
   scriptlets (`##+js(...)`), procedural filters (`:has-text()`, `:upward()`,
