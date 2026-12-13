@@ -2619,7 +2619,7 @@ bool LooksLikeFilterList(std::string_view text, bool small)
 std::string ConversionKey(const std::vector<std::string_view>& lists)
 {
     // Bump when the converter's output changes for the same input.
-    constexpr std::string_view converterVersion = "summit-content-blocker-6"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart
+    constexpr std::string_view converterVersion = "summit-content-blocker-7"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart; 7: the host table on air/OS too
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!context || !EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr))
         return { };

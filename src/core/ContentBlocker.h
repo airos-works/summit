@@ -134,13 +134,9 @@ struct Options {
     // the engine runs only the requests to that host or its subdomains
     // through. WebKit tests every request against every DFA of a list, and
     // host rules, which may match any subdomain, made most of them. Off for
-    // ConvertRule, which shows a line's rules. Off on air/OS until its
-    // engine's lookup has been run there (Android and Linux share WPE's).
-#if defined(__HAIKU__)
-    bool hostTable = false;
-#else
+    // ConvertRule, which shows a line's rules. On every port (air/OS's
+    // engine lookup checked on the X399 against the old rule shapes, #539).
     bool hostTable = true;
-#endif
     // Scriptlets, stand-ins and the procedural engine; without them those
     // rules are unsupported.
     const Resources* resources = nullptr;

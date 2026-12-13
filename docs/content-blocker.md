@@ -636,6 +636,12 @@ lists' hosts, loaded four times) took 1.8 s instead of 3.1 s in
 same list; the shield counts some requests once where the two parts of
 the old network list each counted it. `SUMMIT_BLOCKER_TRACE=1` logs each
 list's time per request and its number of DFAs every 200 requests.
+On air/OS (X399, the same engine with the table off and on, smh.com.au in
+normal, private and Tor windows at Standard and Aggressive): the same hosts
+blocked; a WebSocket to a listed host refused; `@@` and `$domain` rules and
+the site's hiding rule as before. The network lists compiled as one part in
+4.4-4.8 s and 19.6 MB instead of two in 10.6-11.1 s and 48-51 MB, and cost
+127 us per request instead of 173 us.
 
 **uBlock Origin's test pages** (gorhill.github.io/uBlock/tests, with the
 filters of `ubo-my-filters.txt` in My filters): procedural filters 24/24,
