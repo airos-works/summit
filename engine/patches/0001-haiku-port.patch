@@ -31520,10 +31520,10 @@ index dcc939bd5573613c47e142db2978577d8c612680..6f885c137b70b24bcb1e7beca1164ed5
  
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fbc157a32d9af4429edd246d45b5d37a3e9bd334
+index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169decfb2d5e
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,814 @@
+@@ -0,0 +1,820 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -31839,11 +31839,17 @@ index 0000000000000000000000000000000000000000..fbc157a32d9af4429edd246d45b5d37a
 +    if (!notification.startsWith("summit:"_s))
 +        return false;
 +    if (notification == "summit:generic"_s) {
-+        // Aggressive hides these by rule ("-aggressive" lists).
-+        if (!standardLevel)
++        // Aggressive hides them whoever's content they are: as the lookup of a list whose point is generic
++        // hiding, not as 13 000 style rules, whose features every new style resolver and every style sheet the
++        // page adds collected again.
++        RefPtr library = summitLibrary(list);
++        if (!library || !library->hasGenericSelectors())
 +            return true;
-+        if (RefPtr library = summitLibrary(list); library && library->hasGenericSelectors() && !m_generic.contains(library))
-+            m_generic.append(WTF::move(library));
++        if (standardLevel) {
++            if (!m_generic.contains(library))
++                m_generic.append(WTF::move(library));
++        } else if (!m_genericAlways.containsIf([&](auto& entry) { return entry.first == library; }))
++            m_genericAlways.append({ WTF::move(library), false });
 +        return true;
 +    }
 +    if (notification == "summit:generic-always"_s) {
@@ -32340,10 +32346,10 @@ index 0000000000000000000000000000000000000000..fbc157a32d9af4429edd246d45b5d37a
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.h b/Source/WebCore/contentextensions/SummitContentBlocker.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..177d3ccaaed85e4efb996320f087f012ae82e3ea
+index 0000000000000000000000000000000000000000..57863a24771a9e0bf2a7b7959894d4f92ede2a11
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.h
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,202 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -32381,7 +32387,8 @@ index 0000000000000000000000000000000000000000..177d3ccaaed85e4efb996320f087f012
 +//   "summit:js:<hosts>\x1E<scriptlet>\x1F<argument>..." a scriptlet,
 +//   "summit:proc:<hosts>\x1E<selector>" a procedural filter,
 +//   "summit:css:<hosts>\x1E<selector>\x1F<declarations>" a style,
-+//   "summit:generic" Standard's generic hiding (cancelled by $generichide),
++//   "summit:generic" generic hiding (cancelled by $generichide): of other
++//   sites' content at Standard, of all of it at Aggressive,
 +//   "summit:generic-always" the same lookup for a list whose generic
 +//   selectors are hidden whoever's content they are (cookie notices),
 +//   where <hosts> are those (and their subdomains) it does not apply on.

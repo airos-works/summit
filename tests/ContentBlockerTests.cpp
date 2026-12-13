@@ -27,6 +27,7 @@ Options Standard() { return OptionsForLevel(Level::Standard); }
 Options Aggressive() { return OptionsForLevel(Level::Aggressive); }
 // The host table, which is off by default on air/OS until its engine has run it.
 Options WithHostTable(Options options) { options.hostTable = true; return options; }
+Options ByLookup(Options options, bool lookup = true) { options.aggressiveByLookup = lookup; return options; }
 
 // A small set of scriptlets and stand-ins, as ParseResources() makes them.
 const Resources& TestResources()
@@ -328,7 +329,7 @@ int main(int argc, char** argv)
         // those for sites, so they cancel only the generic ones.
         const std::string list = "/generic.png\n/specific.png$domain=example.com\n@@||example.com^$genericblock\n"
             "##.generic\nexample.com##.specific\n@@||example.com^$generichide\n";
-        Converted converted = Convert({ list }, WithResources(Aggressive()));
+        Converted converted = Convert({ list }, ByLookup(WithResources(Aggressive())));
         Expect(converted.network.size() == 1, "one part");
         const std::string& network = converted.network.at(0).json;
         const size_t generic = network.find("/generic"), exception = network.find("ignore-previous-rules"), specific = network.find("/specific");
@@ -337,21 +338,31 @@ int main(int argc, char** argv)
         Expect(hiding.find("\"summit:generic\"") < hiding.find("ignore-previous-rules") && hiding.find("ignore-previous-rules") < hiding.find(".specific"),
             "generichide order: " + hiding);
         Expect(GenericMap(converted) == ".generic\x1f.generic\x1f", "generic map " + GenericMap(converted));
-        const std::string& aggressive = converted.aggressive.json;
+        // Aggressive hides the class and id selectors by the same lookup, not by rule.
+        Expect(converted.aggressive.json.find(".generic") == std::string::npos, "no keyed rules in the aggressive list: " + converted.aggressive.json);
+        // Without the lookup at Aggressive (air/OS for now), by rule.
+        const Converted byRule = Convert({ list }, ByLookup(WithResources(Aggressive()), false));
+        const std::string& aggressive = byRule.aggressive.json;
         Expect(aggressive.find(".generic") < aggressive.find("ignore-previous-rules") && aggressive.find(".specific") == std::string::npos,
             "generichide in the aggressive list: " + aggressive);
+        Expect(GenericMap(byRule) == GenericMap(converted), "the same lookup either way");
     }
     // Element hiding.
     {
         const json specific = One("example.com,news.example.org##.ad-banner");
         Expect(specific["action"]["type"] == "css-display-none" && specific["action"]["selector"] == ".ad-banner", "hiding " + specific.dump());
         Expect(specific["trigger"]["if-domain"] == json::array({ "*example.com", "*news.example.org" }), "hiding domains");
-        // Generic selectors that start with a class or an id: Standard looks
-        // them up by the page's classes and ids, Aggressive hides by rule.
-        const auto generic = ConvertRule("##.ad-banner > iframe", Standard());
-        Expect(generic.size() == 2 && generic == ConvertRule("##.ad-banner > iframe", Aggressive()), "generic hiding: two rules");
-        if (generic.size() == 2) {
-            const json lookup = json::parse(generic[0]), css = json::parse(generic[1]);
+        // Generic selectors that start with a class or an id are looked up
+        // by the page's classes and ids, at both levels (Aggressive hides the
+        // matches whoever's content they are).
+        const auto generic = ConvertRule("##.ad-banner > iframe", ByLookup(Standard()));
+        Expect(generic.size() == 1 && generic == ConvertRule("##.ad-banner > iframe", ByLookup(Aggressive())), "generic hiding: one rule");
+        const auto byRule = ConvertRule("##.ad-banner > iframe", ByLookup(Aggressive(), false));
+        Expect(byRule.size() == 2 && byRule[0] == generic[0] && json::parse(byRule[1])["trigger"] == json({ { "url-filter", ".*" } })
+                && json::parse(byRule[1])["action"]["type"] == "css-display-none",
+            "without the lookup at Aggressive, a rule too");
+        if (generic.size() == 1) {
+            const json lookup = json::parse(generic[0]);
             Expect(lookup["action"]["type"] == "notify" && lookup["action"]["notification"] == "summit:generic"
                     && lookup["trigger"]["resource-type"] == json::array({ "document" }),
                 "lookup marker " + lookup.dump());
@@ -362,7 +373,6 @@ int main(int argc, char** argv)
                 "the library matches nothing " + library["trigger"].dump());
             Expect(json::parse(library["action"]["notification"].get<std::string>().substr(15))["generic"] == "(function summitGeneric(lookup, site) {})",
                 "generic.js in the library");
-            Expect(css["trigger"] == json({ { "url-filter", ".*" } }) && css["action"]["type"] == "css-display-none", "aggressive css " + css.dump());
         }
         // Other generic selectors are hidden at both levels.
         const json attribute = One("##a[href^=\"https://ads.\"]");
@@ -407,8 +417,6 @@ int main(int argc, char** argv)
         Expect(converted.stats.duplicates >= 1 && converted.stats.badfiltered == 2, "duplicates and badfilters counted");
         const json hiding = json::parse(converted.hiding.json);
         std::string hidingText = hiding.dump();
-        const std::string aggressiveText = json::parse(converted.aggressive.json).dump();
-        Expect(aggressiveText.find("\"unless-domain\":[\"*example.com\"]") != std::string::npos, "generic exception becomes unless-domain: " + aggressiveText);
         Expect(GenericMap(converted) == ".ad\x1f.ad\x1f" "example.com", "and an exclusion of the lookup: " + GenericMap(converted));
         Expect(hidingText.find(".promo") == std::string::npos, "#@# without sites removes a selector");
         Expect(hidingText.find("\"if-domain\":[\"*example.net\"]") != std::string::npos, "site exception removes the site: " + hidingText);

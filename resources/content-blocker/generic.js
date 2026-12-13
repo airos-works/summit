@@ -29,8 +29,10 @@
  * if it later fills with the page's own content. Hiding is an inline
  * "display: none !important", put back when the page resets it.
  *
- * Aggressive hides the same selectors by rule alone (the "-aggressive"
- * lists), without this script.
+ * At Aggressive the engine hands every selector the lookup answers to
+ * hideAlways, as if marked "!a": the main lists' selectors are hidden
+ * whoever's content they match (Options::aggressiveByLookup; without it, on
+ * air/OS for now, the "-aggressive" lists hide them by rule).
  */
 (function summitGeneric(lookup, site, hideAlways, testHooks) {
     'use strict';

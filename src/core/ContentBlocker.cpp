@@ -1784,7 +1784,9 @@ Converted Converter::Finish(bool keepAlone)
     // party element rule" at Standard: a "summit:generic:" payload the web
     // process looks the page's classes and ids up in, hiding what they match
     // only when it is another site's content (resources/content-blocker/
-    // generic.js). The aggressive list hides them by rule alone.
+    // generic.js); at Aggressive, whoever's content it is (the engine's
+    // SummitDocumentRequests::add). Without Options::aggressiveByLookup the
+    // aggressive list hides them by rule instead.
     std::vector<std::string> universal, genericExcept, specific, keyedUniversal, keyedExcept;
     std::string keyed;
     size_t keyedCount = 0;
@@ -1816,12 +1818,14 @@ Converted Converter::Finish(bool keepAlone)
             const std::string_view token = LeadingToken(selector);
             auto& sameEverywhere = token.empty() ? universal : keyedUniversal;
             auto& someSites = token.empty() ? genericExcept : keyedExcept;
-            // A list whose point is generic hiding has its class and id
-            // selectors looked up too, and hidden whoever's content they
-            // are: as style rules, the cookie notice list's 15 000 made
-            // every new style resolver of a page (a style sheet added or
-            // removed) a few milliseconds slower (#337).
-            if (token.empty() || !fOptions.genericHiding) {
+            // Class and id selectors are only looked up (the "summit:generic"
+            // rule), whose matches Aggressive and a list whose point is
+            // generic hiding hide whoever's content they are: as style rules,
+            // the cookie notice list's 15 000 made every new style resolver
+            // of a page (a style sheet added or removed) a few milliseconds
+            // slower (#337), and Aggressive's 13 000 cost the POCO three
+            // times Standard's style work.
+            if (token.empty() || (!fOptions.genericHiding && !fOptions.aggressiveByLookup)) {
                 if (exclude.empty())
                     sameEverywhere.push_back("{\"trigger\":{\"url-filter\":\".*\"}" + action);
                 else {
@@ -2619,7 +2623,7 @@ bool LooksLikeFilterList(std::string_view text, bool small)
 std::string ConversionKey(const std::vector<std::string_view>& lists)
 {
     // Bump when the converter's output changes for the same input.
-    constexpr std::string_view converterVersion = "summit-content-blocker-7"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart; 7: the host table on air/OS too
+    constexpr std::string_view converterVersion = "summit-content-blocker-8"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart; 7: the host table on air/OS too; 8: Aggressive's class and id selectors looked up (Options::aggressiveByLookup)
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!context || !EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr))
         return { };

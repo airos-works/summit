@@ -137,6 +137,17 @@ struct Options {
     // ConvertRule, which shows a line's rules. On every port (air/OS's
     // engine lookup checked on the X399 against the old rule shapes, #539).
     bool hostTable = true;
+    // Aggressive's generic selectors that start with a class or id hidden
+    // by the hiding list's lookup ("summit:generic", which the engine takes
+    // at Aggressive as hiding whoever's content they are) instead of as
+    // rules in the aggressive list: 13 000 style rules whose features every
+    // new style resolver collected again. Off on air/OS until its engine's
+    // lookup at Aggressive has been run there.
+#if defined(__HAIKU__)
+    bool aggressiveByLookup = false;
+#else
+    bool aggressiveByLookup = true;
+#endif
     // Scriptlets, stand-ins and the procedural engine; without them those
     // rules are unsupported.
     const Resources* resources = nullptr;
@@ -187,9 +198,9 @@ struct Converted {
     // selectors always hidden ("summit:generic-always") and the others by
     // rule.
     RuleList hiding;
-    // Aggressive: generic hiding of the class and id selectors by rule
-    // alone, and generic procedural filters ("summit-aggressive", on for
-    // the pages at Aggressive).
+    // Aggressive: generic procedural filters ("summit-aggressive", on for
+    // the pages at Aggressive), and without Options::aggressiveByLookup the
+    // generic class and id selectors as rules.
     RuleList aggressive;
     // $csp: Content-Security-Policy headers added to documents, with their
     // exceptions (a list of its own, so that an exception to a header

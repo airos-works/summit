@@ -202,8 +202,18 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   marker of Standard's generic hiding. Its first rule, which matches
   nothing, carries the group's library: the scriptlets its rules use, the
   procedural engine, `generic.js` and the generic selectors by class and id.
-- **P-aggressive**: the generic hiding rules as plain `css-display-none`,
-  compiled into one style sheet shared by every page; off at Standard.
+- **P-aggressive**: generic procedural filters; off at Standard. Its
+  generic selectors that start with a class or an id are P-hiding's lookup,
+  which the engine takes at Aggressive as hiding what they match whoever's
+  content it is (`SummitDocumentRequests::add`, `Options::aggressiveByLookup`).
+  As 13 000 `css-display-none` rules, one style sheet shared by every page,
+  every new style resolver and every style sheet a page added collected
+  their features again: on the POCO (Helio G85, five news sites) style
+  feature collection took 1.33 s at Aggressive against 0.23 s at Standard,
+  and 0.25 s with the lookup; `Document::resolveStyle` 12.6 s, 3.4 s and
+  4.2 s. Off on air/OS until its engine has run the lookup at Aggressive
+  (the rules are still written there; the lookup then only hides them a
+  second time).
 - **P-csp**: `$csp=` rules as `modify-headers` actions (a response's
   Content-Security-Policy), which the engine adds to the document's policy.
 
