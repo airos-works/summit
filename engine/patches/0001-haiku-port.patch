@@ -31520,10 +31520,10 @@ index dcc939bd5573613c47e142db2978577d8c612680..6f885c137b70b24bcb1e7beca1164ed5
  
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169decfb2d5e
+index 0000000000000000000000000000000000000000..0a3b734d48f45718a4e67b2ea7eba7988f4fd27e
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,820 @@
+@@ -0,0 +1,837 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -31596,15 +31596,26 @@ index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169d
 +Ref<SummitLibrary> SummitLibrary::create(StringView text)
 +{
 +    Ref library = adoptRef(*new SummitLibrary);
++    library->m_ready = false;
++    // The library outlives the thread (its destructor waits for it), and the
++    // thread has its own copy of the text.
++    library->m_thread = Thread::create("Summit library"_s, [library = library.ptr(), text = text.toString().isolatedCopy()] {
++        library->parse(text);
++    });
++    return library;
++}
++
++void SummitLibrary::parse(const String& text)
++{
 +    auto value = JSON::Value::parseJSON(text);
 +    RefPtr object = value ? value->asObject() : nullptr;
 +    if (!object)
-+        return library;
-+    library->prelude = object->getString("prelude"_s);
-+    library->procedural = object->getString("procedural"_s);
-+    library->generic = object->getString("generic"_s);
-+    if (RefPtr scriptlets = object->getObject("scriptlets"_s)) {
-+        for (auto& [name, entryValue] : *scriptlets) {
++        return;
++    prelude = object->getString("prelude"_s);
++    procedural = object->getString("procedural"_s);
++    generic = object->getString("generic"_s);
++    if (RefPtr entries = object->getObject("scriptlets"_s)) {
++        for (auto& [name, entryValue] : *entries) {
 +            RefPtr entry = entryValue->asObject();
 +            if (!entry)
 +                continue;
@@ -31620,26 +31631,20 @@ index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169d
 +                }
 +            }
 +            if (!scriptlet.functionName.isEmpty() && !scriptlet.source.isEmpty())
-+                library->scriptlets.set(name, WTF::move(scriptlet));
++                scriptlets.set(name, WTF::move(scriptlet));
 +        }
 +    }
 +    // "token\x1Fselector\x1Fexcluded,hosts" lines.
 +    auto map = object->getString("genericMap"_s);
-+    if (!library->generic.isEmpty() && !map.isEmpty()) {
-+        library->m_hasGenericSelectors = true;
-+        library->m_genericIndexReady = false;
-+        // The library outlives the thread (its destructor waits for it), and
-+        // the thread has its own copy of the map.
-+        library->m_genericIndexThread = Thread::create("Summit generic index"_s, [library = library.ptr(), map = map.isolatedCopy()] {
-+            library->buildGenericIndex(map);
-+        });
++    if (!generic.isEmpty() && !map.isEmpty()) {
++        m_hasGenericSelectors = true;
++        buildGenericIndex(map);
 +    }
-+    return library;
 +}
 +
 +SummitLibrary::~SummitLibrary()
 +{
-+    waitForGenericIndex();
++    waitUntilReady();
 +}
 +
 +void SummitLibrary::buildGenericIndex(const String& map)
@@ -31841,9 +31846,10 @@ index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169d
 +    if (notification == "summit:generic"_s) {
 +        // Aggressive hides them whoever's content they are: as the lookup of a list whose point is generic
 +        // hiding, not as 13 000 style rules, whose features every new style resolver and every style sheet the
-+        // page adds collected again.
++        // page adds collected again. Libraries without generic selectors are dropped at the document's start
++        // (injectAtDocumentStart), when they have been read.
 +        RefPtr library = summitLibrary(list);
-+        if (!library || !library->hasGenericSelectors())
++        if (!library)
 +            return true;
 +        if (standardLevel) {
 +            if (!m_generic.contains(library))
@@ -31854,7 +31860,7 @@ index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169d
 +    }
 +    if (notification == "summit:generic-always"_s) {
 +        RefPtr library = summitLibrary(list);
-+        if (library && library->hasGenericSelectors() && !m_genericAlways.containsIf([&](auto& entry) { return entry.first == library; }))
++        if (library && !m_genericAlways.containsIf([&](auto& entry) { return entry.first == library; }))
 +            m_genericAlways.append({ WTF::move(library), list.identifier().startsWith("summit-cookies-"_s) });
 +        return true;
 +    }
@@ -31874,14 +31880,14 @@ index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169d
 +        if (!library)
 +            return true;
 +        auto units = body.toString().splitAllowingEmptyEntries(unitSeparator);
-+        if (units.isEmpty() || !library->scriptlets.contains(units[0]))
++        if (units.isEmpty())
 +            return true;
 +        ScriptletCall call { library, units[0], { } };
 +        for (size_t i = 1; i < units.size(); ++i)
 +            call.arguments.append(units[i]);
 +        m_scriptlets.append(WTF::move(call));
 +    } else if (kind == "proc"_s) {
-+        if (RefPtr library = summitLibrary(list); library && !library->procedural.isEmpty())
++        if (RefPtr library = summitLibrary(list))
 +            m_procedural.append({ WTF::move(library), body.toString() });
 +    } else if (kind == "css"_s) {
 +        auto unit = body.find(unitSeparator);
@@ -31974,7 +31980,7 @@ index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169d
 +{
 +    if (!m_indexesReady) {
 +        for (auto& library : m_libraries)
-+            library->waitForGenericIndex();
++            library->waitUntilReady();
 +        m_indexesReady = true;
 +    }
 +    auto matches = [&](const auto& token, auto index) {
@@ -32120,6 +32126,17 @@ index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169d
 +    RefPtr document = frame.document();
 +    if (!document)
 +        return;
++    // What the libraries, read since the document's request, do not have.
++    m_scriptlets.removeAllMatching([](auto& call) {
++        call.library->waitUntilReady();
++        return !call.library->scriptlets.contains(call.name);
++    });
++    m_procedural.removeAllMatching([](auto& entry) {
++        entry.first->waitUntilReady();
++        return entry.first->procedural.isEmpty();
++    });
++    m_generic.removeAllMatching([](auto& library) { return !library->hasGenericSelectors(); });
++    m_genericAlways.removeAllMatching([](auto& entry) { return !entry.first->hasGenericSelectors(); });
 +    auto sourceURL = [](ASCIILiteral name) {
 +        return URL { makeString("summit-content-blocker://"_s, name) };
 +    };
@@ -32226,7 +32243,7 @@ index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169d
 +{
 +    ListHashSet<String> selectors;
 +    auto look = [&](const SummitLibrary& library, ASCIILiteral mark) {
-+        library.waitForGenericIndex();
++        library.waitUntilReady();
 +        for (auto& token : tokens) {
 +            for (const auto* index : { &library.genericClasses, &library.genericIDs }) {
 +                auto found = index->find(token);
@@ -32346,10 +32363,10 @@ index 0000000000000000000000000000000000000000..15dd1e4372e81f83d8400a0a737a169d
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.h b/Source/WebCore/contentextensions/SummitContentBlocker.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..57863a24771a9e0bf2a7b7959894d4f92ede2a11
+index 0000000000000000000000000000000000000000..e2bb1d6081730fa690cfac4424d1ef0285777c08
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.h
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,208 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -32418,34 +32435,40 @@ index 0000000000000000000000000000000000000000..57863a24771a9e0bf2a7b7959894d4f9
 +        Vector<String> excludedHosts;
 +    };
 +    using GenericMap = HashMap<String, Vector<GenericSelector>>;
-+    // Built on a thread of their own (18 ms of the library's 28 ms on the
-+    // POCO C95 Pro, in each new web process, during its first load): read
-+    // them after waitForGenericIndex(), which the element watch and the
-+    // selector lookups call.
 +    GenericMap genericClasses;
 +    GenericMap genericIDs;
-+    bool hasGenericSelectors() const { return m_hasGenericSelectors; }
-+    void waitForGenericIndex() const
++    bool hasGenericSelectors() const
 +    {
-+        if (m_genericIndexReady) [[likely]]
++        waitUntilReady();
++        return m_hasGenericSelectors;
++    }
++    // The library is read on a thread of its own, from the first document
++    // load of a new web process that needs it (its request) to the start of
++    // that document, over the request's round trip: 10 to 20 ms a list on the
++    // POCO C95 Pro, which the main thread spent at the start of the
++    // navigation. Every member is read after this.
++    void waitUntilReady() const
++    {
++        if (m_ready) [[likely]]
 +            return;
-+        if (m_genericIndexThread)
-+            m_genericIndexThread->waitForCompletion();
-+        m_genericIndexThread = nullptr;
-+        m_genericIndexReady = true;
++        if (m_thread)
++            m_thread->waitForCompletion();
++        m_thread = nullptr;
++        m_ready = true;
 +    }
 +
 +private:
 +    SummitLibrary() = default;
++    void parse(const String& text);
 +    void buildGenericIndex(const String& map);
 +
 +    bool m_hasGenericSelectors { false };
-+    mutable bool m_genericIndexReady { true };
-+    mutable RefPtr<Thread> m_genericIndexThread;
++    mutable bool m_ready { true };
++    mutable RefPtr<Thread> m_thread;
 +};
 +
 +// The library of one of Summit's compiled lists, read once (null when it has
-+// none).
++// none); read its members after SummitLibrary::waitUntilReady().
 +RefPtr<SummitLibrary> summitLibrary(const ContentExtension&);
 +
 +// The host table of a Summit network list (its first rule, "summit:hosts:"; src/core/ContentBlocker.h,

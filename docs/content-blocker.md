@@ -202,6 +202,10 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   marker of Standard's generic hiding. Its first rule, which matches
   nothing, carries the group's library: the scriptlets its rules use, the
   procedural engine, `generic.js` and the generic selectors by class and id.
+  Each web process reads it on a thread of its own, from its first document
+  request that needs it to that document's start (`SummitLibrary::waitUntilReady`):
+  on the POCO, 10 to 20 ms a list that the main thread spent at the start of
+  each navigation to a new web process.
 - **P-aggressive**: generic procedural filters; off at Standard. Its
   generic selectors that start with a class or an id are P-hiding's lookup,
   which the engine takes at Aggressive as hiding what they match whoever's
