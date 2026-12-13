@@ -1,6 +1,6 @@
 # air/OS Mobile Kit
 
-`MobileKit.h` is an unmodified copy of [Mobile Kit version 5](https://github.com/airos-works/haiku/blob/decfedcd3869a716ccfecb449a1529575c7d7696/headers/os/MobileKit.h)
+`MobileKit.h` is an unmodified copy of [Mobile Kit version 5](https://github.com/airos-works/haiku/blob/fbeb58ce1996e81b26c17bf1b8638e24e2cbdff5/headers/os/MobileKit.h)
 from the air/OS Haiku fork. Pinning the header keeps the native controls
 consistent across SDKs, including those that predate Mobile Kit.
 
