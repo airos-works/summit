@@ -17255,20 +17255,44 @@ index 0000000000000000000000000000000000000000..6d04dc37fb0fc9f820a19116f1ee3f66
 +    font: 16px/1.5 system-ui, sans-serif;
 +}
 diff --git a/Source/WebCore/Modules/permissions/Permissions.cpp b/Source/WebCore/Modules/permissions/Permissions.cpp
-index 0dd2cac39900f6830005965ccb77a7a5df861ac4..8934d143994fef1c7514bf7fa7c3d1ff5d46abe7 100644
+index 0dd2cac39900f6830005965ccb77a7a5df861ac4..fb118e316ba88a5bca0dbeef82f1c1dc111089ec 100644
 --- a/Source/WebCore/Modules/permissions/Permissions.cpp
 +++ b/Source/WebCore/Modules/permissions/Permissions.cpp
-@@ -124,6 +124,14 @@ static bool isAllowedByPermissionsPolicy(const Document& document, PermissionNam
+@@ -30,6 +30,7 @@
+ #include "DedicatedWorkerGlobalScope.h"
+ #include "DocumentPage.h"
+ #include "DocumentQuirks.h"
++#include "DocumentSettingsValues.h"
+ #include "Exception.h"
+ #include "Geolocation.h"
+ #include "JSDOMConvertInterface.h"
+@@ -124,6 +125,30 @@ static bool isAllowedByPermissionsPolicy(const Document& document, PermissionNam
          return PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Microphone, document, PermissionsPolicy::ShouldReportViolation::No);
      case PermissionName::StorageAccess:
          return PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::StorageAccess, document, PermissionsPolicy::ShouldReportViolation::No);
 +#if ENABLE(DEVICE_ORIENTATION)
++#if USE(SUMMIT) && ENABLE(GENERIC_SENSORS)
++    // Without the Generic Sensor API (Summit's Blend in turns it off,
++    // summit#539) a frame gets what the top page gets: the UI process does
++    // not support these names, as in Safari, rather than "denied".
++    case PermissionName::Accelerometer:
++    case PermissionName::Gyroscope:
++    case PermissionName::Magnetometer:
++        if (!document.settingsValues().genericSensorAPIEnabled)
++            return true;
++        if (name == PermissionName::Gyroscope)
++            return PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Gyroscope, document, PermissionsPolicy::ShouldReportViolation::No);
++        if (name == PermissionName::Magnetometer)
++            return PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Magnetometer, document, PermissionsPolicy::ShouldReportViolation::No);
++        return PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Accelerometer, document, PermissionsPolicy::ShouldReportViolation::No);
++#else
 +    case PermissionName::Accelerometer:
 +        return PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Accelerometer, document, PermissionsPolicy::ShouldReportViolation::No);
 +    case PermissionName::Gyroscope:
 +        return PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Gyroscope, document, PermissionsPolicy::ShouldReportViolation::No);
 +    case PermissionName::Magnetometer:
 +        return PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Magnetometer, document, PermissionsPolicy::ShouldReportViolation::No);
++#endif
 +#endif
      case PermissionName::LocalNetwork:
          return PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::LocalNetwork, document, PermissionsPolicy::ShouldReportViolation::No);
@@ -23464,12 +23488,12 @@ index 0000000000000000000000000000000000000000..4130b35c1ecff8dde4678f082132a684
 +#include "BluetoothGATTObjects.h"
 diff --git a/Source/WebCore/Modules/webbluetooth/BluetoothCharacteristicProperties.idl b/Source/WebCore/Modules/webbluetooth/BluetoothCharacteristicProperties.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..b171b4018f1127558a1d013d920d052f00b26922
+index 0000000000000000000000000000000000000000..6984e193d05ff660d2b02aade67d017f20c885ad
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/BluetoothCharacteristicProperties.idl
 @@ -0,0 +1,13 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH, Exposed=Window, SecureContext]
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled, Exposed=Window, SecureContext]
 +interface BluetoothCharacteristicProperties {
 +    readonly attribute boolean broadcast;
 +    readonly attribute boolean read;
@@ -23715,12 +23739,12 @@ index 0000000000000000000000000000000000000000..db0811db2d8b943999537ac113a28d16
 +#endif
 diff --git a/Source/WebCore/Modules/webbluetooth/BluetoothDevice.idl b/Source/WebCore/Modules/webbluetooth/BluetoothDevice.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..165124f370ef11b1f87de5cc2a913a76e8a6ef0c
+index 0000000000000000000000000000000000000000..3efd4c5cff4c6520f28e94dd35b1c53c614c79fa
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/BluetoothDevice.idl
 @@ -0,0 +1,10 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH, Exposed=Window, SecureContext, ActiveDOMObject]
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled, Exposed=Window, SecureContext, ActiveDOMObject]
 +interface BluetoothDevice : EventTarget {
 +    readonly attribute DOMString id;
 +    readonly attribute DOMString? name;
@@ -24154,12 +24178,12 @@ index 0000000000000000000000000000000000000000..4130b35c1ecff8dde4678f082132a684
 +#include "BluetoothGATTObjects.h"
 diff --git a/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTCharacteristic.idl b/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTCharacteristic.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..20028c629738f6980daeb67a9712f7ed92f056d7
+index 0000000000000000000000000000000000000000..4d36fb3ec8744314cd91b1005b49ae907e25c58e
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTCharacteristic.idl
 @@ -0,0 +1,17 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH, Exposed=Window, SecureContext, JSCustomMarkFunction, ActiveDOMObject]
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled, Exposed=Window, SecureContext, JSCustomMarkFunction, ActiveDOMObject]
 +interface BluetoothRemoteGATTCharacteristic : EventTarget {
 +    [SameObject] readonly attribute BluetoothRemoteGATTService service;
 +    readonly attribute DOMString uuid;
@@ -24185,12 +24209,12 @@ index 0000000000000000000000000000000000000000..4130b35c1ecff8dde4678f082132a684
 +#include "BluetoothGATTObjects.h"
 diff --git a/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTDescriptor.idl b/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTDescriptor.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..03d7f07e493ca491f5926b2108ebe5e67b511ca0
+index 0000000000000000000000000000000000000000..9caaaf22a210dca67a252b05e9f865f4de6bc548
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTDescriptor.idl
 @@ -0,0 +1,9 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH, Exposed=Window, SecureContext, JSCustomMarkFunction]
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled, Exposed=Window, SecureContext, JSCustomMarkFunction]
 +interface BluetoothRemoteGATTDescriptor {
 +    [SameObject] readonly attribute BluetoothRemoteGATTCharacteristic characteristic;
 +    readonly attribute DOMString uuid;
@@ -24208,12 +24232,12 @@ index 0000000000000000000000000000000000000000..4130b35c1ecff8dde4678f082132a684
 +#include "BluetoothGATTObjects.h"
 diff --git a/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTServer.idl b/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTServer.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..083e00e57d273f828d8097b433b08390b663ed22
+index 0000000000000000000000000000000000000000..9e5ac46e28f29d9e6a8544e35b3add8954062ad6
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTServer.idl
 @@ -0,0 +1,10 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH, Exposed=Window, SecureContext]
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled, Exposed=Window, SecureContext]
 +interface BluetoothRemoteGATTServer {
 +    [SameObject] readonly attribute BluetoothDevice device;
 +    readonly attribute boolean connected;
@@ -24232,12 +24256,12 @@ index 0000000000000000000000000000000000000000..4130b35c1ecff8dde4678f082132a684
 +#include "BluetoothGATTObjects.h"
 diff --git a/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTService.idl b/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTService.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..8b25faa10b34091abeedc23232a9b941bf823450
+index 0000000000000000000000000000000000000000..dcedad1437050c358fd755035cd7c6a65171c7fa
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/BluetoothRemoteGATTService.idl
 @@ -0,0 +1,12 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH, Exposed=Window, SecureContext]
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled, Exposed=Window, SecureContext]
 +interface BluetoothRemoteGATTService : EventTarget {
 +    [SameObject] readonly attribute BluetoothDevice device;
 +    readonly attribute DOMString uuid;
@@ -24315,12 +24339,12 @@ index 0000000000000000000000000000000000000000..65196b470fa161da20c22515a5bd6e4b
 +#endif
 diff --git a/Source/WebCore/Modules/webbluetooth/BluetoothUUID.idl b/Source/WebCore/Modules/webbluetooth/BluetoothUUID.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..4c08a1563de82819d270741abc3bb7f3e3d43b67
+index 0000000000000000000000000000000000000000..8c6b8685ef9dda153416e63a8840f48a37b0b547
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/BluetoothUUID.idl
 @@ -0,0 +1,8 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH, Exposed=Window]
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled, Exposed=Window]
 +interface BluetoothUUID {
 +    [RaisesException] static DOMString getService((DOMString or unsigned long) name);
 +    [RaisesException] static DOMString getCharacteristic((DOMString or unsigned long) name);
@@ -24450,12 +24474,12 @@ index 0000000000000000000000000000000000000000..3aad87601d7f7649e7bde4c41bb36b4a
 +#endif
 diff --git a/Source/WebCore/Modules/webbluetooth/ValueEvent.idl b/Source/WebCore/Modules/webbluetooth/ValueEvent.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..aeebe3c9455a656d658d90ae8ce86efc9238ecb8
+index 0000000000000000000000000000000000000000..147669b6884f69aaa4a09022221ff1e941155bf4
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/ValueEvent.idl
 @@ -0,0 +1,9 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH, Exposed=Window, SecureContext, JSCustomMarkFunction]
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled, Exposed=Window, SecureContext, JSCustomMarkFunction]
 +interface ValueEvent : Event {
 +    [CallWith=CurrentGlobalObject] constructor([AtomString] DOMString type, optional ValueEventInit initDict = {});
 +    [CustomGetter] readonly attribute any value;
@@ -24795,12 +24819,12 @@ index 0000000000000000000000000000000000000000..42461afc6f316c25a9aedb5977c3ceb8
 +#endif
 diff --git a/Source/WebCore/Modules/webhid/HIDConnectionEvent.idl b/Source/WebCore/Modules/webhid/HIDConnectionEvent.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f10cc4692c73806627e2891dc743e60da3f01f2
+index 0000000000000000000000000000000000000000..cbbbb09f5095157574bb719e92707aff42378d62
 --- /dev/null
 +++ b/Source/WebCore/Modules/webhid/HIDConnectionEvent.idl
 @@ -0,0 +1,9 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebHIDEnabled, Exposed=Window, SecureContext]
 +interface HIDConnectionEvent : Event {
 +    constructor([AtomString] DOMString type, HIDConnectionEventInit eventInitDict);
 +    [SameObject] readonly attribute HIDDevice device;
@@ -25134,12 +25158,12 @@ index 0000000000000000000000000000000000000000..241f46cb8e2f84a4a009e87d2185185c
 +#endif
 diff --git a/Source/WebCore/Modules/webhid/HIDDevice.idl b/Source/WebCore/Modules/webhid/HIDDevice.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..45fccf2bc07c93b0f44a9b3dc030a575a0267400
+index 0000000000000000000000000000000000000000..844cac53aab8b64f314b55b7733c28abba60f202
 --- /dev/null
 +++ b/Source/WebCore/Modules/webhid/HIDDevice.idl
 @@ -0,0 +1,17 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext, ActiveDOMObject]
++[Conditional=WEBUSB, EnabledBySetting=WebHIDEnabled, Exposed=Window, SecureContext, ActiveDOMObject]
 +interface HIDDevice : EventTarget {
 +    attribute EventHandler oninputreport;
 +    readonly attribute boolean opened;
@@ -25245,12 +25269,12 @@ index 0000000000000000000000000000000000000000..7bdae58137e92ae5f5de8f53598ae9e7
 +#endif
 diff --git a/Source/WebCore/Modules/webhid/HIDInputReportEvent.idl b/Source/WebCore/Modules/webhid/HIDInputReportEvent.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..47e31ff0077ca65d7ba95f8f2234fe4d7452a264
+index 0000000000000000000000000000000000000000..da9c0b38f03d70da75d67e1f6b4bb10b2e04f605
 --- /dev/null
 +++ b/Source/WebCore/Modules/webhid/HIDInputReportEvent.idl
 @@ -0,0 +1,7 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebHIDEnabled, Exposed=Window, SecureContext]
 +interface HIDInputReportEvent : Event {
 +    [SameObject] readonly attribute HIDDevice device;
 +    readonly attribute octet reportId;
@@ -25654,12 +25678,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBAlternateInterface.idl b/Source/WebCore/Modules/webusb/USBAlternateInterface.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..d30a0d32f9e9027dcf61767b4e64bf4f6634e452
+index 0000000000000000000000000000000000000000..d80f2498c4354231e14559fc623ff7871e562468
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBAlternateInterface.idl
 @@ -0,0 +1,11 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBAlternateInterface {
 +    constructor(USBInterface deviceInterface, octet alternateSetting);
 +    readonly attribute octet alternateSetting;
@@ -25680,12 +25704,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBConfiguration.idl b/Source/WebCore/Modules/webusb/USBConfiguration.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..65753851dc43efd09861d7ecce3b241a72553b70
+index 0000000000000000000000000000000000000000..6cf45dc88d3552cd0fd386d79d4f2c1a2fdec141
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBConfiguration.idl
 @@ -0,0 +1,8 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBConfiguration {
 +    constructor(USBDevice device, octet configurationValue);
 +    readonly attribute octet configurationValue;
@@ -25720,12 +25744,12 @@ index 0000000000000000000000000000000000000000..ffc43a64d47415d8171d6e73ea38bc12
 +#endif
 diff --git a/Source/WebCore/Modules/webusb/USBConnectionEvent.idl b/Source/WebCore/Modules/webusb/USBConnectionEvent.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..e65c820dcfec8030a2cc21a79ef73e144dfdc7bf
+index 0000000000000000000000000000000000000000..2721cc90d4f44251bbd415add7f5e08591fd4f22
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBConnectionEvent.idl
 @@ -0,0 +1,9 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBConnectionEvent : Event {
 +  constructor([AtomString] DOMString type, USBConnectionEventInit eventInitDict);
 +  [SameObject] readonly attribute USBDevice device;
@@ -26470,12 +26494,12 @@ index 0000000000000000000000000000000000000000..88ff3c58dbb305ba117f354a93757db8
 +#endif
 diff --git a/Source/WebCore/Modules/webusb/USBDevice.idl b/Source/WebCore/Modules/webusb/USBDevice.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..c24e92d447ee2b88481be3383fdd9f67681ffe48
+index 0000000000000000000000000000000000000000..642683ea911e2eab47fa2a4a2ab1d623ddb893c2
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBDevice.idl
 @@ -0,0 +1,36 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBDevice {
 +    readonly attribute octet usbVersionMajor;
 +    readonly attribute octet usbVersionMinor;
@@ -26601,12 +26625,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBEndpoint.idl b/Source/WebCore/Modules/webusb/USBEndpoint.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..0fb84b4fff2ecde8b2fee9977b953e97271b0f9e
+index 0000000000000000000000000000000000000000..ca29d546fc82b1b7f80df4c3564da6cb3662be8b
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBEndpoint.idl
 @@ -0,0 +1,9 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBEndpoint {
 +    constructor(USBAlternateInterface alternate, octet endpointNumber, USBDirection direction);
 +    readonly attribute octet endpointNumber;
@@ -26643,12 +26667,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBInTransferResult.idl b/Source/WebCore/Modules/webusb/USBInTransferResult.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..b53b6649014342cba5073cfc308b882f898bcef8
+index 0000000000000000000000000000000000000000..0dac7edf82aaf77f6314661c0abcefc3f63fef6d
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBInTransferResult.idl
 @@ -0,0 +1,7 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBInTransferResult {
 +    [Custom] constructor(USBTransferStatus status, optional DataView? data = null);
 +    [CachedAttribute] readonly attribute DataView? data;
@@ -26665,12 +26689,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBInterface.idl b/Source/WebCore/Modules/webusb/USBInterface.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..94e6482b640e8dd6335fc0fbebfd8ce58ab90a49
+index 0000000000000000000000000000000000000000..f9db8a31709804578f317f01e5e39ae56eef27e4
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBInterface.idl
 @@ -0,0 +1,9 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBInterface {
 +    constructor(USBConfiguration configuration, octet interfaceNumber);
 +    readonly attribute octet interfaceNumber;
@@ -26689,12 +26713,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBIsochronousInTransferPacket.idl b/Source/WebCore/Modules/webusb/USBIsochronousInTransferPacket.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b4e2f7c0a30dfc69f9cdee059aa16be19a2e9f9
+index 0000000000000000000000000000000000000000..be2f493dd2fa0c6a30d54320c380bc6a06426c38
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBIsochronousInTransferPacket.idl
 @@ -0,0 +1,7 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBIsochronousInTransferPacket {
 +    [Custom] constructor(USBTransferStatus status, optional DataView? data = null);
 +    [CachedAttribute] readonly attribute DataView? data;
@@ -26711,12 +26735,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBIsochronousInTransferResult.idl b/Source/WebCore/Modules/webusb/USBIsochronousInTransferResult.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..30e6e35122897c938ef9fa2cc599730a7c49ad9f
+index 0000000000000000000000000000000000000000..261556421557e43cbd0d77cc4a6d75bc91bcdb83
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBIsochronousInTransferResult.idl
 @@ -0,0 +1,7 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBIsochronousInTransferResult {
 +    [Custom] constructor(sequence<USBIsochronousInTransferPacket> packets, optional DataView? data = null);
 +    [CachedAttribute] readonly attribute DataView? data;
@@ -26733,12 +26757,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBIsochronousOutTransferPacket.idl b/Source/WebCore/Modules/webusb/USBIsochronousOutTransferPacket.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..16cd1199100da0d8842a0b838d845f49c1907fd1
+index 0000000000000000000000000000000000000000..8149428830b61c39a029f7279c298b3be326e8e6
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBIsochronousOutTransferPacket.idl
 @@ -0,0 +1,7 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBIsochronousOutTransferPacket {
 +    constructor(USBTransferStatus status, optional unsigned long bytesWritten = 0);
 +    readonly attribute unsigned long bytesWritten;
@@ -26755,12 +26779,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBIsochronousOutTransferResult.idl b/Source/WebCore/Modules/webusb/USBIsochronousOutTransferResult.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..051f51aac173e5ec64fadb24de50084c31896cfb
+index 0000000000000000000000000000000000000000..6fcd4d59d43c56160697ac3651ba194a25135fc1
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBIsochronousOutTransferResult.idl
 @@ -0,0 +1,6 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBIsochronousOutTransferResult {
 +    constructor(sequence<USBIsochronousOutTransferPacket> packets);
 +    readonly attribute FrozenArray<USBIsochronousOutTransferPacket> packets;
@@ -26776,12 +26800,12 @@ index 0000000000000000000000000000000000000000..b4db61cf810d6dbc81b6286a8759c4a3
 +#include "USBDescriptors.h"
 diff --git a/Source/WebCore/Modules/webusb/USBOutTransferResult.idl b/Source/WebCore/Modules/webusb/USBOutTransferResult.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..e21d397072fc5335e69e561bd16890e3d1df1602
+index 0000000000000000000000000000000000000000..7112685ffb156ed6fce7d0a4c14f18219ef28245
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USBOutTransferResult.idl
 @@ -0,0 +1,7 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext]
 +interface USBOutTransferResult {
 +    constructor(USBTransferStatus status, optional unsigned long bytesWritten = 0);
 +    readonly attribute unsigned long bytesWritten;
@@ -177052,10 +177076,10 @@ index 0000000000000000000000000000000000000000..e9f838620034b35c0f71f7b983b6f1e5
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..223b6b7ca98c822e0ee720df29a28edce543d47b
+index 0000000000000000000000000000000000000000..4d5f4d3c85b0a3e4ad0cca3fb3271f87636109cc
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1514 @@
+@@ -0,0 +1,1518 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -178040,7 +178064,7 @@ index 0000000000000000000000000000000000000000..223b6b7ca98c822e0ee720df29a28edc
 +    return B_OK;
 +}
 +
-+void WebKit::applyPageSettingsHaiku(WebPageProxy& page, const BMessage& settings)
++void WebKit::applyPageSettingsHaiku(WebPageProxy& page, const BMessage& settings, WebViewStateHaiku* state)
 +{
 +    if (!settings.CountNames(B_ANY_TYPE))
 +        return;
@@ -178091,7 +178115,11 @@ index 0000000000000000000000000000000000000000..223b6b7ca98c822e0ee720df29a28edc
 +    // devices (#470). Private windows have them too, but reach no device
 +    // there (WebView::usbRequest, #533). Tor windows never have them
 +    // (WebView::initialize).
-+    if (settings.FindBool("deviceAPIs", &enabled) == B_OK) {
++    if (settings.FindBool("deviceAPIs", &enabled) == B_OK && state && state->blendInHidden) {
++        // The page blends in (summit#539): it gets them at its next
++        // navigation that does not.
++        state->blendInHidden->usb = state->blendInHidden->hid = state->blendInHidden->bluetooth = enabled;
++    } else if (settings.FindBool("deviceAPIs", &enabled) == B_OK) {
 +#if ENABLE(WEBUSB)
 +        preferences->setWebUSBEnabled(enabled);
 +        preferences->setWebHIDEnabled(enabled);
@@ -178119,7 +178147,7 @@ index 0000000000000000000000000000000000000000..223b6b7ca98c822e0ee720df29a28edc
 +        return status;
 +    WTF::RunLoop::mainSingleton().dispatch([state = m_state, settings] {
 +        if (auto* page = pageHaiku(state))
-+            applyPageSettingsHaiku(*page, settings);
++            applyPageSettingsHaiku(*page, settings, state.get());
 +    });
 +    return B_OK;
 +}
@@ -248952,10 +248980,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3863a1652b8c8a584c8ce2f042d799ab95ae559f
+index 0000000000000000000000000000000000000000..f80eb01d9878730c411446e338f1c8973f83e487
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4317 @@
+@@ -0,0 +1,4441 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -249896,6 +249924,91 @@ index 0000000000000000000000000000000000000000..3863a1652b8c8a584c8ce2f042d799ab
 +    }
 +}
 +
++#if USE(SUMMIT)
++// Blend in (summit#539): a page that blends in as Safari on macOS has none of
++// the interfaces Safari lacks: WebUSB, WebHID, Web Bluetooth (navigator.usb,
++// .hid, .bluetooth and their USB*, HID*, Bluetooth* interfaces) and the
++// Generic Sensor API (Accelerometer and the others; permissions.query()
++// does not support their names). WebCore reads these preferences when it
++// makes a frame's global object, so a main-frame navigation sets the page's
++// preferences before it goes on: the web process has them before the policy
++// reply (one connection, in order), and a new process starts with them, so
++// the new page, its frames and its dedicated workers agree. Only a change
++// costs anything (one preferences message), never a request or a call. A
++// site whose protection is off (the shield) or a session without Blend in
++// gets the page's own values back.
++static void syncDeviceInterfacesHaiku(WebPageProxy&, WebViewStateHaiku&);
++
++static void hideDeviceInterfacesHaiku(WebPageProxy& page, WebViewStateHaiku& state, bool hide)
++{
++    if (hide == state.blendInHidden.has_value())
++        return;
++    Ref preferences = page.preferences().copy();
++    if (hide) {
++        state.blendInHidden = WebViewStateHaiku::DeviceInterfaces { };
++#if ENABLE(WEBUSB)
++        state.blendInHidden->usb = preferences->webUSBEnabled();
++        state.blendInHidden->hid = preferences->webHIDEnabled();
++#endif
++#if ENABLE(WEB_BLUETOOTH)
++        state.blendInHidden->bluetooth = preferences->webBluetoothEnabled();
++#endif
++#if ENABLE(GENERIC_SENSORS)
++        state.blendInHidden->sensors = preferences->genericSensorAPIEnabled();
++#endif
++    }
++    const auto values = hide ? WebViewStateHaiku::DeviceInterfaces { } : *state.blendInHidden;
++    if (!hide)
++        state.blendInHidden.reset();
++    bool changed = false;
++#if ENABLE(WEBUSB)
++    changed |= preferences->webUSBEnabled() != values.usb || preferences->webHIDEnabled() != values.hid;
++    preferences->setWebUSBEnabled(values.usb);
++    preferences->setWebHIDEnabled(values.hid);
++#endif
++#if ENABLE(WEB_BLUETOOTH)
++    changed |= preferences->webBluetoothEnabled() != values.bluetooth;
++    preferences->setWebBluetoothEnabled(values.bluetooth);
++#endif
++#if ENABLE(GENERIC_SENSORS)
++    changed |= preferences->genericSensorAPIEnabled() != values.sensors;
++    preferences->setGenericSensorAPIEnabled(values.sensors);
++#endif
++    if (!changed)
++        return;
++    page.setPreferences(preferences);
++    // setPreferences told the processes of the committed page.
++    state.blendInSynced = { page.legacyMainFrameProcess().coreProcessIdentifier().toUInt64() };
++    syncDeviceInterfacesHaiku(page, state);
++}
++
++// The preferences above reach a process when its page is made. A page that
++// already exists in another process is not told by setPreferences: the
++// provisional page of a redirect decided there, and a page restored from the
++// back/forward cache in the process it was suspended in, which keeps the
++// preferences it had then (WebPage::reinitializeWebPage does not apply them).
++// Each gets the page's preferences once, before its load goes on or at its
++// commit, after any change made by Blend in.
++static void syncDeviceInterfacesHaiku(WebPageProxy& page, WebViewStateHaiku& state)
++{
++    if (state.blendInSynced.empty())
++        return;
++    auto send = [&](WebProcessProxy& process, WebCore::PageIdentifier pageID) {
++        auto identifier = process.coreProcessIdentifier().toUInt64();
++        if (std::find(state.blendInSynced.begin(), state.blendInSynced.end(), identifier) != state.blendInSynced.end())
++            return;
++        state.blendInSynced.push_back(identifier);
++        std::optional<uint64_t> sharedPreferencesVersion;
++        if (auto sharedPreferences = process.updateSharedPreferences(page.preferencesStore()))
++            sharedPreferencesVersion = sharedPreferences->version;
++        process.send(Messages::WebPage::PreferencesDidChange(page.preferencesStore(), sharedPreferencesVersion), pageID);
++    };
++    if (RefPtr provisional = page.provisionalPageProxy())
++        send(protect(provisional->process()), provisional->webPageID());
++    send(protect(page.legacyMainFrameProcess()), page.webPageIDInMainFrameProcess());
++}
++#endif
++
 +class CloseNavigationClientHaiku final : public API::NavigationClient {
 +    WTF_MAKE_TZONE_ALLOCATED_INLINE(CloseNavigationClientHaiku);
 +public:
@@ -250274,6 +250387,7 @@ index 0000000000000000000000000000000000000000..3863a1652b8c8a584c8ce2f042d799ab
 +                policies = page.configuration().defaultWebsitePolicies().copy();
 +            policies->setGlobalPrivacyControlEnabled(true);
 +        }
++        bool blendsIn = false;
 +        if (fingerprintingSalt) {
 +            if (!policies)
 +                policies = page.configuration().defaultWebsitePolicies().copy();
@@ -250287,9 +250401,14 @@ index 0000000000000000000000000000000000000000..3863a1652b8c8a584c8ce2f042d799ab
 +            // alone makes a browser all but unique; a protected page gets
 +            // Safari's on macOS (navigator.platform follows it). A user
 +            // agent the user chose (a preset, #123) is left alone.
-+            if (auto state = m_state.lock(); state && state->context && state->context->blendsInHaiku() && page.userAgent().contains("Haiku"_s))
++            if (auto state = m_state.lock(); state && state->context && state->context->blendsInHaiku() && page.userAgent().contains("Haiku"_s)) {
 +                policies->setCustomUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"_s);
++                blendsIn = true;
++            }
 +        }
++        // ... and without the interfaces Safari lacks (summit#539).
++        if (auto state = m_state.lock(); state && action->targetFrame() && action->targetFrame()->isMainFrame())
++            hideDeviceInterfacesHaiku(page, *state, blendsIn);
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS)
 +        // Tell the loads of this navigation where each extension may redirect
@@ -250437,6 +250556,9 @@ index 0000000000000000000000000000000000000000..3863a1652b8c8a584c8ce2f042d799ab
 +        else
 +            SUMMIT_NAV_TRACE("provisional load started in web process %d: %s", page.legacyMainFrameProcess().processID(), makeUTF8CString(request.url().string().left(160)).legacyCStringPointer());
 +        if (auto state = m_state.lock()) {
++#if USE(SUMMIT)
++            syncDeviceInterfacesHaiku(page, *state);
++#endif
 +            withdrawAuthenticationsHaiku(*state);
 +            navigationChangedHaiku(state);
 +            if (navigation)
@@ -250459,8 +250581,12 @@ index 0000000000000000000000000000000000000000..3863a1652b8c8a584c8ce2f042d799ab
 +        }
 +        if (auto state = m_state.lock(); state && matchesLoadHaiku(*state, navigation))
 +            state->load.committed = true;
-+        if (auto state = m_state.lock())
++        if (auto state = m_state.lock()) {
 +            state->blockedRequests = 0;
++#if USE(SUMMIT)
++            syncDeviceInterfacesHaiku(page, *state);
++#endif
++        }
 +#if USE(SUMMIT)
 +        // The page's address was upgraded to HTTPS (HTTPS-first or the
 +        // site's HTTPS-only choice, #342).
@@ -251714,6 +251840,32 @@ index 0000000000000000000000000000000000000000..3863a1652b8c8a584c8ce2f042d799ab
 +    // other's.
 +    if (RefPtr opener = initialSettings ? configuration->relatedPage() : nullptr; opener && !opener->isClosed())
 +        configuration->setPreferences(opener->preferences().copy());
++#if USE(SUMMIT)
++    // The pop-up of a page that blends in (summit#539) starts as its opener
++    // is, without the device and sensor interfaces (the opener can script
++    // its first document), and gets the opener's own values back at its
++    // first navigation that does not blend in.
++    if (RefPtr opener = configuration->relatedPage(); opener && !opener->isClosed()) {
++        for (auto* view : liveWebViewsHaiku()) {
++            if (view->page() != opener.get() || !view->stateHaiku()->blendInHidden)
++                continue;
++            m_state->blendInHidden = view->stateHaiku()->blendInHidden;
++            Ref preferences = configuration->preferences().copy();
++#if ENABLE(WEBUSB)
++            preferences->setWebUSBEnabled(false);
++            preferences->setWebHIDEnabled(false);
++#endif
++#if ENABLE(WEB_BLUETOOTH)
++            preferences->setWebBluetoothEnabled(false);
++#endif
++#if ENABLE(GENERIC_SENSORS)
++            preferences->setGenericSensorAPIEnabled(false);
++#endif
++            configuration->setPreferences(WTF::move(preferences));
++            break;
++        }
++    }
++#endif
 +    auto& pool = configuration->processPool();
 +    const auto& features = configuration->windowFeatures();
 +    m_state->scriptSizedWindow = features && features->wantsPopup();
@@ -251728,7 +251880,7 @@ index 0000000000000000000000000000000000000000..3863a1652b8c8a584c8ce2f042d799ab
 +        markPageAutomatedHaiku(*m_page, true);
 +    }
 +    if (initialSettings)
-+        applyPageSettingsHaiku(*m_page, *initialSettings);
++        applyPageSettingsHaiku(*m_page, *initialSettings, m_state.get());
 +    m_page->setUIClient(makeUnique<JavaScriptUIClientHaiku>(m_state, true));
 +    m_page->setNavigationClient(makeUniqueRef<CloseNavigationClientHaiku>(m_state));
 +    m_page->setIconLoadingClient(makeUnique<IconLoadingClientHaiku>(m_state));
@@ -254514,10 +254666,10 @@ index 0000000000000000000000000000000000000000..2e7e95995d52a29282a42dc1452d340a
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..36c6066bb758f9f43484447c1fdceff3b625db07
+index 0000000000000000000000000000000000000000..c595f90efe072cd935214f7c6a265e460892a858
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,311 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -254763,6 +254915,20 @@ index 0000000000000000000000000000000000000000..36c6066bb758f9f43484447c1fdceff3
 +    std::optional<WebCore::ScriptExecutionContextIdentifier> documentIdentifier;
 +    std::optional<WebCore::ScriptExecutionContextIdentifier> closeDocumentIdentifier;
 +    bool closeApprovalInvalidated { false };
++    // Blend in (summit#539): while the page blends in, its preferences have
++    // WebUSB, WebHID, Web Bluetooth and the Generic Sensor API off, and these
++    // are its own values, given back at the first navigation that does not
++    // blend in. Main thread only.
++    struct DeviceInterfaces {
++        bool usb { false };
++        bool hid { false };
++        bool bluetooth { false };
++        bool sensors { false };
++    };
++    std::optional<DeviceInterfaces> blendInHidden;
++    // The web processes (coreProcessIdentifier) told the page's preferences
++    // since Blend in last changed them; empty before any change.
++    std::vector<uint64_t> blendInSynced;
 +};
 +
 +// The density app_server draws the screen at: 2 on 4K monitors at 200%.
@@ -254782,7 +254948,8 @@ index 0000000000000000000000000000000000000000..36c6066bb758f9f43484447c1fdceff3
 +// view's state, or decline it.
 +void openNewPageHaiku(std::shared_ptr<WebViewStateHaiku>, uint64_t identifier, const BMessage& initialSettings);
 +status_t validatePageSettingsHaiku(const BMessage&);
-+void applyPageSettingsHaiku(WebPageProxy&, const BMessage&);
++// state: the view's, when there is one (Blend in keeps the device settings there, summit#539).
++void applyPageSettingsHaiku(WebPageProxy&, const BMessage&, WebViewStateHaiku* = nullptr);
 +void declineNewPageHaiku(uint64_t identifier);
 +// Main thread only. Answers a B_WEBKIT_AUTHENTICATION_REQUESTED identifier:
 +// sign in with user and password (for the session, or this request only),
