@@ -2,6 +2,7 @@
 #include <openssl/evp.h>
 #include <nlohmann/json.hpp>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -24,6 +25,8 @@ void Expect(bool condition, const std::string& what)
 
 Options Standard() { return OptionsForLevel(Level::Standard); }
 Options Aggressive() { return OptionsForLevel(Level::Aggressive); }
+// The host table, which is off by default on air/OS until its engine has run it.
+Options WithHostTable(Options options) { options.hostTable = true; return options; }
 
 // A small set of scriptlets and stand-ins, as ParseResources() makes them.
 const Resources& TestResources()
@@ -177,7 +180,8 @@ size_t CheckList(const RuleList& list, const std::string& name)
                 Expect(resource != "top-document" && resource != "document", name + ": a block of the page itself");
         }
     }
-    return rules.size();
+    // The host table's blocks count as rules.
+    return rules.size() + list.hosts;
 }
 }
 
@@ -389,7 +393,10 @@ int main(int argc, char** argv)
             "!#if env_firefox\n||firefox-only.example^\n!#endif\n!#if !env_mobile\n||desktop.example^\n!#else\n||mobile.example^\n!#endif\n";
         const ListInfo info = ParseListInfo(list);
         Expect(info.title == "Test list" && info.expires == 2 * 86400 && info.license == "https://example/licence", "list info");
-        Converted converted = Convert({ list }, WithResources(Aggressive()));
+        // The rules themselves, not a host table.
+        Options plain = WithResources(Aggressive());
+        plain.hostTable = false;
+        Converted converted = Convert({ list }, plain);
         Expect(converted.network.size() == 1, "one network part");
         std::string text = converted.network.at(0).json;
         const json network = json::parse(text);
@@ -411,6 +418,7 @@ int main(int argc, char** argv)
         for (int i = 0; i < 10; ++i) many += "||ads" + std::to_string(i) + ".example^\n";
         Options small = Aggressive();
         small.partBlocks = 4;
+        small.hostTable = false;
         const Converted parts = Convert({ many }, small);
         Expect(parts.network.size() == 3, "three parts of at most four blocks: " + std::to_string(parts.network.size()));
         size_t blocks = 0;
@@ -422,6 +430,79 @@ int main(int argc, char** argv)
             for (const auto& rule : part) blocks += rule["action"]["type"] == "block";
         }
         Expect(blocks == 11 && parts.NetworkRules() == 11 + 3, "every block once: " + std::to_string(blocks));
+        // Cosmetic lines FindCosmetic refuses (uBlock's "example.com>>") are no network rules.
+        {
+            const Converted cosmetic = Convert({ "voe.sx>>,~cloudflare.com##+js(nowoif)\nnekopoi.*>>##.ad\n||ads.example^\n" }, WithHostTable(Aggressive()));
+            Expect(cosmetic.network.size() == 1 && cosmetic.network[0].hosts == 1 && cosmetic.network[0].json.find(">>") == std::string::npos
+                    && cosmetic.stats.unsupportedKinds.count("cosmetic-domains") && cosmetic.stats.unsupportedKinds.at("cosmetic-domains") == 2,
+                "cosmetic lines with '>>' are skipped");
+        }
+        // The host table: plain host blocks (alone or $third-party) as hashes in the first rule of the first
+        // part, and two block rules with their triggers that only the engine's sentinel addresses match,
+        // before every exception. Other rules stay rules.
+        {
+            const std::string hosts = "@@||ok.ads.example^\n||ads.example^\n||Ads.example^\n||third.example^$third-party\n"
+                                      "||path.example/x^\n||typed.example^$script\n||vip.example^$important\n||prefix.example\n"
+                                      "||first.example^$~third-party\n||site.example^$domain=a.example\n";
+            const Converted table = Convert({ hosts }, WithHostTable(Aggressive()));
+            Expect(table.network.size() == 1 && table.network[0].hosts == 2, "host table: two hosts, " + std::to_string(table.network.at(0).hosts));
+            const json rules = json::parse(table.network.at(0).json);
+            CheckList(table.network[0], "host table");
+            auto hex = [](std::string_view host) { return HostTableHex(HostTableHash(host)); };
+            std::vector<std::string> routed;
+            for (const char* host : { "ok.ads.example", "path.example", "typed.example", "vip.example", "first.example", "site.example" })
+                routed.push_back(hex(host));
+            std::sort(routed.begin(), routed.end());
+            std::string routedText;
+            for (const auto& text : routed) routedText += text;
+            Expect(rules.at(0)["action"]["notification"] == "summit:hosts:" + hex("ads.example") + "|" + hex("third.example") + "|" + routedText,
+                "host table: the hashes " + rules.at(0).dump());
+            Expect(!Matches(rules[0], "https://ads.example/") && !Matches(rules[0], "summit-hosts:a"), "host table: its rule matches nothing");
+            Expect(HostTableHash("Ads.Example") == HostTableHash("ads.example"), "host table: hashes ignore case");
+            const json any = rules.at(1), third = rules.at(2);
+            Expect(any["action"]["type"] == "block" && Matches(any, "summit-hosts:a") && !Matches(any, "summit-hosts:3")
+                    && !Matches(any, "https://summit-hosts:a.example/") && !any["trigger"].contains("load-type"),
+                "host table: the block for any request " + any.dump());
+            Expect(third["action"]["type"] == "block" && Matches(third, "summit-hosts:3") && third["trigger"]["load-type"] == json::array({ "third-party" }),
+                "host table: the third-party block " + third.dump());
+            Expect(any["trigger"]["resource-type"] == json::parse(ConvertRule("||ads.example^", Aggressive()).at(0))["trigger"]["resource-type"],
+                "host table: the types of a plain block");
+            // Routed rules: the scheme and host become "summit-h:" and the host's hash; the rest of the rule is the same.
+            auto routedRule = [&](std::string_view host) -> json {
+                for (const auto& rule : rules)
+                    if (rule["trigger"]["url-filter"].get<std::string>().rfind("^summit-h:" + hex(host), 0) == 0) return rule;
+                return json::object();
+            };
+            const std::string h = "summit-h:";
+            const json path = routedRule("path.example"), typed = routedRule("typed.example"), ok = routedRule("ok.ads.example");
+            Expect(Matches(path, h + hex("path.example") + "/x/1") && !Matches(path, h + hex("path.example") + "/y")
+                    && !Matches(path, h + hex("typed.example") + "/x/1"),
+                "host table: a routed path rule " + path.dump());
+            Expect(Matches(typed, h + hex("typed.example") + "/a.js") && Matches(typed, h + hex("typed.example") + ":8080/")
+                    && typed["trigger"]["resource-type"] == json::array({ "script" }),
+                "host table: a routed typed rule " + typed.dump());
+            Expect(ok["action"]["type"] == "ignore-previous-rules", "host table: a routed exception " + ok.dump());
+            Expect(routedRule("vip.example")["action"]["type"] == "block" && routedRule("site.example")["trigger"].contains("if-domain")
+                    && routedRule("first.example")["trigger"]["load-type"] == json::array({ "first-party" }),
+                "host table: routed rules keep their options");
+            const std::string dump = rules.dump();
+            Expect(dump.find("prefix\\\\.example") != std::string::npos, "host table: ||host without an end stays a rule");
+            Expect(dump.find("third\\\\.example") == std::string::npos && dump.find("path\\\\.example") == std::string::npos,
+                "host table: tabled and routed hosts are not in address filters");
+            Expect(rules.size() == 3 + 7 && table.NetworkRules() == rules.size() + 2, "host table: rule count " + std::to_string(rules.size()));
+            Expect(table.stats.blocks == 8 && table.stats.duplicates == 1, "host table: blocks and duplicates counted " + std::to_string(table.stats.blocks) + " " + std::to_string(table.stats.duplicates));
+            // Later parts: the routed hosts alone.
+            std::string twoParts = hosts;
+            for (int i = 0; i < 6; ++i) twoParts += "||more" + std::to_string(i) + ".example/ad\n";
+            Options split = Aggressive();
+            split.partBlocks = 5;
+            split.hostTable = true;
+            const Converted parted = Convert({ twoParts }, split);
+            Expect(parted.network.size() == 3 && json::parse(parted.network[1].json).at(0)["action"]["notification"].get<std::string>().rfind("summit:hosts:||", 0) == 0
+                    && parted.network[1].hosts == 0,
+                "host table: later parts carry the routed hosts");
+            Expect(ConvertRule("||ads.example^", Aggressive()).size() == 1, "ConvertRule shows the rule, not a table");
+        }
         Expect(Convert({ list }, Standard()).hiding.json.find("css-display-none\",\"selector\":\".ad\"") == std::string::npos,
             "the hiding list has no class rule by rule alone");
         // Lists whose point is generic hiding (cookie notices): class and

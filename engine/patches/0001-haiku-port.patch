@@ -29926,7 +29926,7 @@ index f0b17b027bd8ac497a00f3fabc59d55fff098290..6267b60cc6ecd9d929a7b6bf985ebd5c
      virtual std::span<const uint8_t> urlFiltersBytecode() const = 0;
      virtual std::span<const uint8_t> topURLFiltersBytecode() const = 0;
 diff --git a/Source/WebCore/contentextensions/ContentExtension.cpp b/Source/WebCore/contentextensions/ContentExtension.cpp
-index 369fb6f3979e2f42a0a84bb659f3c30789084568..942c49b20c8c5087550aff734b75a063abd07073 100644
+index 369fb6f3979e2f42a0a84bb659f3c30789084568..54e287d4e5e152c173e4c21bdbd602bed2602524 100644
 --- a/Source/WebCore/contentextensions/ContentExtension.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtension.cpp
 @@ -32,12 +32,19 @@
@@ -29949,7 +29949,68 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..942c49b20c8c5087550aff734b75a063
  Ref<ContentExtension> ContentExtension::create(const String& identifier, Ref<CompiledContentExtension>&& compiledExtension, URL&& extensionBaseURL, ShouldCompileCSS shouldCompileCSS)
  {
      return adoptRef(*new ContentExtension(identifier, WTF::move(compiledExtension), WTF::move(extensionBaseURL), shouldCompileCSS));
-@@ -76,6 +83,14 @@ uint32_t ContentExtension::findFirstIgnoreRule() const
+@@ -62,6 +69,60 @@ DFABytecodeInterpreter::Actions ContentExtension::interpretURLFilters(const Stri
+     return m_urlFiltersInterpreter.interpret(url, flags);
+ }
+ 
++#if USE(SUMMIT)
++// Where the DFAs ContentExtensionCompiler wrote for the "^summit-" patterns start: the trailing
++// run of DFAs whose root only tests for 's', then terminates. 0 (the whole bytecode) when there
++// is none, when the bytecode does not parse, or when the run would start with the first DFA,
++// whose root carries the actions that match everything.
++static size_t summitURLFiltersStart(std::span<const uint8_t> bytecode)
++{
++    Vector<std::pair<size_t, size_t>, 128> dfas;
++    for (size_t start = 0; start < bytecode.size();) {
++        if (bytecode.size() - start < sizeof(DFAHeader))
++            return 0;
++        DFAHeader length;
++        memcpySpan(asMutableByteSpan(length), bytecode.subspan(start, sizeof(DFAHeader)));
++        if (length <= sizeof(DFAHeader) || length > bytecode.size() - start)
++            return 0;
++        dfas.append({ start, start + length });
++        start += length;
++    }
++    auto rootTestsOnlyS = [&](size_t start, size_t end) {
++        bool tested = false;
++        for (size_t pc = start + sizeof(DFAHeader); pc < end;) {
++            uint8_t instruction = bytecode[pc];
++            switch (static_cast<DFABytecodeInstruction>(instruction & DFABytecodeInstructionMask)) {
++            case DFABytecodeInstruction::CheckValueCaseInsensitive:
++            case DFABytecodeInstruction::CheckValueCaseSensitive:
++                if (end - pc < 2 || toASCIILower(bytecode[pc + 1]) != 's')
++                    return false;
++                pc += 2 + ((instruction & DFABytecodeJumpSizeMask) >> 4) + 1;
++                tested = true;
++                break;
++            case DFABytecodeInstruction::Terminate:
++                return tested;
++            default:
++                return false;
++            }
++        }
++        return false;
++    };
++    size_t first = dfas.size();
++    while (first > 1 && rootTestsOnlyS(dfas[first - 1].first, dfas[first - 1].second))
++        --first;
++    return first < dfas.size() && first > 0 ? dfas[first].first : 0;
++}
++
++DFABytecodeInterpreter::Actions ContentExtension::interpretSummitURLFilters(const String& url, ResourceFlags flags) const
++{
++    if (!m_summitURLFiltersInterpreter) {
++        auto bytecode = m_compiledExtension->urlFiltersBytecode();
++        m_summitURLFiltersInterpreter = makeUnique<DFABytecodeInterpreter>(bytecode.subspan(summitURLFiltersStart(bytecode)));
++    }
++    return m_summitURLFiltersInterpreter->interpret(url, flags);
++}
++#endif
++
+ uint32_t ContentExtension::findFirstIgnoreRule() const
+ {
+     auto serializedActions = m_compiledExtension->serializedActions();
+@@ -76,6 +137,14 @@ uint32_t ContentExtension::findFirstIgnoreRule() const
  
  StyleSheetContents* ContentExtension::globalDisplayNoneStyleSheet()
  {
@@ -29964,7 +30025,7 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..942c49b20c8c5087550aff734b75a063
      return m_globalDisplayNoneStyleSheet.get();
  }
  
-@@ -110,6 +125,16 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
+@@ -110,6 +179,16 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
      css.append(ContentExtensionsBackend::displayNoneCSSRule());
      css.append('}');
  
@@ -29981,7 +30042,7 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..942c49b20c8c5087550aff734b75a063
      Ref styleSheet = StyleSheetContents::create(contentExtensionCSSParserContext());
      styleSheet->setIsUserStyleSheet(true);
      if (styleSheet->parseString(css.toString()))
-@@ -121,7 +146,7 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
+@@ -121,7 +200,7 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
  
  void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) const
  {
@@ -29990,7 +30051,7 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..942c49b20c8c5087550aff734b75a063
          return;
  
      DFABytecodeInterpreter interpreter(m_compiledExtension->topURLFiltersBytecode());
-@@ -138,7 +163,7 @@ void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) cons
+@@ -138,7 +217,7 @@ void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) cons
  
  void ContentExtension::populateFrameURLActionCacheIfNeeded(const URL& frameURL) const
  {
@@ -30000,10 +30061,10 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..942c49b20c8c5087550aff734b75a063
  
      DFABytecodeInterpreter interpreter(m_compiledExtension->frameURLFiltersBytecode());
 diff --git a/Source/WebCore/contentextensions/ContentExtension.h b/Source/WebCore/contentextensions/ContentExtension.h
-index d67a6fa60d3b5aac3ea65a8ff06b1167c14bdcd0..8f52ef05b29086f881ceb228bc6bae7f22d8fe13 100644
+index d67a6fa60d3b5aac3ea65a8ff06b1167c14bdcd0..28093cb477c51c67c01b8c4141b22fc4f76c2d8d 100644
 --- a/Source/WebCore/contentextensions/ContentExtension.h
 +++ b/Source/WebCore/contentextensions/ContentExtension.h
-@@ -32,20 +32,33 @@
+@@ -32,24 +32,43 @@
  #include <wtf/Ref.h>
  #include <wtf/RefCounted.h>
  #include <wtf/RefPtr.h>
@@ -30014,6 +30075,7 @@ index d67a6fa60d3b5aac3ea65a8ff06b1167c14bdcd0..8f52ef05b29086f881ceb228bc6bae7f
  class CompiledContentExtension;
 +#if USE(SUMMIT)
 +class SummitLibrary;
++class SummitHostTable;
 +#endif
  
  class ContentExtension : public RefCounted<ContentExtension> {
@@ -30037,7 +30099,16 @@ index d67a6fa60d3b5aac3ea65a8ff06b1167c14bdcd0..8f52ef05b29086f881ceb228bc6bae7f
      const DFABytecodeInterpreter::Actions& topURLActions(const URL& topURL) const;
      const DFABytecodeInterpreter::Actions& frameURLActions(const URL& frameURL) const;
      const Vector<uint64_t>& universalActions() const LIFETIME_BOUND { return m_universalActions; }
-@@ -60,18 +73,26 @@ private:
+     DFABytecodeInterpreter::Actions interpretURLFilters(const String& url, ResourceFlags) const;
++#if USE(SUMMIT)
++    // Only the DFAs of the "^summit-" patterns, which ContentExtensionCompiler writes last: for
++    // Summit's host lookups ("summit-h:", "summit-hosts:"), which no other pattern is for.
++    DFABytecodeInterpreter::Actions interpretSummitURLFilters(const String& url, ResourceFlags) const;
++#endif
+ 
+ private:
+     ContentExtension(const String& identifier, Ref<CompiledContentExtension>&&, URL&&, ShouldCompileCSS);
+@@ -60,18 +79,29 @@ private:
      URL m_extensionBaseURL;
  
      const RefPtr<StyleSheetContents> m_globalDisplayNoneStyleSheet;
@@ -30062,6 +30133,9 @@ index d67a6fa60d3b5aac3ea65a8ff06b1167c14bdcd0..8f52ef05b29086f881ceb228bc6bae7f
 +    // Summit's lists: the library of their first rule (SummitContentBlocker.h), read once.
 +    friend RefPtr<SummitLibrary> summitLibrary(const ContentExtension&);
 +    mutable std::optional<RefPtr<SummitLibrary>> m_summitLibrary;
++    friend RefPtr<SummitHostTable> summitHostTable(const ContentExtension&);
++    mutable std::optional<RefPtr<SummitHostTable>> m_summitHostTable;
++    mutable std::unique_ptr<DFABytecodeInterpreter> m_summitURLFiltersInterpreter;
 +#endif
  };
  
@@ -30177,7 +30251,7 @@ index 792e41defc5e401d24fe331c4b0e8353c2ad3aae..393e3999d52cbac10caae6687cdd7d70
  
  struct WEBCORE_EXPORT RedirectAction {
 diff --git a/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp b/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp
-index 0d65e0d5e9730706c721966600843b3360331b3a..014f10461dcff444b0dd34bc632304790db3da51 100644
+index 0d65e0d5e9730706c721966600843b3360331b3a..de8dd5bd941341bab2d7badc073927deb8fbe94f 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp
 @@ -109,7 +109,7 @@ static Vector<unsigned> serializeActions(const Vector<ContentExtensionRule>& rul
@@ -30189,7 +30263,47 @@ index 0d65e0d5e9730706c721966600843b3360331b3a..014f10461dcff444b0dd34bc63230479
              actionLocations.append(actions.size());
  
              actions.append(actionData.index());
-@@ -322,20 +322,19 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
+@@ -204,8 +204,17 @@ static void addUniversalActionsToDFA(DFA& dfa, UniversalActionSet&& universalAct
+     root.setActions(actionsStart, static_cast<uint16_t>(actionsLength));
+ }
+ 
++// Small DFAs are combined until they reach smallDFASize nodes. WebKit's 100 leaves Summit's
++// lists with hundreds of DFAs of a few rules each (every rule with a quantifier in it makes its
++// own), and the interpreter runs every DFA for every address: 500 for the main set takes a
++// news site's addresses through its network list in 0.3 of the time for 1.2 times the
++// bytecode and 1.3 times the compile time; the "^summit-" set, whose DFAs part after a shared
++// prefix, merges cheaply at 3000.
++static constexpr unsigned defaultSmallDFASize = 500;
++static constexpr unsigned summitSmallDFASize = 3000;
++
+ template<typename Functor>
+-static bool compileToBytecode(CombinedURLFilters&& filters, UniversalActionSet&& universalActions, Functor writeBytecodeToClient)
++static bool compileToBytecode(CombinedURLFilters&& filters, UniversalActionSet&& universalActions, Functor writeBytecodeToClient, unsigned smallDFASize = defaultSmallDFASize)
+ {
+     // Smaller maxNFASizes risk high compiling and interpreting times from having too many DFAs,
+     // larger maxNFASizes use too much memory when compiling.
+@@ -234,7 +243,6 @@ static bool compileToBytecode(CombinedURLFilters&& filters, UniversalActionSet&&
+         firstNFASeen = true;
+     };
+ 
+-    const unsigned smallDFASize = 100;
+     DFACombiner smallDFACombiner;
+     bool processedSuccessfully = filters.processNFAs(maxNFASize, [&](NFA&& nfa) {
+ #if CONTENT_EXTENSIONS_STATE_MACHINE_DEBUGGING
+@@ -306,6 +314,12 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
+     UniversalActionSet universalActions;
+     URLFilterParser urlFilterParser(urlFilters);
+ 
++    // Summit's lists address their host-routed rules as "summit-h:" and its host table's blocks
++    // as "summit-hosts:", which only those rules match. They are compiled apart and written after
++    // every other DFA, so ContentExtension::interpretSummitURLFilters runs only them.
++    CombinedURLFilters summitURLFilters;
++    URLFilterParser summitURLFilterParser(summitURLFilters);
++
+     CombinedURLFilters topURLFilters;
+     UniversalActionSet topURLUniversalActions;
+     URLFilterParser topURLFilterParser(topURLFilters);
+@@ -322,20 +336,19 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
          // High bits are used for flags. This should match how they are used in DFABytecodeCompiler::compileNode.
          ASSERT(!(~ActionFlagMask & (static_cast<uint64_t>(trigger.flags) << 32)));
          uint64_t actionLocationAndFlags = (static_cast<uint64_t>(trigger.flags) << 32) | static_cast<uint64_t>(actionLocations[ruleIndex]);
@@ -30201,7 +30315,7 @@ index 0d65e0d5e9730706c721966600843b3360331b3a..014f10461dcff444b0dd34bc63230479
 -        }
 -        if (status != URLFilterParser::Ok) {
 -            dataLogLn("Error while parsing "_s, trigger.urlFilter, ": "_s, URLFilterParser::statusString(status));
-+        auto status = compileTriggerURLFilters(trigger, actionLocations[ruleIndex], urlFilterParser, universalActions);
++        auto status = compileTriggerURLFilters(trigger, actionLocations[ruleIndex], urlFilterParser, universalActions, &summitURLFilterParser);
 +        if (status != URLFilterParser::Ok)
 +            return ContentExtensionError::JSONInvalidRegex;
 +        status = compileURLConditions(trigger.urlConditionGroups, actionLocations[ruleIndex],
@@ -30218,6 +30332,20 @@ index 0d65e0d5e9730706c721966600843b3360331b3a..014f10461dcff444b0dd34bc63230479
                  ASSERT_NOT_REACHED();
                  break;
              case ActionCondition::IfTopURL:
+@@ -390,6 +403,13 @@ std::error_code compileRuleList(ContentExtensionCompilationClient& client, Strin
+     });
+     if (!success)
+         return ContentExtensionError::ErrorWritingSerializedNFA;
++    if (!summitURLFilters.isEmpty()) {
++        success = compileToBytecode(WTF::move(summitURLFilters), { }, [&](Vector<DFABytecode>&& bytecode) {
++            client.writeURLFiltersBytecode(WTF::move(bytecode));
++        }, summitSmallDFASize);
++        if (!success)
++            return ContentExtensionError::ErrorWritingSerializedNFA;
++    }
+     success = compileToBytecode(WTF::move(topURLFilters), WTF::move(topURLUniversalActions), [&](Vector<DFABytecode>&& bytecode) {
+         client.writeTopURLFiltersBytecode(WTF::move(bytecode));
+     });
 diff --git a/Source/WebCore/contentextensions/ContentExtensionParser.cpp b/Source/WebCore/contentextensions/ContentExtensionParser.cpp
 index 0fa686644e8fe611cd30534ece09a16819c0b629..02f3360576982f877ee3ccc45b9261180beb33f4 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionParser.cpp
@@ -30519,10 +30647,10 @@ index e9e5c86c4f2df5ba3ae9fb6bc9ce13da2d587eb9..472dc0651ba83b14f34c4465ae54af16
  struct TriggerHashTraits : public WTF::CustomHashTraits<Trigger> {
 diff --git a/Source/WebCore/contentextensions/ContentExtensionURLConditions.cpp b/Source/WebCore/contentextensions/ContentExtensionURLConditions.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cf006222e1f40aa53d17ad20f3518a8d96ecf841
+index 0000000000000000000000000000000000000000..d10278bef44019ca4ad3b78ca9c14562a6472ea4
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/ContentExtensionURLConditions.cpp
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,216 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors.
 + * SPDX-License-Identifier: BSD-2-Clause
@@ -30611,13 +30739,14 @@ index 0000000000000000000000000000000000000000..cf006222e1f40aa53d17ad20f3518a8d
 +    return flags;
 +}
 +
-+URLFilterParser::ParseStatus compileTriggerURLFilters(const Trigger& trigger, uint32_t actionLocation, URLFilterParser& parser, URLConditionActions& universalActions)
++URLFilterParser::ParseStatus compileTriggerURLFilters(const Trigger& trigger, uint32_t actionLocation, URLFilterParser& parser, URLConditionActions& universalActions, URLFilterParser* summitParser)
 +{
 +    // All alternatives identify the same serialized action, so overlapping
 +    // patterns cannot apply a header mutation or other action more than once.
 +    uint64_t actionAndFlags = (static_cast<uint64_t>(trigger.flags) << 32) | actionLocation;
 +    auto addPattern = [&](const String& pattern) {
-+        auto status = parser.addPattern(pattern, trigger.urlFilterIsCaseSensitive, actionAndFlags);
++        auto& patternParser = summitParser && pattern.startsWith("^summit-"_s) ? *summitParser : parser;
++        auto status = patternParser.addPattern(pattern, trigger.urlFilterIsCaseSensitive, actionAndFlags);
 +        if (status == URLFilterParser::MatchesEverything) {
 +            universalActions.add(actionAndFlags);
 +            return URLFilterParser::Ok;
@@ -30740,10 +30869,10 @@ index 0000000000000000000000000000000000000000..cf006222e1f40aa53d17ad20f3518a8d
 +#endif
 diff --git a/Source/WebCore/contentextensions/ContentExtensionURLConditions.h b/Source/WebCore/contentextensions/ContentExtensionURLConditions.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..12641e83ea983c3afe92391dc67306ad949ae1d1
+index 0000000000000000000000000000000000000000..d8df94205ed7d2cc56d803557ffd4ead042af2be
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/ContentExtensionURLConditions.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,74 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors.
 + * SPDX-License-Identifier: BSD-2-Clause
@@ -30794,7 +30923,9 @@ index 0000000000000000000000000000000000000000..12641e83ea983c3afe92391dc67306ad
 +
 +WEBCORE_EXPORT std::expected<URLConditionGroups, String> parseURLConditionGroups(JSON::Value&);
 +WEBCORE_EXPORT ResourceFlags urlConditionRequirements(const URLConditionGroups&);
-+WEBCORE_EXPORT URLFilterParser::ParseStatus compileTriggerURLFilters(const Trigger&, uint32_t actionLocation, URLFilterParser&, URLConditionActions& universalActions);
++// summitParser, when given, takes the patterns that start with "^summit-" (the
++// addresses Summit's lists route by host), compiled apart from the others.
++WEBCORE_EXPORT URLFilterParser::ParseStatus compileTriggerURLFilters(const Trigger&, uint32_t actionLocation, URLFilterParser&, URLConditionActions& universalActions, URLFilterParser* summitParser = nullptr);
 +WEBCORE_EXPORT bool matchesURLConditions(uint64_t actionAndFlags, const URLConditionActions& requestActions, const URLConditionActions& topActions, const URLConditionActions& frameActions);
 +WEBCORE_EXPORT void filterActionsByURLConditions(URLConditionActions& requestActions, const URLConditionActions& topActions, const URLConditionActions& frameActions);
 +
@@ -30817,10 +30948,10 @@ index 0000000000000000000000000000000000000000..12641e83ea983c3afe92391dc67306ad
 +
 +#endif
 diff --git a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18bb27bcbb 100644
+index e5b182856ab69c485480f25267775c66ce4978a4..996c18afbf0686691bb231551aea5e37e6530041 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-@@ -49,6 +49,16 @@
+@@ -49,8 +49,22 @@
  #include "ScriptSourceCode.h"
  #include "Settings.h"
  #include "UserContentController.h"
@@ -30835,10 +30966,37 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
 +#include "SecurityOrigin.h"
 +#endif
  #include <ranges>
++#include <wtf/Lock.h>
  #include <wtf/NeverDestroyed.h>
++#if USE(SUMMIT) && OS(ANDROID)
++#include <android/log.h>
++#endif
  #include <wtf/TZoneMallocInlines.h>
-@@ -113,25 +123,7 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+ #include <wtf/URL.h>
+ #include <wtf/text/MakeString.h>
+@@ -111,27 +125,28 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+     const auto& compiledExtension = contentExtension.compiledExtension();
+ 
      auto actionLocations = contentExtension.interpretURLFilters(urlString, flags);
++#if USE(SUMMIT)
++    // The list's host table (SummitContentBlocker.h): a host in it is run through the list again as the
++    // address only the table's rules for it match, which test the request's type, party and the rest of
++    // its address as the rules they stand for did.
++    if (isSummitContentRuleList(contentExtension.identifier())) {
++        if (RefPtr table = summitHostTable(contentExtension)) {
++            const auto& url = resourceLoadInfo.resourceURL;
++            auto [sentinel, routed] = table->lookup(url.host());
++            if (sentinel)
++                actionLocations.addAll(contentExtension.interpretSummitURLFilters(String { sentinel }, flags));
++            if (!routed.isEmpty()) {
++                auto rest = StringView(url.string()).substring(url.pathStart());
++                String afterHost = url.port() ? makeString(':', *url.port(), rest) : rest.toString();
++                for (auto* hash : routed)
++                    actionLocations.addAll(contentExtension.interpretSummitURLFilters(makeString("summit-h:"_s, byteCast<Latin1Character>(unsafeMakeSpan(hash, 16)), afterHost), flags));
++            }
++        }
++    }
++#endif
      auto& topURLActions = contentExtension.topURLActions(resourceLoadInfo.mainDocumentURL);
      auto& frameURLActions = contentExtension.frameURLActions(resourceLoadInfo.frameURL);
 -
@@ -30864,7 +31022,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
  
      auto serializedActions = compiledExtension.serializedActions();
  
-@@ -145,6 +137,10 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+@@ -145,6 +160,10 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
              return static_cast<uint32_t>(actionLocation);
          });
          std::ranges::sort(vector);
@@ -30875,7 +31033,80 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
  
          // We need to handle IgnoreFollowingRules...
          for (size_t i = 0; i < vector.size(); i++) {
-@@ -238,13 +234,75 @@ std::optional<String> customTrackerBlockingMessageForConsole(const ContentRuleLi
+@@ -167,6 +186,12 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+     return actionsStruct;
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++#define SUMMIT_TRACE_LOG(format, ...) __android_log_print(ANDROID_LOG_INFO, "SummitBlk", format, __VA_ARGS__)
++#elif USE(SUMMIT)
++#define SUMMIT_TRACE_LOG(format, ...) fprintf(stderr, format "\n", __VA_ARGS__)
++#endif
++
+ auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& resourceLoadInfo, NOESCAPE const RuleListFilter& ruleListFilter) const -> Vector<ActionsFromContentRuleList>
+ {
+ #if CONTENT_EXTENSIONS_PERFORMANCE_REPORTING
+@@ -182,13 +207,59 @@ auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& re
+ 
+     ASSERT(!(resourceLoadInfo.getResourceFlags() & ActionConditionMask));
+     const ResourceFlags flags = resourceLoadInfo.getResourceFlags() | ActionConditionMask;
++#if USE(SUMMIT)
++    // SUMMIT_BLOCKER_TRACE=1: each list's time per request and its number of DFAs, every 200 requests (logcat tag
++    // SummitBlk on Android, stderr elsewhere).
++    static const bool summitTrace = [] {
++        auto* value = getenv("SUMMIT_BLOCKER_TRACE");
++        return value && !strcmp(value, "1");
++    }();
++    struct SummitTraceEntry {
++        Seconds time;
++        unsigned requests { 0 };
++        unsigned dfas { 0 };
++    };
++    static Lock summitTraceLock;
++    static NeverDestroyed<HashMap<String, SummitTraceEntry>> summitTraceEntries;
++    static unsigned summitTraceRequests;
++#endif
+     Vector<ActionsFromContentRuleList> actionsVector = WTF::compactMap(m_contentExtensions, [&](auto& entry) -> std::optional<ActionsFromContentRuleList> {
+         const String identifier = entry.key;
+         Ref contentExtension = entry.value;
+         if (ruleListFilter(identifier) == ShouldSkipRuleList::Yes)
+             return std::nullopt;
++#if USE(SUMMIT)
++        if (summitTrace) [[unlikely]] {
++            auto start = MonotonicTime::now();
++            auto result = actionsFromContentRuleList(contentExtension, urlString, resourceLoadInfo, flags);
++            Locker locker { summitTraceLock };
++            auto& traced = summitTraceEntries->add(identifier, SummitTraceEntry { }).iterator->value;
++            traced.time += MonotonicTime::now() - start;
++            ++traced.requests;
++            if (!traced.dfas) {
++                auto bytecode = contentExtension->compiledExtension().urlFiltersBytecode();
++                for (size_t pc = 0; pc + sizeof(uint32_t) <= bytecode.size(); ++traced.dfas) {
++                    uint32_t length = reinterpretCastSpanStartTo<const uint32_t>(bytecode.subspan(pc));
++                    if (!length)
++                        break;
++                    pc += length;
++                }
++            }
++            return result;
++        }
++#endif
+         return actionsFromContentRuleList(contentExtension, urlString, resourceLoadInfo, flags);
+     });
++#if USE(SUMMIT)
++    if (summitTrace) [[unlikely]] {
++        Locker locker { summitTraceLock };
++        if (!(++summitTraceRequests % 200)) {
++            for (auto& [identifier, traced] : summitTraceEntries.get())
++                SUMMIT_TRACE_LOG("SummitBlk %s: %u requests, %.1f us each, %u DFAs", makeUTF8CString(identifier).data(), traced.requests, traced.time.microseconds() / std::max(traced.requests, 1u), traced.dfas);
++            summitTraceEntries->clear();
++        }
++    }
++#endif
+ 
+ #if CONTENT_EXTENSIONS_PERFORMANCE_REPORTING
+     MonotonicTime addedTimeEnd = MonotonicTime::now();
+@@ -238,13 +309,75 @@ std::optional<String> customTrackerBlockingMessageForConsole(const ContentRuleLi
  #endif
  }
  
@@ -30953,7 +31184,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
      auto requestId = WTF::UUID::createVersion4Weak().toString();
      double frameId;
      double parentFrameId;
-@@ -269,16 +327,158 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -269,16 +402,158 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          frameURL = url;
  
      ResourceLoadInfo resourceLoadInfo { url, mainDocumentURL, frameURL, resourceType, mainFrameContext, requestMethod };
@@ -31112,7 +31343,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
              WTF::switchOn(action.data(), [&](const BlockLoadAction&) {
                  if (results.summary.redirected)
                      return;
-@@ -309,7 +509,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -309,7 +584,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }, [&] (const ModifyHeadersAction& action) {
                  if (initiatingDocumentLoader.allowsActiveContentRuleListActionsForURL(contentRuleListIdentifier, url)) {
                      result.modifiedHeaders = true;
@@ -31125,7 +31356,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
                  }
              }, [&] (const RedirectAction& redirectAction) {
                  auto extensionBaseURL = m_contentExtensions.get(contentRuleListIdentifier)->extensionBaseURL();
-@@ -358,6 +563,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -358,6 +638,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          }
  
          if (!actionsFromContentRuleList.sawIgnorePreviousRules) {
@@ -31144,7 +31375,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
              if (RefPtr styleSheetContents = globalDisplayNoneStyleSheet(contentRuleListIdentifier)) {
                  if (resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument }))
                      initiatingDocumentLoader.addPendingContentExtensionSheet(contentRuleListIdentifier, *styleSheetContents);
-@@ -366,9 +583,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -366,9 +658,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }
          }
  
@@ -31178,7 +31409,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
      if (currentDocument) {
          if (results.summary.madeHTTPS) {
              ASSERT(url.protocolIs("http"_s) || url.protocolIs("ws"_s));
-@@ -480,6 +721,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
+@@ -480,6 +796,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
  
  void applyResultsToRequest(ContentRuleListResults&& results, Page* page, ResourceRequest& request, const URL& redirectURL)
  {
@@ -31190,7 +31421,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
      if (results.summary.blockedCookies)
          request.setAllowCookies(false);
  
-@@ -488,11 +734,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -488,11 +809,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          request.upgradeInsecureRequest();
      }
  
@@ -31217,7 +31448,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..8539bf2e6d578f4fa3215993e8243e18
  
      if (redirectURL.isEmpty()) {
          for (auto& pair : results.summary.redirectActions)
-@@ -504,7 +763,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -504,7 +838,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          results.results.removeAllMatching([](const auto& pair) {
              return !pair.second.shouldNotifyApplication();
          });
@@ -31265,10 +31496,10 @@ index dcc939bd5573613c47e142db2978577d8c612680..6f885c137b70b24bcb1e7beca1164ed5
  
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..60a65ffdb72f9910c0ca68190306807dc443d8f2
+index 0000000000000000000000000000000000000000..fbc157a32d9af4429edd246d45b5d37a3e9bd334
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,692 @@
+@@ -0,0 +1,814 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -31310,6 +31541,7 @@ index 0000000000000000000000000000000000000000..60a65ffdb72f9910c0ca68190306807d
 +#include "StyleSheetContents.h"
 +#include "TypedElementDescendantIteratorInlines.h"
 +#include <JavaScriptCore/JSArray.h>
++#include <algorithm>
 +#include <JavaScriptCore/JSFunction.h>
 +#include <JavaScriptCore/JSGlobalObjectInlines.h>
 +#include <JavaScriptCore/JSLock.h>
@@ -31421,6 +31653,127 @@ index 0000000000000000000000000000000000000000..60a65ffdb72f9910c0ca68190306807d
 +    }
 +    list.m_summitLibrary = library;
 +    return library;
++}
++
++// 64-bit FNV-1a of a lower-case host, as src/core's HostTableHash.
++static uint64_t summitHostHash(StringView host)
++{
++    uint64_t hash = 0xcbf29ce484222325ull;
++    for (auto character : host.codeUnits()) {
++        hash ^= static_cast<uint8_t>(toASCIILower(character));
++        hash *= 0x100000001b3ull;
++    }
++    return hash;
++}
++
++Ref<SummitHostTable> SummitHostTable::create(std::span<const uint8_t> hashes)
++{
++    // "ANY|THIRDPARTY|ROUTED", each a run of 16-digit hashes.
++    Ref table = adoptRef(*new SummitHostTable);
++    std::span<const uint8_t>* fields[] = { &table->m_any, &table->m_thirdParty, &table->m_routed };
++    for (auto* field : fields) {
++        auto bar = std::ranges::find(hashes, '|');
++        size_t length = bar - hashes.begin();
++        *field = hashes.first(length - length % 16);
++        if (bar == hashes.end())
++            break;
++        hashes = hashes.subspan(length + 1);
++    }
++    return table;
++}
++
++// The entry of the sorted 16-digit lower-case hex hashes in table that is hash, or an empty span.
++static std::span<const uint8_t> summitHostTableFind(std::span<const uint8_t> table, uint64_t hash)
++{
++    std::array<uint8_t, 16> key;
++    for (unsigned i = 0; i < 16; ++i)
++        key[i] = lowerNibbleToLowercaseASCIIHexDigit(hash >> (60 - 4 * i));
++    size_t low = 0, high = table.size() / 16;
++    while (low < high) {
++        size_t middle = low + (high - low) / 2;
++        auto entry = table.subspan(middle * 16, 16);
++        int order = memcmp(entry.data(), key.data(), 16);
++        if (!order)
++            return entry;
++        if (order < 0)
++            low = middle + 1;
++        else
++            high = middle;
++    }
++    return { };
++}
++
++static bool summitHostTableHas(std::span<const uint8_t> table, uint64_t hash)
++{
++    return !summitHostTableFind(table, hash).empty();
++}
++
++Vector<const uint8_t*, 2> SummitHostTable::routedHosts(StringView host) const
++{
++    Vector<const uint8_t*, 2> hosts;
++    if (m_routed.empty())
++        return hosts;
++    for (size_t start = 0; start < host.length();) {
++        if (auto entry = summitHostTableFind(m_routed, summitHostHash(host.substring(start))); !entry.empty())
++            hosts.append(entry.data());
++        size_t dot = host.find('.', start);
++        if (dot == notFound)
++            break;
++        start = dot + 1;
++    }
++    return hosts;
++}
++
++ASCIILiteral SummitHostTable::sentinelFor(StringView host) const
++{
++    bool thirdParty = false;
++    // The host and each parent domain, as ||host^ matches.
++    for (size_t start = 0; start < host.length();) {
++        uint64_t hash = summitHostHash(host.substring(start));
++        if (summitHostTableHas(m_any, hash))
++            return "summit-hosts:a"_s;
++        if (!thirdParty && summitHostTableHas(m_thirdParty, hash))
++            thirdParty = true;
++        size_t dot = host.find('.', start);
++        if (dot == notFound)
++            break;
++        start = dot + 1;
++    }
++    return thirdParty ? "summit-hosts:3"_s : ASCIILiteral { };
++}
++
++auto SummitHostTable::lookup(StringView host) const -> HostLookup
++{
++    Locker locker { m_lookupsLock };
++    if (auto found = m_lookups.find<StringViewHashTranslator>(host); found != m_lookups.end())
++        return found->value;
++    HostLookup result { sentinelFor(host), routedHosts(host) };
++    if (m_lookups.size() >= 512)
++        m_lookups.clear();
++    m_lookups.add(host.toString(), result);
++    return result;
++}
++
++RefPtr<SummitHostTable> summitHostTable(const ContentExtension& list)
++{
++    if (list.m_summitHostTable)
++        return *list.m_summitHostTable;
++    RefPtr<SummitHostTable> table;
++    // The first action, read in place: a notify action is its kind (one byte), its length (four, counting
++    // themselves) and its UTF-8 text.
++    auto actions = list.compiledExtension().serializedActions();
++    static constexpr auto prefix = "summit:hosts:"_span;
++    constexpr size_t header = 1 + sizeof(uint32_t);
++    if (actions.size() > header + prefix.size() && actions[0] == WTF::alternativeIndexV<NotifyAction, ActionData>) {
++        size_t length = reinterpretCastSpanStartTo<const uint32_t>(actions.subspan(1));
++        if (length >= sizeof(uint32_t) + prefix.size() && 1 + length <= actions.size()) {
++            auto text = actions.subspan(header, length - sizeof(uint32_t));
++            if (equalSpans(text.first(prefix.size()), byteCast<uint8_t>(prefix)))
++                table = SummitHostTable::create(text.subspan(prefix.size()));
++        }
++    }
++    list.m_summitHostTable = table;
++    return table;
 +}
 +
 +// host is one of hosts, or under one of them.
@@ -31963,10 +32316,10 @@ index 0000000000000000000000000000000000000000..60a65ffdb72f9910c0ca68190306807d
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.h b/Source/WebCore/contentextensions/SummitContentBlocker.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..cbdac24ec5d52291fdc50d9151f43ebfdfee71b2
+index 0000000000000000000000000000000000000000..177d3ccaaed85e4efb996320f087f012ae82e3ea
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.h
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,201 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -31974,6 +32327,7 @@ index 0000000000000000000000000000000000000000..cbdac24ec5d52291fdc50d9151f43ebf
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 +
 +#include <wtf/HashMap.h>
++#include <wtf/Lock.h>
 +#include <wtf/RefCounted.h>
 +#include <wtf/RefPtr.h>
 +#include <wtf/Threading.h>
@@ -32062,6 +32416,38 @@ index 0000000000000000000000000000000000000000..cbdac24ec5d52291fdc50d9151f43ebf
 +// The library of one of Summit's compiled lists, read once (null when it has
 +// none).
 +RefPtr<SummitLibrary> summitLibrary(const ContentExtension&);
++
++// The host table of a Summit network list (its first rule, "summit:hosts:"; src/core/ContentBlocker.h,
++// Options::hostTable): the plain host blocks (||host^, alone or $third-party) of the default lists, three in
++// four of their network rules, as sorted 64-bit FNV-1a hashes of the hosts instead of rules, which WebKit would
++// test every request against in every DFA of the list. Searched where it is, in the compiled list's actions
++// (shared memory), as fixed-width hex: nothing is copied into each web process.
++class SummitHostTable : public RefCounted<SummitHostTable> {
++public:
++    // hashes: the hex after "summit:hosts:", within the list's serialized actions, which outlive the table
++    // (the list keeps both).
++    static Ref<SummitHostTable> create(std::span<const uint8_t> hashes);
++    // Which of the table's block rules a request to host is run through: "summit-hosts:a" (a block for any
++    // request names host or a parent domain), "summit-hosts:3" (a block for third-party requests does), or null.
++    ASCIILiteral sentinelFor(StringView host) const;
++    // The list's rules for a host (||host/ad, ||host^$script...) are rules for "summit-h:" and the host's hash
++    // then the address after the host: the hashes (16 hex digits each, in the table) of host and of its parent
++    // domains that have such rules.
++    Vector<const uint8_t*, 2> routedHosts(StringView host) const;
++    struct HostLookup {
++        ASCIILiteral sentinel;
++        Vector<const uint8_t*, 2> routed;
++    };
++    // Both, remembered for the last hosts asked about: a page's requests go to a few hosts many times over,
++    // and each search runs for the host and every parent domain.
++    HostLookup lookup(StringView host) const;
++
++private:
++    std::span<const uint8_t> m_any, m_thirdParty, m_routed;
++    mutable Lock m_lookupsLock;
++    mutable HashMap<String, HostLookup> m_lookups WTF_GUARDED_BY_LOCK(m_lookupsLock);
++};
++RefPtr<SummitHostTable> summitHostTable(const ContentExtension&);
 +
 +// Whether identifier names one of Summit's lists (not an extension's
 +// "summit-pkg-" declarativeNetRequest list).

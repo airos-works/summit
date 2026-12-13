@@ -164,6 +164,37 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   `$redirect=` and `$redirect-rule=` become `redirect` actions to the
   stand-in as a `data:` address (`$redirect-rule` marked
   `#summit-redirect-rule`, which the engine strips).
+  The plain host blocks (`||host^`, alone or with `$third-party`: 95 000 of
+  the default lists' 126 000 network rules) are not rules but a **host
+  table** at the start of the first part: a `notify` rule that matches
+  nothing carries the sorted 64-bit FNV-1a hashes of the hosts (as hex, for
+  any request and for third-party ones), then two block rules with the
+  trigger such a rule would have, whose address filters only match
+  `summit-hosts:a` and `summit-hosts:3`. For a request whose host or one of
+  its parent domains is in the table, the engine also runs the list on that
+  address (`SummitHostTable` in `SummitContentBlocker.cpp`), so the block
+  comes from a rule of the list with the request's type and party, before
+  every exception, which still cancels it as it did the rule. The other
+  rules for a host (`||ads.example/banner`, `||cdn.example^$script`,
+  `@@||ok.example^`...: 16 000) keep their place, actions and conditions,
+  but their address filter starts with `summit-h:` and the host's hash
+  instead of the scheme and host; the table lists those hosts too (every
+  part has them, as every part has the exceptions), and a request to one
+  of them or to a subdomain is also run through the list as `summit-h:`,
+  the hash and the address after the host. Only rules whose host has a
+  wildcard, and those without a host, are still tested against every
+  address. The table is searched where it is, in the compiled list's
+  shared memory, and what it says for a host is remembered for the last
+  512 hosts. WebKit's compiler (`ContentExtensionCompiler.cpp`) builds the
+  `^summit-` filters apart and writes their DFAs after all the others, and
+  those host lookups run only them (`interpretSummitURLFilters`): the rest
+  of the list (rules with no host or a wildcard one, some 6 000 of them
+  unanchored) would only scan the `summit-h:` address for what the
+  request's own address already gave. It also combines small DFAs until
+  they have 500 nodes (WebKit's 100; 3 000 for the `^summit-` ones): each
+  filter with a quantifier in it (`/ads/*.gif`) makes a DFA of its own, the
+  interpreter runs every DFA for every address, and the network list had
+  746 of them.
 - **P-hiding**: element hiding (`css-display-none`) for sites, `$generichide`
   and `$elemhide` page exceptions; and as `notify` actions on document loads:
   scriptlets (`##+js(...)`), procedural filters (`:has-text()`, `:upward()`,
@@ -592,6 +623,19 @@ lists, Brave's first-party CNAME list, EasyList Cookie Notices), Standard:
 122 721 network rules in two parts (30 MB), 28 612 hiding rules (8 MB),
 10 269 scriptlet calls, 957 procedural filters, 1 308 stand-ins, 76 `$csp`;
 3.4 s on airos-summit's host build. Preferences shows 209 940 rules in use.
+
+**Host table** (13 December 2026, POCO C95 Pro, MT6769; the same engine
+with the table off and on): the default lists' network rules are one part
+of 22 959 rules and 94 969 hashed hosts (10 MB of JSON instead of 30 MB);
+16 266 of the rules are routed by host, 6 009 have no host and 540 a host
+with a wildcard. Compiling the network lists took 10.5 s instead of
+31.7 s (17.8 MB instead of 48.7 MB), the CNAME list 0.03 s instead of
+3.5 s. Checking a page's requests (a test page of 663 requests to the
+lists' hosts, loaded four times) took 1.8 s instead of 3.1 s in
+`actionsForResourceLoad`. The same 680 requests were stopped, each by the
+same list; the shield counts some requests once where the two parts of
+the old network list each counted it. `SUMMIT_BLOCKER_TRACE=1` logs each
+list's time per request and its number of DFAs every 200 requests.
 
 **uBlock Origin's test pages** (gorhill.github.io/uBlock/tests, with the
 filters of `ubo-my-filters.txt` in My filters): procedural filters 24/24,

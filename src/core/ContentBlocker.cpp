@@ -301,6 +301,11 @@ struct Filter {
     std::vector<std::string> alternatives;
     // ||host or ||host^ alone: the page exception can use if-domain.
     std::string hostOnly;
+    // ||host followed by /, ^, : or ? (so the host ends there), with a
+    // plain host: the host, and where its part of urlFilter (and of each
+    // alternative) ends, for the host table (Options::hostTable).
+    std::string routeHost;
+    size_t hostEnd = 0;
 };
 
 // An Adblock Plus address pattern as WebKit URL filters.
@@ -360,8 +365,15 @@ bool PatternToFilter(std::string_view pattern, Filter& filter, std::string& kind
             kind = "invalid";
             return false;
         }
-        if (inHost && (c == '/' || c == '^' || c == '*' || c == ':' || c == '?'))
+        if (inHost && (c == '/' || c == '^' || c == '*' || c == ':' || c == '?')) {
             inHost = false;
+            if (c != '*' && !host.empty() && std::all_of(host.begin(), host.end(), [](char h) {
+                    return (h >= 'a' && h <= 'z') || (h >= '0' && h <= '9') || h == '.' || h == '-' || h == '_';
+                })) {
+                filter.routeHost = host;
+                filter.hostEnd = out.size();
+            }
+        }
         else if (inHost)
             host += char(std::tolower(c));
         switch (c) {
@@ -783,7 +795,8 @@ private:
     void AddScriptlet(std::string_view domains, std::string_view call, bool exception);
     void AddProcedural(std::string_view domains, std::string_view selector, bool exception);
     bool ParseOptions(std::string_view options, NetworkRule&);
-    std::string Trigger(const NetworkRule&) const;
+    // route: a network rule of the host table's kind (Options::hostTable).
+    std::string Trigger(const NetworkRule&, bool route = false) const;
     static std::string BadfilterKey(std::string_view line);
     // The rules a list of injections becomes, exceptions applied.
     void Emit(std::vector<Injection>&, std::vector<std::string>& specific, std::vector<std::string>& generic);
@@ -819,6 +832,11 @@ private:
     std::vector<std::string> fExceptions, fPageExceptions, fNoRedirects;
     std::vector<std::string> fGenericBlockPageExceptions, fGenericHidePageExceptions, fHidePageExceptions;
     std::vector<std::string> fCsp, fCspExceptions;
+    // Options::hostTable: the hashes of plain host blocks, for any request
+    // and for third-party ones.
+    std::vector<uint64_t> fTableAny, fTable3p;
+    // And the hosts of the rules routed through it (Trigger).
+    mutable std::vector<uint64_t> fRouted;
 };
 
 // The rule text a $badfilter rule names: the same rule without that option.
@@ -924,10 +942,14 @@ void Converter::AddLine(std::string_view line)
         --fStats.lines;
         return;
     }
-    if (line.front() == '/' && (line.find("##") != std::string_view::npos || line.find("#@#") != std::string_view::npos
-        || line.find("#?#") != std::string_view::npos)) {
-        // Cosmetic filters for sites named by a regular expression.
-        Unsupported("domain-regex");
+    if (line.find("##") != std::string_view::npos || line.find("#@#") != std::string_view::npos
+        || line.find("#?#") != std::string_view::npos || line.find("#$#") != std::string_view::npos
+        || line.find("#%#") != std::string_view::npos) {
+        // Cosmetic filters for sites named by a regular expression, or with
+        // uBlock's "example.com>>" or other syntax FindCosmetic does not
+        // take: as network rules they would never match, and each costs the
+        // engine a DFA run over every address.
+        Unsupported(line.front() == '/' ? "domain-regex" : "cosmetic-domains");
         return;
     }
     AddNetwork(line);
@@ -1104,13 +1126,34 @@ bool Converter::ParseOptions(std::string_view options, NetworkRule& rule)
     return true;
 }
 
-std::string Converter::Trigger(const NetworkRule& rule) const
+std::string Converter::Trigger(const NetworkRule& rule, bool route) const
 {
+    // A rule for a host (||host/path, ||host^$script...) through the host
+    // table: its address filters as "summit-h:" and the host's hash in
+    // place of the scheme and host, which the engine runs a request
+    // through when its host or a parent domain is the rule's.
+    const Filter* filter = &rule.filter;
+    Filter routed;
+    if (route && fOptions.hostTable && !rule.filter.routeHost.empty()) {
+        const std::string_view prefix = std::string_view(rule.filter.urlFilter).substr(0, rule.filter.hostEnd);
+        bool same = rule.filter.urlFilter.size() > rule.filter.hostEnd;
+        for (const auto& alternative : rule.filter.alternatives)
+            same = same && alternative.size() > rule.filter.hostEnd && StartsWith(alternative, prefix);
+        if (same) {
+            const uint64_t hash = HostTableHash(rule.filter.routeHost);
+            const std::string head = "^summit-h:" + HostTableHex(hash);
+            routed.urlFilter = head + rule.filter.urlFilter.substr(rule.filter.hostEnd);
+            for (const auto& alternative : rule.filter.alternatives)
+                routed.alternatives.push_back(head + alternative.substr(rule.filter.hostEnd));
+            filter = &routed;
+            fRouted.push_back(hash);
+        }
+    }
     std::string out = "{\"url-filter\":";
-    AppendJSONString(out, rule.filter.urlFilter);
-    if (!rule.filter.alternatives.empty()) {
+    AppendJSONString(out, filter->urlFilter);
+    if (!filter->alternatives.empty()) {
         out += ",\"url-filter-alternatives\":";
-        AppendJSONList(out, rule.filter.alternatives);
+        AppendJSONList(out, filter->alternatives);
     }
     if (rule.matchCase)
         out += ",\"url-filter-is-case-sensitive\":true";
@@ -1292,7 +1335,7 @@ void Converter::AddNetwork(std::string_view line)
     if (rule.noRedirect) {
         // Cancels what came before (stand-ins and blocks) for these
         // requests, then blocks them again: after the stand-ins.
-        const std::string trigger = Trigger(rule);
+        const std::string trigger = Trigger(rule, true);
         if (!fSeen.insert(std::hash<std::string> { }("no-redirect" + trigger)).second) {
             ++fStats.duplicates;
             return;
@@ -1303,7 +1346,7 @@ void Converter::AddNetwork(std::string_view line)
         return;
     }
     if (rule.exception) {
-        std::string json = "{\"trigger\":" + Trigger(rule) + ",\"action\":{\"type\":\"ignore-previous-rules\"}}";
+        std::string json = "{\"trigger\":" + Trigger(rule, true) + ",\"action\":{\"type\":\"ignore-previous-rules\"}}";
         if (!fSeen.insert(std::hash<std::string> { }(json)).second) {
             ++fStats.duplicates;
             return;
@@ -1311,6 +1354,31 @@ void Converter::AddNetwork(std::string_view line)
         ++fStats.exceptions;
         fExceptions.push_back(std::move(json));
         return;
+    }
+
+    // A plain host block (||host^, alone or $third-party): into the host
+    // table, when its trigger is exactly that of such a rule. The engine
+    // runs the table's own block rules, which have that trigger, for a
+    // request whose host is in the table, so the list's exceptions and the
+    // request's type and party apply to it as to the rule.
+    if (fOptions.hostTable && rule.redirect.empty() && !rule.important && !rule.filter.hostOnly.empty() && !pattern.empty()
+        && pattern.back() == '^' && (!rule.thirdParty || *rule.thirdParty)
+        && std::all_of(rule.filter.hostOnly.begin(), rule.filter.hostOnly.end(), [](char c) {
+               return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_';
+           })) {
+        NetworkRule plain;
+        plain.types = kDefaultTypes;
+        plain.thirdParty = rule.thirdParty;
+        plain.filter = rule.filter;
+        if (Trigger(plain) == Trigger(rule)) {
+            if (!fSeen.insert(std::hash<std::string> { }((rule.thirdParty ? "summit-hosts:3:" : "summit-hosts:a:") + rule.filter.hostOnly)).second) {
+                ++fStats.duplicates;
+                return;
+            }
+            (rule.thirdParty ? fTable3p : fTableAny).push_back(HostTableHash(rule.filter.hostOnly));
+            ++fStats.blocks;
+            return;
+        }
     }
 
     std::vector<std::pair<uint32_t, std::string>> actions;
@@ -1348,7 +1416,7 @@ void Converter::AddNetwork(std::string_view line)
     const uint32_t types = rule.types;
     for (auto& [actionTypes, action] : actions) {
         rule.types = actionTypes;
-        std::string json = "{\"trigger\":" + Trigger(rule) + ",\"action\":" + action + "}";
+        std::string json = "{\"trigger\":" + Trigger(rule, true) + ",\"action\":" + action + "}";
         if (!fSeen.insert(std::hash<std::string> { }(json)).second)
             continue;
         any = true;
@@ -1855,7 +1923,45 @@ Converted Converter::Finish(bool keepAlone)
     // per page, not the list's.
     const bool anyNetwork = !fExceptions.empty() || !fPageExceptions.empty() || !fGenericBlockPageExceptions.empty() || !fNoRedirects.empty();
     const size_t count = fBlocks.generic.size() + fBlocks.site.size();
-    if (count || !fBlocks.important.empty() || !fBlocks.redirects.empty() || (keepAlone && anyNetwork)) {
+    // The host table and its two block rules start the first part: before
+    // every exception, as the blocks for any site they stand for. The
+    // first rule (so the list's first action) carries the table:
+    // "summit:hosts:" then the hashes (16 hex digits each, sorted) for any
+    // request, '|', those for third-party requests, '|', the hosts of the
+    // routed rules (Trigger). A request whose host or a parent domain is
+    // in the first two is run through the list as "summit-hosts:a" or
+    // "summit-hosts:3", which only those block rules match; one whose host
+    // or a parent domain has routed rules, as "summit-h:" and that host's
+    // hash, then the address after the host. Later parts have the routed
+    // hosts alone: every part has the exceptions.
+    std::vector<std::string> table, laterTable;
+    size_t tableHosts = 0;
+    auto hexList = [](std::vector<uint64_t>& hashes) {
+        std::sort(hashes.begin(), hashes.end());
+        hashes.erase(std::unique(hashes.begin(), hashes.end()), hashes.end());
+        std::string text;
+        text.reserve(hashes.size() * 16);
+        for (uint64_t hash : hashes)
+            text += HostTableHex(hash);
+        return text;
+    };
+    auto notify = [](const std::string& notification) {
+        return "{\"trigger\":{\"url-filter\":\"^summit-hosts:table$\"},\"action\":{\"type\":\"notify\",\"notification\":\"summit:hosts:" + notification + "\"}}";
+    };
+    if (!fTableAny.empty() || !fTable3p.empty() || !fRouted.empty()) {
+        const std::string any = hexList(fTableAny), thirdParty = hexList(fTable3p), routed = hexList(fRouted);
+        tableHosts = fTableAny.size() + fTable3p.size();
+        table.push_back(notify(any + '|' + thirdParty + '|' + routed));
+        laterTable.push_back(notify("||" + routed));
+        NetworkRule sentinel;
+        sentinel.types = kDefaultTypes;
+        sentinel.filter.urlFilter = "^summit-hosts:a";
+        table.push_back("{\"trigger\":" + Trigger(sentinel) + ",\"action\":{\"type\":\"block\"}}");
+        sentinel.thirdParty = true;
+        sentinel.filter.urlFilter = "^summit-hosts:3";
+        table.push_back("{\"trigger\":" + Trigger(sentinel) + ",\"action\":{\"type\":\"block\"}}");
+    }
+    if (count || !table.empty() || !fBlocks.important.empty() || !fBlocks.redirects.empty() || (keepAlone && anyNetwork)) {
         const size_t perPart = std::max<size_t>(fOptions.partBlocks, 1);
         const size_t partCount = std::max<size_t>((count + perPart - 1) / perPart, 1);
         const size_t genericCount = fBlocks.generic.size();
@@ -1864,7 +1970,9 @@ Converted Converter::Finish(bool keepAlone)
             const size_t first = part * count / partCount, last = (part + 1) * count / partCount;
             const bool final = part + 1 == partCount;
             RuleList list;
-            assemble(list, { { &fBlocks.generic, std::min(first, genericCount), std::min(last, genericCount) }, { &fGenericBlockPageExceptions },
+            if (!part)
+                list.hosts = tableHosts;
+            assemble(list, { { part ? &laterTable : &table }, { &fBlocks.generic, std::min(first, genericCount), std::min(last, genericCount) }, { &fGenericBlockPageExceptions },
                 { &fBlocks.site, first > genericCount ? first - genericCount : 0, last > genericCount ? last - genericCount : 0 },
                 { &fBlocks.redirects, 0, final ? std::string::npos : 0 }, { &fNoRedirects, 0, final ? std::string::npos : 0 }, { &fExceptions },
                 { &fBlocks.important, 0, final ? std::string::npos : 0 }, { &fPageExceptions } });
@@ -2511,7 +2619,7 @@ bool LooksLikeFilterList(std::string_view text, bool small)
 std::string ConversionKey(const std::vector<std::string_view>& lists)
 {
     // Bump when the converter's output changes for the same input.
-    constexpr std::string_view converterVersion = "summit-content-blocker-3";
+    constexpr std::string_view converterVersion = "summit-content-blocker-6"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!context || !EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr))
         return { };
@@ -2738,8 +2846,27 @@ size_t Converted::NetworkRules() const
 {
     size_t rules = 0;
     for (const auto& part : network)
-        rules += part.rules;
+        rules += part.rules + part.hosts;
     return rules + csp.rules;
+}
+
+std::string HostTableHex(uint64_t hash)
+{
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string text(16, '0');
+    for (int i = 0; i < 16; ++i)
+        text[i] = digits[(hash >> (60 - 4 * i)) & 0xf];
+    return text;
+}
+
+uint64_t HostTableHash(std::string_view host)
+{
+    uint64_t hash = 0xcbf29ce484222325ull;
+    for (char c : host) {
+        hash ^= static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+        hash *= 0x100000001b3ull;
+    }
+    return hash;
 }
 
 Options OptionsForLevel(Level level)
@@ -2796,8 +2923,11 @@ std::string PageExceptions(std::string_view list)
     return out;
 }
 
-std::vector<std::string> ConvertRule(std::string_view line, const Options& options, bool trusted)
+std::vector<std::string> ConvertRule(std::string_view line, const Options& givenOptions, bool trusted)
 {
+    // A line's own rules, not a host table.
+    Options options = givenOptions;
+    options.hostTable = false;
     Converter converter(options);
     converter.AddList(line, trusted);
     Converted converted = converter.Finish(true);

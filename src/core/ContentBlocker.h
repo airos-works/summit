@@ -126,6 +126,21 @@ struct Options {
     // that start with a class or id looked up by the page's classes and ids
     // and always hidden ("summit:generic-always"), the others by rule.
     bool genericHiding = false;
+    // Plain host blocks (||host^, alone or with $third-party: three in four
+    // of the default lists' network rules) as a table of host hashes in the
+    // first network part instead of rules (the "summit:hosts:" rule, read by
+    // the engine; HostTableHash), and the other rules for a host (||host/ad,
+    // ||host^$script...) as rules for "summit-h:" and the host's hash, which
+    // the engine runs only the requests to that host or its subdomains
+    // through. WebKit tests every request against every DFA of a list, and
+    // host rules, which may match any subdomain, made most of them. Off for
+    // ConvertRule, which shows a line's rules. Off on air/OS until its
+    // engine's lookup has been run there (Android and Linux share WPE's).
+#if defined(__HAIKU__)
+    bool hostTable = false;
+#else
+    bool hostTable = true;
+#endif
     // Scriptlets, stand-ins and the procedural engine; without them those
     // rules are unsupported.
     const Resources* resources = nullptr;
@@ -151,7 +166,15 @@ struct Stats {
 struct RuleList {
     std::string json;
     size_t rules = 0;
+    // Plain host blocks in the list's host table (Options::hostTable).
+    size_t hosts = 0;
 };
+
+// The host table's hash of a host (lower case): 64-bit FNV-1a, shared with
+// the engine (SummitContentBlocker.cpp, summitHostHash).
+uint64_t HostTableHash(std::string_view host);
+// A hash as the table writes it: 16 lower-case hex digits.
+std::string HostTableHex(uint64_t hash);
 
 // The lists of one conversion: network rules (blocks and their
 // exceptions), in parts of at most Options::partBlocks blocks, and element
