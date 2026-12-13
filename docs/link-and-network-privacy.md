@@ -442,7 +442,10 @@ settings above reach them differently:
   about 470 ms instead of 210 ms; browsing 13 real sites opened 127-131
   connections instead of 120-124 and ended with about 100 sockets instead of
   95, ten site sessions and the network process 2-3 MB larger (Pss); back
-  and forward and a news page's warm load did not change.
+  and forward and a news page's warm load did not change. On Android (POCO
+  C95 Pro, six rounds each way): the second site 140 ms slower (398-433 ms
+  instead of 220-269 ms), two more sockets, back and forward a BFCache
+  restore either way.
 - CNAME uncloaking on Linux and Android: see content-blocker.md (#484).
 - **Certificates** (#408): Certificate Transparency with air/OS's policy and
   log list (`SummitCertificateTransparency`, shared with
