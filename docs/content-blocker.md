@@ -211,9 +211,17 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   their features again: on the POCO (Helio G85, five news sites) style
   feature collection took 1.33 s at Aggressive against 0.23 s at Standard,
   and 0.25 s with the lookup; `Document::resolveStyle` 12.6 s, 3.4 s and
-  4.2 s. Off on air/OS until its engine has run the lookup at Aggressive
-  (the rules are still written there; the lookup then only hides them a
-  second time).
+  4.2 s. On air/OS too (converter version 9, so cached lists are
+  converted again): on the X399 at Aggressive the list of 14 407 rules
+  (2.0 MB, compiled in 0.47 s) is gone, and adding and removing a style
+  sheet on example.com took 3.4-4.0 ms a pair with the rules and
+  0.5-0.6 ms with the lookup, as at Standard. smh.com.au, normal and
+  private windows, rules and lookup alike: ten first-party elements
+  with EasyList generic classes and ids (long text, the site's own
+  links, two added after load) hidden, a control shown, the site's
+  seven generic-listed elements and its site rules' elements hidden; at
+  Standard the first-party ones shown and one holding a third-party
+  link hidden.
 - **P-csp**: `$csp=` rules as `modify-headers` actions (a response's
   Content-Security-Policy), which the engine adds to the document's policy.
 

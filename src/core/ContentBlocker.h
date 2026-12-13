@@ -141,13 +141,9 @@ struct Options {
     // by the hiding list's lookup ("summit:generic", which the engine takes
     // at Aggressive as hiding whoever's content they are) instead of as
     // rules in the aggressive list: 13 000 style rules whose features every
-    // new style resolver collected again. Off on air/OS until its engine's
-    // lookup at Aggressive has been run there.
-#if defined(__HAIKU__)
-    bool aggressiveByLookup = false;
-#else
+    // new style resolver collected again. On every port (air/OS's engine
+    // lookup at Aggressive checked on the X399 against the rules).
     bool aggressiveByLookup = true;
-#endif
     // Scriptlets, stand-ins and the procedural engine; without them those
     // rules are unsupported.
     const Resources* resources = nullptr;
