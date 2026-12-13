@@ -2,11 +2,9 @@
 
 When air/OS Mobile (`MobileShell`) is running, or a 2-in-1 is folded into a
 tablet with the shell enabled, Summit's windows switch to a touch layout
-built with Mobile Kit (`src/ui/compat/MobileKit.h`, version 3; the system's
-header is `headers/os/MobileKit.h` in the Haiku fork). The layout takes after
-Safari on the early, skeuomorphic iPhone and iPad (brushed metal bars, a
-glossy share sheet, a Reader pill, red Delete buttons) and borrows Chrome's
-grid of tabs and its private tab section. The code is
+built with [Mobile Kit version 5](../src/ui/compat/UPSTREAM.md). The
+browser uses the kit's native bars and sheets, a Reader button and a
+grid of tabs with a separate private section. The code is
 `src/ui/BrowserWindowMobile.cpp`; the desktop's tabs, page views, address
 field and history are the same objects in both layouts, so switching back
 and forth keeps everything.
