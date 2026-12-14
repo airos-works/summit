@@ -72,7 +72,8 @@ set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
 # ---------------------------------------------------------------- GNOME
 
 if (SUMMIT_GNOME)
-    pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 libadwaita-1>=1.5)
+    # gtk4-unix-print: GtkPrintUnixDialog and GtkPrintJob (printing the PDF the engine makes).
+    pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 gtk4-unix-print libadwaita-1>=1.5)
     add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp
     gnome/Preferences.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
@@ -86,12 +87,12 @@ endif ()
 if (SUMMIT_KDE)
     # Qt 6.4 (Ubuntu 24.04) and later; public API only, so the build runs on
     # every later Qt 6 (Plasma 6 has 6.6 and later).
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets PrintSupport)
     set(CMAKE_AUTOMOC ON)
     add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp
     kde/Preferences.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
     target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
-    target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
+    target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::PrintSupport)
     install(TARGETS summit-kde RUNTIME DESTINATION bin)
 endif ()

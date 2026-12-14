@@ -507,6 +507,15 @@ std::string Pages::addToReadingList(Tab& tab)
     return "Added to the Reading List";
 }
 
+std::string Pages::addLinkToReadingList(const Tab& from, const std::string& url, const std::string& title)
+{
+    if (from.isPrivate())
+        return {};
+    if (!summit::IsReadingListURL(url))
+        return "The Reading List keeps web pages (http and https addresses).";
+    return addReadingListItem(url, title).empty() ? std::string() : "Added to the Reading List";
+}
+
 std::string Pages::addReadingListItem(const std::string& url, const std::string& title)
 {
     std::vector<std::string> dropped;
@@ -640,6 +649,10 @@ void Pages::openReadingListItem(Tab& tab, const std::string& id, bool offline)
             delegate->notice("There is no offline copy of this page.");
         return;
     }
+    // An item added without its page (a link, a feed's post) gets its
+    // offline copy once it has first loaded, as air/OS's.
+    if (!offline && !haveCopy && !tab.isPrivate())
+        fPendingCopies[tab.id()] = id;
     fBrowser.navigate(tab, offline ? std::string(kCopyScheme) + ":" + id : url);
 }
 

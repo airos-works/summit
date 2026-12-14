@@ -11,6 +11,9 @@
 #include "core/Tor.h"
 #include "core/Zoom.h"
 
+#include <glib/gstdio.h>
+#include <gtk/gtkunixprint.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -235,7 +238,7 @@ GtkWidget* ShortcutsWindow()
         { "Page", {
             { "Find", "win.find" }, { "Find Next", "win.find-next" }, { "Find Previous", "win.find-previous" },
             { "Zoom In", "win.zoom-in" }, { "Zoom Out", "win.zoom-out" }, { "Actual Size", "win.zoom-reset" },
-            { "Reader View", "win.reader" }, { "Save Page", "win.save-page" }, { "Print", "win.print" },
+            { "Reader View", "win.reader" }, { "Save Page", "win.save-page" }, { "Print", "win.print" }, { "Save as PDF", "win.save-pdf" },
             { "View Page Source", "win.view-source" }, { "Web Inspector", "win.inspector" },
             { "Copy Clean Link", "win.copy-clean-link" }, { "Caret Browsing", "win.aid-caret-browsing" } } },
         { "Bookmarks, History and More", {
@@ -423,6 +426,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "Find…", "win.find");
     g_menu_append(section, "Reader View", "win.reader");
     g_menu_append(section, "Print…", "win.print");
+    g_menu_append(section, "Save as PDF…", "win.save-pdf");
     g_menu_append(section, "Save Page As…", "win.save-page");
     g_menu_append(section, "Copy Clean Link", "win.copy-clean-link");
     g_menu_append(section, "Hardened Mode for This Site", "win.hardened");
@@ -430,12 +434,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_object_unref(section);
     section = g_menu_new();
     g_menu_append(section, "Home", "win.home");
-    g_menu_append(section, "Bookmarks Bar", "win.bookmarks-bar");
-    g_menu_append(section, "Add to Bookmarks Bar", "win.add-to-bookmarks-bar");
     g_menu_append(section, "History", "win.history");
-    g_menu_append(section, "Bookmarks", "win.show-bookmarks");
-    g_menu_append(section, "Reading List", "win.reading-list");
-    g_menu_append(section, "Add to Reading List", "win.add-reading-list");
+    // As air/OS's and KDE's Bookmarks menu: its commands, then the
+    // bookmarks; and the Reading List's unread pages (fillMainMenus).
+    fBookmarksMenu = g_menu_new();
+    g_menu_append_submenu(section, "Bookmarks", G_MENU_MODEL(fBookmarksMenu));
+    fReadingMenu = g_menu_new();
+    g_menu_append_submenu(section, "Reading List", G_MENU_MODEL(fReadingMenu));
     g_menu_append(section, "Feeds", "win.feeds");
     g_menu_append(section, "Translate Page…", "win.translate-page");
     g_menu_append(section, "Install as App…", "win.install-app");
@@ -499,6 +504,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_menu_button_set_primary(GTK_MENU_BUTTON(menuButton), TRUE);
     gtk_widget_set_tooltip_text(menuButton, "Main Menu");
     g_object_unref(menu);
+    fillMainMenus();
+    g_signal_connect(menuButton, "notify::active", G_CALLBACK(+[](GtkMenuButton* button, GParamSpec*, BrowserWindow* self) {
+        if (gtk_menu_button_get_active(button))
+            self->fillMainMenus();
+    }), this);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), menuButton);
     auto* newTab = gtk_button_new_from_icon_name("tab-new-symbolic");
     gtk_widget_set_tooltip_text(newTab, "New Tab");
@@ -911,6 +921,16 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(tabSection, "Untile Tab", "win.tab-untile");
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
     g_object_unref(tabSection);
+    // Tab groups, as air/OS's: a new one or one of the window's; for a
+    // grouped tab, its group's items too. Filled as the menu opens.
+    tabSection = g_menu_new();
+    fGroupMenu = g_menu_new();
+    g_menu_append_submenu(tabSection, "Add Tab to Group", G_MENU_MODEL(fGroupMenu));
+    g_menu_append(tabSection, "Remove from Group", "win.tab-group-remove");
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
+    g_object_unref(tabSection);
+    fGroupSection = g_menu_new();
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fGroupSection));
     tabSection = g_menu_new();
     g_menu_append(tabSection, "Move Tab to New Window", "win.tab-move-window");
     g_menu_append(tabSection, "Close Tab", "win.tab-close");
@@ -952,11 +972,41 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-untile"))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tilingOf(*tab) != nullptr);
+        // Tab groups: pinned tabs are in none.
+        g_menu_remove_all(self->fGroupMenu);
+        g_menu_remove_all(self->fGroupSection);
+        if (!tab->pinned()) {
+            g_menu_append(self->fGroupMenu, "New Group", "win.tab-group-new");
+            auto* existing = g_menu_new();
+            for (const auto& group : self->fModel->groups())
+                if (group.id != tab->group())
+                    AppendItem(existing, group.title.empty() ? "Unnamed group" : group.title.c_str(), "win.tab-group-add", std::to_string(group.id));
+            g_menu_append_section(self->fGroupMenu, nullptr, G_MENU_MODEL(existing));
+            g_object_unref(existing);
+        }
+        if (const auto* group = self->fModel->group(tab->group())) {
+            const std::string id = std::to_string(group->id);
+            auto* groupMenu = g_menu_new();
+            AppendItem(groupMenu, "Name Group…", "win.group-name", id);
+            auto* colors = g_menu_new();
+            for (const auto& color : summit::desktop::kTabGroupColors)
+                AppendItem(colors, (std::string(group->color == color.name ? "● " : "") + color.label).c_str(), "win.group-color", id + ":" + color.name);
+            g_menu_append_submenu(groupMenu, "Color", G_MENU_MODEL(colors));
+            g_object_unref(colors);
+            AppendItem(groupMenu, "New Tab in Group", "win.group-new-tab", id);
+            AppendItem(groupMenu, "Tile Group", "win.group-tile", id);
+            AppendItem(groupMenu, "Ungroup", "win.group-ungroup", id);
+            AppendItem(groupMenu, "Close Group", "win.group-close", id);
+            g_menu_append_submenu(self->fGroupSection, (std::string("Group “") + (group->title.empty() ? "Unnamed group" : group->title) + "”").c_str(),
+                G_MENU_MODEL(groupMenu));
+            g_object_unref(groupMenu);
+        }
         auto enable = [self](const char* name, bool on) {
             if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), name))
                 g_simple_action_set_enabled(G_SIMPLE_ACTION(action), on);
         };
         enable("tab-move-window", self->fModel->tabs().size() > 1);
+        enable("tab-group-remove", tab->group() != 0);
         enable("tab-close-others", self->fModel->tabs().size() > 1);
         enable("tab-close-right", !self->fModel->tabs().empty() && self->fModel->tabs().back().get() != tab);
         enable("tab-unload", tab->view() && !self->fModel->onScreen(*tab));
@@ -1230,6 +1280,46 @@ void BrowserWindow::installActions()
             if (auto error = self->fModel->tile(*other, *anchor); !error.empty())
                 self->toast(error);
         }, "s" },
+        { "open-reading-item", [](BrowserWindow* self, GVariant* parameter) {
+            if (auto* tab = self->selectedTab())
+                browser().pages().openReadingListItem(*tab, g_variant_get_string(parameter, nullptr));
+        }, "s" },
+        { "tab-group-new", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                if (int64_t group = self->fModel->groupTabs({ tab }))
+                    self->nameGroup(group);
+        } },
+        { "tab-group-add", [](BrowserWindow* self, GVariant* parameter) {
+            if (auto* tab = self->menuTab())
+                self->fModel->groupTabs({ tab }, std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
+        { "tab-group-remove", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                self->fModel->ungroupTabs({ tab });
+        } },
+        { "group-name", [](BrowserWindow* self, GVariant* parameter) {
+            self->nameGroup(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
+        { "group-color", [](BrowserWindow* self, GVariant* parameter) {
+            // "id:colour".
+            std::string value = g_variant_get_string(parameter, nullptr);
+            auto colon = value.find(':');
+            if (colon != std::string::npos)
+                self->fModel->updateGroup(std::strtoll(value.c_str(), nullptr, 10), std::nullopt, value.substr(colon + 1), std::nullopt);
+        }, "s" },
+        { "group-new-tab", [](BrowserWindow* self, GVariant* parameter) {
+            self->fModel->newTabInGroup(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
+        { "group-tile", [](BrowserWindow* self, GVariant* parameter) {
+            if (auto message = self->fModel->tileGroup(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10)); !message.empty())
+                self->toast(message);
+        }, "s" },
+        { "group-ungroup", [](BrowserWindow* self, GVariant* parameter) {
+            self->fModel->ungroupAll(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
+        { "group-close", [](BrowserWindow* self, GVariant* parameter) {
+            self->fModel->closeGroup(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
         { "tab-untile", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab())
                 self->fModel->untile(*tab);
@@ -1369,6 +1459,22 @@ void BrowserWindow::installActions()
             browser().setCapture(*tab, kind, verb == "pause" ? WEBKIT_MEDIA_CAPTURE_STATE_MUTED
                 : verb == "resume" ? WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE : WEBKIT_MEDIA_CAPTURE_STATE_NONE);
         }, "s" },
+        { "open-private-window", [](BrowserWindow*, GVariant* parameter) {
+            browser().openInPrivateWindow(g_variant_get_string(parameter, nullptr));
+        }, "s" },
+        { "bookmark-link", [](BrowserWindow* self, GVariant* parameter) {
+            const char *url, *title;
+            g_variant_get(parameter, "(&s&s)", &url, &title);
+            self->toast(browser().bookmarkLink(url, title));
+            self->updateToolbar();
+        }, "(ss)" },
+        { "add-link-reading-list", [](BrowserWindow* self, GVariant* parameter) {
+            const char *url, *title;
+            g_variant_get(parameter, "(&s&s)", &url, &title);
+            if (auto* tab = self->selectedTab())
+                if (auto message = browser().pages().addLinkToReadingList(*tab, url, title); !message.empty())
+                    self->toast(message);
+        }, "(ss)" },
         { "open-tor-window", [](BrowserWindow* self, GVariant* parameter) {
             browser().openInTorWindow(g_variant_get_string(parameter, nullptr));
         }, "s" },
@@ -1419,21 +1525,20 @@ void BrowserWindow::installActions()
             adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(self->fWindow), "summit-toasts")), toast);
         } },
         { "print", [](BrowserWindow* self, GVariant*) {
-            // The page's own print (window.print()), which the engine hands to the system.
-            if (auto* tab = self->selectedTab(); tab && tab->view())
-                webkit_web_view_evaluate_javascript(tab->view(), "window.print()", -1, nullptr, nullptr, nullptr, nullptr, nullptr);
+            if (auto* tab = self->selectedTab())
+                self->printTab(*tab, 0);
+        } },
+        { "save-pdf", [](BrowserWindow* self, GVariant*) { browser().savePageAsPDF(*self->fModel); } },
+        { "view-certificate", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                self->showCertificate(*tab);
         } },
         { "copy-clean-link", [](BrowserWindow* self, GVariant*) {
             // The page's address without its tracking parameters (#324).
             if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
                 gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), browser().protections().cleanForSharing(tab->url()).c_str());
         } },
-        { "save-page", [](BrowserWindow* self, GVariant*) {
-            if (auto* tab = self->selectedTab(); tab && tab->view()) {
-                browser().noteUserGesture();
-                webkit_web_view_download_uri(tab->view(), tab->url().c_str());
-            }
-        } },
+        { "save-page", [](BrowserWindow* self, GVariant*) { browser().savePageIn(*self->fModel); } },
         { "downloads", [](BrowserWindow* self, GVariant*) { self->showDownloads(); } },
         // As air/OS's File menu.
         { "open-file", [](BrowserWindow* self, GVariant*) { browser().openFileIn(*self->fModel); } },
@@ -1445,6 +1550,14 @@ void BrowserWindow::installActions()
         }, "s" },
         { "delete-bookmark", [](BrowserWindow*, GVariant* parameter) {
             browser().deleteBookmark(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
+        { "edit-bookmark", [](BrowserWindow* self, GVariant* parameter) {
+            // A bookmark's id, or "" for the page's own.
+            int64_t id = std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10);
+            if (!id)
+                if (auto* tab = self->selectedTab())
+                    id = browser().bookmarkOf(*tab);
+            self->editBookmark(id);
         }, "s" },
         { "add-to-bookmarks-bar", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
@@ -2318,8 +2431,22 @@ void BrowserWindow::updateTabPage(Tab& tab)
         return;
     std::string title = tab.displayTitle();
     const auto* container = browser().findContainer(tab.container());
-    adw_tab_page_set_title(page, title.c_str());
-    adw_tab_page_set_tooltip(page, container ? (title + " — " + container->name).c_str() : title.c_str());
+    // A tab group's first tab carries its title (GNOME's tab bar has no
+    // group headers); its tabs, its colour.
+    const auto* group = fModel->group(tab.group());
+    bool firstOfGroup = false;
+    if (group)
+        for (auto& other : fModel->tabs())
+            if (other->group() == group->id) {
+                firstOfGroup = other.get() == &tab;
+                break;
+            }
+    const std::string groupName = group ? (group->title.empty() ? std::string("Unnamed group") : group->title) : std::string();
+    adw_tab_page_set_title(page, firstOfGroup && !group->title.empty() ? (group->title + " · " + title).c_str() : title.c_str());
+    std::string tooltip = container ? title + " — " + container->name : title;
+    if (group)
+        tooltip += "\nGroup: " + groupName;
+    adw_tab_page_set_tooltip(page, tooltip.c_str());
     adw_tab_page_set_loading(page, tab.loading());
     if (GdkTexture* icon = IconTexture(tab.icon())) {
         adw_tab_page_set_icon(page, G_ICON(icon));
@@ -2338,6 +2465,14 @@ void BrowserWindow::updateTabPage(Tab& tab)
         adw_tab_page_set_indicator_tooltip(page, "Highlighted tab");
         adw_tab_page_set_indicator_activatable(page, FALSE);
         g_object_unref(indicator);
+    } else if (group) {
+        char code[8];
+        std::snprintf(code, sizeof(code), "#%06x", summit::desktop::TabGroupRGB(group->color));
+        GdkTexture* dot = ContainerDot(code);
+        adw_tab_page_set_indicator_icon(page, G_ICON(dot));
+        adw_tab_page_set_indicator_tooltip(page, ("Group: " + groupName).c_str());
+        adw_tab_page_set_indicator_activatable(page, FALSE);
+        g_object_unref(dot);
     } else if (container) {
         // A container's tab: its colour (#528).
         GdkTexture* dot = ContainerDot(Browser::containerColorCode(container->color));
@@ -3064,7 +3199,11 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     if (!info.linkUrl.empty()) {
         auto* part = section();
         AppendItem(part, "Open Link in New Tab", "win.open-new-tab", info.linkUrl);
-        AppendItem(part, "Open Link in New Window", "win.open-new-window", info.linkUrl);
+        // A private window's links open in private windows.
+        AppendItem(part, fModel->isTor() ? "Open Link in New Tor Window" : fModel->isPrivate() ? "Open Link in New Private Window" : "Open Link in New Window",
+            "win.open-new-window", info.linkUrl);
+        if (!fModel->isPrivate())
+            AppendItem(part, "Open Link in New Private Window", "win.open-private-window", info.linkUrl);
         // Containers (#528): not offered in private and Tor windows, which have none.
         if (!fModel->isPrivate() && !browser().containers().empty()) {
             auto* containers = g_menu_new();
@@ -3081,6 +3220,17 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         AppendItem(part, "Copy Link", "win.copy-text", info.linkUrl);
         if (auto clean = browser().protections().cleanForSharing(info.linkUrl); clean != info.linkUrl)
             AppendItem(part, "Copy Clean Link", "win.copy-text", clean);
+        // As air/OS's: the link, titled with its text.
+        auto linkItem = [&](const char* label, const char* action) {
+            GMenuItem* entry = g_menu_item_new(label, nullptr);
+            g_menu_item_set_action_and_target_value(entry, action, g_variant_new("(ss)", info.linkUrl.c_str(), info.linkText.c_str()));
+            g_menu_append_item(part, entry);
+            g_object_unref(entry);
+        };
+        if (summit::IsBookmarkableURL(info.linkUrl))
+            linkItem("Bookmark Link", "win.bookmark-link");
+        if (!fModel->isPrivate() && summit::IsReadingListURL(info.linkUrl))
+            linkItem("Add Link to Reading List", "win.add-link-reading-list");
     }
     if (!info.imageUrl.empty()) {
         auto* part = section();
@@ -3096,6 +3246,9 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     }
     if (info.editable) {
         auto* part = section();
+        AppendItem(part, "Undo", "win.editing", WEBKIT_EDITING_COMMAND_UNDO);
+        AppendItem(part, "Redo", "win.editing", WEBKIT_EDITING_COMMAND_REDO);
+        part = section();
         AppendItem(part, "Cut", "win.editing", WEBKIT_EDITING_COMMAND_CUT);
         AppendItem(part, "Copy", "win.editing", WEBKIT_EDITING_COMMAND_COPY);
         AppendItem(part, "Paste", "win.editing", WEBKIT_EDITING_COMMAND_PASTE);
@@ -3123,7 +3276,22 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         auto* part = section();
         g_menu_append(part, "Back", "win.back");
         g_menu_append(part, "Forward", "win.forward");
-        g_menu_append(part, "Reload", "win.reload");
+        if (info.tab->loading())
+            g_menu_append(part, "Stop", "win.stop");
+        else
+            g_menu_append(part, "Reload", "win.reload");
+        // The page itself, as air/OS's menu.
+        auto* page = section();
+        const std::string& url = info.tab->url();
+        if (summit::IsBookmarkableURL(url))
+            g_menu_append(page, browser().isBookmarked(url) ? "Remove Bookmark" : "Bookmark This Page", "win.bookmark");
+        if (!fModel->isPrivate() && summit::IsReadingListURL(url))
+            g_menu_append(page, "Add to Reading List", "win.add-reading-list");
+        if (!url.empty())
+            AppendItem(page, "Copy Page Address", "win.copy-text", url);
+        if (g_str_has_prefix(url.c_str(), "https://") || g_str_has_prefix(url.c_str(), "http://"))
+            g_menu_append(page, "Copy Clean Link", "win.copy-clean-link");
+        AppendItem(page, "Select All", "win.editing", WEBKIT_EDITING_COMMAND_SELECT_ALL);
         auto* more = section();
         g_menu_append(more, "Save Page As…", "win.save-page");
         g_menu_append(more, "Print…", "win.print");
@@ -3361,6 +3529,58 @@ void AppendBookmarkFolder(GMenu* menu, const summit::BookmarkNode& folder, size_
 }
 } // namespace
 
+void BrowserWindow::fillMainMenus()
+{
+    if (fBookmarksMenu) {
+        g_menu_remove_all(fBookmarksMenu);
+        auto* commands = g_menu_new();
+        g_menu_append(commands, "Bookmark This Page", "win.bookmark");
+        AppendItem(commands, "Edit Bookmark…", "win.edit-bookmark", "");
+        g_menu_append(commands, "Add to Bookmarks Bar", "win.add-to-bookmarks-bar");
+        g_menu_append(commands, "Bookmarks Bar", "win.bookmarks-bar");
+        g_menu_append(commands, "Show All Bookmarks", "win.show-bookmarks");
+        g_menu_append_section(fBookmarksMenu, nullptr, G_MENU_MODEL(commands));
+        g_object_unref(commands);
+        // The bar's folder and Other Bookmarks, as air/OS's menu lists them.
+        size_t budget = 300;
+        const auto* bar = browser().profile().bookmarks.Find(summit::kBookmarksBarFolder);
+        const auto* other = browser().profile().bookmarks.Find(summit::kOtherBookmarksFolder);
+        auto* folders = g_menu_new();
+        if (bar && !bar->children.empty()) {
+            auto* sub = g_menu_new();
+            AppendBookmarkFolder(sub, *bar, budget);
+            g_menu_append_submenu(folders, "Bookmarks Bar", G_MENU_MODEL(sub));
+            g_object_unref(sub);
+        }
+        g_menu_append_section(fBookmarksMenu, nullptr, G_MENU_MODEL(folders));
+        g_object_unref(folders);
+        if (other && !other->children.empty()) {
+            auto* items = g_menu_new();
+            AppendBookmarkFolder(items, *other, budget);
+            g_menu_append_section(fBookmarksMenu, nullptr, G_MENU_MODEL(items));
+            g_object_unref(items);
+        }
+    }
+    if (fReadingMenu) {
+        g_menu_remove_all(fReadingMenu);
+        auto* commands = g_menu_new();
+        g_menu_append(commands, "Add to Reading List", "win.add-reading-list");
+        g_menu_append(commands, "Show Reading List", "win.reading-list");
+        g_menu_append_section(fReadingMenu, nullptr, G_MENU_MODEL(commands));
+        g_object_unref(commands);
+        auto* unread = g_menu_new();
+        auto items = browser().pages().unread();
+        for (const auto& item : items) {
+            g_autofree char* label = g_utf8_substring(item.title.c_str(), 0, 60);
+            AppendItem(unread, label, "win.open-reading-item", item.id);
+        }
+        if (items.empty())
+            g_menu_append(unread, "No Unread Pages", nullptr);
+        g_menu_append_section(fReadingMenu, nullptr, G_MENU_MODEL(unread));
+        g_object_unref(unread);
+    }
+}
+
 void BrowserWindow::updateBookmarksBar()
 {
     if (!fBookmarksRow)
@@ -3468,11 +3688,13 @@ void BrowserWindow::showBookmarkMenu(GtkWidget* button, const summit::BookmarkNo
     const std::string id = std::to_string(node.id);
     if (node.folder) {
         AppendItem(menu, "Open All in Tabs", "win.open-bookmark-folder", id);
+        AppendItem(menu, "Edit Folder…", "win.edit-bookmark", id);
         AppendItem(menu, "Delete Folder", "win.delete-bookmark", id);
     } else {
         AppendItem(menu, "Open", "win.open-bookmark", node.url);
         AppendItem(menu, "Open in New Tab", "win.open-new-tab", node.url);
         AppendItem(menu, "Copy Address", "win.copy-text", node.url);
+        AppendItem(menu, "Edit Bookmark…", "win.edit-bookmark", id);
         AppendItem(menu, "Delete Bookmark", "win.delete-bookmark", id);
     }
     auto* more = g_menu_new();
@@ -3482,6 +3704,238 @@ void BrowserWindow::showBookmarkMenu(GtkWidget* button, const summit::BookmarkNo
     g_object_unref(more);
     showMenu(button, G_MENU_MODEL(menu), x, y);
     g_object_unref(menu);
+}
+
+void BrowserWindow::printTab(Tab& tab, uint64_t frame)
+{
+    // As air/OS's Print…: the system's print dialog (printer, paper, copies,
+    // pages), then the engine's PDF of the page on that paper, sent to the
+    // printer by GTK's print job (CUPS, or Print to File).
+    auto* dialog = gtk_print_unix_dialog_new("Print", GTK_WINDOW(fWindow));
+    gtk_print_unix_dialog_set_embed_page_setup(GTK_PRINT_UNIX_DIALOG(dialog), TRUE);
+    gtk_print_unix_dialog_set_manual_capabilities(GTK_PRINT_UNIX_DIALOG(dialog),
+        static_cast<GtkPrintCapabilities>(GTK_PRINT_CAPABILITY_GENERATE_PDF | GTK_PRINT_CAPABILITY_COPIES | GTK_PRINT_CAPABILITY_COLLATE
+            | GTK_PRINT_CAPABILITY_REVERSE | GTK_PRINT_CAPABILITY_PAGE_SET | GTK_PRINT_CAPABILITY_NUMBER_UP));
+    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
+    struct Request {
+        BrowserWindow* window;
+        uint64_t tab, frame;
+        std::string title;
+    };
+    auto* request = new Request { this, tab.id(), frame, tab.title() };
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](GtkDialog* dialog, int response, Request* request) {
+        std::unique_ptr<Request> owned(request);
+        GtkPrinter* printer = gtk_print_unix_dialog_get_selected_printer(GTK_PRINT_UNIX_DIALOG(dialog));
+        g_autoptr(GtkPrintSettings) settings = gtk_print_unix_dialog_get_settings(GTK_PRINT_UNIX_DIALOG(dialog));
+        GtkPageSetup* setup = gtk_print_unix_dialog_get_page_setup(GTK_PRINT_UNIX_DIALOG(dialog));
+        const bool print = response == GTK_RESPONSE_OK && printer && setup && settings;
+        // The dialog's objects outlive it: the PDF comes later.
+        if (print) {
+            g_object_ref(printer);
+            g_object_ref(setup);
+        }
+        gtk_window_destroy(GTK_WINDOW(dialog));
+        auto* tab = print ? request->window->fModel->find(request->tab) : nullptr;
+        if (!tab) {
+            if (print) {
+                g_object_unref(printer);
+                g_object_unref(setup);
+            }
+            return;
+        }
+        summit::desktop::Browser::Paper paper;
+        paper.width = gtk_page_setup_get_paper_width(setup, GTK_UNIT_POINTS);
+        paper.height = gtk_page_setup_get_paper_height(setup, GTK_UNIT_POINTS);
+        paper.top = gtk_page_setup_get_top_margin(setup, GTK_UNIT_POINTS);
+        paper.right = gtk_page_setup_get_right_margin(setup, GTK_UNIT_POINTS);
+        paper.bottom = gtk_page_setup_get_bottom_margin(setup, GTK_UNIT_POINTS);
+        paper.left = gtk_page_setup_get_left_margin(setup, GTK_UNIT_POINTS);
+        if (gtk_page_setup_get_orientation(setup) == GTK_PAGE_ORIENTATION_LANDSCAPE
+            || gtk_page_setup_get_orientation(setup) == GTK_PAGE_ORIENTATION_REVERSE_LANDSCAPE)
+            std::swap(paper.width, paper.height);
+        const bool backgrounds = gtk_print_settings_get_bool(settings, "summit-backgrounds");
+        auto* window = request->window;
+        const std::string title = request->title.empty() ? std::string("Summit") : request->title;
+        g_object_ref(settings);
+        browser().printToPDF(*tab, request->frame, paper, backgrounds,
+            [window, title, printer, setup, settings = static_cast<GtkPrintSettings*>(settings)](std::string pdf, unsigned) {
+                auto release = [&] {
+                    g_object_unref(printer);
+                    g_object_unref(setup);
+                    g_object_unref(settings);
+                };
+                if (pdf.empty()) {
+                    window->toast("The page could not be printed.");
+                    release();
+                    return;
+                }
+                if (!gtk_printer_accepts_pdf(printer)) {
+                    window->toast(std::string("The printer ") + gtk_printer_get_name(printer) + " does not take PDF documents.");
+                    release();
+                    return;
+                }
+                g_autofree char* path = g_build_filename(g_get_user_runtime_dir(), "summit-print-XXXXXX.pdf", nullptr);
+                const int fd = g_mkstemp(path);
+                if (fd < 0 || write(fd, pdf.data(), pdf.size()) != static_cast<ssize_t>(pdf.size())) {
+                    if (fd >= 0)
+                        close(fd);
+                    window->toast("The page could not be printed: no room for it.");
+                    release();
+                    return;
+                }
+                close(fd);
+                auto* job = gtk_print_job_new(title.c_str(), printer, settings, setup);
+                g_autoptr(GError) error = nullptr;
+                if (!gtk_print_job_set_source_file(job, path, &error)) {
+                    window->toast(std::string("The page could not be printed: ") + (error ? error->message : ""));
+                    g_unlink(path);
+                    g_object_unref(job);
+                    release();
+                    return;
+                }
+                gtk_print_job_send(job, +[](GtkPrintJob* job, gpointer path, const GError* error) {
+                    g_unlink(static_cast<char*>(path));
+                    g_free(path);
+                    if (error)
+                        g_warning("Summit: printing failed: %s", error->message);
+                }, g_strdup(path), nullptr);
+                g_object_unref(job);
+                release();
+            });
+    }), request);
+    gtk_window_present(GTK_WINDOW(dialog));
+}
+
+void BrowserWindow::editBookmark(int64_t id)
+{
+    // As air/OS's BookmarkEditor: name, address, folder, tags, keywords, description.
+    auto fields = std::make_shared<summit::desktop::Browser::BookmarkFields>();
+    if (!id || !browser().bookmarkFields(id, *fields)) {
+        toast("This page is not bookmarked.");
+        return;
+    }
+    auto* dialog = adw_alert_dialog_new(fields->isFolder ? "Edit Folder" : "Edit Bookmark", nullptr);
+    auto* grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+    int row = 0;
+    auto add = [&](const char* label, GtkWidget* widget) {
+        auto* title = gtk_label_new(label);
+        gtk_label_set_xalign(GTK_LABEL(title), 1);
+        gtk_widget_set_valign(title, GTK_ALIGN_START);
+        gtk_widget_set_margin_top(title, 6);
+        gtk_widget_set_hexpand(widget, TRUE);
+        gtk_grid_attach(GTK_GRID(grid), title, 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), widget, 1, row, 1, 1);
+        ++row;
+        return widget;
+    };
+    auto entry = [](const std::string& text) {
+        auto* widget = gtk_entry_new();
+        gtk_editable_set_text(GTK_EDITABLE(widget), text.c_str());
+        gtk_entry_set_activates_default(GTK_ENTRY(widget), TRUE);
+        return widget;
+    };
+    auto* name = add("Name", entry(fields->title));
+    gtk_widget_set_size_request(name, 340, -1);
+    GtkWidget* address = fields->isFolder ? nullptr : add("Address", entry(fields->url));
+    auto* folders = gtk_string_list_new(nullptr);
+    guint selected = 0;
+    for (size_t i = 0; i < fields->folders.size(); ++i) {
+        const auto& choice = fields->folders[i];
+        gtk_string_list_append(folders, (std::string(choice.depth * 4, ' ') + choice.title).c_str());
+        if (choice.id == fields->folder)
+            selected = i;
+    }
+    auto* folder = add("Folder", gtk_drop_down_new(G_LIST_MODEL(folders), nullptr));
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(folder), selected);
+    auto* tags = add("Tags", entry(fields->tags));
+    gtk_widget_set_tooltip_text(tags, "Separate tags with commas. Quote a tag that contains a comma.");
+    GtkWidget* keywords = nullptr;
+    if (!fields->isFolder) {
+        keywords = add("Keywords", entry(fields->keywords));
+        gtk_widget_set_tooltip_text(keywords, "Shortcuts to type in the address bar, separated by commas.");
+    }
+    auto* description = gtk_text_view_new();
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(description), GTK_WRAP_WORD_CHAR);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(description)), fields->description.c_str(), -1);
+    auto* scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scrolled), 64);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), description);
+    gtk_widget_add_css_class(scrolled, "card");
+    add("Description", scrolled);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), grid);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    struct Editor {
+        BrowserWindow* window;
+        std::shared_ptr<summit::desktop::Browser::BookmarkFields> fields;
+        GtkWidget *name, *address, *folder, *tags, *keywords, *description;
+    };
+    auto* editor = new Editor { this, fields, name, address, folder, tags, keywords, description };
+    g_object_set_data_full(G_OBJECT(dialog), "summit-editor", editor, [](gpointer data) { delete static_cast<Editor*>(data); });
+    auto respond = +[](AdwAlertDialog* dialog, const char* response, gpointer) {
+        if (g_strcmp0(response, "save"))
+            return;
+        auto* editor = static_cast<Editor*>(g_object_get_data(G_OBJECT(dialog), "summit-editor"));
+        auto& fields = *editor->fields;
+        fields.title = gtk_editable_get_text(GTK_EDITABLE(editor->name));
+        if (editor->address)
+            fields.url = gtk_editable_get_text(GTK_EDITABLE(editor->address));
+        if (const guint index = gtk_drop_down_get_selected(GTK_DROP_DOWN(editor->folder)); index < fields.folders.size())
+            fields.folder = fields.folders[index].id;
+        fields.tags = gtk_editable_get_text(GTK_EDITABLE(editor->tags));
+        if (editor->keywords)
+            fields.keywords = gtk_editable_get_text(GTK_EDITABLE(editor->keywords));
+        GtkTextIter start, end;
+        auto* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(editor->description));
+        gtk_text_buffer_get_bounds(buffer, &start, &end);
+        g_autofree char* text = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+        fields.description = text ? text : "";
+        if (auto message = browser().editBookmark(fields); !message.empty())
+            editor->window->toast(message);
+    };
+    g_signal_connect(dialog, "response", G_CALLBACK(respond), nullptr);
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
+    // The page keeps the keyboard otherwise (it had the focus).
+    adw_dialog_set_focus(ADW_DIALOG(dialog), name);
+}
+
+void BrowserWindow::tabGroupsChanged()
+{
+    for (auto& tab : fModel->tabs())
+        updateTabPage(*tab);
+}
+
+void BrowserWindow::nameGroup(int64_t id)
+{
+    const auto* group = fModel->group(id);
+    if (!group)
+        return;
+    auto* dialog = adw_alert_dialog_new("Name Group", nullptr);
+    auto* entry = gtk_entry_new();
+    gtk_editable_set_text(GTK_EDITABLE(entry), group->title.c_str());
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Group name");
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_object_set_data(G_OBJECT(dialog), "summit-entry", entry);
+    g_object_set_data(G_OBJECT(dialog), "summit-group", GSIZE_TO_POINTER(static_cast<gsize>(id)));
+    auto respond = +[](AdwAlertDialog* dialog, const char* response, BrowserWindow* self) {
+        if (g_strcmp0(response, "save"))
+            return;
+        auto* entry = GTK_WIDGET(g_object_get_data(G_OBJECT(dialog), "summit-entry"));
+        const auto id = static_cast<int64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(dialog), "summit-group")));
+        self->fModel->updateGroup(id, std::string(gtk_editable_get_text(GTK_EDITABLE(entry))), std::nullopt, std::nullopt);
+    };
+    g_signal_connect(dialog, "response", G_CALLBACK(respond), this);
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
+    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
 }
 
 } // namespace summit::gnome

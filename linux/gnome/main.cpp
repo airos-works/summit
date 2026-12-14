@@ -202,6 +202,7 @@ void Startup(GApplication* application, gpointer)
         { "win.previous-tab", { "<Control><Shift>Tab", "<Control>Page_Up" } },
         { "win.print", { "<Control>p" } },
         { "win.save-page", { "<Control>s" } },
+        { "win.save-pdf", { "<Control><Shift>s" } },
         { "win.inspector", { "<Control><Shift>i", "F12" } },
         { "win.view-source", { "<Control>u" } },
         { "win.fullscreen", { "F11" } },
@@ -246,6 +247,7 @@ void OpenFirstWindows(GApplication* application)
                 Browser::shared().setPinned(tab, true);
         }
         model.restoreTilings(saved.tilings);
+        model.restoreGroups(saved.groups, saved.tabGroups);
         if (saved.selected < model.tabs().size())
             model.select(*model.tabs()[saved.selected]);
         window->present();

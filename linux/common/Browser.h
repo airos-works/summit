@@ -129,6 +129,8 @@ public:
     int64_t lastShown() const { return fLastShown; }
     // Pinned tabs come first in their window (Browser::setPinned).
     bool pinned() const { return fPinned; }
+    // Its tab group (Window::groups), 0 for none.
+    int64_t group() const { return fGroup; }
     // Reader view (Extensions::toggleReader): the page has an article it can
     // show, or the tab shows one.
     bool readerAvailable() const { return fReaderAvailable; }
@@ -164,6 +166,7 @@ private:
     std::string fUrl, fTitle, fHoveredLink;
     bool fLoading = false, fCanGoBack = false, fCanGoForward = false;
     bool fPlayingAudio = false, fMuted = false, fCrashed = false, fSecure = false, fPinned = false;
+    int64_t fGroup = 0;
     bool fHighlighted = false;
     double fProgress = 0, fZoom = 1;
     Icon fIcon;
@@ -333,6 +336,8 @@ public:
     // The window's tilings changed (#336): the page area shows the selected
     // tab's tiling, or the selected tab alone.
     virtual void tilingChanged() { }
+    // The window's tab groups or which tabs are in them changed (Window::groups).
+    virtual void tabGroupsChanged() { }
     // The page area tiles are laid out in (its own coordinates).
     virtual summit::TileRect tileAreaRect() const { return {}; }
     // profiles.json changed (here or in another profile's Summit): the
@@ -342,6 +347,9 @@ public:
     virtual void showTorSettings() { }
     virtual void showBlockElement(const ElementPicker::Request&) { }
     virtual void closeBlockElement(uint64_t session) { }
+    // File › Print… and the page's window.print() (frame: the frame that asked,
+    // 0 for the page): the shell's print dialog, then Browser::printToPDF.
+    virtual void printTab(Tab&, uint64_t frame) { }
     // Asks for a file: one to open, or (save) where to save one named
     // suggestedName. answer gets its path, "" when the person cancelled.
     virtual void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
@@ -363,6 +371,21 @@ public:
         confirm(title, message, accept, [answer](bool accepted) { answer(accepted, false); });
     }
 };
+
+// Tab groups' colours (Chrome's tabGroups.Color), as air/OS's, with their
+// labels and RGB.
+struct TabGroupColor {
+    const char* name;
+    const char* label;
+    unsigned rgb;
+};
+inline constexpr TabGroupColor kTabGroupColors[] = {
+    { "grey", "Grey", 0x5f6368 }, { "blue", "Blue", 0x1a73e8 }, { "red", "Red", 0xd93025 },
+    { "yellow", "Yellow", 0xf9ab00 }, { "green", "Green", 0x1e8e3e }, { "pink", "Pink", 0xd01884 },
+    { "purple", "Purple", 0xa142f4 }, { "cyan", "Cyan", 0x007b83 }, { "orange", "Orange", 0xfa903e },
+};
+bool IsTabGroupColor(const std::string&);
+unsigned TabGroupRGB(const std::string&);
 
 class Window {
 public:
@@ -436,6 +459,41 @@ public:
     std::vector<summit::WindowSession::Tiling> sessionTilings() const;
     void restoreTilings(const std::vector<summit::WindowSession::Tiling>&);
 
+    // Tab groups, as air/OS's and Chrome's: a group's tabs stay together
+    // (pinned tabs are in none), with a title and one of kTabGroupColors.
+    // Every change tells the delegate (tabGroupsChanged) and extensions
+    // (tabGroups), and saves the session. Ids are unique in the process.
+    struct TabGroup {
+        int64_t id = 0;
+        std::string title;
+        std::string color = "grey";
+        bool collapsed = false;
+    };
+    const std::vector<TabGroup>& groups() const { return fGroups; }
+    const TabGroup* group(int64_t id) const;
+    // Puts tabs in group (0: a new one, in the first colour no group of the
+    // window has, where the first of the tabs is), after its last tab, in
+    // the order given. The group's id, 0 when nothing could be grouped.
+    int64_t groupTabs(const std::vector<Tab*>&, int64_t group = 0, const std::string& title = {}, const std::string& color = {});
+    // Takes tabs out of their groups, each to the place after its group.
+    void ungroupTabs(const std::vector<Tab*>&);
+    // Changes a group (unchanged for nullopt). False when there is no such group.
+    bool updateGroup(int64_t id, std::optional<std::string> title, std::optional<std::string> color, std::optional<bool> collapsed);
+    void ungroupAll(int64_t id);
+    void closeGroup(int64_t id);
+    Tab* newTabInGroup(int64_t id);
+    // Moves a group's tabs to index (-1: the end), not into another group.
+    void moveGroup(int64_t id, int index);
+    // Tile Group (as air/OS's): the group's first four tabs in one tiling.
+    // Empty, or what happened instead.
+    std::string tileGroup(int64_t id);
+    // The session's form, and back (after the tabs are restored).
+    void sessionGroups(std::vector<summit::WindowSession::TabGroup>&, std::vector<uint32_t>& tabGroups) const;
+    void restoreGroups(const std::vector<summit::WindowSession::TabGroup>&, const std::vector<uint32_t>& tabGroups);
+    // A group is gone when its last tab is; a tab put between two of a
+    // group's tabs joins it, and a pinned one leaves. After tabs change.
+    void normalizeGroups();
+
     // "normal", or "popup" for a window an extension opened as one (no tab strip).
     const std::string& type() const { return fType; }
     void setType(const std::string&);
@@ -448,6 +506,8 @@ public:
     void setAttention(bool requested, bool movingFocus = false);
     // What extensions were last told of type and state.
     std::string fReportedProperties;
+    // What extensions were last told of the tab groups (setWindowTabGroups).
+    std::string fReportedGroups;
 
 private:
     friend class Browser;
@@ -468,6 +528,11 @@ private:
     Tab* fRemoving = nullptr;
     std::string fType = "normal", fState = "normal", fTitlePreface;
     std::vector<summit::TabTiling> fTilings;
+    std::vector<TabGroup> fGroups;
+    // Inside a group operation: no normalizing between its moves.
+    bool fGroupsBusy = false;
+    void groupsChanged();
+    void applyOrder(const std::vector<Tab*>&);
     int64_t fNextTiling = 1;
     summit::TabTiling* tilingOf(uint64_t tab);
     // Takes tab out of its tiling (ending a tiling of one); the tile beside
@@ -668,6 +733,14 @@ public:
     // The list drops lapsed ones. A removed certificate is refused again at
     // Summit's next start: the engine cannot take an allowed one back.
     std::vector<summit::TrustedCertificate> trustedCertificates();
+    // The shield panel's View Certificate, as air/OS's Connection security
+    // window: a heading ("Connection is encrypted and verified") and the
+    // page's certificate (issued to and by, names, validity, SHA-256).
+    // Empty when the page has none (not https).
+    struct CertificateSummary {
+        std::string heading, text;
+    };
+    CertificateSummary certificateSummary(Tab&);
     void removeTrustedCertificate(const std::string& host, const std::string& sha256);
     void removeAllTrustedCertificates();
 
@@ -774,6 +847,11 @@ public:
     // Bookmarks of the profile.
     bool isBookmarked(const std::string& url) const;
     bool toggleBookmark(const Tab&);
+    // Bookmark Link (the page menu, as air/OS's): the link, titled with its
+    // text, in Other Bookmarks. The message to show.
+    std::string bookmarkLink(const std::string& url, const std::string& title);
+    // Open Link in New Private Window (as air/OS's).
+    Window* openInPrivateWindow(const std::string& url);
     // The bookmarks bar (as air/OS's): the Bookmarks Bar folder's items under
     // the toolbar, shown unless the profile says not (View › Bookmarks Bar,
     // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
@@ -784,6 +862,21 @@ public:
     std::string addToBookmarksBar(const Tab&);
     // A bar button's menu: deletes the bookmark, folder (with what is in it) or separator.
     void deleteBookmark(int64_t id);
+    // Edit Bookmark… (Bookmarks menu, the bar's menu), as air/OS's
+    // BookmarkEditor: a bookmark's or folder's fields, and the folders it can
+    // go in (not itself or its own). False when there is no such node.
+    struct BookmarkFields {
+        int64_t id = 0, folder = 0;
+        bool isFolder = false;
+        std::string title, url, tags, keywords, description;
+        std::vector<summit::BookmarkFolderChoice> folders;
+    };
+    bool bookmarkFields(int64_t id, BookmarkFields&);
+    // The id of the tab's page's bookmark, 0 when it has none.
+    int64_t bookmarkOf(const Tab&) const;
+    // Saves edited fields (moved to the end of folder when that changed).
+    // What happened, for the user.
+    std::string editBookmark(const BookmarkFields&);
     // Opens every bookmark in a folder (and its folders) in new tabs after the window's tab.
     void openFolderInTabs(Window&, int64_t folder);
     // Bookmark All Tabs (as air/OS's): the window's pages in a new folder
@@ -801,6 +894,24 @@ public:
     // chooseFile), then opens it in a new tab (Open File…) or imports or
     // exports, telling the user what happened (notice).
     void openFileIn(Window&);
+    // Printing, as air/OS's (WPE has none): the tab's page, or one of its
+    // frames, laid out on paper (points) and spooled into a PDF by the engine,
+    // whose text stays text. done gets the PDF (empty when it could not be
+    // made) and its page count. The shells print it (GTK's print job, CUPS).
+    struct Paper {
+        double width = 595.28, height = 841.89; // A4
+        double top = 36, right = 36, bottom = 36, left = 36;
+    };
+    // The locale's paper (LC_PAPER: A4 or US Letter), with half-inch margins.
+    static Paper defaultPaper();
+    void printToPDF(Tab&, uint64_t frame, const Paper&, bool backgrounds, std::function<void(std::string pdf, unsigned pages)> done);
+    // File › Save as PDF…: asks where, then writes the page on the locale's paper.
+    void savePageAsPDF(Window&);
+    // File › Save Page As…, as air/OS's formats: a web page is saved as the
+    // name's extension says: .mhtml a Web Archive (one file, the default),
+    // .html its source, .txt its text. Anything else (a picture, a PDF) is
+    // downloaded as it is.
+    void savePageIn(Window&);
     void importBookmarksIn(Window&);
     void exportBookmarksIn(Window&);
     // The profile's bookmarks were changed (by an interface, or by an

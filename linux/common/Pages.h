@@ -51,6 +51,10 @@ public:
     // An address (a feed's post) without an offline copy: the item's id, ""
     // when it was not added.
     std::string addReadingListItem(const std::string& url, const std::string& title);
+    // Add Link to Reading List (the page menu, as air/OS's): saved for
+    // reading offline once it is first opened (openReadingListItem). The message to show; none
+    // from a private window.
+    std::string addLinkToReadingList(const Tab& from, const std::string& url, const std::string& title);
     // The tab finished loading: a page added to the Reading List while it was
     // loading gets its offline copy now.
     void tabLoaded(Tab&);

@@ -295,6 +295,11 @@ certificate exceptions and bounce tracking protection.
   The engine cannot take back a certificate it was given, so a removed one is
   refused again from Summit's next start. Forget This Site removes the site's
   certificates too.
+- **View Certificate…** (the shield panel of an https page), as air/OS's
+  Connection security window: whether the connection is verified (or the
+  certificate was accepted with an exception, and why it failed), who it is
+  issued to and by, the names it is valid for, its dates (UTC) and its SHA-256
+  fingerprint (`Browser::certificateSummary`). Test: `kit/ui/steps/cert.txt`.
 - **Certificate Transparency and revocation** (#408): a certificate from a
   public root must carry SCTs from known logs as Chrome's policy says
   (air/OS's check; the list is built in and written to `ct-logs.cnf` in the
@@ -435,7 +440,8 @@ they carry the run's random token and come from the page itself.
   Firefox's `places.sqlite` (through `libsqlite3.so.0`), into a folder named
   after the file. *Export…* writes Netscape HTML.
 - **Reading List** (`summit:reading-list`; Add to Reading List, Ctrl+Alt+D;
-  KDE: a Bookmarks › Reading List submenu of the unread pages). An added page
+  a Reading List submenu of the unread pages: GNOME's main menu, KDE's
+  Bookmarks menu). An added page
   is saved for reading offline as MHTML in
   `~/.local/share/summit/ReadingList/<id>.mhtml`, after it has finished
   loading. The page's *Saved Copy* opens it as `summit-reading-list-copy:<id>`
@@ -477,6 +483,14 @@ they carry the run's random token and come from the page itself.
   its own world (`Browser::addSelectionScript`) posts the selection on the
   DOM `contextmenu` event, just before the engine's context-menu signal.
   Test: `kit/ui/steps/search-sel.txt` (GNOME) and `kde-extras.txt`.
+- **The page's context menu**, as air/OS's: a link's has Open Link in New
+  Private Window (a private window's "New Window" item already is one),
+  Bookmark Link (titled with the link's text, in Other Bookmarks) and Add
+  Link to Reading List (its offline copy is saved when it is first opened
+  from the list); a text field's has Undo and Redo; the page's own has Stop
+  while it loads, Bookmark This Page (or Remove Bookmark), Add to Reading
+  List, Copy Page Address, Copy Clean Link, Select All, Save Page As… and
+  Print…. Tests: `kit/ui/steps/ctxmenu.txt`, `ctxmenu-kde.txt`.
 - **Keyboard Shortcuts**: GNOME's menu › Keyboard Shortcuts; KDE's Help ›
   Keyboard Shortcuts (Ctrl+?), every menu command with keys, read from the
   menus.
@@ -501,6 +515,44 @@ they carry the run's random token and come from the page itself.
   (Netscape bookmarks HTML) and **Close Window** (Ctrl+Shift+W). Test:
   `kit/ui/steps/filemenu.txt` (GNOME: 2 bookmarks and a folder imported and
   exported, a local file opened, the window closed).
+- **Save Page As…** (Ctrl+S), as air/OS's formats: a web page is saved as
+  the name's extension says: `.mhtml` a Web Archive (the page and what it
+  shows in one file, the default), `.html` its source as it came, `.txt` its
+  text. Anything else (a picture, a PDF) is downloaded as it is. Test:
+  `kit/ui/steps/savepage.txt`.
+- **The Bookmarks menu**, as air/OS's: KDE's menu bar, GNOME's main menu
+  › Bookmarks (Bookmark This Page, Edit Bookmark…, Add to Bookmarks Bar,
+  Bookmarks Bar, Show All Bookmarks, then the bar's folder and Other
+  Bookmarks, filled as the menu opens). Test: `kit/ui/steps/mainbm.txt`.
+- **Edit Bookmark…** (the Bookmarks menu on both, and the
+  bookmarks bar's menus; Edit Folder… for folders), as air/OS's
+  BookmarkEditor: name, address, folder, tags, keywords (address-bar
+  shortcuts) and description. Tests: `kit/ui/steps/editbm.txt`,
+  `editbm-kde.txt`.
+- **Print… and Save as PDF…** (Ctrl+P, Ctrl+Shift+S; and the page's
+  `window.print()`), as air/OS's. WPE has no printing, so the Summit engine
+  lays the page or frame out for the paper and spools it into a PDF with Skia
+  (`WebPage::drawPagesForPrintingSummit`, air/OS's code;
+  `webkit_summit_web_view_print_to_pdf`). The PDF's text stays text. Save as
+  PDF uses the locale's paper (A4, or US Letter where `LC_PAPER` says so)
+  with half-inch margins and keeps backgrounds. Print shows the desktop's
+  dialog: GNOME's `GtkPrintUnixDialog` (printer, paper, orientation, copies,
+  pages) hands the PDF to GTK's print job (CUPS, or Print to File); KDE's
+  `QPrintDialog` hands it to CUPS' `lp`, or writes it for Print to File.
+  Test: `kit/ui/steps/print.txt` (a 2-sheet page saved, `pdfcheck.py` counts
+  pages and text operators).
+- **Tab groups**, as air/OS's and Chrome's (`Window::groupTabs` in
+  `linux/common`): the tab menu's **Add Tab to Group** (New Group, which asks
+  for a name, or one of the window's groups) and **Remove from Group**, and
+  for a grouped tab its group's menu: Name Group…, Color (Chrome's nine),
+  New Tab in Group, Tile Group, Ungroup and Close Group. A group's tabs stay together,
+  pinned tabs are in none, a tab opened between two of a group's tabs joins
+  it, and a tab taken to another window leaves it. Neither tab bar has group
+  headers: GNOME shows the group's colour as the tab's dot, KDE as a line
+  along the tab's top, and the group's first tab starts with its name. The
+  groups are part of the session, and extensions see and change them
+  (`tabGroups`). A collapsed group (set by an extension) still shows its
+  tabs. Tests: `kit/ui/steps/groups.txt`, `groups-kde.txt`.
 - **The tab menu** (a right click on a tab), as air/OS's: Reload, Duplicate,
   Pin, Mute, Unload Tab (a tab not on screen lets go of its page and loads it
   again when shown), Forget This Site… (not in private windows), Tile with
@@ -600,7 +652,8 @@ a tab beside one side of another.
   - Test: `kit/ui/steps/tiledrag.txt` (GNOME) and `tiledrag-kde.txt`, with
     the kit's `vptr` (a pointer for cage through wlroots' virtual pointer
     protocol: the `ptr` step) dragging the tab.
-- **Not on Linux yet.** Tile Group: Linux has no tab groups yet.
+- **Tile Group** (a grouped tab's group menu): the group's first four tabs
+  in one tiling, side by side for two, else a grid.
 
 ## Tor windows
 
@@ -920,9 +973,8 @@ messages.
   `core/ExtensionShortcut` matches the keys, Ctrl on Linux standing for
   Command, and Alt for Control. A key Summit itself uses is not given to an
   extension.
-- Refused with an error: tab groups, the sidebar, devtools
-  panels and containers (`contextualIdentities`): Summit for Linux has none of
-  these.
+- Refused with an error: the sidebar, devtools panels and containers
+  (`contextualIdentities`): Summit for Linux has none of these.
 
 ## Sandbox
 

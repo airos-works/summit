@@ -101,6 +101,14 @@ public:
     using QMainWindow::setWindowState;
     void setWindowSize(double width, double height) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
+    void printTab(summit::desktop::Tab&, uint64_t frame) override;
+    // The shield panel's View Certificate (BrowserWindowShield.cpp).
+    void showCertificate(summit::desktop::Tab&);
+    // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).
+    void editBookmark(int64_t id);
+    void tabGroupsChanged() override;
+    // Name Group… (as air/OS's): asks for the group's title.
+    void nameGroup(int64_t id);
     void aidsChanged() override
     {
         for (const auto& [action, aid] : m_aidActions)

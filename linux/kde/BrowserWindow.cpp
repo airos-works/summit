@@ -11,6 +11,14 @@
 #include "core/Zoom.h"
 
 #include "core/Tor.h"
+#include <QPlainTextEdit>
+#include <QComboBox>
+#include <QPageLayout>
+#include <QFile>
+#include <QProcess>
+#include <QTemporaryFile>
+#include <QPrintDialog>
+#include <QPrinter>
 #include <QMouseEvent>
 #include <QTreeWidget>
 #include <QAction>
@@ -79,6 +87,9 @@ public:
     // A tab's container colour (#528), invalid for none: a line of it along
     // the tab's bottom, as Firefox marks a container's tabs.
     std::function<QColor(int index)> containerColor;
+    // A tab's group colour, invalid for none: a line of it along the tab's
+    // top, as Chrome marks a group's tabs.
+    std::function<QColor(int index)> groupColor;
     void setFrameImage(const std::string& bytes)
     {
         m_frame = QPixmap();
@@ -94,14 +105,14 @@ protected:
             painter.drawPixmap(width() - m_frame.width(), 0, m_frame);
         }
         QTabBar::paintEvent(event);
-        if (containerColor) {
+        if (containerColor || groupColor) {
             QPainter painter(this);
             for (int i = 0; i < count(); ++i) {
-                const QColor color = containerColor(i);
-                if (color.isValid()) {
-                    const QRect tab = tabRect(i);
+                const QRect tab = tabRect(i);
+                if (const QColor color = containerColor ? containerColor(i) : QColor(); color.isValid())
                     painter.fillRect(QRect(tab.left() + 4, tab.bottom() - 2, tab.width() - 8, 3), color);
-                }
+                if (const QColor color = groupColor ? groupColor(i) : QColor(); color.isValid())
+                    painter.fillRect(QRect(tab.left(), tab.top(), tab.width(), 3), color);
             }
         }
     }
@@ -296,6 +307,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         QMenu menu(this);
         if (node && node->folder) {
             menu.addAction(QStringLiteral("Open All in Tabs"), this, [this, id] { browser().openFolderInTabs(*m_model, id); });
+            menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Folder…"), this, [this, id] { editBookmark(id); });
             menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Folder"), this, [id] { browser().deleteBookmark(id); });
             menu.addSeparator();
         } else if (node) {
@@ -303,6 +315,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             menu.addAction(QStringLiteral("Open"), this, [this, url] { m_model->go(url); });
             menu.addAction(QStringLiteral("Open in New Tab"), this, [this, url] { m_model->newTab(url, false, selectedTab()); });
             menu.addAction(QStringLiteral("Copy Address"), this, [url] { QGuiApplication::clipboard()->setText(QString::fromStdString(url)); });
+            menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Bookmark…"), this, [this, id] { editBookmark(id); });
             menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Bookmark"), this, [id] { browser().deleteBookmark(id); });
             menu.addSeparator();
         }
@@ -579,6 +592,11 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         const auto* container = tab ? browser().findContainer(tab->container()) : nullptr;
         return container ? QColor(qt(Browser::containerColorCode(container->color))) : QColor();
     };
+    m_tabBar->groupColor = [this](int index) {
+        Tab* tab = tabAt(index);
+        const auto* group = tab ? m_model->group(tab->group()) : nullptr;
+        return group ? QColor(QRgb(summit::desktop::TabGroupRGB(group->color))) : QColor();
+    };
     m_tabBar->dragOut = [this](int index, int shown) {
         Tab* tab = tabAt(index);
         if (!tab)
@@ -728,6 +746,59 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
                 m_model->untile(*tab);
         });
         untile->setEnabled(m_model->tilingOf(*tab) != nullptr);
+        // Tab groups, as air/OS's: a new one or one of the window's; pinned
+        // tabs are in none.
+        menu.addSeparator();
+        auto* groups = menu.addMenu(QStringLiteral("Add Tab to Group"));
+        groups->addAction(QStringLiteral("New Group"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                if (int64_t group = m_model->groupTabs({ tab }))
+                    nameGroup(group);
+        });
+        bool separated = false;
+        for (const auto& group : m_model->groups()) {
+            if (group.id == tab->group())
+                continue;
+            if (!separated) {
+                groups->addSeparator();
+                separated = true;
+            }
+            QPixmap swatch(12, 12);
+            swatch.fill(QColor(QRgb(summit::desktop::TabGroupRGB(group.color))));
+            const int64_t groupId = group.id;
+            groups->addAction(QIcon(swatch), group.title.empty() ? QStringLiteral("Unnamed group") : qt(group.title), this, [this, id, groupId] {
+                if (auto* tab = m_model->find(id))
+                    m_model->groupTabs({ tab }, groupId);
+            });
+        }
+        groups->setEnabled(!tab->pinned());
+        if (const auto* group = m_model->group(tab->group())) {
+            menu.addAction(QStringLiteral("Remove from Group"), this, [this, id] {
+                if (auto* tab = m_model->find(id))
+                    m_model->ungroupTabs({ tab });
+            });
+            const int64_t groupId = group->id;
+            auto* groupMenu = menu.addMenu(QStringLiteral("Group “%1”").arg(group->title.empty() ? QStringLiteral("Unnamed group") : qt(group->title)));
+            groupMenu->addAction(QStringLiteral("Name Group…"), this, [this, groupId] { nameGroup(groupId); });
+            auto* colors = groupMenu->addMenu(QStringLiteral("Color"));
+            for (const auto& color : summit::desktop::kTabGroupColors) {
+                QPixmap swatch(12, 12);
+                swatch.fill(QColor(QRgb(color.rgb)));
+                auto* item = colors->addAction(QIcon(swatch), QString::fromLatin1(color.label), this, [this, groupId, name = std::string(color.name)] {
+                    m_model->updateGroup(groupId, std::nullopt, name, std::nullopt);
+                });
+                item->setCheckable(true);
+                item->setChecked(group->color == color.name);
+            }
+            groupMenu->addAction(QStringLiteral("New Tab in Group"), this, [this, groupId] { m_model->newTabInGroup(groupId); });
+            groupMenu->addAction(QStringLiteral("Tile Group"), this, [this, groupId] {
+                if (auto message = m_model->tileGroup(groupId); !message.empty())
+                    showNotice(qt(message));
+            });
+            groupMenu->addSeparator();
+            groupMenu->addAction(QStringLiteral("Ungroup"), this, [this, groupId] { m_model->ungroupAll(groupId); });
+            groupMenu->addAction(QStringLiteral("Close Group"), this, [this, groupId] { m_model->closeGroup(groupId); });
+        }
         menu.addSeparator();
         auto* move = menu.addAction(QStringLiteral("Move Tab to New Window"), this, [this, id] {
             auto* tab = m_model->find(id);
@@ -1020,16 +1091,13 @@ void BrowserWindow::buildMenus()
             browser().openInBrowser(tab->url());
     }, "internet-web-browser");
     m_openInBrowser->setVisible(false);
-    add(file, QStringLiteral("&Save Page As…"), { QKeySequence::Save }, [this] {
-        if (auto* tab = selectedTab(); tab && tab->view()) {
-            browser().noteUserGesture();
-            webkit_web_view_download_uri(tab->view(), tab->url().c_str());
-        }
-    }, "document-save-as");
+    add(file, QStringLiteral("&Save Page As…"), { QKeySequence::Save }, [this] { browser().savePageIn(*m_model); }, "document-save-as");
     add(file, QStringLiteral("&Print…"), { QKeySequence::Print }, [this] {
-        if (auto* tab = selectedTab(); tab && tab->view())
-            webkit_web_view_evaluate_javascript(tab->view(), "window.print()", -1, nullptr, nullptr, nullptr, nullptr, nullptr);
+        if (auto* tab = selectedTab())
+            printTab(*tab, 0);
     }, "document-print");
+    add(file, QStringLiteral("Save as P&DF…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S) }, [this] { browser().savePageAsPDF(*m_model); },
+        "application-pdf");
     file->addSeparator();
     add(file, QStringLiteral("&Import Bookmarks and History…"), {}, [this] { browser().importBookmarksIn(*m_model); }, "document-import");
     add(file, QStringLiteral("&Export Bookmarks…"), {}, [this] { browser().exportBookmarksIn(*m_model); }, "document-export");
@@ -1212,6 +1280,10 @@ void BrowserWindow::buildMenus()
             if (auto message = browser().addToBookmarksBar(*tab); !message.empty())
                 showNotice(qt(message));
     }, "bookmark-new");
+    add(bookmarks, QStringLiteral("&Edit Bookmark…"), {}, [this] {
+        if (auto* tab = selectedTab())
+            editBookmark(browser().bookmarkOf(*tab));
+    }, "bookmark-edit");
     add(bookmarks, QStringLiteral("Show &All Bookmarks"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O) }, [this] {
         browser().pages().show(*m_model, summit::kBookmarksPage);
     }, "bookmarks-organize");
@@ -1252,7 +1324,7 @@ void BrowserWindow::buildMenus()
     connect(bookmarks, &QMenu::aboutToShow, this, [this, bookmarks] {
         // The bookmarks, newest at the end, as the profile keeps them.
         const auto actions = bookmarks->actions();
-        for (int i = 7; i < actions.size(); ++i) {
+        for (int i = 8; i < actions.size(); ++i) {
             bookmarks->removeAction(actions[i]);
             delete actions[i];
         }
@@ -1919,6 +1991,15 @@ void BrowserWindow::updateTab(Tab& tab)
     if (index < 0)
         return;
     QString title = qt(tab.displayTitle());
+    // A tab group's first tab carries its title.
+    const auto* group = m_model->group(tab.group());
+    if (group && !group->title.empty())
+        for (auto& other : m_model->tabs())
+            if (other->group() == group->id) {
+                if (other.get() == &tab)
+                    title = qt(group->title) + QStringLiteral(" · ") + title;
+                break;
+            }
     m_tabBar->setTabTextColor(index, tab.highlighted() ? palette().color(QPalette::Highlight) : QColor());
     if (tab.playingAudio() && !tab.muted())
         title = QStringLiteral("🔊 ") + title;
@@ -1926,7 +2007,10 @@ void BrowserWindow::updateTab(Tab& tab)
         title = QStringLiteral("🔇 ") + title;
     m_tabBar->setTabText(index, title);
     const auto* container = browser().findContainer(tab.container());
-    m_tabBar->setTabToolTip(index, container ? qt(tab.displayTitle() + " — " + container->name) : qt(tab.displayTitle()));
+    QString tooltip = container ? qt(tab.displayTitle() + " — " + container->name) : qt(tab.displayTitle());
+    if (group)
+        tooltip += QStringLiteral("\nGroup: ") + (group->title.empty() ? QStringLiteral("Unnamed group") : qt(group->title));
+    m_tabBar->setTabToolTip(index, tooltip);
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : iconFor(tab.icon());
     m_tabBar->setTabIcon(index, icon);
     // A pinned tab: its icon only, and no close button.
@@ -2641,7 +2725,12 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                     });
                 }
             }
-            menu->addAction(QStringLiteral("Open Link in New Window"), this, [this, address] { openInNewWindow(address); });
+            // A private window's links open in private windows.
+            menu->addAction(m_model->isTor() ? QStringLiteral("Open Link in New Tor Window")
+                    : m_model->isPrivate() ? QStringLiteral("Open Link in New Private Window") : QStringLiteral("Open Link in New Window"),
+                this, [this, address] { openInNewWindow(address); });
+            if (!m_model->isPrivate())
+                menu->addAction(QStringLiteral("Open Link in New Private Window"), this, [address] { browser().openInPrivateWindow(address.toStdString()); });
             if (!m_model->isTor() && (address.startsWith(QLatin1String("http://")) || address.startsWith(QLatin1String("https://"))))
                 menu->addAction(QStringLiteral("Open Link in New Tor Window"), this, [address] { browser().openInTorWindow(address.toStdString()); });
             // Tab tiling (#336).
@@ -2662,6 +2751,19 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (open.contains(QLatin1String("Link"))) {
             if (QString clean = qt(browser().protections().cleanForSharing(url)); clean != address)
                 menu->addAction(QStringLiteral("Copy Clean Link"), this, [clean] { QGuiApplication::clipboard()->setText(clean); });
+            // As air/OS's: the link, titled with its text.
+            const std::string link = url, text = info.linkText;
+            if (summit::IsBookmarkableURL(link))
+                menu->addAction(QStringLiteral("Bookmark Link"), this, [this, link, text] {
+                    showNotice(qt(browser().bookmarkLink(link, text)));
+                    updateToolbar();
+                });
+            if (!m_model->isPrivate() && summit::IsReadingListURL(link))
+                menu->addAction(QStringLiteral("Add Link to Reading List"), this, [this, link, text] {
+                    if (auto* tab = selectedTab())
+                        if (auto message = browser().pages().addLinkToReadingList(*tab, link, text); !message.empty())
+                            showNotice(qt(message));
+                });
         }
         menu->addSeparator();
     };
@@ -2680,6 +2782,9 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         }
     }
     if (info.editable) {
+        menu->addAction(QIcon::fromTheme(QStringLiteral("edit-undo")), QStringLiteral("Undo"), this, editing(WEBKIT_EDITING_COMMAND_UNDO));
+        menu->addAction(QIcon::fromTheme(QStringLiteral("edit-redo")), QStringLiteral("Redo"), this, editing(WEBKIT_EDITING_COMMAND_REDO));
+        menu->addSeparator();
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-cut")), QStringLiteral("Cut"), this, editing(WEBKIT_EDITING_COMMAND_CUT));
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy"), this, editing(WEBKIT_EDITING_COMMAND_COPY));
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-paste")), QStringLiteral("Paste"), this, editing(WEBKIT_EDITING_COMMAND_PASTE));
@@ -2699,9 +2804,35 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
         menu->addAction(m_back);
         menu->addAction(m_forward);
-        menu->addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reload"), this, [this] {
+        if (info.tab->loading())
+            menu->addAction(QIcon::fromTheme(QStringLiteral("process-stop")), QStringLiteral("Stop"), this, [this] {
+                if (auto* tab = selectedTab())
+                    browser().stop(*tab);
+            });
+        else
+            menu->addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reload"), this, [this] {
+                if (auto* tab = selectedTab())
+                    browser().reload(*tab);
+            });
+        menu->addSeparator();
+        // The page itself, as air/OS's menu.
+        const std::string url = info.tab->url();
+        if (summit::IsBookmarkableURL(url))
+            menu->addAction(browser().isBookmarked(url) ? QStringLiteral("Remove Bookmark") : QStringLiteral("Bookmark This Page"), m_bookmark, &QAction::trigger);
+        if (!m_model->isPrivate() && summit::IsReadingListURL(url))
+            menu->addAction(QStringLiteral("Add to Reading List"), m_addReadingList, &QAction::trigger);
+        if (!url.empty())
+            menu->addAction(QStringLiteral("Copy Page Address"), this, [address = qt(url)] { QGuiApplication::clipboard()->setText(address); });
+        if (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0)
+            menu->addAction(QStringLiteral("Copy Clean Link"), this, [clean = qt(browser().protections().cleanForSharing(url))] {
+                QGuiApplication::clipboard()->setText(clean);
+            });
+        menu->addAction(QStringLiteral("Select All"), this, editing(WEBKIT_EDITING_COMMAND_SELECT_ALL));
+        menu->addSeparator();
+        menu->addAction(QIcon::fromTheme(QStringLiteral("document-save-as")), QStringLiteral("Save Page As…"), this, [this] { browser().savePageIn(*m_model); });
+        menu->addAction(QIcon::fromTheme(QStringLiteral("document-print")), QStringLiteral("Print…"), this, [this] {
             if (auto* tab = selectedTab())
-                browser().reload(*tab);
+                printTab(*tab, 0);
         });
         menu->addAction(m_viewSource);
         menu->addSeparator();
@@ -2913,6 +3044,147 @@ void BrowserWindow::updateBookmarksBar()
             }
         }
     }
+}
+
+void BrowserWindow::printTab(Tab& tab, uint64_t frame)
+{
+    // As air/OS's Print…: Qt's print dialog (printer, paper, copies, pages),
+    // then the engine's PDF of the page on that paper, given to CUPS (lp) or
+    // written where "Print to File" says.
+    auto printer = std::make_shared<QPrinter>(QPrinter::HighResolution);
+    printer->setDocName(QString::fromStdString(tab.title()));
+    QPrintDialog dialog(printer.get(), this);
+    dialog.setWindowTitle(QStringLiteral("Print"));
+    dialog.setOptions(QAbstractPrintDialog::PrintToFile | QAbstractPrintDialog::PrintPageRange | QAbstractPrintDialog::PrintCollateCopies
+        | QAbstractPrintDialog::PrintShowPageSize);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const QPageLayout layout = printer->pageLayout();
+    const QRectF full = layout.fullRectPoints();
+    const QMarginsF margins = layout.margins(QPageLayout::Point);
+    summit::desktop::Browser::Paper paper;
+    paper.width = full.width();
+    paper.height = full.height();
+    paper.top = margins.top();
+    paper.right = margins.right();
+    paper.bottom = margins.bottom();
+    paper.left = margins.left();
+    QPointer<BrowserWindow> self(this);
+    browser().printToPDF(tab, frame, paper, false, [self, printer](std::string pdf, unsigned) {
+        if (!self)
+            return;
+        if (pdf.empty()) {
+            self->showNotice(QStringLiteral("The page could not be printed."));
+            return;
+        }
+        if (printer->outputFormat() == QPrinter::PdfFormat && !printer->outputFileName().isEmpty()) {
+            QFile file(printer->outputFileName());
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(pdf.data(), static_cast<qint64>(pdf.size())) != static_cast<qint64>(pdf.size()))
+                self->showNotice(QStringLiteral("Could not write %1.").arg(printer->outputFileName()));
+            return;
+        }
+        auto* temporary = new QTemporaryFile(QDir::tempPath() + QStringLiteral("/summit-print-XXXXXX.pdf"));
+        if (!temporary->open() || temporary->write(pdf.data(), static_cast<qint64>(pdf.size())) != static_cast<qint64>(pdf.size())) {
+            delete temporary;
+            self->showNotice(QStringLiteral("The page could not be printed: no room for it."));
+            return;
+        }
+        temporary->flush();
+        QStringList arguments { QStringLiteral("-d"), printer->printerName(), QStringLiteral("-t"), printer->docName(),
+            QStringLiteral("-n"), QString::number(std::max(1, printer->copyCount())) };
+        if (printer->printRange() == QPrinter::PageRange && printer->fromPage() > 0)
+            arguments << QStringLiteral("-o") << QStringLiteral("page-ranges=%1-%2").arg(printer->fromPage()).arg(std::max(printer->fromPage(), printer->toPage()));
+        if (printer->collateCopies())
+            arguments << QStringLiteral("-o") << QStringLiteral("collate=true");
+        arguments << temporary->fileName();
+        auto* lp = new QProcess(self);
+        temporary->setParent(lp);
+        QObject::connect(lp, &QProcess::finished, lp, [self, lp](int code, QProcess::ExitStatus status) {
+            if ((status != QProcess::NormalExit || code) && self)
+                self->showNotice(QStringLiteral("Printing failed: %1").arg(QString::fromLocal8Bit(lp->readAllStandardError()).trimmed()));
+            lp->deleteLater();
+        });
+        QObject::connect(lp, &QProcess::errorOccurred, lp, [self, lp](QProcess::ProcessError) {
+            if (self)
+                self->showNotice(QStringLiteral("Printing needs CUPS' lp command."));
+            lp->deleteLater();
+        });
+        lp->start(QStringLiteral("lp"), arguments);
+    });
+}
+
+void BrowserWindow::editBookmark(int64_t id)
+{
+    // As air/OS's BookmarkEditor: name, address, folder, tags, keywords, description.
+    summit::desktop::Browser::BookmarkFields fields;
+    if (!id || !browser().bookmarkFields(id, fields)) {
+        showNotice(QStringLiteral("This page is not bookmarked."));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(fields.isFolder ? QStringLiteral("Edit Folder") : QStringLiteral("Edit Bookmark"));
+    auto* form = new QFormLayout(&dialog);
+    auto* name = new QLineEdit(qt(fields.title), &dialog);
+    name->setMinimumWidth(360);
+    form->addRow(QStringLiteral("Name:"), name);
+    QLineEdit* address = nullptr;
+    if (!fields.isFolder) {
+        address = new QLineEdit(qt(fields.url), &dialog);
+        form->addRow(QStringLiteral("Address:"), address);
+    }
+    auto* folder = new QComboBox(&dialog);
+    for (const auto& choice : fields.folders) {
+        folder->addItem(QString(static_cast<int>(choice.depth) * 4, QLatin1Char(' ')) + qt(choice.title), QVariant::fromValue<qlonglong>(choice.id));
+        if (choice.id == fields.folder)
+            folder->setCurrentIndex(folder->count() - 1);
+    }
+    form->addRow(QStringLiteral("Folder:"), folder);
+    auto* tags = new QLineEdit(qt(fields.tags), &dialog);
+    tags->setToolTip(QStringLiteral("Separate tags with commas. Quote a tag that contains a comma."));
+    form->addRow(QStringLiteral("Tags:"), tags);
+    QLineEdit* keywords = nullptr;
+    if (!fields.isFolder) {
+        keywords = new QLineEdit(qt(fields.keywords), &dialog);
+        keywords->setToolTip(QStringLiteral("Shortcuts to type in the address bar, separated by commas."));
+        form->addRow(QStringLiteral("Keywords:"), keywords);
+    }
+    auto* description = new QPlainTextEdit(qt(fields.description), &dialog);
+    description->setFixedHeight(80);
+    form->addRow(QStringLiteral("Description:"), description);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    fields.title = name->text().toStdString();
+    if (address)
+        fields.url = address->text().toStdString();
+    fields.folder = folder->currentData().toLongLong();
+    fields.tags = tags->text().toStdString();
+    if (keywords)
+        fields.keywords = keywords->text().toStdString();
+    fields.description = description->toPlainText().toStdString();
+    if (auto message = browser().editBookmark(fields); !message.empty())
+        showNotice(qt(message));
+}
+
+void BrowserWindow::tabGroupsChanged()
+{
+    for (auto& tab : m_model->tabs())
+        updateTab(*tab);
+    m_tabBar->update();
+}
+
+void BrowserWindow::nameGroup(int64_t id)
+{
+    const auto* group = m_model->group(id);
+    if (!group)
+        return;
+    bool ok = false;
+    const QString title = QInputDialog::getText(this, QStringLiteral("Name Group"), QStringLiteral("Group name:"), QLineEdit::Normal, qt(group->title), &ok);
+    if (ok)
+        m_model->updateGroup(id, title.toStdString(), std::nullopt, std::nullopt);
 }
 
 } // namespace summit::kde

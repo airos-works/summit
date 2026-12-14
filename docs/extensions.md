@@ -378,11 +378,14 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   `browsingData` (no passwords), page downloads in `chrome.downloads` and
   `getFileIcon`, `downloads.setUiOptions`, `proxy.settings` (no PAC),
   `management`, the window type and state, and the simple `tabs` additions
-  (autoDiscardable, successors, zoom settings, titlePreface, session values).
-- **Refused with an error extensions can catch:** tab groups, the sidebar and
+  (autoDiscardable, successors, zoom settings, titlePreface, session values),
+  and `tabs.print`, `printPreview` and `saveAsPDF(pageSettings)` (the print
+  dialog; the Save as PDF dialog, then the status Firefox answers), and tab
+  groups (`tabs.group`/`ungroup`, `tabGroups` get, query, update and move,
+  their events, and each tab's `groupId`).
+- **Refused with an error extensions can catch:** the sidebar and
   `sidePanel`, developer tools pages, `contextualIdentities` (Firefox's
-  "containers disabled" error), `tabs.hide`/`show`, `tabs.print` and split
-  views, `commands.openShortcutSettings`, and the browser-answered namespaces
+  "containers disabled" error), `tabs.hide`/`show` and split views, `commands.openShortcutSettings`, and the browser-answered namespaces
   of #393-#395 (`readingList`, `power`, `system.*`, `fontSettings`,
   `browserSettings`, `contentSettings`).
 - GNOME and KDE apply global and per-window extension colours to the toolbar,

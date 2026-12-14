@@ -1331,6 +1331,30 @@ void Extensions::syncTabs(Window* first, Tab* moved)
         }
         call({ { "op", "setWindowTabs" }, { "window", std::to_string(window->id()) }, { "pages", pages }, { "moved", movedPages }, { "highlighted", highlighted },
             { "active", std::to_string(active) }, { "focused", window == focused } });
+        // BWebKitContext::SetBrowserWindowTabGroups: each group and its
+        // tabs, in the order of their tabs (tabGroups, a tab's groupId).
+        json groups = json::array();
+        std::set<int64_t> listed;
+        for (auto& owned : window->tabs()) {
+            const int64_t id = owned->group();
+            const auto* group = id ? window->group(id) : nullptr;
+            if (!group || listed.contains(id))
+                continue;
+            listed.insert(id);
+            json groupPages = json::array();
+            for (auto& member : window->tabs())
+                if (member->group() == id)
+                    if (uint64_t page = pageOf(*member))
+                        groupPages.push_back(std::to_string(page));
+            groups.push_back({ { "id", std::to_string(id) }, { "title", group->title }, { "color", group->color }, { "collapsed", group->collapsed },
+                { "pages", groupPages } });
+        }
+        if (auto reported = groups.dump(); reported != window->fReportedGroups) {
+            auto reply = call({ { "op", "setWindowTabGroups" }, { "window", std::to_string(window->id()) }, { "groups", groups } });
+            if (reply.contains("error"))
+                g_warning("Summit: setWindowTabGroups: %s", reply.dump().c_str());
+            window->fReportedGroups = reported;
+        }
         // BWebKitContext::SetBrowserWindowProperties: windows.Window type and state.
         if (auto properties = window->type() + "/" + window->state(); properties != window->fReportedProperties) {
             call({ { "op", "setWindowProperties" }, { "window", std::to_string(window->id()) }, { "type", window->type() },
@@ -2729,7 +2753,12 @@ void Extensions::browserCommand(const json& fields)
         respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no sidebar.");
         return;
     case command::TabGroups:
-        respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no tab groups.");
+        tabGroupsCommand(fields, [this, identifier](const char* status, const std::string& data, const std::string& error) {
+            json request = { { "op", "respond" }, { "identifier", identifier }, { "status", status }, { "error", error }, { "pages", json::array() } };
+            if (!data.empty())
+                request["data"] = data;
+            call(request);
+        });
         return;
     case command::Tabs:
         tabsCommand(fields, [this, identifier](const char* status, const std::string& data, const std::string& error) {
@@ -3426,6 +3455,104 @@ void Extensions::applyProxyTo(WebKitNetworkSession* session, const std::string& 
 
 // The TABS browser command (WebKitContext.h): what extensions ask of tabs and
 // windows beyond the basic commands, as far as the Linux interfaces have it.
+void Extensions::tabGroupsCommand(const json& fields, Respond respond)
+{
+    auto method = Text(fields, "method");
+    json arguments = json::parse(Text(fields, "arguments").empty() ? "{}" : Text(fields, "arguments"), nullptr, false);
+    if (!arguments.is_object()) {
+        respond("B_BAD_VALUE", { }, "The arguments are not an object.");
+        return;
+    }
+    Window* window = windowNamed(fields, "window");
+    auto tabs = tabsNamed(fields, "page_identifier");
+    if (!window && !tabs.empty())
+        window = &tabs.front()->window();
+    if (!window) {
+        respond("B_ENTRY_NOT_FOUND", { }, "No such window.");
+        return;
+    }
+    for (Tab* tab : tabs)
+        if (&tab->window() != window) {
+            respond("B_ENTRY_NOT_FOUND", { }, "The tab is not open in this window.");
+            return;
+        }
+    int64_t groupId = 0;
+    if (auto found = arguments.find("groupId"); found != arguments.end()) {
+        if (found->is_number())
+            groupId = found->get<int64_t>();
+        else if (found->is_string())
+            groupId = static_cast<int64_t>(ParseUnsigned(found->get<std::string>()));
+    }
+    if (groupId && !window->group(groupId)) {
+        respond("B_ENTRY_NOT_FOUND", { }, "No group with id: " + std::to_string(groupId) + ".");
+        return;
+    }
+    if (method == "group") {
+        if (tabs.empty()) {
+            respond("B_BAD_VALUE", { }, "You must specify at least one tab.");
+            return;
+        }
+        const int64_t result = window->groupTabs(tabs, groupId);
+        if (!result) {
+            respond("B_ERROR", { }, "The tabs could not be grouped.");
+            return;
+        }
+        respond("B_OK", json { { "groupId", result } }.dump(), { });
+        return;
+    }
+    if (method == "ungroup") {
+        window->ungroupTabs(tabs);
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (!groupId) {
+        respond("B_BAD_VALUE", { }, "A group is needed.");
+        return;
+    }
+    if (method == "update") {
+        std::optional<std::string> title, color;
+        std::optional<bool> collapsed;
+        if (auto found = arguments.find("title"); found != arguments.end() && found->is_string())
+            title = found->get<std::string>();
+        if (auto found = arguments.find("color"); found != arguments.end() && found->is_string())
+            color = found->get<std::string>();
+        if (auto found = arguments.find("collapsed"); found != arguments.end() && found->is_boolean())
+            collapsed = found->get<bool>();
+        window->updateGroup(groupId, title, color, collapsed);
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "move") {
+        const int index = arguments.value("index", -1);
+        if (Window* target = windowNamed(fields, "target_window"); target && target != window) {
+            // To another window: the group's tabs, in order, into a new
+            // group there with the same title and colour.
+            const auto* group = window->group(groupId);
+            const std::string title = group->title, color = group->color;
+            std::vector<Tab*> moving;
+            for (auto& tab : window->tabs())
+                if (tab->group() == groupId)
+                    moving.push_back(tab.get());
+            size_t position = index < 0 ? target->tabs().size() : static_cast<size_t>(index);
+            std::vector<Tab*> moved;
+            for (Tab* tab : moving) {
+                if (!fBrowser.transferTab(*tab, *target, std::min(position, target->tabs().size())))
+                    continue;
+                moved.push_back(tab);
+                ++position;
+            }
+            if (!moved.empty())
+                target->groupTabs(moved, 0, title, color);
+            respond("B_OK", "null", { });
+            return;
+        }
+        window->moveGroup(groupId, index);
+        respond("B_OK", "null", { });
+        return;
+    }
+    respond("B_NOT_SUPPORTED", { }, "Unknown tab group request.");
+}
+
 void Extensions::tabsCommand(const json& fields, Respond respond)
 {
     auto method = Text(fields, "method");
@@ -3496,8 +3623,79 @@ void Extensions::tabsCommand(const json& fields, Respond respond)
         respond("B_NOT_SUPPORTED", { }, "Summit for Linux cannot hide tabs.");
         return;
     }
-    if (method == "print" || method == "printPreview" || method == "saveAsPDF") {
-        respond("B_NOT_SUPPORTED", { }, "Summit for Linux cannot print pages yet.");
+    if (method == "print" || method == "printPreview") {
+        // As air/OS's and Firefox's: the shown tab, in the print dialog (which previews it).
+        Tab* tab = !views.empty() ? views.front() : window ? window->selected() : nullptr;
+        if (!tab || !tab->window().delegate()) {
+            respond("B_ENTRY_NOT_FOUND", { }, "No such tab.");
+            return;
+        }
+        if (tab->window().selected() != tab)
+            tab->window().select(*tab);
+        tab->window().delegate()->printTab(*tab, 0);
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "saveAsPDF") {
+        // Firefox's tabs.saveAsPDF(pageSettings): asks where, then answers
+        // {status: saved, replaced, canceled, not_saved or not_replaced}.
+        Tab* tab = !views.empty() ? views.front() : window ? window->selected() : nullptr;
+        if (!tab || !tab->view() || !tab->window().delegate()) {
+            respond("B_NOT_ALLOWED", { }, "The tab has no page to save.");
+            return;
+        }
+        const json settings = arguments.contains("pageSettings") && arguments["pageSettings"].is_object() ? arguments["pageSettings"] : json::object();
+        auto number = [&](const char* name, double fallback) {
+            auto found = settings.find(name);
+            return found != settings.end() && found->is_number() && std::isfinite(found->get<double>()) ? found->get<double>() : fallback;
+        };
+        // Inches (paperSizeUnit 0) or millimetres (1); margins in inches.
+        const double unit = settings.value("paperSizeUnit", 0) == 1 ? 72.0 / 25.4 : 72.0;
+        Browser::Paper paper = Browser::defaultPaper();
+        if (const double width = number("paperWidth", 0) * unit; width >= 72 && width <= 14400)
+            paper.width = width;
+        if (const double height = number("paperHeight", 0) * unit; height >= 72 && height <= 14400)
+            paper.height = height;
+        if (settings.value("orientation", 0) == 1 && paper.width < paper.height)
+            std::swap(paper.width, paper.height);
+        auto margin = [&](const char* name) { return std::clamp(number(name, 0.5) * 72.0, 0.0, 720.0); };
+        paper.top = margin("marginTop");
+        paper.right = margin("marginRight");
+        paper.bottom = margin("marginBottom");
+        paper.left = margin("marginLeft");
+        const bool backgrounds = settings.value("showBackgroundColors", false) || settings.value("showBackgroundImages", false);
+        std::string name = tab->title().empty() ? std::string("page") : tab->title();
+        for (char& c : name)
+            if (c == '/' || c == '\\' || c == ':')
+                c = '-';
+        const uint64_t tabID = tab->id(), windowID = tab->window().id();
+        auto& browser = fBrowser;
+        tab->window().delegate()->chooseFile("Save as PDF", true, name.substr(0, 100) + ".pdf",
+            [&browser, tabID, windowID, paper, backgrounds, respond](const std::string& path) {
+                if (path.empty()) {
+                    respond("B_OK", R"({"status":"canceled"})", { });
+                    return;
+                }
+                Tab* tab = nullptr;
+                for (auto& window : browser.windows())
+                    if (window->id() == windowID)
+                        tab = window->find(tabID);
+                if (!tab) {
+                    respond("B_OK", R"({"status":"not_saved"})", { });
+                    return;
+                }
+                const bool replaces = g_file_test(path.c_str(), G_FILE_TEST_EXISTS);
+                browser.printToPDF(*tab, 0, paper, backgrounds, [path, replaces, respond](std::string pdf, unsigned) {
+                    bool saved = false;
+                    if (!pdf.empty()) {
+                        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                        file << pdf;
+                        saved = static_cast<bool>(file.flush());
+                    }
+                    const char* status = saved ? (replaces ? "replaced" : "saved") : (replaces ? "not_replaced" : "not_saved");
+                    respond("B_OK", std::string(R"({"status":")") + status + "\"}", { });
+                });
+            });
         return;
     }
     if (method == "split" || method == "unsplit") {

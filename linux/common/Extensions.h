@@ -269,6 +269,8 @@ private:
     void browsingDataCommand(const nlohmann::json& fields, Respond);
     void downloadsUICommand(const nlohmann::json& fields, Respond);
     void tabsCommand(const nlohmann::json& fields, Respond);
+    // tabs.group/ungroup and tabGroups.update/move, as air/OS's TabGroupsCommand.
+    void tabGroupsCommand(const nlohmann::json& fields, Respond);
     nlohmann::json managementInfo(const Installed&) const;
     void setEnabled(const std::string& identifier, bool enabled, std::function<void(bool done)>);
     void reportExtensionChange(const char* event, const Installed&);

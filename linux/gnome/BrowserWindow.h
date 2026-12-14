@@ -64,6 +64,11 @@ public:
     void setWindowSize(double width, double height) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
     void aidsChanged() override;
+    void printTab(desktop::Tab&, uint64_t frame) override;
+    // The shield panel's View Certificate (BrowserWindowShield.cpp).
+    void showCertificate(desktop::Tab&);
+    // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).
+    void editBookmark(int64_t id);
     void downloadsChanged() override;
     void downloadStarted() override;
     void tabPinnedChanged(summit::desktop::Tab&) override;
@@ -97,6 +102,9 @@ private:
     GtkWidget* webWidget(const summit::desktop::Tab&) const;
     // Tab tiling (#336): the tile area shows the selected tab's tiling.
     void tilingChanged() override;
+    void tabGroupsChanged() override;
+    // Name Group… (as air/OS's): asks for the group's title.
+    void nameGroup(int64_t id);
     summit::TileRect tileAreaRect() const override;
     void applyTiling();
     // A tab dragged from the strip onto the page (as air/OS): the panel shows
@@ -159,6 +167,11 @@ private:
     GtkWidget* fTabView = nullptr; // AdwTabView
     GtkWidget* fTileArea = nullptr; // SummitTileArea over it while tiles show
     GMenu* fTileWithMenu = nullptr; // the tab menu's Tile with ▸
+    GMenu* fGroupMenu = nullptr; // the tab menu's Add Tab to Group ▸
+    GMenu* fBookmarksMenu = nullptr; // the main menu's Bookmarks ▸, filled as it opens
+    GMenu* fReadingMenu = nullptr; // the main menu's Reading List ▸, filled as it opens
+    void fillMainMenus();
+    GMenu* fGroupSection = nullptr; // the tab menu's group items, for a grouped tab
     GtkWidget* fTileDropPanel = nullptr; // "Drop to tile", over the page
     GtkWidget* fContainerChip = nullptr; // the selected tab's container (#528)
     uint64_t fTileDropTab = 0, fTileDropAnchor = 0; // a drop to apply

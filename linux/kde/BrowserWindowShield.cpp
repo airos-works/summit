@@ -7,6 +7,9 @@
 // Forget This Site.
 #include "BrowserWindow.h"
 
+#include <QPlainTextEdit>
+#include <QDialogButtonBox>
+#include <QDialog>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
@@ -131,6 +134,18 @@ void BrowserWindow::showShieldPanel()
     label(qt(site), true);
     m_shieldSummary = label(Summary(*tab, site));
     m_shieldPanelSite = site;
+    // The page's certificate, as air/OS's Connection security window.
+    if (tab->url().rfind("https://", 0) == 0) {
+        auto* certificate = new QPushButton(QIcon::fromTheme(QStringLiteral("security-high")), QStringLiteral("View Certificate…"), panel);
+        certificate->setFlat(true);
+        layout->addWidget(certificate, 0, Qt::AlignLeft);
+        const uint64_t id = tab->id();
+        connect(certificate, &QPushButton::clicked, this, [this, panel, id] {
+            panel->close();
+            if (Tab* tab = m_model->find(id))
+                showCertificate(*tab);
+        });
+    }
     if (!browser().shieldEditable(*tab)) {
         label(QStringLiteral("The site's choices are made in a normal window."));
         show();
@@ -272,6 +287,32 @@ void BrowserWindow::showShieldPanel()
     auto* note = label(QStringLiteral("Changes apply as the page loads again."));
     note->setEnabled(false);
     show();
+}
+
+void BrowserWindow::showCertificate(Tab& tab)
+{
+    auto summary = browser().certificateSummary(tab);
+    if (summary.heading.empty()) {
+        showNotice(QStringLiteral("This page has no certificate."));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Connection security — Summit"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* heading = new QLabel(QString::fromStdString(summary.heading), &dialog);
+    QFont font = heading->font();
+    font.setBold(true);
+    heading->setFont(font);
+    layout->addWidget(heading);
+    auto* text = new QPlainTextEdit(QString::fromStdString(summary.text), &dialog);
+    text->setReadOnly(true);
+    text->setMinimumSize(430, 260);
+    layout->addWidget(text);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.resize(570, 410);
+    dialog.exec();
 }
 
 } // namespace summit::kde

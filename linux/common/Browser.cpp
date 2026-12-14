@@ -34,6 +34,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <langinfo.h>
 #include <iterator>
 #include <sstream>
 
@@ -41,6 +42,9 @@
 extern "C" void webkit_summit_hardened_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // A session's network settings, its secure DNS (#484, NetworkProcess/soup/SummitSecureDNSSoup.cpp).
 extern "C" void webkit_summit_network_session_set_network_settings(WebKitNetworkSession*, const char* settingsJSON);
+extern "C" void webkit_summit_web_view_print_to_pdf(WebKitWebView*, guint64 frame, double width, double height, double top, double right,
+    double bottom, double left, gboolean backgrounds, void (*callback)(GBytes* pdf, guint pageCount, gpointer), gpointer userData);
+extern "C" void webkit_summit_set_print_handler(void (*handler)(WebKitWebView*, guint64 frame, gpointer), gpointer userData);
 // Tor windows (#556): the session's every request through tor's SOCKS port
 // (core tor::EngineSettingsJSON), and its fingerprinting protection.
 extern "C" void webkit_summit_network_session_set_tor(WebKitNetworkSession*, const char* settingsJSON);
@@ -298,6 +302,9 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
             index = *position + 1;
     }
     Tab& inserted = fBrowser->insertTab(*this, std::move(tab), index, select);
+    // Opened between two tabs of a group: in it.
+    if (!fGroups.empty())
+        normalizeGroups();
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
     if (select && !fTor && (url.empty() || url == "about:blank") && fDelegate)
         fDelegate->focusAddressField();
@@ -417,7 +424,10 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
                 selectAfterRemoval(*next);
         }
     }
+    const bool grouped = owned->fGroup;
     owned.reset();
+    if (grouped)
+        normalizeGroups();
     if (neighbour && fDelegate)
         fDelegate->tilingChanged();
     fBrowser->tabsChanged();
@@ -513,9 +523,309 @@ void Window::move(Tab& tab, size_t index)
     fTabs.insert(fTabs.begin() + index, std::move(owned));
     if (fDelegate)
         fDelegate->tabMoved(tab, index);
+    // A grouped tab dragged out of its group leaves it; one dragged into
+    // the middle of a group joins it.
+    if (!fGroups.empty())
+        normalizeGroups();
     if (fBrowser->fExtensions)
         fBrowser->fExtensions->syncTabs(this, &tab);
     fBrowser->saveSoon();
+}
+
+// ---------------------------------------------------------------- tab groups
+
+namespace {
+int64_t gNextTabGroup = 1;
+}
+
+bool IsTabGroupColor(const std::string& name)
+{
+    return std::any_of(std::begin(kTabGroupColors), std::end(kTabGroupColors), [&](const auto& color) { return name == color.name; });
+}
+
+unsigned TabGroupRGB(const std::string& name)
+{
+    for (const auto& color : kTabGroupColors)
+        if (name == color.name)
+            return color.rgb;
+    return kTabGroupColors[0].rgb;
+}
+
+const Window::TabGroup* Window::group(int64_t id) const
+{
+    for (const auto& group : fGroups)
+        if (group.id == id)
+            return &group;
+    return nullptr;
+}
+
+void Window::groupsChanged()
+{
+    normalizeGroups();
+    if (fDelegate)
+        fDelegate->tabGroupsChanged();
+    if (fBrowser->fExtensions)
+        fBrowser->fExtensions->syncTabs(this, nullptr);
+    fBrowser->tabsChanged();
+    fBrowser->saveSoon();
+}
+
+void Window::normalizeGroups()
+{
+    if (fGroupsBusy)
+        return;
+    bool changed = false;
+    auto clear = [&](Tab& tab) {
+        if (tab.fGroup) {
+            tab.fGroup = 0;
+            changed = true;
+        }
+    };
+    for (auto& tab : fTabs)
+        if (tab->fPinned || (tab->fGroup && !group(tab->fGroup)))
+            clear(*tab);
+    // A tab put between two tabs of a group (a link opened there) joins it.
+    for (size_t i = 1; i + 1 < fTabs.size(); ++i)
+        if (!fTabs[i]->fGroup && !fTabs[i]->fPinned && fTabs[i - 1]->fGroup && fTabs[i - 1]->fGroup == fTabs[i + 1]->fGroup) {
+            fTabs[i]->fGroup = fTabs[i - 1]->fGroup;
+            changed = true;
+        }
+    // A group's tabs stay together: its longest run keeps it.
+    for (const auto& group : fGroups) {
+        size_t bestStart = 0, bestLength = 0;
+        for (size_t i = 0; i < fTabs.size();) {
+            if (fTabs[i]->fGroup != group.id) {
+                ++i;
+                continue;
+            }
+            size_t end = i;
+            while (end < fTabs.size() && fTabs[end]->fGroup == group.id)
+                ++end;
+            if (end - i > bestLength)
+                bestStart = i, bestLength = end - i;
+            i = end;
+        }
+        for (size_t i = 0; i < fTabs.size(); ++i)
+            if (fTabs[i]->fGroup == group.id && (i < bestStart || i >= bestStart + bestLength))
+                clear(*fTabs[i]);
+    }
+    const size_t before = fGroups.size();
+    std::erase_if(fGroups, [&](const TabGroup& group) {
+        return std::none_of(fTabs.begin(), fTabs.end(), [&](const auto& tab) { return tab->fGroup == group.id; });
+    });
+    if ((changed || before != fGroups.size()) && fDelegate)
+        fDelegate->tabGroupsChanged();
+}
+
+void Window::applyOrder(const std::vector<Tab*>& order)
+{
+    // Each in its place in turn: those before it already are.
+    for (size_t i = 0; i < order.size() && i < fTabs.size(); ++i)
+        if (fTabs[i].get() != order[i])
+            move(*order[i], i);
+}
+
+int64_t Window::groupTabs(const std::vector<Tab*>& tabs, int64_t groupId, const std::string& title, const std::string& color)
+{
+    std::vector<Tab*> moving;
+    for (Tab* tab : tabs)
+        if (tab && &tab->window() == this && std::find(moving.begin(), moving.end(), tab) == moving.end())
+            moving.push_back(tab);
+    if (moving.empty() || (groupId && !group(groupId)))
+        return 0;
+    fGroupsBusy = true;
+    // Pinned tabs are unpinned first, as in Chrome.
+    for (Tab* tab : moving)
+        if (tab->fPinned)
+            fBrowser->setPinned(*tab, false);
+    // Where they go among the other tabs.
+    std::vector<Tab*> rest;
+    size_t before = 0;
+    bool seenFirst = false;
+    for (auto& tab : fTabs) {
+        if (tab.get() == moving.front())
+            seenFirst = true;
+        if (std::find(moving.begin(), moving.end(), tab.get()) != moving.end())
+            continue;
+        rest.push_back(tab.get());
+        if (!seenFirst)
+            ++before;
+    }
+    const size_t pinned = std::count_if(rest.begin(), rest.end(), [](Tab* tab) { return tab->fPinned; });
+    size_t position = before;
+    const bool joining = groupId != 0;
+    if (!groupId) {
+        // A new group, in the first colour no group of the window has.
+        groupId = gNextTabGroup++;
+        std::string chosen = IsTabGroupColor(color) ? color : std::string();
+        for (size_t i = 0; chosen.empty() && i < std::size(kTabGroupColors); ++i)
+            if (std::none_of(fGroups.begin(), fGroups.end(), [&](const TabGroup& existing) { return existing.color == kTabGroupColors[i].name; }))
+                chosen = kTabGroupColors[i].name;
+        if (chosen.empty())
+            chosen = kTabGroupColors[fGroups.size() % std::size(kTabGroupColors)].name;
+        fGroups.push_back({ groupId, title, chosen, false });
+    } else {
+        // After the group's last tab.
+        for (size_t i = 0; i < rest.size(); ++i)
+            if (rest[i]->fGroup == groupId)
+                position = i + 1;
+    }
+    position = std::clamp(position, std::min(pinned, rest.size()), rest.size());
+    // Not into the middle of another group: after it.
+    if (!joining)
+        while (position > pinned && position < rest.size() && rest[position - 1]->fGroup && rest[position - 1]->fGroup == rest[position]->fGroup)
+            ++position;
+    for (Tab* tab : moving)
+        tab->fGroup = groupId;
+    rest.insert(rest.begin() + position, moving.begin(), moving.end());
+    applyOrder(rest);
+    fGroupsBusy = false;
+    groupsChanged();
+    return groupId;
+}
+
+void Window::ungroupTabs(const std::vector<Tab*>& tabs)
+{
+    bool changed = false;
+    fGroupsBusy = true;
+    for (Tab* tab : tabs) {
+        if (!tab || &tab->window() != this || !tab->fGroup)
+            continue;
+        // To the place after its group, so that the group stays together.
+        const int64_t id = tab->fGroup;
+        size_t last = 0;
+        for (size_t i = 0; i < fTabs.size(); ++i)
+            if (fTabs[i]->fGroup == id)
+                last = i;
+        tab->fGroup = 0;
+        move(*tab, last);
+        changed = true;
+    }
+    fGroupsBusy = false;
+    if (changed)
+        groupsChanged();
+}
+
+bool Window::updateGroup(int64_t id, std::optional<std::string> title, std::optional<std::string> color, std::optional<bool> collapsed)
+{
+    auto found = std::find_if(fGroups.begin(), fGroups.end(), [&](const TabGroup& group) { return group.id == id; });
+    if (found == fGroups.end())
+        return false;
+    if (title)
+        found->title = *title;
+    if (color && IsTabGroupColor(*color))
+        found->color = *color;
+    if (collapsed)
+        found->collapsed = *collapsed;
+    groupsChanged();
+    return true;
+}
+
+void Window::ungroupAll(int64_t id)
+{
+    for (auto& tab : fTabs)
+        if (tab->fGroup == id)
+            tab->fGroup = 0;
+    groupsChanged();
+}
+
+void Window::closeGroup(int64_t id)
+{
+    std::vector<uint64_t> closing;
+    for (auto& tab : fTabs)
+        if (tab->fGroup == id)
+            closing.push_back(tab->id());
+    for (uint64_t tab : closing)
+        if (Tab* found = find(tab))
+            close(*found);
+}
+
+Tab* Window::newTabInGroup(int64_t id)
+{
+    if (!group(id))
+        return nullptr;
+    Tab* last = nullptr;
+    for (auto& tab : fTabs)
+        if (tab->fGroup == id)
+            last = tab.get();
+    fGroupsBusy = true;
+    Tab& tab = newTab({}, true, last);
+    tab.fGroup = id;
+    fGroupsBusy = false;
+    updateGroup(id, std::nullopt, std::nullopt, false);
+    return &tab;
+}
+
+void Window::moveGroup(int64_t id, int index)
+{
+    std::vector<Tab*> moving, rest;
+    for (auto& tab : fTabs)
+        (tab->fGroup == id ? moving : rest).push_back(tab.get());
+    if (moving.empty())
+        return;
+    const size_t pinned = std::count_if(rest.begin(), rest.end(), [](Tab* tab) { return tab->fPinned; });
+    size_t position = index < 0 ? rest.size() : std::clamp<size_t>(static_cast<size_t>(index), pinned, rest.size());
+    // Not into the middle of another group: after it.
+    while (position > pinned && position < rest.size() && rest[position - 1]->fGroup && rest[position - 1]->fGroup == rest[position]->fGroup)
+        ++position;
+    rest.insert(rest.begin() + position, moving.begin(), moving.end());
+    fGroupsBusy = true;
+    applyOrder(rest);
+    fGroupsBusy = false;
+    groupsChanged();
+}
+
+std::string Window::tileGroup(int64_t id)
+{
+    std::vector<Tab*> tabs;
+    for (auto& tab : fTabs)
+        if (tab->fGroup == id)
+            tabs.push_back(tab.get());
+    if (tabs.size() < 2)
+        return "The group has only one tab.";
+    const bool cut = tabs.size() > summit::kMaxTiles;
+    if (cut)
+        tabs.resize(summit::kMaxTiles);
+    Tab* selected = std::find(tabs.begin(), tabs.end(), fSelected) != tabs.end() ? fSelected : tabs.front();
+    for (Tab* tab : tabs)
+        untile(*tab);
+    for (size_t i = 1; i < tabs.size(); ++i)
+        if (auto error = tile(*tabs[i], *tabs[i - 1], summit::TileSide::Right); !error.empty())
+            return error;
+    if (tabs.size() > 2)
+        arrangeTiling(*tabs.front(), summit::TileArrangement::Grid);
+    select(*selected);
+    return cut ? "The group's first four tabs are tiled: a tiling has at most four." : std::string();
+}
+
+void Window::sessionGroups(std::vector<summit::WindowSession::TabGroup>& groups, std::vector<uint32_t>& tabGroups) const
+{
+    groups.clear();
+    tabGroups.clear();
+    std::map<int64_t, uint32_t> index;
+    for (const auto& group : fGroups) {
+        groups.push_back({ group.title, group.color, group.collapsed });
+        index[group.id] = static_cast<uint32_t>(groups.size());
+    }
+    for (const auto& tab : fTabs)
+        tabGroups.push_back(tab->fGroup && index.contains(tab->fGroup) ? index[tab->fGroup] : 0);
+    if (groups.empty())
+        tabGroups.clear();
+}
+
+void Window::restoreGroups(const std::vector<summit::WindowSession::TabGroup>& groups, const std::vector<uint32_t>& tabGroups)
+{
+    if (groups.empty())
+        return;
+    std::vector<int64_t> ids;
+    for (const auto& saved : groups) {
+        ids.push_back(gNextTabGroup++);
+        fGroups.push_back({ ids.back(), saved.title, IsTabGroupColor(saved.color) ? saved.color : std::string("grey"), saved.collapsed });
+    }
+    for (size_t i = 0; i < fTabs.size() && i < tabGroups.size(); ++i)
+        if (tabGroups[i] && tabGroups[i] <= ids.size())
+            fTabs[i]->fGroup = ids[tabGroups[i] - 1];
+    groupsChanged();
 }
 
 // ---------------------------------------------------------------- tab tiling (#336)
@@ -973,6 +1283,16 @@ std::string Browser::open(WPEDisplay* display)
     fProfileWritable = load.writable;
     summit::SetSearchEngine(fProfile.searchEngine, fProfile.searchEngineFallback);
     applyMediaAids(true);
+    // window.print(): the tab's window prints it (printTab).
+    webkit_summit_set_print_handler(+[](WebKitWebView* view, guint64 frame, gpointer data) {
+        auto* self = static_cast<Browser*>(data);
+        for (auto& window : self->fWindows)
+            for (auto& tab : window->tabs())
+                if (tab->fView == view && window->fDelegate) {
+                    window->fDelegate->printTab(*tab, frame);
+                    return;
+                }
+    }, this);
     if (!load.error.empty())
         g_warning("Summit: profile: %s%s%s", load.error.c_str(), load.restoredFrom.empty() ? "" : "; restored ", load.restoredFrom.c_str());
     fMaxLivePages = LivePageBudget();
@@ -1722,6 +2042,7 @@ void Browser::saveSession()
                 ++session.pinned;
         }
         session.tilings = window->sessionTilings();
+        window->sessionGroups(session.groups, session.tabGroups);
         windows.push_back(std::move(session));
     }
     fProfile.windows = std::move(windows);
@@ -2609,6 +2930,12 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     tab.fWindow = &target;
     tab.fHighlighted = false;
     tab.fPinned = false;
+    // Out of its group (which goes when this was its last tab); dropped
+    // between two of the target's grouped tabs, into theirs.
+    const bool wasGrouped = tab.fGroup;
+    tab.fGroup = 0;
+    if (wasGrouped)
+        source.normalizeGroups();
     size_t pinned = std::count_if(target.fTabs.begin(), target.fTabs.end(), [](auto& other) { return other->fPinned; });
     index = std::clamp(index, pinned, target.fTabs.size());
     target.fTabs.insert(target.fTabs.begin() + index, std::move(owned));
@@ -2617,6 +2944,8 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
         if (tab.fView)
             target.fDelegate->pageCreated(tab);
     }
+    if (!target.fGroups.empty())
+        target.normalizeGroups();
     if (source.fTabs.empty() && source.fDelegate)
         source.fDelegate->requestClose();
     tabsChanged();
@@ -2986,6 +3315,57 @@ void Browser::deleteBookmark(int64_t id)
     bookmarksEdited();
 }
 
+bool Browser::bookmarkFields(int64_t id, BookmarkFields& fields)
+{
+    const auto& bookmarks = fProfile.bookmarks;
+    const auto* node = bookmarks.Find(id);
+    const auto* parent = bookmarks.Parent(id);
+    if (!node || !parent || node->separator)
+        return false;
+    fields.id = id;
+    fields.folder = parent->id;
+    fields.isFolder = node->folder;
+    fields.title = node->title;
+    fields.url = node->url;
+    fields.tags = summit::BookmarkTagsText(node->metadata.tags);
+    fields.keywords = summit::BookmarkKeywordsText(node->metadata.keywords);
+    fields.description = node->metadata.description;
+    // A folder cannot go inside itself.
+    fields.folders = bookmarks.Folders(node->folder ? id : 0);
+    return true;
+}
+
+int64_t Browser::bookmarkOf(const Tab& tab) const
+{
+    const auto* node = fProfile.bookmarks.FindURL(tab.fUrl);
+    return node ? node->id : 0;
+}
+
+std::string Browser::editBookmark(const BookmarkFields& fields)
+{
+    auto& bookmarks = fProfile.bookmarks;
+    const auto* node = bookmarks.Find(fields.id);
+    if (!node)
+        return "The bookmark is gone.";
+    const bool isFolder = node->folder;
+    const std::string url = isFolder ? std::string() : summit::NormalizeBookmarkAddress(fields.url);
+    if (!isFolder && url.empty())
+        return "That address cannot be bookmarked.";
+    summit::BookmarkMetadata metadata;
+    metadata.description = fields.description;
+    metadata.tags = summit::ParseBookmarkTags(fields.tags);
+    metadata.keywords = isFolder ? node->metadata.keywords : summit::EditBookmarkKeywords(node->metadata.keywords, fields.keywords);
+    bool changed = bookmarks.Edit(fields.id, fields.title, url);
+    changed = bookmarks.SetMetadata(fields.id, metadata) || changed;
+    if (const auto* parent = bookmarks.Parent(fields.id); parent && parent->id != fields.folder)
+        changed = bookmarks.Move(fields.id, fields.folder, summit::kBookmarkEnd) || changed;
+    if (!changed)
+        return { };
+    saveProfile();
+    bookmarksEdited();
+    return isFolder ? "Folder saved" : "Bookmark saved";
+}
+
 void Browser::openFolderInTabs(Window& window, int64_t folder)
 {
     const auto* node = fProfile.bookmarks.Find(folder);
@@ -3024,6 +3404,37 @@ bool Browser::toggleBookmark(const Tab& tab)
     saveProfile();
     bookmarksEdited();
     return bookmarked;
+}
+
+std::string Browser::bookmarkLink(const std::string& url, const std::string& title)
+{
+    if (!summit::IsBookmarkableURL(url))
+        return "This address can't be bookmarked.";
+    if (fProfile.bookmarks.Contains(url))
+        return "Already bookmarked";
+    summit::PageRecord page;
+    page.url = url;
+    // Up to 200 characters of the link's text, as air/OS's.
+    g_autofree char* shortened = g_utf8_make_valid(title.c_str(), -1);
+    std::string text = shortened;
+    if (g_utf8_strlen(text.c_str(), -1) > 200) {
+        g_autofree char* cut = g_utf8_substring(text.c_str(), 0, 200);
+        text = cut;
+    }
+    page.title = text;
+    fProfile.AddBookmark(page, false);
+    saveProfile();
+    bookmarksEdited();
+    return "Bookmarked";
+}
+
+Window* Browser::openInPrivateWindow(const std::string& url)
+{
+    Window* window = windowFactory ? windowFactory(true) : nullptr;
+    if (!window)
+        return nullptr;
+    window->newTab(url);
+    return window;
 }
 
 std::pair<size_t, std::string> Browser::bookmarkTabs(const Window& window)
@@ -3110,6 +3521,164 @@ Window* LiveWindow(Browser& browser, uint64_t id)
     return nullptr;
 }
 } // namespace
+
+Browser::Paper Browser::defaultPaper()
+{
+    Paper paper;
+    // glibc's LC_PAPER, in millimetres: US Letter where the locale says so.
+#ifdef _NL_PAPER_WIDTH
+    const auto width = static_cast<int>(reinterpret_cast<intptr_t>(nl_langinfo(_NL_PAPER_WIDTH)));
+    const auto height = static_cast<int>(reinterpret_cast<intptr_t>(nl_langinfo(_NL_PAPER_HEIGHT)));
+    if (width == 216 && height == 279) {
+        paper.width = 612;
+        paper.height = 792;
+    }
+#endif
+    return paper;
+}
+
+void Browser::printToPDF(Tab& tab, uint64_t frame, const Paper& paper, bool backgrounds, std::function<void(std::string, unsigned)> done)
+{
+    if (!tab.fView) {
+        done({}, 0);
+        return;
+    }
+    auto* callback = new std::function<void(std::string, unsigned)>(std::move(done));
+    webkit_summit_web_view_print_to_pdf(tab.fView, frame, paper.width, paper.height, paper.top, paper.right, paper.bottom, paper.left, backgrounds,
+        +[](GBytes* pdf, guint pages, gpointer data) {
+            std::unique_ptr<std::function<void(std::string, unsigned)>> done(static_cast<std::function<void(std::string, unsigned)>*>(data));
+            gsize size = 0;
+            const auto* bytes = pdf ? static_cast<const char*>(g_bytes_get_data(pdf, &size)) : nullptr;
+            (*done)(bytes ? std::string(bytes, size) : std::string(), pages);
+        }, callback);
+}
+
+void Browser::savePageAsPDF(Window& window)
+{
+    auto* tab = window.selected();
+    if (!tab || !window.fDelegate)
+        return;
+    const uint64_t windowID = window.id(), tabID = tab->id();
+    std::string name = tab->fTitle.empty() ? std::string("page") : tab->fTitle;
+    for (char& c : name)
+        if (c == '/' || c == '\\' || c == ':')
+            c = '-';
+    window.fDelegate->chooseFile("Save as PDF", true, name.substr(0, 100) + ".pdf", [this, windowID, tabID](const std::string& path) {
+        auto* window = LiveWindow(*this, windowID);
+        Tab* tab = window ? window->find(tabID) : nullptr;
+        if (!tab || path.empty())
+            return;
+        printToPDF(*tab, 0, defaultPaper(), true, [this, windowID, path](std::string pdf, unsigned pages) {
+            auto* window = LiveWindow(*this, windowID);
+            std::string message;
+            if (pdf.empty())
+                message = "The page could not be made into a PDF.";
+            else {
+                std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                file << pdf;
+                message = file.flush() ? "Saved " + std::to_string(pages) + (pages == 1 ? " page to " : " pages to ") + path + "."
+                                       : "Could not write " + path + ": " + std::strerror(errno);
+            }
+            if (window && window->fDelegate)
+                window->fDelegate->notice(message);
+        });
+    });
+}
+
+void Browser::savePageIn(Window& window)
+{
+    auto* tab = window.selected();
+    if (!tab || !tab->fView || !window.fDelegate)
+        return;
+    WebKitWebResource* resource = webkit_web_view_get_main_resource(tab->fView);
+    WebKitURIResponse* response = resource ? webkit_web_resource_get_response(resource) : nullptr;
+    const char* mime = response ? webkit_uri_response_get_mime_type(response) : nullptr;
+    const std::string type = mime ? mime : "";
+    if (type != "text/html" && type != "application/xhtml+xml") {
+        noteUserGesture();
+        webkit_web_view_download_uri(tab->fView, tab->fUrl.c_str());
+        return;
+    }
+    const uint64_t windowID = window.id(), tabID = tab->id();
+    std::string name = tab->fTitle.empty() ? std::string("page") : tab->fTitle;
+    for (char& c : name)
+        if (c == '/' || c == '\\' || c == ':')
+            c = '-';
+    window.fDelegate->chooseFile("Save Page As (.mhtml: Web Archive, .html: page source, .txt: text)", true, name.substr(0, 100) + ".mhtml",
+        [this, windowID, tabID](const std::string& path) {
+            auto* window = LiveWindow(*this, windowID);
+            Tab* tab = window ? window->find(tabID) : nullptr;
+            if (!tab || !tab->fView || path.empty())
+                return;
+            auto lower = path;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
+            auto endsWith = [&](const char* suffix) {
+                const size_t length = std::strlen(suffix);
+                return lower.size() >= length && lower.compare(lower.size() - length, length, suffix) == 0;
+            };
+            struct Saving {
+                Browser* browser;
+                uint64_t window;
+                std::string path;
+            };
+            auto finish = [](Saving& saving, const std::string& message) {
+                if (auto* window = LiveWindow(*saving.browser, saving.window); window && window->fDelegate)
+                    window->fDelegate->notice(message);
+            };
+            auto* saving = new Saving { this, windowID, path };
+            if (endsWith(".txt")) {
+                // The text, as air/OS's Text format: what the page shows.
+                webkit_web_view_evaluate_javascript(tab->fView, "document.body ? document.body.innerText : ''", -1, nullptr, nullptr, nullptr,
+                    +[](GObject* object, GAsyncResult* result, gpointer data) {
+                        std::unique_ptr<Saving> saving(static_cast<Saving*>(data));
+                        JSCValue* value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
+                        gchar* text = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
+                        const std::string content = text ? text : "";
+                        g_free(text);
+                        if (value)
+                            g_object_unref(value);
+                        std::ofstream file(saving->path, std::ios::binary | std::ios::trunc);
+                        file << content;
+                        const std::string message = file.flush() ? "Saved " + saving->path + "." : "Could not write " + saving->path + ": " + std::strerror(errno);
+                        if (auto* window = LiveWindow(*saving->browser, saving->window); window && window->fDelegate)
+                            window->fDelegate->notice(message);
+                    }, saving);
+            } else if (endsWith(".html") || endsWith(".htm")) {
+                // The page's source as it came, as View Page Source shows it.
+                WebKitWebResource* resource = webkit_web_view_get_main_resource(tab->fView);
+                if (!resource) {
+                    finish(*saving, "This page has no source to save.");
+                    delete saving;
+                    return;
+                }
+                webkit_web_resource_get_data(resource, nullptr, +[](GObject* object, GAsyncResult* result, gpointer data) {
+                    std::unique_ptr<Saving> saving(static_cast<Saving*>(data));
+                    gsize length = 0;
+                    guchar* bytes = webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(object), result, &length, nullptr);
+                    std::ofstream file(saving->path, std::ios::binary | std::ios::trunc);
+                    if (bytes)
+                        file.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(length));
+                    g_free(bytes);
+                    const std::string message = bytes && file.flush() ? "Saved " + saving->path + "." : "Could not save the page's source.";
+                    if (auto* window = LiveWindow(*saving->browser, saving->window); window && window->fDelegate)
+                        window->fDelegate->notice(message);
+                }, saving);
+            } else {
+                // A Web Archive: the page and what it shows, in one MHTML file.
+                GFile* file = g_file_new_for_path(path.c_str());
+                webkit_web_view_save_to_file(tab->fView, file, WEBKIT_SAVE_MODE_MHTML, nullptr, +[](GObject* object, GAsyncResult* result, gpointer data) {
+                    std::unique_ptr<Saving> saving(static_cast<Saving*>(data));
+                    GError* error = nullptr;
+                    const bool saved = webkit_web_view_save_to_file_finish(WEBKIT_WEB_VIEW(object), result, &error);
+                    const std::string message = saved ? "Saved " + saving->path + "." : std::string("Could not save the page: ") + (error ? error->message : "");
+                    g_clear_error(&error);
+                    if (auto* window = LiveWindow(*saving->browser, saving->window); window && window->fDelegate)
+                        window->fDelegate->notice(message);
+                }, saving);
+                g_object_unref(file);
+            }
+        });
+}
 
 void Browser::openFileIn(Window& window)
 {
@@ -3545,6 +4114,67 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
     showWarningPage(tab, url, title, paragraphs, "certificate", "Continue to " + host);
     tab.fWarningCertificate = std::shared_ptr<GTlsCertificate>(G_TLS_CERTIFICATE(g_object_ref(certificate)), g_object_unref);
     tab.fWarningHost = host;
+}
+
+Browser::CertificateSummary Browser::certificateSummary(Tab& tab)
+{
+    GTlsCertificate* certificate = nullptr;
+    GTlsCertificateFlags errors = static_cast<GTlsCertificateFlags>(0);
+    if (!tab.fView || !webkit_web_view_get_tls_info(tab.fView, &certificate, &errors) || !certificate)
+        return { };
+    const std::string host = WebHost(tab.fUrl), sha256 = CertificateSha256(certificate);
+    const auto saved = trustedCertificates();
+    const bool exception = errors && std::any_of(saved.begin(), saved.end(), [&](const auto& entry) { return entry.host == host && entry.sha256 == sha256; });
+    CertificateSummary summary;
+    summary.heading = errors ? "Certificate not verified" : "Connection is encrypted and verified";
+    auto date = [](GDateTime* time) {
+        if (!time)
+            return std::string("Unknown");
+        gchar* text = g_date_time_format(time, "%d %B %Y, %H:%M:%S UTC");
+        std::string result = text ? text : "Unknown";
+        g_free(text);
+        g_date_time_unref(time);
+        return result;
+    };
+    std::string& text = summary.text;
+    text = "Page: " + tab.fUrl + "\n\n";
+    if (exception)
+        text += "This certificate was accepted using a saved exception for this host.\n\n";
+    else if (errors)
+        text += "Summit could not verify this certificate.\n\n";
+    if (errors)
+        text += "Certificate warning: " + CertificateProblem(errors) + "\n\n";
+    gchar* subject = g_tls_certificate_get_subject_name(certificate);
+    gchar* issuer = g_tls_certificate_get_issuer_name(certificate);
+    text += std::string("Issued to: ") + (subject ? subject : "Unknown") + "\n\nIssued by: " + (issuer ? issuer : "Unknown") + "\n\n";
+    g_free(subject);
+    g_free(issuer);
+    if (GPtrArray* names = g_tls_certificate_get_dns_names(certificate)) {
+        std::string list;
+        for (guint i = 0; i < names->len; ++i) {
+            gsize size = 0;
+            const auto* bytes = static_cast<const char*>(g_bytes_get_data(static_cast<GBytes*>(g_ptr_array_index(names, i)), &size));
+            if (bytes && size)
+                list += (list.empty() ? "" : ", ") + std::string(bytes, size);
+        }
+        g_ptr_array_unref(names);
+        if (!list.empty())
+            text += "Valid for: " + list + "\n\n";
+    }
+    auto utc = [](GDateTime* time) {
+        GDateTime* converted = time ? g_date_time_to_utc(time) : nullptr;
+        if (time)
+            g_date_time_unref(time);
+        return converted;
+    };
+    text += "Valid from: " + date(utc(g_tls_certificate_get_not_valid_before(certificate))) + "\n";
+    text += "Valid until: " + date(utc(g_tls_certificate_get_not_valid_after(certificate))) + "\n\nSHA-256 fingerprint:\n";
+    for (size_t i = 0; i < sha256.size(); ++i) {
+        if (i && i % 2 == 0)
+            text += i % 32 ? ':' : '\n';
+        text += static_cast<char>(g_ascii_toupper(sha256[i]));
+    }
+    return summary;
 }
 
 std::vector<summit::TrustedCertificate> Browser::trustedCertificates()

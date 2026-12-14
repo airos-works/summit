@@ -141,6 +141,21 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     label(site, "title-4");
     g_object_set_data(G_OBJECT(popover), "summit-summary", label(Summary(*tab, site), nullptr));
     g_object_set_data_full(G_OBJECT(popover), "summit-site", g_strdup(site.c_str()), g_free);
+    // The page's certificate, as air/OS's Connection security window.
+    if (tab->url().rfind("https://", 0) == 0) {
+        auto* certificate = gtk_button_new_with_label("View Certificate…");
+        gtk_widget_add_css_class(certificate, "flat");
+        gtk_widget_set_halign(certificate, GTK_ALIGN_START);
+        g_object_set_data(G_OBJECT(certificate), "summit-popover", popover);
+        g_object_set_data(G_OBJECT(certificate), "summit-tab", GSIZE_TO_POINTER(tab->id()));
+        g_signal_connect(certificate, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+            const uint64_t id = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(button), "summit-tab"));
+            gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "summit-popover")));
+            if (Tab* tab = self->fModel->find(id))
+                self->showCertificate(*tab);
+        }), this);
+        gtk_box_append(GTK_BOX(box), certificate);
+    }
     if (!browser().shieldEditable(*tab)) {
         label("The site's choices are made in a normal window.", "dim-label");
         return popover;
@@ -306,6 +321,50 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     gtk_box_append(GTK_BOX(box), forget);
     label("Changes apply as the page loads again.", "dim-label");
     return popover;
+}
+
+void BrowserWindow::showCertificate(Tab& tab)
+{
+    auto summary = browser().certificateSummary(tab);
+    if (summary.heading.empty()) {
+        toast("This page has no certificate.");
+        return;
+    }
+    // As air/OS's Connection security window: the verdict, then the details
+    // in a text view (selectable, not selected on opening).
+    auto* dialog = adw_dialog_new();
+    adw_dialog_set_title(ADW_DIALOG(dialog), "Connection Security");
+    adw_dialog_set_content_width(ADW_DIALOG(dialog), 560);
+    adw_dialog_set_content_height(ADW_DIALOG(dialog), 400);
+    auto* view = adw_toolbar_view_new();
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(view), adw_header_bar_new());
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_margin_start(box, 18);
+    gtk_widget_set_margin_end(box, 18);
+    gtk_widget_set_margin_bottom(box, 18);
+    auto* heading = gtk_label_new(summary.heading.c_str());
+    gtk_widget_add_css_class(heading, "title-4");
+    gtk_label_set_xalign(GTK_LABEL(heading), 0);
+    gtk_box_append(GTK_BOX(box), heading);
+    auto* text = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(text), FALSE);
+    gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(text), FALSE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(text), 12);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(text), 12);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(text), 12);
+    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(text), 12);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), summary.text.c_str(), -1);
+    auto* scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), text);
+    gtk_widget_set_vexpand(scrolled, TRUE);
+    gtk_widget_add_css_class(scrolled, "card");
+    gtk_box_append(GTK_BOX(box), scrolled);
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(view), box);
+    adw_dialog_set_child(ADW_DIALOG(dialog), view);
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
+    adw_dialog_set_focus(ADW_DIALOG(dialog), text);
 }
 
 } // namespace summit::gnome
