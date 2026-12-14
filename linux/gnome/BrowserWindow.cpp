@@ -482,6 +482,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     section = g_menu_new();
     g_menu_append(section, "Downloads", "win.downloads");
     g_menu_append(section, "Extensions", "win.extensions");
+    // View › Sidebar on air/OS: the extensions' sidebars (#389).
+    fSidebarMenu = g_menu_new();
+    g_menu_append_submenu(section, "Sidebar", G_MENU_MODEL(fSidebarMenu));
+    g_object_unref(fSidebarMenu);
     g_menu_append(section, "Privacy Report", "win.privacy-report");
     g_menu_append(section, "Clear History and Website Data…", "app.clear-data");
     g_menu_append(section, "Import Bookmarks and History…", "win.import-bookmarks");
@@ -823,7 +827,37 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), header);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fBookmarksRow);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fTabBar);
-    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(fToolbarView), content);
+    // The extension sidebar's place, left of the pages (#389, as air/OS's).
+    fSidebarBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_size_request(fSidebarBox, 180, -1);
+    gtk_widget_set_visible(fSidebarBox, FALSE);
+    {
+        auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        gtk_widget_set_margin_start(row, 8);
+        gtk_widget_set_margin_end(row, 2);
+        gtk_widget_set_margin_top(row, 2);
+        gtk_widget_set_margin_bottom(row, 2);
+        fSidebarTitle = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(fSidebarTitle), 0);
+        gtk_label_set_ellipsize(GTK_LABEL(fSidebarTitle), PANGO_ELLIPSIZE_END);
+        gtk_widget_set_hexpand(fSidebarTitle, TRUE);
+        gtk_widget_add_css_class(fSidebarTitle, "heading");
+        auto* close = gtk_button_new_from_icon_name("window-close-symbolic");
+        gtk_widget_add_css_class(close, "flat");
+        gtk_widget_set_tooltip_text(close, "Close the sidebar");
+        gtk_actionable_set_action_name(GTK_ACTIONABLE(close), "win.close-sidebar");
+        gtk_box_append(GTK_BOX(row), fSidebarTitle);
+        gtk_box_append(GTK_BOX(row), close);
+        gtk_box_append(GTK_BOX(fSidebarBox), row);
+    }
+    fSidebarPaned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_paned_set_start_child(GTK_PANED(fSidebarPaned), fSidebarBox);
+    gtk_paned_set_end_child(GTK_PANED(fSidebarPaned), content);
+    gtk_paned_set_resize_start_child(GTK_PANED(fSidebarPaned), FALSE);
+    gtk_paned_set_shrink_start_child(GTK_PANED(fSidebarPaned), FALSE);
+    gtk_paned_set_shrink_end_child(GTK_PANED(fSidebarPaned), FALSE);
+    gtk_paned_set_position(GTK_PANED(fSidebarPaned), 300);
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(fToolbarView), fSidebarPaned);
     adw_toolbar_view_set_top_bar_style(ADW_TOOLBAR_VIEW(fToolbarView), ADW_TOOLBAR_RAISED);
     fActionOverlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(fActionOverlay), fToolbarView);
@@ -1632,6 +1666,10 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab())
                 self->printTab(*tab, 0);
         } },
+        { "sidebar", [](BrowserWindow* self, GVariant* parameter) {
+            browser().extensions().toggleSidebar(*self->fModel, g_variant_get_string(parameter, nullptr));
+        }, "s" },
+        { "close-sidebar", [](BrowserWindow* self, GVariant*) { browser().extensions().closeSidebar(*self->fModel); } },
         { "responsive-design", [](BrowserWindow* self, GVariant*) {
             // Develop › Responsive Design Mode (#155): on with the window's
             // last choices, or off.
@@ -3841,6 +3879,27 @@ void BrowserWindow::fillMainMenus()
             g_menu_append_section(fBookmarksMenu, nullptr, G_MENU_MODEL(items));
             g_object_unref(items);
         }
+    }
+    if (fSidebarMenu) {
+        g_menu_remove_all(fSidebarMenu);
+        auto& extensions = browser().extensions();
+        auto* items = g_menu_new();
+        const auto shown = extensions.shownSidebar(*fModel);
+        const auto sidebars = extensions.sidebarAllowed(*fModel) ? extensions.sidebars() : std::vector<summit::desktop::Extensions::Sidebar>();
+        for (const auto& sidebar : sidebars) {
+            g_autofree char* label = g_utf8_substring(sidebar.title.c_str(), 0, 60);
+            AppendItem(items, (std::string(sidebar.extension == shown ? "✓ " : "") + label).c_str(), "win.sidebar", sidebar.extension);
+        }
+        if (sidebars.empty())
+            g_menu_append(items, extensions.sidebarAllowed(*fModel) ? "No Extension Has a Sidebar" : "No Sidebar in This Window", nullptr);
+        g_menu_append_section(fSidebarMenu, nullptr, G_MENU_MODEL(items));
+        g_object_unref(items);
+        auto* close = g_menu_new();
+        g_menu_append(close, "Close Sidebar", "win.close-sidebar");
+        g_menu_append_section(fSidebarMenu, nullptr, G_MENU_MODEL(close));
+        g_object_unref(close);
+        if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "close-sidebar"))
+            g_simple_action_set_enabled(G_SIMPLE_ACTION(action), !shown.empty());
     }
     if (fReadingMenu) {
         g_menu_remove_all(fReadingMenu);

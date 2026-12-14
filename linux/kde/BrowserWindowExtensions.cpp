@@ -23,6 +23,8 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
+#include <QSplitter>
+#include <QVBoxLayout>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QToolBar>
@@ -597,6 +599,30 @@ bool BrowserWindow::showExtensionOptions(const std::string& identifier, const st
     m_optionsIdentifier = identifier;
     m_optionsURL = url;
     return true;
+}
+
+void BrowserWindow::sidebarChanged(WebKitWebView* view, const std::string& title)
+{
+    if (!m_sidebar)
+        return;
+    m_sidebarTitle->setText(qt(title));
+    if (view && view == m_sidebarView)
+        return;
+    if (m_sidebarPage) {
+        m_sidebarPage->hide();
+        m_sidebarPage->deleteLater();
+        m_sidebarPage = nullptr;
+    }
+    m_sidebarView = view;
+    if (!view) {
+        m_sidebar->hide();
+        return;
+    }
+    m_sidebarPage = new WebViewWidget(view, m_sidebar);
+    static_cast<QVBoxLayout*>(m_sidebar->layout())->addWidget(m_sidebarPage, 1);
+    m_sidebar->show();
+    const int total = m_sidebarSplitter->width();
+    m_sidebarSplitter->setSizes({ 280, std::max(total - 280, 200) });
 }
 
 void BrowserWindow::fillExtensionsList()

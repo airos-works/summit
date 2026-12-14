@@ -2105,6 +2105,7 @@ void Browser::saveSession()
                 ++session.pinned;
         }
         session.tilings = window->sessionTilings();
+        session.sidebar = fExtensions ? fExtensions->sessionSidebar(*window) : std::string();
         window->sessionGroups(session.groups, session.tabGroups);
         windows.push_back(std::move(session));
     }

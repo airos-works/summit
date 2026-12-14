@@ -537,6 +537,28 @@ void BrowserWindow::updateAvailable(const std::string& version, const std::strin
     adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
 }
 
+void BrowserWindow::sidebarChanged(WebKitWebView* view, const std::string& title)
+{
+    if (!fSidebarBox)
+        return;
+    gtk_label_set_text(GTK_LABEL(fSidebarTitle), title.c_str());
+    if (view && view == fSidebarView)
+        return;
+    if (fSidebarPage) {
+        gtk_box_remove(GTK_BOX(fSidebarBox), fSidebarPage);
+        fSidebarPage = nullptr;
+    }
+    fSidebarView = view;
+    if (!view) {
+        gtk_widget_set_visible(fSidebarBox, FALSE);
+        return;
+    }
+    fSidebarPage = summit_web_view_widget_new(view);
+    gtk_widget_set_vexpand(fSidebarPage, TRUE);
+    gtk_box_append(GTK_BOX(fSidebarBox), fSidebarPage);
+    gtk_widget_set_visible(fSidebarBox, TRUE);
+}
+
 void BrowserWindow::extensionsChanged()
 {
     const auto& installed = browser().extensions().installed();

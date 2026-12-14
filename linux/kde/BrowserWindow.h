@@ -20,6 +20,7 @@ class QMessageBox;
 class QMimeData;
 class QProgressBar;
 class QStackedWidget;
+class QSplitter;
 
 class QToolBar;
 class QTimer;
@@ -92,6 +93,7 @@ public:
     void extensionStatus(const std::string&) override;
     void updateAvailable(const std::string& version, const std::string& page) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
+    void sidebarChanged(WebKitWebView*, const std::string& title) override;
     void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
     void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
@@ -210,6 +212,13 @@ private:
     QToolBar* m_toolbar = nullptr;
     ThemeTabBar* m_tabBar = nullptr;
     QStackedWidget* m_stack = nullptr;
+    // The extension sidebar left of the pages (#389): the splitter, the
+    // sidebar (title row and page), its title, its page's widget and view.
+    QSplitter* m_sidebarSplitter = nullptr;
+    QWidget* m_sidebar = nullptr;
+    QLabel* m_sidebarTitle = nullptr;
+    QWidget* m_sidebarPage = nullptr;
+    WebKitWebView* m_sidebarView = nullptr;
     class TileArea* m_tiles = nullptr; // a page of m_stack while tiles show
     QLineEdit* m_address = nullptr;
     QAction* m_addressAction = nullptr; // the address field's place in the toolbar

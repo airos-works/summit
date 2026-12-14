@@ -12,6 +12,7 @@
 
 #include "core/Tor.h"
 #include <QPlainTextEdit>
+#include <QSplitter>
 #include <QComboBox>
 #include <QPageLayout>
 #include <QFile>
@@ -559,7 +560,36 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_translationBar->setVisible(false);
     layout->addWidget(m_translationBar);
     m_stack = new QStackedWidget(central);
-    layout->addWidget(m_stack, 1);
+    // The extension sidebar's place, left of the pages (#389, as air/OS's).
+    m_sidebarSplitter = new QSplitter(Qt::Horizontal, central);
+    m_sidebar = new QWidget(m_sidebarSplitter);
+    m_sidebar->setObjectName(QStringLiteral("extensionSidebar"));
+    m_sidebar->setMinimumWidth(180);
+    {
+        auto* sidebarLayout = new QVBoxLayout(m_sidebar);
+        sidebarLayout->setContentsMargins(0, 0, 0, 0);
+        sidebarLayout->setSpacing(0);
+        auto* row = new QHBoxLayout;
+        row->setContentsMargins(8, 2, 2, 2);
+        m_sidebarTitle = new QLabel(m_sidebar);
+        m_sidebarTitle->setTextFormat(Qt::PlainText);
+        auto* close = new QToolButton(m_sidebar);
+        close->setIcon(QIcon::fromTheme(QStringLiteral("dialog-close")));
+        close->setText(QStringLiteral("×"));
+        close->setAutoRaise(true);
+        close->setToolTip(QStringLiteral("Close the sidebar"));
+        connect(close, &QToolButton::clicked, this, [this] { browser().extensions().closeSidebar(*m_model); });
+        row->addWidget(m_sidebarTitle, 1);
+        row->addWidget(close);
+        sidebarLayout->addLayout(row);
+    }
+    m_sidebar->hide();
+    m_sidebarSplitter->addWidget(m_sidebar);
+    m_sidebarSplitter->addWidget(m_stack);
+    m_sidebarSplitter->setStretchFactor(1, 1);
+    m_sidebarSplitter->setCollapsible(0, false);
+    m_sidebarSplitter->setCollapsible(1, false);
+    layout->addWidget(m_sidebarSplitter, 1);
     {
         TileArea::Callbacks callbacks;
         callbacks.focus = [this](int64_t id) {
@@ -1206,6 +1236,32 @@ void BrowserWindow::buildMenus()
         if (auto* tab = selectedTab())
             browser().zoom(*tab, 0);
     }, "zoom-original");
+    view->addSeparator();
+    // View › Sidebar, as air/OS's: the extensions' sidebars (#389).
+    {
+        auto* sidebar = view->addMenu(QStringLiteral("Side&bar"));
+        connect(sidebar, &QMenu::aboutToShow, this, [this, sidebar] {
+            sidebar->clear();
+            auto& extensions = browser().extensions();
+            const auto shown = extensions.shownSidebar(*m_model);
+            const bool allowed = extensions.sidebarAllowed(*m_model);
+            const auto sidebars = allowed ? extensions.sidebars() : std::vector<summit::desktop::Extensions::Sidebar>();
+            for (const auto& item : sidebars) {
+                auto* action = sidebar->addAction(qt(item.title));
+                action->setCheckable(true);
+                action->setChecked(item.extension == shown);
+                connect(action, &QAction::triggered, this, [this, extension = item.extension] {
+                    browser().extensions().toggleSidebar(*m_model, extension);
+                });
+            }
+            if (sidebars.empty())
+                sidebar->addAction(allowed ? QStringLiteral("No Extension Has a Sidebar") : QStringLiteral("No Sidebar in This Window"))->setEnabled(false);
+            sidebar->addSeparator();
+            auto* close = sidebar->addAction(QStringLiteral("&Close Sidebar"));
+            close->setEnabled(!shown.empty());
+            connect(close, &QAction::triggered, this, [this] { browser().extensions().closeSidebar(*m_model); });
+        });
+    }
     view->addSeparator();
     // Tab tiling (#336).
     {

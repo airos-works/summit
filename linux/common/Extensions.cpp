@@ -534,6 +534,8 @@ void Extensions::notifyChanged()
     }
     summit::SetExtensionSearchEngines(std::move(providers));
     refreshCommands();
+    pruneSidebars();
+    restoreSidebars();
     for (auto& window : fBrowser.windows()) {
         if (window->delegate())
             window->delegate()->extensionsChanged();
@@ -838,7 +840,15 @@ void Extensions::approve(bool allow)
             extension->loaded = true;
             extension->error.clear();
             extension->setBaseURL(Text(reply, "base_url"));
+            extension->sidebarURL = Text(reply, "sidebar_url");
+            extension->sidebarTitle = Text(reply, "sidebar_title");
             extension->startupURL = startupURL;
+            // sidebar_action's open_at_install: a fresh install opens it in
+            // the front window, as on air/OS (startup restores the saved one).
+            if (Bool(reply, "sidebar_open_at_install") && !extension->sidebarURL.empty()) {
+                if (auto* front = fBrowser.focusedWindow(); front && sidebarAllowed(*front))
+                    openSidebar(*front, identifier);
+            }
             rememberActionArea(identifier, area);
             reportExtensionChange("installed", *extension);
             auto* window = fBrowser.focusedWindow();
@@ -1027,8 +1037,23 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
             if (auto* extension = findInstalled(identifier)) {
                 extension->loaded = !Error(reply);
                 extension->setBaseURL(Text(reply, "base_url"));
+                extension->sidebarURL = Text(reply, "sidebar_url");
+                extension->sidebarTitle = Text(reply, "sidebar_title");
                 extension->startupURL = startupURL;
                 if (extension->loaded) rememberActionArea(identifier, area);
+                // A restored session's pages of this extension were made
+                // before it loaded, as web pages: made again as its pages
+                // now, as air/OS creates them once loading ends.
+                const auto base = Text(reply, "base_url");
+                std::vector<Tab*> early;
+                for (auto& window : fBrowser.windows()) {
+                    for (auto& tab : window->tabs()) {
+                        if (extension->loaded && !base.empty() && tab->view() && !tab->fExtensionPage && tab->url().starts_with(base))
+                            early.push_back(tab.get());
+                    }
+                }
+                for (auto* tab : early)
+                    fBrowser.navigate(*tab, std::string(tab->url()));
                 extension->error = extension->loaded ? std::string() : "Could not be loaded: " + Describe(reply);
                 if (!extension->loaded)
                     g_warning("Summit: extension %s: %s", extension->name.c_str(), extension->error.c_str());
@@ -1371,6 +1396,11 @@ void Extensions::syncTabs(Window* first, Tab* moved)
 
 void Extensions::windowClosed(Window& window)
 {
+    if (auto found = fSidebars.find(window.id()); found != fSidebars.end()) {
+        if (found->second.view)
+            g_object_unref(found->second.view);
+        fSidebars.erase(found);
+    }
     if (fPopup && fPopup->window == &window) {
         fPopup->window = nullptr;
         closePopup();
@@ -1382,6 +1412,175 @@ void Extensions::windowClosed(Window& window)
     if (auto waiting = fWindowCloseCommands.extract(window.id()); !waiting.empty()) {
         for (const auto& identifier : waiting.mapped())
             call({ { "op", "respond" }, { "identifier", identifier }, { "status", "B_OK" } });
+    }
+}
+
+// ---------------------------------------------------------------- sidebars
+
+std::vector<Extensions::Sidebar> Extensions::sidebars() const
+{
+    std::vector<Sidebar> found;
+    for (const auto& extension : fInstalled) {
+        if (extension.loaded && !extension.sidebarURL.empty())
+            found.push_back({ extension.identifier, extension.sidebarURL, extension.sidebarTitle.empty() ? extension.name : extension.sidebarTitle });
+    }
+    return found;
+}
+
+bool Extensions::sidebarAllowed(const Window& window) const
+{
+    return fReady && !window.isPrivate() && !window.isTor() && window.webApp().empty() && window.type() == "normal";
+}
+
+std::string Extensions::shownSidebar(const Window& window) const
+{
+    auto found = fSidebars.find(window.id());
+    return found != fSidebars.end() && found->second.view ? found->second.extension : std::string();
+}
+
+std::pair<std::string, std::string> Extensions::sidebarPage(const Window& window, const std::string& extension, bool withTab) const
+{
+    std::pair<std::string, std::string> page;
+    for (const auto& sidebar : sidebars()) {
+        if (sidebar.extension == extension)
+            page = { sidebar.url, sidebar.title };
+    }
+    auto state = fSidebars.find(window.id());
+    if (state == fSidebars.end() || page.first.empty())
+        return page;
+    if (auto found = state->second.overrides.find(extension); found != state->second.overrides.end()) {
+        if (!found->second.first.empty())
+            page.first = found->second.first;
+        if (!found->second.second.empty())
+            page.second = found->second.second;
+    }
+    if (auto found = state->second.tabPanels.find(extension); withTab && found != state->second.tabPanels.end())
+        page.first = found->second;
+    return page;
+}
+
+void Extensions::sidebarEvent(Window& window, const std::string& extension, const char* event, const std::string& url)
+{
+    // sidePanel.onOpened / onClosed (#389), with the shown tab.
+    Tab* tab = window.selected();
+    json request = { { "op", "uiEvent" }, { "extension", extension }, { "event", event }, { "json", json { { "url", url } }.dump() } };
+    if (tab && tab->view())
+        request["page"] = std::to_string(pageIdentifier(tab->view()));
+    call(request);
+}
+
+void Extensions::openSidebar(Window& window, const std::string& extension)
+{
+    const auto [url, title] = sidebarPage(window, extension);
+    if (url.empty() || !window.delegate() || !sidebarAllowed(window))
+        return;
+    closeSidebar(window);
+    WebKitWebView* view = makeOptionsView(extension, url);
+    if (!view)
+        return;
+    // window.close() in the panel closes the sidebar.
+    g_object_set_data(G_OBJECT(view), "summit-sidebar-window", GSIZE_TO_POINTER(static_cast<gsize>(window.id())));
+    g_signal_connect(view, "close", G_CALLBACK(+[](WebKitWebView* view, gpointer) {
+        g_idle_add_once([](gpointer data) {
+            auto* view = static_cast<WebKitWebView*>(data);
+            const auto id = static_cast<uint64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(view), "summit-sidebar-window")));
+            if (sInstance) {
+                auto found = sInstance->fSidebars.find(id);
+                for (auto& window : sInstance->fBrowser.windows()) {
+                    if (found != sInstance->fSidebars.end() && found->second.view == view && window->id() == id)
+                        sInstance->closeSidebar(*window);
+                }
+            }
+            g_object_unref(view);
+        }, g_object_ref(view));
+    }), nullptr);
+    // Links that open new windows open tabs in the sidebar's window.
+    g_signal_connect(view, "decide-policy", G_CALLBACK(+[](WebKitWebView* view, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, gpointer) -> gboolean {
+        if (type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION || !sInstance)
+            return FALSE;
+        const auto id = static_cast<uint64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(view), "summit-sidebar-window")));
+        auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+        const char* uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+        for (auto& window : sInstance->fBrowser.windows()) {
+            if (window->id() == id && uri && *uri)
+                window->newTab(uri, true);
+        }
+        webkit_policy_decision_ignore(decision);
+        return TRUE;
+    }), nullptr);
+    auto& state = fSidebars[window.id()];
+    state.extension = extension;
+    state.view = view;
+    state.restore.clear();
+    window.delegate()->sidebarChanged(view, title);
+    sidebarEvent(window, extension, "sidePanel.opened", url);
+    fBrowser.saveSoon(); // the session records it
+}
+
+void Extensions::toggleSidebar(Window& window, const std::string& extension)
+{
+    if (shownSidebar(window) == extension)
+        closeSidebar(window);
+    else
+        openSidebar(window, extension);
+}
+
+void Extensions::closeSidebar(Window& window)
+{
+    auto found = fSidebars.find(window.id());
+    if (found == fSidebars.end() || !found->second.view)
+        return;
+    auto* view = std::exchange(found->second.view, nullptr);
+    const auto extension = std::exchange(found->second.extension, std::string());
+    const auto url = sidebarPage(window, extension).first;
+    if (window.delegate())
+        window.delegate()->sidebarChanged(nullptr, { });
+    g_object_unref(view);
+    sidebarEvent(window, extension, "sidePanel.closed", url);
+    fBrowser.saveSoon();
+}
+
+std::string Extensions::sessionSidebar(const Window& window) const
+{
+    auto found = fSidebars.find(window.id());
+    if (found == fSidebars.end())
+        return { };
+    return found->second.view ? found->second.extension : found->second.restore;
+}
+
+void Extensions::restoreSidebar(Window& window, const std::string& extension)
+{
+    if (extension.empty() || window.isPrivate() || window.isTor())
+        return;
+    fSidebars[window.id()].restore = extension;
+    restoreSidebars();
+}
+
+void Extensions::restoreSidebars()
+{
+    if (!fReady)
+        return;
+    const auto all = sidebars();
+    for (auto& window : fBrowser.windows()) {
+        auto found = fSidebars.find(window->id());
+        if (found == fSidebars.end() || found->second.restore.empty() || found->second.view)
+            continue;
+        const auto extension = found->second.restore;
+        if (std::any_of(all.begin(), all.end(), [&](const Sidebar& sidebar) { return sidebar.extension == extension; }))
+            openSidebar(*window, extension);
+    }
+}
+
+// An extension that went (turned off, removed) takes its sidebars along.
+void Extensions::pruneSidebars()
+{
+    for (auto& window : fBrowser.windows()) {
+        const auto shown = shownSidebar(*window);
+        if (shown.empty())
+            continue;
+        const auto all = sidebars();
+        if (std::none_of(all.begin(), all.end(), [&](const Sidebar& sidebar) { return sidebar.extension == shown; }))
+            closeSidebar(*window);
     }
 }
 
@@ -2078,6 +2277,8 @@ void Extensions::installNextUpdate()
                     extension->loaded = true;
                     extension->error.clear();
                     extension->setBaseURL(Text(loaded, "base_url"));
+                    extension->sidebarURL = Text(loaded, "sidebar_url");
+                    extension->sidebarTitle = Text(loaded, "sidebar_title");
                     extension->startupURL = startupURL;
                     rememberActionArea(found.identifier, area);
                     reportExtensionChange("installed", *extension);
@@ -2749,9 +2950,75 @@ void Extensions::browserCommand(const json& fields)
         } else
             respond("B_NOT_ALLOWED", {}, "The tab has no original article.");
         return;
-    case command::Sidebar:
-        respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no sidebar.");
+    case command::Sidebar: {
+        // sidebarAction and sidePanel (#389), as air/OS's SidebarCommand.
+        const auto method = Text(fields, "method"), extension = Text(fields, "extension_identifier");
+        const auto arguments = json::parse(Text(fields, "arguments"), nullptr, false);
+        Window* window = windowNamed(fields, "window");
+        if (!window)
+            window = tab ? &tab->window() : currentWindow();
+        if (!arguments.is_object() || extension.empty() || !window) {
+            respond("B_BAD_VALUE");
+            return;
+        }
+        auto answer = [&](const json& value) { respond("B_OK", { }, { }, value.dump()); };
+        if (!sidebarAllowed(*window)) {
+            if (method == "isOpen")
+                answer(false);
+            else
+                respond("B_NOT_ALLOWED", { }, "This window has no sidebar.");
+            return;
+        }
+        auto& state = fSidebars[window->id()];
+        const bool shown = state.extension == extension && state.view;
+        auto [url, title] = sidebarPage(*window, extension);
+        if (method == "open" || (method == "toggle" && !shown)) {
+            if (url.empty()) {
+                respond("B_NOT_ALLOWED", { }, "The extension has no sidebar panel.");
+                return;
+            }
+            if (!shown)
+                openSidebar(*window, extension);
+            answer(nullptr);
+        } else if (method == "close" || method == "toggle") {
+            if (shown)
+                closeSidebar(*window);
+            answer(nullptr);
+        } else if (method == "isOpen")
+            answer(shown);
+        else if (method == "getLayout")
+            answer(json { { "side", "left" } });
+        else if (method == "setIcon")
+            answer(nullptr); // the menu has no icons
+        else if (method == "getPanel") {
+            // The window's panel, or with a tabId the one that tab shows.
+            const bool forTab = arguments.contains("tabId") && !arguments["tabId"].is_null();
+            answer(forTab ? url : sidebarPage(*window, extension, false).first);
+        } else if (method == "getTitle")
+            answer(title);
+        else if (method == "setPanel" || method == "setTitle") {
+            const char* key = method == "setPanel" ? "panel" : "title";
+            const auto value = arguments.contains(key) && arguments[key].is_string() ? arguments[key].get<std::string>() : std::string();
+            if (method == "setPanel" && arguments.contains("tabId") && !arguments["tabId"].is_null()) {
+                // A tab's panel (sent while that tab is shown); none: the window's again.
+                if (value.empty())
+                    state.tabPanels.erase(extension);
+                else
+                    state.tabPanels[extension] = value;
+            } else {
+                auto& overrides = state.overrides[extension];
+                (method == "setPanel" ? overrides.first : overrides.second) = value;
+            }
+            const auto [newURL, newTitle] = sidebarPage(*window, extension);
+            if (shown && method == "setPanel" && !newURL.empty())
+                webkit_web_view_load_uri(state.view, newURL.c_str());
+            if (shown && method == "setTitle" && window->delegate())
+                window->delegate()->sidebarChanged(state.view, newTitle);
+            answer(nullptr);
+        } else
+            respond("B_NOT_SUPPORTED");
         return;
+    }
     case command::TabGroups:
         tabGroupsCommand(fields, [this, identifier](const char* status, const std::string& data, const std::string& error) {
             json request = { { "op", "respond" }, { "identifier", identifier }, { "status", status }, { "error", error }, { "pages", json::array() } };

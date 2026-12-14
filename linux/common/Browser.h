@@ -343,6 +343,10 @@ public:
     virtual void extensionStatus(const std::string&) { }
     // An action's popup: show its view over the window, by the action's button.
     virtual void showExtensionPopup(const Extensions::Popup&) { }
+    // The window's extension sidebar (#389): show view (the interface takes
+    // its own reference) with title beside the pages; the same view again:
+    // only its title changed; nullptr: close it.
+    virtual void sidebarChanged(WebKitWebView* view, const std::string& title) { }
     virtual void closeExtensionPopup(const Extensions::Popup&) { }
     // The popup's page wants this size (CSS pixels).
     virtual void resizeExtensionPopup(const Extensions::Popup&, int width, int height) { }

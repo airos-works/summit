@@ -1083,8 +1083,21 @@ messages.
   `core/ExtensionShortcut` matches the keys, Ctrl on Linux standing for
   Command, and Alt for Control. A key Summit itself uses is not given to an
   extension.
-- Refused with an error: the sidebar (`sidebarAction`, `sidePanel`),
-  devtools panels and `contextualIdentities`. Summit for Linux has
+- Extension sidebars (Firefox's `sidebar_action`, Chrome's `side_panel`),
+  as on air/OS: the main menu's *Sidebar* (GNOME) or *View › Sidebar* (KDE)
+  lists them, and the panel opens left of the pages with its title and a
+  close button. `sidebarAction` (`open`, `close`, `toggle`, `isOpen`,
+  `setPanel`, `getPanel`, `setTitle`, `getTitle`) and `sidePanel`
+  (`open`, `getLayout`, `onOpened`, `onClosed`) work. Each window has one
+  sidebar; private and Tor windows, pop-ups and web apps have none. Links
+  that open new windows open tabs, and `window.close()` closes the
+  sidebar. `open_at_install` opens it in the front window, and the
+  session keeps each window's sidebar for the next start. The UI kit's
+  `sb.txt`, `sb-kde.txt`, `sb-install.txt` and `sb-restore.txt` check them.
+- A restored session's extension pages are made again once their extension
+  has loaded, as air/OS makes them then (they showed "The page is not
+  configured for this extension" before).
+- Refused with an error: devtools panels and `contextualIdentities`. Summit for Linux has
   containers (New Container Tab), but the engine's container API for
   extensions is air/OS's alone so far.
 

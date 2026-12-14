@@ -283,6 +283,7 @@ void OpenFirstWindows(GApplication* application)
         }
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
+        Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
         if (saved.selected < model.tabs().size())
             model.select(*model.tabs()[saved.selected]);
         window->present();

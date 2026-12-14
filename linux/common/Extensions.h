@@ -54,6 +54,9 @@ public:
         std::string error;
         // Its pages' address (chrome-extension://ID/ ...), once loaded.
         std::string baseURL, startupURL;
+        // Its sidebar (Firefox's sidebar_action, Chrome's side_panel), as
+        // the engine read it at load: the page and its title.
+        std::string sidebarURL, sidebarTitle;
         void setBaseURL(std::string);
     };
     // An extension's toolbar action (browser_action, action, page_action) for
@@ -153,6 +156,24 @@ public:
     const std::vector<Action>& actions(const Window&) const;
     const std::optional<Pending>& pending() const { return fPending; }
     const Popup* popup() const { return fPopup.get(); }
+
+    // Extension sidebars (#389, as air/OS's): one a window, beside its pages
+    // (View › Sidebar, sidebarAction, sidePanel); none in private and Tor
+    // windows, pop-ups and web apps. The interface shows the view
+    // WindowDelegate::sidebarChanged gives it.
+    struct Sidebar {
+        std::string extension, url, title;
+    };
+    std::vector<Sidebar> sidebars() const;
+    bool sidebarAllowed(const Window&) const;
+    // The extension's sidebar in the window: opened, or closed when shown.
+    void toggleSidebar(Window&, const std::string& extension);
+    void closeSidebar(Window&);
+    std::string shownSidebar(const Window&) const;
+    // The session's sidebar: the one shown, or one to restore once its
+    // extension loads (air/OS's RestoreSidebar).
+    std::string sessionSidebar(const Window&) const;
+    void restoreSidebar(Window&, const std::string& extension);
 
     // Installing: a package file (.xpi, .crx, .zip), or the extension a store
     // page shows. The person then approves its permissions (approve()), in
@@ -329,6 +350,22 @@ private:
     std::map<uint64_t, uint64_t> fReportedActive; // window: its shown page, as last told
     std::shared_ptr<std::atomic<bool>> fStoreCancelled = std::make_shared<std::atomic<bool>>(false);
     std::unique_ptr<Popup> fPopup;
+    // Each window's sidebar: the extension shown and its view (a reference),
+    // and what sidebarAction.setPanel / setTitle changed (by extension; the
+    // tab panels while their tab is shown).
+    struct WindowSidebar {
+        std::string extension;
+        WebKitWebView* view = nullptr;
+        std::map<std::string, std::pair<std::string, std::string>> overrides;
+        std::map<std::string, std::string> tabPanels;
+        std::string restore;
+    };
+    std::map<uint64_t, WindowSidebar> fSidebars;
+    std::pair<std::string, std::string> sidebarPage(const Window&, const std::string& extension, bool withTab = true) const;
+    void openSidebar(Window&, const std::string& extension);
+    void sidebarEvent(Window&, const std::string& extension, const char* event, const std::string& url);
+    void pruneSidebars();
+    void restoreSidebars();
     std::string fStatus;
     uint64_t fNextRequest = 1;
     std::map<uint64_t, Reply> fReplies;
