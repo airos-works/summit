@@ -1493,6 +1493,40 @@ void Browser::addFollowerScript(WebKitWebView* view)
     }), this);
 }
 
+namespace {
+constexpr const char* kSelectionWorld = "summit-selection";
+constexpr const char* kSelectionScript = R"js((() => {
+addEventListener('contextmenu', () => {
+  try {
+    const text = String(getSelection() || '').trim();
+    webkit.messageHandlers.summitSelection.postMessage(text.slice(0, 1000));
+  } catch (error) { }
+}, true);
+})();)js";
+} // namespace
+
+void Browser::addSelectionScript(WebKitWebView* view)
+{
+    auto* manager = webkit_web_view_get_user_content_manager(view);
+    if (!manager || g_object_get_data(G_OBJECT(manager), kSelectionWorld))
+        return;
+    g_object_set_data(G_OBJECT(manager), kSelectionWorld, GINT_TO_POINTER(1));
+    auto* script = webkit_user_script_new_for_world(kSelectionScript, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kSelectionWorld, nullptr, nullptr);
+    webkit_user_content_manager_add_script(manager, script);
+    webkit_user_script_unref(script);
+    webkit_user_content_manager_register_script_message_handler(manager, "summitSelection", kSelectionWorld);
+    g_signal_connect(manager, "script-message-received::summitSelection", G_CALLBACK(+[](WebKitUserContentManager* manager, JSCValue* value, Browser* self) {
+        g_autofree char* text = jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
+        // A frame without a selection must not hide its parent's.
+        if (text && *text)
+            self->fMenuSelections[manager] = std::make_pair(std::string(text), g_get_monotonic_time());
+    }), this);
+    g_object_weak_ref(G_OBJECT(manager), +[](gpointer self, GObject* manager) {
+        static_cast<Browser*>(self)->fMenuSelections.erase(reinterpret_cast<WebKitUserContentManager*>(manager));
+    }, this);
+}
+
 void Browser::updateFollowers()
 {
     // Which managers have a leader in follower mode.
@@ -3697,6 +3731,7 @@ void Browser::configurePage(Tab& tab)
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
     addFollowerScript(view);
+    addSelectionScript(view);
     updateFollowers();
     auto connect = [&](const char* signal, GCallback callback) {
         tab.fSignals.push_back(g_signal_connect(view, signal, callback, &tab));
@@ -3919,6 +3954,16 @@ void Browser::configurePage(Tab& tab)
         if (webkit_hit_test_result_context_is_media(hit))
             info.mediaUrl = webkit_hit_test_result_get_media_uri(hit) ?: "";
         info.editable = webkit_hit_test_result_context_is_editable(hit);
+        // The selection the page's contextmenu event posted (addSelectionScript),
+        // if it came just now.
+        if (webkit_hit_test_result_context_is_selection(hit)) {
+            auto& selections = Browser::shared().fMenuSelections;
+            if (auto found = selections.find(webkit_web_view_get_user_content_manager(tab->view())); found != selections.end()) {
+                if (g_get_monotonic_time() - found->second.second < 2 * G_USEC_PER_SEC)
+                    info.selectedText = found->second.first;
+                selections.erase(found);
+            }
+        }
         // Private windows' pages too: the engine leaves out the extensions
         // not allowed in private browsing.
         info.extensionMenus = Browser::shared().fExtensions->contextMenuItems();

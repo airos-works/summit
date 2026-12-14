@@ -11,6 +11,7 @@
 #include "core/Zoom.h"
 
 #include "core/Tor.h"
+#include <QTreeWidget>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -1249,6 +1250,46 @@ void BrowserWindow::buildMenus()
     add(settings, QStringLiteral("Configure &Summit…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Comma) }, [this] { showPreferences(this); }, "configure");
 
     auto* help = menuBar()->addMenu(QStringLiteral("&Help"));
+    // As GNOME's Keyboard Shortcuts window: every menu command with keys,
+    // by menu, read from the menus themselves so it never goes stale.
+    add(help, QStringLiteral("&Keyboard Shortcuts"), { QKeySequence(Qt::CTRL | Qt::Key_Question), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Slash) }, [this] {
+        auto* dialog = new QDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle(QStringLiteral("Keyboard Shortcuts — Summit"));
+        auto* layout = new QVBoxLayout(dialog);
+        auto* tree = new QTreeWidget(dialog);
+        tree->setColumnCount(2);
+        tree->setHeaderLabels({ QStringLiteral("Command"), QStringLiteral("Keys") });
+        tree->setRootIsDecorated(false);
+        std::function<void(QMenu*, const QString&)> collect = [&](QMenu* menu, const QString& prefix) {
+            for (QAction* action : menu->actions()) {
+                if (action->menu()) {
+                    collect(action->menu(), prefix + action->text().remove(QLatin1Char('&')) + QStringLiteral(" › "));
+                    continue;
+                }
+                if (action->isSeparator() || action->shortcuts().isEmpty())
+                    continue;
+                QStringList keys;
+                for (const auto& key : action->shortcuts())
+                    keys << key.toString(QKeySequence::NativeText);
+                auto* item = new QTreeWidgetItem(tree, { prefix + action->text().remove(QLatin1Char('&')), keys.join(QStringLiteral(", ")) });
+                item->setToolTip(0, item->text(0));
+            }
+        };
+        for (QAction* top : menuBar()->actions()) {
+            if (top->menu())
+                collect(top->menu(), top->text().remove(QLatin1Char('&')) + QStringLiteral(" › "));
+        }
+        // Keys no menu shows.
+        new QTreeWidgetItem(tree, { QStringLiteral("Select tab 1 to 8, the last tab"), QStringLiteral("Alt+1 … Alt+9, Ctrl+1 … Ctrl+9") });
+        tree->resizeColumnToContents(0);
+        layout->addWidget(tree);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+        layout->addWidget(buttons);
+        dialog->resize(640, 560);
+        dialog->show();
+    }, "input-keyboard");
     add(help, QStringLiteral("&About Summit"), {}, [this] {
         QMessageBox::about(this, QStringLiteral("About Summit"),
             QStringLiteral("<h3>Summit %1</h3><p>A fast, private web browser.</p><p>WebKit %2.%3.%4</p>"
@@ -2598,6 +2639,13 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         menu->addSeparator();
     } else if (hasCopy) {
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy"), this, editing(WEBKIT_EDITING_COMMAND_COPY));
+        menu->addSeparator();
+    }
+    if (!info.selectedText.empty()) {
+        // After Copy, as GNOME's and air/OS's: the selection in the search engine, in a new tab.
+        const std::string text = info.selectedText;
+        menu->addAction(QIcon::fromTheme(QStringLiteral("edit-find")), QStringLiteral("Search for “%1”").arg(QString::fromStdString(text).left(30)), this,
+            [this, text] { m_model->newTab(summit::SearchURL(text), true, selectedTab()); });
         menu->addSeparator();
     }
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {

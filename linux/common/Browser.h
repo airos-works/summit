@@ -834,6 +834,12 @@ public:
     // Tab tiling's follower mode (#336): every page gets the script; a
     // leader's content manager gets the handler while its mode is on.
     void addFollowerScript(WebKitWebView*);
+    // The page's selection as its context menu opens (ContextMenuInfo's
+    // selectedText, for "Search for …"): WPE's hit test has no selected
+    // text, so a script in its own world posts it on the DOM contextmenu
+    // event, which reaches us just before the engine's context-menu signal.
+    void addSelectionScript(WebKitWebView*);
+    std::map<WebKitUserContentManager*, std::pair<std::string, gint64>> fMenuSelections;
     void updateFollowers();
     std::filesystem::path profilesBase() const;
     summit::BrowserProfiles profiles() const;

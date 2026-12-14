@@ -471,6 +471,15 @@ they carry the run's random token and come from the page itself.
   sites allowed.
 - **Keyboard Shortcuts** (GNOME: menu › Keyboard Shortcuts) lists the keys of
   the window's actions.
+- **Search for the selection**: the page's context menu has "Search for
+  “…”" after Copy when text is selected (the search engine's results in a
+  new tab), as air/OS's. WPE's hit test has no selected text, so a script in
+  its own world (`Browser::addSelectionScript`) posts the selection on the
+  DOM `contextmenu` event, just before the engine's context-menu signal.
+  Test: `kit/ui/steps/search-sel.txt` (GNOME) and `kde-extras.txt`.
+- **Keyboard Shortcuts**: GNOME's menu › Keyboard Shortcuts; KDE's Help ›
+  Keyboard Shortcuts (Ctrl+?), every menu command with keys, read from the
+  menus.
 - **The File menu's** extras, as air/OS's (GNOME: the main menu; KDE:
   File): **Open File…** (Ctrl+O, in a new tab), **Import Bookmarks and
   History…** (`core/BookmarkIO`: Netscape bookmarks HTML from any browser,

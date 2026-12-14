@@ -3058,6 +3058,14 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             }
         }
     }
+    if (!info.selectedText.empty()) {
+        // After Copy, as Safari's and air/OS's "Search with …".
+        auto* part = section();
+        // 30 characters, not bytes: a cut must not split one.
+        g_autofree char* shortened = g_utf8_substring(info.selectedText.c_str(), 0, 30);
+        std::string label = "Search for “" + std::string(shortened) + "”";
+        AppendItem(part, label.c_str(), "win.search", info.selectedText);
+    }
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
         auto* part = section();
         g_menu_append(part, "Back", "win.back");
@@ -3100,11 +3108,6 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             g_object_unref(entry);
         }
         g_object_set_data_full(G_OBJECT(fWindow), "summit-context-menu", g_object_ref(info.menu), g_object_unref);
-    }
-    if (!info.selectedText.empty()) {
-        auto* part = section();
-        std::string label = "Search for “" + info.selectedText.substr(0, 30) + "”";
-        AppendItem(part, label.c_str(), "win.search", info.selectedText);
     }
     if (!info.extensionMenus.empty())
         AppendExtensionMenus(section(), info.extensionMenus);
