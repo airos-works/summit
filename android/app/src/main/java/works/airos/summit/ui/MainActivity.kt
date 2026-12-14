@@ -254,7 +254,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onDestroy() {
     ProcessLifecycleOwner.get().lifecycle.removeObserver(appLifecycle)
-    browser.saveSession()
+    browser.saveSession(wait = isFinishing)
     browser.systemPermissions = null
     browser.filePicker = null
     ScreenProjection.detach(this)

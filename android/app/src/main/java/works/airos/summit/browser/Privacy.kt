@@ -189,7 +189,7 @@ class Privacy private constructor(private val appContext: Context, private val b
 
   /** Saves the profile, then makes its backup copies forget the same (#425): a copy made by this save is scrubbed too. */
   private fun saveAndScrub(kind: String, argument: String) {
-    val error = SummitCore.save()
+    val error = SummitCore.save(wait = true)
     if (error.isNotEmpty()) Log.w(TAG, "saving the profile: $error")
     PrivacyNative.scrubBackups(profileJson, kind, argument)
   }
@@ -285,7 +285,7 @@ class Privacy private constructor(private val appContext: Context, private val b
    * process (as Firefox for Android's Quit), which ends its private and Tor tabs and the http pages allowed.
    */
   fun quit(activity: android.app.Activity) {
-    browser.saveSession()
+    browser.saveSession(wait = true)
     save()
     // Not again for the task's removal.
     QuitWatch.update(appContext, false)

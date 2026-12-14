@@ -34,6 +34,7 @@
 #include "common/TorService.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
+#include "core/ProfileWriter.h"
 
 #include <wpe/webkit.h>
 
@@ -683,7 +684,7 @@ public:
     ~Browser();
 
     summit::Profile& profile() { return fProfile; }
-    bool saveProfile(std::string* error = nullptr);
+    void saveProfile();
     // Saves the profile soon (after changes that come in bursts, as visits).
     void saveSoon();
     // Saves the profile now, then removes from its backup copies what
@@ -1330,6 +1331,7 @@ private:
 
     static Browser* sShared;
     summit::Profile fProfile;
+    summit::ProfileWriter fWriter;
     UpdateStatus fUpdateStatus;
     bool fProfileWritable = true;
     std::filesystem::path fConfigDir, fDataDir, fCacheDir, fProfilePath;

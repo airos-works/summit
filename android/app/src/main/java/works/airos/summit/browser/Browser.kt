@@ -243,7 +243,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The app went to the background: save, and let go of pages after a while. */
   fun onBackground() {
-    saveSession()
+    saveSession(wait = true)
     // Private tabs open with the device's unlock after Summit was left (#479).
     if (AndroidSettings.flag(appContext, AndroidSettings.LOCK_PRIVATE_TABS) && tabs.any { it.private } && !leftForResult &&
       deviceSecure() && PrivateTabLock.left(appContext)) privateLocked = true
@@ -311,7 +311,7 @@ class Browser private constructor(private val appContext: Context) {
     if (tabs.isEmpty() && openHome) newTab(homeUrl())
   }
 
-  fun saveSession() {
+  fun saveSession(wait: Boolean = false) {
     val normal = tabs.filter { !it.private && !it.tor }
     val session = JSONObject()
     session.put("tabs", JSONArray().apply {
@@ -320,7 +320,7 @@ class Browser private constructor(private val appContext: Context) {
     })
     session.put("selected", normal.indexOf(selected).coerceAtLeast(0))
     SummitCore.setSession(session.toString())
-    val error = SummitCore.save()
+    val error = SummitCore.save(wait)
     if (error.isNotEmpty()) Log.w(TAG, "saving the profile: $error")
   }
 

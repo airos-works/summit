@@ -1903,17 +1903,10 @@ std::string Browser::homeUrl() const
     return fProfile.homeURL.empty() ? "about:blank" : fProfile.homeURL;
 }
 
-bool Browser::saveProfile(std::string* error)
+void Browser::saveProfile()
 {
-    if (!fProfileWritable)
-        return false;
-    std::string message;
-    bool saved = fProfile.Save(fProfilePath, message);
-    if (!saved)
-        g_warning("Summit: saving the profile: %s", message.c_str());
-    if (error)
-        *error = message;
-    return saved;
+    if (fProfileWritable)
+        fWriter.Schedule(fProfile, fProfilePath);
 }
 
 void Browser::saveAndScrub(const std::function<void(summit::Profile&)>& removal)
@@ -1923,6 +1916,7 @@ void Browser::saveAndScrub(const std::function<void(summit::Profile&)>& removal)
     // it. Then the backup copies (that one and the daily ones) forget the
     // same, and the damaged copies go (Profile::ScrubBackups, #425).
     saveProfile();
+    fWriter.Flush();
     if (fProfileWritable)
         summit::Profile::ScrubBackups(fProfilePath, removal);
 }
@@ -2302,6 +2296,7 @@ void Browser::quit()
     saveSession();
     fQuitting = true;
     clearOnQuit();
+    fWriter.Flush();
     fProtections->saveStatistics();
     fProtections->saveBounces();
     // Browser is never deleted: its threads end here, before exit().

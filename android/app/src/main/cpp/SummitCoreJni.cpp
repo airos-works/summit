@@ -13,6 +13,7 @@
 #include "core/LoadError.h"
 #include "core/NetworkSettings.h"
 #include "core/Profile.h"
+#include "core/ProfileWriter.h"
 #include "core/Protocol.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
@@ -34,6 +35,7 @@ using nlohmann::json;
 // Also SummitExtensionsJni.cpp's: the proxy Settings chose (#484).
 std::mutex gLock;
 summit::Profile gProfile;
+summit::ProfileWriter gProfileWriter;
 
 namespace {
 std::filesystem::path gProfilePath;
@@ -91,6 +93,7 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory)
     std::filesystem::path dir = ToString(env, directory);
     std::error_code ignored;
     std::filesystem::create_directories(dir, ignored);
+    gProfileWriter.Flush();
     gProfilePath = dir / "profile.json";
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(gProfilePath);
     gProfile = std::move(load.profile);
@@ -101,17 +104,16 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory)
     return ToJava(env, result.dump());
 }
 
-// Saves the profile. Returns an error message, or "" when saved.
-SUMMIT_JNI(jstring, save)(JNIEnv* env, jclass)
+// Only lifecycle and deletion barriers wait for durable storage.
+SUMMIT_JNI(jstring, save)(JNIEnv* env, jclass, jboolean wait)
 {
     std::lock_guard lock(gLock);
     if (!gOpen)
         return ToJava(env, "profile not open");
     if (!gWritable)
         return ToJava(env, "profile is read-only");
-    std::string error;
-    gProfile.Save(gProfilePath, error);
-    return ToJava(env, error);
+    gProfileWriter.Schedule(gProfile, gProfilePath);
+    return ToJava(env, wait ? gProfileWriter.Flush() : std::string());
 }
 
 SUMMIT_JNI(void, recordClosedTab)(JNIEnv* env, jclass, jstring url, jstring title, jint index)
@@ -749,10 +751,8 @@ public:
     void Change(Kind kind, const std::function<bool(summit::Profile&)>& function) override
     {
         std::lock_guard lock(gLock);
-        if (function(gProfile) && kind == Kind::Bookmarks && gOpen && gWritable) {
-            std::string error;
-            gProfile.Save(gProfilePath, error);
-        }
+        if (function(gProfile) && kind == Kind::Bookmarks && gOpen && gWritable)
+            gProfileWriter.Schedule(gProfile, gProfilePath);
     }
     void ClearHistory() override
     {
@@ -760,8 +760,12 @@ public:
         gProfile.history.clear();
         gProfile.closedSessions.clear();
         if (gOpen && gWritable) {
-            std::string error;
-            gProfile.Save(gProfilePath, error);
+            gProfileWriter.Schedule(gProfile, gProfilePath);
+            gProfileWriter.Flush();
+            summit::Profile::ScrubBackups(gProfilePath, [](summit::Profile& profile) {
+                profile.history.clear();
+                profile.closedSessions.clear();
+            });
         }
     }
 };

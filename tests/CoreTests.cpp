@@ -2,6 +2,7 @@
 #include "core/AutoFill.h"
 #include "core/UserAgent.h"
 #include "core/Profile.h"
+#include "core/ProfileWriter.h"
 #include "core/Favicon.h"
 #include "core/Spelling.h"
 #include "core/InternalPages.h"
@@ -953,6 +954,40 @@ int main()
         CHECK(page.Add("blocked", "https://cdn.cookielaw.org/otSDKStub.js", "summit-cookies-network-1", "") && page.cookieNoticeHidden);
         page.Clear();
         CHECK(page.Add("blocked", "https://ads.example/a.js", "summit-network-1", "") && !page.cookieNoticeHidden);
+    }
+
+    {
+        Profile profile;
+        profile.history = {{"https://old.example/", "", 100}, {"https://new.example/", "", 300},
+            {"https://other.example/", "", 200}};
+        CHECK(profile.Visit({"https://mid.example/", ""}, 200));
+        CHECK(profile.history.size() == 4 && profile.history.front().visited == 300
+            && profile.history[1].url == "https://mid.example/" && profile.history[2].url == "https://other.example/");
+        const auto file = std::filesystem::path(created) / "queued" / "profile.json";
+        {
+            ProfileWriter writer;
+            writer.Schedule(profile, file);
+            profile.history.clear();
+            CHECK(writer.Flush().empty());
+            CHECK(Profile::Load(file, error).history.size() == 4 && error.empty());
+            // A queued older revision must never overwrite the deletion or
+            // recreate a backup after the removal has been scrubbed.
+            CHECK(profile.Visit({"https://temporary.example/", ""}, 400));
+            writer.Schedule(profile, file);
+            profile.history.clear();
+            writer.Schedule(profile, file);
+            CHECK(writer.Flush().empty());
+            Profile::ScrubBackups(file, [](Profile& copy) { copy.history.clear(); });
+            writer.Schedule(profile, file / "invalid");
+            CHECK(!writer.Flush().empty());
+            profile.homeURL = "https://final.example/";
+            writer.Schedule(profile, file);
+        }
+        auto latest = Profile::Load(file, error);
+        CHECK(error.empty() && latest.history.empty() && latest.homeURL == "https://final.example/");
+        CHECK(!Profile::Backups(file).empty());
+        for (const auto& copy : Profile::Backups(file))
+            CHECK(Profile::Load(copy, error).history.empty() && error.empty());
     }
 
     // #93: every save keeps the file it replaces, and the day's first save a

@@ -12,6 +12,7 @@
 #include "core/LoadError.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
+#include "core/ProfileWriter.h"
 #include "core/SiteForgetting.h"
 
 #include <jni.h>
@@ -33,6 +34,7 @@
 using nlohmann::json;
 
 // SummitCoreJni.cpp's profile, and its lock.
+extern summit::ProfileWriter gProfileWriter;
 extern std::mutex gLock;
 extern summit::Profile gProfile;
 // ContentBlockerJni.cpp: a list fetched as Summit's own request (no cookies).
@@ -234,6 +236,9 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
 // "history" (argument: since, as seconds) or "site" (argument: the site).
 SUMMIT_PRIVACY_JNI(void, scrubBackups)(JNIEnv* env, jclass, jstring profileJson, jstring kindString, jstring argumentString)
 {
+    // No concurrent save may rotate a backup while we scrub it.
+    std::lock_guard lock(gLock);
+    gProfileWriter.Flush();
     const std::filesystem::path path = ToString(env, profileJson);
     const std::string kind = ToString(env, kindString), argument = ToString(env, argumentString);
     if (kind == "history") {

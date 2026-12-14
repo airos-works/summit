@@ -82,21 +82,23 @@ TranslationOffer DecideTranslation(const TranslationPreferences& preferences, co
 
 // A newer Summit's profile, which this one leaves as it is.
 static constexpr const char* kUnknownVersion = "Unknown profile version";
+static json EncodePage(const PageRecord& page)
+{
+    json item = {{"url", page.url}, {"title", page.title}};
+    if (page.visited) item["visited"] = page.visited;
+    if (page.visits > 1 || page.visitCountKnown) item["visits"] = page.visits;
+    if (page.visitCountKnown) item["visitCountKnown"] = true;
+    if (!page.earlier.empty()) item["earlier"] = page.earlier;
+    if (!page.visitTimes.empty()) item["visitTimes"] = page.visitTimes;
+    if (!page.visitTransitions.empty()) item["visitTransitions"] = page.visitTransitions;
+    if (!page.visitReferrers.empty()) item["visitReferrers"] = page.visitReferrers;
+    if (page.bar) item["bar"] = true;
+    return item;
+}
 static json Encode(const std::vector<PageRecord>& pages)
 {
     json result = json::array();
-    for (const auto& page : pages) {
-        json item = {{"url", page.url}, {"title", page.title}};
-        if (page.visited) item["visited"] = page.visited;
-        if (page.visits > 1 || page.visitCountKnown) item["visits"] = page.visits;
-        if (page.visitCountKnown) item["visitCountKnown"] = true;
-        if (!page.earlier.empty()) item["earlier"] = page.earlier;
-        if (!page.visitTimes.empty()) item["visitTimes"] = page.visitTimes;
-        if (!page.visitTransitions.empty()) item["visitTransitions"] = page.visitTransitions;
-        if (!page.visitReferrers.empty()) item["visitReferrers"] = page.visitReferrers;
-        if (page.bar) item["bar"] = true;
-        result.push_back(std::move(item));
-    }
+    for (const auto& page : pages) result.push_back(EncodePage(page));
     return result;
 }
 static std::vector<PageRecord> Decode(const json& value, size_t limit)
@@ -1161,7 +1163,6 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"bookmarkTree", {{"bar", EncodeBookmarks(bookmarks.Bar().children)}, {"other", EncodeBookmarks(bookmarks.Other().children)},
                 {"barModified", bookmarks.Bar().modified}, {"otherModified", bookmarks.Other().modified},
                 {"nextId", bookmarks.NextID()}}},
-            {"history", Encode(history)},
             {"readingList", [&] {
                 json list = json::array();
                 for (const auto& item : readingList)
@@ -1251,6 +1252,16 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             // Without indentation: a third smaller (history is most of it),
             // written in full on every save (#218).
             {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump();
+        // Keep just one history row in the JSON tree at a time. The rest
+        // of the object is already encoded, including its closing brace.
+        data.pop_back();
+        data += R"(,"history":[)";
+        for (const auto& page : history) {
+            if (&page != &history.front()) data += ',';
+            data += EncodePage(page).dump();
+            if (data.size() > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
+        }
+        data += "]}";
         if (data.size() > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
         // The file this one replaces stays as the newest copy (#93).
         if (!copies) {
@@ -1305,8 +1316,7 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
         return true;
     }), history.end());
     times.push_back(micros);
-    history.insert(history.begin(), page);
-    auto& record = history.front();
+    auto record = page;
     if (download && !oldTitle.empty()) record.title = std::move(oldTitle);
     if (transition) transitions.emplace_back(micros, transition);
     record.visitTransitions = std::move(transitions);
@@ -1320,7 +1330,13 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
     record.visits = std::min(visits + (counts ? 1 : 0), 1000000);
     record.visitCountKnown = countKnown || !counts;
     record.bar = false;
-    std::stable_sort(history.begin(), history.end(), [](const auto& a, const auto& b) { return a.visited > b.visited; });
+    const auto newer = [](const auto& a, const auto& b) { return a.visited > b.visited; };
+    // Imported and legacy histories can arrive unsorted. Normally just one
+    // record moves, ahead of ties as with the old stable sort.
+    if (!std::is_sorted(history.begin(), history.end(), newer))
+        std::stable_sort(history.begin(), history.end(), newer);
+    const auto position = std::lower_bound(history.begin(), history.end(), record, newer);
+    history.insert(position, std::move(record));
     if (history.size() > 2000) history.resize(2000);
     return true;
 }

@@ -15,8 +15,8 @@ object SummitCore {
 
   /** Opens <directory>/profile.json, restoring a backup when it is damaged. */
   @JvmStatic external fun open(directory: String): String
-  /** Writes the profile; returns an error message or "". */
-  @JvmStatic external fun save(): String
+  /** Queues a snapshot. Wait for disk and report write errors at durability boundaries. */
+  @JvmStatic external fun save(wait: Boolean = false): String
   @JvmStatic external fun recordClosedTab(url: String, title: String, index: Int)
   @JvmStatic external fun recentlyClosed(limit: Int): String
   @JvmStatic external fun takeClosedSession(id: String): String
