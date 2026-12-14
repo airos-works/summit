@@ -482,6 +482,18 @@ they carry the run's random token and come from the page itself.
   Forward lists up to 15 pages behind or ahead, nearest first; choosing one
   goes there (`Browser::historyEntries`, `goToHistoryOffset`).
 
+## Default browser
+
+As air/OS's Preferences: Preferences › General › Starting (KDE: Preferences ›
+General, "Default browser") says which browser web links open in and has
+**Make Summit the Default Browser** (`linux/common/DefaultBrowser.cpp`). It
+runs `xdg-settings set default-web-browser works.airos.Summit.desktop` where
+xdg-utils is installed (it knows KDE's and GNOME's own settings) and sets
+GIO's default (`~/.config/mimeapps.list`) for `http`, `https`, `text/html`
+and XHTML, the desktop file the packages install. Test:
+`kit/ui/steps/defbrowser.txt` (GNOME: none before, `works.airos.Summit.desktop`
+for https and text/html after, the button greyed out).
+
 ## Accessibility
 
 As air/OS's View menu and Preferences › Browsing (GNOME: menu ›

@@ -1,6 +1,7 @@
 // Summit for GNOME: the application (libadwaita). One process, a window per
 // browser window; launching Summit again opens a window in the running one
 // (GApplication's D-Bus uniqueness).
+#include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
 #include "BrowserWindow.h"
 #include "Preferences.h"
@@ -313,6 +314,30 @@ void ShowPreferences(GtkApplication* application)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), restore);
+
+    // As air/OS's Preferences: the desktop's browser for web links.
+    auto* defaultBrowser = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(defaultBrowser), "Default browser");
+    auto* makeDefault = gtk_button_new_with_label("Make Summit the Default Browser");
+    gtk_widget_set_valign(makeDefault, GTK_ALIGN_CENTER);
+    auto showDefault = +[](AdwActionRow* row, GtkWidget* button) {
+        const auto state = summit::desktop::QueryDefaultBrowser();
+        adw_action_row_set_subtitle(row, state.isDefault ? "Summit opens web links." : state.current.empty()
+            ? "No browser opens web links." : ("Web links open in " + state.current + ".").c_str());
+        gtk_widget_set_sensitive(button, !state.isDefault);
+    };
+    showDefault(ADW_ACTION_ROW(defaultBrowser), makeDefault);
+    g_object_set_data(G_OBJECT(makeDefault), "summit-row", defaultBrowser);
+    g_signal_connect(makeDefault, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer show) {
+        auto* row = ADW_ACTION_ROW(g_object_get_data(G_OBJECT(button), "summit-row"));
+        const auto error = summit::desktop::MakeDefaultBrowser();
+        reinterpret_cast<void (*)(AdwActionRow*, GtkWidget*)>(show)(row, GTK_WIDGET(button));
+        if (!error.empty())
+            adw_action_row_set_subtitle(row, error.c_str());
+    }), reinterpret_cast<gpointer>(showDefault));
+    adw_action_row_add_suffix(ADW_ACTION_ROW(defaultBrowser), makeDefault);
+    adw_action_row_set_activatable_widget(ADW_ACTION_ROW(defaultBrowser), makeDefault);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), defaultBrowser);
 
     auto* home = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(home), "Home page (empty for a blank page)");

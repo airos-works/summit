@@ -2,6 +2,7 @@
 // browser window; launching Summit again opens a window in the running one
 // (GApplication's D-Bus uniqueness, as the GNOME shell has it: Qt's event
 // loop on Linux is GLib's, which also delivers GApplication's calls).
+#include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
 #include "BrowserWindow.h"
 #include "WebViewWidget.h"
@@ -20,6 +21,9 @@
 #include <QDir>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
 #include <QFrame>
 #include <QScrollArea>
 #include <QIcon>
@@ -164,6 +168,26 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     startingForm->addRow(restore);
+    // As air/OS's Preferences: the desktop's browser for web links.
+    auto* defaultInfo = new QLabel(starting);
+    auto* makeDefault = new QPushButton(QStringLiteral("Make Summit the Default Browser"), starting);
+    auto showDefault = [defaultInfo, makeDefault] {
+        const auto state = summit::desktop::QueryDefaultBrowser();
+        defaultInfo->setText(state.isDefault ? QStringLiteral("Summit opens web links.") : state.current.empty()
+            ? QStringLiteral("No browser opens web links.") : QStringLiteral("Web links open in %1.").arg(QString::fromStdString(state.current)));
+        makeDefault->setEnabled(!state.isDefault);
+    };
+    showDefault();
+    QObject::connect(makeDefault, &QPushButton::clicked, dialog, [showDefault, defaultInfo] {
+        const auto error = summit::desktop::MakeDefaultBrowser();
+        showDefault();
+        if (!error.empty())
+            defaultInfo->setText(QString::fromStdString(error));
+    });
+    auto* defaultRow = new QHBoxLayout;
+    defaultRow->addWidget(defaultInfo, 1);
+    defaultRow->addWidget(makeDefault);
+    startingForm->addRow(QStringLiteral("Default browser:"), defaultRow);
     auto* home = new QLineEdit(QString::fromStdString(profile.homeURL), starting);
     home->setPlaceholderText(QStringLiteral("A blank page"));
     QObject::connect(home, &QLineEdit::editingFinished, dialog, [home] {
