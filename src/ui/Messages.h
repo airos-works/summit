@@ -92,6 +92,9 @@ constexpr uint32 kForgetSite = 'pfgs';
 constexpr uint32 kOpenSites = 'opst';
 // Edit › Copy Clean Link and the address field's (#324); the tab menu's Forget This Site… ("id").
 constexpr uint32 kCopyCleanLink = 'cpcl';
+constexpr uint32 kPasteAndGo = 'pGo!';
+constexpr uint32 kBackToPin = 'bpIn';
+constexpr uint32 kUpdatePin = 'upIn';
 constexpr uint32 kForgetSiteFromTab = 'fgtb';
 // Preferences › Privacy › Update Lists (#324, #326).
 constexpr uint32 kUpdateLinkPrivacyLists = 'lpul';

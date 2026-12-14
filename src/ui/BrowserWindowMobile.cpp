@@ -893,6 +893,25 @@ void BrowserWindow::ShowMobileActions()
     history.AddInt32("section", kHistorySection);
     sheet->AddActivity("History", B_GLYPH_CLOCK, history);
     sheet->AddActivity("Downloads", B_GLYPH_DOWNLOAD, BMessage(kToggleDownloadsPanel));
+    sheet->AddActivity("Paste and Go", B_GLYPH_PAGES, BMessage(kPasteAndGo));
+#if SUMMIT_MODERN_WEBKIT
+    BMessage pin(kPinTab);
+    pin.AddInt64("id", tab->id);
+    pin.AddBool("pinned", !tab->pinned);
+    sheet->AddActivity(tab->pinned ? "Unpin Tab" : "Pin Tab", B_GLYPH_STAR, pin);
+    if (tab->pinned && !tab->offTheRecord && tab->url != tab->pinTarget) {
+        if (!tab->pinTarget.empty()) {
+            BMessage back(kBackToPin);
+            back.AddInt64("id", tab->id);
+            sheet->AddAction(("Back to Pinned Page · " + AddressHost(tab->pinTarget)).c_str(), back);
+        }
+        if (!WebActionURL(tab->url).empty()) {
+            BMessage update(kUpdatePin);
+            update.AddInt64("id", tab->id);
+            sheet->AddAction("Use Current Page as Pin", update);
+        }
+    }
+#endif
     sheet->AddAction("New Tab", BMessage(kNewTab));
     sheet->AddAction("New Private Tab", BMessage(kMobileNewPrivateTab));
     sheet->AddAction("Settings", BMessage(kMobileSettings));

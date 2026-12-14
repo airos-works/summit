@@ -84,6 +84,7 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use This Page as Home Page") }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Toggle("Reopen tabs at start", "restoreSession")
+      Toggle("Cycle through recently used tabs with Ctrl+Tab", "recentTabOrder")
       TrackersAndAds(browser, onFilterLists = { filterLists = true })
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Toggle("Prevent cross-site tracking", "preventCrossSiteTracking")

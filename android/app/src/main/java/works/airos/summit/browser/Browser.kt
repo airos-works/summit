@@ -147,6 +147,7 @@ class Browser private constructor(private val appContext: Context) {
   private var privateContext: WebContext? = null
   private var torContext: WebContext? = null
   private var nextId = 1L
+  private var selectionOrder = 0L
   private val handler = Handler(Looper.getMainLooper())
   private val backgroundDiscard = Runnable { discardPages(keepSelected = false) }
 
@@ -294,7 +295,10 @@ class Browser private constructor(private val appContext: Context) {
       val list = session.optJSONArray("tabs") ?: JSONArray()
       for (i in 0 until list.length()) {
         val t = list.getJSONObject(i)
-        tabs += Tab(nextId++, false, t.optString("url"), t.optString("title"))
+        tabs += Tab(nextId++, false, t.optString("url"), t.optString("title")).also {
+          it.pinned = t.optBoolean("pinned")
+          it.pinTarget = t.optString("pinTarget")
+        }
       }
       tabs.getOrNull(session.optInt("selected"))?.let { select(it) }
     }
@@ -302,10 +306,11 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   fun saveSession() {
-    val normal = tabs.filter { !it.private }
+    val normal = tabs.filter { !it.private && !it.tor }
     val session = JSONObject()
     session.put("tabs", JSONArray().apply {
-      for (tab in normal) put(JSONObject().put("url", tab.url).put("title", tab.title))
+      for (tab in normal) put(JSONObject().put("url", tab.url).put("title", tab.title)
+        .put("pinned", tab.pinned).put("pinTarget", tab.pinTarget))
     })
     session.put("selected", normal.indexOf(selected).coerceAtLeast(0))
     SummitCore.setSession(session.toString())
@@ -430,6 +435,11 @@ class Browser private constructor(private val appContext: Context) {
     else if (scrollRun <= -TOOLBARS_SHOW_AFTER) hideToolbars(false)
   }
 
+  fun peers(tab: Tab): List<Tab> {
+    if (tab.private && privateLocked) return emptyList()
+    return tabs.filter { it.private == tab.private && it.tor == tab.tor && it.extensionWindow == tab.extensionWindow }
+  }
+
   fun select(tab: Tab, highlighted: Set<Tab> = emptySet(), focusWindow: Boolean = true) {
     for (candidate in tabs) {
       if (candidate.private == tab.private && candidate.extensionWindow == tab.extensionWindow) {
@@ -442,6 +452,7 @@ class Browser private constructor(private val appContext: Context) {
     val previous = selected
     if (previous !== tab) {
       previous?.let { capturePicture(it) }
+      tab.selectionOrder = ++selectionOrder
       selected = tab
       showingPrivate = tab.private
     }
@@ -501,6 +512,11 @@ class Browser private constructor(private val appContext: Context) {
   fun go(text: String, tab: Tab? = selected) {
     val target = tab ?: newTab()
     val resolved = (if (target.tor) torAddress(text.trim()) else null) ?: SummitCore.resolve(text.trim()).url.ifEmpty { return }
+    navigateResolved(target, resolved)
+  }
+
+  fun navigateResolved(target: Tab, resolved: String) {
+    if (target !in tabs || resolved.isEmpty()) return
     // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
     val url = privacy.appNavigation(target, resolved)
     target.focusAddress = false
@@ -544,6 +560,7 @@ class Browser private constructor(private val appContext: Context) {
   fun setPinned(tab: Tab, pinned: Boolean) {
     if (tab.pinned == pinned || !tabs.remove(tab)) return
     tab.pinned = pinned
+    tab.pinTarget = if (pinned) SummitCore.webActionURL(tab.url) else ""
     val pinnedCount = tabs.count { it.pinned }
     tabs.add(pinnedCount.coerceAtMost(tabs.size), tab)
     extensions.syncTabs(tab)
@@ -730,7 +747,7 @@ class Browser private constructor(private val appContext: Context) {
       override fun onCreateWindow(opener: WebPage, request: WindowRequest) {
         val created = Tab(nextId++, tab.private, "", tor = tab.tor)
         created.openerId = tab.id
-        tabs.add(tabs.indexOf(tab) + 1, created)
+        tabs.add((tabs.indexOf(tab) + 1).coerceAtLeast(tabs.count { it.pinned }), created)
         configure(created, request.createPage())
         select(created)
       }

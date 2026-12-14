@@ -1,5 +1,6 @@
 #include "Address.h"
 #include "Protocol.h"
+#include "Tor.h"
 #include <algorithm>
 #include <mutex>
 #include <cctype>
@@ -122,6 +123,13 @@ std::string SearchEngine::URL(std::string_view terms) const
     return url;
 }
 
+SearchEngine SuggestionSearchEngine(bool torWindow)
+{
+    if (torWindow)
+        return {"onion", tor::kTorSearchName, std::string(tor::kTorSearchPrefix) + "{searchTerms}", {}};
+    return CurrentSearchEngine();
+}
+
 std::string SearchURL(std::string_view text)
 {
     return CurrentSearchEngine().URL(text);
@@ -181,6 +189,42 @@ Address ResolveAddress(std::string_view input)
     const bool onion = bareHost.size() > 6 && bareHost.ends_with(".onion");
     if (!whitespace && (local || domain)) return {(local || onion ? "http://" : "https://") + text, {}, false};
     return {SearchURL(text), {}, true};
+}
+
+std::string WebActionURL(std::string_view input)
+{
+    auto url = Trim(input);
+    if (url.size() > 65536 || std::any_of(url.begin(), url.end(), [](unsigned char c) {
+        return c <= ' ' || c == 127 || c == '\\';
+    })) return {};
+    const auto start = url.find("://");
+    if (start != 4 && start != 5) return {};
+    std::transform(url.begin(), url.begin() + start, url.begin(), [](unsigned char c) { return std::tolower(c); });
+    if (!url.starts_with("http://") && !url.starts_with("https://")) return {};
+    if (DisplayAddress(url) != url || AddressHost(url).empty()) return {};
+    return url;
+}
+
+std::vector<SearchEngine> SearchChoices(std::string_view text, bool privateMode)
+{
+    const auto query = Trim(text);
+    if (!ResolveAddress(query).search) return {};
+    const auto keyword = query.substr(0, query.find_first_of(" \t"));
+    auto engines = SearchEngines();
+    for (const auto& engine : engines)
+        if (!engine.keyword.empty() && engine.keyword == keyword && keyword.size() != query.size()) return {};
+    const auto current = CurrentSearchEngine().id;
+    std::erase_if(engines, [&](const auto& engine) {
+        return engine.id == current || (privateMode && engine.id.starts_with("extension:"));
+    });
+    return engines;
+}
+
+std::string SearchOnce(std::string_view id, std::string_view text, bool privateMode)
+{
+    for (const auto& engine : SearchChoices(text, privateMode))
+        if (engine.id == id) return WebActionURL(engine.URL(text));
+    return {};
 }
 
 Address ResolveExternalAddress(std::string_view input)

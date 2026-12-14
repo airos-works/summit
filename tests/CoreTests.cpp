@@ -5,6 +5,7 @@
 #include "core/Spelling.h"
 #include "core/InternalPages.h"
 #include "core/Zoom.h"
+#include "core/TabSelection.h"
 #include "core/Suggest.h"
 #include "core/DownloadText.h"
 #include "core/DownloadHistory.h"
@@ -515,6 +516,45 @@ int main()
         CHECK(Frecency({"https://a/", "", now, false, 3}, now) > Frecency({"https://a/", "", now - 100 * 86400, false, 10}, now));
     }
 
+    {
+        CHECK(WebActionURL(std::string_view("https://h\0x", 11)).empty());
+        CHECK(WebActionURL("  HTTPS://docs.example/a%20b?x=1#here  ") == "https://docs.example/a%20b?x=1#here");
+        for (const auto* text : {"", "two words", "kw", "javascript:alert(1)", "tel:123", "/tmp/test", "file:///x",
+                "summit:history", "https://user:pass@host", "https://", "https://a\nhttps://b", "https://a b"})
+            CHECK(WebActionURL(text).empty());
+        SetSearchEngine("duckduckgo");
+        CHECK(SearchOnce("bing", "C++ café & tea", false) == "https://www.bing.com/search?q=C%2B%2B%20caf%C3%A9%20%26%20tea");
+        CHECK(CurrentSearchEngine().id == "duckduckgo");
+        CHECK(SuggestionSearchEngine(false).URL("next search") == "https://duckduckgo.com/?q=next%20search");
+        CHECK(SuggestionSearchEngine(true).URL("a + b").ends_with(".onion/?q=a%20%2B%20b"));
+        CHECK(SearchChoices("https://example.com/", false).empty());
+        UpdateExtensionSearchEngine("test", SearchEngine{"extension:test", "Other", "https://elsewhere.test/?q={searchTerms}", "other"});
+        CHECK(SearchChoices("other topic", false).empty());
+        CHECK(SearchOnce("extension:test", "topic", true).empty());
+        CHECK(SearchOnce("extension:test", "topic", false) == "https://elsewhere.test/?q=topic");
+        UpdateExtensionSearchEngine("test", std::nullopt);
+        CHECK(SearchOnce("extension:test", "topic", false).empty());
+
+        std::vector<OpenTab> tabs{{2, "https://d.example/", "Draft", "Work"}, {3, "https://d.example/", "Draft", "Home"}};
+        auto matches = MatchAddress({{"https://d.example/", "Draft"}}, {}, "draft", 0, 8, false);
+        AddOpenTabs(matches, tabs, "draFT d.example", 8);
+        CHECK(matches.pages.size() == 2 && matches.pages[0].tabID == 2 && matches.pages[1].label == "Home");
+        tabs.erase(tabs.begin());
+        CHECK(!HasOpenTab(tabs, 2) && HasOpenTab(tabs, 3));
+        RecentTabCycle<int> cycle;
+        const std::vector<int> order{2, 3, 1};
+        CHECK(cycle.Step(order, false) == 3);
+        CHECK(cycle.Step({2, 1, 3, 4}, false) == 1);
+        CHECK(cycle.Step(order, true) == 3);
+        CHECK(cycle.Finish({2, 1}) == 0 && !cycle.Active());
+        CHECK(cycle.Step(order, true) == 1);
+        cycle.Cancel();
+        CHECK(cycle.Finish(order) == 0);
+        CHECK(cycle.Step(order, false) == 3 && cycle.Finish(order) == 3);
+        CHECK(cycle.Step({3, 2, 1}, false) == 2);
+        CHECK(cycle.Step({3, 2}, false) == 3);
+    }
+
     char directory[] = "/tmp/summit-core-XXXXXX";
     auto* created = mkdtemp(directory);
     if (!created) return 2;
@@ -525,6 +565,11 @@ int main()
     Profile profile;
     profile.windows = {{{{"https://example.com/", "Example"}, {"summit:home", "Start Page"}}, 1, {10, 20, 810, 620}},
         {{{"https://second.example/", "Second"}}, 0}};
+    CHECK(!profile.recentTabOrder);
+    profile.recentTabOrder = true;
+    profile.windows.front().pinned = 1;
+    profile.windows.front().pinTargets = {"https://example.com/inbox"};
+    profile.windows.back().pinned = 1; // Older session with no target.
     profile.interfaceStyle = "safari";
     profile.searchEngine = "bing";
     profile.userAgent = "firefox-macos";
@@ -642,6 +687,8 @@ int main()
     CHECK(loaded.history.front().visits == 2 && loaded.history.back().visits == 0);
     CHECK(loaded.bookmarks.Count() == 2 && loaded.bookmarks.Pages()[0].bar && loaded.bookmarks.Pages()[0].url == "https://bar.example/");
     CHECK(loaded.homeURL == "https://home.example/" && !loaded.showBookmarksBar && loaded.verticalTabs && !loaded.restoreSession);
+    CHECK(loaded.recentTabOrder && loaded.windows.front().PinTarget(0) == "https://example.com/inbox");
+    CHECK(loaded.windows.front().tabs.front().url == "https://example.com/" && loaded.windows.back().PinTarget(0).empty());
     CHECK(!loaded.showVpnButton);
     CHECK(loaded.translation == profile.translation);
     {
@@ -718,7 +765,7 @@ int main()
     loaded = Profile::Load(path, error);
     CHECK(error.empty() && loaded.windows.size() == 1 && loaded.windows[0].tabs[0].url == "https://old.example/");
     CHECK(loaded.userAgent == "default");
-    CHECK(!loaded.verticalTabs && loaded.interfaceStyle == "haiku" && loaded.searchEngine == "duckduckgo" && loaded.siteZoom.empty()
+    CHECK(!loaded.verticalTabs && !loaded.recentTabOrder && loaded.interfaceStyle == "haiku" && loaded.searchEngine == "duckduckgo" && loaded.siteZoom.empty()
         && loaded.unpinnedExtensions.empty());
     // Unknown engines and unusable zoom entries fall back instead of failing the profile.
     { std::ofstream out(path); out << R"({"version":1,"tabs":[],"selected":0,"bookmarks":[],"history":[],)"

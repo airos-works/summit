@@ -86,7 +86,7 @@ void openFirstWindows()
             // In its container again (#528), unless that is gone.
             auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0, i < saved.containers.size() ? saved.containers[i] : 0);
             if (i < saved.pinned)
-                Browser::shared().setPinned(tab, true);
+                Browser::shared().setPinned(tab, true, saved.PinTarget(i));
         }
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
@@ -217,6 +217,13 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     startingForm->addRow(restore);
+    auto* recentOrder = new QCheckBox(QStringLiteral("Cycle through recently used tabs with Ctrl+Tab"), starting);
+    recentOrder->setChecked(profile.recentTabOrder);
+    QObject::connect(recentOrder, &QCheckBox::toggled, dialog, [](bool on) {
+        Browser::shared().profile().recentTabOrder = on;
+        Browser::shared().saveSoon();
+    });
+    startingForm->addRow(recentOrder);
     // Push messages (#148) arrive only while Summit runs.
     auto* background = new QCheckBox(QStringLiteral("Keep running after the last window closes, for notifications from sites"), starting);
     background->setChecked(profile.backgroundNotifications);

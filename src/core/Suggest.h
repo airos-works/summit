@@ -27,18 +27,30 @@ struct Autofill {
 Autofill AutofillAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
     std::string_view typed, int64_t now);
 
+// Transient snapshot of a window's tabs. The caller supplies only tabs
+// visible in the current browsing context, never a profile-wide registry.
+struct OpenTab {
+    int64_t id;
+    std::string url, title, label;
+};
+
 struct Suggestion {
-    enum class Kind { History, Bookmark };
+    enum class Kind { History, Bookmark, Tab };
     std::string url;
     std::string title;
     Kind kind = Kind::History;
     double score = 0;
+    int64_t tabID = 0;
+    std::string label = {};
 };
 
 struct AddressMatches {
     Autofill fill;
     std::vector<Suggestion> pages;
 };
+
+void AddOpenTabs(AddressMatches&, const std::vector<OpenTab>&, std::string_view typed, size_t limit);
+bool HasOpenTab(const std::vector<OpenTab>&, int64_t id);
 
 AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
     std::string_view typed, int64_t now, size_t limit, bool complete);

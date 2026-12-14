@@ -428,6 +428,7 @@ void BrowserWindow::SetTabPinned(int64 id, bool pinned)
     auto* tab = FindTabByID(id);
     if (!tab || tab->pinned == pinned) return;
     tab->pinned = pinned;
+    tab->pinTarget = pinned && !tab->offTheRecord ? WebActionURL(tab->url) : "";
     // A pinned tab is in no group.
     if (pinned) tab->group = 0;
 #if SUMMIT_MODERN_WEBKIT
@@ -570,6 +571,7 @@ void BrowserWindow::AdoptTab(BMessage& message)
     tab->highlighted = false;
     // A tab of a group moved here with its group (tabGroups.move) stays in
     // it; any other leaves its group behind.
+    tab->selectionOrder = 0;
     tab->group = 0;
     if (const int64 group = message.GetInt64("group", 0)) {
         if (!FindTabGroup(group))
@@ -1905,6 +1907,7 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
     for (const int64 id : ids) {
         if (auto* tab = FindTabByID(id); tab && tab->pinned) {
             tab->pinned = false;
+            tab->pinTarget.clear();
             fWebKitContext->SetBrowserTabPinned(tab->view, false);
         }
     }

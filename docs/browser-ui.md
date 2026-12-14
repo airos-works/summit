@@ -98,6 +98,28 @@ working like Firefox's address bar:
   focus; `BrowserWindow::AddressModified()` drives both from the field's
   modification messages.
 
+## Address and tab shortcuts
+
+- Type part of a title or address and choose **Switch to Tab** to return to
+  an open page. The tab number distinguishes copies of the same document.
+  Group and container names appear where available. Enter on the original
+  input keeps its usual behaviour.
+- For a single query, choose another provider under **Search with**. The
+  next search uses your usual engine. Tor windows keep their onion search.
+- Choose **Paste and Go** from the address field menu. On Android, long
+  press the address. An explicit HTTP or HTTPS link opens in the current
+  tab. Ordinary words stay in the field until you submit them.
+- Pin a web page from the tab menu. On Android, use the menu on the tab
+  card. After following a link, choose **Back to Pinned Page** to return or
+  **Use Current Page as Pin** to change the destination. Session restore
+  keeps the last page and the saved destination separately. Unpinning clears
+  the destination.
+- Turn on **Cycle through recently used tabs with Ctrl+Tab** in preferences
+  to alternate between the last two tabs. Hold Ctrl and press Tab again to
+  go further back, or Shift+Tab to reverse. Release Ctrl to switch, or press
+  Escape to cancel. The order resets on restart. This setting starts off
+  and leaves the numbered shortcuts and the visible tab order alone.
+
 ## How it works
 
 - `src/core/Profile.*` — history entries carry `visited` (seconds since the

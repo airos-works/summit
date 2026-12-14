@@ -25,7 +25,11 @@ object SummitCore {
   @JvmStatic external fun resolveAddress(input: String): String
   @JvmStatic external fun isExtensionPageURL(url: String): Boolean
   @JvmStatic external fun resolveExternalAddress(input: String): String
-  @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean): String
+  @JvmStatic external fun webActionURL(text: String): String
+  @JvmStatic external fun searchOnce(id: String, text: String, privateMode: Boolean): String
+  @JvmStatic external fun stepRecentTab(order: LongArray, eligible: LongArray, current: Long, reverse: Boolean): Long
+  @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean, tabs: String, privateMode: Boolean,
+    tor: Boolean): String
   @JvmStatic external fun visit(url: String, title: String)
   @JvmStatic external fun history(limit: Int): String
   @JvmStatic external fun removeHistory(url: String)
@@ -80,8 +84,9 @@ object SummitCore {
   @JvmStatic external fun shieldSites(): String
 
   data class Resolved(val url: String, val search: Boolean, val error: String)
-  data class Page(val url: String, val title: String, val visited: Long = 0, val bookmark: Boolean = false)
-  data class Matches(val fillText: String, val fillUrl: String, val pages: List<Page>)
+  data class Page(val url: String, val title: String, val visited: Long = 0, val bookmark: Boolean = false,
+    val tabID: Long = 0, val label: String = "")
+  data class Matches(val fillText: String, val fillUrl: String, val pages: List<Page>, val engines: List<Choice>)
   data class Choice(val id: String, val name: String)
 
   fun resolve(input: String): Resolved {
@@ -95,10 +100,11 @@ object SummitCore {
     return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"))
   }
 
-  fun match(typed: String, limit: Int = 8, complete: Boolean = true): Matches {
-    val o = JSONObject(matchAddress(typed, limit, complete))
+  fun match(typed: String, limit: Int = 8, complete: Boolean = true, tabs: String = "[]",
+    privateMode: Boolean = false, tor: Boolean = false): Matches {
+    val o = JSONObject(matchAddress(typed, limit, complete, tabs, privateMode, tor))
     val fill = o.getJSONObject("fill")
-    return Matches(fill.optString("text"), fill.optString("url"), pages(o.getJSONArray("pages")))
+    return Matches(fill.optString("text"), fill.optString("url"), pages(o.getJSONArray("pages")), choices(o.getJSONArray("engines")))
   }
 
   fun historyPages(limit: Int = 400): List<Page> = pages(JSONArray(history(limit)))
@@ -128,6 +134,7 @@ object SummitCore {
 
   private fun pages(array: JSONArray): List<Page> = (0 until array.length()).map {
     val p = array.getJSONObject(it)
-    Page(p.optString("url"), p.optString("title"), p.optLong("visited"), p.optBoolean("bookmark"))
+    Page(p.optString("url"), p.optString("title"), p.optLong("visited"), p.optBoolean("bookmark"),
+      p.optLong("tabID"), p.optString("label"))
   }
 }

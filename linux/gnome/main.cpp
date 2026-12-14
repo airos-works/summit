@@ -282,7 +282,7 @@ void OpenFirstWindows(GApplication* application)
             // In its container again (#528), unless that is gone.
             auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0, i < saved.containers.size() ? saved.containers[i] : 0);
             if (i < saved.pinned)
-                Browser::shared().setPinned(tab, true);
+                Browser::shared().setPinned(tab, true, saved.PinTarget(i));
         }
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
@@ -367,6 +367,15 @@ void ShowPreferences(GtkApplication* application)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), restore);
+
+    auto* recentOrder = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(recentOrder), "Cycle through recently used tabs with Ctrl+Tab");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(recentOrder), profile.recentTabOrder);
+    g_signal_connect(recentOrder, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().recentTabOrder = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), recentOrder);
 
     // Push messages (#148) arrive only while Summit runs.
     auto* background = adw_switch_row_new();

@@ -26,6 +26,12 @@ struct WindowSession {
     float frame[4] = {0, 0, 0, 0};
     // The first `pinned` tabs are pinned (small, icon-only tabs).
     size_t pinned = 0;
+    // Original address of each pin, independent of subsequent navigations.
+    std::vector<std::string> pinTargets;
+    std::string PinTarget(size_t index) const
+    {
+        return index < pinned && index < pinTargets.size() ? pinTargets[index] : std::string();
+    }
     // Each tab's container (Firefox's contextualIdentities), 0 for none;
     // parallel to tabs, possibly shorter (older sessions).
     std::vector<uint32_t> containers;
@@ -250,6 +256,7 @@ struct Profile {
     // Whether Summit starts with the windows and tabs open when it last quit
     // (or the system shut down), where they were; otherwise with one window.
     bool restoreSession = true;
+    bool recentTabOrder = false;
     // Push messages (#148) arrive only while Summit runs: closing the last
     // window leaves it running without windows while a site may notify.
     // File › Quit still quits.

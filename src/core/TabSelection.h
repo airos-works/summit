@@ -5,6 +5,49 @@
 
 namespace summit {
 
+template<typename ID>
+ID StepRecentTab(const std::vector<ID>& order, const std::vector<ID>& eligible, ID current, bool reverse)
+{
+    size_t index = std::find(order.begin(), order.end(), current) - order.begin();
+    if (index == order.size()) return {};
+    for (size_t i = 0; i < order.size(); ++i) {
+        index = (index + (reverse ? order.size() - 1 : 1)) % order.size();
+        if (std::find(eligible.begin(), eligible.end(), order[index]) != eligible.end()) return order[index];
+    }
+    return {};
+}
+
+// One Ctrl+Tab gesture. Snapshot IDs on the first step. Only commit the
+// selection on release, so passing over a discarded tab never wakes it.
+// The caller provides eligible IDs in decreasing order of selection time.
+template<typename ID>
+class RecentTabCycle {
+public:
+    bool Active() const { return !fOrder.empty(); }
+    void Cancel() { fOrder.clear(); fCurrent = {}; }
+
+    ID Step(const std::vector<ID>& eligible, bool reverse)
+    {
+        if (!Active() && !eligible.empty()) {
+            fOrder = eligible;
+            fCurrent = eligible.front();
+        }
+        fCurrent = StepRecentTab(fOrder, eligible, fCurrent, reverse);
+        if (!fCurrent) Cancel();
+        return fCurrent;
+    }
+
+    ID Finish(const std::vector<ID>& eligible)
+    {
+        ID id = fCurrent;
+        Cancel();
+        return std::find(eligible.begin(), eligible.end(), id) != eligible.end() ? id : ID{};
+    }
+private:
+    std::vector<ID> fOrder;
+    ID fCurrent = {};
+};
+
 // Change one tab's membership in window order. The result starts with the
 // active tab. An empty result means the caller tried to unhighlight all tabs.
 template<typename Tab>

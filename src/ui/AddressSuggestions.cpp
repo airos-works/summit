@@ -136,6 +136,9 @@ public:
         if (row < 0) return;
         BMessage chosen(kSuggestionChosen);
         chosen.AddInt32("index", row);
+        chosen.AddInt64("tabID", fRows[row].tabID);
+        chosen.AddString("engineID", fRows[row].engineID.c_str());
+        chosen.AddString("fill", fRows[row].fill.c_str());
         chosen.AddString("url", fRows[row].url.c_str());
         fOwner.SendMessage(&chosen);
     }

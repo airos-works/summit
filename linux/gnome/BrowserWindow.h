@@ -192,6 +192,7 @@ private:
     GtkWidget* fActionOverlay = nullptr;
     GtkWidget* fTabView = nullptr; // AdwTabView
     GtkWidget* fTileArea = nullptr; // SummitTileArea over it while tiles show
+    GMenu* fPinMenu = nullptr;
     GMenu* fTileWithMenu = nullptr; // the tab menu's Tile with ▸
     GMenu* fGroupMenu = nullptr; // the tab menu's Add Tab to Group ▸
     GMenu* fBookmarksMenu = nullptr; // the main menu's Bookmarks ▸, filled as it opens

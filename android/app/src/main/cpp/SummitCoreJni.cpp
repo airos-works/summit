@@ -185,19 +185,55 @@ SUMMIT_JNI(jstring, resolveExternalAddress)(JNIEnv* env, jclass, jstring input)
     return ToJava(env, result.dump());
 }
 
+SUMMIT_JNI(jstring, webActionURL)(JNIEnv* env, jclass, jstring text)
+{
+    return ToJava(env, summit::WebActionURL(ToString(env, text)));
+}
+
+SUMMIT_JNI(jstring, searchOnce)(JNIEnv* env, jclass, jstring id, jstring text, jboolean privateMode)
+{
+    std::lock_guard lock(gLock);
+    const auto query = ToString(env, text);
+    if (gProfile.bookmarks.ResolveKeyword(query)) return ToJava(env, "");
+    return ToJava(env, summit::SearchOnce(ToString(env, id), query, privateMode));
+}
+
+SUMMIT_JNI(jlong, stepRecentTab)(JNIEnv* env, jclass, jlongArray order, jlongArray eligible, jlong current, jboolean reverse)
+{
+    auto ids = [env](jlongArray array) {
+        std::vector<jlong> result(env->GetArrayLength(array));
+        if (!result.empty()) env->GetLongArrayRegion(array, 0, result.size(), result.data());
+        return result;
+    };
+    return summit::StepRecentTab(ids(order), ids(eligible), current, reverse);
+}
+
 // Type-ahead: {"fill": {"text", "url"}, "pages": [{"url", "title", "bookmark"}]}.
-SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit, jboolean complete)
+SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit, jboolean complete,
+    jstring tabList, jboolean privateMode, jboolean tor)
 {
     std::lock_guard lock(gLock);
     std::string text = ToString(env, typed);
     auto matches = summit::MatchAddress(gProfile.history, BookmarkPages(), text, Now(),
         static_cast<size_t>(limit), complete);
+    json engines = json::array();
+    if (!gProfile.bookmarks.ResolveKeyword(text)) {
+        std::vector<summit::OpenTab> tabs;
+        const auto list = json::parse(ToString(env, tabList), nullptr, false);
+        if (list.is_array()) for (const auto& tab : list) {
+            if (tab.is_object()) tabs.push_back({tab.value("id", int64_t{}), tab.value("url", ""),
+                tab.value("title", ""), tab.value("label", "")});
+        }
+        summit::AddOpenTabs(matches, tabs, text, limit);
+        if (!tor) for (const auto& engine : summit::SearchChoices(text, privateMode))
+            engines.push_back({{"id", engine.id}, {"name", engine.name}});
+    }
     json pages = json::array();
     for (const auto& page : matches.pages)
         pages.push_back({{"url", page.url}, {"title", page.title},
             {"bookmark", page.kind == summit::Suggestion::Kind::Bookmark},
-            {"short", summit::ShortAddress(page.url)}});
-    json result = {{"fill", {{"text", matches.fill.text}, {"url", matches.fill.url}}}, {"pages", pages}};
+            {"tabID", page.tabID}, {"label", page.label}, {"short", summit::ShortAddress(page.url)}});
+    json result = {{"fill", {{"text", matches.fill.text}, {"url", matches.fill.url}}}, {"pages", pages}, {"engines", engines}};
     return ToJava(env, result.dump());
 }
 
@@ -319,8 +355,13 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
     json tabs = json::array();
     size_t selected = 0;
     if (!gProfile.windows.empty()) {
-        for (const auto& tab : gProfile.windows.front().tabs)
-            tabs.push_back(PageJson(tab));
+        const auto& window = gProfile.windows.front();
+        for (size_t i = 0; i < window.tabs.size(); ++i) {
+            auto page = PageJson(window.tabs[i]);
+            page["pinned"] = i < window.pinned;
+            page["pinTarget"] = window.PinTarget(i);
+            tabs.push_back(std::move(page));
+        }
         selected = gProfile.windows.front().selected;
     }
     json result = {{"tabs", tabs}, {"selected", selected}, {"restore", gProfile.restoreSession}};
@@ -338,8 +379,12 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
         summit::PageRecord page;
         page.url = tab.value("url", "");
         page.title = tab.value("title", "");
-        if (!page.url.empty())
-            window.tabs.push_back(page);
+        if (page.url.empty()) continue;
+        if (tab.value("pinned", false) && window.pinned == window.tabs.size()) {
+            ++window.pinned;
+            window.pinTargets.push_back(summit::WebActionURL(tab.value("pinTarget", "")));
+        }
+        window.tabs.push_back(page);
     }
     window.selected = session.value("selected", 0u);
     if (window.selected >= window.tabs.size())
@@ -363,6 +408,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "autoplay") value = gProfile.autoplay;
     else if (key == "restoreSession") value = flag(gProfile.restoreSession);
     else if (key == "verticalTabs") value = flag(gProfile.verticalTabs);
+    else if (key == "recentTabOrder") value = flag(gProfile.recentTabOrder);
     else if (key == "httpsFirst") value = flag(gProfile.httpsFirst);
     else if (key == "preventCrossSiteTracking") value = flag(gProfile.preventCrossSiteTracking);
     else if (key == "savePasswords") value = flag(gProfile.savePasswords);
@@ -398,6 +444,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "autoplay") gProfile.autoplay = value;
     else if (key == "restoreSession") gProfile.restoreSession = on;
     else if (key == "verticalTabs") gProfile.verticalTabs = on;
+    else if (key == "recentTabOrder") gProfile.recentTabOrder = on;
     else if (key == "httpsFirst") gProfile.httpsFirst = on;
     else if (key == "preventCrossSiteTracking") gProfile.preventCrossSiteTracking = on;
     else if (key == "savePasswords") gProfile.savePasswords = on;

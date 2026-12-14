@@ -31,6 +31,13 @@ void SetExtensionSearchEngines(std::vector<SearchEngine>);
 void UpdateExtensionSearchEngine(const std::string& identifier, std::optional<SearchEngine>);
 void SetSearchEngine(std::string_view id, std::string_view fallback = "duckduckgo");
 SearchEngine CurrentSearchEngine();
+SearchEngine SuggestionSearchEngine(bool torWindow);
+// An explicit web link suitable for immediate navigation from the clipboard
+// or a saved pin. Never expand keywords, local paths or search terms here.
+std::string WebActionURL(std::string_view input);
+// The optional "Search with" action. Recheck the provider at activation.
+std::vector<SearchEngine> SearchChoices(std::string_view text, bool privateMode);
+std::string SearchOnce(std::string_view id, std::string_view text, bool privateMode);
 std::string SearchURL(std::string_view text);
 Address ResolveAddress(std::string_view input);
 // An address another app gave (Android's VIEW, SEND and WEB_SEARCH intents,

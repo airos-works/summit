@@ -12,6 +12,9 @@
 // GLib's), so the engine's callbacks arrive on the interface's thread.
 #pragma once
 
+#include "core/TabSelection.h"
+#include "core/Suggest.h"
+#include "core/Address.h"
 #include "common/Downloads.h"
 #include "common/ElementPicker.h"
 #include "common/PictureInPicture.h"
@@ -154,6 +157,7 @@ public:
     int64_t lastShown() const { return fLastShown; }
     // Pinned tabs come first in their window (Browser::setPinned).
     bool pinned() const { return fPinned; }
+    const std::string& pinTarget() const { return fPinTarget; }
     // Its tab group (Window::groups), 0 for none.
     int64_t group() const { return fGroup; }
     // Reader view (Extensions::toggleReader): the page has an article it can
@@ -201,6 +205,8 @@ private:
     // A discarded page's back/forward list (webkit_web_view_get_session_state).
     WebKitWebViewSessionState* fState = nullptr;
     int64_t fLastShown = 0, fPageCreated = 0;
+    uint64_t fSelectionOrder = 0;
+    std::string fPinTarget;
     std::vector<gulong> fSignals;
     // Extensions (Extensions.h): a page that names the tab while it has none
     // (never loaded), what the engine was told of that, whether the page is an
@@ -485,6 +491,14 @@ public:
     void move(Tab&, size_t index);
     // Goes where the address field's text says: an address, a bookmark keyword or a search.
     void go(const std::string& text, Tab* tab = nullptr);
+    void goResolved(const std::string& url);
+    std::vector<OpenTab> suggestibleTabs() const;
+    std::vector<SearchEngine> searchChoices(const std::string& text) const;
+    void acceptSuggestion(std::string text, uint64_t tabID, std::string engine);
+    void updatePin(Tab&);
+    void backToPin(Tab&);
+    bool cycleTab(bool reverse);
+    bool endCycle(bool cancel);
     void closeAll();
     // The tab menu's Close Other Tabs and Close Tabs to the Right (as
     // air/OS's): keep stays selected; pinned tabs close too, as there.
@@ -591,6 +605,9 @@ private:
     std::string fWebApp, fWebAppName, fWebAppScope;
     std::vector<std::unique_ptr<Tab>> fTabs;
     Tab* fSelected = nullptr;
+    uint64_t fSelectionOrder = 0;
+    std::vector<uint64_t> recentIDs() const;
+    RecentTabCycle<uint64_t> fTabCycle;
     bool fClosing = false;
     bool fAttention = false;
     // The tab close() is taking out of the interface: GNOME's tab view asks
@@ -949,7 +966,7 @@ public:
     // Lets go of the tab's page, keeping its history (it loads again when shown).
     void discard(Tab&);
     // Pins or unpins the tab: pinned tabs come first in their window.
-    void setPinned(Tab&, bool pinned);
+    void setPinned(Tab&, bool pinned, std::optional<std::string> restoredTarget = {});
     // Moves the tab, with its page, into another window of the same kind (at
     // index, clamped); false when it cannot go there.
     bool transferTab(Tab&, Window& target, size_t index);

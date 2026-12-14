@@ -294,6 +294,11 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                 if (window.selected >= window.tabs.size()) window.selected = 0;
                 if (auto pinned = item.find("pinned"); pinned != item.end() && pinned->is_number_unsigned())
                     window.pinned = std::min(pinned->get<size_t>(), window.tabs.size());
+                if (auto pins = item.find("pinTargets"); pins != item.end() && pins->is_array())
+                    for (const auto& target : *pins) {
+                        if (window.pinTargets.size() == window.pinned) break;
+                        window.pinTargets.push_back(target.is_string() ? WebActionURL(target.get_ref<const std::string&>()) : "");
+                    }
                 if (auto containers = item.find("containers"); containers != item.end() && containers->is_array())
                     for (const auto& container : *containers) {
                         if (window.containers.size() >= window.tabs.size()) break;
@@ -441,6 +446,7 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         if (auto language = j.find("spellingLanguage"); language != j.end() && language->is_string() && language->get<std::string>().size() < 64)
             profile.spellingLanguage = language->get<std::string>();
         if (auto restore = j.find("restoreSession"); restore != j.end()) profile.restoreSession = restore->get<bool>();
+        if (auto order = j.find("recentTabOrder"); order != j.end() && order->is_boolean()) profile.recentTabOrder = order->get<bool>();
         if (auto save = j.find("savePasswords"); save != j.end() && save->is_boolean()) profile.savePasswords = *save;
         if (auto never = j.find("passwordNever"); never != j.end() && never->is_array() && never->size() <= 10000)
             for (const auto& origin : *never) if (origin.is_string()) profile.passwordNever.insert(origin.get<std::string>());
@@ -1102,6 +1108,8 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
         for (const auto& window : windows) {
             json item = {{"tabs", Encode(window.tabs)}, {"selected", window.selected}};
             if (window.pinned) item["pinned"] = window.pinned;
+            for (size_t i = 0; i < std::min(window.pinned, window.pinTargets.size()); ++i)
+                item["pinTargets"].push_back(WebActionURL(window.pinTargets[i]));
             if (std::any_of(window.containers.begin(), window.containers.end(), [](uint32_t container) { return container != 0; }))
                 item["containers"] = window.containers;
             if (!window.groups.empty()) {
@@ -1164,6 +1172,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"verticalTabs", verticalTabs}, {"showVpnButton", showVpnButton}, {"translation", TranslationToJSON(translation)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
+            {"recentTabOrder", recentTabOrder},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},

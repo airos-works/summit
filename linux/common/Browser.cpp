@@ -352,6 +352,7 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
     if (fSelected != &tab) {
         const summit::TabTiling* before = shownTiling();
         fSelected = &tab;
+        tab.fSelectionOrder = ++fSelectionOrder;
         tab.fLastShown = NowMs();
         fBrowser->ensurePage(tab);
         // The tiles beside it are on screen too (#336).
@@ -1126,6 +1127,89 @@ void Window::restoreTilings(const std::vector<summit::WindowSession::Tiling>& sa
     }
     if (fDelegate)
         fDelegate->tilingChanged();
+}
+
+std::vector<OpenTab> Window::suggestibleTabs() const
+{
+    std::vector<OpenTab> result;
+    size_t position = 0;
+    for (const auto& tab : fTabs) {
+        ++position;
+        if (!fSelected || tab.get() == fSelected || tab->offTheRecord() != fSelected->offTheRecord()) continue;
+        std::string label = "Tab " + std::to_string(position);
+        if (auto* container = fBrowser->findContainer(tab->container())) label += " · " + container->name;
+        if (auto* parent = group(tab->group()); parent && !parent->title.empty()) label += " · " + parent->title;
+        result.push_back({static_cast<int64_t>(tab->id()), tab->url(), tab->title(), std::move(label)});
+    }
+    return result;
+}
+
+std::vector<SearchEngine> Window::searchChoices(const std::string& text) const
+{
+    if (fTor || !fSelected || fBrowser->fProfile.bookmarks.ResolveKeyword(text)) return {};
+    return SearchChoices(text, fPrivate || fSelected->offTheRecord());
+}
+
+void Window::goResolved(const std::string& url)
+{
+    if (!fSelected || url.empty()) return;
+    fBrowser->noteUserGesture();
+    fBrowser->navigate(*fSelected, url);
+}
+
+void Window::acceptSuggestion(std::string text, uint64_t tabID, std::string engine)
+{
+    if (tabID) {
+        if (!HasOpenTab(suggestibleTabs(), tabID)) return;
+        auto* tab = find(tabID);
+        if (auto* parent = group(tab->group()); parent && parent->collapsed)
+            updateGroup(parent->id, {}, {}, false);
+        select(*tab);
+    } else if (!engine.empty()) {
+        if (!fTor && fSelected && !fBrowser->fProfile.bookmarks.ResolveKeyword(text))
+            goResolved(SearchOnce(engine, text, fPrivate || fSelected->offTheRecord()));
+    } else go(text);
+}
+
+void Window::updatePin(Tab& tab)
+{
+    const auto url = WebActionURL(tab.url());
+    if (!tab.fPinned || tab.fOtr || url.empty()) return;
+    tab.fPinTarget = url;
+    fBrowser->saveSoon();
+}
+
+void Window::backToPin(Tab& tab)
+{
+    if (!tab.fPinned || tab.fOtr || tab.fPinTarget.empty() || tab.fPinTarget == tab.url()) return;
+    select(tab);
+    goResolved(tab.fPinTarget);
+}
+
+std::vector<uint64_t> Window::recentIDs() const
+{
+    std::vector<Tab*> ordered;
+    for (const auto& tab : fTabs)
+        if (fSelected && tab->offTheRecord() == fSelected->offTheRecord()) ordered.push_back(tab.get());
+    std::stable_sort(ordered.begin(), ordered.end(), [](auto* a, auto* b) { return a->fSelectionOrder > b->fSelectionOrder; });
+    std::vector<uint64_t> ids;
+    for (auto* tab : ordered) ids.push_back(tab->id());
+    return ids;
+}
+
+bool Window::cycleTab(bool reverse)
+{
+    if (!fBrowser->fProfile.recentTabOrder) return false;
+    fTabCycle.Step(recentIDs(), reverse);
+    return true;
+}
+
+bool Window::endCycle(bool cancel)
+{
+    if (!fTabCycle.Active()) return false;
+    if (cancel) fTabCycle.Cancel();
+    else if (auto* tab = find(fTabCycle.Finish(recentIDs()))) select(*tab);
+    return true;
 }
 
 void Window::go(const std::string& text, Tab* target)
@@ -2154,8 +2238,10 @@ void Browser::saveSession()
             session.containers.push_back(tab->fContainer);
             if (tab.get() == window->selected())
                 session.selected = session.tabs.size() - 1;
-            if (tab->fPinned)
+            if (tab->fPinned) {
                 ++session.pinned;
+                session.pinTargets.push_back(tab->fOtr ? "" : tab->fPinTarget);
+            }
         }
         session.tilings = window->sessionTilings();
         session.sidebar = fExtensions ? fExtensions->sessionSidebar(*window) : std::string();
@@ -3087,7 +3173,7 @@ void Browser::discard(Tab& tab)
     tabsChanged();
 }
 
-void Browser::setPinned(Tab& tab, bool pinned)
+void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restoredTarget)
 {
     if (tab.fPinned == pinned)
         return;
@@ -3095,6 +3181,7 @@ void Browser::setPinned(Tab& tab, bool pinned)
     // To the end of the pinned tabs, or to the start of the others.
     size_t others = std::count_if(window.fTabs.begin(), window.fTabs.end(), [](auto& other) { return other->fPinned; });
     tab.fPinned = pinned;
+    tab.fPinTarget = pinned && !tab.fOtr ? restoredTarget.value_or(WebActionURL(tab.url())) : "";
     window.move(tab, pinned ? others : others - 1);
     if (window.fDelegate)
         window.fDelegate->tabPinnedChanged(tab);
@@ -3138,7 +3225,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     }
     tab.fWindow = &target;
     tab.fHighlighted = false;
-    tab.fPinned = false;
+    tab.fSelectionOrder = 0;
     // Out of its group (which goes when this was its last tab); dropped
     // between two of the target's grouped tabs, into theirs.
     const bool wasGrouped = tab.fGroup;
@@ -3146,7 +3233,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     if (wasGrouped)
         source.normalizeGroups();
     size_t pinned = std::count_if(target.fTabs.begin(), target.fTabs.end(), [](auto& other) { return other->fPinned; });
-    index = std::clamp(index, pinned, target.fTabs.size());
+    index = tab.fPinned ? std::min(index, pinned) : std::clamp(index, pinned, target.fTabs.size());
     target.fTabs.insert(target.fTabs.begin() + index, std::move(owned));
     if (target.fDelegate) {
         target.fDelegate->tabInserted(tab, index);

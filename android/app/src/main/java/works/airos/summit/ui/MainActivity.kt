@@ -1,5 +1,7 @@
 package works.airos.summit.ui
 
+import android.view.KeyEvent
+import works.airos.summit.core.SummitCore
 import android.app.SearchManager
 import android.content.Intent
 import android.os.Bundle
@@ -101,13 +103,59 @@ class MainActivity : ComponentActivity() {
     return if (x >= 0 && y >= 0 && x < page.width && y < minOf(page.height, browser.pageTouchableHeight)) page else null
   }
 
+  // Only the IDs belong to a keyboard gesture. Do not wake a discarded page until Ctrl is released.
+  private var cycleOrder = longArrayOf()
+  private var cycleTarget = 0L
+
+  private fun cycleTabs(event: KeyEvent): Boolean {
+    val current = browser.selected
+    if (current == null || (current.private && browser.privateLocked)) {
+      cycleOrder = longArrayOf()
+      return false
+    }
+    if (cycleOrder.isNotEmpty()) {
+      if (event.keyCode == KeyEvent.KEYCODE_ESCAPE || cycleOrder.first() != current.id) {
+        cycleOrder = longArrayOf()
+        return event.keyCode == KeyEvent.KEYCODE_ESCAPE
+      }
+      if (event.action == KeyEvent.ACTION_UP &&
+        (event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT)) {
+        cycleOrder = longArrayOf()
+        browser.peers(current).firstOrNull { it.id == cycleTarget && it !== current }?.let {
+          browser.select(it)
+          browser.focusPage()
+        }
+        return true
+      }
+    }
+    if (event.keyCode != KeyEvent.KEYCODE_TAB || !event.isCtrlPressed || event.isAltPressed || event.isMetaPressed)
+      return false
+    val tabs = browser.peers(current)
+    if (tabs.isEmpty()) return false
+    if (event.action != KeyEvent.ACTION_DOWN) return true
+    if (!SummitCore.flag("recentTabOrder")) {
+      val step = if (event.isShiftPressed) tabs.size - 1 else 1
+      browser.select(tabs[(tabs.indexOf(current) + step) % tabs.size])
+      browser.focusPage()
+      return true
+    }
+    if (cycleOrder.isEmpty()) {
+      cycleOrder = tabs.sortedByDescending { it.selectionOrder }.map { it.id }.toLongArray()
+      cycleTarget = current.id
+    }
+    cycleTarget = SummitCore.stepRecentTab(cycleOrder, tabs.map { it.id }.toLongArray(), cycleTarget, event.isShiftPressed)
+    return true
+  }
+
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
+    if (!hasFocus) cycleOrder = longArrayOf()
     if (hasFocus && ::browser.isInitialized) browser.setWindowAttention(false)
   }
 
   override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
     if (::browser.isInitialized) browser.extensions.noteUserActivity()
+    if (::browser.isInitialized && cycleTabs(event)) return true
     return super.dispatchKeyEvent(event)
   }
 

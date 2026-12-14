@@ -4,6 +4,7 @@
 #include "core/FeedPages.h"
 #include "core/TabTiling.h"
 #include "core/Suggest.h"
+#include "core/TabSelection.h"
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitView.h>
 #include "AutoFillStore.h"
@@ -336,6 +337,8 @@ private:
         // A small tab at the start of the strip (#68), whether the page plays
         // sound and whether it is muted (#70).
         bool pinned = false, playingAudio = false, audioMuted = false;
+        std::string pinTarget;
+        uint64 selectionOrder = 0;
         // navigator.mediaSession.metadata of a tab that plays sound (#144):
         // "Title — Artist", for the tab menu's media controls.
         std::string nowPlaying;
@@ -851,7 +854,15 @@ private:
     void UnloadTabsBeforeMemoryRunsOut(int64 missing, const std::function<int64(const char*, int64)>& setting);
     bigtime_t fLastBloatedTabCheck = 0, fLastCriticalUnload = 0;
 #endif
-    void Navigate(const std::string& text);
+    void Navigate(const std::string& text, bool resolved = false);
+    std::vector<OpenTab> SuggestibleTabs();
+    bool ChooseAddressAction(int32 index);
+#if SUMMIT_MODERN_WEBKIT
+    std::vector<int64> RecentTabIDs();
+    bool CycleTabKey(const BMessage&);
+    RecentTabCycle<int64> fTabCycle;
+    uint64 fTabOrder = 0;
+#endif
     void RunBookmarklet(const std::string& url);
     // Address field type-ahead: the typed site is completed in the field and
     // matching pages are listed under it (core/Suggest.h, AddressSuggestions.h).

@@ -427,11 +427,17 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto* keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
+        if (self->fModel && keyval == GDK_KEY_Escape && self->fModel->endCycle(true)) return TRUE;
+        if (self->fModel && (keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab) && (state & GDK_CONTROL_MASK)
+            && !(state & (GDK_ALT_MASK | GDK_SUPER_MASK)) && self->fModel->cycleTab(state & GDK_SHIFT_MASK)) return TRUE;
         // AutoFill's list, while it shows, has Up, Down, Enter and Escape.
         if (self->autoFillKey(keyval))
             return TRUE;
         auto shortcut = ExtensionKeys(keyval, state);
         return shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel);
+    }), this);
+    g_signal_connect(keys, "key-released", G_CALLBACK(+[](GtkEventControllerKey*, guint key, guint, GdkModifierType, BrowserWindow* self) {
+        if (self->fModel && (key == GDK_KEY_Control_L || key == GDK_KEY_Control_R)) self->fModel->endCycle(false);
     }), this);
     gtk_widget_add_controller(fWindow, keys);
 
@@ -467,6 +473,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), fReload);
 
     fAddress = gtk_entry_new();
+    auto* pasteMenu = g_menu_new();
+    g_menu_append(pasteMenu, "Paste and Go", "win.paste-and-go");
+    gtk_entry_set_extra_menu(GTK_ENTRY(fAddress), G_MENU_MODEL(pasteMenu));
+    g_object_unref(pasteMenu);
     gtk_widget_set_hexpand(fAddress, TRUE);
     gtk_entry_set_placeholder_text(GTK_ENTRY(fAddress), "Search or enter address");
     gtk_entry_set_input_purpose(GTK_ENTRY(fAddress), GTK_INPUT_PURPOSE_URL);
@@ -1052,12 +1062,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_popover_set_child(GTK_POPOVER(fSuggestions), fSuggestionList);
     gtk_widget_set_parent(fSuggestions, fAddress);
     g_signal_connect(fSuggestionList, "row-activated", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, BrowserWindow* self) {
-        const char* url = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-url"));
-        self->hideSuggestions();
-        if (url)
-            self->fModel->go(url);
-        if (auto* tab = self->selectedTab(); tab && tab->view())
-            gtk_widget_grab_focus(self->tabContainer(*tab));
+        gtk_list_box_select_row(GTK_LIST_BOX(self->fSuggestionList), row);
+        self->activateAddress();
     }), this);
 
     // The address field.
@@ -1186,6 +1192,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(tabSection, "Reload", "win.tab-reload");
     g_menu_append(tabSection, "Duplicate Tab", "win.tab-duplicate");
     g_menu_append(tabSection, "Pin Tab", "win.tab-pinned");
+    fPinMenu = g_menu_new();
+    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fPinMenu));
+    g_object_unref(fPinMenu);
     g_menu_append(tabSection, "Mute Tab", "win.tab-muted");
     // As air/OS's tab menu: frees what the page holds (it loads again when
     // selected), and Forget This Site… for the tab's site (#328).
@@ -1243,6 +1252,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(on));
         };
         state("tab-pinned", tab->pinned());
+        g_menu_remove_all(self->fPinMenu);
+        if (tab->pinned() && !tab->offTheRecord() && tab->url() != tab->pinTarget()) {
+            if (!tab->pinTarget().empty())
+                g_menu_append(self->fPinMenu, ("Back to Pinned Page · " + summit::AddressHost(tab->pinTarget())).c_str(), "win.back-to-pin");
+            if (!summit::WebActionURL(tab->url()).empty())
+                g_menu_append(self->fPinMenu, "Use Current Page as Pin", "win.update-pin");
+        }
         state("tab-muted", tab->muted());
         g_menu_remove_all(self->fTileWithMenu);
         for (const auto& other : self->fModel->tabs()) {
@@ -1348,6 +1364,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_signal_connect(fWindow, "notify::is-active", G_CALLBACK(+[](GtkWindow* window, GParamSpec*, BrowserWindow* self) {
         if (gtk_window_is_active(window) && self->fModel)
             browser().windowFocused(*self->fModel);
+        else if (self->fModel) self->fModel->endCycle(true);
     }), this);
 }
 
@@ -1969,6 +1986,42 @@ void BrowserWindow::installActions()
         { "tab-reload", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab())
                 browser().reload(*tab);
+        } },
+        { "back-to-pin", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab()) self->fModel->backToPin(*tab);
+        } },
+        { "update-pin", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab()) self->fModel->updatePin(*tab);
+        } },
+        { "paste-and-go", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            if (!tab) return;
+            struct Request { uint64_t window, tab; };
+            auto* request = new Request{self->fModel->id(), tab->id()};
+            gdk_clipboard_read_text_async(gtk_widget_get_clipboard(self->fAddress), nullptr,
+                [](GObject* object, GAsyncResult* result, gpointer data) {
+                    std::unique_ptr<Request> request(static_cast<Request*>(data));
+                    g_autofree char* raw = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(object), result, nullptr);
+                    auto* window = BrowserWindow::fromWindowId(request->window);
+                    if (!raw || !window || !window->selectedTab() || window->selectedTab()->id() != request->tab) return;
+                    const auto text = summit::Trim(raw);
+                    if (text.empty() || text.find_first_of("\r\n") != std::string::npos) return;
+                    window->hideSuggestions();
+                    if (auto url = summit::WebActionURL(text); !url.empty()) {
+                        window->fEditingAddress = false;
+                        window->fModel->goResolved(url);
+                        if (auto* selected = window->selectedTab(); selected && selected->view())
+                            gtk_widget_grab_focus(window->tabContainer(*selected));
+                    } else {
+                        window->fEditingAddress = true;
+                        window->fSettingAddress = true;
+                        window->fTypedAddress = text;
+                        gtk_widget_grab_focus(window->fAddress);
+                        gtk_editable_set_text(GTK_EDITABLE(window->fAddress), text.c_str());
+                        gtk_editable_set_position(GTK_EDITABLE(window->fAddress), -1);
+                        window->fSettingAddress = false;
+                    }
+                }, request);
         } },
         { "tab-duplicate", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab(); tab && !tab->url().empty())
@@ -2937,13 +2990,17 @@ void BrowserWindow::activateAddress()
 {
     std::string text = gtk_editable_get_text(GTK_EDITABLE(fAddress));
     auto* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(fSuggestionList));
+    uint64_t tabID = 0;
+    std::string engine;
     if (row && gtk_widget_get_visible(fSuggestions)) {
+        tabID = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(row), "summit-tab"));
+        if (auto* id = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-engine"))) engine = id;
         if (const char* url = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-url")))
             text = url;
     }
     hideSuggestions();
     fEditingAddress = false;
-    fModel->go(text);
+    fModel->acceptSuggestion(text, tabID, engine);
     if (auto* tab = selectedTab(); tab && tab->view())
         gtk_widget_grab_focus(tabContainer(*tab));
 }
@@ -2980,10 +3037,23 @@ void BrowserWindow::updateSuggestions()
         gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
         g_object_set_data_full(G_OBJECT(row), "summit-url", g_strdup(url.c_str()), g_free);
         gtk_list_box_append(list, row);
+        return row;
     };
     std::string trimmed = summit::Trim(text);
-    addRow(trimmed, std::string("Search ") + summit::CurrentSearchEngine().name, summit::SearchURL(trimmed), "system-search-symbolic");
+    const auto provider = summit::SuggestionSearchEngine(fModel->isTor());
+    addRow(trimmed, std::string("Search ") + provider.name, provider.URL(trimmed), "system-search-symbolic");
+    if (!profile.bookmarks.ResolveKeyword(trimmed))
+        summit::AddOpenTabs(matches, fModel->suggestibleTabs(), trimmed, 8);
+    for (const auto& engine : fModel->searchChoices(trimmed)) {
+        auto* row = addRow("Search with " + engine.name, trimmed, trimmed, "system-search-symbolic");
+        g_object_set_data_full(G_OBJECT(row), "summit-engine", g_strdup(engine.id.c_str()), g_free);
+    }
     for (auto& page : matches.pages) {
+        if (page.tabID) {
+            auto* row = addRow("Switch to " + page.label + " · " + page.title, summit::ShortAddress(page.url), page.url, "tab-new-symbolic");
+            g_object_set_data(G_OBJECT(row), "summit-tab", GSIZE_TO_POINTER(page.tabID));
+            continue;
+        }
         addRow(page.title.empty() ? summit::ShortAddress(page.url) : page.title, summit::ShortAddress(page.url), page.url,
             page.kind == summit::Suggestion::Kind::Bookmark ? "starred-symbolic" : "document-open-recent-symbolic");
     }

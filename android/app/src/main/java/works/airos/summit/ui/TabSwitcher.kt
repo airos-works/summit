@@ -22,6 +22,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import works.airos.summit.core.SummitCore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,7 +93,7 @@ fun TabSwitcher(browser: Browser, columns: Int, onDone: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         items(tabs, key = { it.id }) { tab ->
-          TabCard(tab, current = tab === browser.selected, onOpen = {
+          TabCard(browser, tab, current = tab === browser.selected, onOpen = {
             browser.select(tab)
             onDone()
           }, onClose = { browser.close(tab) })
@@ -130,7 +133,7 @@ fun TabSwitcher(browser: Browser, columns: Int, onDone: () -> Unit) {
 }
 
 @Composable
-private fun TabCard(tab: Tab, current: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
+private fun TabCard(browser: Browser, tab: Tab, current: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
   var dragX by remember { mutableFloatStateOf(0f) }
   val shape = RoundedCornerShape(14.dp)
   Column(
@@ -157,6 +160,35 @@ private fun TabCard(tab: Tab, current: Boolean, onOpen: () -> Unit, onClose: () 
       }
       Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
         modifier = Modifier.weight(1f))
+      Box {
+        var menu by remember { mutableStateOf(false) }
+        IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+          Icon(SummitIcons.More, if (tab.pinned) "Pinned tab options" else "Tab options", Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+          DropdownMenuItem(text = { Text(if (tab.pinned) "Unpin tab" else "Pin tab") }, onClick = {
+            menu = false
+            browser.setPinned(tab, !tab.pinned)
+          })
+          if (tab.pinned && tab.url != tab.pinTarget) {
+            if (tab.pinTarget.isNotEmpty()) {
+              DropdownMenuItem(text = { Text("Back to pinned page · " + android.net.Uri.parse(tab.pinTarget).host) }, onClick = {
+                menu = false
+                if (tab in browser.tabs && tab.pinned) {
+                  browser.navigateResolved(tab, tab.pinTarget)
+                  onOpen()
+                }
+              })
+            }
+            if (SummitCore.webActionURL(tab.url).isNotEmpty()) {
+              DropdownMenuItem(text = { Text("Use current page as pin") }, onClick = {
+                menu = false
+                tab.pinTarget = SummitCore.webActionURL(tab.url)
+              })
+            }
+          }
+        }
+      }
       IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(SummitIcons.Close, "Close", Modifier.size(16.dp)) }
     }
     Box(Modifier.fillMaxWidth().aspectRatio(0.8f).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {

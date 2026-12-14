@@ -63,6 +63,7 @@ struct PreferencesState {
     std::shared_ptr<SharedProfile> profile;
     // Keep running without windows for push messages (#148).
     bool backgroundNotifications = true;
+    bool recentTabOrder = false;
     // Preferences › Developer (#488): the MCP server in private and Tor
     // windows; WebDriver may drive this profile.
     bool mcpPrivateWindows = false;
@@ -156,6 +157,7 @@ private:
     BStringView* fHint;
     BMenuField* fSearchEngine;
     BCheckBox* fRestoreSession;
+    BCheckBox* fRecentTabOrder;
     BCheckBox* fBackgroundNotifications;
     BCheckBox* fCheckForUpdates;
     BStringView* fUpdateInfo;

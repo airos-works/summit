@@ -34,6 +34,8 @@ struct SuggestionRow {
     std::vector<Run> runs;
     std::string content;
     bool deletable = false;
+    int64 tabID = 0;
+    std::string engineID;
 };
 
 // Chrome's suggestion markup (<match>, <dim>, <url>, nested, with XML

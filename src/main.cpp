@@ -1240,6 +1240,10 @@ public:
                 if (hasBar && profile.showBookmarksBar != bar) { profile.showBookmarksBar = bar; changed = true; }
                 if (hasVpnButton && profile.showVpnButton != vpnButton) { profile.showVpnButton = vpnButton; changed = true; }
                 if (hasRestore && profile.restoreSession != restore) { profile.restoreSession = restore; changed = true; }
+                if (message->HasBool("recent_tab_order")) {
+                    profile.recentTabOrder = message->GetBool("recent_tab_order", false);
+                    changed = true;
+                }
                 if (int32 lock = 0; message->FindInt32("lock_private_windows", &lock) == B_OK && lock >= 0 && lock <= 24 * 60
                     && profile.lockPrivateWindowsMinutes != lock) {
                     profile.lockPrivateWindowsMinutes = lock;
@@ -3774,6 +3778,7 @@ private:
                 profile.lastUpdateCheck, profile.autoplay, profile.spellChecking, profile.savePasswords };
         });
         state.webKitDirectory = fProfile / "WebKit";
+        state.recentTabOrder = fShared->Read([](const summit::Profile& profile) { return profile.recentTabOrder; });
         state.backgroundNotifications = fShared->Read([](const summit::Profile& profile) { return profile.backgroundNotifications; });
         std::tie(state.mcpPrivateWindows, state.automationAllowed) = fShared->Read([](const summit::Profile& profile) {
             return std::make_pair(profile.mcpPrivateWindows, profile.automationAllowed);
@@ -3856,6 +3861,7 @@ private:
             state.AddBool("show_bookmarks_bar", profile.showBookmarksBar);
             state.AddBool("show_vpn_button", profile.showVpnButton);
             state.AddBool("restore_session", profile.restoreSession);
+            state.AddBool("recent_tab_order", profile.recentTabOrder);
             state.AddBool("background_notifications", profile.backgroundNotifications);
             state.AddString("interface_style", profile.interfaceStyle.c_str());
             state.AddString("search_engine", profile.searchEngine.c_str());

@@ -1,3 +1,4 @@
+#include "Address.h"
 #include "Suggest.h"
 #include <algorithm>
 #include <array>
@@ -243,6 +244,35 @@ AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::v
         result.pages.push_back({row.page->url, *row.title, row.kind, row.score});
     }
     return result;
+}
+
+bool HasOpenTab(const std::vector<OpenTab>& tabs, int64_t id)
+{
+    return id && std::any_of(tabs.begin(), tabs.end(), [id](const auto& tab) { return tab.id == id; });
+}
+
+void AddOpenTabs(AddressMatches& matches, const std::vector<OpenTab>& tabs, std::string_view typed, size_t limit)
+{
+    const auto words = Words(typed);
+    if (!limit || words.empty() || tabs.empty()) return;
+    std::vector<Suggestion> rows;
+    for (const auto& tab : tabs) {
+        auto url = DisplayAddress(tab.url);
+        const auto haystack = Lower(url + "\n" + tab.title);
+        if (std::any_of(words.begin(), words.end(), [&](const auto& word) {
+            return haystack.find(word) == std::string::npos;
+        })) continue;
+        rows.push_back({std::move(url), tab.title, Suggestion::Kind::Tab, 0, tab.id, tab.label});
+        if (rows.size() == limit) break;
+    }
+    if (rows.empty()) return;
+    const size_t count = rows.size();
+    for (auto& page : matches.pages) {
+        if (rows.size() == limit) break;
+        if (std::none_of(rows.begin(), rows.begin() + count, [&](const auto& row) { return row.url == page.url; }))
+            rows.push_back(std::move(page));
+    }
+    matches.pages = std::move(rows);
 }
 
 Autofill AutofillAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,

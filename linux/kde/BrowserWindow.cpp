@@ -310,9 +310,22 @@ public:
     using QObject::QObject;
     bool eventFilter(QObject* object, QEvent* event) override
     {
-        if (event->type() != QEvent::KeyPress)
+        if (event->type() == QEvent::WindowDeactivate) {
+            if (auto* window = qobject_cast<BrowserWindow*>(object)) window->window().endCycle(true);
+        }
+        if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease && event->type() != QEvent::ShortcutOverride)
             return QObject::eventFilter(object, event);
         auto* window = qobject_cast<BrowserWindow*>(QApplication::activeWindow());
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (window && event->type() == QEvent::KeyRelease && key->key() == Qt::Key_Control && !key->isAutoRepeat())
+            return window->window().endCycle(false);
+        if (window && browser().profile().recentTabOrder && (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab)
+            && (key->modifiers() & ~Qt::ShiftModifier) == Qt::ControlModifier) {
+            if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
+            if (event->type() == QEvent::KeyPress) return window->window().cycleTab(key->modifiers() & Qt::ShiftModifier);
+        }
+        if (event->type() != QEvent::KeyPress) return false;
+        if (window && key->key() == Qt::Key_Escape && window->window().endCycle(true)) return true;
         auto keys = window ? ExtensionKeys(*static_cast<QKeyEvent*>(event)) : std::nullopt;
         return keys && browser().extensions().handleShortcut(*keys, window->window());
     }
@@ -406,6 +419,29 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_address->setPlaceholderText(QStringLiteral("Search or enter address"));
     m_address->setClearButtonEnabled(false);
     m_address->installEventFilter(this);
+    m_address->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_address, &QLineEdit::customContextMenuRequested, this, [this](QPoint point) {
+        auto* menu = m_address->createStandardContextMenu();
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->addSeparator();
+        menu->addAction(QStringLiteral("Paste and Go"), this, [this] {
+            const QString text = QApplication::clipboard()->text().trimmed();
+            if (text.isEmpty() || text.contains('\n') || text.contains('\r') || text.contains(QChar::Null)) return;
+            hideSuggestions();
+            const auto url = summit::WebActionURL(text.toStdString());
+            if (url.empty()) {
+                m_address->setFocus();
+                m_editingAddress = true;
+                m_address->setText(text);
+                m_typed = text;
+            } else {
+                m_editingAddress = false;
+                m_model->goResolved(url);
+                if (auto* tab = selectedTab(); tab && pageWidget(*tab)) pageWidget(*tab)->setFocus();
+            }
+        });
+        menu->popup(m_address->mapToGlobal(point));
+    });
     m_passwords = m_address->addAction(PasswordIcon(palette().color(QPalette::Text)), QLineEdit::TrailingPosition);
     m_passwords->setToolTip(QStringLiteral("Fill a Saved Password"));
     m_passwords->setVisible(false);
@@ -826,6 +862,16 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             if (auto* tab = m_model->find(id))
                 browser().setPinned(*tab, !tab->pinned());
         });
+        if (tab->pinned() && !tab->offTheRecord() && tab->pinTarget() != tab->url()) {
+            if (!tab->pinTarget().empty())
+                menu.addAction(QStringLiteral("Back to Pinned Page · ") + qt(summit::AddressHost(tab->pinTarget())), this, [this, id] {
+                    if (auto* tab = m_model->find(id)) m_model->backToPin(*tab);
+                });
+            if (!summit::WebActionURL(tab->url()).empty())
+                menu.addAction(QStringLiteral("Use Current Page as Pin"), this, [this, id] {
+                    if (auto* tab = m_model->find(id)) m_model->updatePin(*tab);
+                });
+        }
         // As air/OS's tab menu: frees what the page holds (it loads again
         // when selected), and Forget This Site… for the tab's site (#328).
         auto* unload = menu.addAction(QStringLiteral("Unload Tab"), this, [this, id] {
@@ -2569,11 +2615,25 @@ void BrowserWindow::updateSuggestions(const QString& text)
             detail.isEmpty() ? title : title + QStringLiteral("  —  ") + detail);
         item->setData(Qt::UserRole, url);
         m_suggestions->addItem(item);
+        return item;
     };
-    addItem(trimmed, QStringLiteral("Search %1").arg(qt(summit::CurrentSearchEngine().name)), qt(summit::SearchURL(trimmed.toStdString())), "edit-find");
+    const auto provider = summit::SuggestionSearchEngine(m_model->isTor());
+    addItem(trimmed, QStringLiteral("Search %1").arg(qt(provider.name)), qt(provider.URL(trimmed.toStdString())), "edit-find");
     auto& profile = browser().profile();
     auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), trimmed.toStdString(), std::time(nullptr), 8, false);
+    const auto query = trimmed.toStdString();
+    if (!profile.bookmarks.ResolveKeyword(query))
+        summit::AddOpenTabs(matches, m_model->suggestibleTabs(), query, 8);
+    for (const auto& engine : m_model->searchChoices(query)) {
+        auto* item = addItem(QStringLiteral("Search with ") + qt(engine.name), trimmed, trimmed, "edit-find");
+        item->setData(Qt::UserRole + 2, qt(engine.id));
+    }
     for (auto& page : matches.pages) {
+        if (page.tabID) {
+            auto* item = addItem(qt("Switch to " + page.label + " · " + page.title), qt(summit::ShortAddress(page.url)), qt(page.url), "tab-new");
+            item->setData(Qt::UserRole + 1, QVariant::fromValue<qulonglong>(page.tabID));
+            continue;
+        }
         addItem(qt(page.title.empty() ? summit::ShortAddress(page.url) : page.title), qt(summit::ShortAddress(page.url)), qt(page.url),
             page.kind == summit::Suggestion::Kind::Bookmark ? "bookmarks" : "view-history");
     }
@@ -2597,7 +2657,8 @@ void BrowserWindow::acceptSuggestion()
     QString url = item ? item->data(Qt::UserRole).toString() : m_address->text();
     hideSuggestions();
     m_editingAddress = false;
-    m_model->go(url.toStdString());
+    m_model->acceptSuggestion(url.toStdString(), item ? item->data(Qt::UserRole + 1).toULongLong() : 0,
+        item ? item->data(Qt::UserRole + 2).toString().toStdString() : "");
     if (auto* tab = selectedTab(); tab && pageWidget(*tab))
         pageWidget(*tab)->setFocus();
 }

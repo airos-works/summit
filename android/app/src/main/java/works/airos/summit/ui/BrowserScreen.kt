@@ -16,6 +16,14 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
@@ -423,6 +431,7 @@ private fun Toolbar(
   onLibrary: () -> Unit,
   onMenu: () -> Unit,
 ) {
+  val input = remember(tab?.id) { AddressInput() }
   var focused by remember { mutableStateOf(false) }
   Column {
     Row(
@@ -434,7 +443,7 @@ private fun Toolbar(
         ToolIcon(SummitIcons.Forward, "Forward", enabled = tab?.canGoForward == true) { tab?.page?.goForward() }
         ReloadStop(tab)
       }
-      AddressField(browser, tab, Modifier.weight(1f), onFocus = {
+      AddressField(browser, tab, input, Modifier.weight(1f), onFocus = {
         focused = it
         onEditing(it)
         // A typed address is most often a new site, which needs a new web process: start it while the user types.
@@ -449,7 +458,7 @@ private fun Toolbar(
         ToolIcon(SummitIcons.More, "Menu", onClick = onMenu)
       }
     }
-    if (focused) Suggestions(browser, tab)
+    if (focused) Suggestions(browser, tab, input)
   }
 }
 
@@ -470,16 +479,39 @@ private fun BookmarkStar(browser: Browser, tab: Tab?) {
 }
 
 /** The text being typed, shared with the suggestion list. */
-private object Typing {
+private class AddressInput {
   var text by mutableStateOf("")
+  var selected by mutableStateOf<SummitCore.Page?>(null)
+  var rows by mutableStateOf<List<SummitCore.Page>>(emptyList())
 }
 
 @Composable
-private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocus: (Boolean) -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modifier: Modifier, onFocus: (Boolean) -> Unit) {
   var focused by remember { mutableStateOf(false) }
-  var value by remember { mutableStateOf(TextFieldValue("")) }
+  var value by remember(tab?.id) { mutableStateOf(TextFieldValue("")) }
   val focusManager = LocalFocusManager.current
   val requester = remember { FocusRequester() }
+  val context = LocalContext.current
+  var pasteMenu by remember(tab?.id) { mutableStateOf(false) }
+  fun pasteAndGo() {
+    pasteMenu = false
+    if (tab == null || browser.selected !== tab || (tab.private && browser.privateLocked)) return
+    val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip ?: return
+    if (clip.itemCount != 1) return
+    val text = clip.getItemAt(0).text?.toString()?.trim().orEmpty()
+    if (text.isEmpty() || text.length > 65536 || text.any { it == '\n' || it == '\r' || it == '\u0000' }) return
+    val link = SummitCore.webActionURL(text)
+    if (link.isNotEmpty()) {
+      if (!browser.focusPage()) focusManager.clearFocus()
+      browser.navigateResolved(tab, link)
+    } else {
+      requester.requestFocus()
+      value = TextFieldValue(text, TextRange(text.length))
+      input.text = text
+      input.selected = null
+    }
+  }
   // A locked private tab (#479) shows nothing of its site.
   val url = tab?.url.orEmpty().let { if (it == Browser.TOR_PAGE || (browser.privateLocked && tab?.private == true)) "" else it }
   // The lock is the connection's (#415), not the address's: an error page for an https address has none.
@@ -542,7 +574,8 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
         value = value,
         onValueChange = {
           value = it
-          Typing.text = it.text
+          input.text = it.text
+          input.selected = null
         },
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColors["toolbar_field_text"]?.let { Color(it) } ?: MaterialTheme.colorScheme.onSurface),
@@ -557,18 +590,44 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
           if (!browser.focusPage()) focusManager.clearFocus()
           browser.go(text, tab)
         }),
-        modifier = Modifier.fillMaxWidth().focusRequester(requester).onFocusChanged { state ->
-          if (state.isFocused == focused) return@onFocusChanged
-          focused = state.isFocused
-          onFocus(focused)
-          value = if (focused) {
-            // The tab's address now (this handler can run before a recomposition).
-            val current = if (browser.privateLocked && tab?.private == true) "" else tab?.url.orEmpty()
-            val text = if (current == "about:blank") "" else current
-            TextFieldValue(text, TextRange(0, text.length))
-          } else TextFieldValue("")
-          Typing.text = value.text
-        },
+        modifier = Modifier.fillMaxWidth().focusRequester(requester)
+          .appendTextContextMenuComponents {
+            item("summit.pasteAndGo", "Paste and Go") { close(); pasteAndGo() }
+          }.onPreviewKeyEvent { event ->
+            val key = event.nativeKeyEvent
+            if (key.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+            val rows = input.rows
+            when (key.keyCode) {
+              android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                if (rows.isEmpty()) return@onPreviewKeyEvent false
+                val next = key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                val position = input.selected?.let { rows.indexOf(it) } ?: -1
+                val index = (position + (if (next) 2 else rows.size)) % (rows.size + 1) - 1
+                input.selected = rows.getOrNull(index)
+                true
+              }
+              android.view.KeyEvent.KEYCODE_ENTER -> {
+                val row = input.selected ?: return@onPreviewKeyEvent false
+                if (!browser.focusPage()) focusManager.clearFocus()
+                choosePage(browser, tab, row)
+                true
+              }
+              else -> false
+            }
+          }.onFocusChanged { state ->
+            if (state.isFocused == focused) return@onFocusChanged
+            focused = state.isFocused
+            onFocus(focused)
+            value = if (focused) {
+              // The tab's address now (this handler can run before a recomposition).
+              val current = if (browser.privateLocked && tab?.private == true) "" else tab?.url.orEmpty()
+              val text = if (current == "about:blank") "" else current
+              TextFieldValue(text, TextRange(0, text.length))
+            } else TextFieldValue("")
+            input.rows = emptyList()
+            input.selected = null
+            input.text = value.text
+          },
       )
       if (!focused) {
         // The site, as Safari and air/OS Mobile show it; the whole address while editing.
@@ -584,8 +643,12 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
           overflow = TextOverflow.Ellipsis,
           color = if (url.isEmpty() || url == "about:blank") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
           style = MaterialTheme.typography.bodyLarge,
-          modifier = Modifier.fillMaxWidth().clickable { runCatching { requester.requestFocus() } },
+          modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { requester.requestFocus() },
+            onLongClick = { pasteMenu = true }),
         )
+        DropdownMenu(expanded = pasteMenu, onDismissRequest = { pasteMenu = false }) {
+          DropdownMenuItem(text = { Text("Paste and Go") }, onClick = { pasteAndGo() })
+        }
       }
     }
     if (!focused && tab != null && tab.onionLocation.isNotEmpty()) {
@@ -600,7 +663,8 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
     if (focused && value.text.isNotEmpty()) {
       IconButton(onClick = {
         value = TextFieldValue("")
-        Typing.text = ""
+        input.text = ""
+        input.selected = null
       }, modifier = Modifier.size(28.dp)) {
         Icon(SummitIcons.Close, "Clear", modifier = Modifier.size(16.dp))
       }
@@ -608,12 +672,33 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
   }
 }
 
-/** Pages from history and bookmarks that match what is typed (the same matching as air/OS's address field). */
+private fun choosePage(browser: Browser, tab: Tab?, page: SummitCore.Page) {
+  if (tab == null || browser.selected !== tab || (tab.private && browser.privateLocked)) return
+  if (page.tabID == 0L) browser.go(page.url, tab)
+  else browser.peers(tab).firstOrNull { it.id == page.tabID }?.let { browser.select(it) }
+}
+
 @Composable
-private fun Suggestions(browser: Browser, tab: Tab?) {
-  val typed = Typing.text
+private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
+  val typed = input.text
   val focusManager = LocalFocusManager.current
-  val matches = remember(typed) { if (typed.isBlank()) null else SummitCore.match(typed, 8, false) }
+  // Serialize only when the open tabs change, independently of each keystroke.
+  val tabs by remember(tab, typed.isBlank()) {
+    derivedStateOf {
+      if (tab == null || typed.isBlank()) "[]" else JSONArray().apply {
+        browser.peers(tab).forEachIndexed { index, other ->
+          if (other !== tab) put(JSONObject().put("id", other.id).put("url", other.url).put("title", other.title)
+            .put("label", "Tab ${index + 1}"))
+        }
+      }.toString()
+    }
+  }
+  val matches = remember(typed, tabs, tab?.id) {
+    if (typed.isBlank()) null else SummitCore.match(typed, 8, false, tabs, tab?.private == true, tab?.tor == true)
+  }
+  val pages = matches?.pages.orEmpty()
+  // Keep the selected identity until the next edit, even if a matching tab closes.
+  SideEffect { input.rows = pages }
   Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
       if (typed.isNotBlank()) {
@@ -624,11 +709,33 @@ private fun Suggestions(browser: Browser, tab: Tab?) {
           }
         }
       }
-      items(matches?.pages.orEmpty()) { page ->
-        SuggestionRow(if (page.bookmark) SummitIcons.Star else SummitIcons.Reload, page.title.ifBlank { page.url },
-          SummitCore.shortAddress(page.url)) {
-          browser.go(page.url, tab)
-          focusManager.clearFocus()
+      if (tab != null && !matches?.engines.isNullOrEmpty()) {
+        item {
+          Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            Text("Search with", Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelMedium)
+            matches?.engines?.forEach { engine ->
+              TextButton(onClick = {
+                if (browser.selected === tab && !tab.tor && !(tab.private && browser.privateLocked)) {
+                  val url = SummitCore.searchOnce(engine.id, typed, tab.private)
+                  if (url.isNotEmpty()) {
+                    if (!browser.focusPage()) focusManager.clearFocus()
+                    browser.navigateResolved(tab, url)
+                  }
+                }
+              }) { Text(engine.name) }
+            }
+          }
+        }
+      }
+      items(pages, key = { if (it.tabID != 0L) it.tabID else it.url }) { page ->
+        val action = if (page.tabID != 0L) "Switch to " + page.label + " · " else ""
+        val selected = input.selected == page
+        Box(if (selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier) {
+          SuggestionRow(if (page.bookmark) SummitIcons.Star else SummitIcons.Reload, page.title.ifBlank { page.url },
+            action + SummitCore.shortAddress(page.url)) {
+            if (!browser.focusPage()) focusManager.clearFocus()
+            choosePage(browser, tab, page)
+          }
         }
       }
     }

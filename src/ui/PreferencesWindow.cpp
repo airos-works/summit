@@ -69,7 +69,7 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     searchChosen = 'psrc', userAgentChosen = 'puac', clearHistory = 'pchi', clearHistoryConfirmed = 'pchc', clearCache = 'pcca',
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
-    restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
+    recentTabOrderToggled = 'prto', restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
     mcpCopy = 'pmcc', mcpNewToken = 'pmnt', mcpNewTokenConfirmed = 'pmnc', checkForUpdatesToggled = 'pupd',
     siteBlock = 'pssb', siteRemove = 'pssr', siteDurationChosen = 'pssd', protocolSelected = 'ppse', protocolRemove = 'pprm',
     preventTrackingToggled = 'pptr', httpsFirstToggled = 'phtf', cookieSiteSelected = 'pcss', cookieSiteAdd = 'pcsa', cookieSiteRemove = 'pcsr',
@@ -122,6 +122,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fRestoreSession = new BCheckBox("restore-session", "Reopen the windows and tabs from last time when Summit starts",
         new BMessage(restoreSessionToggled));
     fRestoreSession->SetValue(state.restoreSession ? B_CONTROL_ON : B_CONTROL_OFF);
+    fRecentTabOrder = new BCheckBox("recent-tabs", "Cycle through recently used tabs with Ctrl+Tab",
+        new BMessage(recentTabOrderToggled));
+    fRecentTabOrder->SetValue(state.recentTabOrder ? B_CONTROL_ON : B_CONTROL_OFF);
     auto* restoreHint = new BStringView("restore-hint", "Also after the computer was shut down or restarted.");
     restoreHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     // Push messages (#148) arrive only while Summit runs.
@@ -257,6 +260,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(searchHint)
             .AddStrut(4)
             .Add(fRestoreSession)
+            .Add(fRecentTabOrder)
             .Add(restoreHint)
             .Add(fBackgroundNotifications)
             .Add(backgroundHint)
@@ -962,6 +966,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&change);
             break;
         }
+        case recentTabOrderToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("recent_tab_order", fRecentTabOrder->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
         case restoreSessionToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("restore_session", fRestoreSession->Value() == B_CONTROL_ON);
@@ -1245,6 +1255,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             bool restore = true;
             if (message->FindBool("restore_session", &restore) == B_OK)
                 fRestoreSession->SetValue(restore ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (message->HasBool("recent_tab_order"))
+                fRecentTabOrder->SetValue(message->GetBool("recent_tab_order", false) ? B_CONTROL_ON : B_CONTROL_OFF);
             bool background = true;
             if (message->FindBool("background_notifications", &background) == B_OK)
                 fBackgroundNotifications->SetValue(background ? B_CONTROL_ON : B_CONTROL_OFF);
