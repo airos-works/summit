@@ -3,6 +3,11 @@
 cmake_minimum_required(VERSION 3.22)
 project(summit_android LANGUAGES C CXX)
 
+# Summit: sign returns and provide BTI landing pads for the arm64 libraries.
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    add_compile_options(-mbranch-protection=standard)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 get_filename_component(SUMMIT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)

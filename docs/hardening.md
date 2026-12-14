@@ -231,6 +231,25 @@ process launcher pass `--lockdown`. There are no Tor windows on Linux.
   interpreter, LLInt, is assembly without landing pads), nor for CET. `tools/linux/package.sh` fails the build when a packaged binary
   loses them. Speedometer 3.1 on the Linux workstation: 3 % less in the
   slower of its two score bands, under 1 % in the faster.
+- Android requests [asynchronous heap memory tagging](https://developer.android.com/ndk/guides/arm-mte)
+  on devices with MTE. This covers Android's tagged heap allocations. It
+  does not enable tagging in WebKit's own allocators. Release builds no
+  longer opt into [shell profiling](https://developer.android.com/guide/topics/manifest/profileable-element).
+  Debug builds can still be profiled.
+  - The NDK supplies the stack protector, full RELRO, non-executable stack
+    and FORTIFY for the engine and JNI libraries. Cerbero's C and C++ flags
+    now include `_FORTIFY_SOURCE=2` too. The gettext patch lets Android's
+    fortified `getcwd` declaration stand.
+  - On arm64, the JNI libraries, Cerbero dependencies, Tor and libevent use
+    [`-mbranch-protection=standard`](https://developer.android.com/ndk/guides/abis#armv9),
+    which signs return addresses and adds BTI landing pads. Only libraries
+    whose linked objects support BTI carry its ELF property. The engine uses
+    `pac-ret` for the same reason as Linux. Lyrebird is a Go program and
+    does not use these C/C++ flags.
+  - Before signing, `tools/android/check-hardening.py` inspects each ABI's
+    release APK. It checks the manifest, full RELRO and the stack marking
+    in native libraries and plugins, and compiler protections in the
+    browser, engine and selected dependencies.
 
 ## Bundled-library watch (#460)
 

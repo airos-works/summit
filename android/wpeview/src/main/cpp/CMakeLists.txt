@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("wpe-android")
 
+# Summit: sign returns and provide BTI landing pads for the arm64 libraries.
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    add_compile_options(-mbranch-protection=standard)
+endif()
+
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/imported/lib/${ANDROID_ABI}")
     set(IGNORE "${CMAKE_EXPORT_COMPILE_COMMANDS}${CMAKE_LIBRARY_OUTPUT_DIRECTORY}${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
     message(FATAL_ERROR "Native dependencies not installed for ${ANDROID_ABI}")

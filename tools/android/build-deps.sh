@@ -37,6 +37,16 @@ num_of_cpus = $SUMMIT_ANDROID_JOBS
 CBC
 fi
 
+# Cerbero caches completed recipes even when the toolchain flags change.
+# Rebuild once per change, including on persistent CI workers (#458).
+config="$(dirname "$0")/cerbero-hardening.config"
+cp "$config" "$SUMMIT_CERBERO_DIR/config/android_$SUMMIT_ARCH.config"
+stamp="$SUMMIT_DIST/.summit-android-flags"
+build_options=()
+if ! cmp -s "$config" "$stamp"; then
+    build_options+=(--force)
+fi
+
 # Summit's own recipes (libraries the engine needs that cerbero does not build,
 # and cerbero's recipes with Summit's patches), with their patch directories.
 cp "$(dirname "$0")"/cerbero-recipes/*.recipe "$SUMMIT_CERBERO_DIR/recipes/"
@@ -52,7 +62,9 @@ fi
 # Summit does not enable) plus curl for the network process, libzip for
 # WebExtension archives, and libavif, lcms2 and woff2 (with brotli) for AVIF
 # images, colour management and WOFF2 web fonts (as air/OS has them).
-summit_cerbero build -j "$SUMMIT_ANDROID_JOBS" \
+summit_cerbero build "${build_options[@]}" -j "$SUMMIT_ANDROID_JOBS" \
     icu freetype gettext gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-good-1.0 gst-plugins-bad-1.0 \
     harfbuzz libepoxy libjpeg-turbo libpng libsoup libxslt libwebp openjpeg openssl xkbcommon \
     curl nghttp2 nghttp3 ngtcp2 sqlite3 libzip libavif lcms2 brotli woff2
+
+cp "$config" "$stamp"

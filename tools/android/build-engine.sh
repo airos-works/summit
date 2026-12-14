@@ -26,8 +26,11 @@ NDK="$SUMMIT_CERBERO_HOME/android-ndk-29"
 # The app's minSdk. Libraries built for it may use every API up to it.
 API=33
 
+# The LLInt's assembly entry points have no BTI landing pads. Sign returns
+# without marking the engine as safe for BTI enforcement (#458).
+BRANCH_FLAGS=
 case "$SUMMIT_ARCH" in
-    arm64) PROC=aarch64 ;;
+    arm64) PROC=aarch64; BRANCH_FLAGS=-mbranch-protection=pac-ret ;;
     x86_64) PROC=x86_64 ;;
 esac
 
@@ -71,6 +74,9 @@ if [ -f "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ] &&
     { ! grep -qx "SUMMIT_ANDROID_PGO_GENERATE:BOOL=$PGO_GENERATE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       ! grep -qx "SUMMIT_ANDROID_PGO_USE:FILEPATH=$PGO_USE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       [ "$(sed -n 's/^LTO_MODE:[A-Z]*=//p' "$SUMMIT_ENGINE_BUILD/CMakeCache.txt")" != "$LTO_MODE" ] ||
+      ! grep -Fqx "CMAKE_C_FLAGS_RELEASE:STRING=$BRANCH_FLAGS" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
+      ! grep -Fqx "CMAKE_CXX_FLAGS_RELEASE:STRING=$BRANCH_FLAGS" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
+      ! grep -Fqx "CMAKE_ASM_FLAGS_RELEASE:STRING=$BRANCH_FLAGS" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       ! grep -qx "CMAKE_SHARED_LINKER_FLAGS_RELEASE:STRING=$LINK_RELEASE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt"; }; then
     RECONFIGURE=1
 fi
@@ -96,6 +102,9 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -DCMAKE_C_COMPILER_LAUNCHER=ccache
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_C_FLAGS_RELEASE:STRING="$BRANCH_FLAGS"
+        -DCMAKE_CXX_FLAGS_RELEASE:STRING="$BRANCH_FLAGS"
+        -DCMAKE_ASM_FLAGS_RELEASE:STRING="$BRANCH_FLAGS"
         # Chained precompiled headers break the NDK cross build (cerbero's
         # wpewebkit recipe has the same workaround).
         -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON

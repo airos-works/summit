@@ -112,6 +112,12 @@ build produces one APK per staged ABI.
   `lib*.so` files. `--sysroot` stages from a WPE Android prebuilt package
   instead, which helps when working on the app without an engine build.
 
+Changes to `tools/android/cerbero-hardening.config` trigger a one-time
+rebuild of each ABI's dependencies. The engine build also checks its
+cached branch protection flags before reusing a build directory. See
+[compiler hardening](hardening.md#allocator-and-compiler-hardening-457-458)
+for the arm64 interpreter exception and release APK checks.
+
 ### One command, and CI
 
 `tools/android/ci-build-apk.sh [OUT_DIR] [ABI...]` does all of the above from a

@@ -99,6 +99,7 @@ for abi in "${ABIS[@]}"; do
     case "$abi" in arm64) apkabi=arm64-v8a ;; *) apkabi=$abi ;; esac
     cp "$ROOT/android/app/build/outputs/apk/debug/app-$apkabi-debug.apk" "$OUT/summit-$apkabi-debug.apk"
     cp "$ROOT/android/app/build/outputs/apk/release/app-$apkabi-release-unsigned.apk" "$OUT/summit-$apkabi-release-unsigned.apk"
+    python3 "$ROOT/tools/android/check-hardening.py" "$OUT/summit-$apkabi-release-unsigned.apk" "$apkabi"
 done
 # Every ABI in one APK (the download page's): only when all of them were built.
 if [ ${#ABIS[@]} -ge 2 ]; then

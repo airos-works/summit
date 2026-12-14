@@ -37,8 +37,9 @@ LYREBIRD_REV=b1cc265c2989d95f4cf6623345e318e3c5b3cd83     # airos (upstream 0332
 API=33
 NDK="${SUMMIT_ANDROID_NDK:-$SUMMIT_CERBERO_HOME/android-ndk-29}"
 TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+BRANCH_FLAGS=
 case $SUMMIT_ARCH in
-    arm64) TRIPLE=aarch64-linux-android GOARCH=arm64 MACHINE="ARM aarch64" ;;
+    arm64) BRANCH_FLAGS=-mbranch-protection=standard; TRIPLE=aarch64-linux-android GOARCH=arm64 MACHINE="ARM aarch64" ;;
     x86_64) TRIPLE=x86_64-linux-android GOARCH=amd64 MACHINE="x86-64" ;;
 esac
 GO="${SUMMIT_ANDROID_GO:-$(command -v go || echo /data1/airos/toolchain/go-haiku/bin/go)}"
@@ -93,7 +94,7 @@ else
     mkdir -p "$W/libevent/_b"
     (
         cd "$W/libevent/_b"
-        CFLAGS="-O2 -fPIC" ../configure --host="$TRIPLE" --build="$BUILD_TRIPLET" --prefix="$ev" \
+        CFLAGS="-O2 -fPIC -D_FORTIFY_SOURCE=2 $BRANCH_FLAGS" ../configure --host="$TRIPLE" --build="$BUILD_TRIPLET" --prefix="$ev" \
             --disable-shared --enable-static --disable-openssl --disable-mbedtls --disable-samples \
             --disable-libevent-regress --disable-debug-mode
         make -j"$JOBS"
@@ -105,7 +106,7 @@ else
     mkdir -p "$W/tor/_b"
     (
         cd "$W/tor/_b"
-        CFLAGS="-O2" ../configure --host="$TRIPLE" --build="$BUILD_TRIPLET" --prefix=/ \
+        CFLAGS="-O2 $BRANCH_FLAGS" ../configure --host="$TRIPLE" --build="$BUILD_TRIPLET" --prefix=/ \
             --enable-android --disable-asciidoc --disable-manpage --disable-html-manual \
             --disable-dependency-tracking --disable-lzma --disable-zstd --disable-unittests \
             --disable-module-relay --disable-module-dirauth --disable-tool-name-check \
