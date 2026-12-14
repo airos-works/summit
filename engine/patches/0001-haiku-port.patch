@@ -292587,7 +292587,7 @@ index e87e0707430a4343d4fd8dd759dae284a30838f4..27da431fb4a5972b2077bf365f3e134b
  
  #if USE(UNIFIED_TEXT_CHECKING)
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
-index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1db74a4ced 100644
+index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..2332df21d5b24e50a3792087b6381de257e80601 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
 @@ -123,8 +123,12 @@
@@ -292604,7 +292604,56 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
  #endif
  
  #define PREFIX_PARAMETERS "%p - [webFrame=%p, webFrameID=%" PRIu64 ", webPage=%p, webPageID=%" PRIu64 "] WebLocalFrameLoaderClient::"
-@@ -617,7 +621,7 @@ void WebLocalFrameLoaderClient::dispatchDidStartProvisionalLoad()
+@@ -248,7 +252,11 @@ void WebLocalFrameLoaderClient::assignIdentifierToInitialRequest(ResourceLoaderI
+ 
+     webPage->injectedBundleResourceLoadClient().didInitiateLoadForResource(*webPage, m_frame, identifier, request, pageIsProvisionallyLoading);
+ 
+-#if PLATFORM(GTK) || PLATFORM(WPE)
++// Summit on Android: no copy of every resource load for the GLib API's WebKitWebResource objects
++// ("resource-load-started", webkit_web_view_get_main_resource), which nothing there uses: the web
++// process encoded and the UI thread decoded each request and response, certificate chain included
++// (~120 ms of the UI thread over five news pages on the POCO).
++#if PLATFORM(GTK) || (PLATFORM(WPE) && !(USE(SUMMIT) && OS(ANDROID)))
+     webPage->send(Messages::WebPageProxy::DidInitiateLoadForResource(identifier, m_frame->frameID(), request));
+ #endif
+ 
+@@ -270,7 +278,7 @@ void WebLocalFrameLoaderClient::dispatchWillSendRequest(DocumentLoader*, Resourc
+         request.setRequester(requester);
+         request.setIsAppInitiated(appInitiatedValue);
+ 
+-#if PLATFORM(GTK) || PLATFORM(WPE)
++#if PLATFORM(GTK) || (PLATFORM(WPE) && !(USE(SUMMIT) && OS(ANDROID)))
+         webPage->send(Messages::WebPageProxy::DidSendRequestForResource(identifier, m_frame->frameID(), request, redirectResponse));
+ #endif
+     }
+@@ -307,7 +315,7 @@ void WebLocalFrameLoaderClient::dispatchDidReceiveResponse(DocumentLoader*, Reso
+ 
+     webPage->injectedBundleResourceLoadClient().didReceiveResponseForResource(*webPage, m_frame, identifier, response);
+ 
+-#if PLATFORM(GTK) || PLATFORM(WPE)
++#if PLATFORM(GTK) || (PLATFORM(WPE) && !(USE(SUMMIT) && OS(ANDROID)))
+     webPage->send(Messages::WebPageProxy::DidReceiveResponseForResource(identifier, m_frame->frameID(), response));
+ #endif
+ }
+@@ -339,7 +347,7 @@ void WebLocalFrameLoaderClient::dispatchDidFinishLoading(DocumentLoader* loader,
+ 
+     webPage->injectedBundleResourceLoadClient().didFinishLoadForResource(*webPage, m_frame, identifier);
+ 
+-#if PLATFORM(GTK) || PLATFORM(WPE)
++#if PLATFORM(GTK) || (PLATFORM(WPE) && !(USE(SUMMIT) && OS(ANDROID)))
+     webPage->send(Messages::WebPageProxy::DidFinishLoadForResource(identifier, m_frame->frameID(), { }));
+ #endif
+ 
+@@ -354,7 +362,7 @@ void WebLocalFrameLoaderClient::dispatchDidFailLoading(DocumentLoader* loader, R
+ 
+     webPage->injectedBundleResourceLoadClient().didFailLoadForResource(*webPage, m_frame, identifier, error);
+ 
+-#if PLATFORM(GTK) || PLATFORM(WPE)
++#if PLATFORM(GTK) || (PLATFORM(WPE) && !(USE(SUMMIT) && OS(ANDROID)))
+     webPage->send(Messages::WebPageProxy::DidFinishLoadForResource(identifier, m_frame->frameID(), error));
+ #endif
+ 
+@@ -617,7 +625,7 @@ void WebLocalFrameLoaderClient::dispatchDidStartProvisionalLoad()
      auto& url = provisionalLoader->url();
      auto& unreachableURL = provisionalLoader->unreachableURL();
  
@@ -292613,7 +292662,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
      // Notify the extensions controller.
      if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
          extensionControllerProxy->didStartProvisionalLoadForFrame(*webPage, m_frame, url);
-@@ -713,6 +717,13 @@ void WebLocalFrameLoaderClient::dispatchDidCommitLoad(const std::optional<BackFo
+@@ -713,6 +721,13 @@ void WebLocalFrameLoaderClient::dispatchDidCommitLoad(const std::optional<BackFo
      }
      webPage->send(Messages::WebPageProxy::DidCommitLoadForFrame(frame->frameID(), WTF::move(frameInfo), WTF::move(reportedOrigin), documentLoader->request(), documentLoader->navigationID(), documentLoader->response().mimeType(), m_frameHasCustomContentProvider, m_localFrame->loader().loadType(), !certificateInfo.isEmpty(), usedLegacyTLS, wasPrivateRelayed, documentLoader->response().proxyName(), documentLoader->response().source(), containsPluginDocument, hasInsecureContent, documentLoader->mouseEventPolicy(), WTF::move(documentSecurityPolicy), cspOriginsThatUpgradeInsecureNavigations, UserData(WebProcess::singleton().transformObjectsToHandles(userData.get()).get()), m_localFrame->loader().loadingFromCachedPage() ? RestoredFromBackForwardCache::Yes : RestoredFromBackForwardCache::No, WTF::move(redirectReplaceFrameState)));
      webPage->didCommitLoad(m_frame.ptr());
@@ -292627,7 +292676,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
  }
  
  void WebLocalFrameLoaderClient::dispatchDidFailProvisionalLoad(const ResourceError& error, WillContinueLoading willContinueLoading, WillInternallyHandleFailure willInternallyHandleFailure)
-@@ -734,10 +745,14 @@ void WebLocalFrameLoaderClient::dispatchDidFailProvisionalLoad(const ResourceErr
+@@ -734,10 +749,14 @@ void WebLocalFrameLoaderClient::dispatchDidFailProvisionalLoad(const ResourceErr
      // Notify the bundle client.
      webPage->injectedBundleLoaderClient().didFailProvisionalLoadWithErrorForFrame(*webPage, m_frame, error, userData);
  
@@ -292643,7 +292692,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
  #endif
  
      webPage->sandboxExtensionTracker().didFailProvisionalLoad(m_frame.ptr());
-@@ -780,10 +795,14 @@ void WebLocalFrameLoaderClient::dispatchDidFailLoad(const ResourceError& error)
+@@ -780,10 +799,14 @@ void WebLocalFrameLoaderClient::dispatchDidFailLoad(const ResourceError& error)
      // Notify the bundle client.
      webPage->injectedBundleLoaderClient().didFailLoadWithErrorForFrame(*webPage, m_frame, error, userData);
  
@@ -292659,7 +292708,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
  #endif
  
      // Notify the UIProcess.
-@@ -814,6 +833,12 @@ void WebLocalFrameLoaderClient::dispatchDidFinishDocumentLoad()
+@@ -814,6 +837,12 @@ void WebLocalFrameLoaderClient::dispatchDidFinishDocumentLoad()
      webPage->send(Messages::WebPageProxy::DidFinishDocumentLoadForFrame(m_frame->frameID(), documentLoader->navigationID(),
          UserData(WebProcess::singleton().transformObjectsToHandles(userData.get()).get()), WallTime::now()));
  
@@ -292672,7 +292721,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
      webPage->didFinishDocumentLoad(m_frame);
  }
  
-@@ -830,7 +855,7 @@ void WebLocalFrameLoaderClient::dispatchDidFinishLoad()
+@@ -830,7 +859,7 @@ void WebLocalFrameLoaderClient::dispatchDidFinishLoad()
      // Notify the bundle client.
      webPage->injectedBundleLoaderClient().didFinishLoadForFrame(*webPage, m_frame, userData);
  
@@ -292681,7 +292730,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
      // Notify the extensions controller.
      if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
          extensionControllerProxy->didFinishLoadForFrame(*webPage, m_frame, m_frame->url());
-@@ -1571,8 +1596,19 @@ bool WebLocalFrameLoaderClient::canHandleRequest(const ResourceRequest&) const
+@@ -1571,8 +1600,19 @@ bool WebLocalFrameLoaderClient::canHandleRequest(const ResourceRequest&) const
      return true;
  }
  
@@ -292702,7 +292751,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
      notImplemented();
      return true;
  }
-@@ -2027,7 +2063,7 @@ void WebLocalFrameLoaderClient::dispatchGlobalObjectAvailable(DOMWrapperWorld& w
+@@ -2027,7 +2067,7 @@ void WebLocalFrameLoaderClient::dispatchGlobalObjectAvailable(DOMWrapperWorld& w
      if (!webPage)
          return;
  
@@ -292711,7 +292760,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
      if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
          extensionControllerProxy->globalObjectIsAvailableForFrame(*webPage, m_frame, world);
  #endif
-@@ -2041,7 +2077,7 @@ void WebLocalFrameLoaderClient::dispatchServiceWorkerGlobalObjectAvailable(DOMWr
+@@ -2041,7 +2081,7 @@ void WebLocalFrameLoaderClient::dispatchServiceWorkerGlobalObjectAvailable(DOMWr
      if (!webPage)
          return;
  
@@ -292720,7 +292769,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1d
      if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
          extensionControllerProxy->serviceWorkerGlobalObjectIsAvailableForFrame(*webPage, m_frame, world);
  #endif
-@@ -2049,15 +2085,38 @@ void WebLocalFrameLoaderClient::dispatchServiceWorkerGlobalObjectAvailable(DOMWr
+@@ -2049,15 +2089,38 @@ void WebLocalFrameLoaderClient::dispatchServiceWorkerGlobalObjectAvailable(DOMWr
      webPage->injectedBundleLoaderClient().serviceWorkerGlobalObjectIsAvailableForFrame(*webPage, m_frame, world);
  }
  
