@@ -1366,6 +1366,7 @@ void BrowserWindow::buildMenus()
         if (auto* tab = selectedTab())
             browser().translation().translatePage(*tab);
     }, "languages");
+    add(tools, QStringLiteral("Translate Te&xt…"), {}, [this] { showTranslateText(); }, "languages");
     add(tools, QStringLiteral("&Privacy Report"), {}, [this] { m_model->newTab(summit::desktop::Browser::kPrivacyReportURL, true, selectedTab()); },
         "security-high");
     add(tools, QStringLiteral("Web &Inspector"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I), QKeySequence(Qt::Key_F12) }, [this] {
@@ -2837,6 +2838,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         const std::string text = info.selectedText;
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-find")), QStringLiteral("Search for “%1”").arg(QString::fromStdString(text).left(30)), this,
             [this, text] { m_model->newTab(summit::SearchURL(text), true, selectedTab()); });
+        // On this computer, in the Translate window (#334), as air/OS's.
+        menu->addAction(QStringLiteral("Translate Selection"), this, [this, text] { showTranslateText(QString::fromStdString(text)); });
         menu->addSeparator();
     }
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {

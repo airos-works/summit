@@ -35,7 +35,7 @@ constexpr const char* kWorld = "summit-translation";
 constexpr const char* kScheme = "summit-translate";
 constexpr const char* kPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; "
                                 "base-uri 'none'; form-action 'none'; frame-src 'none'";
-enum { kConfigure = 1, kTranslate = 2 };
+enum { kConfigure = 1, kTranslate = 2, kTranslateText = 3 };
 // Microseconds (g_get_monotonic_time).
 constexpr int64_t kSecond = 1000000;
 // The hidden page, its worker and the models (hundreds of MB for a pivot)
@@ -595,7 +595,11 @@ void Translation::prepare(Tab& tab)
     state.phase = "downloading";
     state.message = "Preparing language files…";
     fTranslationTab = tab.id();
+    if (fText)
+        finishText({ }, "Stopped: a page is being translated.");
     state.job = prepareModels(summit::TranslationRoute(Models(), state.from, state.to));
+    // (After: preparing drops the translator, and its key with it.)
+    fRouteKey = state.from + ">" + state.to;
     if (!fWork) {
         fail(tab, "This language pair is not available for local translation.");
         return;
@@ -625,8 +629,11 @@ bool Translation::tick()
     if (fBusy && fDeadline && now > fDeadline) {
         if (Tab* tab = findTab(fTranslationTab))
             fail(*tab, "Local translation took too long. Please try again.");
-        else
+        else {
             cancelTranslator();
+            if (fText)
+                finishText({ }, "Local translation took too long. Please try again.");
+        }
     } else if (fReady && !fBusy && fLastWork && now - fLastWork > kIdleRelease) {
         cancelTranslator();
         fTranslationTab = 0;
@@ -840,6 +847,14 @@ void Translation::command(Tab& tab, const std::string& command, const std::strin
 
 void Translation::report(const std::string& status, const std::string& text)
 {
+    // Translate Text's request (translateText): its models are ready, or failed.
+    if (fText && !fTranslationTab) {
+        if (status == "ready")
+            runText();
+        else if (status == "error")
+            finishText({ }, text.empty() ? "Could not translate the text." : text);
+        return;
+    }
     Tab* tab = findTab(fTranslationTab);
     if (!tab)
         return;
@@ -874,6 +889,7 @@ void Translation::report(const std::string& status, const std::string& text)
 
 void Translation::cancelTranslator()
 {
+    fRouteKey.clear();
     if (fWork)
         fWork->cancelled = true;
     fWork.reset();
@@ -1160,8 +1176,107 @@ void Translation::javascriptResult(uint64_t job, int kind, JSCValue* value, GErr
     if (kind == kConfigure) {
         fReady = true;
         report("ready");
+    } else if (kind == kTranslateText) {
+        const auto result = text ? json::parse(text, nullptr, false) : json();
+        if (result.is_object() && result.contains("text") && result["text"].is_string())
+            finishText(result["text"].get<std::string>(), { });
+        else
+            finishText({ }, "The local translator returned incomplete text.");
     } else
         report("result", text ? text : "");
+}
+
+// ---------------------------------------------------------------- Translate Text
+
+std::string Translation::targetLanguage() const
+{
+    // A system without a language (the C locale) translates to English.
+    const auto target = Target(fBrowser.profile());
+    return target.empty() ? "en" : target;
+}
+
+void Translation::translateText(const std::string& text, const std::string& from, const std::string& to, std::function<void(const TextResult&)> done)
+{
+    TextResult answer;
+    std::string source = from.empty() ? std::string() : summit::PageLanguageKey(from);
+    std::string target = to.empty() ? targetLanguage() : summit::PageLanguageKey(to);
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos)
+        answer.error = "There is no text to translate.";
+    else if (text.size() > 20000)
+        answer.error = "The text is too long to translate at once (20,000 characters at most).";
+    else if (source.empty()) {
+        // As air/OS's: the detector's best guess, even for a short text,
+        // when there are models for it.
+        source = summit::DetectPageLanguage(text).code;
+        const auto& models = Models();
+        if (source.empty() || std::none_of(models.begin(), models.end(), [&](const auto& m) { return m.from == source || m.to == source; }))
+            answer.error = "Could not tell which language the text is in: choose it.";
+    }
+    if (answer.error.empty() && target.empty())
+        answer.error = "Choose the language to translate to.";
+    else if (answer.error.empty() && source == target)
+        answer.error = "The text is already in " + summit::TranslationLanguageName(target) + ".";
+    else if (answer.error.empty() && summit::TranslationRoute(Models(), source, target).empty())
+        answer.error = "Local translation from " + summit::TranslationLanguageName(source) + " to "
+            + summit::TranslationLanguageName(target) + " is not available.";
+    answer.from = source;
+    answer.to = target;
+    if (!answer.error.empty()) {
+        done(answer);
+        return;
+    }
+    // The translator is one: a page translation in progress stops.
+    if (fTranslationTab) {
+        if (Tab* tab = findTab(fTranslationTab)) {
+            cancel(*tab, false);
+            changed(*tab);
+        }
+        fTranslationTab = 0;
+    }
+    fText = std::make_unique<TextJob>(TextJob { text, source, target, source + ">" + target, std::move(done) });
+    ensureTick();
+    if (fReady && fView && !fBusy && fRouteKey == fText->key) {
+        runText();
+        return;
+    }
+    prepareModels(summit::TranslationRoute(Models(), source, target));
+    if (fText)
+        fRouteKey = fText->key;
+}
+
+void Translation::runText()
+{
+    if (!fText || !fReady || !fView || fBusy) {
+        if (fText)
+            finishText({ }, "The local translator is not ready.");
+        return;
+    }
+    fBusy = true;
+    fDeadline = g_get_monotonic_time() + 150 * kSecond;
+    fLastWork = g_get_monotonic_time();
+    const auto body = "return JSON.stringify(await summitTranslator.translateText(" + json(fText->text).dump() + "));";
+    struct Context {
+        std::weak_ptr<bool> alive;
+        Translation* translation;
+        uint64_t job;
+    };
+    webkit_web_view_call_async_javascript_function(fView, body.c_str(), body.size(), nullptr, nullptr, nullptr, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Context> context(static_cast<Context*>(data));
+            g_autoptr(GError) error = nullptr;
+            g_autoptr(JSCValue) value = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(object), result, &error);
+            if (auto alive = context->alive.lock(); alive && *alive)
+                context->translation->javascriptResult(context->job, kTranslateText, value, error);
+        }, new Context { fAlive, this, fJob });
+}
+
+void Translation::finishText(const std::string& translation, const std::string& error)
+{
+    auto job = std::move(fText);
+    if (!job)
+        return;
+    TextResult answer { translation, job->from, job->to, error };
+    job->done(answer);
 }
 
 } // namespace summit::desktop

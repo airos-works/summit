@@ -69,6 +69,8 @@ public:
     void showCertificate(desktop::Tab&);
     // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).
     void editBookmark(int64_t id);
+    // Translate Text… / Translate Selection (#334): text, when given, is translated at once.
+    void showTranslateText(const std::string& text = { });
     void downloadsChanged() override;
     void downloadStarted() override;
     void tabPinnedChanged(summit::desktop::Tab&) override;

@@ -789,6 +789,15 @@ Pages are translated on the computer (#334), with air/OS's translator
 - The engine drops a named script world that nothing refers to, and the page
   script's state with it: each page's content manager registers a message
   handler in the translation world to keep it (`Translation::pageCreated`).
+- **Translate Text…** (GNOME menu, KDE Tools) and the selection's
+  **Translate Selection** (the page's context menu) open the Translate window,
+  as air/OS's (`gnome/BrowserWindowTranslate.cpp`,
+  `kde/BrowserWindowTranslate.cpp`): typed, pasted or selected text (up to
+  20,000 characters), its language detected or chosen, the target language
+  (pages' language, else English), swap and copy. It runs on the same
+  translator as pages (`Translation::translateText`, the service page's
+  `translateText`); a page translation in progress stops for it. air/OS's
+  history of translations is not kept.
 
 ## Web apps
 

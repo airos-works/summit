@@ -106,6 +106,8 @@ public:
     void showCertificate(summit::desktop::Tab&);
     // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).
     void editBookmark(int64_t id);
+    // Translate Text… / Translate Selection (#334): text, when given, is translated at once.
+    void showTranslateText(const QString& text = { });
     void tabGroupsChanged() override;
     // Name Group… (as air/OS's): asks for the group's title.
     void nameGroup(int64_t id);

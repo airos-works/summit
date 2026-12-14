@@ -23,6 +23,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -92,6 +93,20 @@ public:
     static std::vector<std::string> languages();
     static std::string languageName(const std::string& code);
 
+    // Translate Text… and Translate Selection (#334, as air/OS's
+    // TranslateWindow): text translated on this computer with the same
+    // models and translator as pages. from: the text's language, "" to
+    // detect it; to: "" for the language pages go to. done gets the
+    // translation and the languages used, or an error, once, on the main
+    // thread. A newer request replaces an unfinished one (which gets no
+    // answer), and a page translation in progress stops.
+    struct TextResult {
+        std::string translation, from, to, error;
+    };
+    void translateText(const std::string& text, const std::string& from, const std::string& to, std::function<void(const TextResult&)> done);
+    // The language pages go to (Preferences, else the system's).
+    std::string targetLanguage() const;
+
 private:
     struct State {
         // Bumped by each load: answers for an earlier page are dropped.
@@ -120,6 +135,17 @@ private:
     void fail(Tab&, const std::string& text);
     void ensureTick();
     bool tick();
+
+    // Translate Text (translateText): the request, and running it once the
+    // translator has its models.
+    struct TextJob {
+        std::string text, from, to, key;
+        std::function<void(const TextResult&)> done;
+    };
+    std::unique_ptr<TextJob> fText;
+    std::string fRouteKey; // the models the translator has ("from>to")
+    void runText();
+    void finishText(const std::string& translation, const std::string& error);
 
     // The translator: the hidden page, its downloads, its answers.
     uint64_t prepareModels(const std::vector<summit::TranslationModel>& route);

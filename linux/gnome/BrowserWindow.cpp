@@ -443,6 +443,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append_submenu(section, "Reading List", G_MENU_MODEL(fReadingMenu));
     g_menu_append(section, "Feeds", "win.feeds");
     g_menu_append(section, "Translate Page…", "win.translate-page");
+    g_menu_append(section, "Translate Text…", "win.translate-text");
     g_menu_append(section, "Install as App…", "win.install-app");
     g_menu_append(section, "Open in Summit", "win.open-in-browser");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
@@ -1273,6 +1274,12 @@ void BrowserWindow::installActions()
                 browser().translation().translatePage(*tab);
         } },
         { "translate-menu", [](BrowserWindow* self, GVariant*) { self->showTranslateMenu(); } },
+        { "translate-text", [](BrowserWindow* self, GVariant* parameter) {
+            self->showTranslateText(parameter ? g_variant_get_string(parameter, nullptr) : "");
+        } },
+        { "translate-selection", [](BrowserWindow* self, GVariant* parameter) {
+            self->showTranslateText(g_variant_get_string(parameter, nullptr));
+        }, "s" },
         { "block-element", [](BrowserWindow* self, GVariant* parameter) {
             double x = 0, y = 0;
             if (auto* tab = self->selectedTab(); tab && sscanf(g_variant_get_string(parameter, nullptr), "%lf,%lf", &x, &y) == 2)
@@ -3315,6 +3322,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         g_autofree char* shortened = g_utf8_substring(info.selectedText.c_str(), 0, 30);
         std::string label = "Search for “" + std::string(shortened) + "”";
         AppendItem(part, label.c_str(), "win.search", info.selectedText);
+        // On this computer, in the Translate window (#334), as air/OS's.
+        AppendItem(part, "Translate Selection", "win.translate-selection", info.selectedText);
     }
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
         auto* part = section();
