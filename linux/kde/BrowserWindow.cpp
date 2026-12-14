@@ -452,6 +452,16 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_captureAction->setVisible(false);
     m_toolbar->addAction(m_reader);
     m_toolbar->addAction(m_onion);
+    // An off-the-record tab (#345): its mark, whose menu names the site and
+    // ends the visit (as air/OS's address-field indicator).
+    m_otrButton = new QToolButton(m_toolbar);
+    m_otrButton->setText(QStringLiteral("Off the Record"));
+    m_otrButton->setAutoRaise(true);
+    m_otrButton->setPopupMode(QToolButton::InstantPopup);
+    m_otrButton->setMenu(new QMenu(m_otrButton));
+    m_otrButton->setStyleSheet(QStringLiteral("QToolButton { color: #8e44ad; font-weight: bold; }"));
+    m_otrAction = m_toolbar->addWidget(m_otrButton);
+    m_otrAction->setVisible(false);
     buildShieldButton();
     m_toolbar->addAction(m_bookmark);
     m_downloadsButton = new QToolButton(m_toolbar);
@@ -723,6 +733,17 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             });
             forget->setEnabled(!site.empty());
         }
+        // Off the record (#345), as air/OS's tab menu.
+        if (tab->offTheRecord())
+            menu.addAction(QStringLiteral("End Off-the-Record Visit"), this, [this, id] {
+                if (auto* tab = m_model->find(id))
+                    browser().endOffTheRecord(*tab);
+            });
+        else if (browser().canGoOffTheRecord(*tab))
+            menu.addAction(QStringLiteral("Reload Off the Record"), this, [this, id] {
+                if (auto* tab = m_model->find(id))
+                    browser().reloadOffTheRecord(*tab);
+            });
         // Tab tiling (#336).
         menu.addSeparator();
         auto* tileWith = menu.addMenu(QStringLiteral("Tile with"));
@@ -1790,6 +1811,23 @@ void BrowserWindow::updateOnion()
     m_onion->setVisible(shown);
     m_onion->setToolTip(tab && tab->isTor() ? QStringLiteral("This site has a .onion address: open it")
                                             : QStringLiteral("This site has a .onion address: open it in a Tor window"));
+    // The off-the-record mark (#345).
+    const auto* visit = tab ? tab->offTheRecord() : nullptr;
+    m_otrAction->setVisible(visit != nullptr);
+    if (visit) {
+        m_otrButton->setToolTip(QStringLiteral("This tab is off the record: it keeps no history, and its cookies and site data "
+                                               "are forgotten when it leaves the site"));
+        auto* menu = m_otrButton->menu();
+        menu->clear();
+        menu->addAction(QStringLiteral("Off the record: ") + qt(visit->site))->setEnabled(false);
+        menu->addAction(QStringLiteral("No history; cookies and site data are forgotten when the tab leaves the site"))->setEnabled(false);
+        menu->addSeparator();
+        const uint64_t id = tab->id();
+        menu->addAction(QStringLiteral("End Off-the-Record Visit"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                browser().endOffTheRecord(*tab);
+        });
+    }
 }
 
 void BrowserWindow::updateFeed()
@@ -2383,7 +2421,7 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateCapture();
     if (changes & FeedsChanged)
         updateFeed();
-    if (changes & OnionChanged)
+    if (changes & (OnionChanged | OffTheRecordChanged))
         updateOnion();
     if (changes & (TranslationChanged | LoadingChanged | CrashedChanged | ReaderChanged))
         updateTranslation();
@@ -2804,6 +2842,17 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
         menu->addAction(m_back);
         menu->addAction(m_forward);
+        // Off the record (#345), as air/OS's page menu.
+        if (info.tab->offTheRecord())
+            menu->addAction(QStringLiteral("End Off-the-Record Visit"), this, [this] {
+                if (auto* tab = selectedTab())
+                    browser().endOffTheRecord(*tab);
+            });
+        else if (browser().canGoOffTheRecord(*info.tab))
+            menu->addAction(QStringLiteral("Reload Off the Record"), this, [this] {
+                if (auto* tab = selectedTab())
+                    browser().reloadOffTheRecord(*tab);
+            });
         if (info.tab->loading())
             menu->addAction(QIcon::fromTheme(QStringLiteral("process-stop")), QStringLiteral("Stop"), this, [this] {
                 if (auto* tab = selectedTab())

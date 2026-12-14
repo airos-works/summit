@@ -541,6 +541,14 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fOnion), "win.onion-location");
     gtk_widget_set_visible(fOnion, FALSE);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fOnion);
+    // An off-the-record tab (#345): the mask, whose menu names the site and
+    // ends the visit (as air/OS's address-field indicator).
+    fOffTheRecord = gtk_menu_button_new();
+    gtk_menu_button_set_label(GTK_MENU_BUTTON(fOffTheRecord), "Off the Record");
+    gtk_menu_button_set_always_show_arrow(GTK_MENU_BUTTON(fOffTheRecord), FALSE);
+    gtk_widget_add_css_class(fOffTheRecord, "accent");
+    gtk_widget_set_visible(fOffTheRecord, FALSE);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fOffTheRecord);
     // Translation (#334): shown for a page in another language; its menu
     // translates, restores and sets the rules.
     // The window's profile, once there is more than one (#157).
@@ -914,6 +922,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         g_menu_append(tabSection, "Forget This Site…", "win.tab-forget-site");
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
     g_object_unref(tabSection);
+    // Off the record (#345): filled as the menu opens.
+    fOtrSection = g_menu_new();
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fOtrSection));
     // Tab tiling (#336): the window's other tabs, filled as the menu opens.
     tabSection = g_menu_new();
     fTileWithMenu = g_menu_new();
@@ -972,6 +983,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-untile"))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tilingOf(*tab) != nullptr);
+        // Off the record (#345), as air/OS's tab menu.
+        g_menu_remove_all(self->fOtrSection);
+        if (tab->offTheRecord())
+            g_menu_append(self->fOtrSection, "End Off-the-Record Visit", "win.tab-end-otr");
+        else if (browser().canGoOffTheRecord(*tab))
+            g_menu_append(self->fOtrSection, "Reload Off the Record", "win.tab-reload-otr");
         // Tab groups: pinned tabs are in none.
         g_menu_remove_all(self->fGroupMenu);
         g_menu_remove_all(self->fGroupSection);
@@ -1293,6 +1310,14 @@ void BrowserWindow::installActions()
             if (auto* tab = self->menuTab())
                 self->fModel->groupTabs({ tab }, std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
         }, "s" },
+        { "tab-reload-otr", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                browser().reloadOffTheRecord(*tab);
+        } },
+        { "tab-end-otr", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                browser().endOffTheRecord(*tab);
+        } },
         { "tab-group-remove", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab())
                 self->fModel->ungroupTabs({ tab });
@@ -1869,6 +1894,25 @@ void BrowserWindow::updateOnion()
     if (shown)
         gtk_widget_set_tooltip_text(fOnion, tab->isTor() ? "This site has a .onion address: open it"
             : "This site has a .onion address: open it in a Tor window");
+    // The off-the-record mask (#345).
+    const auto* visit = tab ? tab->offTheRecord() : nullptr;
+    gtk_widget_set_visible(fOffTheRecord, visit != nullptr);
+    if (visit) {
+        gtk_widget_set_tooltip_text(fOffTheRecord, "This tab is off the record: it keeps no history, and its cookies and site data "
+            "are forgotten when it leaves the site");
+        auto* menu = g_menu_new();
+        auto* about = g_menu_new();
+        g_menu_append(about, ("Off the record: " + visit->site).c_str(), nullptr);
+        g_menu_append(about, "No history; cookies and site data are forgotten when the tab leaves the site", nullptr);
+        g_menu_append_section(menu, nullptr, G_MENU_MODEL(about));
+        g_object_unref(about);
+        auto* end = g_menu_new();
+        g_menu_append(end, "End Off-the-Record Visit", "win.tab-end-otr");
+        g_menu_append_section(menu, nullptr, G_MENU_MODEL(end));
+        g_object_unref(end);
+        gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(fOffTheRecord), G_MENU_MODEL(menu));
+        g_object_unref(menu);
+    }
 }
 
 void BrowserWindow::updateFeed()
@@ -2677,7 +2721,7 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateCapture();
     if (changes & FeedsChanged)
         updateFeed();
-    if (changes & OnionChanged)
+    if (changes & (OnionChanged | OffTheRecordChanged))
         updateOnion();
     if (changes & (TranslationChanged | LoadingChanged | CrashedChanged | ReaderChanged))
         updateTranslation();
@@ -3280,6 +3324,11 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             g_menu_append(part, "Stop", "win.stop");
         else
             g_menu_append(part, "Reload", "win.reload");
+        // Off the record (#345), as air/OS's page menu.
+        if (info.tab->offTheRecord())
+            g_menu_append(part, "End Off-the-Record Visit", "win.tab-end-otr");
+        else if (browser().canGoOffTheRecord(*info.tab))
+            g_menu_append(part, "Reload Off the Record", "win.tab-reload-otr");
         // The page itself, as air/OS's menu.
         auto* page = section();
         const std::string& url = info.tab->url();

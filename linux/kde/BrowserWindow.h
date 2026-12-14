@@ -258,6 +258,8 @@ private:
     QToolButton* m_feedButton = nullptr;
     // A site's .onion address (Onion-Location, #556): opens it with Tor.
     QAction* m_onion = nullptr;
+    QToolButton* m_otrButton = nullptr; // an off-the-record tab's mark (#345)
+    QAction* m_otrAction = nullptr;
     QAction* m_feedAction = nullptr;
     // Translation (#334): its button, and its line over the page.
     // The MCP server listens (#488): every window says so.

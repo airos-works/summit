@@ -152,7 +152,7 @@ void WebApps::install(Tab& tab)
     const std::string url = tab.url();
     if (!delegate || !tab.view())
         return;
-    if (tab.isPrivate() || !tab.window().webApp().empty()
+    if (tab.unrecorded() || !tab.window().webApp().empty()
         || !(g_str_has_prefix(url.c_str(), "https://") || g_str_has_prefix(url.c_str(), "http://"))) {
         delegate->notice("This page cannot be installed as an app.");
         return;

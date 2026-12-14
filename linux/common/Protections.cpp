@@ -441,6 +441,9 @@ std::vector<WebKitNetworkSession*> Protections::sessions() const
         if (session)
             sessions.push_back(session);
     }
+    // Off-the-record visits (#345).
+    for (auto* visit : fBrowser.offTheRecordSessions())
+        sessions.push_back(visit);
     return sessions;
 }
 
@@ -534,7 +537,7 @@ void Protections::embedsMessage(WebKitUserContentManager* manager, JSCValue* val
     if (type == "load" || type == "always") {
         bool changed = false;
         // "Always" in a private window loads this page's embeds only.
-        if (type == "always" && !tab->isPrivate()) {
+        if (type == "always" && !tab->unrecorded()) {
             blocker.SetEmbedsAllowed(site, true);
             g_message("Summit: embeds always load on %s", site.c_str());
             changed = true;
@@ -587,7 +590,7 @@ void Protections::protectionEvent(guint64 page, const char* kind, const char* ur
             g_debug("Summit: %s %s (%s) on tab %" G_GUINT64_FORMAT, kind, url ? url : "", list ? list : "", tab->fId);
             // The Privacy Report counts normal windows' pages only, as
             // air/OS's RecordForStatistics (ProtectionEvents.cpp).
-            if (!tab->isPrivate()) {
+            if (!tab->unrecorded()) {
                 const std::string event = kind;
                 const std::string address = url ? url : "", listName = list ? list : "", alias = cname ? cname : "";
                 if (event == "blocked" || event == "redirected" || event == "cloaked") {

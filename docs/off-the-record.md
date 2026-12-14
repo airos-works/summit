@@ -107,14 +107,32 @@ of the same site included, is unaffected: their cookies stay.
 
 ## Ports
 
-Linux (WPE) and Android do not have it yet. They would need: the list and the
-prompt in their shells; a response-policy hook for the header and a policy
-check for listed hosts before the request (WPE's `decide-policy` signal gives
-both); an ephemeral `WebKitNetworkSession` per visit and a way to move a tab's
-view to it; holding the cookies of the prompting response (libsoup stores them
-in its cookie jar feature, before the policy, so the request would need its own
-cookie jar or the feature turned off for top-level navigations until the
-answer); and the same recorder predicate in their history, sessions and icons.
+**Linux (WPE)** has it, in the app alone (`linux/common/OffTheRecord.cpp`,
+`Browser.cpp`): the list (built in, plus `~/.config/summit/request-otr.json`)
+and `decide-policy`'s navigation action ask before a listed host is
+requested; its response policy asks for `Request-OTR: 1` on https. The
+prompt is a page under `about:blank#off-the-record` whose links carry a
+token (as Safe Browsing's warning). A visit is an ephemeral
+`WebKitNetworkSession` set up as private sessions are (`setUpSession`), held
+by its tabs (`Tab::fOtr`); moving a tab to it or back makes the tab's page
+again (`Browser::moveTabToVisit`), without its back/forward list. A main-frame
+navigation off the site is stopped and loaded in the window's session.
+`window.open` pages and links opened in new tabs on the site join the visit.
+`Tab::unrecorded()` is the recorder predicate (history, sessions, closed tabs,
+zoom, the Privacy Report, bounce tracking, passwords, feeds, the Reading
+List, web apps, remembered permissions). The mask is a header-bar button
+(GNOME) or a toolbar button (KDE), with the site and End Off-the-Record Visit;
+Reload Off the Record and End Off-the-Record Visit are in the tab and page
+menus. Not done on Linux: holding the cookies of a header-prompted response
+(libsoup stores them in the normal session's jar before the policy runs, so
+the prompting response's cookies stay there; listed sites are asked before
+any request and are unaffected). Test: `kit/ui/steps/otr.txt` (GNOME),
+`otr-kde.txt`, with `PRE_SH` writing a `request-otr.json` that lists
+127.0.0.1.
+
+**Android** has the prompt for listed sites, in a shared private tab (see
+docs/android.md, #546). It would still need a session per visit, the header,
+and Reload Off the Record.
 
 ## Verified (X399, 11 December 2026, engine otr-e1, app otr-a1)
 

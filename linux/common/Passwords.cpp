@@ -170,7 +170,7 @@ gboolean Passwords::message(WebKitUserContentManager* manager, JSCValue* value, 
     auto it = self->fForms.find(tab);
     if (it != self->fForms.end() && it->second.token == token) {
         auto& form = it->second;
-        if (type == "value" && !tab->isPrivate()) {
+        if (type == "value" && !tab->unrecorded()) {
             const int index = body.value("i", -1);
             for (auto& field : form.fields) {
                 if (field.index == index && body.value("value", nlohmann::json()).is_string())
@@ -210,8 +210,9 @@ void Passwords::focused(Tab& tab, const FocusMessage& focus)
         field.index = item.value("i", 0);
         field.type = item.value("type", "");
         field.autocomplete = item.value("ac", "");
-        // A private window's values are never kept (nothing is saved there).
-        field.value = tab.isPrivate() ? std::string() : item.value("value", "");
+        // A private window's values are never kept (nothing is saved there),
+        // nor an off-the-record tab's (#345).
+        field.value = tab.unrecorded() ? std::string() : item.value("value", "");
         fields.push_back(std::move(field));
     }
     form.fields = std::move(fields);
@@ -241,7 +242,7 @@ void Passwords::focused(Tab& tab, const FocusMessage& focus)
 void Passwords::submitted(Tab& tab)
 {
     auto it = fForms.find(&tab);
-    if (it == fForms.end() || tab.isPrivate())
+    if (it == fForms.end() || tab.unrecorded())
         return;
     auto& form = it->second;
     std::vector<HelperField> helperFields;

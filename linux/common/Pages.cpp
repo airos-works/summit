@@ -491,8 +491,8 @@ void Pages::readingListChanged()
 
 std::string Pages::addToReadingList(Tab& tab)
 {
-    // A private window's pages are not kept anywhere.
-    if (tab.isPrivate())
+    // A private window's pages are not kept anywhere, nor an off-the-record tab's.
+    if (tab.unrecorded())
         return {};
     if (!summit::IsReadingListURL(tab.url()))
         return "The Reading List keeps web pages (http and https addresses).";
@@ -509,7 +509,7 @@ std::string Pages::addToReadingList(Tab& tab)
 
 std::string Pages::addLinkToReadingList(const Tab& from, const std::string& url, const std::string& title)
 {
-    if (from.isPrivate())
+    if (from.unrecorded())
         return {};
     if (!summit::IsReadingListURL(url))
         return "The Reading List keeps web pages (http and https addresses).";
@@ -651,7 +651,7 @@ void Pages::openReadingListItem(Tab& tab, const std::string& id, bool offline)
     }
     // An item added without its page (a link, a feed's post) gets its
     // offline copy once it has first loaded, as air/OS's.
-    if (!offline && !haveCopy && !tab.isPrivate())
+    if (!offline && !haveCopy && !tab.unrecorded())
         fPendingCopies[tab.id()] = id;
     fBrowser.navigate(tab, offline ? std::string(kCopyScheme) + ":" + id : url);
 }

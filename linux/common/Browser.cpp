@@ -10,6 +10,7 @@
 #include "core/NetworkSettings.h"
 #include "core/DownloadText.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/RequestOtr.h"
 #include "core/PrivacyStats.h"
 #include "core/Protocol.h"
 #include "core/WebAppManifest.h"
@@ -296,6 +297,9 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
     tab->fContainer = !fPrivate && fBrowser->findContainer(container) ? container : 0;
     tab->fUrl = url.empty() ? (fTor ? Browser::kTorPageURL : fBrowser->homeUrl()) : url;
     tab->fOpenerCommand = openerCommand;
+    // A page an off-the-record tab opens on its site is part of its visit (#345).
+    if (after && after->fOtr && summit::requestotr::OnSite(tab->fUrl, after->fOtr->site))
+        tab->fOtr = after->fOtr;
     size_t index = fTabs.size();
     if (after) {
         if (auto position = indexOf(*after))
@@ -386,7 +390,7 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
         return;
     // A tab the person or an extension closed (not its window's last tabs
     // as the window goes): sessions.getRecentlyClosed.
-    if (!fPrivate && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty())
+    if (!tab.unrecorded() && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty())
         fBrowser->recordClosed({ summit::PageRecord { tab.restorableURL(), tab.fTitle } }, false, *index);
     bool wasSelected = fSelected == &tab;
     // A closed tile's neighbour is focused (#336).
@@ -1283,6 +1287,7 @@ std::string Browser::open(WPEDisplay* display)
     fProfileWritable = load.writable;
     summit::SetSearchEngine(fProfile.searchEngine, fProfile.searchEngineFallback);
     applyMediaAids(true);
+    loadOffTheRecordSites();
     // window.print(): the tab's window prints it (printTab).
     webkit_summit_set_print_handler(+[](WebKitWebView* view, guint64 frame, gpointer data) {
         auto* self = static_cast<Browser*>(data);
@@ -1482,56 +1487,65 @@ Browser::~Browser()
     g_clear_object(&fContext);
 }
 
+void Browser::watchSessionDownloads(WebKitNetworkSession* session)
+{
+    g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
+        if (browser->holdDownload(download)) {
+            webkit_download_cancel(download);
+            return;
+        }
+        // Safe Browsing (#435, #483): nothing from a listed address.
+        auto* request = webkit_download_get_request(download);
+        const char* source = request ? webkit_uri_request_get_uri(request) : nullptr;
+        if (auto threat = source ? browser->fSafeBrowsing->check(source) : summit::safebrowsing::Threat::None;
+            threat != summit::safebrowsing::Threat::None) {
+            g_message("Summit: safe browsing stopped a download from a %s address: %s", summit::safebrowsing::ThreatName(threat), source);
+            if (!webkit_network_session_is_ephemeral(session))
+                browser->fProtections->recordDangerousBlocked();
+            webkit_download_cancel(download);
+            return;
+        }
+        g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
+            std::filesystem::path dir = browser->downloadDirectory();
+            // A new account may have no Downloads folder yet: WebKit
+            // fails the download rather than make it.
+            std::error_code ignored;
+            std::filesystem::create_directories(dir, ignored);
+            std::string name = SafeFileName(suggested ? suggested : "");
+            // Never over an existing file: "name (2).ext".
+            std::filesystem::path target = dir / name;
+            std::filesystem::path stem = std::filesystem::path(name).stem(), extension = std::filesystem::path(name).extension();
+            for (int n = 2; std::filesystem::exists(target) && n < 1000; ++n)
+                target = dir / (stem.string() + " (" + std::to_string(n) + ")" + extension.string());
+            webkit_download_set_destination(download, target.c_str());
+            return TRUE;
+        })), browser);
+        browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session), session == browser->fTorSession);
+    })), this);
+}
+
+// What every session but the Tor one gets: tracking prevention, the
+// cookie policy, hardened mode, the network settings, the protections and
+// the downloads.
+void Browser::setUpSession(WebKitNetworkSession* session)
+{
+    // "Prevent cross-site tracking" (as air/OS: WebKit's tracking
+    // prevention and third-party cookie blocking).
+    webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
+    auto* cookies = webkit_network_session_get_cookie_manager(session);
+    webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
+        ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
+    giveHardened(session);
+    applyNetworkSettings(session);
+    if (fProtections)
+        fProtections->sessionCreated(session);
+    watchSessionDownloads(session);
+}
+
 WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t container)
 {
-    auto watchDownloads = [this](WebKitNetworkSession* session) {
-        g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
-            if (browser->holdDownload(download)) {
-                webkit_download_cancel(download);
-                return;
-            }
-            // Safe Browsing (#435, #483): nothing from a listed address.
-            auto* request = webkit_download_get_request(download);
-            const char* source = request ? webkit_uri_request_get_uri(request) : nullptr;
-            if (auto threat = source ? browser->fSafeBrowsing->check(source) : summit::safebrowsing::Threat::None;
-                threat != summit::safebrowsing::Threat::None) {
-                g_message("Summit: safe browsing stopped a download from a %s address: %s", summit::safebrowsing::ThreatName(threat), source);
-                if (!webkit_network_session_is_ephemeral(session))
-                    browser->fProtections->recordDangerousBlocked();
-                webkit_download_cancel(download);
-                return;
-            }
-            g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
-                std::filesystem::path dir = browser->downloadDirectory();
-                // A new account may have no Downloads folder yet: WebKit
-                // fails the download rather than make it.
-                std::error_code ignored;
-                std::filesystem::create_directories(dir, ignored);
-                std::string name = SafeFileName(suggested ? suggested : "");
-                // Never over an existing file: "name (2).ext".
-                std::filesystem::path target = dir / name;
-                std::filesystem::path stem = std::filesystem::path(name).stem(), extension = std::filesystem::path(name).extension();
-                for (int n = 2; std::filesystem::exists(target) && n < 1000; ++n)
-                    target = dir / (stem.string() + " (" + std::to_string(n) + ")" + extension.string());
-                webkit_download_set_destination(download, target.c_str());
-                return TRUE;
-            })), browser);
-            browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session), session == browser->fTorSession);
-        })), this);
-    };
-    auto applyCommon = [this, watchDownloads](WebKitNetworkSession* session) {
-        // "Prevent cross-site tracking" (as air/OS: WebKit's tracking
-        // prevention and third-party cookie blocking).
-        webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
-        auto* cookies = webkit_network_session_get_cookie_manager(session);
-        webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
-            ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
-        giveHardened(session);
-        applyNetworkSettings(session);
-        if (fProtections)
-            fProtections->sessionCreated(session);
-        watchDownloads(session);
-    };
+    auto watchDownloads = [this](WebKitNetworkSession* session) { watchSessionDownloads(session); };
+    auto applyCommon = [this](WebKitNetworkSession* session) { setUpSession(session); };
     if (tor) {
         if (!fTorSession) {
             // The Tor windows' session (#556): ephemeral, its own (not the
@@ -2032,8 +2046,9 @@ void Browser::saveSession()
         summit::WindowSession session;
         for (auto& tab : window->tabs()) {
             summit::PageRecord page;
-            page.url = tab->restorableURL();
-            page.title = tab->title();
+            // An off-the-record tab (#345) is kept as a new tab: its site is recorded nowhere.
+            page.url = tab->fOtr ? homeUrl() : tab->restorableURL();
+            page.title = tab->fOtr ? std::string() : tab->title();
             session.tabs.push_back(page);
             session.containers.push_back(tab->fContainer);
             if (tab.get() == window->selected())
@@ -2138,8 +2153,10 @@ void Browser::closeWindow(Window& window)
     }
     if (!window.isPrivate() && !fQuitting && !window.tabs().empty()) {
         std::vector<summit::PageRecord> pages;
-        for (auto& tab : window.tabs())
-            pages.push_back({ tab->restorableURL(), tab->title() });
+        for (auto& tab : window.tabs()) {
+            if (!tab->unrecorded())
+                pages.push_back({ tab->restorableURL(), tab->title() });
+        }
         recordClosed(std::move(pages), true, 0);
     }
     if (fExtensions)
@@ -2474,11 +2491,11 @@ WebKitWebsitePolicies* Browser::websitePolicies(bool tor)
         nullptr);
 }
 
-WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container)
+WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, WebKitNetworkSession* in)
 {
     WebKitWebsitePolicies* policies = websitePolicies(tor);
     auto* view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", fDisplay, "web-context", fContext,
-        "network-session", session(isPrivate, tor, container), "settings", tor ? torPageSettings() : settings(), "website-policies", policies, nullptr));
+        "network-session", in ? in : session(isPrivate, tor, container), "settings", tor ? torPageSettings() : settings(), "website-policies", policies, nullptr));
     g_object_unref(policies);
     if (tor)
         enforceTorPageSettings();
@@ -2545,6 +2562,8 @@ void Browser::applySettings()
     auto sessions = profileSessions();
     if (fPrivateSession)
         sessions.push_back(fPrivateSession);
+    for (auto* visit : offTheRecordSessions())
+        sessions.push_back(visit);
     for (auto* session : sessions) {
         webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
         webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(session),
@@ -2627,7 +2646,8 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
     // NetworkSettings); the profile's own session's choice is the engine's
     // for the network process. Automatic mode follows the system's name
     // server, so it is applied again when the network changes.
-    const bool isPrivate = session == fPrivateSession;
+    // Off-the-record visits' sessions (#345) are private ones too.
+    const bool isPrivate = session == fPrivateSession || (session != fTorSession && webkit_network_session_is_ephemeral(session));
     auto json = summit::network::EngineSettingsJSON(fProfile.network, systemNameServers(), isPrivate, !isPrivate);
     // Certificate Transparency's log list (#408), as air/OS names it.
     if (const auto logs = ctLogListFile(); !logs.empty()) {
@@ -2656,6 +2676,8 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
             auto sessions = browser->profileSessions();
             if (browser->fPrivateSession)
                 sessions.push_back(browser->fPrivateSession);
+            for (auto* visit : browser->offTheRecordSessions())
+                sessions.push_back(visit);
             for (auto* session : sessions)
                 browser->applyNetworkSettings(session);
         }), this);
@@ -2701,6 +2723,8 @@ void Browser::applyHardened()
         if (session)
             sessions.push_back(session);
     }
+    for (auto* visit : offTheRecordSessions())
+        sessions.push_back(visit);
     for (auto* session : sessions) {
         for (const auto& site : fHardenedSites) {
             auto found = fProfile.siteShields.find(site);
@@ -2778,14 +2802,14 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         if (tab.isTor() && fExtensions)
             fExtensions->preparePage(std::string());
         tab.fExtensionPage = !tab.isTor() && fExtensions && fExtensions->preparePage(tab.fUrl, false, openerCommand, tab.fPrivate);
-        if (tab.fPlaceholder && !tab.fExtensionPage)
+        if (tab.fPlaceholder && !tab.fExtensionPage && !tab.fOtr)
             view = std::exchange(tab.fPlaceholder, nullptr);
         else {
             if (tab.fPlaceholder) {
                 webkit_web_view_try_close(tab.fPlaceholder);
                 g_clear_object(&tab.fPlaceholder);
             }
-            view = makeView(tab.fPrivate, tab.isTor(), tab.fContainer);
+            view = makeView(tab.fPrivate, tab.isTor(), tab.fContainer, tab.fOtr ? tab.fOtr->session : nullptr);
         }
     }
     tab.fView = view;
@@ -3103,7 +3127,7 @@ void Browser::setZoom(Tab& tab, double zoom)
     tab.fZoom = zoom;
     if (tab.fView)
         webkit_web_view_set_zoom_level(tab.fView, zoom);
-    if (!tab.fPrivate) {
+    if (!tab.unrecorded()) {
         std::string key = summit::ZoomKey(tab.fUrl);
         if (!key.empty()) {
             if (summit::IsDefaultZoom(zoom))
@@ -3878,7 +3902,7 @@ void Browser::noteUserGesture(WPEView* view)
     ++fGestures;
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
-            if (tab->fView && !tab->fPrivate && webkit_web_view_get_wpe_view(tab->fView) == view) {
+            if (tab->fView && !tab->unrecorded() && webkit_web_view_get_wpe_view(tab->fView) == view) {
                 fProtections->interacted(tab->fUrl);
                 return;
             }
@@ -3977,7 +4001,7 @@ bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
     if (threat == summit::safebrowsing::Threat::None)
         return false;
     g_message("Summit: safe browsing stopped a %s (%s): %s", mainFrame ? "page" : "frame", summit::safebrowsing::ThreatName(threat), url);
-    if (!tab.fPrivate)
+    if (!tab.unrecorded())
         fProtections->recordDangerousBlocked();
     // A frame is not loaded; the page stays.
     if (!mainFrame || !tab.fView)
@@ -4053,6 +4077,17 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         openInTorWindow(std::exchange(tab.fBlockedOnion, std::string()));
         if (webkit_web_view_can_go_back(tab.fView))
             webkit_web_view_go_back(tab.fView);
+    } else if (action == "otr-visit" && tab.fOtrPrompt == url) {
+        // Off the record (#345): the page in a session of its own.
+        startOffTheRecord(tab, url);
+    } else if (action == "otr-normally" && tab.fOtrPrompt == url) {
+        // Not asked again for the host until Summit quits; the choice is
+        // kept nowhere.
+        tab.fOtrPrompt.clear();
+        if (auto host = WebHost(url); !host.empty())
+            fOtrVisitedNormally.insert(host);
+        tab.fBrowserNavigation = url;
+        webkit_web_view_load_uri(tab.fView, url.c_str());
     } else if (action == "visit") {
         // Allowed until Summit quits, as on air/OS.
         fSafeBrowsing->allowHost(url);
@@ -4295,7 +4330,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     prompt->permissions = permissions;
     prompt->site = summit::ShortAddress(origin);
     const auto& saveable = summit::SitePermissionNames();
-    prompt->rememberable = !tab.fPrivate && std::all_of(permissions.begin(), permissions.end(), [&](const std::string& permission) {
+    prompt->rememberable = !tab.unrecorded() && std::all_of(permissions.begin(), permissions.end(), [&](const std::string& permission) {
         return std::find(saveable.begin(), saveable.end(), permission) != saveable.end();
     });
     PermissionPrompt* raw = prompt.get();
@@ -4449,10 +4484,13 @@ void Browser::configurePage(Tab& tab)
             // The last document's login form went with it.
             browser.fPasswords->pageChanged(*tab);
             browser.fAutoFill->pageChanged(*tab);
-            // Another page than Safe Browsing's warning: its links are dead.
-            if (const char* uri = webkit_web_view_get_uri(view); !tab->fSafetyToken.empty() && (!uri || tab->fSafetyURL != uri)) {
+            // Another page than Safe Browsing's warning (or the off-the-record
+            // prompt, under about:blank#off-the-record): its links are dead.
+            if (const char* uri = webkit_web_view_get_uri(view); !tab->fSafetyToken.empty()
+                && (!uri || (tab->fSafetyURL != uri && !(!tab->fOtrPrompt.empty() && !strcmp(uri, "about:blank#off-the-record"))))) {
                 tab->fSafetyToken.clear();
                 tab->fSafetyURL.clear();
+                tab->fOtrPrompt.clear();
             }
             GTlsCertificate* certificate = nullptr;
             GTlsCertificateFlags errors = static_cast<GTlsCertificateFlags>(0);
@@ -4476,7 +4514,7 @@ void Browser::configurePage(Tab& tab)
             tab->fProgress = 1;
             const char* uri = webkit_web_view_get_uri(view);
             // Not Safe Browsing's warning (#483) for a listed page.
-            if (!tab->fPrivate && uri && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
+            if (!tab->unrecorded() && uri && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
                 summit::PageRecord page;
                 page.url = uri;
                 page.title = tab->fTitle;
@@ -4587,6 +4625,8 @@ void Browser::configurePage(Tab& tab)
         // A pop-up stays in its opener's container (#528): the related view
         // shares its session.
         owned->fContainer = tab->fContainer;
+        // And in its off-the-record visit (#345): the same session.
+        owned->fOtr = tab->fOtr;
         owned->fUrl.clear();
         size_t index = window.indexOf(*tab).value_or(window.tabs().size() - 1) + 1;
         Tab& created = browser.insertTab(window, std::move(owned), index, false);
@@ -4719,6 +4759,16 @@ void Browser::configurePage(Tab& tab)
                     browser.navigate(*tab, *offer);
                     return TRUE;
                 }
+                // Request-OTR: 1 (#345) on an https page of a normal tab: the
+                // prompt before the page is shown. (libsoup has stored the
+                // response's cookies already: docs/off-the-record.md.)
+                const char* otr = headers ? soup_message_headers_get_one(headers, "Request-OTR") : nullptr;
+                if (otr && !strcmp(otr, "1") && page && g_str_has_prefix(page, "https://") && !tab->unrecorded()
+                    && tab->window().webApp().empty() && !browser.fOtrVisitedNormally.count(WebHost(page))) {
+                    webkit_policy_decision_ignore(decision);
+                    browser.askOffTheRecord(*tab, page, "header");
+                    return TRUE;
+                }
                 std::string onionPage = offer && page ? std::string(page) : std::string();
                 std::string onionAddress = offer ? *offer : std::string();
                 if (onionPage != tab->fOnionPage || onionAddress != tab->fOnionAddress) {
@@ -4783,7 +4833,7 @@ void Browser::configurePage(Tab& tab)
             // Bounce tracking (#326): what the user acted on, and the sites
             // a navigation went through on its way elsewhere. A redirect
             // comes from the address the last navigation went to.
-            if (target && (!frame || webkit_frame_info_is_main_frame(frame)) && !tab->fPrivate && type != WEBKIT_NAVIGATION_TYPE_BACK_FORWARD
+            if (target && (!frame || webkit_frame_info_is_main_frame(frame)) && !tab->unrecorded() && type != WEBKIT_NAVIGATION_TYPE_BACK_FORWARD
                 && type != WEBKIT_NAVIGATION_TYPE_RELOAD) {
                 const bool redirect = webkit_navigation_action_is_redirect(action);
                 const char* current = webkit_web_view_get_uri(view);
@@ -4804,11 +4854,38 @@ void Browser::configurePage(Tab& tab)
                 && type != WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED && (!method || !strcmp(method, "GET"))) {
                 const char* current = webkit_web_view_get_uri(view);
                 if (auto replacement = Browser::shared().fProtections->filterNavigation(target, current ? current : "", tab->fPrivate)) {
-                    if (!tab->fPrivate)
+                    if (!tab->unrecorded())
                         Browser::shared().fProtections->recordParametersStripped();
                     webkit_policy_decision_ignore(decision);
                     tab->fFilteredNavigation = *replacement;
                     webkit_web_view_load_uri(view, replacement->c_str());
+                    return TRUE;
+                }
+            }
+            // Off the record (#345): a visit's page that goes to another
+            // site loads there in the window's own session; a normal tab
+            // asks before it goes to a site on the list.
+            if (target && (!frame || webkit_frame_info_is_main_frame(frame)) && strcmp(target, "about:blank")
+                && !g_str_has_prefix(target, "about:blank#")) {
+                auto& browser = Browser::shared();
+                if (tab->fOtr && !summit::requestotr::OnSite(target, tab->fOtr->site)) {
+                    webkit_policy_decision_ignore(decision);
+                    std::string leaving = target;
+                    g_idle_add_once([](gpointer data) {
+                        auto* call = static_cast<std::pair<uint64_t, std::string>*>(data);
+                        for (auto& window : Browser::shared().fWindows) {
+                            if (Tab* tab = window->find(call->first)) {
+                                Browser::shared().endOffTheRecord(*tab, call->second);
+                                break;
+                            }
+                        }
+                        delete call;
+                    }, new std::pair<uint64_t, std::string>(tab->fId, leaving));
+                    return TRUE;
+                }
+                if (!tab->unrecorded() && tab->window().webApp().empty() && browser.offTheRecordListed(target)) {
+                    webkit_policy_decision_ignore(decision);
+                    browser.askOffTheRecord(*tab, target, "list");
                     return TRUE;
                 }
             }

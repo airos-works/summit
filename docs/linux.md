@@ -208,6 +208,14 @@ fetched again weekly into `~/.local/share/summit/link-privacy`, the built-in
 copies until then), Global Privacy Control, hardened mode, HTTPS-Only,
 certificate exceptions and bounce tracking protection.
 
+- **Off-the-record visits** (#345, as air/OS's; docs/off-the-record.md): a
+  site that asks for it (Brave's list, `~/.config/summit/request-otr.json`, or
+  `Request-OTR: 1` on https) shows *Visit Off the Record?* first; *Visit Off
+  the Record* puts the tab in an ephemeral session of its own for that site,
+  recorded nowhere, until it leaves the site or closes; *Visit Normally* does
+  not ask again for the host until Summit quits. Reload Off the Record (tab
+  and page menus) does the same for any site. An off-the-record tab shows an
+  *Off the Record* button whose menu ends the visit.
 - **Blend in** (#472, as air/OS's; Preferences › Privacy, off by default):
   pages fingerprinting protection covers get Safari's user agent on macOS
   (`navigator.platform` MacIntel, as `navigator.vendor` is already Apple's:

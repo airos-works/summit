@@ -186,6 +186,8 @@ private:
     GtkWidget* fCapture = nullptr; // GtkMenuButton: the camera, microphone or screen in use (#439)
     GtkWidget* fFeed = nullptr; // GtkButton: the page's feeds (#335)
     GtkWidget* fOnion = nullptr; // GtkButton: the site's .onion address (#556)
+    GtkWidget* fOffTheRecord = nullptr; // GtkMenuButton: the tab's off-the-record visit (#345)
+    GMenu* fOtrSection = nullptr; // the tab menu's Reload Off the Record / End Off-the-Record Visit
     GtkWidget* fTranslate = nullptr; // GtkToggleButton: translate the page (#334)
     GtkWidget* fNotice = nullptr; // GtkActionBar: the translation's line over the page
     GtkWidget* fNoticeLabel = nullptr;

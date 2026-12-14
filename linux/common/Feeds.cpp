@@ -518,7 +518,7 @@ void Feeds::show(Window& window)
 
 void Feeds::openPreview(Tab& tab, const std::string& feedURL)
 {
-    if (tab.isPrivate())
+    if (tab.unrecorded())
         return;
     fBrowser.navigate(tab, summit::FeedPreviewAddress(feedURL));
 }
@@ -537,7 +537,7 @@ void Feeds::tabLoaded(Tab& tab)
     }
     // Only web pages; none of a private window, whose feeds would be
     // fetched over the profile's network.
-    if (!tab.view() || tab.isPrivate() || tab.readerActive() || tab.crashed()
+    if (!tab.view() || tab.unrecorded() || tab.readerActive() || tab.crashed()
         || !(url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0))
         return;
     struct Context {
@@ -670,7 +670,7 @@ bool Feeds::pageLink(Tab& tab, const std::string& target)
         tellWindow(tab, id.empty() ? "Fetching every feed…" : "Fetching the feed…");
     } else if (action == "follow") {
         const auto feedURL = link->Field("url");
-        if (feedURL != previewed || tab.isPrivate())
+        if (feedURL != previewed || tab.unrecorded())
             return true;
         int interval = 60;
         try {
@@ -735,7 +735,7 @@ bool Feeds::pageLink(Tab& tab, const std::string& target)
         for (const auto& post : fStore->Posts(link->Field("feed"))) {
             if (post.id != link->Field("post") || post.link.empty())
                 continue;
-            if (tab.isPrivate())
+            if (tab.unrecorded())
                 break;
             if (summit::IsReadingListURL(post.link) && !fBrowser.pages().addReadingListItem(post.link, post.title).empty())
                 tellWindow(tab, "Added to the Reading List");

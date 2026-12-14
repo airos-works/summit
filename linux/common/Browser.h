@@ -79,6 +79,9 @@ enum TabChange : unsigned {
     TranslationChanged = 1 << 17,
     // The site's .onion address (Tab::onionLocation): the onion button.
     OnionChanged = 1 << 18,
+    // An off-the-record visit started or ended (Tab::offTheRecord): the
+    // address field's mask.
+    OffTheRecordChanged = 1 << 19,
 };
 
 // What a page can capture (#439), and its state: off, on, paused.
@@ -91,6 +94,21 @@ struct Icon {
     bool empty() const { return pixels.empty(); }
 };
 
+// An off-the-record visit (#345, Request-OTR; docs/off-the-record.md), as
+// air/OS's: one site, in a tab of a normal window, in an ephemeral session of
+// its own that nothing in Summit records. Its tabs hold it; when the last one
+// leaves the site or closes, the session goes with its cookies, storage and
+// cache.
+struct OffTheRecordVisit {
+    WebKitNetworkSession* session = nullptr;
+    // The registrable domain (or host) the visit keeps to.
+    std::string site;
+    OffTheRecordVisit() = default;
+    OffTheRecordVisit(const OffTheRecordVisit&) = delete;
+    OffTheRecordVisit& operator=(const OffTheRecordVisit&) = delete;
+    ~OffTheRecordVisit();
+};
+
 class Tab {
 public:
     uint64_t id() const { return fId; }
@@ -98,6 +116,11 @@ public:
     bool isPrivate() const { return fPrivate; }
     // A Tor window's tab (#556): private, its pages through Summit's tor.
     bool isTor() const;
+    // Its off-the-record visit (#345), null for none.
+    const OffTheRecordVisit* offTheRecord() const { return fOtr.get(); }
+    // Recorded nowhere (history, sessions, closed tabs, zoom, statistics):
+    // a private window's tab, or one off the record. As air/OS's Unrecorded.
+    bool unrecorded() const { return fPrivate || fOtr; }
     // The page, or null while the tab has none (not yet shown, or discarded
     // to save memory: it loads again when shown).
     WebKitWebView* view() const { return fView; }
@@ -212,6 +235,10 @@ private:
     std::string fBlockedOnion;
     // The page whose response named a .onion address, and the address.
     std::string fOnionPage, fOnionAddress;
+    // Off the record (#345): the visit, and the address the prompt asks about
+    // (its links carry fSafetyToken).
+    std::shared_ptr<OffTheRecordVisit> fOtr;
+    std::string fOtrPrompt;
 };
 
 // A request a page made that needs the user's answer.
@@ -657,11 +684,14 @@ public:
 
     WebKitWebContext* context() const { return fContext; }
     WebKitNetworkSession* session(bool isPrivate, bool tor = false, uint32_t container = 0);
-    WebKitNetworkSession* session(const Tab& tab) { return session(tab.fPrivate, tab.isTor(), tab.fContainer); }
+    WebKitNetworkSession* session(const Tab& tab) { return tab.fOtr ? tab.fOtr->session : session(tab.fPrivate, tab.isTor(), tab.fContainer); }
     // The profile's own sessions made so far: the normal one and each
     // container's (#528). Settings, site choices, clearing and Forget This
     // Site go to all of them.
     std::vector<WebKitNetworkSession*> profileSessions() const;
+    // The sessions of the off-the-record visits there are now (#345):
+    // settings that private sessions get reach them too.
+    std::vector<WebKitNetworkSession*> offTheRecordSessions() const;
     // Containers (#528, Firefox's contextualIdentities, as air/OS's): the
     // list in <data>/containers/containers.json (Firefox's four for a new
     // profile), each with its data in <data>/containers/<id>.
@@ -852,6 +882,15 @@ public:
     std::string bookmarkLink(const std::string& url, const std::string& title);
     // Open Link in New Private Window (as air/OS's).
     Window* openInPrivateWindow(const std::string& url);
+
+    // Off-the-record visits (#345, as air/OS's; docs/off-the-record.md).
+    // Whether the tab's page can go off the record (Reload Off the Record):
+    // an http(s) page of a normal window, not off the record already.
+    bool canGoOffTheRecord(const Tab&) const;
+    void reloadOffTheRecord(Tab&);
+    // End Off-the-Record Visit: the tab loads url (the home page when empty)
+    // in the window's own session; nothing of the visit stays.
+    void endOffTheRecord(Tab&, const std::string& url = { });
     // The bookmarks bar (as air/OS's): the Bookmarks Bar folder's items under
     // the toolbar, shown unless the profile says not (View › Bookmarks Bar,
     // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
@@ -944,7 +983,8 @@ public:
     // WebExtensions (started with the normal session).
     Extensions& extensions() { return *fExtensions; }
     // A page with the normal session that is not a tab's (a popup's, a placeholder).
-    WebKitWebView* makeView(bool isPrivate, bool tor = false, uint32_t container = 0);
+    // in: a session of the caller's (an off-the-record visit's, #345).
+    WebKitWebView* makeView(bool isPrivate, bool tor = false, uint32_t container = 0, WebKitNetworkSession* in = nullptr);
     // The tab gets a placeholder page while it has no page (Extensions::syncTabs).
     void ensurePlaceholder(Tab&);
 
@@ -998,6 +1038,8 @@ private:
     std::string open(WPEDisplay*);
     Tab& insertTab(Window&, std::unique_ptr<Tab>, size_t index, bool select);
     void createPage(Tab&, WebKitWebView* related = nullptr);
+    void watchSessionDownloads(WebKitNetworkSession*);
+    void setUpSession(WebKitNetworkSession*);
     void destroyPage(Tab&, bool keepState);
     void configurePage(Tab&);
     void removeTab(Window&, Tab&);
@@ -1021,6 +1063,17 @@ private:
     bool applySitePolicies(Tab&, WebKitPolicyDecision*, const char* url, const char* method);
     // Sites whose http pages the HTTPS-Only page's Continue let through.
     std::set<std::string> fHttpAllowedSites;
+    // Off the record (OffTheRecord.cpp): the hosts that ask for it (Brave's
+    // list and the profile's request-otr.json; their subdomains too), those
+    // visited normally since Summit started, and the visits there are.
+    void loadOffTheRecordSites();
+    bool offTheRecordListed(const std::string& url) const;
+    // The prompt (in the tab, before the request; reason "list" or "header").
+    void askOffTheRecord(Tab&, const std::string& url, const char* reason);
+    void startOffTheRecord(Tab&, const std::string& url);
+    void moveTabToVisit(Tab&, std::shared_ptr<OffTheRecordVisit>, const std::string& url);
+    std::set<std::string> fOtrHosts, fOtrVisitedNormally;
+    std::vector<std::weak_ptr<OffTheRecordVisit>> fOtrVisits;
     // Certificates given to the engine this run, by session (normal,
     // private, Tor): "host sha256".
     std::set<std::string> fAllowedCertificates[3];
