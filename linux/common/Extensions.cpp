@@ -455,10 +455,23 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     // allowed in private windows; SUMMIT_TEST_SITE_ACCESS: its site access
     // then, "click", "all", a site, or setHostAccess JSON). For automated runs only.
     if (const char* package = g_getenv("SUMMIT_TEST_INSTALL"); package && *package) {
-        fTestInstall = true;
         g_message("Summit: test install of %s", package);
-        install(package, nullptr);
+        installWithoutReview(package, g_getenv("SUMMIT_TEST_INSTALL_PRIVATE"));
     }
+}
+
+void Extensions::installWithoutReview(const fs::path& package, bool privateWindows)
+{
+    if (fPending || fStaged) {
+        setStatus("Finish adding the other extension first");
+        return;
+    }
+    fTestInstall = true;
+    fTestInstallPrivate = privateWindows;
+    install(package, nullptr);
+    // Refused at once (unreadable, extensions not available).
+    if (!fPending && !fStaged)
+        fTestInstall = false;
 }
 
 void Extensions::sink(const char* text, void*)
@@ -889,7 +902,7 @@ void Extensions::approve(bool allow)
                 changeSiteAccess(identifier, json::object());
             }
             fTestInstall = false;
-            if (g_getenv("SUMMIT_TEST_INSTALL_PRIVATE"))
+            if (std::exchange(fTestInstallPrivate, false))
                 setAllowedInPrivate(identifier, true);
         }
         // The stores' cards now offer to manage it.

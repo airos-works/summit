@@ -1514,6 +1514,7 @@ void McpService::registerTools()
         } });
 
     mcp_tools::RegisterPageTools(*fServer, browser);
+    mcp_tools::RegisterBrowserTools(*fServer, browser);
 }
 
 } // namespace summit::desktop

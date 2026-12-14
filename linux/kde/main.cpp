@@ -490,6 +490,7 @@ int main(int argc, char** argv)
     }
     // Picture in Picture's window.
     Browser::shared().pictureInPicture().viewFactory = summit::kde::CreatePictureInPictureWindow;
+    Browser::shared().preferencesOpener = [] { summit::kde::showPreferences(activeWindow()); };
     // Extensions' windows.create.
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
         auto* window = new BrowserWindow(isPrivate);

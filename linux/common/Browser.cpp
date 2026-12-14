@@ -8,6 +8,8 @@
 #include "core/Address.h"
 #include "core/ContentBlockerService.h"
 #include "core/LoadError.h"
+#include "core/PrivacyTest.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/NetworkSettings.h"
 #include "core/DownloadText.h"
 #include "core/ExtensionPrivacy.h"
@@ -1544,6 +1546,8 @@ std::string Browser::open(WPEDisplay* display)
             builtIn = browser->fFeeds->page(uri);
         if (!builtIn && uri && !strcmp(uri, kPrivacyReportURL) && browser->fProtections)
             builtIn = browser->fProtections->privacyReportPage();
+        if (!builtIn && uri && !strcmp(uri, summit::privacytest::kPage))
+            builtIn = browser->privacyTestErrorPage();
         if (builtIn) {
             std::string& page = *builtIn;
             g_autoptr(GBytes) bytes = g_bytes_new(page.data(), page.size());
@@ -2635,6 +2639,15 @@ void Browser::navigate(Tab& tab, const std::string& url)
 {
     if (url.empty())
         return;
+    // The privacy self-test (#473): its server's first page in place of the
+    // address, as on air/OS (a redirect would give the test a referrer).
+    if (url == summit::privacytest::kPage) {
+        const std::string start = privacyTestURL(tab);
+        if (!start.empty()) {
+            navigate(tab, start);
+            return;
+        }
+    }
     // A Tor tab's page waits on the Tor page until tor is connected (#556):
     // nothing it asks for goes out before.
     if (tab.isTor() && !torState().ready() && (!g_ascii_strncasecmp(url.c_str(), "http://", 7) || !g_ascii_strncasecmp(url.c_str(), "https://", 8))) {
@@ -2669,6 +2682,39 @@ void Browser::navigate(Tab& tab, const std::string& url)
     } else if (&tab == tab.window().selected())
         ensurePage(tab);
     changed(tab, AddressChanged);
+}
+
+std::string Browser::privacyTestURL(const Tab& tab)
+{
+    summit::privacytest::Settings settings;
+    settings.privateWindow = tab.isPrivate();
+    settings.gpc = fProfile.network.gpc;
+    settings.partition = fProfile.network.partition;
+    settings.preventCrossSiteTracking = fProfile.preventCrossSiteTracking;
+    settings.removeTrackingParameters = tab.isPrivate() || fProfile.removeTrackingParameters;
+    settings.fingerprinting = summit::FingerprintingProtectionInForce(fProfile, tab.isPrivate())
+        && !fProfile.fingerprintingOff.contains("127.0.0.1") && !fProfile.fingerprintingOff.contains("localhost");
+    settings.webrtcPolicy = fProfile.network.proxy.Manual() ? "disable_non_proxied_udp" : fProfile.webrtcIPPolicy;
+    // Tor windows reach no server on this computer (tor refuses it).
+    if (tab.isTor()) {
+        fPrivacyTestError = "The privacy test cannot run in a Tor window: its test server is on this computer, which Tor "
+                            "does not connect to. Run it in a normal or private window.";
+        return {};
+    }
+    std::string error;
+    std::string url = summit::privacytest::Service::Shared().Start(settings, &error);
+    if (url.empty())
+        fPrivacyTestError = "The privacy test's server could not start: " + error;
+    return url;
+}
+
+std::string Browser::privacyTestErrorPage() const
+{
+    std::string text;
+    for (char c : fPrivacyTestError.empty() ? std::string("Type summit:privacy-test in the address field to run the test.") : fPrivacyTestError)
+        text += c == '<' ? std::string("&lt;") : c == '&' ? std::string("&amp;") : std::string(1, c);
+    return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Privacy test</title></head>"
+           "<body style=\"font:15px sans-serif;margin:3em auto;max-width:40em\"><h1>Privacy test</h1><p>" + text + "</p></body></html>";
 }
 
 WebKitWebsitePolicies* Browser::websitePolicies(bool tor)
@@ -5876,10 +5922,13 @@ void Browser::checkForUpdates(bool now, Window* asker)
         }
     };
     const std::string installed = InstalledPackageVersion();
+    fUpdateStatus.installed = installed;
     if (installed.empty()) {
+        fUpdateStatus.error = "not installed from a package: its updates come from where it was built";
         tell(askerID, "This Summit was not installed from a package: its updates come from where it was built");
         return;
     }
+    fUpdateStatus.checking = true;
     if (askerID)
         tell(askerID, "Checking for updates…");
     // Not on the start's path: a minute after starting, or at once when asked.
@@ -5895,6 +5944,7 @@ void Browser::checkForUpdates(bool now, Window* asker)
             if (!sShared)
                 return;
             auto& browser = *sShared;
+            browser.fUpdateStatus = { false, installed, version, page, error, NowSeconds() };
             auto tell = [asker](const std::string& text) {
                 for (auto& window : Browser::shared().fWindows) {
                     if (asker && window->id() == asker && window->delegate())

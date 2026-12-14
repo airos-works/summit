@@ -95,6 +95,7 @@ void Startup(GApplication* application, gpointer)
     std::string error = Browser::start(summit_wpe_display_gtk_get());
     if (!error.empty())
         g_warning("Summit: %s", error.c_str());
+    Browser::shared().preferencesOpener = [application] { ShowPreferences(GTK_APPLICATION(application)); };
     // Extensions' windows.create.
     Browser::shared().windowFactory = [application](bool isPrivate) -> summit::desktop::Window* {
         auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate);

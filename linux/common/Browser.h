@@ -705,6 +705,8 @@ public:
     // Makes a window of the interface (shown, with no tabs yet), for
     // extensions' windows.create; set by the interface.
     std::function<Window*(bool isPrivate)> windowFactory;
+    // Opens the Preferences window (the shells set it; MCP preferences show).
+    std::function<void()> preferencesOpener;
     // Called whenever a window is made (the KDE interface leaves running
     // without windows, keepRunningForNotifications()).
     std::function<void()> windowCreated;
@@ -902,6 +904,14 @@ public:
     // asker: the window whose Check for Updates… asked (as air/OS's menu
     // item): it is told the outcome, up to date or not checked too.
     void checkForUpdates(bool now = false, Window* asker = nullptr);
+    // The last check's outcome (MCP updates): the installed package's
+    // version, a newer release and its page, or why there was no answer.
+    struct UpdateStatus {
+        bool checking = false;
+        std::string installed, latest, page, error;
+        int64_t checkedAt = 0;
+    };
+    const UpdateStatus& updateStatus() const { return fUpdateStatus; }
     WPEDisplay* display() const { return fDisplay; }
 
     // Settings shown in Preferences (profile fields) applied to every page.
@@ -1257,6 +1267,12 @@ private:
     // The Tor page (summit:tor) of a Tor tab: tor's progress, then its search;
     // and its links (summit-tor:ACTION?token=).
     std::string torPage(const Tab&) const;
+    // The privacy self-test (#473, core/PrivacyTest), as air/OS's: a run of
+    // the test server with the tab's settings and its first page, or "" with
+    // why in fPrivacyTestError (summit:privacy-test then shows it).
+    std::string privacyTestURL(const Tab&);
+    std::string privacyTestErrorPage() const;
+    std::string fPrivacyTestError;
     void showTorPage(Tab&);
     void torLink(Tab&, const std::string& link);
     // Typed text in a Tor window: an onion site, or a search with
@@ -1314,6 +1330,7 @@ private:
 
     static Browser* sShared;
     summit::Profile fProfile;
+    UpdateStatus fUpdateStatus;
     bool fProfileWritable = true;
     std::filesystem::path fConfigDir, fDataDir, fCacheDir, fProfilePath;
     std::string fCTLogList;

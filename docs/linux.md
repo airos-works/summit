@@ -462,6 +462,20 @@ certificate exceptions and bounce tracking protection.
   air/OS's engine reads in LibWebRTCProvider and RTCController). Linux's
   engine has no WebUSB, WebHID or Web Bluetooth, so there is no device
   access switch.
+- **Privacy self-test** (#473, browser-privacy.md), as air/OS's: typing
+  `summit:privacy-test` starts a run of core/PrivacyTest's server on the
+  loopback interface (the two sites 127.0.0.1 and localhost) with the tab's
+  settings (private or not, GPC, cross-site tracking, partitioning,
+  tracking parameters, fingerprinting, the WebRTC policy) and goes to its
+  first page in place of the address (`Browser::navigate`, as air/OS swaps
+  the URL; a redirect would give the test a referrer). In a Tor window, or
+  when the server cannot start, `summit:privacy-test` shows why. The MCP
+  tool `privacy_test` runs it. Checked in the test container: GPC, link
+  parameters, referrer, third-party cookies, storage and cache
+  partitioning, canvas, audio and WebGL noise, processor count and WebRTC
+  addresses all protected; the font check reported the installed DejaVu
+  families with the mirror's engine, which predates the Linux font filter
+  (35603edf, #568).
 
 ## History, bookmarks, the reading list and tabs
 
@@ -941,8 +955,8 @@ and `SUMMIT_MCP_PRIVATE=1` set it for one run, and Preferences only show it.
 
 The server is air/OS's (`src/core/Mcp*`: JSON-RPC over HTTP, a bearer token
 compared in constant time, 127.0.0.1 unless the network is allowed);
-`linux/common/Mcp.cpp` and `McpPageTools.cpp` have the Linux tools, 37 of
-them:
+`linux/common/Mcp.cpp`, `McpPageTools.cpp` and `McpBrowserTools.cpp` have
+the Linux tools, 52 of them:
 
 - `summit_info`, `tabs`, `open_tab`, `open_window`, `navigate` (waits for the
   load), `tab_control` (select, close, mute, pin, zoom, discard). Tab ids are
@@ -997,12 +1011,47 @@ them:
   answered, the console had the page's log, warning, late error and 404
   with locations, `layers` named `div#box` and `video#v`, and an extension's
   background page answered `inspector`, `console` and `heap`.
+  `memory_action` gc collects a tab's heap (or every tab's) and gives the
+  web processes' resident memory before and after; WPE has no way to drop
+  caches as under memory pressure (air/OS's release-memory).
+- The browser's own, as air/OS's (added 15 December 2026): `bookmarks` (the
+  tree with ids; `import` or `export` a path as the File menu does),
+  `feeds` (list, posts, follow, unfollow, refresh, read, OPML import and
+  export, on the shared core store), `preferences` (the profile's settings;
+  `show` opens Preferences, through the shells' `preferencesOpener`),
+  `updates` (the installed package, the daily check and its last answer;
+  `do` check asks now, as Help › Check for Updates), `clear_data` (history,
+  site data and cache for all time, as Clear History and Website Data,
+  waiting until the engine has removed them), `privacy_test`, `tor`
+  (`new_circuit`, as New Tor Connection for This Site), `extension_control`
+  (the extension list's switch) and `install_extension` (without the review,
+  as `SUMMIT_TEST_INSTALL`; unsigned packages need developer mode, as from
+  the File menu).
+- The system's: `set_environment` (for engine processes started after),
+  `restart_process` (a tab's web process through
+  `webkit_web_view_terminate_web_process`, or a web process's pid),
+  `syslog` (the journal, else /var/log/syslog or messages, else dmesg),
+  `crash_reports` (systemd-coredump's list and `coredumpctl info`, else
+  apport's /var/crash) and `stacks`: every thread's kernel state and wait
+  channel, and gdb's stack traces when gdb is installed and may attach.
+  Yama (`ptrace_scope` 1, Ubuntu's default) lets only a process's ancestors
+  trace it, so Summit names the gdb it starts as its tracer for its own
+  process (`PR_SET_PTRACER`); the engine's processes need `ptrace_scope` 0
+  (Fedora's default) or root. WPE does not say which web process is a tab's,
+  so `stacks` takes a tab only when there is one web process.
+  Test: `kit/ui/steps/mcp-browser.txt` (GNOME, sway in the `swaygdb` image
+  for gdb and curl) and `mcp-browser-kde.txt` (profile `extprofile.json`):
+  every tool answered; the export/import round trip made "Imported from
+  Summit"; a followed feed was fetched with its two posts; an extension
+  installed, turned off ("Turned off", unloaded) and on again; the
+  restarted tab's web process was replaced; gdb gave Summit's stacks with
+  function names.
 
 Calls run on the main loop and give up after 10 to 30 s with "Summit's main
 thread did not answer", so a hung browser still answers `processes`, `cpu`,
 `threads` and `logs`. What air/OS has that Linux does not yet: the sampling
-profiler, the engine's own diagnostics (`engine_report`, `media`,
-`frame_stats`, `page_frame`) and recordings.
+profiler (`profile`), the engine's own diagnostics (`engine_report`,
+`media`, `frame_stats`, `page_frame`) and recordings.
 
 Checked in the test container on the NVIDIA Tesla P4: every tool answered.
 `dom` outlined a test page; `click` on `#b` twice gave "clicked 2" and a

@@ -916,6 +916,54 @@ void RegisterPageTools(mcp::Server& server, Browser& browser)
                 size_t(mcp::IntegerArgument(arguments, "max_bytes", 200000, 100, 32 << 20))));
         }, false });
 
+    server.Add({ "memory_action",
+        "Asks web pages to free memory: gc runs a full JavaScript garbage collection in a tab's page (or every "
+        "tab's with a page, all=true) and gives the web processes' resident memory before and after. (Dropping "
+        "caches as under memory pressure, air/OS's release-memory, has no WPE interface.)",
+        Schema().Enum("action", "gc", { "gc" }, true).String("tab", kTabArgument).Boolean("all", "Every tab with a page"),
+        [b](const Json& arguments) {
+            auto resident = [] {
+                Json processes = Json::object();
+                for (const auto& stat : SummitProcesses())
+                    if (Role(stat) == "web")
+                        processes[std::to_string(stat.pid)] = ProcessJson(stat).value("rss_kib", int64_t(0));
+                return processes;
+            };
+            std::vector<std::string> tabs;
+            if (mcp::BooleanArgument(arguments, "all", false))
+                tabs = Sync([b] {
+                    Json ids = Json::array();
+                    for (const auto& window : b->windows()) {
+                        if (window->isPrivate() && !gPrivateAllowed)
+                            continue;
+                        for (const auto& tab : window->tabs())
+                            if (tab->view() && !tab->crashed())
+                                ids.push_back(TabId(*window, *tab));
+                    }
+                    return ids;
+                }).get<std::vector<std::string>>();
+            else
+                tabs.push_back(mcp::StringArgument(arguments, "tab"));
+            const Json before = resident();
+            Json collected = Json::array();
+            for (const auto& tab : tabs) {
+                Json entry = { { "tab", tab } };
+                try {
+                    auto connection = Connect(*b, { { "tab", tab } });
+                    Command(connection, "Heap.enable", Json::object());
+                    const int64_t started = Now();
+                    Command(connection, "Heap.gc", Json::object(), 60000000);
+                    entry["gcMs"] = (Now() - started) / 1000;
+                    entry["tab"] = connection->id;
+                    Send(connection, "Heap.disable", Json::object());
+                } catch (const ToolError& error) {
+                    entry["error"] = error.what();
+                }
+                collected.push_back(entry);
+            }
+            return ToolResult::Data({ { "collected", collected }, { "residentKiBBefore", before }, { "residentKiBAfter", resident() } });
+        }, false });
+
     server.Add({ "page_detach",
         "Ends the inspector session of a tab (or all=true: every tab's and extension's), which the page tools keep "
         "from their first use: the page then stops sending console and network events.",

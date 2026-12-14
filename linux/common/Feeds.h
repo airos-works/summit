@@ -61,6 +61,11 @@ public:
     void openPreview(Tab&, const std::string& feedURL);
     // The Feeds page in the window.
     void show(Window&);
+    // For the MCP feeds tool (as air/OS's FeedService): the store, a fetch
+    // now (one feed, or every feed), and telling the pages it changed.
+    summit::FeedStore& store() { return *fStore; }
+    void refresh(const std::string& only = {}) { tick(true, only); }
+    void storeChanged(bool posts) { changed(posts); }
 
 private:
     struct Response {

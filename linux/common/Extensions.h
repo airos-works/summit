@@ -179,6 +179,11 @@ public:
     // page shows. The person then approves its permissions (approve()), in
     // the window given.
     void install(const std::filesystem::path& package, Window* from);
+    // The same without the review, granting what it asks for (MCP
+    // install_extension, SUMMIT_TEST_INSTALL); privateWindows: allowed there.
+    void installWithoutReview(const std::filesystem::path& package, bool privateWindows);
+    // Whether an extension is being added (read, checked or approved).
+    bool installing() const { return fPending || fStaged; }
     void installFromStore(const std::string& pageUrl, Window* from);
     void approve(bool allow);
     void remove(const std::string& identifier);
@@ -390,7 +395,7 @@ private:
     // downloads.setUiOptions({enabled: false}), by extension.
     std::map<std::string, bool> fDownloadUIHidden;
     // SUMMIT_TEST_INSTALL: the package being added without asking.
-    bool fTestInstall = false;
+    bool fTestInstall = false, fTestInstallPrivate = false;
     // SUMMIT_TEST_SITE_ACCESS: the change for the test-installed extension.
     std::pair<std::string, std::string> fTestSiteAccess;
     struct BookmarkReporter;
