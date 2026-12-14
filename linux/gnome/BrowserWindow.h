@@ -121,6 +121,7 @@ private:
     // a » menu with those that do not fit.
     void updateBookmarksBar();
     void showBookmarkMenu(GtkWidget* button, const summit::BookmarkNode&, double x, double y);
+    void showNewBookmarkFolder(int64_t parent);
     GtkWidget* fBookmarksRow = nullptr;
     GtkWidget* fBookmarksScroll = nullptr;
     GtkWidget* fBookmarksBox = nullptr;

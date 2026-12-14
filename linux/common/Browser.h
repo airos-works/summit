@@ -901,6 +901,11 @@ public:
     std::string addToBookmarksBar(const Tab&);
     // A bar button's menu: deletes the bookmark, folder (with what is in it) or separator.
     void deleteBookmark(int64_t id);
+    // The bar's menus, as air/OS's: Remove from Bookmarks Bar moves the
+    // bookmark into Other Bookmarks; New Folder… makes a folder in a folder
+    // (the bar's, or a folder on it). What happened, for the user.
+    std::string removeFromBookmarksBar(int64_t id);
+    std::string newBookmarkFolder(int64_t parent, const std::string& name);
     // Edit Bookmark… (Bookmarks menu, the bar's menu), as air/OS's
     // BookmarkEditor: a bookmark's or folder's fields, and the folders it can
     // go in (not itself or its own). False when there is no such node.

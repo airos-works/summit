@@ -746,6 +746,32 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fBookmarksScroll), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fBookmarksScroll), fBookmarksBox);
     gtk_widget_set_hexpand(fBookmarksScroll, TRUE);
+    {
+        // The secondary button on a separator or the bar's empty space (a
+        // button's own gesture takes its clicks): their menus, as air/OS's.
+        auto* clicks = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(clicks), GDK_BUTTON_SECONDARY);
+        g_signal_connect(clicks, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int, double x, double y, BrowserWindow* self) {
+            auto* bar = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+            GtkWidget* box = self->fBookmarksBox;
+            GtkWidget* picked = gtk_widget_pick(bar, x, y, GTK_PICK_DEFAULT);
+            while (picked && picked != bar && picked != box && gtk_widget_get_parent(picked) != box)
+                picked = gtk_widget_get_parent(picked);
+            summit::BookmarkNode empty; // id 0: the empty space
+            const summit::BookmarkNode* node = &empty;
+            if (picked && picked != bar && picked != box) {
+                const char* id = static_cast<const char*>(g_object_get_data(G_OBJECT(picked), "summit-bookmark-id"));
+                const auto* found = id ? browser().profile().bookmarks.Find(std::strtoll(id, nullptr, 10)) : nullptr;
+                if (found && !found->separator)
+                    return; // a button: its own menu
+                if (found)
+                    node = found;
+            }
+            gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+            self->showBookmarkMenu(bar, *node, x, y);
+        }), this);
+        gtk_widget_add_controller(fBookmarksScroll, GTK_EVENT_CONTROLLER(clicks));
+    }
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(fBookmarksScroll), TRUE);
     fBookmarksOverflow = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fBookmarksOverflow), "go-next-symbolic");
@@ -1583,6 +1609,14 @@ void BrowserWindow::installActions()
         { "delete-bookmark", [](BrowserWindow*, GVariant* parameter) {
             browser().deleteBookmark(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
         }, "s" },
+        { "remove-from-bar", [](BrowserWindow* self, GVariant* parameter) {
+            const auto message = browser().removeFromBookmarksBar(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+            if (!message.empty())
+                self->toast(message);
+        }, "s" },
+        { "new-bookmark-folder", [](BrowserWindow* self, GVariant* parameter) {
+            self->showNewBookmarkFolder(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
         { "edit-bookmark", [](BrowserWindow* self, GVariant* parameter) {
             // A bookmark's id, or "" for the page's own.
             int64_t id = std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10);
@@ -2215,6 +2249,35 @@ void BrowserWindow::profilesChanged()
     g_menu_append(more, "New Profile…", "win.new-profile");
     g_menu_append_section(fProfilesMenu, nullptr, G_MENU_MODEL(more));
     g_object_unref(more);
+}
+
+void BrowserWindow::showNewBookmarkFolder(int64_t parent)
+{
+    // As air/OS's New Folder…: its name, then the folder at the end of
+    // where it was asked for.
+    auto* dialog = adw_alert_dialog_new("New Folder", nullptr);
+    auto* entry = gtk_entry_new();
+    gtk_editable_set_text(GTK_EDITABLE(entry), "New Folder");
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "create", "C_reate", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "create", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "create");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_object_set_data(G_OBJECT(dialog), "summit-entry", entry);
+    g_object_set_data_full(G_OBJECT(dialog), "summit-parent", g_strdup(std::to_string(parent).c_str()), g_free);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, BrowserWindow* self) {
+        if (g_strcmp0(response, "create"))
+            return;
+        auto* entry = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-entry"));
+        const auto* parent = static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-parent"));
+        const auto error = browser().newBookmarkFolder(std::strtoll(parent, nullptr, 10), gtk_editable_get_text(GTK_EDITABLE(entry)));
+        if (!error.empty())
+            self->toast(error);
+    }), this);
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    gtk_widget_grab_focus(entry);
+    gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
 }
 
 void BrowserWindow::showNewProfile()
@@ -3665,7 +3728,12 @@ void BrowserWindow::updateBookmarksBar()
     }
     for (const auto& item : bar.children) {
         if (item.separator) {
-            gtk_box_append(GTK_BOX(fBookmarksBox), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
+            // Its menu (Delete Separator) comes from the bar's own gesture.
+            auto* separator = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
+            gtk_widget_set_margin_start(separator, 3);
+            gtk_widget_set_margin_end(separator, 3);
+            g_object_set_data_full(G_OBJECT(separator), "summit-bookmark-id", g_strdup(std::to_string(item.id).c_str()), g_free);
+            gtk_box_append(GTK_BOX(fBookmarksBox), separator);
             continue;
         }
         GtkWidget* button;
@@ -3744,17 +3812,23 @@ void BrowserWindow::showBookmarkMenu(GtkWidget* button, const summit::BookmarkNo
     // As air/OS's bar buttons' menus.
     auto* menu = g_menu_new();
     const std::string id = std::to_string(node.id);
-    if (node.folder) {
+    if (node.separator)
+        AppendItem(menu, "Delete Separator", "win.delete-bookmark", id);
+    else if (node.folder) {
         AppendItem(menu, "Open All in Tabs", "win.open-bookmark-folder", id);
         AppendItem(menu, "Edit Folder…", "win.edit-bookmark", id);
+        AppendItem(menu, "New Folder…", "win.new-bookmark-folder", id);
         AppendItem(menu, "Delete Folder", "win.delete-bookmark", id);
-    } else {
+    } else if (node.id) {
         AppendItem(menu, "Open", "win.open-bookmark", node.url);
         AppendItem(menu, "Open in New Tab", "win.open-new-tab", node.url);
         AppendItem(menu, "Copy Address", "win.copy-text", node.url);
         AppendItem(menu, "Edit Bookmark…", "win.edit-bookmark", id);
+        AppendItem(menu, "Remove from Bookmarks Bar", "win.remove-from-bar", id);
         AppendItem(menu, "Delete Bookmark", "win.delete-bookmark", id);
-    }
+    } else
+        // The bar's empty space (node: none).
+        AppendItem(menu, "New Folder…", "win.new-bookmark-folder", std::to_string(summit::kBookmarksBarFolder));
     auto* more = g_menu_new();
     AppendItem(more, "Show All Bookmarks", "win.show-bookmarks");
     AppendItem(more, "Hide Bookmarks Bar", "win.bookmarks-bar");

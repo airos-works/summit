@@ -506,9 +506,12 @@ they carry the run's random token and come from the page itself.
   toolbar (GNOME: a row above the tabs, with extensions' bookmark-bar
   actions at its end; KDE: a second toolbar). A click opens a bookmark in
   the tab, a middle click in a new tab; folders open as menus (Open All in
-  Tabs, then their bookmarks and folders); the secondary button offers Open,
-  Open in New Tab, Copy Address, Delete, Show All Bookmarks and Hide
-  Bookmarks Bar; what does not fit is under ». **Add to Bookmarks Bar**
+  Tabs, then their bookmarks and folders); the secondary button offers, as
+  air/OS's, Open, Open in New Tab, Copy Address, Edit…, Remove from
+  Bookmarks Bar (into Other Bookmarks) and Delete on a bookmark, Open All in
+  Tabs, Edit Folder…, New Folder… and Delete on a folder, Delete Separator on
+  a separator and New Folder… on the empty bar, then Show All Bookmarks and
+  Hide Bookmarks Bar; what does not fit is under ». **Add to Bookmarks Bar**
   (GNOME's menu, KDE's Bookmarks menu) puts the page at its end. Shown or
   hidden for every window with View › Bookmarks Bar or the menu's
   Bookmarks Bar (Ctrl+Shift+B) and in Preferences (`showBookmarksBar`, as

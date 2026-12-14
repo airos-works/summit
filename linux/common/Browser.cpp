@@ -3339,6 +3339,32 @@ void Browser::deleteBookmark(int64_t id)
     bookmarksEdited();
 }
 
+std::string Browser::removeFromBookmarksBar(int64_t id)
+{
+    const auto* parent = fProfile.bookmarks.Parent(id);
+    if (!parent || parent->id != summit::kBookmarksBarFolder
+        || !fProfile.bookmarks.Move(id, summit::kOtherBookmarksFolder, summit::kBookmarkEnd))
+        return {};
+    saveProfile();
+    bookmarksEdited();
+    return "Moved to Other Bookmarks";
+}
+
+std::string Browser::newBookmarkFolder(int64_t parent, const std::string& name)
+{
+    const auto* folder = fProfile.bookmarks.Find(parent);
+    if (!folder || !folder->folder)
+        return "That folder is gone.";
+    std::string title = name;
+    title.erase(0, title.find_first_not_of(" \t"));
+    title.erase(title.find_last_not_of(" \t") + 1);
+    if (!fProfile.bookmarks.AddFolder(parent, title.empty() ? "New Folder" : title, summit::kBookmarkEnd, std::time(nullptr)))
+        return "Summit's bookmarks are full.";
+    saveProfile();
+    bookmarksEdited();
+    return {};
+}
+
 bool Browser::bookmarkFields(int64_t id, BookmarkFields& fields)
 {
     const auto& bookmarks = fProfile.bookmarks;

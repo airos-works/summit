@@ -305,10 +305,28 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         const int64_t id = action ? action->data().toLongLong() : 0;
         const auto* node = id ? browser().profile().bookmarks.Find(id) : nullptr;
         QMenu menu(this);
-        if (node && node->folder) {
+        auto newFolder = [this](int64_t parent) {
+            bool ok = false;
+            const QString name = QInputDialog::getText(this, QStringLiteral("New Folder"), QStringLiteral("Folder name:"), QLineEdit::Normal,
+                QStringLiteral("New Folder"), &ok);
+            if (!ok)
+                return;
+            const auto error = browser().newBookmarkFolder(parent, name.toStdString());
+            if (!error.empty())
+                statusBar()->showMessage(QString::fromStdString(error), 4000);
+        };
+        if (node && node->separator) {
+            menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Separator"), this, [id] { browser().deleteBookmark(id); });
+            menu.addSeparator();
+        } else if (node && node->folder) {
             menu.addAction(QStringLiteral("Open All in Tabs"), this, [this, id] { browser().openFolderInTabs(*m_model, id); });
             menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Folder…"), this, [this, id] { editBookmark(id); });
+            menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("New Folder…"), this, [newFolder, id] { newFolder(id); });
             menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Folder"), this, [id] { browser().deleteBookmark(id); });
+            menu.addSeparator();
+        } else if (!node) {
+            menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("New Folder…"), this,
+                [newFolder] { newFolder(summit::kBookmarksBarFolder); });
             menu.addSeparator();
         } else if (node) {
             const std::string url = node->url;
@@ -316,6 +334,11 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             menu.addAction(QStringLiteral("Open in New Tab"), this, [this, url] { m_model->newTab(url, false, selectedTab()); });
             menu.addAction(QStringLiteral("Copy Address"), this, [url] { QGuiApplication::clipboard()->setText(QString::fromStdString(url)); });
             menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Bookmark…"), this, [this, id] { editBookmark(id); });
+            menu.addAction(QStringLiteral("Remove from Bookmarks Bar"), this, [this, id] {
+                const auto message = browser().removeFromBookmarksBar(id);
+                if (!message.empty())
+                    statusBar()->showMessage(QString::fromStdString(message), 4000);
+            });
             menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Bookmark"), this, [id] { browser().deleteBookmark(id); });
             menu.addSeparator();
         }
@@ -3069,7 +3092,8 @@ void BrowserWindow::updateBookmarksBar()
     size_t budget = 300;
     for (const auto& item : bar.children) {
         if (item.separator) {
-            m_bookmarksBar->addSeparator();
+            // Its menu: Delete Separator.
+            m_bookmarksBar->addSeparator()->setData(QVariant::fromValue<qlonglong>(item.id));
             continue;
         }
         const QString title = QString::fromStdString(item.title.empty() ? (item.folder ? "Untitled Folder" : summit::ShortAddress(item.url)) : item.title);
