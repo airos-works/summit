@@ -381,11 +381,19 @@ certificate exceptions and bounce tracking protection.
     (`webkit_summit_extensions_attach_container_session`), so content
     scripts, webRequest and the action buttons work in its tabs.
     `SUMMIT_CONTAINERS=0` starts without containers.
-  - **Not yet.** Extensions' `contextualIdentities` and `cookieStoreId`: a
-    container tab reports the profile's store, and extensions can't make or
-    change containers. Those need the engine's container stores, which are
-    only in the Haiku extension code. Linux has no interface to make,
-    rename or remove a container either.
+  - Extensions' `contextualIdentities` and `cookieStoreId`, as air/OS's: the
+    engine keeps the list (its `ContextualIdentitiesHaiku`, over
+    `<data>/containers`, given by `webkit_summit_extensions_set_containers`)
+    and asks the browser for a container's session, which
+    `webkit_summit_network_session_new_for_container` makes with the
+    session "firefox-container-<id>" names. So container tabs report their
+    `cookieStoreId`, `tabs.create` and `windows.create` open tabs in a
+    container, `cookies` reach each container's store, and extensions make,
+    rename, move and remove containers (Multi-Account Containers manages
+    them, as on air/OS, which has no interface of its own for it either).
+    The browser reads the list again on each change (`wxct`); a removed
+    container's tabs close and its data goes. Test: `kit/ui/steps/ctx.txt`
+    (fixture `www/ctx.zip`).
 - **Copy Clean Link** (page menu on GNOME, View menu on KDE, and on links'
   context menu when the link has tracking parameters) copies the address
   without them.
@@ -1102,9 +1110,9 @@ messages.
 - A restored session's extension pages are made again once their extension
   has loaded, as air/OS makes them then (they showed "The page is not
   configured for this extension" before).
-- Refused with an error: devtools panels and `contextualIdentities`. Summit for Linux has
-  containers (New Container Tab), but the engine's container API for
-  extensions is air/OS's alone so far.
+- `contextualIdentities` and containers' `cookieStoreId` work (see
+  Containers above).
+- Refused with an error: devtools panels.
 
 ## Sandbox
 

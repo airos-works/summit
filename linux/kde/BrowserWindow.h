@@ -94,6 +94,7 @@ public:
     void updateAvailable(const std::string& version, const std::string& page) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void sidebarChanged(WebKitWebView*, const std::string& title) override;
+    void containersChanged() override;
     void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
     void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
@@ -236,6 +237,7 @@ private:
     QAction* m_addressAction = nullptr; // the address field's place in the toolbar
     QWidget* m_tabRow = nullptr; // the tabs, New Tab and the tab actions
     QAction* m_newTabAction = nullptr; // File › New Tab
+    QMenu* m_containersMenu = nullptr; // File › New Container Tab (#528)
     QAction* m_installApp = nullptr; // File › Install as App… (#75)
     QAction* m_openInBrowser = nullptr; // File › Open in Summit (a web app's window)
     QProgressBar* m_progress = nullptr;

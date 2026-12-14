@@ -42,6 +42,8 @@ guint64 webkit_summit_extensions_page_identifier(WebKitWebView*);
 char* webkit_summit_extensions_request(const char* json);
 void webkit_summit_extensions_attach_private_session(WebKitNetworkSession*);
 void webkit_summit_extensions_attach_container_session(WebKitNetworkSession*, gboolean attach);
+typedef WebKitNetworkSession* (*WebKitSummitContainerSessionFactory)(guint32 container, void* userData);
+void webkit_summit_extensions_set_containers(const char* directory, WebKitSummitContainerSessionFactory, void* userData);
 }
 
 namespace summit::desktop {
@@ -68,6 +70,7 @@ constexpr uint32_t kContextMenuRefresh = FourCC("wxcm");
 constexpr uint32_t kDownloadOpen = FourCC("wxdo");
 constexpr uint32_t kDownloadCancel = FourCC("wxdc");
 constexpr uint32_t kProxyChanged = FourCC("wxpx");
+constexpr uint32_t kContainersChanged = FourCC("wxct");
 // UIProcess/API/haiku/WebKitContext.h.
 constexpr uint32_t kBrowserCommand = FourCC("wbcm");
 constexpr uint32_t kExternalNavigationRequested = 2003138670;
@@ -370,6 +373,18 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     sInstance = this;
     webkit_summit_extensions_initialize(session, storage.c_str(), &Extensions::sink, this);
     fReady = true;
+    // Firefox's contextualIdentities and containers' cookieStoreIds (#528):
+    // the engine keeps the list (<data>/containers/containers.json, which
+    // the browser reads too); the containers' sessions are the browser's.
+    if (!fBrowser.containers().empty() || fs::exists(fBrowser.dataDirectory() / "containers" / "containers.json")) {
+        webkit_summit_extensions_set_containers((fBrowser.dataDirectory() / "containers").c_str(), [](guint32 container, void* data) -> WebKitNetworkSession* {
+            auto& browser = static_cast<Extensions*>(data)->fBrowser;
+            // One an extension made a moment ago: its notice may still be on its way.
+            if (!browser.findContainer(container))
+                browser.containersChanged("created", container);
+            return browser.findContainer(container) ? browser.session(false, false, container) : nullptr;
+        }, this);
+    }
     if (fPrivateSession)
         privateSessionCreated(fPrivateSession);
 
@@ -2649,6 +2664,8 @@ void Extensions::onEvent(const json& event)
             browserCommand(fields);
         else if (what == kProxyChanged)
             applyProxy(fields);
+        else if (what == kContainersChanged)
+            fBrowser.containersChanged(Text(fields, "event"), static_cast<uint32_t>(std::max<int64_t>(0, Integer(fields, "container", 0))));
         else if (what == kExternalNavigationRequested) {
             // A page made for an extension went to a web page: a normal page shows it.
             uint64_t page = Unsigned(fields, "page_identifier");
@@ -2691,7 +2708,8 @@ void Extensions::browserCommand(const json& fields)
             return;
         }
         bool active = Bool(fields, "active", true);
-        Tab& created = fBrowser.openTab(*window, resolve(Text(fields, "url")), active);
+        // tabs.create's cookieStoreId: the container (the engine checked it).
+        Tab& created = fBrowser.openTab(*window, resolve(Text(fields, "url")), active, 0, static_cast<uint32_t>(std::max<int64_t>(0, Integer(fields, "container", 0))));
         if (auto index = Integer(fields, "index", -1); index >= 0)
             window->move(created, static_cast<size_t>(index));
         if (Tab* opener = tabForPage(Unsigned(fields, "opener_page_identifier")))
@@ -2790,7 +2808,8 @@ void Extensions::browserCommand(const json& fields)
         bool select = true;
         std::vector<Tab*> created;
         for (auto& url : urls) {
-            created.push_back(&fBrowser.openTab(*window, url, select, Bool(fields, "with_opener") ? Unsigned(fields, "identifier") : 0));
+            created.push_back(&fBrowser.openTab(*window, url, select, Bool(fields, "with_opener") ? Unsigned(fields, "identifier") : 0,
+                static_cast<uint32_t>(std::max<int64_t>(0, Integer(fields, "container", 0)))));
             select = false;
         }
         // windows.create({type: "popup"}): no tab strip; titlePreface.

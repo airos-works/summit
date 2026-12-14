@@ -418,12 +418,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto* section = g_menu_new();
     g_menu_append(section, "New Tab", "win.new-tab");
     // Containers (#528): none in private and Tor windows.
-    if (!fModel->isPrivate() && !browser().containers().empty()) {
-        auto* containers = g_menu_new();
-        for (const auto& container : browser().containers())
-            AppendItem(containers, container.name.c_str(), "win.open-container-tab", std::to_string(container.id) + " ");
-        g_menu_append_submenu(section, "New Container Tab", G_MENU_MODEL(containers));
-        g_object_unref(containers);
+    // Filled again as extensions change them (containersChanged).
+    if (!fModel->isPrivate()) {
+        fContainersMenu = g_menu_new();
+        containersChanged();
+        g_menu_append_submenu(section, "New Container Tab", G_MENU_MODEL(fContainersMenu));
+        g_object_unref(fContainersMenu);
     }
     g_menu_append(section, "New Window", "app.new-window");
     g_menu_append(section, "New Private Window", "app.new-private-window");
@@ -3908,6 +3908,15 @@ void AppendBookmarkFolder(GMenu* menu, const summit::BookmarkNode& folder, size_
     g_object_unref(part);
 }
 } // namespace
+
+void BrowserWindow::containersChanged()
+{
+    if (!fContainersMenu)
+        return;
+    g_menu_remove_all(fContainersMenu);
+    for (const auto& container : browser().containers())
+        AppendItem(fContainersMenu, container.name.c_str(), "win.open-container-tab", std::to_string(container.id) + " ");
+}
 
 void BrowserWindow::fillMainMenus()
 {

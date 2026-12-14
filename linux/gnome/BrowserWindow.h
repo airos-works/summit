@@ -55,6 +55,7 @@ public:
     void updateAvailable(const std::string& version, const std::string& page) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void sidebarChanged(WebKitWebView*, const std::string& title) override;
+    void containersChanged() override;
     void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
     void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
@@ -195,6 +196,7 @@ private:
     GMenu* fGroupMenu = nullptr; // the tab menu's Add Tab to Group ▸
     GMenu* fBookmarksMenu = nullptr; // the main menu's Bookmarks ▸, filled as it opens
     GMenu* fReadingMenu = nullptr; // the main menu's Reading List ▸, filled as it opens
+    GMenu* fContainersMenu = nullptr; // the main menu's New Container Tab ▸ (#528)
     GMenu* fSidebarMenu = nullptr; // the main menu's Sidebar ▸ (#389), filled as it opens
     // The extension sidebar beside the pages (#389): the paned, the sidebar's
     // box (title row and page), its title and its page's widget.

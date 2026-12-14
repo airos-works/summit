@@ -51,6 +51,8 @@ extern "C" void webkit_summit_set_print_handler(void (*handler)(WebKitWebView*, 
 extern "C" void webkit_summit_network_session_set_tor(WebKitNetworkSession*, const char* settingsJSON);
 // A network process of the session's own (#515): the Tor session's.
 extern "C" gboolean webkit_summit_network_session_use_own_network_process(WebKitNetworkSession*);
+extern "C" WebKitNetworkSession* webkit_summit_network_session_new_for_container(const char* dataDirectory, const char* cacheDirectory, guint32 container);
+extern "C" void webkit_summit_extensions_attach_container_session(WebKitNetworkSession*, gboolean attach);
 extern "C" void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // The sites whose third parties keep their cookies (#483, UIProcess/API/glib/WebKitNetworkSession.cpp).
 extern "C" void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession*, const char* const* sites);
@@ -1645,7 +1647,8 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t contai
         session(false);
         const auto data = fDataDir / "containers" / std::to_string(container);
         const auto cache = fCacheDir / "containers" / std::to_string(container);
-        auto* made = webkit_network_session_new((data / "website-data").c_str(), cache.c_str());
+        // Its store is "firefox-container-<id>" to extensions (tabs' cookieStoreId).
+        auto* made = webkit_summit_network_session_new_for_container((data / "website-data").c_str(), cache.c_str(), container);
         webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(made), TRUE);
         webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(made),
             (data / "cookies.sqlite").c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
@@ -1747,6 +1750,40 @@ void Browser::loadContainers()
             return;
     }
     std::filesystem::rename(temporary, path, ignored);
+}
+
+void Browser::containersChanged(const std::string& event, uint32_t container)
+{
+    // The engine wrote the list (ContextualIdentitiesHaiku): read it again.
+    loadContainers();
+    if (event == "removed") {
+        // Firefox closes a removed container's tabs; its data went with it.
+        for (auto& window : windows()) {
+            std::vector<Tab*> closing;
+            for (auto& tab : window->tabs()) {
+                if (tab->fContainer == container && !tab->fPrivate)
+                    closing.push_back(tab.get());
+            }
+            for (Tab* tab : closing)
+                window->close(*tab);
+        }
+        if (auto found = fContainerSessions.find(container); found != fContainerSessions.end()) {
+            webkit_summit_extensions_attach_container_session(found->second, FALSE);
+            g_object_unref(found->second);
+            fContainerSessions.erase(found);
+        }
+        std::error_code ignored;
+        std::filesystem::remove_all(fCacheDir / "containers" / std::to_string(container), ignored);
+    }
+    // Its tabs' marks (a new colour) and the windows' container menus.
+    for (auto& window : windows()) {
+        if (window->delegate())
+            window->delegate()->containersChanged();
+        for (auto& tab : window->tabs()) {
+            if (tab->fContainer == container)
+                changed(*tab, TitleChanged);
+        }
+    }
 }
 
 std::string Browser::downloadDirectory() const
@@ -2481,9 +2518,9 @@ Tab& Browser::insertTab(Window& window, std::unique_ptr<Tab> owned, size_t index
     return tab;
 }
 
-Tab& Browser::openTab(Window& window, const std::string& url, bool select, uint64_t openerCommand)
+Tab& Browser::openTab(Window& window, const std::string& url, bool select, uint64_t openerCommand, uint32_t container)
 {
-    Tab& tab = window.newTab(url, select, nullptr, openerCommand);
+    Tab& tab = window.newTab(url, select, nullptr, openerCommand, container);
     if (!select && !tab.fView && !url.empty())
         createPage(tab);
     return tab;

@@ -170845,7 +170845,7 @@ index 8ad6c11c1ee5a181fe034c5c7af331c4357fa20b..4c4b74e4aaad647a565887e073924835
  };
  
 diff --git a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp b/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
-index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..4ad2c83dcd54a2c9c3ede8af4c2906aa3f3114b1 100644
+index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..efdb742f47b7da2e90a1edf650f4acfa39b820c3 100644
 --- a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
 @@ -35,6 +35,7 @@
@@ -170856,7 +170856,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..4ad2c83dcd54a2c9c3ede8af4c2906aa
  
  #if PLATFORM(IOS_FAMILY)
  #include "DefaultWebBrowserChecks.h"
-@@ -173,6 +174,64 @@ void HTTPCookieStore::deleteAllCookies(CompletionHandler<void()>&& completionHan
+@@ -173,6 +174,71 @@ void HTTPCookieStore::deleteAllCookies(CompletionHandler<void()>&& completionHan
          networkProcess->sendWithAsyncReply(Messages::WebCookieManager::DeleteAllCookies(m_sessionID), [callbackAggregator] { });
  }
  
@@ -170892,8 +170892,15 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..4ad2c83dcd54a2c9c3ede8af4c2906aa
 +    return WTF::URL { makeString(cookie.secure ? "https://"_s : "http://"_s, host, cookie.path.isEmpty() ? "/"_s : cookie.path) };
 +}
 +
-+void HTTPCookieStore::setCookieWithResult(const WebCore::Cookie& cookie, CompletionHandler<void(bool, std::optional<WebCore::Cookie>&&)>&& completionHandler)
++void HTTPCookieStore::setCookieWithResult(const WebCore::Cookie& requested, CompletionHandler<void(bool, std::optional<WebCore::Cookie>&&)>&& completionHandler)
 +{
++    // libsoup drops a SameSite=None cookie that is not Secure, and None is a
++    // cookie's policy without the attribute (cookies.set() without sameSite
++    // on an http URL): it is Lax then, as libsoup makes a Set-Cookie without
++    // it. An explicit no_restriction is Secure (the parser checked).
++    auto cookie = requested;
++    if (cookie.sameSite == WebCore::Cookie::SameSitePolicy::None && !cookie.secure)
++        cookie.sameSite = WebCore::Cookie::SameSitePolicy::Lax;
 +    setCookies({ cookie }, [this, protectedThis = Ref { *this }, cookie, completionHandler = WTF::move(completionHandler)]() mutable {
 +        cookiesForURL(summitCookieURL(cookie), [cookie, completionHandler = WTF::move(completionHandler)](Vector<WebCore::Cookie>&& cookies) mutable {
 +            for (auto& stored : cookies) {
@@ -170921,7 +170928,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..4ad2c83dcd54a2c9c3ede8af4c2906aa
  void HTTPCookieStore::deleteCookiesForHostnames(const Vector<WTF::String>& hostnames, CompletionHandler<void()>&& completionHandler)
  {
      if (RefPtr networkProcess = networkProcessIfExists())
-@@ -212,8 +271,13 @@ void HTTPCookieStore::registerObserver(HTTPCookieStoreObserver& observer)
+@@ -212,8 +278,13 @@ void HTTPCookieStore::registerObserver(HTTPCookieStoreObserver& observer)
      if (wasObserving)
          return;
  
@@ -170936,7 +170943,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..4ad2c83dcd54a2c9c3ede8af4c2906aa
  }
  
  void HTTPCookieStore::unregisterObserver(HTTPCookieStoreObserver& observer)
-@@ -222,8 +286,13 @@ void HTTPCookieStore::unregisterObserver(HTTPCookieStoreObserver& observer)
+@@ -222,8 +293,13 @@ void HTTPCookieStore::unregisterObserver(HTTPCookieStoreObserver& observer)
      if (!m_observers.computeIsEmpty())
          return;
  
@@ -170951,7 +170958,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..4ad2c83dcd54a2c9c3ede8af4c2906aa
  }
  
  bool HTTPCookieStore::isOptInCookiePartitioningEnabled() const
-@@ -241,6 +310,22 @@ void HTTPCookieStore::cookiesDidChange()
+@@ -241,6 +317,22 @@ void HTTPCookieStore::cookiesDidChange()
          observer->cookiesDidChange(*this);
  }
  
@@ -172546,6 +172553,61 @@ index 05704df1c663136a3881c76584399f57b58232db..dc977bbdaaa5849bcce79fa6ebf848ff
 +#if (ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT_EXTENSIONS))
  WebKitWebExtensionContext *webkitWebViewGetWebExtensionContext(WebKitWebView*);
  #endif
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
+index 596e24408fe93415226ebd0512b26fa6143b5034..cf4b53112a0547de73290d306092c321a60ef25d 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
+@@ -531,6 +531,21 @@ static void webkit_website_data_manager_class_init(WebKitWebsiteDataManagerClass
+             static_cast<GParamFlags>(WEBKIT_PARAM_WRITABLE | G_PARAM_CONSTRUCT_ONLY)));
+ }
+ 
++#if USE(SUMMIT)
++// The session the next persistent store gets (Summit's containers: a fixed
++// one, so extensions name the store "firefox-container-<id>"); none: a new one.
++static std::optional<PAL::SessionID>& nextSessionIDSummit()
++{
++    static std::optional<PAL::SessionID> sessionID;
++    return sessionID;
++}
++
++void webkitWebsiteDataManagerSetNextSessionIDSummit(std::optional<PAL::SessionID> sessionID)
++{
++    nextSessionIDSummit() = sessionID;
++}
++#endif
++
+ WebKit::WebsiteDataStore& webkitWebsiteDataManagerGetDataStore(WebKitWebsiteDataManager* manager)
+ {
+     WebKitWebsiteDataManagerPrivate* priv = manager->priv;
+@@ -560,7 +575,12 @@ WebKit::WebsiteDataStore& webkitWebsiteDataManagerGetDataStore(WebKitWebsiteData
+         if (priv->totalStorageRatio >= 0.0)
+             configuration->setTotalQuotaRatio(priv->totalStorageRatio);
+ 
++#if USE(SUMMIT)
++        auto sessionID = std::exchange(nextSessionIDSummit(), std::nullopt).value_or(PAL::SessionID::generatePersistentSessionID());
++        priv->websiteDataStore = WebKit::WebsiteDataStore::create(WTF::move(configuration), sessionID);
++#else
+         priv->websiteDataStore = WebKit::WebsiteDataStore::create(WTF::move(configuration), PAL::SessionID::generatePersistentSessionID());
++#endif
+ #if !ENABLE(2022_GLIB_API)
+         priv->websiteDataStore->setIgnoreTLSErrors(priv->tlsErrorsPolicy == WEBKIT_TLS_ERRORS_POLICY_IGNORE);
+ #endif
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManagerPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManagerPrivate.h
+index 7795a76b0dc105b26542100a5dd09aa2a3626504..f583e529084233cfd143da2f640522c0c6b1bd2b 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManagerPrivate.h
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManagerPrivate.h
+@@ -27,6 +27,11 @@
+ #if ENABLE(2022_GLIB_API)
+ WebKitWebsiteDataManager* webkitWebsiteDataManagerCreate(UTF8CString&&, UTF8CString&&);
+ #endif
++#if USE(SUMMIT)
++// The next persistent store made (webkitWebsiteDataManagerGetDataStore) gets
++// this session; std::nullopt: a new one, as WebKit gives.
++void webkitWebsiteDataManagerSetNextSessionIDSummit(std::optional<PAL::SessionID>);
++#endif
+ WebKit::WebsiteDataStore& webkitWebsiteDataManagerGetDataStore(WebKitWebsiteDataManager*);
+ 
+ WebKitITPThirdParty* webkitITPThirdPartyCreate(WebKit::ITPThirdPartyData&&);
 diff --git a/Source/WebKit/UIProcess/API/haiku/APIContentRuleListStoreHaiku.cpp b/Source/WebKit/UIProcess/API/haiku/APIContentRuleListStoreHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..21a901f84f8f9a2904f5a79805ec1422dbbcd54a
@@ -227460,10 +227522,10 @@ index 0000000000000000000000000000000000000000..6cd27567f6d89091ea731698398b161c
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..663d36b33517d53a8941270fd696e61b0055b952
+index 0000000000000000000000000000000000000000..3b0ceecdc87ad7a8be3dd59e2ee49d5925ce4778
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,86 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -227509,6 +227571,10 @@ index 0000000000000000000000000000000000000000..663d36b33517d53a8941270fd696e61b
 +// browser target: "regular" and "private" (the controlling extension's value
 +// as JSON, empty for none) and "regular_extension", "private_extension".
 +static constexpr uint32_t summitProxyChangedWPE = 'wxpx';
++// The containers changed (webkit_summit_extensions_set_containers): "event"
++// (created, updated, removed) and "container", as air/OS's
++// B_WEBKIT_CONTAINERS_CHANGED.
++static constexpr uint32_t summitContainersChangedWPE = 'wxct';
 +// The extensions' items of the open long-press menu changed (menus.refresh):
 +// "items", as the "contextMenuItems" request answers, to the action listener.
 +static constexpr uint32_t summitContextMenuRefreshWPE = 'wxcm';
@@ -228090,10 +228156,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..64be87a8058265502a82d440aeeca0122ef9efd9
+index 0000000000000000000000000000000000000000..d1c31d553050a85cfc3a08bf1d4e5418d5cf1c0f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,739 @@
+@@ -0,0 +1,783 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -228106,6 +228172,8 @@ index 0000000000000000000000000000000000000000..64be87a8058265502a82d440aeeca012
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && !PLATFORM(HAIKU)
 +
 +#include "BrowserCommandBrokerHaiku.h"
++#include "ContextualIdentitiesHaiku.h"
++#include "WebExtensionCookieStoreIdentifier.h"
 +#include "ExtensionActionPopupWPE.h"
 +#include "BrowserTabRegistryHaiku.h"
 +#include "DownloadRegistryHaiku.h"
@@ -228818,6 +228886,48 @@ index 0000000000000000000000000000000000000000..64be87a8058265502a82d440aeeca012
 +    h.containerDataStores.removeAllMatching([&](auto& each) { return each.get() == store.ptr(); });
 +    if (attach)
 +        h.containerDataStores.append(WTF::move(store));
++}
++
++// A new persistent session for a container (Summit #528), as
++// webkit_network_session_new() makes one, whose store extensions name
++// "firefox-container-<container>" (tabs' cookieStoreId, cookies stores).
++WEBKIT_API WebKitNetworkSession* webkit_summit_network_session_new_for_container(const char* dataDirectory, const char* cacheDirectory, guint32 container)
++{
++    webkitWebsiteDataManagerSetNextSessionIDSummit(container ? std::optional { webExtensionContainerSessionID(container) } : std::nullopt);
++    auto* session = webkit_network_session_new(dataDirectory, cacheDirectory);
++    webkitWebsiteDataManagerSetNextSessionIDSummit(std::nullopt);
++    return session;
++}
++
++typedef WebKitNetworkSession* (*WebKitSummitContainerSessionFactory)(guint32 container, void* userData);
++
++// The profile's containers for extensions (Firefox's contextualIdentities,
++// containers' cookieStoreIds), as air/OS's: the list in directory
++// (containers.json, air/OS's format), the containers' sessions from
++// factory (made with webkit_summit_network_session_new_for_container; the
++// embedder keeps them). Changes reach the sink as summitContainersChangedWPE
++// (the embedder reads the list again; a removed container's tabs close).
++// Call once, after webkit_summit_extensions_initialize().
++WEBKIT_API void webkit_summit_extensions_set_containers(const char* directory, WebKitSummitContainerSessionFactory factory, void* userData)
++{
++    auto& h = host();
++    if (!h.controller || !directory || !factory || h.controller->nativeContainersHaiku())
++        return;
++    auto containers = ContextualIdentitiesHaiku::createInDirectory(String::fromUTF8(directory), [factory, userData](const String&, uint32_t identifier) -> RefPtr<WebsiteDataStore> {
++        auto* session = factory(identifier, userData);
++        if (!session)
++            return nullptr;
++        return &webkitWebsiteDataManagerGetDataStore(webkit_network_session_get_website_data_manager(session));
++    });
++    if (!containers)
++        return;
++    containers->addObserver([](ContextualIdentitiesHaiku::Change change, const ContextualIdentitiesHaiku::Identity& identity) {
++        NativeBrowserCommand message(summitContainersChangedWPE);
++        const char* event = change == ContextualIdentitiesHaiku::Change::Created ? "created" : change == ContextualIdentitiesHaiku::Change::Updated ? "updated" : "removed";
++        if (message.AddString("event", event) == B_OK && message.AddUInt32("container", identity.identifier) == B_OK)
++            NativeBrowserTarget { browserTarget }.SendMessage(&message);
++    });
++    h.controller->setNativeContainersHaiku(WTF::move(containers));
 +}
 +#endif
 +
@@ -242183,10 +242293,10 @@ index 0000000000000000000000000000000000000000..7bc47af203f541687e38336b73417e31
 +#endif // ENABLE(CONTENT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7729f7dbf6b3f1545f2821f5f1cc7dcc27b84ba2
+index 0000000000000000000000000000000000000000..900cff1d8e49424c9bad81261b55bcf5e098112e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,382 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -242278,6 +242388,14 @@ index 0000000000000000000000000000000000000000..7729f7dbf6b3f1545f2821f5f1cc7dcc
 +    ASSERT(RunLoop::isMain());
 +    auto directory = storageDirectoryPathHaiku(false, profileDirectory, "Containers"_s, true);
 +    if (directory.isEmpty())
++        return nullptr;
++    return createInDirectory(directory, WTF::move(factory));
++}
++
++std::shared_ptr<ContextualIdentitiesHaiku> ContextualIdentitiesHaiku::createInDirectory(const String& directory, StoreFactory&& factory)
++{
++    ASSERT(RunLoop::isMain());
++    if (directory.isEmpty() || !FileSystem::makeAllDirectories(directory))
 +        return nullptr;
 +    std::shared_ptr<ContextualIdentitiesHaiku> result(new ContextualIdentitiesHaiku(directory, WTF::move(factory)), [](ContextualIdentitiesHaiku* identities) {
 +        if (RunLoop::isMain())
@@ -242563,10 +242681,10 @@ index 0000000000000000000000000000000000000000..7729f7dbf6b3f1545f2821f5f1cc7dcc
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.h b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9867eaef94c014635c629d762d68062776185991
+index 0000000000000000000000000000000000000000..6b76cd2de43efbabd18f6c0d9a2eca2be441c7be
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.h
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,108 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -242611,6 +242729,9 @@ index 0000000000000000000000000000000000000000..9867eaef94c014635c629d762d680627
 +    using StoreFactory = Function<RefPtr<WebsiteDataStore>(const String& directory, uint32_t identifier)>;
 +
 +    static std::shared_ptr<ContextualIdentitiesHaiku> create(const String& profileDirectory, StoreFactory&&);
++    // The list and the containers' directories in directory itself (a WPE
++    // embedder's own place for them, as Summit for Linux's <data>/containers).
++    static std::shared_ptr<ContextualIdentitiesHaiku> createInDirectory(const String& directory, StoreFactory&&);
 +    ~ContextualIdentitiesHaiku();
 +
 +    const Vector<Identity>& identities() const { return m_identities; }

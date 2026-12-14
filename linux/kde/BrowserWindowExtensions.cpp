@@ -601,6 +601,18 @@ bool BrowserWindow::showExtensionOptions(const std::string& identifier, const st
     return true;
 }
 
+void BrowserWindow::containersChanged()
+{
+    if (!m_containersMenu)
+        return;
+    m_containersMenu->clear();
+    for (const auto& container : browser().containers()) {
+        const uint32_t id = container.id;
+        m_containersMenu->addAction(qt(container.name), this, [this, id] { m_model->newTab({}, true, nullptr, 0, id); });
+    }
+    m_containersMenu->menuAction()->setVisible(!m_containersMenu->isEmpty());
+}
+
 void BrowserWindow::sidebarChanged(WebKitWebView* view, const std::string& title)
 {
     if (!m_sidebar)

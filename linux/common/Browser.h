@@ -347,6 +347,9 @@ public:
     // its own reference) with title beside the pages; the same view again:
     // only its title changed; nullptr: close it.
     virtual void sidebarChanged(WebKitWebView* view, const std::string& title) { }
+    // The containers changed (an extension made, renamed or removed one): the
+    // New Container Tab menus again.
+    virtual void containersChanged() { }
     virtual void closeExtensionPopup(const Extensions::Popup&) { }
     // The popup's page wants this size (CSS pixels).
     virtual void resizeExtensionPopup(const Extensions::Popup&, int width, int height) { }
@@ -739,7 +742,10 @@ public:
     void restartTor();
     // A tab showing url (empty: the start page) at the end of window; its page
     // is made even when it is not selected (extensions' tabs.create).
-    Tab& openTab(Window&, const std::string& url, bool select, uint64_t openerCommand = 0);
+    Tab& openTab(Window&, const std::string& url, bool select, uint64_t openerCommand = 0, uint32_t container = 0);
+    // The engine's containers changed (contextualIdentities, #528): the
+    // list again; a removed container's tabs close and its session goes.
+    void containersChanged(const std::string& event, uint32_t container);
     void setOpener(Tab& tab, const Tab& opener) { tab.fOpenerId = opener.fId; }
     // Shows url in the tab exactly (no search, no keywords). An extension's
     // page gets a page made for that extension, a web page a normal page.

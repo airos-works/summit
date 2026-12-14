@@ -1099,12 +1099,10 @@ void BrowserWindow::buildMenus()
     auto* file = menuBar()->addMenu(QStringLiteral("&File"));
     m_newTabAction = add(file, QStringLiteral("New &Tab"), { QKeySequence(Qt::CTRL | Qt::Key_T) }, [this] { m_model->newTab(); }, "tab-new");
     // Containers (#528): none in private and Tor windows.
-    if (!m_model->isPrivate() && !browser().containers().empty()) {
-        auto* containers = file->addMenu(QStringLiteral("New &Container Tab"));
-        for (const auto& container : browser().containers()) {
-            const uint32_t id = container.id;
-            containers->addAction(qt(container.name), this, [this, id] { m_model->newTab({}, true, nullptr, 0, id); });
-        }
+    // Filled again as extensions change them (containersChanged).
+    if (!m_model->isPrivate()) {
+        m_containersMenu = file->addMenu(QStringLiteral("New &Container Tab"));
+        containersChanged();
     }
     add(file, QStringLiteral("&New Window"), { QKeySequence(Qt::CTRL | Qt::Key_N) }, [] {
         auto* window = new BrowserWindow(false);
