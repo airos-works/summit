@@ -1,0 +1,309 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Summit isolation lab</title>
+<style>body {font: 15px sans-serif} pre {white-space: pre-wrap} canvas {border: 1px solid}</style>
+<h1>Summit isolation lab</h1>
+<canvas width="192" height="64"></canvas>
+<button id="play">Test silent playback</button>
+<output id="playback"></output>
+<button id="save" disabled>Save private samples</button>
+<pre id="output">Running…</pre>
+<script>
+'use strict';
+// The functions down to workerReport also run in a dedicated worker.
+function math() {
+    function operations(x) {
+        return [Math.sin(x), Math.cos(x), Math.tan(x), Math.asin(x/2), Math.acos(x/2),
+            Math.atan(x), Math.atan2(x, 2), Math.exp(x), Math.log(2*x), Math.sqrt(2*x),
+            Math.sinh(x), Math.cosh(x), Math.tanh(x/2), x/Math.PI, Math.LN2, Math.SQRT2];
+    }
+    function hash(values) {
+        let h = 0;
+        for (const value of values) {
+            for (const ch of value.toFixed(15)) h = (Math.imul(31, h) + ch.charCodeAt(0)) | 0;
+        }
+        return Math.abs(h).toString(16).padStart(8, '0');
+    }
+    const cold = operations(1);
+    let start = performance.now(), sum = 0;
+    for (let i = 1; i <= 30000; ++i) sum += operations(i / 30000)[i % 16];
+    const hot = operations(1);
+    const sweep = [];
+    for (let i = 1; i <= 128; ++i) sweep.push(...operations(i / 128));
+    return { cold, hot, value: hash(hot), sweep: hash(sweep), byOp: hot.map((_,i)=>hash(sweep.filter((_,j)=>j%16===i))), sum, ms: performance.now() - start };
+}
+function clock() {
+    let t = performance.now(), wall = Date.now(), min = Infinity, date = Infinity;
+    const end = wall + 80;
+    let n = 0;
+    while (wall < end && ++n < 2000000) {
+        const next = performance.now(), now = Date.now();
+        if (next > t) min = Math.min(min, next - t);
+        if (now > wall) date = Math.min(date, now - wall);
+        t = next;
+        wall = now;
+    }
+    const pairs = [];
+    for (let i = 0; i < 10; ++i) {
+        let ticks = 0;
+        for (let j = 0; j < 500; ++j) {
+            const before = performance.now();
+            if (performance.now() > before) ++ticks;
+        }
+        pairs.push(ticks);
+    }
+    return { min, date, pairs, originRemainder: performance.timeOrigin % 2 };
+}
+function encode(bytes) {
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 1024)
+        text += String.fromCharCode(...bytes.subarray(i, i + 1024));
+    return btoa(text);
+}
+function pixels(ctx) {
+    const g = ctx.createLinearGradient(0, 0, 192, 64);
+    g.addColorStop(0, '#543aba'); g.addColorStop(1, '#03ae85');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 192, 64);
+    ctx.fillStyle = '#ff9933'; ctx.beginPath(); ctx.arc(40,32,21,0,2*Math.PI); ctx.fill();
+    ctx.font = '18px sans-serif'; ctx.fillText('Qfi 漢字 عرب', 68, 34);
+    const read = () => ctx.getImageData(0, 0, 192, 64);
+    const first = read(), again = read();
+    const same = first.data.every((v,i) => v === again.data[i]);
+    const sample = encode(first.data.subarray(192*4*16,192*4*40));
+    const edit = ctx.createImageData(1,1);
+    edit.data.set([15, 86, 195, 255]);
+    ctx.putImageData(edit, 0, 0);
+    const error = Math.max(...ctx.getImageData(0,0,1,1).data.map((v,i) => Math.abs(v - edit.data[i])));
+    // Changing one corner must neither reprocess distant pixels nor exempt
+    // newly drawn text from the first readback.
+    ctx.fillStyle = '#185aaa';
+    ctx.fillRect(4,4,8,8);
+    const updated = read(), repeated = read();
+    const stableOutside = updated.data.subarray(192*4*16,192*4*40).every((v,i)=>v===first.data[192*4*16+i]);
+    const stableAfterDraw = updated.data.every((v,i)=>v===repeated.data[i]);
+    return {same, sample, error, stableOutside, stableAfterDraw};
+}
+// Deliberately stronger RGB noise, in a scratch editor only. Two fixed
+// seeds model independent reads by two sites. Never use this PRNG for salts.
+async function editorModel(ctx) {
+    const original = ctx.getImageData(0,0,192,64);
+    const scratch = document.createElement('canvas');
+    scratch.width = 192;
+    scratch.height = 64;
+    const editor = scratch.getContext('2d');
+    function perturb(seed) {
+        const copy = new Uint8ClampedArray(original.data);
+        for (let i=0; i<copy.length; ++i) {
+            if (i%4 === 3) continue;
+            seed = (Math.imul(1664525,seed)+1013904223) >>> 0;
+            copy[i] += seed%17 - 8;
+        }
+        return copy;
+    }
+    const a = perturb(1), b = perturb(2);
+    let dot = 0, aa = 0, bb = 0, changed = 0;
+    for (let i=0; i<a.length; ++i) {
+        dot += a[i]*b[i];
+        aa += a[i]*a[i];
+        bb += b[i]*b[i];
+        if (a[i] !== original.data[i]) ++changed;
+    }
+    editor.putImageData(new ImageData(a,192,64),0,0);
+    const png = await new Promise(resolve=>scratch.toBlob(resolve));
+    const decoded = await createImageBitmap(png);
+    editor.drawImage(decoded,0,0);
+    decoded.close();
+    const edited = editor.getImageData(0,0,1,1).data;
+    return {cosine:dot/Math.sqrt(aa*bb), changed:changed/a.length,
+        editError:Math.max(...edited.map((v,i)=>Math.abs(v-original.data[i]))),
+        untouched:ctx.getImageData(0,0,192,64).data.every((v,i)=>v===original.data[i])};
+}
+function metrics(ctx) {
+    const results = {};
+    for (const name of ['serif','sans-serif','monospace','Arial','Courier New','Verdana','Tahoma','Georgia',
+        'DejaVu Sans','Liberation Sans','Ubuntu','Roboto','Summit Lab','MissingLabFont']) {
+        const widths = [];
+        for (const fallback of ['monospace','serif','sans-serif']) {
+            ctx.font = '40px ' + name + ', ' + fallback;
+            widths.push(['mmmmmmmmmmlli WQ 0123','i','⌘','漢字','العربية','😀'].map(t=>ctx.measureText(t).width));
+        }
+        results[name] = widths;
+    }
+    return results;
+}
+async function workerReport() {
+    const report = {math:math(), clock:clock(), gpc:navigator.globalPrivacyControl, dnt:navigator.doNotTrack ?? null};
+    if (self.OffscreenCanvas) {
+        const c = new OffscreenCanvas(192,64).getContext('2d');
+        report.pixels = pixels(c);
+        report.metrics = metrics(c);
+        if (c.canvas.convertToBlob) {
+            const blob = await c.canvas.convertToBlob();
+            report.png = blob.type === 'image/png' && blob.size > 0;
+        }
+    }
+    self.postMessage(report);
+}
+function worker() {
+    const code = [clock, math, encode, pixels, metrics, workerReport].join('\n') + '\nworkerReport().catch(e=>postMessage({error:String(e)}))';
+    const url = URL.createObjectURL(new Blob([code], {type:'text/javascript'}));
+    const w = new Worker(url);
+    return new Promise(resolve => {
+        const end = value => { clearTimeout(timeout); w.terminate(); URL.revokeObjectURL(url); resolve(value); };
+        const timeout = setTimeout(() => end({error:'timeout'}), 60000);
+        w.onmessage = event => end(event.data);
+        w.onerror = event => end({error:event.message});
+    });
+}
+async function audio(rate) {
+    const context = new OfflineAudioContext(1, rate, rate);
+    const osc = context.createOscillator(), compressor = context.createDynamicsCompressor();
+    osc.type = 'triangle'; osc.frequency.value = 10000;
+    compressor.threshold.value = -50; compressor.knee.value = 40; compressor.ratio.value = 12;
+    compressor.attack.value = 0; compressor.release.value = 0.25;
+    osc.connect(compressor); compressor.connect(context.destination); osc.start();
+    const buffer = await context.startRendering();
+    const a = new Float32Array(buffer.length);
+    buffer.copyFromChannel(a,0);
+    const same = buffer.getChannelData(0).every((v,i)=>a[i]===v);
+    const sample = encode(new Uint8Array(a.buffer, 4 * 4096, 4 * 4096));
+    const edit = new Float32Array([0,0.25,-0.5,1]);
+    buffer.copyToChannel(edit,0);
+    const edited = new Float32Array(edit.length);
+    buffer.copyFromChannel(edited,0);
+    return {rate:buffer.sampleRate,same,sample,edit:edit.every((v,i)=>edited[i]===v)};
+}
+// A user gesture is needed on platforms that block autoplay. Keep the
+// destination silent and check the live render clock and completion event.
+async function playbackTest() {
+    const results = [];
+    for (const sampleRate of [44100, 48000]) {
+        const context = new AudioContext({sampleRate});
+        try {
+            await context.resume();
+            const source = context.createOscillator(), gain = context.createGain();
+            gain.gain.value = 0;
+            source.connect(gain).connect(context.destination);
+            const start = context.currentTime, wall = performance.now();
+            await new Promise((resolve,reject) => {
+                const timeout = setTimeout(()=>reject(Error('Playback stalled')), 5000);
+                source.onended = () => { clearTimeout(timeout); resolve(); };
+                source.start();
+                source.stop(start + 0.25);
+            });
+            results.push({rate:context.sampleRate, elapsed:context.currentTime-start, wall:performance.now()-wall});
+        } finally { await context.close(); }
+    }
+    return results;
+}
+document.getElementById('play').onclick = async () => {
+    const out = document.getElementById('playback');
+    try { out.textContent = JSON.stringify(await playbackTest()); }
+    catch (e) { out.textContent = String(e); }
+};
+function display() {
+    const rect = document.querySelector('canvas').getBoundingClientRect();
+    return {screen:[screen.width,screen.height], viewport:[innerWidth,innerHeight],
+        visual:[visualViewport.width,visualViewport.height], dpr:devicePixelRatio,
+        width:matchMedia('(width: '+innerWidth+'px)').matches,
+        resolution:matchMedia('(resolution: '+devicePixelRatio+'dppx)').matches,
+        hit:document.elementFromPoint(rect.x+5,rect.y+5)?.localName};
+}
+async function lab() {
+    const report = { display:display(), math:math(), clock:clock(), gpc:navigator.globalPrivacyControl, dnt:navigator.doNotTrack ?? null };
+    if (new URLSearchParams(location.search).has('math')) {
+        report.worker = await worker();
+        return report;
+    }
+    const ctx = document.querySelector('canvas').getContext('2d');
+    report.pixels = pixels(ctx);
+    const blob = await new Promise(resolve=>ctx.canvas.toBlob(resolve));
+    const image = await createImageBitmap(blob);
+    report.export = [image.width,image.height]; image.close();
+    report.model = await editorModel(ctx);
+    const languages = {};
+    for (const lang of ['en','ar','ja','zh-Hant']) {
+        const span = document.createElement('span');
+        span.lang = lang;
+        span.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:40px sans-serif';
+        document.body.append(span);
+        languages[lang] = ['mmmm', '漢字', 'العربية', '😀'].map(text => {
+            span.textContent = text;
+            return span.offsetWidth;
+        });
+        span.remove();
+    }
+    report.languages = languages;
+    report.metrics = metrics(ctx);
+    report.fonts = {};
+    for (const name of Object.keys(report.metrics)) {
+        const span = document.createElement('span');
+        span.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:40px '+name+',monospace';
+        span.textContent = 'mmmmmmmmmmlli WQ 0123';
+        document.body.append(span);
+        report.fonts[name] = [document.fonts.check('40px '+name),span.getBoundingClientRect().width];
+        span.remove();
+    }
+    report.worker = await worker();
+    // An installed test face with this name must not win via local() either.
+    try {
+        const local = await new FontFace('LabLocal', 'local("Summit Lab")').load();
+        document.fonts.add(local);
+        ctx.font = '40px LabLocal';
+        report.local = Math.round(ctx.measureText('mmmm').width);
+    } catch { report.local = null; }
+    // A one-glyph test font made for this fixture. The m advance is 300/1000 em.
+    const face = new FontFace('LabDownload', 'url(isolation-lab.ttf)');
+    try {
+        await face.load();
+        document.fonts.add(face);
+        ctx.font = '40px LabDownload';
+        report.download = Math.round(ctx.measureText('mmmm').width);
+    } catch { report.download = null; }
+    if (new URLSearchParams(location.search).has('quick')) return report;
+    if (self.OfflineAudioContext) report.audio = [await audio(44100), await audio(44100), await audio(48000)];
+    // Fixed-size work, not an estimate of cache size, hardware or temperature.
+    const memory = new Uint32Array(1024*1024);
+    report.work = [];
+    for (let i=0; i<8; ++i) {
+        const start = performance.now();
+        for (let j=0; j<2**21; ++j) memory[(j*997)&(memory.length-1)] += j;
+        report.work.push(performance.now()-start);
+    }
+    report.check = memory[997];
+    const gl = document.createElement('canvas').getContext('webgl');
+    if (gl) {
+        const start = performance.now();
+        for (let i=0;i<16;++i) { gl.clearColor(0,i/16,0,1); gl.clear(gl.COLOR_BUFFER_BIT); gl.finish(); }
+        report.gpu = performance.now() - start;
+    }
+    // Keep each callback timestamp and current clock on the same time line.
+    const frames = [];
+    for (let i=0; i<15; ++i) frames.push(await new Promise(requestAnimationFrame));
+    report.frameStart = frames[0];
+    report.frames = frames.map((v,i)=>i?v-frames[i-1]:0).slice(1);
+    await fetch(location.pathname+'?probe', {cache:'no-store'}).then(r=>r.text());
+    report.entries = ['navigation','resource'].map(type=>performance.getEntriesByType(type).slice(-1).map(e=>
+        [e.startTime,e.fetchStart,e.requestStart,e.responseStart,e.responseEnd,e.duration]));
+    return report;
+}
+lab().catch(e=>({error:String(e),stack:e.stack})).then(report=>{
+    window.labResult = report;
+    const save = document.getElementById('save');
+    save.disabled = false;
+    save.onclick = () => {
+        const link = document.createElement('a');
+        link.download = 'isolation.json';
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(report)], {type:'application/json'}));
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href), 30000);
+    };
+    document.title = report.error ? 'Failed' : 'Done';
+    output.textContent = JSON.stringify(report,(k,v)=>k==='sample'?v.length:v,2);
+    // Only an explicit lab run sends samples to the server that supplied this page.
+    const id = new URLSearchParams(location.search).get('record');
+    if (id && /^[a-z0-9-]+$/.test(id))
+        fetch('/record/'+id, {method:'POST',body:JSON.stringify(report)});
+});
+</script>

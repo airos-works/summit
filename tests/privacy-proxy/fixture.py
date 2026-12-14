@@ -447,7 +447,9 @@ class Origin(BaseHTTPRequestHandler):
     def log_request_event(self):
         peer = self.client_address[0]
         record('origin', via='proxy' if peer == '127.0.0.1' else 'direct', peer=peer, tls=self.tls, method=self.command,
-               host=self.headers.get('Host', ''), path=self.path)
+               host=self.headers.get('Host', ''), path=self.path,
+               http=self.request_version, version=self.connection.version() if self.tls else None,
+               alpn=self.connection.selected_alpn_protocol() if self.tls else None)
 
     def do_POST(self):
         self.log_request_event()
@@ -604,6 +606,7 @@ def main():
     servers = [ThreadingHTTPServer(('0.0.0.0', p), Origin), ThreadingHTTPServer(('0.0.0.0', p + 5), TLSOrigin)]
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
+    context.set_alpn_protocols(['http/1.1'])
     servers[1].socket = context.wrap_socket(servers[1].socket, server_side=True)
     for server in servers:
         server.daemon_threads = True

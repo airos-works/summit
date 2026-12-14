@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Summit viewport experiment</title>
+<style>
+body {margin:0; background:#414652; display:grid; place-items:center; height:100dvh}
+iframe {border:0; background:white}
+</style>
+<iframe title="Page inside the proposed margins"></iframe>
+<script>
+'use strict';
+// Model the content view with a real browsing context. Do not override screen,
+// resolution or any other API. Disagreement is itself a result.
+const frame = document.querySelector('iframe');
+const reports = [];
+let hits = 0;
+function bucket(size, step, minimum) {
+    return size < minimum ? size : Math.max(minimum, Math.floor(size / step) * step);
+}
+function size(width = innerWidth, height = innerHeight) {
+    frame.width = bucket(width, width < 600 ? 40 : 100, 320);
+    frame.height = bucket(height, 100, 300);
+}
+function read() {
+    const w = frame.contentWindow;
+    const button = w.document.querySelector('button').getBoundingClientRect();
+    const rect = frame.getBoundingClientRect();
+    const x = button.left + button.width/2, y = button.top + button.height/2;
+    const result = {
+        host:[innerWidth,innerHeight], intended:[+frame.width,+frame.height],
+        actual:[w.innerWidth,w.innerHeight], visual:[w.visualViewport.width,w.visualViewport.height],
+        screen:[w.screen.width,w.screen.height], orientation:w.screen.orientation?.type,
+        css:w.matchMedia('(width: '+frame.width+'px) and (height: '+frame.height+'px)').matches,
+        portrait:w.matchMedia('(orientation:portrait)').matches, dpr:w.devicePixelRatio,
+        resolution:w.matchMedia('(resolution: '+w.devicePixelRatio+'dppx)').matches,
+        target:[rect.left+x,rect.top+y], hit:document.elementFromPoint(rect.left+x,rect.top+y) === frame
+            && w.document.elementFromPoint(x,y)?.localName === 'button'
+    };
+    return result;
+}
+function next() { return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))); }
+frame.onload = async () => {
+    frame.contentDocument.querySelector('button').onclick = () => {
+        ++hits;
+        frame.contentDocument.querySelector('output').textContent = ' Clicks received ' + hits;
+    };
+    for (const [x,y] of [[377,667],[599,470],[319,299],[401,421],[801,640],[1200,900]]) {
+        size(Math.min(innerWidth,x),Math.min(innerHeight,y));
+        await next();
+        reports.push(read());
+    }
+    size();
+    await next();
+    reports.push(read());
+    addEventListener('resize', () => size());
+    document.title = 'Done';
+    const id = new URLSearchParams(location.search).get('record');
+    if (id && /^[a-z0-9-]+$/.test(id))
+        fetch('/record/'+id, {method:'POST',body:JSON.stringify({reports})});
+};
+frame.srcdoc = '<!doctype html><meta charset=utf-8><style>button{min-height:48px;font:18px sans-serif}</style>' +
+    '<button>Check pointer</button><output></output><p>Resize or zoom the host. The margins should absorb small changes.</p>';
+</script>

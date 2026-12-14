@@ -392,8 +392,9 @@ and tab history. Summit's built-in privacy test flagged Arial and Courier
 New with both engines. They matched the shared sans-serif and monospace
 metrics in this test (#568). Canvas, offline audio and glyph hashes
 changed between fresh profiles. The site still adds points for readable
-hashes and a font count. See the [isolation issues](https://github.com/airos-works/summit/issues?q=is%3Aissue%20label%3Aisolation)
-for remaining work.
+hashes and a font count. The [follow-up measurements](isolation.md)
+cover all eight signals, the corrected alias check and the Linux fix
+for installed font names (#565–572).
 
 ## Limits
 

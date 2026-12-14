@@ -18,6 +18,12 @@ the one being tested.
 | `tools/privacy-proxy-probe.py` | anywhere | drives the probe pages in normal, private and Tor windows, Summit's own requests; lists leaks |
 | `tools/privacy-session-probe.py` | anywhere | set / check / clear / cleared / restarted phases, private sessions |
 
+For the [transport comparison](../../docs/isolation.md#network-identity-572)
+each origin event records the HTTP request version. On TLS connections
+it also records the negotiated TLS version and ALPN protocol. The
+fixture offers only HTTP/1.1. Keep the event log local because it
+contains addresses, names and request paths.
+
 ## Running it (the X399 and airos-summit, as on 11 December 2026)
 
 On the lab machine (here 192.168.1.93):
