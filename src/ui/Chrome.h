@@ -241,6 +241,7 @@ class TabStrip : public BView {
 public:
     TabStrip();
     ~TabStrip() override;
+    void SetVertical(bool);
     void SetThemeFrame(const char* package, const char* resource);
     void SetTabs(std::vector<TabLabel> tabs, int64 selected, std::vector<TabGroupLabel> groups = {});
     void Draw(BRect update) override;
@@ -253,7 +254,13 @@ public:
     BSize MaxSize() override;
     BSize PreferredSize() override;
 private:
-    // Where everything goes for the current width and number of tabs.
+    bool fVertical = false;
+    // Positions and widths in Layout are distances along the strip. Rectangles
+    // are always in view coordinates. In a column pinned tabs scroll too.
+    size_t FixedTabs() const { return fVertical ? 0 : PinnedCount(); }
+    float Start(BRect rect) const { return fVertical ? rect.top : rect.left; }
+    float End(BRect rect) const { return fVertical ? rect.bottom : rect.right; }
+    float Span(BRect rect) const { return End(rect) - Start(rect) + 1; }
     struct Layout {
         BRect area;          // the unpinned tabs are drawn (clipped) here
         float width = 0;     // of an unpinned tab

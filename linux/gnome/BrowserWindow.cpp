@@ -270,6 +270,93 @@ GtkWidget* ShortcutsWindow()
     return window;
 }
 
+GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page)
+{
+    auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    auto* icon = gtk_image_new();
+    auto* title = gtk_label_new(nullptr);
+    gtk_label_set_xalign(GTK_LABEL(title), 0);
+    gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(title, TRUE);
+    g_object_bind_property(page, "icon", icon, "gicon", G_BINDING_SYNC_CREATE);
+    g_object_bind_property(page, "title", title, "label", G_BINDING_SYNC_CREATE);
+    g_object_bind_property(page, "tooltip", row, "tooltip-markup", G_BINDING_SYNC_CREATE);
+    gtk_box_append(GTK_BOX(row), icon);
+    gtk_box_append(GTK_BOX(row), title);
+
+    auto* indicator = gtk_button_new();
+    auto* image = gtk_image_new();
+    gtk_button_set_child(GTK_BUTTON(indicator), image);
+    gtk_widget_add_css_class(indicator, "flat");
+    g_object_bind_property(page, "indicator-icon", image, "gicon", G_BINDING_SYNC_CREATE);
+    g_object_bind_property(page, "indicator-tooltip", indicator, "tooltip-text", G_BINDING_SYNC_CREATE);
+    g_object_bind_property(page, "indicator-activatable", indicator, "can-target", G_BINDING_SYNC_CREATE);
+    g_object_bind_property_full(page, "indicator-icon", indicator, "visible", G_BINDING_SYNC_CREATE,
+        [](GBinding*, const GValue* value, GValue* visible, gpointer) -> gboolean {
+            g_value_set_boolean(visible, g_value_get_object(value) != nullptr);
+            return TRUE;
+        }, nullptr, nullptr, nullptr);
+    auto* close = gtk_button_new_from_icon_name("window-close-symbolic");
+    gtk_widget_add_css_class(close, "flat");
+    gtk_widget_set_tooltip_text(close, "Close Tab");
+    g_object_bind_property(page, "pinned", close, "visible", GBindingFlags(G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN));
+    gtk_box_append(GTK_BOX(row), indicator);
+    gtk_box_append(GTK_BOX(row), close);
+    g_object_set_data_full(G_OBJECT(row), "page", g_object_ref(page), g_object_unref);
+    g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkWidget* button, AdwTabView* view) {
+        auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(gtk_widget_get_parent(button)), "page"));
+        adw_tab_view_close_page(view, page);
+    }), view);
+    g_signal_connect(indicator, "clicked", G_CALLBACK(+[](GtkWidget* button, AdwTabView* view) {
+        auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(gtk_widget_get_parent(button)), "page"));
+        if (adw_tab_page_get_indicator_activatable(page))
+            g_signal_emit_by_name(view, "indicator-activated", page);
+    }), view);
+
+    // Reuse the strip's menu, including the target tab and group actions.
+    auto* click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
+    g_signal_connect(click, "pressed", G_CALLBACK((+[](GtkGestureClick* gesture, int, double x, double y, AdwTabView* view) {
+        auto* row = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+        auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(row), "page"));
+        const auto button = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+        if (button == GDK_BUTTON_MIDDLE && !adw_tab_page_get_pinned(page))
+            adw_tab_view_close_page(view, page);
+        if (button != GDK_BUTTON_SECONDARY)
+            return;
+        g_signal_emit_by_name(view, "setup-menu", page);
+        auto* menu = gtk_popover_menu_new_from_model(adw_tab_view_get_menu_model(view));
+        gtk_widget_set_parent(menu, row);
+        GdkRectangle point { int(x), int(y), 1, 1 };
+        gtk_popover_set_pointing_to(GTK_POPOVER(menu), &point);
+        g_signal_connect_object(menu, "closed", G_CALLBACK(+[](GtkWidget* menu, AdwTabView* view) {
+            g_signal_emit_by_name(view, "setup-menu", nullptr);
+            gtk_widget_unparent(menu);
+        }), view, G_CONNECT_DEFAULT);
+        gtk_popover_popup(GTK_POPOVER(menu));
+    })), view);
+    gtk_widget_add_controller(row, GTK_EVENT_CONTROLLER(click));
+
+    auto* drag = gtk_drag_source_new();
+    gtk_drag_source_set_actions(drag, GDK_ACTION_MOVE);
+    auto* content = gdk_content_provider_new_typed(ADW_TYPE_TAB_PAGE, page);
+    gtk_drag_source_set_content(drag, content);
+    g_object_unref(content);
+    gtk_widget_add_controller(row, GTK_EVENT_CONTROLLER(drag));
+    auto* drop = gtk_drop_target_new(ADW_TYPE_TAB_PAGE, GDK_ACTION_MOVE);
+    g_signal_connect(drop, "drop", G_CALLBACK(+[](GtkDropTarget* target, const GValue* value, double, double, AdwTabView* view) -> gboolean {
+        auto* row = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(target));
+        auto* dest = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(row), "page"));
+        auto* source = ADW_TAB_PAGE(g_value_get_object(value));
+        if (gtk_widget_get_ancestor(adw_tab_page_get_child(source), ADW_TYPE_TAB_VIEW) != GTK_WIDGET(view)
+            || adw_tab_page_get_pinned(source) != adw_tab_page_get_pinned(dest))
+            return FALSE;
+        return adw_tab_view_reorder_page(view, source, adw_tab_view_get_page_position(view, dest));
+    }), view);
+    gtk_widget_add_controller(row, GTK_EVENT_CONTROLLER(drop));
+    return row;
+}
+
 } // namespace
 
 void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
@@ -921,7 +1008,33 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_paned_set_shrink_start_child(GTK_PANED(fSidebarPaned), FALSE);
     gtk_paned_set_shrink_end_child(GTK_PANED(fSidebarPaned), FALSE);
     gtk_paned_set_position(GTK_PANED(fSidebarPaned), 300);
-    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(fToolbarView), fSidebarPaned);
+    // Both presentations use AdwTabView's own pages and selection model.
+    auto* factory = gtk_signal_list_item_factory_new();
+    g_signal_connect(factory, "bind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer data) {
+        auto* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
+        gtk_list_item_set_child(item, VerticalTab(ADW_TAB_VIEW(data), page));
+    }), fTabView);
+    g_signal_connect(factory, "unbind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer) {
+        gtk_list_item_set_child(item, nullptr);
+    }), nullptr);
+    fTabList = gtk_list_view_new(nullptr, factory);
+    gtk_widget_add_css_class(fTabList, "navigation-sidebar");
+    auto* scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), fTabList);
+    gtk_widget_set_vexpand(scroll, TRUE);
+    fTabColumn = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_size_request(fTabColumn, 160, -1);
+    gtk_box_append(GTK_BOX(fTabColumn), scroll);
+    auto* panes = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_paned_set_start_child(GTK_PANED(panes), fTabColumn);
+    gtk_paned_set_end_child(GTK_PANED(panes), fSidebarPaned);
+    gtk_paned_set_resize_start_child(GTK_PANED(panes), FALSE);
+    gtk_paned_set_shrink_start_child(GTK_PANED(panes), FALSE);
+    gtk_paned_set_shrink_end_child(GTK_PANED(panes), FALSE);
+    gtk_paned_set_position(GTK_PANED(panes), 230);
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(fToolbarView), panes);
+    updateTabLayout();
     adw_toolbar_view_set_top_bar_style(ADW_TOOLBAR_VIEW(fToolbarView), ADW_TOOLBAR_RAISED);
     fActionOverlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(fActionOverlay), fToolbarView);
@@ -1041,6 +1154,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_signal_connect(fTabView, "notify::selected-page", G_CALLBACK(+[](AdwTabView* view, GParamSpec*, BrowserWindow* self) {
         if (self->fRemovingTabPage)
             return;
+        self->revealSelectedTab();
         auto* tab = self->tabForPage(adw_tab_view_get_selected_page(view));
         if (tab && tab != self->fModel->selected())
             self->fModel->select(*tab);
@@ -2128,7 +2242,7 @@ void BrowserWindow::becomeWebApp()
 {
     if (!fModel || fModel->webApp().empty() || fAppTitle)
         return;
-    gtk_widget_set_visible(fTabBar, FALSE);
+    updateTabLayout();
     gtk_widget_set_visible(fBookmark, FALSE);
     // The page's title (and its site, when it is not the app's) where the
     // address field was.
@@ -3085,11 +3199,43 @@ void BrowserWindow::tabPinnedChanged(Tab& tab)
         adw_tab_view_set_page_pinned(ADW_TAB_VIEW(fTabView), page, tab.pinned());
 }
 
+void BrowserWindow::revealSelectedTab()
+{
+    auto* view = ADW_TAB_VIEW(fTabView);
+    auto* page = adw_tab_view_get_selected_page(view);
+    if (page && gtk_widget_get_visible(fTabColumn))
+        gtk_list_view_scroll_to(GTK_LIST_VIEW(fTabList), adw_tab_view_get_page_position(view, page), GTK_LIST_SCROLL_NONE, nullptr);
+}
+
+void BrowserWindow::updateTabLayout()
+{
+    const bool shown = fModel && fModel->type() != "popup" && fModel->webApp().empty() && !fFullscreenPage;
+    const bool vertical = browser().profile().verticalTabs;
+    gtk_widget_set_visible(fTabBar, shown && !vertical);
+    gtk_widget_set_visible(fTabColumn, shown && vertical);
+    if (vertical != !!gtk_list_view_get_model(GTK_LIST_VIEW(fTabList))) {
+        if (vertical) {
+            auto* pages = adw_tab_view_get_pages(ADW_TAB_VIEW(fTabView));
+            gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), pages);
+            g_object_unref(pages);
+        } else
+            gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), nullptr);
+        g_object_ref(fTabActions);
+        if (vertical) {
+            adw_tab_bar_set_end_action_widget(ADW_TAB_BAR(fTabBar), nullptr);
+            gtk_box_append(GTK_BOX(fTabColumn), fTabActions);
+        } else {
+            gtk_box_remove(GTK_BOX(fTabColumn), fTabActions);
+            adw_tab_bar_set_end_action_widget(ADW_TAB_BAR(fTabBar), fTabActions);
+        }
+        g_object_unref(fTabActions);
+    }
+    revealSelectedTab();
+}
+
 void BrowserWindow::windowChromeChanged()
 {
-    // A pop-up window (windows.create type "popup") has no tab strip.
-    if (fModel)
-        gtk_widget_set_visible(fTabBar, fModel->type() != "popup");
+    updateTabLayout();
     extensionActionsChanged();
     updateToolbar();
 }
@@ -3122,6 +3268,7 @@ void BrowserWindow::requestClose()
 void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 {
     fFullscreenPage = fullscreen;
+    updateTabLayout();
     adw_toolbar_view_set_reveal_top_bars(ADW_TOOLBAR_VIEW(fToolbarView), !fullscreen);
     if (fullscreen)
         gtk_window_fullscreen(GTK_WINDOW(fWindow));

@@ -211,7 +211,11 @@ private:
     GtkWidget* fContainerChip = nullptr; // the selected tab's container (#528)
     uint64_t fTileDropTab = 0, fTileDropAnchor = 0; // a drop to apply
     summit::TileSide fTileDropSide = summit::TileSide::Right;
+    void updateTabLayout();
+    void revealSelectedTab();
     GtkWidget* fTabBar = nullptr;
+    GtkWidget* fTabColumn = nullptr;
+    GtkWidget* fTabList = nullptr;
     GtkWidget* fBack = nullptr;
     GtkWidget* fForward = nullptr;
     GtkWidget* fReload = nullptr;

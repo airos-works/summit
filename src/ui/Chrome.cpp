@@ -845,9 +845,18 @@ float TabStrip::Scale() const
     if (!HaikuInterfaceStyle()) return 1;
     return std::max(1.0f, be_plain_font->Size() / 12);
 }
-BSize TabStrip::MinSize() { return BSize(200, Height()); }
-BSize TabStrip::MaxSize() { return BSize(B_SIZE_UNLIMITED, Height()); }
-BSize TabStrip::PreferredSize() { return BSize(400, Height()); }
+void TabStrip::SetVertical(bool vertical)
+{
+    if (fVertical == vertical) return;
+    fVertical = vertical;
+    StopRepeat();
+    fScroll = 0;
+    InvalidateLayout();
+    Invalidate();
+}
+BSize TabStrip::MinSize() { return fVertical ? BSize(160, 3 * Height()) : BSize(200, Height()); }
+BSize TabStrip::MaxSize() { return fVertical ? BSize(360 * Scale(), B_SIZE_UNLIMITED) : BSize(B_SIZE_UNLIMITED, Height()); }
+BSize TabStrip::PreferredSize() { return fVertical ? BSize(220 * Scale(), 400) : BSize(400, Height()); }
 void TabStrip::SetTabs(std::vector<TabLabel> tabs, int64 selected, std::vector<TabGroupLabel> groups)
 {
     // The window sends the whole list for every state change of any tab
@@ -913,11 +922,21 @@ TabStrip::Layout TabStrip::ComputeLayout() const
     const BRect bounds = Bounds();
     const bool haiku = HaikuInterfaceStyle();
     const float scale = Scale();
-    const size_t pinned = PinnedCount();
+    const size_t pinned = FixedTabs();
     // Pinned tabs stay put at the start; the buttons sit at the end: New Tab,
     // then List All Tabs.
     float left, right, arrow;
-    if (haiku) {
+    if (fVertical) {
+        const float height = Height() + 2;
+        const float top = bounds.bottom - height + 1;
+        layout.newTab = BRect(4, top, 40, bounds.bottom);
+        layout.list = BRect(bounds.right - 36, top, bounds.right - 4, bounds.bottom);
+        layout.scrollLeft = BRect(44, top, 74, bounds.bottom);
+        layout.scrollRight = BRect(76, top, 106, bounds.bottom);
+        left = 0;
+        right = std::max(height, top);
+        arrow = 0;
+    } else if (haiku) {
         layout.list = BRect(bounds.right - 25, bounds.top + 3, bounds.right - 5, bounds.bottom - 3);
         layout.newTab = BRect(layout.list.left - 25, bounds.top + 3, layout.list.left - 2, bounds.bottom - 3);
         left = pinned * PinnedWidth();
@@ -938,7 +957,7 @@ TabStrip::Layout TabStrip::ComputeLayout() const
     float chips = 0;
     for (size_t i = pinned; i < fTabs.size(); ++i) {
         const TabGroupLabel* group = fTabs[i].group ? Group(fTabs[i].group) : nullptr;
-        if (group && (i == pinned || fTabs[i - 1].group != fTabs[i].group)) chips += chip[i] = ChipWidth(*group);
+        if (group && (i == pinned || fTabs[i - 1].group != fTabs[i].group)) chips += chip[i] = fVertical ? Height() : ChipWidth(*group);
         shown[i] = !group || !group->collapsed || fTabs[i].id == fSelected;
         if (shown[i]) ++count;
     }
@@ -946,7 +965,10 @@ TabStrip::Layout TabStrip::ComputeLayout() const
     const float minimum = std::ceil((haiku ? 72 : 80) * scale), maximum = 250 * scale;
     float available = std::max(minimum, right - left);
     layout.width = count ? std::min(maximum, (available - chips) / count) : maximum;
-    if (count ? layout.width < minimum : chips > available) {
+    if (fVertical) {
+        layout.width = Height() + 2;
+        layout.overflow = count * layout.width + chips > right;
+    } else if (count ? layout.width < minimum : chips > available) {
         layout.overflow = true;
         layout.scrollLeft = BRect(left, bounds.top, left + arrow - 1, bounds.bottom);
         layout.scrollRight = BRect(right - arrow, bounds.top, right - 1, bounds.bottom);
@@ -956,7 +978,7 @@ TabStrip::Layout TabStrip::ComputeLayout() const
         // As many whole tabs as fit, so that an arrow steps by whole tabs.
         layout.width = available / std::max(1.0f, std::floor(available / minimum));
     }
-    layout.area = BRect(left, bounds.top, left + available - 1, bounds.bottom);
+    layout.area = fVertical ? BRect(0, 0, bounds.right, right - 1) : BRect(left, bounds.top, left + available - 1, bounds.bottom);
     layout.tabLeft.assign(fTabs.size(), 0);
     layout.tabWidth.assign(fTabs.size(), 0);
     float x = 0;
@@ -977,20 +999,20 @@ TabStrip::Layout TabStrip::ComputeLayout() const
 bool TabStrip::CloseShown(size_t index) const
 {
     if (index >= fTabs.size() || fTabs[index].pinned) return false;
-    if (fTabs[index].id == fSelected) return true;
+    if (fVertical || fTabs[index].id == fSelected) return true;
     return ComputeLayout().width >= 100 * Scale();
 }
 std::vector<size_t> TabStrip::VisibleTabs() const
 {
     std::vector<size_t> tabs;
-    const size_t pinned = PinnedCount();
+    const size_t pinned = FixedTabs();
     for (size_t i = 0; i < pinned; ++i) tabs.push_back(i);
     const Layout layout = ComputeLayout();
     for (size_t i = pinned; i < fTabs.size(); ++i) {
         if (layout.tabWidth[i] <= 0) continue;
         const BRect rect = TabRect(layout, i);
-        if (rect.right < layout.area.left) continue;
-        if (rect.left > layout.area.right) break;
+        if (End(rect) < Start(layout.area)) continue;
+        if (Start(rect) > End(layout.area)) break;
         tabs.push_back(i);
     }
     return tabs;
@@ -1001,13 +1023,17 @@ int32 TabStrip::TabAt(BPoint where) const
     for (auto i : VisibleTabs()) {
         if (!TabRect(layout, i).Contains(where)) continue;
         // The scrolled tabs end at the arrows.
-        if (!fTabs[i].pinned && (where.x < layout.area.left || where.x > layout.area.right)) continue;
+        if (i >= FixedTabs() && !layout.area.Contains(where)) continue;
         return int32(i);
     }
     return -1;
 }
 BRect TabStrip::ChipRect(const Layout& layout, const Layout::Chip& chip) const
 {
+    if (fVertical) {
+        const float top = std::floor(layout.area.top + chip.left - fScroll);
+        return BRect(3, top, Bounds().right - 3, top + chip.width - 2);
+    }
     const float position = layout.area.left + chip.left - fScroll;
     const float left = std::floor(position), next = std::floor(position + chip.width);
     if (HaikuInterfaceStyle()) return BRect(left, 0, next - 1, Bounds().bottom);
@@ -1016,14 +1042,14 @@ BRect TabStrip::ChipRect(const Layout& layout, const Layout::Chip& chip) const
 int64 TabStrip::ChipAt(BPoint where) const
 {
     const Layout layout = ComputeLayout();
-    if (where.x < layout.area.left || where.x > layout.area.right) return 0;
+    if (!layout.area.Contains(where)) return 0;
     for (const auto& chip : layout.chips) if (ChipRect(layout, chip).Contains(where)) return chip.group;
     return 0;
 }
 BRect TabStrip::TabRect(size_t index) const { return TabRect(ComputeLayout(), index); }
 BRect TabStrip::TabRect(const Layout& layout, size_t index) const
 {
-    const size_t pinned = PinnedCount();
+    const size_t pinned = FixedTabs();
     const float pinnedWidth = PinnedWidth();
     const bool haiku = HaikuInterfaceStyle();
     if (index < pinned) {
@@ -1036,6 +1062,10 @@ BRect TabStrip::TabRect(const Layout& layout, size_t index) const
         return BRect(left, 3, left + pinnedWidth - 3, Bounds().bottom - 3);
     }
     if (index >= layout.tabLeft.size()) return BRect();
+    if (fVertical) {
+        const float top = std::floor(layout.area.top + layout.tabLeft[index] - fScroll);
+        return BRect(3, top, Bounds().right - 3, top + layout.tabWidth[index] - 2);
+    }
     const float position = layout.area.left + layout.tabLeft[index] - fScroll;
     const float left = std::floor(position), next = std::floor(position + layout.tabWidth[index]);
     if (haiku) return BRect(left, 0, next - 1, Bounds().bottom);
@@ -1045,7 +1075,7 @@ float TabStrip::MaxScroll() const
 {
     const Layout layout = ComputeLayout();
     if (!layout.overflow) return 0;
-    return std::max(0.0f, layout.contentWidth - (layout.area.Width() + 1));
+    return std::max(0.0f, layout.contentWidth - Span(layout.area));
 }
 void TabStrip::ScrollTo(float offset)
 {
@@ -1070,17 +1100,17 @@ std::pair<float, float> TabSpan(const std::vector<TabLabel>& tabs, size_t index,
 }
 bool TabStrip::FullyVisible(size_t index, float offset) const
 {
-    const size_t pinned = PinnedCount();
+    const size_t pinned = FixedTabs();
     if (index < pinned || index >= fTabs.size()) return true;
     const Layout layout = ComputeLayout();
     std::vector<std::tuple<int64, float, float>> chips;
     for (const auto& chip : layout.chips) chips.emplace_back(chip.group, chip.left, chip.width);
     const auto [left, width] = TabSpan(fTabs, index, layout.tabLeft, layout.tabWidth, chips);
-    return left - offset >= -0.5f && left + width - offset <= layout.area.Width() + 1 + 0.5f;
+    return left - offset >= -0.5f && left + width - offset <= Span(layout.area) + 0.5f;
 }
 float TabStrip::OffsetShowing(size_t index, float from) const
 {
-    const size_t pinned = PinnedCount();
+    const size_t pinned = FixedTabs();
     if (index < pinned || index >= fTabs.size()) return from;
     const Layout layout = ComputeLayout();
     std::vector<std::tuple<int64, float, float>> chips;
@@ -1089,7 +1119,7 @@ float TabStrip::OffsetShowing(size_t index, float from) const
     // A group's first tab comes into sight with its label.
     for (const auto& chip : layout.chips)
         if (chip.group == fTabs[index].group && chip.left + chip.width == left) { width += chip.width; left = chip.left; }
-    const float visible = layout.area.Width() + 1;
+    const float visible = Span(layout.area);
     float offset = from;
     if (left < offset) offset = left;
     else if (left + width > offset + visible) offset = left + width - visible;
@@ -1100,7 +1130,7 @@ void TabStrip::StepScroll(int direction)
     // To the start of the next tab or label that way.
     const Layout layout = ComputeLayout();
     std::vector<float> stops;
-    for (size_t i = PinnedCount(); i < fTabs.size(); ++i) if (layout.tabWidth[i] > 0) stops.push_back(layout.tabLeft[i]);
+    for (size_t i = FixedTabs(); i < fTabs.size(); ++i) if (layout.tabWidth[i] > 0) stops.push_back(layout.tabLeft[i]);
     for (const auto& chip : layout.chips) stops.push_back(chip.left);
     float target = direction < 0 ? 0 : MaxScroll();
     for (const float stop : stops) {
@@ -1132,7 +1162,7 @@ BRect TabStrip::CloseRect(size_t index) const
 {
     if (!CloseShown(index)) return BRect();
     const BRect tab = TabRect(index);
-    if (!HaikuInterfaceStyle()) return BRect(tab.right - 24, tab.top, tab.right, tab.bottom);
+    if (!fVertical && !HaikuInterfaceStyle()) return BRect(tab.right - 24, tab.top, tab.right, tab.bottom);
     const bool selected = fTabs[index].id == fSelected;
     const float middle = std::floor((tab.top + (selected ? 2 : 4) + tab.bottom) / 2);
     return BRect(tab.right - 21, middle - 7, tab.right - 7, middle + 7);
@@ -1144,7 +1174,7 @@ BRect TabStrip::AudioRect(size_t index) const
     const BRect tab = TabRect(index);
     float middle;
     float left;
-    if (HaikuInterfaceStyle()) {
+    if (fVertical || HaikuInterfaceStyle()) {
         const bool selected = fTabs[index].id == fSelected;
         middle = std::floor((tab.top + (selected ? 2 : 4) + tab.bottom) / 2);
         left = tab.left + 8 + 19;
@@ -1190,7 +1220,7 @@ void TabStrip::DrawButtons(const Layout& layout, rgb_color ink, rgb_color base, 
         for (const int64 id : fAttention) {
             const int32 index = IndexOf(id);
             if (index < 0) continue;
-            if (TabRect(index).left < layout.area.left) attentionLeft = true;
+            if (Start(TabRect(index)) < Start(layout.area)) attentionLeft = true;
             else attentionRight = true;
         }
         const float maxScroll = MaxScroll();
@@ -1200,14 +1230,18 @@ void TabStrip::DrawButtons(const Layout& layout, rgb_color ink, rgb_color base, 
             const bool hover = fHoverArrow == direction && !end;
             SetHighColor(end ? Mix(ink, base, 0.75f) : lit ? attention : hover ? ink : Mix(ink, base, 0.35f));
             SetPenSize(hover || lit ? 2.0f : 1.6f);
-            StrokeChevron(this, centre(direction < 0 ? layout.scrollLeft : layout.scrollRight), direction, 4);
+            const BPoint c = centre(direction < 0 ? layout.scrollLeft : layout.scrollRight);
+            if (fVertical) {
+                StrokeLine(c + BPoint(-4, -2 * direction), c + BPoint(0, 2 * direction));
+                StrokeLine(c + BPoint(0, 2 * direction), c + BPoint(4, -2 * direction));
+            } else StrokeChevron(this, c, direction, 4);
         }
     }
     SetPenSize(1);
 }
 void TabStrip::Draw(BRect update)
 {
-    if (HaikuInterfaceStyle()) DrawHaiku(update);
+    if (fVertical || HaikuInterfaceStyle()) DrawHaiku(update);
     else DrawSafari(update);
 }
 void TabStrip::DrawAudio(BRect rect, TabAudio audio, rgb_color color)
@@ -1277,8 +1311,17 @@ void TabStrip::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
         }
         // A line of its colour under its tabs, from the label to its last tab shown.
         if (group->collapsed) continue;
+        if (fVertical) {
+            SetHighColor(group->color);
+            for (size_t i = 0; i < fTabs.size(); ++i) {
+                if (fTabs[i].group != group->id || !layout.tabWidth[i]) continue;
+                BRect rect = TabRect(layout, i);
+                FillRect(BRect(rect.left, rect.top, rect.left + 2, rect.bottom));
+            }
+            continue;
+        }
         float right = -1;
-        for (size_t i = PinnedCount(); i < fTabs.size(); ++i)
+        for (size_t i = FixedTabs(); i < fTabs.size(); ++i)
             if (fTabs[i].group == group->id && layout.tabWidth[i] > 0) right = TabRect(layout, i).right;
         if (right < slot.left) continue;
         SetHighColor(group->color);
@@ -1296,10 +1339,14 @@ void TabStrip::DrawTilings(const Layout& layout, rgb_color base)
     const auto visible = VisibleTabs();
     for (size_t position = 0; position < visible.size(); ++position) {
         const size_t i = visible[position];
-        if (!fTabs[i].tiling || (i >= PinnedCount() && layout.tabWidth[i] <= 0)) continue;
+        if (!fTabs[i].tiling || (i >= FixedTabs() && layout.tabWidth[i] <= 0)) continue;
         BRect rect = TabRect(layout, i);
         const bool joined = position + 1 < visible.size() && fTabs[visible[position + 1]].tiling == fTabs[i].tiling;
         SetHighColor(fTabs[i].tileShown ? accent : Mix(accent, base, 0.55f));
+        if (fVertical) {
+            FillRect(BRect(rect.right - 2, rect.top, rect.right, rect.bottom + (joined ? 1 : 0)));
+            continue;
+        }
         // Inside the tab's top edge: Haiku's tabs behind the selected one
         // start a few pixels lower.
         const float top = rect.top + std::floor((HaikuInterfaceStyle() ? 5 : 2) * scale);
@@ -1338,7 +1385,10 @@ void TabStrip::DrawHaiku(BRect update)
     const rgb_color selectedText = ThemeColorFor(this, "tab_text", colors.text);
     const uint32 borders = BControlLook::B_TOP_BORDER | BControlLook::B_BOTTOM_BORDER;
     BRect frame = Bounds();
-    be_control_look->DrawTabFrame(this, frame, update, base, 0, borders, B_NO_BORDER);
+    if (fVertical) {
+        SetHighColor(base);
+        FillRect(frame);
+    } else be_control_look->DrawTabFrame(this, frame, update, base, 0, borders, B_NO_BORDER);
     DrawThemeFrame();
     const Layout layout = ComputeLayout();
     const auto visible = VisibleTabs();
@@ -1358,8 +1408,17 @@ void TabStrip::DrawHaiku(BRect update)
         tab.right++;
         tab.bottom++;
         if (position + 1 == visible.size()) tab.right -= 2;
-        ConstrainClippingRegion(pinned ? nullptr : &scrolled);
-        if (selected)
+        ConstrainClippingRegion(pinned && !fVertical ? nullptr : &scrolled);
+        if (fVertical) {
+            const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
+            SetHighColor(selected ? ThemeColorFor(this, "tab_selected", Mix(base, accent, 0.32f))
+                : fTabs[i].highlighted ? Mix(base, accent, 0.15f) : base);
+            FillRoundRect(rect, 5, 5);
+            if (selected) {
+                SetHighColor(accent);
+                StrokeRoundRect(rect, 5, 5);
+            }
+        } else if (selected)
             be_control_look->DrawActiveTab(this, tab, update, ThemeColorFor(this, "tab_selected", colors.panel), 0, borders, BControlLook::B_TOP_BORDER,
                 int32(i), selectedIndex, first, last);
         else
@@ -1397,7 +1456,7 @@ void TabStrip::DrawHaiku(BRect update)
             FillEllipse(icon + BPoint(1, 15), 3, 3);
         }
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : Mix(text, base, 0.25f));
-        if (pinned) continue;
+        if (pinned && !fVertical) continue;
         BString title(fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
         const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
@@ -1425,7 +1484,7 @@ void TabStrip::DrawHaiku(BRect update)
     DrawGroups(layout, base, true);
     DrawTilings(layout, base);
     ConstrainClippingRegion(nullptr);
-    if (layout.overflow) {
+    if (!fVertical && layout.overflow) {
         // Where the scrolled tabs are cut off, a tab's edge between them and the arrows.
         SetHighColor(tint_color(base, B_DARKEN_2_TINT));
         for (const float x : { layout.area.left - 1, layout.area.right + 1 })
@@ -1523,7 +1582,7 @@ void TabStrip::MouseDown(BPoint point)
     if (layout.list.Contains(point)) {
         // The menu opens under the button; a click on the button keeps it open.
         BMessage list(kTabListMenu);
-        list.AddPoint("where", ConvertToScreen(BPoint(layout.list.left, Bounds().bottom + 1)));
+        list.AddPoint("where", ConvertToScreen(BPoint(layout.list.left, layout.list.bottom + 1)));
         list.AddRect("button", ConvertToScreen(layout.list));
         Window()->PostMessage(&list);
         return;
@@ -1646,7 +1705,7 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
         const Layout layout = ComputeLayout();
         hoverList = layout.list.Contains(where);
         if (layout.overflow) hoverArrow = layout.scrollLeft.Contains(where) ? -1 : layout.scrollRight.Contains(where) ? 1 : 0;
-        if (HaikuInterfaceStyle()) {
+        if (fVertical || HaikuInterfaceStyle()) {
             hoverNewTab = layout.newTab.Contains(where);
             const int32 i = TabAt(where);
             if (i >= 0 && CloseRect(i).Contains(where)) hoverClose = fTabs[i].id;
@@ -1681,15 +1740,16 @@ void TabStrip::DragTo(BPoint where)
     if (fDragOutside || from < 0) { StopRepeat(); return; }
     const bool pinned = fTabs[from].pinned;
     const Layout layout = ComputeLayout();
-    if (!pinned && layout.overflow) {
+    float along = fVertical ? where.y : where.x;
+    if ((!pinned || fVertical) && layout.overflow) {
         // Held past an end of the scrolled tabs, they scroll that way, and
         // the tab goes to the place at that end.
-        const int direction = where.x < layout.area.left ? -1 : where.x > layout.area.right ? 1 : 0;
+        const int direction = along < Start(layout.area) ? -1 : along > End(layout.area) ? 1 : 0;
         if (direction != fRepeatDirection) {
             if (direction) StartRepeat(direction, 40000);
             else StopRepeat();
         }
-        where.x = std::clamp(where.x, layout.area.left + 1, layout.area.right - 1);
+        along = std::clamp(along, Start(layout.area) + 1, End(layout.area) - 1);
     }
     // Along the strip: the tab takes the place of the tab under the
     // pointer, among the pinned or the other tabs.
@@ -1698,9 +1758,9 @@ void TabStrip::DragTo(BPoint where)
     for (auto i : VisibleTabs()) {
         if (i < partStart || i >= partEnd) continue;
         const BRect rect = TabRect(i);
-        if (where.x >= rect.left && where.x <= rect.right) { to = int32(i); break; }
-        if (i == partStart && where.x < rect.left) to = int32(i);
-        if (i + 1 == partEnd && where.x > rect.right) to = int32(i);
+        if (along >= Start(rect) && along <= End(rect)) { to = int32(i); break; }
+        if (i == partStart && along < Start(rect)) to = int32(i);
+        if (i + 1 == partEnd && along > End(rect)) to = int32(i);
     }
     // Its tab group: between two tabs of a group it is in that group; next
     // to its own group it stays in it. Held before the start of its group
@@ -1718,7 +1778,7 @@ void TabStrip::DragTo(BPoint where)
         const BRect rect = TabRect(from);
         const bool first = size_t(from) == partStart || fTabs[from - 1].group != group;
         const bool last = size_t(from) + 1 == partEnd || fTabs[from + 1].group != group;
-        if ((first && where.x < rect.left) || (last && where.x > rect.right)) group = 0;
+        if ((first && along < Start(rect)) || (last && along > End(rect))) group = 0;
     } else if (to != from) {
         auto moved = std::move(fTabs[from]);
         fTabs.erase(fTabs.begin() + from);

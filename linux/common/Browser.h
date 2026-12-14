@@ -990,6 +990,7 @@ public:
     // The bookmarks bar (as air/OS's): the Bookmarks Bar folder's items under
     // the toolbar, shown unless the profile says not (View › Bookmarks Bar,
     // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
+    void setVerticalTabs(bool);
     bool bookmarksBarShown() const { return fProfile.showBookmarksBar; }
     void setBookmarksBarShown(bool);
     // Bookmarks › Add to Bookmarks Bar: the tab's page at the bar's end

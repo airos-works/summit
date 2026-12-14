@@ -312,7 +312,9 @@ profile format matches the compiler's.
 - **Window sizes**: phones get the address field at the top and Back,
   Forward, Share, Bookmarks and Tabs at the bottom (as on air/OS Mobile).
   Windows 600 dp and wider (tablets, unfolded foldables, desktop mode) get one
-  toolbar with a row of tabs under it. The activity handles size, density
+  toolbar with a row of tabs under it by default. **Settings › Appearance ›
+  Vertical tabs** puts the tabs beside the page at these widths. Tap the
+  arrow to collapse them to icons or show their titles again. The activity handles size, density
   and posture changes itself, so folding, rotating and resizing keep the
   pages.
 - **Tabs**: each tab owns an engine page (`WebPage`); the window's one

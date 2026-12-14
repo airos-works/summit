@@ -224,6 +224,7 @@ struct Profile {
     // Where the Home button goes; empty means the built-in start page.
     std::string homeURL;
     bool showBookmarksBar = true;
+    bool verticalTabs = false;
     // The toolbar's VPN button (#333): shown unless the user hid it.
     bool showVpnButton = true;
     TranslationPreferences translation;

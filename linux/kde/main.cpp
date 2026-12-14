@@ -297,11 +297,18 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     browsingForm->addRow(spelling);
+    auto* appearance = new QGroupBox(QStringLiteral("Appearance"), dialog);
+    auto* appearanceForm = new QFormLayout(appearance);
+    auto* vertical = new QCheckBox(QStringLiteral("Show vertical tabs on the left"), appearance);
+    vertical->setChecked(profile.verticalTabs);
+    QObject::connect(vertical, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setVerticalTabs(on); });
+    appearanceForm->addRow(vertical);
     // As air/OS's Preferences (also View › Bookmarks Bar, Ctrl+Shift+B).
-    auto* bar = new QCheckBox(QStringLiteral("Show the bookmarks bar under the toolbar"), browsing);
+    auto* bar = new QCheckBox(QStringLiteral("Show the bookmarks bar under the toolbar"), appearance);
     bar->setChecked(Browser::shared().bookmarksBarShown());
     QObject::connect(bar, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setBookmarksBarShown(on); });
-    browsingForm->addRow(bar);
+    appearanceForm->addRow(bar);
+    layout->addWidget(appearance);
     // Accessibility (as air/OS's Preferences › Browsing; also View › Accessibility).
     using Aid = summit::desktop::Browser::Aid;
     for (const auto& [title, aid] : { std::pair { "Move through pages with a text cursor (caret browsing, F7)", Aid::CaretBrowsing },

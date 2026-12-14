@@ -31,6 +31,7 @@ class SharedProfile;
 struct PreferencesState {
     std::string homeURL;
     bool showBookmarksBar = true;
+    bool verticalTabs = false;
     std::string interfaceStyle;
     std::string searchEngine;
     size_t historyCount = 0;
@@ -159,6 +160,7 @@ private:
     BCheckBox* fCheckForUpdates;
     BStringView* fUpdateInfo;
     BCheckBox* fBookmarksBar;
+    BCheckBox* fVerticalTabs;
     BCheckBox* fVpnButton = nullptr;
     BRadioButton* fHaikuStyle;
     BRadioButton* fSafariStyle;

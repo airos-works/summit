@@ -201,6 +201,7 @@ private:
     // login form, and their menu.
     void updatePasswords();
     void showPasswordMenu();
+    void updateTabLayout();
     void updateTab(summit::desktop::Tab&);
     void updateSuggestions(const QString& text);
     void acceptSuggestion();
@@ -227,6 +228,7 @@ private:
     QStackedWidget* m_stack = nullptr;
     // The extension sidebar left of the pages (#389): the splitter, the
     // sidebar (title row and page), its title, its page's widget and view.
+    QHBoxLayout* m_pageRow = nullptr;
     QSplitter* m_sidebarSplitter = nullptr;
     QWidget* m_sidebar = nullptr;
     QLabel* m_sidebarTitle = nullptr;

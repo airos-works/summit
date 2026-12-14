@@ -1128,6 +1128,8 @@ public:
             bool bar = false, restore = true;
             const bool hasHome = message->FindString("home_url", &home) == B_OK && home;
             const bool hasBar = message->FindBool("show_bookmarks_bar", &bar) == B_OK;
+            bool vertical = false;
+            const bool hasVertical = message->FindBool("vertical_tabs", &vertical) == B_OK;
             bool vpnButton = true;
             const bool hasVpnButton = message->FindBool("show_vpn_button", &vpnButton) == B_OK;
             const bool hasRestore = message->FindBool("restore_session", &restore) == B_OK;
@@ -1234,6 +1236,7 @@ public:
                 (void)newMcpToken;
 #endif
                 if (hasHome && profile.homeURL != summit::Trim(home)) { profile.homeURL = summit::Trim(home); changed = true; }
+                if (hasVertical && profile.verticalTabs != vertical) { profile.verticalTabs = vertical; changed = true; }
                 if (hasBar && profile.showBookmarksBar != bar) { profile.showBookmarksBar = bar; changed = true; }
                 if (hasVpnButton && profile.showVpnButton != vpnButton) { profile.showVpnButton = vpnButton; changed = true; }
                 if (hasRestore && profile.restoreSession != restore) { profile.restoreSession = restore; changed = true; }
@@ -3765,7 +3768,7 @@ private:
             return;
         }
         summit::PreferencesState state = fShared->Read([](const summit::Profile& profile) {
-            return summit::PreferencesState { profile.homeURL, profile.showBookmarksBar, profile.interfaceStyle,
+            return summit::PreferencesState { profile.homeURL, profile.showBookmarksBar, profile.verticalTabs, profile.interfaceStyle,
                 profile.searchEngine, profile.history.size(), { }, profile.trustedCertificates.size(),
                 profile.restoreSession, profile.mcpEnabled, profile.mcpPort, profile.mcpLocalOnly, profile.checkForUpdates,
                 profile.lastUpdateCheck, profile.autoplay, profile.spellChecking, profile.savePasswords };
@@ -3849,6 +3852,7 @@ private:
         BMessage state(summit::kPreferencesState);
         if (!serverOnly) fShared->Read([&](const summit::Profile& profile) {
             state.AddString("home_url", profile.homeURL.c_str());
+            state.AddBool("vertical_tabs", profile.verticalTabs);
             state.AddBool("show_bookmarks_bar", profile.showBookmarksBar);
             state.AddBool("show_vpn_button", profile.showVpnButton);
             state.AddBool("restore_session", profile.restoreSession);
@@ -4180,7 +4184,7 @@ private:
                 json certificates = json::array();
                 for (const auto& certificate : profile.trustedCertificates) certificates.push_back(certificate.host);
                 return json{{"homeURL", profile.homeURL}, {"searchEngine", profile.searchEngine}, {"restoreSession", profile.restoreSession},
-                    {"interfaceStyle", profile.interfaceStyle}, {"showBookmarksBar", profile.showBookmarksBar},
+                    {"interfaceStyle", profile.interfaceStyle}, {"verticalTabs", profile.verticalTabs}, {"showBookmarksBar", profile.showBookmarksBar},
                     {"bookmarks", profile.bookmarks.Count()}, {"history", profile.history.size()}, {"siteZoom", profile.siteZoom},
                     {"sitePermissions", sites}, {"protocolHandlers", handlers}, {"trustedCertificates", certificates},
                     {"privacy", {{"preventCrossSiteTracking", profile.preventCrossSiteTracking},

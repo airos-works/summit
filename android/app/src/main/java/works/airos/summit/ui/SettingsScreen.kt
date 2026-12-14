@@ -55,6 +55,9 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       }) { Text("Done") }
     }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+      Heading("Appearance")
+      Toggle("Vertical tabs", "verticalTabs", "Show tabs on the left on tablets and unfolded screens.")
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Search Engine")
       var engine by remember { mutableStateOf(SummitCore.setting("searchEngine")) }
       for (choice in SummitCore.engines()) {

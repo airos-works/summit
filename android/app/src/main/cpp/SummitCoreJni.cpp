@@ -362,6 +362,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "userAgent") value = gProfile.userAgent;
     else if (key == "autoplay") value = gProfile.autoplay;
     else if (key == "restoreSession") value = flag(gProfile.restoreSession);
+    else if (key == "verticalTabs") value = flag(gProfile.verticalTabs);
     else if (key == "httpsFirst") value = flag(gProfile.httpsFirst);
     else if (key == "preventCrossSiteTracking") value = flag(gProfile.preventCrossSiteTracking);
     else if (key == "savePasswords") value = flag(gProfile.savePasswords);
@@ -396,6 +397,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "userAgent") gProfile.userAgent = summit::FindUserAgentPreset(value).id;
     else if (key == "autoplay") gProfile.autoplay = value;
     else if (key == "restoreSession") gProfile.restoreSession = on;
+    else if (key == "verticalTabs") gProfile.verticalTabs = on;
     else if (key == "httpsFirst") gProfile.httpsFirst = on;
     else if (key == "preventCrossSiteTracking") gProfile.preventCrossSiteTracking = on;
     else if (key == "savePasswords") gProfile.savePasswords = on;

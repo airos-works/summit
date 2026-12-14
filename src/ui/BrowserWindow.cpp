@@ -1391,8 +1391,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         fMemoryCheck = std::make_unique<BMessageRunner>(BMessenger(this), &check, 5000000);
     }
 #endif
-    std::tie(fBookmarksBarVisible, fInterfaceStyle) = fShared->Read([](const Profile& profile) {
-        return std::make_pair(profile.showBookmarksBar, profile.interfaceStyle);
+    std::tie(fBookmarksBarVisible, fInterfaceStyle, fVerticalTabs) = fShared->Read([](const Profile& profile) {
+        return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs);
     });
     // A private window shows icons it already knows but writes none.
     fFavicons = std::make_unique<FaviconCache>(fShared->Path().parent_path() / "Favicons", !fPrivate);
@@ -1752,14 +1752,16 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         .Add(fNoticeBar).Add(fResponsiveBar)
 #endif
 #if SUMMIT_MODERN_WEBKIT
-        .AddSplit(B_HORIZONTAL, 0, 1.0f).GetSplitView(&fContentSplit)
-            .Add(fSidebar, 0.25f)
-            .AddSplit(B_HORIZONTAL, 0, 0.75f).GetSplitView(&fSideSplit)
-                .AddSplit(B_VERTICAL, 0, 0.75f).GetSplitView(&fPageSplit)
-                    .Add(fPages, 0.65f)
-                    .Add(fDock = new DockSlot(), 0.35f)
+        .AddSplit(B_HORIZONTAL, 0, 1.0f).GetSplitView(&fTabSplit)
+            .AddSplit(B_HORIZONTAL, 0, 1.0f).GetSplitView(&fContentSplit)
+                .Add(fSidebar, 0.25f)
+                .AddSplit(B_HORIZONTAL, 0, 0.75f).GetSplitView(&fSideSplit)
+                    .AddSplit(B_VERTICAL, 0, 0.75f).GetSplitView(&fPageSplit)
+                        .Add(fPages, 0.65f)
+                        .Add(fDock = new DockSlot(), 0.35f)
+                    .End()
+                    .Add(fSideDock = new DockSlot(true), 0.4f)
                 .End()
-                .Add(fSideDock = new DockSlot(true), 0.4f)
             .End()
         .End()
 #else
@@ -4993,8 +4995,8 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         for (auto& tab : fTabs)
             if (!ResponsiveUserAgent(tab.responsive)) tab.view->SetCustomUserAgent(NormalUserAgent(tab));
 #endif
-        const auto [bar, style] = fShared->Read([](const Profile& profile) {
-            return std::make_pair(profile.showBookmarksBar, profile.interfaceStyle);
+        const auto [bar, style, vertical] = fShared->Read([](const Profile& profile) {
+            return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs);
         });
         if (bar != fBookmarksBarVisible) {
             fBookmarksBarVisible = bar;
@@ -5002,7 +5004,8 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
             else if (!bar && !fBookmarksRow->IsHidden(fBookmarksRow)) fBookmarksRow->Hide();
             fBookmarksBarItem->SetLabel(bar ? "Hide Bookmarks Bar" : "Show Bookmarks Bar");
         }
-        if (style != fInterfaceStyle) {
+        if (style != fInterfaceStyle || vertical != fVerticalTabs) {
+            fVerticalTabs = vertical;
             fInterfaceStyle = style;
             ApplyInterfaceStyle();
             RefreshChrome();
@@ -5418,7 +5421,19 @@ void BrowserWindow::ApplyInterfaceStyle()
     // a left-aligned address field and a Go button; progress in the status bar.
     // Safari: toolbar, bookmarks bar, then tabs; a centered address field.
     fTabRow->RemoveSelf();
-    fLayout->AddView(haiku ? 1 : 3, fTabRow);
+#if SUMMIT_MODERN_WEBKIT
+    const bool vertical = fVerticalTabs && !fPopup && fWebApp.empty();
+    fTabStrip->SetVertical(vertical);
+    static_cast<BGroupView*>(fTabRow)->GroupLayout()->SetOrientation(vertical ? B_VERTICAL : B_HORIZONTAL);
+    if (vertical) {
+        fTabSplit->AddChild(0, fTabRow, 0.23f);
+        fTabSplit->SetCollapsible(false);
+    } else
+#endif
+        fLayout->AddView(haiku ? 1 : 3, fTabRow);
+#if SUMMIT_MODERN_WEBKIT
+    UpdateSplitters();
+#endif
     auto* toolbar = fToolbar->GroupLayout();
     // IsHidden(view): the window itself is still hidden while it is built.
     auto show = [](BView* view, bool visible) {
@@ -5609,6 +5624,7 @@ void BrowserWindow::CloseSidebar()
 void BrowserWindow::UpdateSplitters()
 {
     if (!fContentSplit || !fSideSplit || !fPageSplit) return;
+    fTabSplit->SetSplitterSize(fTabRow->Parent() == fTabSplit && !fTabRow->IsHidden(fTabRow) ? fSplitterSize : 0);
     fContentSplit->SetSplitterSize(fSidebar->IsHidden(fSidebar) ? 0 : fSplitterSize);
     fSideSplit->SetSplitterSize(fSideDock->IsHidden(fSideDock) ? 0 : fSplitterSize);
     fPageSplit->SetSplitterSize(fDock->IsHidden(fDock) ? 0 : fSplitterSize);
@@ -6364,10 +6380,15 @@ bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter, bool byExtension)
         fSuggestions->Hide();
         for (int32 i = 0; i < fLayout->CountItems(); ++i) {
             auto* view = fLayout->ItemAt(i)->View();
-            if (view && view != fPages && view != fFullScreenNotice && view != fContentSplit && !view->IsHidden(view)) {
+            if (view && view != fPages && view != fFullScreenNotice && view != fTabSplit && !view->IsHidden(view)) {
                 fFullScreenHidden.push_back(view);
                 view->Hide();
             }
+        }
+        if (fTabRow->Parent() == fTabSplit && !fTabRow->IsHidden(fTabRow)) {
+            fFullScreenHidden.push_back(fTabRow);
+            fTabRow->Hide();
+            UpdateSplitters();
         }
         // The page alone: the sidebar beside it goes too.
         if (fSidebar && !fSidebar->IsHidden(fSidebar)) {

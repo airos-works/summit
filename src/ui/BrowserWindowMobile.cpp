@@ -367,7 +367,7 @@ void BrowserWindow::BuildMobileChrome()
     ui.panels->CardLayout()->AddView(ui.settingsPanel);
 
 #if SUMMIT_MODERN_WEBKIT
-    BView* content = fContentSplit;
+    BView* content = fTabSplit;
 #else
     BView* content = fPages;
 #endif
@@ -455,6 +455,9 @@ void BrowserWindow::SetMobileView(bool mobile)
         // already hidden by a popup or the user's bookmarks preference.
         for (BView* view : std::initializer_list<BView*>{fDesktopMenu, fToolbar, fBookmarksRow, fTabRow, fStatusLine})
             view->Hide();
+#if SUMMIT_MODERN_WEBKIT
+        UpdateSplitters();
+#endif
         ui.top->Show();
         ui.panel = kPagePanel;
         ShowMobilePanel(kPagePanel);
@@ -496,7 +499,7 @@ void BrowserWindow::ShowMobilePanel(int32 panel)
     auto& ui = fMobileUI;
     if (fMobileSheet.IsValid()) fMobileSheet.SendMessage(B_QUIT_REQUESTED);
 #if SUMMIT_MODERN_WEBKIT
-    BView* content = fContentSplit;
+    BView* content = fTabSplit;
 #else
     BView* content = fPages;
 #endif

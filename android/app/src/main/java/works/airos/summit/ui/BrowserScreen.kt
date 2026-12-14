@@ -17,6 +17,9 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
@@ -60,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -141,6 +145,21 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
       BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
+        // Settings detaches the page's SurfaceView. Reattach it at its previous size
+        // before resizing it, so WPE updates the buffers as well as the page layout.
+        var verticalTabs by remember { mutableStateOf(SummitCore.flag("verticalTabs")) }
+        LaunchedEffect(panel) {
+          if (panel == Panel.Page) {
+            val preference = SummitCore.flag("verticalTabs")
+            if (preference != verticalTabs) {
+              withFrameNanos { }
+              verticalTabs = preference
+            }
+          }
+        }
+        val vertical = wide && verticalTabs
+        var collapsed by rememberSaveable { mutableStateOf(false) }
+        val tabWidth = if (collapsed) 56.dp else (maxWidth * 0.26f).coerceIn(168.dp, 240.dp)
         if (fullscreen) {
           SideEffect {
             browser.setToolbarCover(0, now = true)
@@ -177,7 +196,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                   Column {
                     Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
                       onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
-                    if (wide) TabStrip(browser)
+                    if (wide && !vertical) TabStrip(browser)
                     Progress(tab)
                   }
                 }
@@ -192,6 +211,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                         tab?.let { browser.capturePicture(it) }
                         panel = Panel.Tabs
                       }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                    }
+                  }
+                }
+              },
+              sidebar = {
+                if (vertical && !(browser.privateLocked && tab?.private == true)) {
+                  Box(Modifier.width(tabWidth).fillMaxHeight()) {
+                    ExtensionToolbarTheme(browser, tab) {
+                      VerticalTabs(browser, collapsed) { collapsed = !collapsed }
                     }
                   }
                 }
@@ -291,12 +319,13 @@ private fun SlidingBars(
   onMoving: (Boolean) -> Unit,
   top: @Composable () -> Unit,
   bottom: @Composable () -> Unit,
+  sidebar: @Composable () -> Unit,
   page: @Composable () -> Unit,
 ) {
   val fraction by animateFloatAsState(if (hidden) 1f else 0f, tween(200, easing = FastOutSlowInEasing), label = "toolbars")
   val moving by remember { derivedStateOf { fraction != 0f && fraction != 1f } }
   LaunchedEffect(moving) { onMoving(moving) }
-  Layout(contents = listOf(top, bottom, page), modifier = Modifier.fillMaxSize().clipToBounds()) { (tops, bottoms, pages), constraints ->
+  Layout(contents = listOf(top, bottom, sidebar, page), modifier = Modifier.fillMaxSize().clipToBounds()) { (tops, bottoms, sides, pages), constraints ->
     val width = constraints.maxWidth
     val height = constraints.maxHeight
     val loose = constraints.copy(minWidth = width, minHeight = 0)
@@ -310,10 +339,18 @@ private fun SlidingBars(
     val pageHeight = if (fullHeightPage || hidden || f > 0f) height else (height - topHeight - bottomHeight).coerceAtLeast(0)
     // Below the top toolbar, the page's view goes on under the bottom one and past the window's edge.
     onCover(if (!fullHeightPage || hidden) 0 else topHeight + bottomHeight)
-    val pagePlaceables = pages.map { it.measure(constraints.copy(minWidth = width, minHeight = pageHeight, maxHeight = pageHeight)) }
+    // Only the web view can run underneath the toolbars. Keep every tab reachable.
+    val sideHeight = (height - Math.round((topHeight + bottomHeight) * (1f - f))).coerceAtLeast(0)
+    val side = sides.singleOrNull()?.measure(constraints.copy(minWidth = 0, minHeight = sideHeight, maxHeight = sideHeight))
+    val sideWidth = side?.width ?: 0
+    val pageWidth = width - sideWidth
+    val pagePlaceables = pages.map {
+      it.measure(constraints.copy(minWidth = pageWidth, maxWidth = pageWidth, minHeight = pageHeight, maxHeight = pageHeight))
+    }
     layout(width, height) {
       val topY = -Math.round(topHeight * f)
-      pagePlaceables.forEach { it.placeRelative(0, topY + topHeight) }
+      side?.placeRelative(0, topY + topHeight)
+      pagePlaceables.forEach { it.placeRelative(sideWidth, topY + topHeight) }
       var y = topY
       topPlaceables.forEach {
         it.placeRelative(0, y)
@@ -646,6 +683,67 @@ private fun TabCountButton(count: Int, onClick: () -> Unit) {
   }
 }
 
+@Composable
+private fun VerticalTabs(browser: Browser, collapsed: Boolean, toggle: () -> Unit) {
+  val selected = browser.selected
+  val tabs = browser.tabs.filter { it.private == (selected?.private == true) }
+  val scroll = rememberScrollState()
+  val rowHeight = with(LocalDensity.current) { 48.dp.roundToPx() }
+  val index = tabs.indexOf(selected)
+  LaunchedEffect(selected, index, rowHeight, scroll.viewportSize) {
+    if (index < 0 || scroll.viewportSize == 0) return@LaunchedEffect
+    val top = index * rowHeight
+    val bottom = top + rowHeight
+    if (top < scroll.value) scroll.scrollTo(top)
+    else if (bottom > scroll.value + scroll.viewportSize) scroll.scrollTo(bottom - scroll.viewportSize)
+  }
+  Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 4.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      IconButton(onClick = toggle) {
+        Icon(if (collapsed) SummitIcons.Forward else SummitIcons.Back,
+          if (collapsed) "Expand tabs" else "Collapse tabs")
+      }
+      if (!collapsed) Text("Tabs", style = MaterialTheme.typography.titleSmall)
+    }
+    Column(Modifier.weight(1f).verticalScroll(scroll)) {
+      for ((i, tab) in tabs.withIndex()) {
+        val current = tab === selected
+        Row(
+          Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp))
+            .background(tabColor(tab, current))
+            .selectable(current, role = Role.Tab) { browser.select(tab) },
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(Modifier.width(if (collapsed) 48.dp else 36.dp), contentAlignment = Alignment.Center) {
+            val icon = tab.icon
+            if (icon != null) Image(icon, if (collapsed) tab.displayTitle else null, Modifier.size(20.dp))
+            else Text((i + 1).toString(), style = MaterialTheme.typography.labelMedium)
+          }
+          if (!collapsed) {
+            Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+              style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            IconButton(onClick = { browser.close(tab) }) {
+              Icon(SummitIcons.Close, "Close ${tab.displayTitle}", Modifier.size(18.dp))
+            }
+          }
+        }
+      }
+    }
+    TextButton(onClick = { browser.newTab(private = selected?.private == true, tor = selected?.tor == true) },
+      modifier = Modifier.fillMaxWidth().height(48.dp)) {
+      Icon(SummitIcons.Add, if (collapsed) "New tab" else null)
+      if (!collapsed) Text("New tab", Modifier.padding(start = 6.dp))
+    }
+  }
+}
+
+@Composable
+private fun tabColor(tab: Tab, current: Boolean) = when {
+  current -> MaterialTheme.colorScheme.secondaryContainer
+  tab.highlighted -> MaterialTheme.colorScheme.surfaceContainerHighest
+  else -> MaterialTheme.colorScheme.surfaceContainer
+}
+
 /** Tablets: the row of tabs under the toolbar. */
 @Composable
 private fun TabStrip(browser: Browser) {
@@ -676,11 +774,7 @@ private fun TabStrip(browser: Browser) {
         Row(
           Modifier.width(tabWidth).padding(horizontal = 2.dp).height(30.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(when {
-              current -> MaterialTheme.colorScheme.secondaryContainer
-              tab.highlighted -> MaterialTheme.colorScheme.surfaceContainerHighest
-              else -> MaterialTheme.colorScheme.surfaceContainer
-            })
+            .background(tabColor(tab, current))
             .clickable { browser.select(tab) }
             .padding(start = 10.dp),
           verticalAlignment = Alignment.CenterVertically,

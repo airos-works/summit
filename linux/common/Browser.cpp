@@ -3484,6 +3484,18 @@ bool Browser::isBookmarked(const std::string& url) const
     return fProfile.bookmarks.Contains(url);
 }
 
+void Browser::setVerticalTabs(bool vertical)
+{
+    if (fProfile.verticalTabs == vertical)
+        return;
+    fProfile.verticalTabs = vertical;
+    saveSoon();
+    for (auto& window : fWindows) {
+        if (window->fDelegate)
+            window->fDelegate->windowChromeChanged();
+    }
+}
+
 void Browser::setBookmarksBarShown(bool shown)
 {
     if (fProfile.showBookmarksBar == shown)

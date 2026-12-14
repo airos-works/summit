@@ -829,6 +829,7 @@ private:
     // sidebarAction.setPanel with a tabId, #389), apart from the window's.
     std::map<std::string, std::string> fSidebarTabPanels;
     // The sidebar beside fSideSplit: the pages and the side dock beside them.
+    BSplitView* fTabSplit = nullptr;
     BSplitView* fContentSplit = nullptr;
     BSplitView* fSideSplit = nullptr;
     // Docked Developer Tools: the slot under the pages they are placed over.
@@ -1576,6 +1577,7 @@ private:
     std::string fStartURL;
     bool fBookmarksBarVisible = true;
     std::string fInterfaceStyle;
+    bool fVerticalTabs = false;
     BGroupLayout* fLayout = nullptr;
     void SetMobileView(bool mobile);
     bool fMobile = false;

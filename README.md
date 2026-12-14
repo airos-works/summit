@@ -135,6 +135,10 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
 
 **Tabs, windows and pages**
 
+- Turn on **Vertical tabs** in **Appearance** to put tabs on the left on
+  air/OS desktop, GNOME, KDE and wide Android windows. The default is a
+  horizontal row. On Android, folding back to a narrow screen restores the
+  phone controls without changing the preference.
 - Tabs that can be dragged between windows, pinned, muted, grouped, and
   [unloaded](docs/tab-discarding.md) (by hand, or when memory runs low);
   windows with many tabs shrink, scroll and list them. A tab that plays

@@ -65,6 +65,7 @@ constexpr uint32 hardenedToggled = 'phrd';
 constexpr uint32 httpsOnlyToggled = 'phto', preloadPagesToggled = 'pprl', vpnLockToggled = 'pvlk', deviceAccessToggled = 'pdev',
     webrtcPolicyChosen = 'pwrt';
 constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled = 'pbar', styleChosen = 'psty',
+    verticalTabsToggled = 'pvtb',
     searchChosen = 'psrc', userAgentChosen = 'puac', clearHistory = 'pchi', clearHistoryConfirmed = 'pchc', clearCache = 'pcca',
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
@@ -139,6 +140,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fUpdateInfo = new BStringView("updates-info", "");
     fUpdateInfo->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     ShowLastUpdateCheck(state.lastUpdateCheck);
+    fVerticalTabs = new BCheckBox("vertical-tabs", "Show vertical tabs on the left", new BMessage(verticalTabsToggled));
+    fVerticalTabs->SetValue(state.verticalTabs ? B_CONTROL_ON : B_CONTROL_OFF);
     fBookmarksBar = new BCheckBox("show-bookmarks-bar", "Show the bookmarks bar under the toolbar",
         new BMessage(bookmarksBarToggled));
     fBookmarksBar->SetValue(state.showBookmarksBar ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -268,6 +271,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .AddGroup(B_VERTICAL, 4).SetInsets(12, 0, 0, 0)
             .Add(fHaikuStyle)
             .Add(fSafariStyle)
+            .Add(fVerticalTabs)
 #if SUMMIT_MODERN_WEBKIT
             .AddStrut(2)
             .Add(fVpnButton)
@@ -1052,6 +1056,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&changed);
             break;
         }
+        case verticalTabsToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("vertical_tabs", fVerticalTabs->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
         case styleChosen: {
             BMessage changed(kPreferencesChanged);
             changed.AddString("interface_style", message->GetString("interface_style", "haiku"));
@@ -1223,6 +1233,9 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fMcpConfiguration = running ? message->GetString("mcp_configuration", "") : "";
                 fMcpCopy->SetEnabled(running);
             }
+            bool vertical = false;
+            if (message->FindBool("vertical_tabs", &vertical) == B_OK)
+                fVerticalTabs->SetValue(vertical ? B_CONTROL_ON : B_CONTROL_OFF);
             bool bar = false;
             if (message->FindBool("show_bookmarks_bar", &bar) == B_OK)
                 fBookmarksBar->SetValue(bar ? B_CONTROL_ON : B_CONTROL_OFF);
