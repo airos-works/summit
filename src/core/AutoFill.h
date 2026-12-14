@@ -1,7 +1,5 @@
 #pragma once
-// AutoFill (#149): what both the Linux interfaces and, in time, air/OS's
-// BrowserWindowAutoFill (whose helpers in src/ui/AutoFillStore.cpp these
-// are, #552) need about saved addresses and the page script's messages.
+// AutoFill (#149): saved addresses and page script messages shared by air/OS and Linux.
 #include "core/Profile.h"
 
 #include <nlohmann/json.hpp>

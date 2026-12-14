@@ -1,4 +1,5 @@
 #include "core/Address.h"
+#include "core/AutoFill.h"
 #include "core/UserAgent.h"
 #include "core/Profile.h"
 #include "core/Favicon.h"
@@ -753,6 +754,16 @@ int main()
     CHECK(profile.Save(path, error));
     loaded = Profile::Load(path, error);
     CHECK(error.empty() && !loaded.autoFill && loaded.autoFillAddresses == profile.autoFillAddresses);
+    {
+        const auto entries = autofill::AddressEntries(loaded.autoFillAddresses, { "name", "email" }, "email");
+        CHECK(entries.size() == 2 && entries.front().match == "max@example.com");
+        CHECK(autofill::Filtered(entries, "JANE", false) == std::vector<size_t>{ 1 });
+        const auto chosen = autofill::ValuesForKeys(entries.back().values, "address", { "name", "email" });
+        const auto submitted = autofill::AddressFromJSON(nlohmann::json::parse(chosen));
+        CHECK(submitted.givenName == "Jane" && submitted.familyName == "Doe" && submitted.street.empty());
+        CHECK(autofill::AddressWorthSaving(submitted) && autofill::AddressCovers(loaded.autoFillAddresses.front(), submitted));
+        CHECK(autofill::Filtered(autofill::HistoryEntries({ "Jane", "Janet" }), "Jane", true) == std::vector<size_t>{ 1 });
+    }
     { std::ofstream out(path); out << R"({"version":1,"tabs":[],"selected":0,"bookmarks":[],"history":[],"autoFillAddresses":[)"
         R"({"id":"x1","city":"Berlin"},{"id":"x1","city":"Paris"},{"id":"bad id","city":"Rome"},{"city":"Oslo"},7]})"; }
     loaded = Profile::Load(path, error);

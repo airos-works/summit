@@ -8,6 +8,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitView.h>
 #include "AutoFillStore.h"
+#include "core/AutoFill.h"
 #include "Containers.h"
 #include "OffTheRecord.h"
 #include "ResponsiveDesign.h"
@@ -1434,10 +1435,7 @@ private:
         // Every entry the field may take: its row (label and detail), the
         // values it fills in (JSON), and what typing filters it by (the
         // focused field's value in it).
-        struct Entry {
-            std::string label, detail, values, match;
-        };
-        std::vector<Entry> entries;
+        std::vector<autofill::Entry> entries;
         // The entries the list shows, as typing filters them (indexes into
         // entries), and the highlighted row.
         std::vector<size_t> shown;

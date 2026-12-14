@@ -579,7 +579,7 @@ const rules = [
   ['givenName', /\b(first ?name|given ?name|fname|forename|vorname|nombre|pr[ée]nom)\b/],
   ['familyName', /\b(last ?name|family ?name|surname|lname|nachname|apellidos?|nom de famille)\b/],
   ['line1', /\b(address ?(line ?)?1|addr ?1|line ?1|street|address|addr|stra(ss|ß)e|anschrift|direcci[oó]n|calle|adresse)\b/],
-  ['name', /\b(full ?name|your ?name|name|contact name|nom|nombre completo)\b/]
+  ['name', /\b(full ?name|your ?name|contact name|nom|nombre completo)\b/]
 ];
 const shown = (field) => !!(field && (field.offsetWidth || field.offsetHeight || field.getClientRects().length))
   && getComputedStyle(field).visibility !== 'hidden';
@@ -603,20 +603,20 @@ const textOf = (node, field, depth) => {
   return text.slice(0, 200);
 };
 const describe = (field) => {
-  let text = [field.name, field.id, field.getAttribute('placeholder'), field.getAttribute('aria-label'),
-    field.getAttribute('title')].join(' ');
+  const descriptions = [field.name, field.id, field.getAttribute('placeholder'), field.getAttribute('aria-label'),
+    field.getAttribute('title')];
   let labelled = false;
   try {
-    for (const label of field.labels || []) { text += ' ' + textOf(label, field, 0); labelled = true; }
+    for (const label of field.labels || []) { descriptions.push(textOf(label, field, 0)); labelled = true; }
   } catch (error) { }
   const by = field.getAttribute('aria-labelledby');
   if (by) for (const id of by.split(/\s+/)) {
     const element = id && document.getElementById(id);
-    if (element) { text += ' ' + textOf(element, field, 0); labelled = true; }
+    if (element) { descriptions.push(textOf(element, field, 0)); labelled = true; }
   }
   // A caption just before the field that is not tied to it.
-  if (!labelled && field.previousElementSibling) text += ' ' + textOf(field.previousElementSibling, field, 0);
-  return ' ' + text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[_\-.\[\]:*()\/#,]+/g, ' ').replace(/\s+/g, ' ') + ' ';
+  if (!labelled && field.previousElementSibling) descriptions.push(textOf(field.previousElementSibling, field, 0));
+  return descriptions.filter(Boolean).map(text => text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[_\-.\[\]:*()\/#,]+/g, ' ').replace(/\s+/g, ' ').trim());
 };
 const keyOf = (field) => {
   if (!eligible(field)) return null;
@@ -627,13 +627,18 @@ const keyOf = (field) => {
     if (ignored.has(words[i]) && words[i] !== 'off') return null;
   }
   if (field instanceof HTMLInputElement && field.type === 'email') return { key: 'email', explicit: true };
-  const text = describe(field);
+  const descriptions = describe(field);
+  const text = descriptions.join(' ');
   for (const [key, pattern, card] of rules)
     if (pattern.test(text)) {
       if (key === 'skip') return null;
       // A street field of several lines takes the whole street.
       return { key: key === 'line1' && field instanceof HTMLTextAreaElement ? 'street' : key, explicit: false, card: !!card };
     }
+  // "Name" by itself is a person's name. Don't let a generic id or
+  // name="name" override a more specific label like "Pet's name" (#552).
+  if (descriptions.includes('name') && !descriptions.some(part => part !== 'name' && /\bname\b/.test(part)))
+    return { key: 'name', explicit: false };
   if (field instanceof HTMLInputElement && field.type === 'tel') return { key: 'tel', explicit: false };
   return null;
 };
@@ -671,7 +676,7 @@ const historyName = (field, cards) => {
   if (!name || name.length > 100) return null;
   if (field.form ? hasPassword(field.form) : formlessPassword()) return null;
   if (cards && cards.has(field)) return null;
-  if (historyNever.test(describe(field))) return null;
+  if (historyNever.test(describe(field).join(' '))) return null;
   return name;
 };
 // Fields the user typed in (a page's own values are not the user's), and

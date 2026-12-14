@@ -42,15 +42,4 @@ std::string CardBrand(const std::string& number);
 std::string MaskedCard(const AutoFillCard& card);
 // "04/2028", or empty.
 std::string CardExpiry(const AutoFillCard& card);
-// A new identifier for an address or card.
-std::string NewAutoFillID();
-// The address as one line, and its name ("Jane Doe, Example Ltd").
-std::string AddressSummary(const AutoFillAddress& address);
-std::string AddressName(const AutoFillAddress& address);
-// Whether saved has every field submitted has (compared without case and
-// extra spaces): a form filled from it, or with less, adds nothing new.
-bool AddressCovers(const AutoFillAddress& saved, const AutoFillAddress& submitted);
-// Whether the address has anything worth keeping: a street with a city or
-// postal code, or a name with an e-mail address or telephone number.
-bool AddressWorthSaving(const AutoFillAddress& address);
 }

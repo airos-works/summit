@@ -1,4 +1,5 @@
 #include "AutoFillStore.h"
+#include "core/AutoFill.h"
 #include "SecretVault.h"
 #include <openssl/crypto.h>
 #include <DataIO.h>
@@ -9,7 +10,6 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
-#include <random>
 
 namespace summit {
 namespace {
@@ -18,19 +18,6 @@ namespace {
 std::string CardContext(const std::string& id)
 {
     return "card\n" + id;
-}
-
-std::string Normalized(const std::string& text)
-{
-    std::string result;
-    bool space = false;
-    for (unsigned char character : text) {
-        if (std::isspace(character)) { space = !result.empty(); continue; }
-        if (space) result += ' ';
-        space = false;
-        result += static_cast<char>(std::tolower(character));
-    }
-    return result;
 }
 }
 
@@ -71,7 +58,7 @@ std::string Save(AutoFillCard& card)
 {
     card.number = CardNumberDigits(card.number);
     if (card.number.empty()) return "That is not a card number.";
-    if (card.id.empty()) card.id = NewAutoFillID();
+    if (card.id.empty()) card.id = autofill::NewID();
     const std::string sealed = vault::Seal(card.number, CardContext(card.id));
     if (sealed.empty()) return vault::Locked() ? "Saved cards are locked: enter your primary password first." : "The card could not be encrypted.";
     BMessage record;
@@ -175,67 +162,5 @@ std::string CardExpiry(const AutoFillCard& card)
     char text[16];
     std::snprintf(text, sizeof(text), "%02d/%04d", card.month, card.year);
     return text;
-}
-
-std::string NewAutoFillID()
-{
-    static constexpr char digits[] = "0123456789abcdef";
-    std::random_device random;
-    std::string id;
-    for (int i = 0; i < 16; ++i) id += digits[random() % 16];
-    return id;
-}
-
-std::string AddressName(const AutoFillAddress& address)
-{
-    std::string name = address.givenName;
-    if (!address.familyName.empty()) name += (name.empty() ? "" : " ") + address.familyName;
-    if (!address.organization.empty()) name += (name.empty() ? "" : ", ") + address.organization;
-    return name;
-}
-
-std::string AddressSummary(const AutoFillAddress& address)
-{
-    std::string summary;
-    auto add = [&](std::string part) {
-        for (size_t at; (at = part.find('\n')) != std::string::npos;) part.replace(at, 1, ", ");
-        if (!part.empty()) summary += (summary.empty() ? "" : ", ") + part;
-    };
-    add(address.street);
-    add(address.city);
-    add(address.region);
-    add(address.postalCode);
-    add(address.country);
-    if (summary.empty()) add(address.email);
-    if (summary.empty()) add(address.tel);
-    return summary;
-}
-
-bool AddressCovers(const AutoFillAddress& saved, const AutoFillAddress& submitted)
-{
-    for (const auto& [name, field] : AutoFillAddressFields()) {
-        const std::string value = Normalized(submitted.*field);
-        if (value.empty()) continue;
-        // Street lines may be joined with commas on one form, with new lines
-        // on another.
-        std::string mine = Normalized(saved.*field), theirs = value;
-        if (field == &AutoFillAddress::street) {
-            std::erase_if(mine, [](char c) { return c == ',' || c == ' '; });
-            std::erase_if(theirs, [](char c) { return c == ',' || c == ' '; });
-        }
-        if (field == &AutoFillAddress::tel) {
-            std::erase_if(mine, [](char c) { return !std::isdigit(static_cast<unsigned char>(c)); });
-            std::erase_if(theirs, [](char c) { return !std::isdigit(static_cast<unsigned char>(c)); });
-        }
-        if (mine != theirs) return false;
-    }
-    return true;
-}
-
-bool AddressWorthSaving(const AutoFillAddress& address)
-{
-    const bool name = !address.givenName.empty() || !address.familyName.empty();
-    return (!address.street.empty() && (!address.city.empty() || !address.postalCode.empty()))
-        || (name && (!address.email.empty() || !address.tel.empty()));
 }
 }

@@ -62,91 +62,10 @@ std::string OriginOfURL(const std::string& url)
     return origin;
 }
 
-// Only the saved fields the form has a field for (keys: the form's, as the
-// page script names them), so a form shows everything it receives.
-std::string ValuesForKeys(const std::string& values, const std::string& kind, const std::vector<std::string>& keys)
-{
-    if (kind != "address" && kind != "card") return values;
-    json all;
-    try {
-        all = json::parse(values);
-    } catch (const std::exception&) {
-        return {};
-    }
-    if (!all.is_object()) return {};
-    auto asked = [&](std::initializer_list<const char*> names) {
-        return std::any_of(keys.begin(), keys.end(), [&](const std::string& key) {
-            return std::any_of(names.begin(), names.end(), [&](const char* name) { return key == name; });
-        });
-    };
-    json kept = json::object();
-    for (auto& [name, value] : all.items()) {
-        const bool wanted = name == "givenName" || name == "familyName" ? asked({"name", name.c_str()})
-            : name == "street" ? asked({"street", "line1", "line2", "line3"})
-            : name == "ccName" ? asked({"ccName", "ccGivenName", "ccFamilyName"})
-            : name == "ccMonth" || name == "ccYear" ? asked({"ccExp", name.c_str()})
-            : asked({name.c_str()});
-        if (wanted) kept[name] = value;
-    }
-    return kept.dump();
-}
-
-// The host of an origin ("https://example.com:8443": example.com), which the
-// form history ranks and forgets values by.
-std::string HostOf(const std::string& origin)
-{
-    auto start = origin.find("://");
-    if (start == std::string::npos) return {};
-    std::string host = origin.substr(start + 3);
-    if (host.starts_with("[")) host = host.substr(0, host.find(']') + 1);
-    else host = host.substr(0, host.find_first_of(":/"));
-    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return host;
-}
-
-// For comparing what is typed with an entry: ASCII letters in lower case.
-std::string Folded(std::string text)
-{
-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return text;
-}
-
 std::string Text(const json& object, const char* key)
 {
     auto found = object.find(key);
     return found != object.end() && found->is_string() ? found->get<std::string>().substr(0, 1024) : std::string();
-}
-
-AutoFillAddress AddressFromJSON(const json& object)
-{
-    AutoFillAddress address;
-    if (!object.is_object()) return address;
-    for (const auto& [name, field] : AutoFillAddressFields()) address.*field = Text(object, name);
-    return address;
-}
-
-json AddressValues(const AutoFillAddress& address)
-{
-    json values = json::object();
-    for (const auto& [name, field] : AutoFillAddressFields()) values[name] = address.*field;
-    return values;
-}
-
-// The saved field a form's key fills from.
-std::string AddressValueFor(const AutoFillAddress& address, const std::string& key)
-{
-    if (key == "name") {
-        std::string name = address.givenName;
-        if (!address.familyName.empty()) name += (name.empty() ? "" : " ") + address.familyName;
-        return name;
-    }
-    if (key == "street" || key == "line1" || key == "line2" || key == "line3") {
-        const auto end = address.street.find('\n');
-        return key == "line1" || key == "street" ? address.street.substr(0, end) : end == std::string::npos ? std::string() : address.street.substr(end + 1);
-    }
-    for (const auto& [name, field] : AutoFillAddressFields())
-        if (key == name) return address.*field;
-    return {};
 }
 
 // One entry of the list: what it is, and a line below it.
@@ -366,7 +285,7 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         fAutoFill->text = Text(body, "text").substr(0, 200);
         fAutoFill->kind = kind;
         fAutoFill->keys = keys;
-        fAutoFill->site = HostOf(origin);
+        fAutoFill->site = autofill::HostOf(origin);
         fAutoFill->cardNumber = kind == "card" && focused == "ccNumber";
         BMessage entries(kAutoFillCardsRead);
         entries.AddUInt64("serial", fAutoFill->serial);
@@ -408,36 +327,18 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         // Addresses that have something for this form, most recent first.
         const auto addresses = kind == "address" && autoFill
             ? fShared->Read([](const Profile& profile) { return profile.autoFillAddresses; }) : std::vector<AutoFillAddress>();
-        for (auto address = addresses.rbegin(); address != addresses.rend(); ++address) {
-            if (!std::any_of(keys.begin(), keys.end(), [&](const std::string& key) { return !AddressValueFor(*address, key).empty(); }))
-                continue;
-            std::string label = AddressValueFor(*address, focused), detail;
-            const std::string name = AddressName(*address), summary = AddressSummary(*address);
-            if (label.empty()) label = name.empty() ? summary : name;
-            // Under a name, the address; under anything else, whose it is.
-            const bool nameField = focused == "name" || focused == "givenName" || focused == "familyName" || focused == "organization";
-            detail = nameField || label == name || name.empty() ? summary : name;
-            if (detail == label) detail.clear();
-            entries.AddString("label", label.c_str());
-            entries.AddString("detail", detail.c_str());
-            entries.AddString("values", AddressValues(*address).dump().c_str());
-            entries.AddString("match", AddressValueFor(*address, focused).c_str());
-        }
+        fAutoFill->entries = autofill::AddressEntries(addresses, keys, focused);
         // The values typed into fields of this name before (FormHistory.h):
         // for any other text field, and for an address field when no saved
         // address has anything for it. Private windows offer them too, as
         // they do saved addresses; they only never add to them.
-        if (!entries.HasString("label") && !historyName.empty() && formHistory) {
-            for (const auto& value : fShared->Forms().Values(historyName, HostOf(origin))) {
-                entries.AddString("label", value.c_str());
-                entries.AddString("detail", "");
-                entries.AddString("values", json { {"historyValue", value} }.dump().c_str());
-                entries.AddString("match", value.c_str());
-            }
-            entries.AddString("history", historyName.c_str());
+        if (fAutoFill->entries.empty() && !historyName.empty() && formHistory) {
+            fAutoFill->entries = autofill::HistoryEntries(fShared->Forms().Values(historyName, fAutoFill->site));
+            fAutoFill->history = historyName;
             fAutoFill->kind = "history";
         }
-        ShowAutoFillList(entries);
+        if (fAutoFill->entries.empty()) CloseAutoFill();
+        else RefreshAutoFillList();
         return;
     }
     if (token) BWebKitView::ReplyToScriptMessage(token, "");
@@ -459,18 +360,18 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
             if (values.size() >= 50) break;
         }
         if (!values.empty()) {
-            fShared->Forms().Remember(HostOf(origin), values, std::time(nullptr));
+            fShared->Forms().Remember(autofill::HostOf(origin), values, std::time(nullptr));
             std::fprintf(stderr, "Summit: form history noted %zu value%s\n", values.size(), values.size() == 1 ? "" : "s");
         }
     }
     if (!autoFill) return;
     if (auto found = body.find("address"); found != body.end() && found->is_object()) {
-        const auto address = AddressFromJSON(*found);
+        const auto address = autofill::AddressFromJSON(*found);
         const bool known = fShared->Read([&](const Profile& profile) {
             return std::any_of(profile.autoFillAddresses.begin(), profile.autoFillAddresses.end(),
-                [&](const AutoFillAddress& saved) { return AddressCovers(saved, address); });
+                [&](const AutoFillAddress& saved) { return autofill::AddressCovers(saved, address); });
         });
-        if (AddressWorthSaving(address) && !known) {
+        if (autofill::AddressWorthSaving(address) && !known) {
             if (!tab.pendingAutoFill) tab.pendingAutoFill.emplace();
             tab.pendingAutoFill->address = address;
             RefreshNoticeBar();
@@ -549,7 +450,7 @@ void BrowserWindow::PasswordFieldEntered(Tab& tab, const BMessage& message)
     fAutoFill->width = width;
     fAutoFill->text = Text(body, "text").substr(0, 200);
     fAutoFill->kind = "password";
-    fAutoFill->site = HostOf(origin);
+    fAutoFill->site = autofill::HostOf(origin);
     fAutoFill->origin = origin;
     BMessage entries(kAutoFillCardsRead);
     entries.AddUInt64("serial", fAutoFill->serial);
@@ -577,9 +478,8 @@ void BrowserWindow::ShowAutoFillList(const BMessage& entries)
     if (!fAutoFill || fAutoFill->serial != entries.GetUInt64("serial", 0)) return;
     const char* label = nullptr;
     for (int32 i = 0; entries.FindString("label", i, &label) == B_OK; ++i)
-        fAutoFill->entries.push_back({label, entries.GetString("detail", i, ""), entries.GetString("values", i, ""),
-            entries.GetString("match", i, "")});
-    fAutoFill->history = entries.GetString("history", "");
+        fAutoFill->entries.push_back({label, entries.GetString("detail", i, ""), entries.GetString("match", i, ""),
+            entries.GetString("values", i, "")});
     // Nothing to offer, however the field is typed in.
     if (fAutoFill->entries.empty()) {
         CloseAutoFill();
@@ -594,19 +494,8 @@ void BrowserWindow::RefreshAutoFillList()
     auto& offer = *fAutoFill;
     std::string typed = offer.text;
     if (offer.cardNumber) std::erase_if(typed, [](char c) { return c == ' ' || c == '-'; });
-    typed = Folded(typed);
-    // Entries that start with what the field holds, as Chrome and Firefox
-    // filter them. A remembered value the field already holds adds nothing;
-    // an entry with nothing for this field shows only while it is empty.
-    offer.shown.clear();
-    for (size_t i = 0; i < offer.entries.size(); ++i) {
-        const auto& entry = offer.entries[i];
-        if (!typed.empty() && !Folded(entry.match).starts_with(typed)) continue;
-        if (!offer.history.empty() && entry.match == offer.text) continue;
-        offer.shown.push_back(i);
-        // A short list: what is typed narrows it to the rest.
-        if (!offer.history.empty() && offer.shown.size() >= 10) break;
-    }
+    offer.shown = autofill::Filtered(offer.entries, typed, !offer.history.empty());
+    if (!offer.history.empty() && offer.shown.size() > 10) offer.shown.resize(10);
     offer.selected = -1;
     auto* tab = FindTabByID(offer.tab);
     if (offer.shown.empty() || !tab || tab->id != fSelected || !tab->view) {
@@ -690,7 +579,7 @@ void BrowserWindow::AutoFillChosen(int32 index)
             (card ? "fill in a payment card on " : "fill in a saved password on ") + DisplayText(fAutoFill->site, 80), card);
         return;
     }
-    const std::string values = ValuesForKeys(fAutoFill->entries[fAutoFill->shown[index]].values, fAutoFill->kind, fAutoFill->keys);
+    const std::string values = autofill::ValuesForKeys(fAutoFill->entries[fAutoFill->shown[index]].values, fAutoFill->kind, fAutoFill->keys);
     BWebKitView::ReplyToScriptMessage(fAutoFill->token, values.c_str());
     CloseAutoFill();
 }
@@ -736,7 +625,7 @@ void BrowserWindow::AutoFillAllowed(const BMessage& message)
 void BrowserWindow::AutoFillSecretRead(const BMessage& message)
 {
     if (!fAutoFill || !fAutoFill->confirming || fAutoFill->serial != message.GetUInt64("serial", 0)) return;
-    const std::string values = message.HasString("values") ? ValuesForKeys(message.GetString("values", ""), fAutoFill->kind, fAutoFill->keys) : std::string();
+    const std::string values = message.HasString("values") ? autofill::ValuesForKeys(message.GetString("values", ""), fAutoFill->kind, fAutoFill->keys) : std::string();
     BWebKitView::ReplyToScriptMessage(fAutoFill->token, values.c_str());
     CloseAutoFill();
 }
@@ -817,7 +706,7 @@ bool BrowserWindow::AutoFillNotice(const Tab& tab)
     const auto& pending = *tab.pendingAutoFill;
     std::string text;
     if (pending.address) {
-        const std::string name = AddressName(*pending.address), summary = AddressSummary(*pending.address);
+        const std::string name = autofill::AddressName(*pending.address), summary = autofill::AddressSummary(*pending.address);
         const std::string what = name.empty() ? summary : summary.empty() ? name : name + ", " + summary;
         text = pending.card ? "Save this address (" + what + ") and the card " + MaskedCard(*pending.card) + " for AutoFill?"
             : "Save this address for AutoFill? " + what;
@@ -843,7 +732,7 @@ void BrowserWindow::AutoFillBarAnswer(const BMessage& message)
     auto pending = *std::exchange(tab->pendingAutoFill, std::nullopt);
     if (message.GetInt32("which", 1) == 0 && !Unrecorded(*tab)) {
         if (pending.address) {
-            pending.address->id = NewAutoFillID();
+            pending.address->id = autofill::NewID();
             pending.address->added = std::time(nullptr);
             fShared->Change([&](Profile& profile) -> uint32 {
                 if (profile.autoFillAddresses.size() >= 1000) return 0;

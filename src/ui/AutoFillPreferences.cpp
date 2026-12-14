@@ -1,5 +1,6 @@
 #include "AutoFillPreferences.h"
 #include "AutoFillStore.h"
+#include "core/AutoFill.h"
 #include "Messages.h"
 #include "SharedProfile.h"
 #include <Alert.h>
@@ -247,8 +248,8 @@ void AutoFillPreferences::ShowAddresses()
             std::string contact = address.email;
             if (!address.tel.empty()) contact += (contact.empty() ? "" : ", ") + address.tel;
             auto* row = new BRow();
-            row->SetField(new BStringField(AddressName(address).c_str()), 0);
-            row->SetField(new BStringField(AddressSummary(address).c_str()), 1);
+            row->SetField(new BStringField(autofill::AddressName(address).c_str()), 0);
+            row->SetField(new BStringField(autofill::AddressSummary(address).c_str()), 1);
             row->SetField(new BStringField(contact.c_str()), 2);
             fAddresses->AddRow(row);
             fAddressIDs.push_back(address.id);
@@ -429,7 +430,7 @@ void AutoFillPreferences::MessageReceived(BMessage* message)
             for (const auto& [name, field] : AutoFillAddressFields()) address.*field = message->GetString(name, "");
             if (const std::string second = message->GetString("street2", ""); !second.empty())
                 address.street += (address.street.empty() ? "" : "\n") + second;
-            address.id = id.empty() ? NewAutoFillID() : id;
+            address.id = id.empty() ? autofill::NewID() : id;
             address.added = std::time(nullptr);
             fProfile->Change([&](Profile& profile) -> uint32 {
                 auto found = std::find_if(profile.autoFillAddresses.begin(), profile.autoFillAddresses.end(),
