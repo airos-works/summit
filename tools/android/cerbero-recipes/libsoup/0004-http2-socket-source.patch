@@ -1,0 +1,223 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Tue, 15 Dec 2026 06:52:41 +1100
+Subject: [PATCH] http2: watch the socket and idle deadline in one source
+
+---
+ libsoup/http2/soup-client-message-io-http2.c | 76 +++++++++++++++++---
+ libsoup/soup-connection.c                    | 38 ++++++++--
+ libsoup/soup-connection.h                    |  1 +
+ 3 files changed, 97 insertions(+), 18 deletions(-)
+
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+index 1e8e8a7..c1604c2 100644
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -60,6 +60,7 @@ typedef struct {
+ 
+         GError *error;
+         GSource *read_source;
++        gpointer read_fd;
+         GSource *write_source;
+         GSource *write_idle_source;
+ 
+@@ -490,6 +491,24 @@ io_read (SoupClientMessageIOHTTP2  *io,
+         return ret > 0;
+ }
+ 
++static void
++clear_read_source (SoupClientMessageIOHTTP2 *io)
++{
++        if (!io->read_source)
++                return;
++
++        if (io->read_fd) {
++                /* Leave the connection's idle deadline in place. */
++                if (!g_source_is_destroyed (io->read_source)) {
++                        g_source_remove_unix_fd (io->read_source, io->read_fd);
++                        g_source_set_callback (io->read_source, NULL, NULL, NULL);
++                }
++                io->read_fd = NULL;
++        } else
++                g_source_destroy (io->read_source);
++        g_clear_pointer (&io->read_source, g_source_unref);
++}
++
+ static gboolean
+ io_read_ready (GObject                  *stream,
+                SoupClientMessageIOHTTP2 *io)
+@@ -499,7 +518,7 @@ io_read_ready (GObject                  *stream,
+         SoupConnection *conn;
+ 
+         if (io->error) {
+-                g_clear_pointer (&io->read_source, g_source_unref);
++                clear_read_source (io);
+                 return G_SOURCE_REMOVE;
+         }
+ 
+@@ -537,7 +556,7 @@ io_read_ready (GObject                  *stream,
+                                 NULL);
+         }
+ 
+-        g_clear_pointer (&io->read_source, g_source_unref);
++        clear_read_source (io);
+         if (conn) {
+                 soup_connection_set_in_use (conn, FALSE);
+                 g_object_unref (conn);
+@@ -1885,6 +1904,45 @@ soup_client_message_io_http2_run_until_read_async (SoupClientMessageIO *iface,
+                 soup_http2_message_data_check_status (data);
+ }
+ 
++static gboolean
++socket_read_ready (gpointer data)
++{
++        return io_read_ready (NULL, data);
++}
++
++/* After the handshake the Android OpenSSL backend's pollable source
++ * watches the underlying GSocket. HTTP/2 is the only reader and drains
++ * the stream to WOULD_BLOCK. Watch that same fd directly, without the
++ * three forwarding sources. Keep the pollable path for other contexts,
++ * streams with buffered input, and sockets with their own I/O timeout. */
++static gboolean
++watch_socket (SoupClientMessageIOHTTP2 *io)
++{
++        g_autoptr (SoupConnection) conn = g_weak_ref_get (&io->conn);
++        GMainContext *context = g_main_context_get_thread_default ();
++        GSource *source;
++        GSocket *socket;
++
++        if (!conn)
++                return FALSE;
++
++        source = soup_connection_get_idle_source (conn);
++        if (!source || g_source_get_context (source) != (context ? context : g_main_context_default ()))
++                return FALSE;
++
++        socket = soup_connection_get_socket (conn);
++        if (!socket || g_socket_is_closed (socket) || g_socket_get_timeout (socket) ||
++            (g_pollable_input_stream_is_readable (G_POLLABLE_INPUT_STREAM (io->istream)) &&
++             !g_socket_condition_check (socket, G_IO_IN)))
++                return FALSE;
++
++        io->read_source = g_source_ref (source);
++        g_source_set_static_name (source, "Soup HTTP/2 socket and idle timeout");
++        g_source_set_callback (source, socket_read_ready, io, NULL);
++        io->read_fd = g_source_add_unix_fd (source, g_socket_get_fd (socket), G_IO_IN);
++        return TRUE;
++}
++
+ static void
+ soup_client_message_io_http2_set_owner (SoupClientMessageIOHTTP2 *io,
+                                         GThread                  *owner)
+@@ -1895,16 +1953,15 @@ soup_client_message_io_http2_set_owner (SoupClientMessageIOHTTP2 *io,
+         io->owner = owner;
+         g_assert (!io->write_source);
+         g_assert (!io->write_idle_source);
+-        if (io->read_source) {
+-                g_source_destroy (io->read_source);
+-                g_source_unref (io->read_source);
+-                io->read_source = NULL;
+-        }
++        clear_read_source (io);
+ 
+         io->async = g_main_context_is_owner (g_main_context_get_thread_default ());
+         if (!io->async)
+                 return;
+ 
++        if (watch_socket (io))
++                return;
++
+         io->read_source = g_pollable_input_stream_create_source (G_POLLABLE_INPUT_STREAM (io->istream), NULL);
+         g_source_set_static_name (io->read_source, "Soup HTTP/2 read source");
+         g_source_set_priority (io->read_source, G_PRIORITY_DEFAULT);
+@@ -1943,10 +2000,7 @@ soup_client_message_io_http2_destroy (SoupClientMessageIO *iface)
+ {
+         SoupClientMessageIOHTTP2 *io = (SoupClientMessageIOHTTP2 *)iface;
+ 
+-        if (io->read_source) {
+-                g_source_destroy (io->read_source);
+-                g_source_unref (io->read_source);
+-        }
++        clear_read_source (io);
+         if (io->write_source) {
+                 g_source_destroy (io->write_source);
+                 g_source_unref (io->write_source);
+diff --git a/libsoup/soup-connection.c b/libsoup/soup-connection.c
+index a67a6a7..bb3f536 100644
+--- a/libsoup/soup-connection.c
++++ b/libsoup/soup-connection.c
+@@ -87,7 +87,31 @@ enum {
+ 
+ static GParamSpec *properties[LAST_PROPERTY] = { NULL, };
+ 
+-static gboolean idle_timeout (gpointer conn);
++/* The source's ready time is the idle deadline. On Android an async
++ * HTTP/2 connection can also watch its socket here, on the same context.
++ * A read must not reset the deadline (in particular for PING frames). */
++typedef struct {
++        GSource source;
++        SoupConnection *conn;
++} ConnectionSource;
++
++static gboolean
++connection_dispatch (GSource *source, GSourceFunc callback, gpointer data)
++{
++        gint64 deadline = g_source_get_ready_time (source);
++
++        if (deadline >= 0 && deadline <= g_source_get_time (source)) {
++                g_source_set_ready_time (source, -1);
++                soup_connection_disconnect (((ConnectionSource *)source)->conn);
++        } else if (callback)
++                callback (data);
++
++        return G_SOURCE_CONTINUE;
++}
++
++static GSourceFuncs connection_source_funcs = {
++        .dispatch = connection_dispatch,
++};
+ 
+ /* Number of seconds after which we close a connection that hasn't yet
+  * been used.
+@@ -176,10 +200,10 @@ soup_connection_set_property (GObject *object, guint prop_id,
+ 		priv->force_http_version = g_value_get_uchar (value);
+ 		break;
+         case PROP_CONTEXT:
+-                priv->idle_timeout_src = g_timeout_source_new (0);
++                priv->idle_timeout_src = g_source_new (&connection_source_funcs, sizeof (ConnectionSource));
+                 g_source_set_ready_time (priv->idle_timeout_src, -1);
+                 g_source_set_static_name (priv->idle_timeout_src, "Soup connection idle timeout");
+-                g_source_set_callback (priv->idle_timeout_src, idle_timeout, object, NULL);
++                ((ConnectionSource *)priv->idle_timeout_src)->conn = SOUP_CONNECTION (object);
+                 g_source_attach (priv->idle_timeout_src, g_value_get_pointer (value));
+                 break;
+ 	default:
+@@ -395,11 +419,11 @@ soup_connection_event (SoupConnection      *conn,
+ 		       event, connection ? connection : priv->connection);
+ }
+ 
+-static gboolean
+-idle_timeout (gpointer conn)
++GSource *
++soup_connection_get_idle_source (SoupConnection *conn)
+ {
+-	soup_connection_disconnect (conn);
+-	return G_SOURCE_REMOVE;
++        SoupConnectionPrivate *priv = soup_connection_get_instance_private (conn);
++        return priv->idle_timeout_src;
+ }
+ 
+ static void
+diff --git a/libsoup/soup-connection.h b/libsoup/soup-connection.h
+index f4a6301..db68c13 100644
+--- a/libsoup/soup-connection.h
++++ b/libsoup/soup-connection.h
+@@ -47,6 +47,7 @@ gboolean        soup_connection_tunnel_handshake        (SoupConnection *conn,
+ 							 GError        **error);
+ void            soup_connection_disconnect     (SoupConnection   *conn);
+ 
++GSource        *soup_connection_get_idle_source (SoupConnection *conn);
+ GSocket        *soup_connection_get_socket     (SoupConnection   *conn);
+ GIOStream      *soup_connection_get_iostream   (SoupConnection   *conn);
+ GIOStream      *soup_connection_steal_iostream (SoupConnection   *conn);

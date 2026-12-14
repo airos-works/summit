@@ -14,7 +14,8 @@ class Recipe(recipe.Recipe):
     # Summit (tools/android/cerbero-recipes): cerbero's recipe plus these.
     patches = ['libsoup/0001-no-misdirected-retry-of-streamed-bodies.patch',
                'libsoup/0002-http2-through-proxy-tunnels.patch',
-               'libsoup/0003-host-only-cookies.patch']
+               'libsoup/0003-host-only-cookies.patch',
+               'libsoup/0004-http2-socket-source.patch']
     deps = ['glib', 'glib-networking', 'libpsl', 'nghttp2']
 
     # sqlite ships with the system on macOS and iOS. Android also ships with
