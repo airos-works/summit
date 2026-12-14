@@ -147,7 +147,9 @@ bool BrowserWindow::ElementPickerResult(const BMessage& message)
         fPicker.window.SendMessage(&previewed);
         return true;
     }
-    if (message.HasString("error") || !result.is_object()) {
+    // start() returns true. Only state() must supply a state object.
+    const bool started = action == "start" && result.is_boolean() && result.get<bool>();
+    if (message.HasString("error") || (!started && !result.is_object())) {
         // The page would not run it (a page that is not HTML, an error page).
         if (action == "start") fStatus->SetText("Block Element does not work on this page.");
         StopElementPicker(action != "start");
