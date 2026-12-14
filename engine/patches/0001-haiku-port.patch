@@ -87496,7 +87496,7 @@ index 4f36e003381b45afbf9f9eb0dc41d21b3b681fd1..a5e6f0dfadfc60691c24244928f9c4d2
      auto shapeFunction = [&](const HBRun& run) {
          hb_buffer_set_cluster_level(buffer.get(), HB_BUFFER_CLUSTER_LEVEL_CHARACTERS);
 diff --git a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
-index 9e692852b6e63df61448e9d88303cf86c18c1fb4..0c59e73cd5535c2bb5c98c631559628f5e416dde 100644
+index 9e692852b6e63df61448e9d88303cf86c18c1fb4..978255ba63ab5e836229c0d6f42feee0d20366aa 100644
 --- a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 @@ -30,7 +30,16 @@
@@ -87602,7 +87602,7 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..0c59e73cd5535c2bb5c98c631559628f
          fontDescription.orientation(), fontDescription.widthVariant(), fontDescription.textRenderingMode(), computeFeatures(fontDescription, { }));
      return fontForPlatformData(platformData);
  }
-@@ -403,18 +455,323 @@ Vector<hb_feature_t> FontCache::computeFeatures(const FontDescription& fontDescr
+@@ -403,18 +455,341 @@ Vector<hb_feature_t> FontCache::computeFeatures(const FontDescription& fontDescr
      return features;
  }
  
@@ -87636,8 +87636,7 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..0c59e73cd5535c2bb5c98c631559628f
 +
 +#if PLATFORM(HAIKU)
 +static String haikuSystemFontFamily(const BFont* font)
- {
--    return m_typefaceCache.ensure({ familyName, style }, [&] {
++{
 +    font_family family;
 +    font_style style;
 +    font->GetFamilyAndStyle(&family, &style);
@@ -87787,21 +87786,30 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..0c59e73cd5535c2bb5c98c631559628f
 +}
 +
 +static void forgetMissingFamiliesHaiku()
-+{
+ {
+-    return m_typefaceCache.ensure({ familyName, style }, [&] {
 +    Locker locker { s_missingFamiliesLockHaiku };
 +    missingFamiliesHaiku().clear();
 +}
 +
 +// Fingerprinting protection (Summit #323): the families a page may name are
 +// those every Summit has, the Noto families of Haiku's own font packages
-+// (/boot/system/data/fonts) and Summit's emoji fonts (the profile's Fonts
++// (/boot/system/data/fonts) and Summit's bundled fonts (the profile's Fonts
 +// folder, beside FONTCONFIG_FILE), not what the user installed or chose as a
 +// system font. The generic families resolve to their Noto candidates.
 +// Glyphs none of a page's fonts has still come from any installed font
 +// (system fallback), as in Safari.
++static bool haikuSharedFamilyName(const String& family)
++{
++    return family.startsWithIgnoringASCIICase("Noto"_s)
++        || equalIgnoringASCIICase(family, "Liberation Sans"_s)
++        || equalIgnoringASCIICase(family, "Liberation Serif"_s)
++        || equalIgnoringASCIICase(family, "Liberation Mono"_s);
++}
++
 +static bool haikuIsSharedFamily(const String& family)
 +{
-+    if (!family.startsWithIgnoringASCIICase("Noto"_s))
++    if (!haikuSharedFamilyName(family))
 +        return false;
 +    static Lock lock;
 +    static NeverDestroyed<HashSet<String, ASCIICaseInsensitiveHash>> shared;
@@ -87826,7 +87834,7 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..0c59e73cd5535c2bb5c98c631559628f
 +                FcChar8* name = nullptr;
 +                for (int index = 0; FcPatternGetString(fonts->fonts[i], FC_FAMILY, index, &name) == FcResultMatch; ++index) {
 +                    auto familyName = String::fromUTF8(reinterpret_cast<const char*>(name));
-+                    if (familyName.startsWithIgnoringASCIICase("Noto"_s))
++                    if (haikuSharedFamilyName(familyName))
 +                        shared->add(WTF::move(familyName));
 +                }
 +            }
@@ -87848,8 +87856,18 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..0c59e73cd5535c2bb5c98c631559628f
 +    auto candidates = haikuFamilyCandidates(family, sharedFamiliesOnly);
 +    if (candidates.isEmpty()) {
 +        auto generic = summitGenericForAlias(family);
-+        if (!generic.isEmpty())
-+            candidates = haikuFamilyCandidates(generic, sharedFamiliesOnly);
++        if (!generic.isEmpty()) {
++            // The bundled metrically compatible faces precede the generic
++            // fallbacks for these aliases. Leave system-ui and generic CSS alone.
++            if (equalIgnoringASCIICase(family, "Arial"_s) || equalIgnoringASCIICase(family, "Helvetica"_s)
++                || equalIgnoringASCIICase(family, "Helvetica Neue"_s))
++                candidates.append("Liberation Sans"_s);
++            else if (equalIgnoringASCIICase(family, "Times"_s) || equalIgnoringASCIICase(family, "Times New Roman"_s))
++                candidates.append("Liberation Serif"_s);
++            else if (equalIgnoringASCIICase(family, "Courier"_s) || equalIgnoringASCIICase(family, "Courier New"_s))
++                candidates.append("Liberation Mono"_s);
++            candidates.appendVector(haikuFamilyCandidates(generic, sharedFamiliesOnly));
++        }
 +    }
 +    if (sharedFamiliesOnly) {
 +        // A generic family only through its Noto candidates (fontconfig's
@@ -87932,7 +87950,7 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..0c59e73cd5535c2bb5c98c631559628f
  
  std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDescription& fontDescription, const AtomString& family, const FontCreationContext& fontCreationContext, OptionSet<FontLookupOptions> options)
  {
-@@ -422,7 +779,48 @@ std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDe
+@@ -422,7 +797,48 @@ std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDe
          return nullptr;
      auto familyName = getFamilyNameStringFromFamily(family);
      auto skFontStyle = skiaFontStyle(fontDescription);
@@ -87974,14 +87992,14 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..0c59e73cd5535c2bb5c98c631559628f
 +            && familyName != "cursive"_s && familyName != "fantasy"_s && familyName != "math"_s && familyName != "emoji"_s)
 +            return nullptr;
 +    }
-     auto typeface = matchFamilyStyle(familyName, skFontStyle);
-+#else
 +    auto typeface = matchFamilyStyle(familyName, skFontStyle);
++#else
+     auto typeface = matchFamilyStyle(familyName, skFontStyle);
 +#endif
      if (!typeface)
          return nullptr;
  
-@@ -454,6 +852,10 @@ void FontCache::platformReleaseNoncriticalMemory()
+@@ -454,6 +870,10 @@ void FontCache::platformReleaseNoncriticalMemory()
  
  void FontCache::platformInvalidate()
  {
@@ -119900,10 +119918,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc34906479ebdc328a4399a6995288c48d25f57f
+index 0000000000000000000000000000000000000000..e0b163d76bd70bb781843a8889a5ce6e56956361
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,902 @@
+@@ -0,0 +1,903 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -120040,6 +120058,7 @@ index 0000000000000000000000000000000000000000..fc34906479ebdc328a4399a6995288c4
 +    settings->m_partitions = object->getBoolean("partition"_s).value_or(false);
 +    settings->m_sendsGPC = object->getBoolean("gpc"_s).value_or(false);
 +    settings->m_blendIn = object->getBoolean("blendIn"_s).value_or(false);
++    settings->m_exitTimeZone = object->getString("timeZone"_s);
 +    settings->m_isProcessDefault = object->getBoolean("processDefault"_s).value_or(false);
 +    if (RefPtr hsts = object->getObject("hsts"_s)) {
 +        settings->m_hstsStore = hsts->getString("store"_s);
@@ -120808,10 +120827,10 @@ index 0000000000000000000000000000000000000000..fc34906479ebdc328a4399a6995288c4
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..88d43f906a92b6d0b39ebf4e837ab300cfbe281d
+index 0000000000000000000000000000000000000000..2a79482deb7933d3f967038aa168250c887f14f4
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,240 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -120926,6 +120945,7 @@ index 0000000000000000000000000000000000000000..88d43f906a92b6d0b39ebf4e837ab300
 +    // Fingerprinting protection's "Blend in" (summit#472): the session's
 +    // pages ask for en-US only, as a Tor session's do.
 +    bool blendsInHaiku() const { return m_blendIn; }
++    const String& exitTimeZoneHaiku() const { return m_exitTimeZone; }
 +    WEBCORE_EXPORT bool usesProxy(const URL&) const;
 +    // The proxy a connection of the session's own to url's host tunnels
 +    // through (WebRTC's TURN over TCP, #339): "http://", "https://",
@@ -121010,6 +121030,7 @@ index 0000000000000000000000000000000000000000..88d43f906a92b6d0b39ebf4e837ab300
 +    bool m_partitions { false };
 +    bool m_sendsGPC { false };
 +    bool m_blendIn { false };
++    String m_exitTimeZone;
 +    bool m_isProcessDefault { false };
 +    bool m_tor { false };
 +    String m_hstsStore;
@@ -141659,14 +141680,14 @@ index 2860a7b91df4fe4b4dce1343124b325599fb9f9f..a656f224bc1b2c56bb9c01df65583696
  };
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkLoadParameters.h b/Source/WebKit/NetworkProcess/NetworkLoadParameters.h
-index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..32354b59e697a4f369f2273b45aad65d1d862181 100644
+index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..0607a6192ef88b8620545893ea343cfca5b14e87 100644
 --- a/Source/WebKit/NetworkProcess/NetworkLoadParameters.h
 +++ b/Source/WebKit/NetworkProcess/NetworkLoadParameters.h
 @@ -32,6 +32,9 @@
  #include "WebPageProxyIdentifier.h"
  #include <WebCore/BlobDataFileReference.h>
  #include <WebCore/FrameIdentifier.h>
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if USE(SUMMIT)
 +#include <WebCore/IPAddressSpace.h>
 +#endif
  #include <WebCore/PageIdentifier.h>
@@ -141676,10 +141697,10 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..32354b59e697a4f369f2273b45aad65d
      bool siteIsolationEnabled { false };
  
      std::optional<CompressionDictionaryParameters> compressionDictionary { };
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if USE(SUMMIT)
 +    // Local Network Access before the request is sent (#340,
 +    // CurlRequest::setLocalNetworkGuardHaiku): Loopback stops nothing.
-+    WebCore::IPAddressSpace localNetworkGuardHaiku { WebCore::IPAddressSpace::Loopback };
++    WebCore::IPAddressSpace localNetworkGuardSummit { WebCore::IPAddressSpace::Loopback };
 +#endif
  };
  
@@ -142249,7 +142270,7 @@ index 8a50b9ac5b6818e7f28077c802237048ef5d0ff7..47f58c19f4bb70d3862c5749bf3b0366
  
  using WebCore::FetchingWorkerIdentifier = Variant<std::monostate, WebCore::SharedWorkerIdentifier, WebCore::ServiceWorkerIdentifier>;
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-index b279f06b03f46f79149ff2978d3f09681f91098a..0e06622871e2143ebd126a3ce15eb5b513e83352 100644
+index b279f06b03f46f79149ff2978d3f09681f91098a..1344f1a2a60a15aa1c4ad4929e9c19b38f72cee5 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 @@ -26,6 +26,10 @@
@@ -142524,8 +142545,8 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0e06622871e2143ebd126a3ce15eb5b5
          request.setTimeoutInterval(optimisticUpgradeTimeout);
      }
  
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
-+    parameters.localNetworkGuardHaiku = localNetworkGuardHaiku();
++#if USE(SUMMIT)
++    parameters.localNetworkGuardSummit = localNetworkGuardSummit();
 +#endif
      LOADER_RELEASE_LOG("startNetworkLoad: (isFirstLoad=%d, timeout=%f)", load == FirstLoad::Yes, request.timeoutInterval());
  
@@ -143045,20 +143066,20 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0e06622871e2143ebd126a3ce15eb5b5
 +}
 +#endif
 +
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if USE(SUMMIT)
 +// Local Network Access before anything is sent (#340): the least public
 +// address space this load may connect to without asking, the client's as
 +// checkLocalNetworkAccess() works it out. Stopping too often only costs a
 +// connection (the check then finds nothing to ask); the check on the
 +// response stays.
-+IPAddressSpace NetworkResourceLoader::localNetworkGuardHaiku() const
++IPAddressSpace NetworkResourceLoader::localNetworkGuardSummit() const
 +{
 +    if (!WebCore::canDetermineConnectionAddressSpace() || !m_connection->localNetworkAccessEnabled())
 +        return IPAddressSpace::Loopback;
 +    if (isMainFrameLoad() && RegistrableDomain { originalRequest().url() } == RegistrableDomain { originalRequest().firstPartyForCookies() })
 +        return IPAddressSpace::Loopback;
-+    if (m_localNetworkAllowedHaiku)
-+        return *m_localNetworkAllowedHaiku;
++    if (m_localNetworkAllowedSummit)
++        return *m_localNetworkAllowedSummit;
 +    auto client = m_parameters.clientAddressSpace;
 +    auto sourceOrigin = m_parameters.sourceOrigin ? m_parameters.sourceOrigin->data() : SecurityOriginData { };
 +    std::optional<FrameIdentifier> clientFrameID = m_parameters.webFrameID;
@@ -143086,17 +143107,17 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0e06622871e2143ebd126a3ce15eb5b5
 +    return client;
 +}
 +
-+// The connection reached a less public address than localNetworkGuardHaiku()
++// The connection reached a less public address than localNetworkGuardSummit()
 +// allowed and was stopped before the request went out: ask (or refuse) as the
 +// response check would, then connect again with the answer.
-+bool NetworkResourceLoader::retryAfterLocalNetworkStopHaiku(const ResourceError& error)
++bool NetworkResourceLoader::retryAfterLocalNetworkStopSummit(const ResourceError& error)
 +{
 +    if (error.domain() != "SummitLocalNetwork"_s || !m_networkLoad)
 +        return false;
 +    auto space = static_cast<IPAddressSpace>(error.errorCode());
 +    auto request = m_networkLoad->currentRequest();
 +    auto url = request.url();
-+    LOADER_RELEASE_LOG("retryAfterLocalNetworkStopHaiku: stopped at a less public address (%d)", error.errorCode());
++    LOADER_RELEASE_LOG("retryAfterLocalNetworkStopSummit: stopped at a less public address (%d)", error.errorCode());
 +    checkLocalNetworkAccess(originalRequest(), url, space, [this, protectedThis = Ref { *this }, request = WTF::move(request), space](std::optional<ResourceError> refusal) mutable {
 +        RunLoop::mainSingleton().dispatch([this, protectedThis = WTF::move(protectedThis), request = WTF::move(request), space, refusal = WTF::move(refusal)]() mutable {
 +            if (!m_networkLoad)
@@ -143105,7 +143126,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0e06622871e2143ebd126a3ce15eb5b5
 +                didFailLoading(*refusal);
 +                return;
 +            }
-+            m_localNetworkAllowedHaiku = space;
++            m_localNetworkAllowedSummit = space;
 +            startNetworkLoad(WTF::move(request), FirstLoad::No);
 +        });
 +    });
@@ -143280,8 +143301,8 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0e06622871e2143ebd126a3ce15eb5b5
      }
  #endif
  
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
-+    if (retryAfterLocalNetworkStopHaiku(error))
++#if USE(SUMMIT)
++    if (retryAfterLocalNetworkStopSummit(error))
 +        return;
 +#endif
      bool wasServiceWorkerLoad = false;
@@ -143651,7 +143672,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0e06622871e2143ebd126a3ce15eb5b5
      ASSERT(!m_networkLoad);
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
-index 887d43d4c8830c8916362bec720100368dd1a991..572207f28591b96e5d34425fbd547f13daceaa21 100644
+index 887d43d4c8830c8916362bec720100368dd1a991..6590f83f13026b96207fa0fb01ac5093774f09eb 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 @@ -35,6 +35,16 @@
@@ -143713,9 +143734,9 @@ index 887d43d4c8830c8916362bec720100368dd1a991..572207f28591b96e5d34425fbd547f13
 +#if USE(SUMMIT)
 +    void recordServiceWorkerResponseLocalNetworkAccessFrameSummit(const WebCore::ResourceResponse&, bool fromNetwork, std::optional<WebCore::ServiceWorkerIdentifier>);
 +#endif
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
-+    WebCore::IPAddressSpace localNetworkGuardHaiku() const;
-+    bool retryAfterLocalNetworkStopHaiku(const WebCore::ResourceError&);
++#if USE(SUMMIT)
++    WebCore::IPAddressSpace localNetworkGuardSummit() const;
++    bool retryAfterLocalNetworkStopSummit(const WebCore::ResourceError&);
 +#endif
      void continueDidReceiveResponseAfterLocalNetworkAccessCheck(PrivateRelayed, ResourceLoadInfo&&, ResponseCompletionHandler&&);
      void continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry>);
@@ -143778,9 +143799,9 @@ index 887d43d4c8830c8916362bec720100368dd1a991..572207f28591b96e5d34425fbd547f13
      WebCore::ResourceRequest m_requestForCacheEntryValidation;
      std::unique_ptr<NetworkCache::Entry> m_cacheEntryForMaxAgeCapValidation;
      bool m_isWaitingContinueWillSendRequestForCachedRedirect { false };
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if USE(SUMMIT)
 +    // The address space the user let this load reach (#340).
-+    std::optional<WebCore::IPAddressSpace> m_localNetworkAllowedHaiku;
++    std::optional<WebCore::IPAddressSpace> m_localNetworkAllowedSummit;
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    bool m_isApplyingWebRequestResponseHaiku { false };
@@ -145485,7 +145506,7 @@ index 90452b7cd6f91948e7f52310b865e448c16bc2d9..176023630effaa8ad1a1818ca7a6b5d1
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 52b2e8fcbecc7505e701542515ea89c7102b989b..f431ee657c1fc80b9854e4af5251736a1e8fccf0 100644
+index 52b2e8fcbecc7505e701542515ea89c7102b989b..c04813892080d5ada7c81c6e05f5821316ba0ba1 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -35,12 +35,34 @@
@@ -145561,7 +145582,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..f431ee657c1fc80b9854e4af5251736a
 +#if PLATFORM(HAIKU)
 +    m_preconnectOnlyHaiku = parameters.shouldPreconnectOnly == PreconnectOnly::Yes;
 +#if USE(SUMMIT)
-+    m_localNetworkGuardHaiku = parameters.localNetworkGuardHaiku;
++    m_localNetworkGuardHaiku = parameters.localNetworkGuardSummit;
 +#endif
 +    // Nothing to gain (plain http, or a server seen to use HTTP/1.1): the
 +    // preconnect completes as soon as it is resumed.
@@ -149148,10 +149169,17 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe449e836df 100644
+index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..bac664e41555f36b8580b8609feb8f2f1ad17a3b 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-@@ -29,13 +29,18 @@
+@@ -25,17 +25,25 @@
+ 
+ #include "config.h"
+ #include "NetworkDataTaskSoup.h"
++#if USE(SUMMIT)
++#include "SummitResponseCookies.h"
++#endif
+ 
  #include "AuthenticationChallengeDisposition.h"
  #include "AuthenticationManager.h"
  #include "Download.h"
@@ -149170,7 +149198,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
  #include "WebErrors.h"
  #include "WebKitDirectoryInputStream.h"
  #include <WebCore/AuthenticationChallenge.h>
-@@ -58,6 +63,38 @@
+@@ -58,6 +66,38 @@
  #include <wtf/glib/RunLoopSourcePriority.h>
  #include <wtf/text/MakeString.h>
  
@@ -149209,7 +149237,17 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
  namespace WebKit {
  using namespace WebCore;
  
-@@ -169,16 +206,64 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -76,6 +116,9 @@ NetworkDataTaskSoup::NetworkDataTaskSoup(NetworkSession& session, NetworkDataTas
+     , m_timeoutSource(RunLoop::mainSingleton(), "NetworkDataTaskSoup::TimeoutSource"_s, this, &NetworkDataTaskSoup::timeoutFired)
+ {
+     auto request = parameters.request;
++#if USE(SUMMIT)
++    m_localNetworkGuardSummit = parameters.localNetworkGuardSummit;
++#endif
+     if (request.url().protocolIsInHTTPFamily()) {
+         auto url = request.url();
+         if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
+@@ -169,16 +212,64 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -149274,7 +149312,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
  
      m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
      if (!m_soupMessage) {
-@@ -186,6 +271,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -186,6 +277,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -149291,7 +149329,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
  #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
      // libsoup writes Available-Dictionary and Dictionary-ID, extends Accept-Encoding, and asks for
      // the dictionary itself only if the server answers with dcb or dcz.
-@@ -244,10 +339,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -244,10 +345,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      g_signal_connect(m_soupMessage.get(), "request-certificate-password", G_CALLBACK(requestCertificatePasswordCallback), this);
      g_signal_connect(m_soupMessage.get(), "restarted", G_CALLBACK(restartedCallback), this);
      g_signal_connect(m_soupMessage.get(), "starting", G_CALLBACK(startingCallback), this);
@@ -149322,7 +149360,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +406,26 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +412,26 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -149351,7 +149389,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -305,6 +433,9 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +439,9 @@ void NetworkDataTaskSoup::resume()
                  if (!m_networkLoadMetrics.redirectStart)
                      m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
              }
@@ -149361,7 +149399,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
          }
          return;
      }
-@@ -324,7 +455,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +461,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -149370,11 +149408,16 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -416,12 +547,76 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +553,81 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
 +#if USE(SUMMIT)
++    if (task->m_localNetworkStopSummit) {
++        task->didFail(ResourceError { "SummitLocalNetwork"_s, static_cast<int>(*task->m_localNetworkStopSummit),
++            task->m_currentRequest.url(), "Local network permission required"_s });
++        return;
++    }
 +    // Stopped once its name was resolved: a cloaked tracker (#484).
 +    if (error && !task->m_cloakedBySummit.isNull()) {
 +        task->sendCloakedEventSummit();
@@ -149447,7 +149490,48 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -635,6 +830,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -466,11 +672,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+     return std::nullopt;
+ }
+ 
++#if USE(SUMMIT)
++static IPAddressSpace summitAddressSpace(NetworkSession& session, SoupMessage* message, const URL& url)
++{
++    // A local SOCKS or HTTP proxy is not the destination. Its resolver
++    // sees the final address. Check literal IPs and localhost here.
++    auto* address = soup_message_get_remote_address(message);
++    if (G_IS_PROXY_ADDRESS(address) || static_cast<NetworkSessionSoup&>(session).isTorSummit()) {
++        auto space = determineIPAddressSpace(url);
++        return space == IPAddressSpace::Unknown ? IPAddressSpace::Public : space;
++    }
++    return session.classifyConnectionAddressSpace(remoteIPAddress(message), url);
++}
++#endif
++
+ void NetworkDataTaskSoup::didSendRequest(GRefPtr<GInputStream>&& inputStream)
+ {
+     m_response = ResourceResponse(m_soupMessage.get(), m_sniffedContentType);
+     if (CheckedPtr session = networkSession())
++#if USE(SUMMIT)
++        m_response.setIPAddressSpace(summitAddressSpace(*session, m_soupMessage.get(), m_response.url()));
++#else
+         m_response.setIPAddressSpace(session->classifyConnectionAddressSpace(remoteIPAddress(m_soupMessage.get()), m_response.url()));
++#endif
+ 
+     switch (shouldStartHTTPRedirection(m_response)) {
+     case ShouldStartHTTPRedirection::Yes:
+@@ -510,6 +734,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+             return;
+         }
+ 
++#if USE(SUMMIT)
++        if (m_soupMessage && (policyAction == PolicyAction::Use || policyAction == PolicyAction::Download))
++            SummitResponseCookies::accept(m_soupMessage.get(), soupSession());
++#endif
+         switch (policyAction) {
+         case PolicyAction::Use:
+             if (m_inputStream)
+@@ -635,6 +863,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -149464,7 +149548,38 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1543,6 +1748,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1093,6 +1331,10 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+         return;
+     }
+     ASSERT(task->m_soupMessage.get() == soupMessage);
++#if USE(SUMMIT)
++    if (task->isTopLevelNavigation() && !task->m_isBlockingCookies)
++        SummitResponseCookies::hold(soupMessage);
++#endif
+     task->didGetHeaders();
+ }
+ 
+@@ -1472,6 +1714,19 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+         return;
+ 
+     ASSERT(task->m_soupMessage.get() == soupMessage);
++#if USE(SUMMIT)
++    // Soup emits starting after choosing the connection (including a reused
++    // one), before writing HTTP headers or the request body. Stop this send
++    // and let NetworkResourceLoader check the origin and retry on permission.
++    if (CheckedPtr session = task->networkSession()) {
++        auto space = summitAddressSpace(*session, soupMessage, task->m_currentRequest.url());
++        if (isLessPublicThan(space, task->m_localNetworkGuardSummit)) {
++            task->m_localNetworkStopSummit = space;
++            g_cancellable_cancel(task->m_cancellable.get());
++            return;
++        }
++    }
++#endif
+     task->didStartRequest();
+ }
+ 
+@@ -1543,6 +1798,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -149480,7 +149595,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
      auto* metrics = soup_message_get_metrics(m_soupMessage.get());
      m_networkLoadMetrics.fetchStart = MonotonicTime::fromRawSeconds(Seconds::fromMicroseconds(soup_message_metrics_get_fetch_start(metrics)).seconds());
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
-index 0a7e52d01dd56d51e8436587c304e53f72d738f6..abd85790848a9576d9ab42e3e2f330dd86838d59 100644
+index 0a7e52d01dd56d51e8436587c304e53f72d738f6..a40f31553cb39708d3470f61ca61ea01e69a1a7e 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 @@ -68,6 +68,7 @@ private:
@@ -149503,7 +149618,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..abd85790848a9576d9ab42e3e2f330dd
      bool shouldAllowHSTSPolicySetting() const;
      bool shouldAllowHSTSProtocolUpgrade() const;
      void protocolUpgradedViaHSTS(SoupMessage*);
-@@ -160,6 +166,13 @@ private:
+@@ -160,6 +166,15 @@ private:
      WebCore::ContentSniffingPolicy m_shouldContentSniff;
      PreconnectOnly m_shouldPreconnectOnly { PreconnectOnly::No };
      GRefPtr<SoupMessage> m_soupMessage;
@@ -149513,6 +149628,8 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..abd85790848a9576d9ab42e3e2f330dd
 +    // The tracker the request's host is an alias of, when it was stopped as
 +    // a cloaked tracker (#484).
 +    String m_cloakedBySummit;
++    WebCore::IPAddressSpace m_localNetworkGuardSummit { WebCore::IPAddressSpace::Loopback };
++    std::optional<WebCore::IPAddressSpace> m_localNetworkStopSummit;
 +#endif
      GRefPtr<GFile> m_file;
      GRefPtr<GInputStream> m_inputStream;
@@ -150218,10 +150335,21 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..dcd7d929c5602df594bd3ac460516f4c
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
-index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c78ff0421 100644
+index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d13f5536239df5954143683715bcc19bc6e1357f 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
-@@ -44,6 +44,7 @@
+@@ -31,6 +31,10 @@
+ 
+ #if USE(SOUP)
+ 
++#if USE(SUMMIT)
++#include "SummitCookieTimes.h"
++#endif
++
+ #include <WebCore/Cookie.h>
+ #include <WebCore/CookieJar.h>
+ #include <WebCore/CookieStoreGetOptions.h>
+@@ -44,6 +48,7 @@
  #include <wtf/DateMath.h>
  #include <wtf/MainThread.h>
  #include <wtf/NeverDestroyed.h>
@@ -150229,7 +150357,18 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
  #include <wtf/Vector.h>
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/glib/GUniquePtr.h>
-@@ -126,6 +127,39 @@ void NetworkStorageSession::cookiesDidChange(NetworkStorageSession* session, Sou
+@@ -80,6 +85,10 @@ NetworkStorageSession::NetworkStorageSession(PAL::SessionID sessionID, IsInMemor
+ {
+     setCookieAcceptPolicy(m_cookieAcceptPolicy);
+     g_signal_connect_swapped(m_cookieStorage.get(), "changed", G_CALLBACK(cookiesDidChange), this);
++#if USE(SUMMIT)
++    // Register after the observer so replaceCookies can block the observer alone.
++    SummitCookieTimes::attach(m_cookieStorage.get());
++#endif
+ }
+ 
+ NetworkStorageSession::~NetworkStorageSession()
+@@ -126,6 +135,39 @@ void NetworkStorageSession::cookiesDidChange(NetworkStorageSession* session, Sou
  {
      if (session->m_cookieObserverHandler)
          session->m_cookieObserverHandler();
@@ -150269,7 +150408,18 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
  
  #if HAVE(COOKIE_CHANGE_LISTENER_API)
      if (session->m_cookieChangeObservers.isEmpty())
-@@ -174,6 +208,23 @@ void NetworkStorageSession::setCookieStorage(GRefPtr<SoupCookieJar>&& jar)
+@@ -159,6 +201,10 @@ void NetworkStorageSession::setCookieStorage(GRefPtr<SoupCookieJar>&& jar)
+     soup_cookie_jar_set_accept_policy(jar.get(), soup_cookie_jar_get_accept_policy(m_cookieStorage.get()));
+     m_cookieStorage = WTF::move(jar);
+     g_signal_connect_swapped(m_cookieStorage.get(), "changed", G_CALLBACK(cookiesDidChange), this);
++#if USE(SUMMIT)
++    // Register after the observer so replaceCookies can block the observer alone.
++    SummitCookieTimes::attach(m_cookieStorage.get());
++#endif
+ 
+ #if HAVE(COOKIE_CHANGE_LISTENER_API)
+     for (auto& [host, observers] : m_cookieChangeObservers) {
+@@ -174,6 +220,23 @@ void NetworkStorageSession::setCookieStorage(GRefPtr<SoupCookieJar>&& jar)
  #endif
  }
  
@@ -150293,7 +150443,7 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
  void NetworkStorageSession::setCookieObserverHandler(Function<void ()>&& handler)
  {
      m_cookieObserverHandler = WTF::move(handler);
-@@ -542,7 +593,7 @@ void NetworkStorageSession::replaceCookies(const Vector<Cookie>& cookies)
+@@ -542,7 +605,7 @@ void NetworkStorageSession::replaceCookies(const Vector<Cookie>& cookies)
  void NetworkStorageSession::deleteCookie(const Cookie& cookie, CompletionHandler<void()>&& completionHandler)
  {
      GUniquePtr<SoupCookie> targetCookie(cookie.toSoupCookie());
@@ -150302,7 +150452,7 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
      completionHandler();
  }
  
-@@ -562,7 +613,7 @@ void NetworkStorageSession::deleteCookie(const URL&, const URL& url, const Strin
+@@ -562,7 +625,7 @@ void NetworkStorageSession::deleteCookie(const URL&, const URL& url, const Strin
      for (GSList* iter = cookies.get(); iter; iter = g_slist_next(iter)) {
          SoupCookie* cookie = static_cast<SoupCookie*>(iter->data);
          if (!wasDeleted && cookieName == UTF8CStringView::unsafeFromUTF8(soup_cookie_get_name(cookie))) {
@@ -150311,7 +150461,7 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
              wasDeleted = true;
          }
      }
-@@ -575,7 +626,7 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+@@ -575,7 +638,7 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
      CookieList cookies(soup_cookie_jar_all_cookies(cookieJar));
      for (GSList* item = cookies.get(); item; item = g_slist_next(item)) {
          auto* cookie = static_cast<SoupCookie*>(item->data);
@@ -150320,7 +150470,34 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
      }
  
  #if HAVE(COOKIE_CHANGE_LISTENER_API)
-@@ -612,7 +663,7 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> ho
+@@ -590,13 +653,20 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+ 
+ void NetworkStorageSession::deleteAllCookiesModifiedSince(WallTime timestamp, CompletionHandler<void()>&& completionHandler)
+ {
+-    // FIXME: Add support for deleting cookies modified since the given timestamp. It should probably be added to libsoup.
+-    if (timestamp == WallTime::fromRawSeconds(0))
+-        deleteAllCookies(WTF::move(completionHandler));
+-    else {
+-        g_warning("Deleting cookies modified since a given time span is not supported yet");
+-        completionHandler();
++    if (timestamp <= WallTime::fromRawSeconds(0))
++        return deleteAllCookies(WTF::move(completionHandler));
++#if USE(SUMMIT)
++    auto* jar = cookieStorage();
++    CookieList cookies(soup_cookie_jar_all_cookies(jar));
++    for (auto* item = cookies.get(); item; item = g_slist_next(item)) {
++        auto* cookie = static_cast<SoupCookie*>(item->data);
++        if (SummitCookieTimes::modifiedSince(jar, cookie, timestamp.secondsSinceEpoch().microsecondsAs<int64_t>()))
++            deleteCookieExplicitlySummit(jar, cookie);
+     }
++#else
++    g_warning("Deleting cookies modified since a given time span is not supported yet");
++#endif
++    completionHandler();
+ }
+ 
+ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> hostnames, IncludeHttpOnlyCookies includeHttpOnlyCookies, ScriptWrittenCookiesOnly, ExemptAllowlistedCookies, CompletionHandler<void()>&& completionHandler)
+@@ -612,7 +682,7 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> ho
                  continue;
  
              if (soup_cookie_domain_matches(cookie, hostNameString.legacyCStringPointer()))
@@ -150329,6 +150506,151 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
          }
      }
      completionHandler();
+diff --git a/Source/WebKit/NetworkProcess/soup/SummitCookieTimes.h b/Source/WebKit/NetworkProcess/soup/SummitCookieTimes.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..82b2f1d32aa632b1c6e0a61d2c67ea1f048fb707
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/soup/SummitCookieTimes.h
+@@ -0,0 +1,89 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if USE(SUMMIT)
++#include <libsoup/soup.h>
++#include <sqlite3.h>
++
++namespace WebKit::SummitCookieTimes {
++
++// SoupCookie has no creation time. Track changes on each jar, including
++// session cookies, without keeping values or sharing data across sessions.
++inline char* key(const char* host, const char* path, const char* name)
++{
++    return g_strdup_printf("%zu:%s%zu:%s%s", strlen(host), host, strlen(path), path, name);
++}
++
++inline char* key(SoupCookie* cookie)
++{
++    return key(soup_cookie_get_domain(cookie), soup_cookie_get_path(cookie), soup_cookie_get_name(cookie));
++}
++
++inline void record(GHashTable* times, char* identity, gint64 modified)
++{
++    auto* time = g_new(gint64, 1);
++    *time = modified;
++    g_hash_table_replace(times, identity, time);
++}
++
++inline void changed(SoupCookieJar*, SoupCookie* oldCookie, SoupCookie* newCookie, GHashTable* times)
++{
++    if (oldCookie) {
++        g_autofree char* identity = key(oldCookie);
++        g_hash_table_remove(times, identity);
++    }
++    if (newCookie)
++        record(times, key(newCookie), g_get_real_time());
++}
++
++inline void attach(SoupCookieJar* jar)
++{
++    auto* times = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
++    g_object_set_data_full(G_OBJECT(jar), "summit-cookie-times", times, [](gpointer data) {
++        g_hash_table_unref(static_cast<GHashTable*>(data));
++    });
++    g_signal_connect(jar, "changed", G_CALLBACK(changed), times);
++    if (!SOUP_IS_COOKIE_JAR_DB(jar))
++        return;
++
++    // The DB jar has created moz_cookies by now. Its INSERT has no
++    // column list, so adding a column breaks it. Key a separate table
++    // by row id and update it in the same transaction as libsoup. Rows
++    // from before the upgrade have unknown age and survive range clears.
++    g_autofree char* path = nullptr;
++    g_object_get(jar, "filename", &path, nullptr);
++    sqlite3* db = nullptr;
++    if (path && sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK) {
++        constexpr auto schema =
++            "CREATE TABLE IF NOT EXISTS summit_cookie_times (id INTEGER PRIMARY KEY, modified INTEGER NOT NULL);"
++            "CREATE TRIGGER IF NOT EXISTS summit_cookie_set AFTER INSERT ON moz_cookies BEGIN "
++            "INSERT OR REPLACE INTO summit_cookie_times VALUES (NEW.id, "
++            "CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER)); END;"
++            "CREATE TRIGGER IF NOT EXISTS summit_cookie_removed AFTER DELETE ON moz_cookies BEGIN "
++            "DELETE FROM summit_cookie_times WHERE id = OLD.id; END;";
++        constexpr auto query = "SELECT host,path,name,modified FROM moz_cookies JOIN summit_cookie_times USING(id) "
++            "WHERE expiry > CAST(strftime('%s','now') AS INTEGER)";
++        sqlite3_stmt* rows = nullptr;
++        if (sqlite3_exec(db, schema, nullptr, nullptr, nullptr) == SQLITE_OK && sqlite3_prepare_v2(db, query, -1, &rows, nullptr) == SQLITE_OK) {
++            while (sqlite3_step(rows) == SQLITE_ROW) {
++                auto column = [&](int index) { return reinterpret_cast<const char*>(sqlite3_column_text(rows, index)); };
++                if (column(0) && column(1) && column(2))
++                    record(times, key(column(0), column(1), column(2)), sqlite3_column_int64(rows, 3));
++            }
++        } else
++            g_warning("Cannot persist cookie modification times: %s", sqlite3_errmsg(db));
++        sqlite3_finalize(rows);
++    }
++    sqlite3_close(db);
++}
++
++inline bool modifiedSince(SoupCookieJar* jar, SoupCookie* cookie, gint64 since)
++{
++    auto* times = static_cast<GHashTable*>(g_object_get_data(G_OBJECT(jar), "summit-cookie-times"));
++    g_autofree char* identity = key(cookie);
++    auto* time = static_cast<gint64*>(g_hash_table_lookup(times, identity));
++    return time && *time >= since;
++}
++
++} // namespace WebKit::SummitCookieTimes
++#endif
+diff --git a/Source/WebKit/NetworkProcess/soup/SummitResponseCookies.h b/Source/WebKit/NetworkProcess/soup/SummitResponseCookies.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..419cf90f5a3d9fea96da7cb56800a78737fc87c6
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/soup/SummitResponseCookies.h
+@@ -0,0 +1,44 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if USE(SUMMIT)
++#include <libsoup/soup.h>
++
++namespace WebKit::SummitResponseCookies {
++
++// Our got-headers handler is connected before queuing the message. Soup's
++// jar hooks it at queue time. Take the cookies before that later handler,
++// releasing them only when response policy says to use the document.
++inline void hold(SoupMessage* message)
++{
++    auto* headers = soup_message_get_response_headers(message);
++    const char* request = soup_message_headers_get_one(headers, "Request-OTR");
++    if (g_strcmp0(request, "1") || !soup_message_headers_get_one(headers, "Set-Cookie")
++        || SOUP_STATUS_IS_REDIRECTION(soup_message_get_status(message))
++        || g_strcmp0(g_uri_get_scheme(soup_message_get_uri(message)), "https"))
++        return;
++    auto* cookies = soup_cookies_from_response(message);
++    soup_message_headers_remove(headers, "Set-Cookie");
++    g_object_set_data_full(G_OBJECT(message), "summit-otr-cookies", cookies, [](gpointer data) {
++        soup_cookies_free(static_cast<GSList*>(data));
++    });
++}
++
++inline void accept(SoupMessage* message, SoupSession* session)
++{
++    auto* cookies = static_cast<GSList*>(g_object_steal_data(G_OBJECT(message), "summit-otr-cookies"));
++    if (!cookies)
++        return;
++    auto* feature = soup_session_get_feature_for_message(session, SOUP_TYPE_COOKIE_JAR, message);
++    if (!feature || soup_cookie_jar_get_accept_policy(SOUP_COOKIE_JAR(feature)) == SOUP_COOKIE_JAR_ACCEPT_NEVER) {
++        soup_cookies_free(cookies);
++        return;
++    }
++    for (auto* item = cookies; item; item = item->next)
++        soup_cookie_jar_add_cookie_full(SOUP_COOKIE_JAR(feature), static_cast<SoupCookie*>(item->data),
++            soup_message_get_uri(message), soup_message_get_first_party(message));
++    g_slist_free(cookies);
++}
++
++}
++#endif
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e20b125047
@@ -158973,10 +159295,10 @@ index 0000000000000000000000000000000000000000..b7e61c20f49444f022e88f07ca5e0382
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b36ae45daef1bb5ab9b7d3b6613b902a19b14f62
+index 0000000000000000000000000000000000000000..a0ced1ba1a1a8bf59133b30114bdfea13d11021f
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,543 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -159324,6 +159646,10 @@ index 0000000000000000000000000000000000000000..b36ae45daef1bb5ab9b7d3b6613b902a
 +                kind = "hidden"_s;
 +            else if (notification == "summit:cookies"_s)
 +                kind = "cookies"_s;
++            else if (notification.startsWith("summit:read:"_s)) {
++                kind = "read"_s;
++                type = notification.substring(12);
++            }
 +            else if (notification.startsWith("summit:cloaked:"_s)) {
 +                kind = "cloaked"_s;
 +                cname = notification.substring(15);
@@ -159782,10 +160108,10 @@ index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..37c62119fc29751f8892f7b732deb228a4fe7829
+index 0000000000000000000000000000000000000000..6a7bb5216fb5a60fa158ea01a2d379c5e52fbc3a
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,274 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -159809,6 +160135,7 @@ index 0000000000000000000000000000000000000000..37c62119fc29751f8892f7b732deb228
 +#include <wtf/HashMap.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/glib/GUniquePtr.h>
++#include <wtf/text/MakeString.h>
 +#include <wtf/text/StringHash.h>
 +#include <wtf/text/WTFString.h>
 +
@@ -159862,6 +160189,9 @@ index 0000000000000000000000000000000000000000..37c62119fc29751f8892f7b732deb228
 +            break;
 +        name = name.substring(dot + 1);
 +    }
++    // "=host" is a familiarity exception (#517). It never covers subdomains.
++    if (auto exact = sites.find(makeString('=', host.convertToASCIILowercase())); exact != sites.end())
++        return exact->value > 0;
 +    auto fallback = sites.find("*"_s);
 +    return fallback != sites.end() && fallback->value > 0;
 +}
@@ -171991,10 +172321,20 @@ index 760f1c793394ed84889ad8683f8e47df792658e2..bcbb7588fca54b63711ed0e40bd74d62
  unsigned toWebKitWebExtensionError(unsigned apiError);
  unsigned toWebKitWebExtensionContextError(unsigned apiError);
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp b/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
-index 3c3e99df729510d88909de7865cf97b854ed6e6f..f10c8b3770127b785d3e20ffc34c6833b06cedd6 100644
+index 3c3e99df729510d88909de7865cf97b854ed6e6f..8da18e6ab02ed700626dd294bf33a632d5ed59b8 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
-@@ -4550,3 +4550,44 @@ void webkit_settings_set_show_on_screen_keyboard_on_view_focus(WebKitSettings* s
+@@ -64,6 +64,9 @@ struct _WebKitSettingsPrivate {
+     _WebKitSettingsPrivate()
+         : preferences(WebPreferences::create(String(), "WebKit2."_s, "WebKit2."_s))
+     {
++#if USE(SUMMIT)
++        preferences->setLocalNetworkAccessEnabled(true);
++#endif
+         defaultFontFamily = makeUTF8CString(preferences->standardFontFamily());
+         monospaceFontFamily = makeUTF8CString(preferences->fixedFontFamily());
+         serifFontFamily = makeUTF8CString(preferences->serifFontFamily());
+@@ -4550,3 +4553,44 @@ void webkit_settings_set_show_on_screen_keyboard_on_view_focus(WebKitSettings* s
      priv->preferences->setShowOnScreenKeyboardOnViewFocus(enabled);
      g_object_notify_by_pspec(G_OBJECT(settings), sObjProperties[PROP_SHOW_ON_SCREEN_KEYBOARD_ON_VIEW_FOCUS]);
  }
@@ -172040,7 +172380,7 @@ index 3c3e99df729510d88909de7865cf97b854ed6e6f..f10c8b3770127b785d3e20ffc34c6833
 +}
 +#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
-index b71bcd8207d294b9845574c09592fc41143f70cc..ef307ff52fd466f7718664405c1302f6e75add96 100644
+index b71bcd8207d294b9845574c09592fc41143f70cc..1feb3bd94b17c187cd5a9250335cb2744745d12d 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
 @@ -19,6 +19,9 @@
@@ -172053,7 +172393,15 @@ index b71bcd8207d294b9845574c09592fc41143f70cc..ef307ff52fd466f7718664405c1302f6
  
  #include "APIPageConfiguration.h"
  #include "APIUIClient.h"
-@@ -47,6 +50,10 @@
+@@ -42,11 +45,18 @@
+ #include "WebPageProxy.h"
+ #include "WebProcessProxy.h"
+ #include "WebsiteDataStore.h"
++#if USE(SUMMIT)
++#include <WebCore/IPAddressSpace.h>
++#endif
+ #include <WebCore/OrganizationStorageAccessPromptQuirk.h>
+ #include <wtf/glib/GRefPtr.h>
  #include <wtf/glib/GWeakPtr.h>
  #include <wtf/glib/RunLoopSourcePriority.h>
  
@@ -172064,7 +172412,52 @@ index b71bcd8207d294b9845574c09592fc41143f70cc..ef307ff52fd466f7718664405c1302f6
  #if PLATFORM(GTK)
  #include "Display.h"
  #include "GtkUtilities.h"
-@@ -234,6 +241,15 @@ private:
+@@ -55,6 +65,44 @@
+ 
+ using namespace WebKit;
+ 
++#if USE(SUMMIT)
++// A private GLib permission request so embedders can use their existing
++// permission-request signal and answer asynchronously. Dropping it denies.
++struct SummitNetworkPermission {
++    GObject parent;
++    CompletionHandler<void(bool)>* reply;
++};
++struct SummitNetworkPermissionClass {
++    GObjectClass parent;
++};
++
++static void answerSummitNetworkPermission(WebKitPermissionRequest* request, bool allow)
++{
++    auto& permission = *reinterpret_cast<SummitNetworkPermission*>(request);
++    if (auto reply = std::unique_ptr<CompletionHandler<void(bool)>>(std::exchange(permission.reply, nullptr)))
++        (*reply)(allow);
++}
++
++static void summitNetworkPermissionInterfaceInit(WebKitPermissionRequestInterface* iface)
++{
++    iface->allow = [](WebKitPermissionRequest* request) { answerSummitNetworkPermission(request, true); };
++    iface->deny = [](WebKitPermissionRequest* request) { answerSummitNetworkPermission(request, false); };
++}
++
++G_DEFINE_TYPE_WITH_CODE(SummitNetworkPermission, summit_network_permission, G_TYPE_OBJECT,
++    G_IMPLEMENT_INTERFACE(WEBKIT_TYPE_PERMISSION_REQUEST, summitNetworkPermissionInterfaceInit))
++
++static void summit_network_permission_init(SummitNetworkPermission*) { }
++
++static void summit_network_permission_class_init(SummitNetworkPermissionClass* klass)
++{
++    G_OBJECT_CLASS(klass)->dispose = [](GObject* object) {
++        answerSummitNetworkPermission(WEBKIT_PERMISSION_REQUEST(object), false);
++        G_OBJECT_CLASS(summit_network_permission_parent_class)->dispose(object);
++    };
++}
++#endif
++
+ class UIClient;
+ 
+ namespace WTF {
+@@ -234,6 +282,15 @@ private:
  #endif
              return;
          }
@@ -172080,7 +172473,27 @@ index b71bcd8207d294b9845574c09592fc41143f70cc..ef307ff52fd466f7718664405c1302f6
  #endif // PLATFORM(GTK)
  
          auto* windowProperties = webkit_web_view_get_window_properties(m_webView);
-@@ -338,6 +354,14 @@ private:
+@@ -287,6 +344,19 @@ private:
+         return true;
+     }
+ 
++#if USE(SUMMIT)
++    void decidePolicyForLocalNetworkAccessPermissionRequest(WebPageProxy&, API::SecurityOrigin&, API::SecurityOrigin&,
++        WebCore::IPAddressSpace space, CompletionHandler<void(bool)>&& completionHandler) final
++    {
++        auto* request = static_cast<SummitNetworkPermission*>(g_object_new(summit_network_permission_get_type(), nullptr));
++        request->reply = new CompletionHandler<void(bool)>(WTF::move(completionHandler));
++        const char* kind = space == WebCore::IPAddressSpace::Loopback ? "loopback-network" : "local-network";
++        g_object_set_data_full(G_OBJECT(request), "summit-network-permission", g_strdup(kind), g_free);
++        webkitWebViewMakePermissionRequest(m_webView, WEBKIT_PERMISSION_REQUEST(request));
++        g_object_unref(request);
++    }
++#endif
++
+     void decidePolicyForGeolocationPermissionRequest(WebPageProxy&, WebFrameProxy&, const WebKit::FrameInfoData&, Function<void(bool)>& completionHandler) final
+     {
+         GRefPtr<WebKitGeolocationPermissionRequest> geolocationPermissionRequest = adoptGRef(webkitGeolocationPermissionRequestCreate(GeolocationPermissionRequest::create(std::exchange(completionHandler, nullptr)).ptr()));
+@@ -338,6 +408,14 @@ private:
          completionHandler();
      }
  #endif
@@ -224550,10 +224963,10 @@ index 0000000000000000000000000000000000000000..b61c026df8f411f542d9b914fd8daed1
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPrivacyControllerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPrivacyControllerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff81a697792f8f05cab2bec28fb3fa55dffc7a83
+index 0000000000000000000000000000000000000000..5ee28d3cd2bb24e7ad9bd3db467c686402e8e6e4
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPrivacyControllerHaiku.cpp
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,337 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionPrivacyControllerHaiku.h"
@@ -224669,6 +225082,12 @@ index 0000000000000000000000000000000000000000..ff81a697792f8f05cab2bec28fb3fa55
 +{
 +    if (webExtensionPrivacySettingIsReadOnlyHaiku(setting))
 +        return false;
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // WPE hosts opt into the browser settings they actually implement.
++    if (webExtensionPrivacySettingIsAppliedByBrowserHaiku(setting)
++        && !browserPrivacyDefaults().contains(webExtensionPrivacySettingNameHaiku(setting)))
++        return false;
++#endif
 +    // The browser applies these: only when it listens for them.
 +    return !webExtensionPrivacySettingIsAppliedByBrowserHaiku(setting) || !!browserPrivacyHandler();
 +}
@@ -228096,10 +228515,10 @@ index 0000000000000000000000000000000000000000..6cd27567f6d89091ea731698398b161c
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b0ceecdc87ad7a8be3dd59e2ee49d5925ce4778
+index 0000000000000000000000000000000000000000..4237925a634308f71e1ad42054b23a919e6a8ba5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,87 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -228145,6 +228564,7 @@ index 0000000000000000000000000000000000000000..3b0ceecdc87ad7a8be3dd59e2ee49d59
 +// browser target: "regular" and "private" (the controlling extension's value
 +// as JSON, empty for none) and "regular_extension", "private_extension".
 +static constexpr uint32_t summitProxyChangedWPE = 'wxpx';
++static constexpr uint32_t summitPrivacyChangedWPE = 'wxpv';
 +// The containers changed (webkit_summit_extensions_set_containers): "event"
 +// (created, updated, removed) and "container", as air/OS's
 +// B_WEBKIT_CONTAINERS_CHANGED.
@@ -228730,10 +229150,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c642c40121a6527fbfef4c763c83ba2b9ba64756
+index 0000000000000000000000000000000000000000..057d1964c2631409fa8956a4872c639fb11e6b89
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,809 @@
+@@ -0,0 +1,822 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -229062,6 +229482,19 @@ index 0000000000000000000000000000000000000000..c642c40121a6527fbfef4c763c83ba2b
 +    auto identifier = numberFrom(request, "id"_s);
 +    NativeBrowserTarget reply { replyTarget };
 +
++#if USE(SUMMIT)
++    if (op == "webRTCPolicy"_s) {
++        Ref defaults = JSON::Object::create();
++        defaults->setString("network.webRTCIPHandlingPolicy"_s, request.getString("value"_s));
++        setExtensionPrivacyDefaultsHaiku(defaults->toJSONString());
++        setExtensionPrivacyHandlerHaiku([](const String& regularJSON, const String& privateJSON) {
++            NativeBrowserCommand message(summitPrivacyChangedWPE);
++            if (message.AddString("regular", regularJSON) == B_OK && message.AddString("private", privateJSON) == B_OK)
++                NativeBrowserTarget { browserTarget }.SendMessage(&message);
++        });
++        return "{}"_s;
++    }
++#endif
 +    if (op == "prepare"_s) {
 +        // BWebKitContext::PrepareExtension: unpacks and checks a package
 +        // (directory, .xpi, .crx or .zip); the reply names a token to load.
@@ -251988,10 +252421,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f80eb01d9878730c411446e338f1c8973f83e487
+index 0000000000000000000000000000000000000000..2627b7b614752587cd0c1774915841f08354a0da
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4441 @@
+@@ -0,0 +1,4446 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -253314,7 +253747,12 @@ index 0000000000000000000000000000000000000000..f80eb01d9878730c411446e338f1c897
 +            cookieNoticesShown = policyFor("cookie-notices"_s) == 0;
 +            annoyancesShown = policyFor("annoyances"_s) == 0;
 +            scriptsOff = state->context->sitePolicyForHost("javascript"_s, host) == 0;
-+            hardened = policyFor("hardened"_s) == 1;
++            // Explicit choices include subdomains. A familiar host's
++            // exception is exact, falling back to the session default.
++            auto hardening = state->context->sitePolicyForHost("hardened"_s, host);
++            if (!hardening)
++                hardening = state->context->sitePolicy("hardened"_s, makeString('=', host));
++            hardened = hardening == 1;
 +            // "*": HTTPS-Only mode for every site (#343); a site's own 0 is
 +            // the user's Continue to its http pages. Never for this
 +            // computer, the local network (private addresses, .local,
@@ -302699,7 +303137,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b3149552071a32 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..c6cb29eaae0954bed72e4dcd2dc68a5896f4bf8a 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -303110,7 +303548,18 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5790,7 +6023,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5761,7 +5994,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+     if (originalDocumentIsolationPolicyEnabled)
+         settings.setDocumentIsolationPolicyEnabled(true);
+ 
+-#if PLATFORM(COCOA)
++    // Summit uses the same SHA-256 allowlist before handing downloaded
++    // fonts to the platform parser. Keep an explicit ban in effect.
++#if PLATFORM(COCOA) || USE(SUMMIT)
+     if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
+         auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
+ #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
+@@ -5790,7 +6025,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -303119,7 +303568,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6254,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,10 +6256,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -303135,7 +303584,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -6950,6 +7184,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -6950,6 +7186,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -303176,7 +303625,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -8277,6 +8545,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8547,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -303190,7 +303639,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8896,6 +9171,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9173,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -303204,7 +303653,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9241,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9243,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -303220,7 +303669,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9771,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9773,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -308507,10 +308956,10 @@ index 0000000000000000000000000000000000000000..a150bd67553ae6f1864c655cd04be661
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..edacff7d70b3e516d8248c48154da9e67e077529
+index 0000000000000000000000000000000000000000..3d58a8cf50a2262cfcf737eef350d3f31230e154
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,341 @@
 +/*
 + * Copyright (C) 2014,2019 Haiku, Inc.
 + *
@@ -308572,6 +309021,8 @@ index 0000000000000000000000000000000000000000..edacff7d70b3e516d8248c48154da9e6
 +#include <wtf/Assertions.h>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/RunLoop.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/TimeZone.h>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
@@ -308825,6 +309276,16 @@ index 0000000000000000000000000000000000000000..edacff7d70b3e516d8248c48154da9e6
 +        // languages again when it is turned off. Pages that are open get a
 +        // languagechange event.
 +        bool blendIn = settings && settings->blendsInHaiku();
++        static NeverDestroyed<String> lastZone;
++        String zone = blendIn ? settings->exitTimeZoneHaiku() : String();
++        if (zone != lastZone.get()) {
++            if (!setTimeZoneOverride(zone)) {
++                zone = { };
++                setTimeZoneOverride(zone);
++            }
++            lastZone.get() = zone;
++            WTF::timeZoneDidChange();
++        }
 +        if (blendIn != blendsIn) {
 +            blendsIn = blendIn;
 +            overrideUserPreferredLanguages(blendIn ? Vector<String> { "en-US"_s } : Vector<String> { });
@@ -308842,10 +309303,10 @@ index 0000000000000000000000000000000000000000..edacff7d70b3e516d8248c48154da9e6
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6c548cac23f6fae155c454eeee1e4cb53b43eedc
+index 0000000000000000000000000000000000000000..ddd25335a71e109ae6888788d16cd8754e240293
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,162 @@
 +/*
 + * Copyright 2014,2019 Haiku, Inc.
 + *
@@ -308886,6 +309347,11 @@ index 0000000000000000000000000000000000000000..6c548cac23f6fae155c454eeee1e4cb5
 +#include <cstdlib>
 +#include <cstring>
 +#include <netdb.h>
++#if USE(SUMMIT)
++#include <grp.h>
++#include <pwd.h>
++#include <unistd.h>
++#endif
 +
 +#if USE(SKIA)
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
@@ -308959,8 +309425,41 @@ index 0000000000000000000000000000000000000000..6c548cac23f6fae155c454eeee1e4cb5
 +    std::unique_ptr<BApplication> m_application;
 +};
 +
++#if USE(SUMMIT)
++// Only the air/OS browser package requests this account. The engine is
++// also used by other applications and on stock Haiku.
++static bool enterWebAccount()
++{
++    if (!std::getenv("SUMMIT_REQUIRE_WEB_USER"))
++        return true;
++    auto* account = getpwnam("summitweb");
++    if (!account)
++        return false;
++    const uid_t uid = account->pw_uid;
++    const gid_t gid = account->pw_gid;
++    auto* group = getgrnam("summitweb");
++    if (!uid || !gid || !group || group->gr_gid != gid)
++        return false;
++    if (setgroups(0, nullptr) || setgid(gid) || setuid(uid))
++        return false;
++    uid_t realUser, effectiveUser, savedUser;
++    gid_t realGroup, effectiveGroup, savedGroup;
++    return !getresuid(&realUser, &effectiveUser, &savedUser)
++        && !getresgid(&realGroup, &effectiveGroup, &savedGroup)
++        && realUser == uid && effectiveUser == uid && savedUser == uid
++        && realGroup == gid && effectiveGroup == gid && savedGroup == gid
++        && !getgroups(0, nullptr);
++}
++#endif
++
 +int WebProcessMain(int argc, char** argv)
 +{
++#if USE(SUMMIT)
++    if (!enterWebAccount()) {
++        std::fputs("Summit: cannot start the web process as summitweb. Check the Summit package installation.\n", stderr);
++        return EXIT_FAILURE;
++    }
++#endif
 +    // Haiku's exit() also destroys main-thread pthread data. WebCore keeps
 +    // process-wide timers and caches alive until process termination; their
 +    // TLS teardown can recreate ThreadGlobalData during font destruction.

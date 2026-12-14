@@ -1,0 +1,26 @@
+--- a/libsoup/soup-session.c
++++ b/libsoup/soup-session.c
+@@ -1483,6 +1483,13 @@
+ 	}
+ 
+ 	soup_message_starting (item->msg);
++        /* A starting handler can veto the connected peer. HTTP/2 queues
++         * HEADERS immediately, before the first cancellable I/O operation. */
++        if (item->state == SOUP_MESSAGE_RUNNING &&
++            !item->error && g_cancellable_set_error_if_cancelled (item->cancellable, &item->error)) {
++                item->state = SOUP_MESSAGE_FINISHING;
++                return;
++        }
+ 	if (item->state == SOUP_MESSAGE_RUNNING)
+                 soup_message_send_item (item->msg, item, completion_cb, item);
+ }
+@@ -1858,6 +1865,9 @@
+ 			soup_session_send_queue_item (session, item,
+ 						      (SoupMessageIOCompletionFn)message_completed);
+ 
++                        if (item->state == SOUP_MESSAGE_FINISHING)
++                                break;
++
+ 			if (item->async)
+ 				async_send_request_running (session, item);
+ 			return;
