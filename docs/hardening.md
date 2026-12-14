@@ -118,6 +118,22 @@ network process gets the cache directory too. On air/OS a web process still
 runs unconfined and could write the files itself; that closes with the web
 process sandbox (#453), which the cache no longer stands in the way of.
 
+## Renderer account on air/OS (#522)
+
+The Summit package declares the `summitweb` user and group in
+`resources/Summit.WebUser`. The matching air/OS recipe in airos-ci sets
+`SUMMIT_WEB_USER` and installs read-only fonts under
+`/boot/system/data/Summit/Fonts`. Package installation assigns the IDs.
+The browser requires a private profile directory and requests the account
+before starting WebKit. The web process clears supplementary groups,
+drops group and user privileges and checks the real, effective and saved
+IDs. Failure stops that process. Stock Haiku builds skip this step.
+
+This limits filesystem access. It leaves IPC and device access in place.
+Before deploying, check the packaged browser on air/OS with WebGL, video,
+a WebRTC call, extensions, downloads and printing. Check the renderer IDs,
+profile access and system key store permissions on the installed image.
+
 ## Hardened mode (#456)
 
 Lockdown Mode, as Safari's, for one site (shield panel › "Hardened mode"), for
@@ -143,6 +159,12 @@ default** on every platform. Linux engines are built without it
 (`SummitWebPagePreferences.cpp`, `webgpu.md`): pages would drive the Vulkan
 driver from the web process (no GPU process, #475), and upstream ships WebGPU
 only on Apple platforms. WebGL stays on outside hardened mode.
+
+The optional unfamiliar-sites mode (#517) uses the normal profile's
+bookmarks and history. A bookmark or visits on two distinct UTC dates
+make a host familiar. Reloads on the same day count once. The automatic
+exception covers only that host. Explicit shield choices take precedence.
+Private visits do not add to the history used for this decision.
 
 Hardened pages on air/OS and WPE use WebKit's `Restricted` font policy
 (#518). WebKit checks the SHA-256 of the downloaded bytes against the

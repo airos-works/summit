@@ -15,6 +15,13 @@ runs in a private hidden WebKit view with a self-only content security policy;
 the native downloader fetches only the selected model files. Downloads can be
 cancelled, and partial or unverifiable files are never used.
 
+With Blend in on air/OS or Linux (#521), a page that would normally
+get a translation offer translates automatically when the whole route
+is cached. The target comes from Summit or the system locale. If any
+model is missing, the offer stays available. Disabling offers or excluding
+the site or language still works. Existing always-translate rules keep
+their own download behaviour.
+
 The pinned registry has Mozilla's Firefox Translations models: 57 languages
 to and from English (#334, below). Pairs without
 a direct model use English as an intermediate language when both directions

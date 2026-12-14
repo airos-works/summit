@@ -446,10 +446,10 @@ profile format matches the compiler's.
 - **Hardened mode** (#519, #456; as air/OS and Linux): WebKit's Lockdown
   Mode for a site's pages, in web processes of their own started without the
   JavaScript JIT and WebAssembly (and without WebGL, WebGPU, Web Audio and
-  the other features Lockdown Mode turns off). Off by default; Settings ›
-  Privacy › *Hardened mode on every site*, and a switch in each site's shield
-  (normal tabs; private tabs follow the saved choices). The profile's
-  `hardenedEverywhere` and each site's `hardened` / `hardenedOff` are shared
+  the other features Lockdown Mode turns off). Settings › Privacy offers
+  per-site choices (the default), unfamiliar sites or every site. The shield
+  overrides this choice for a site. Private tabs follow the saved choices.
+  The profile's `hardenUnfamiliar`, `hardenedEverywhere` and each site's `hardened` / `hardenedOff` are shared
   with air/OS and Linux; `Hardened.kt` gives them to each context
   (`webkit_summit_hardened_set_site_policy`, through `FingerprintingJni.cpp`),
   and the engine applies them to main-frame http(s) navigations
@@ -594,8 +594,9 @@ profile format matches the compiler's.
   `rel=prefetch` was fetched with the switch on, neither with it off; an
   `<a ping>` click sent no ping.
 - **WebRTC addresses** (#339): host candidates are mDNS names
-  (`<uuid>.local`), so pages do not learn the local address. The Settings
-  choice air/OS has needs a WPE setting for the engine's uint32 policy: #543.
+  (`<uuid>.local`), so pages do not learn the local address. Settings › Privacy › *WebRTC may use* sets
+  the policy for new calls. An extension's `privacy.network.webRTCIPHandlingPolicy`
+  takes precedence (#543). Tor keeps WebRTC off.
 - **Privacy statistics** (#342, core `PrivacyStats`, as air/OS's and
   Linux's): the blocker's events on normal tabs' pages (blocked, stand-ins,
   uncloaked trackers; not cookie notices or annoyances), refused cross-site
@@ -606,18 +607,35 @@ profile format matches the compiler's.
   `showPrivacyStats`, also Settings › *Show privacy statistics on new
   tabs*); the report lists the totals, most-seen trackers and the sites with
   the most trackers. Clear Browsing Data with history forgets the days the
-  range touches; Forget This Site its rows. The fingerprinting ledger (#471)
-  needs the WPE blocker to forward read events: #545.
+  range touches; Forget This Site its rows. The shield lists the sites
+  and surfaces the page's scripts read. The report counts fingerprinting
+  attempts in normal tabs (#545).
 - **Off the record** (#345): a normal tab's navigation (link, typed, from
   another app) to a site on Brave's Request-OTR list (`resources/request-otr`
   as assets, plus `profile/request-otr.json`) shows *Visit Off the Record?*
   before its request, under `about:blank#off-the-record` so that nothing
-  records the site. *Visit Off the Record* opens it in a private tab (the
-  normal tab goes back, or closes when it was opened for it); *Visit
-  Normally* goes on and does not ask again for the site until the process
-  ends. Not done: the `Request-OTR` response header, a session per visit
-  (private tabs share one) and Reload Off the Record: #546. Local-network
-  prompts (#340) need the engine: #544.
+  records the site. The same question appears before committing a
+  main-frame HTTPS GET response with `Request-OTR: 1`. Summit discards
+  that response and its cookies. *Visit Normally* requests it again and
+  remembers the choice until quit. *Visit Off the Record* and *Reload Off
+  the Record* use a new ephemeral context per visit. The address field
+  shows the visit, which ends when its last tab leaves or closes (#546).
+- **Containers and profiles** (#548). Open a Work, Shopping or Banking tab
+  from the menu or a link. Each has its own persistent site data and
+  cache within the profile. Settings › Profile › Manage creates profiles.
+  Switching saves the session and quits. The next launch uses the chosen
+  profile's history, bookmarks, extensions and site data.
+- **Local network access** (#544). The HTTP loader checks the connected
+  peer before sending the request. LAN and loopback have separate site
+  permissions. Rebuild the Cerbero libsoup recipe for the pre-send check
+  on reused HTTP/2 connections. Run `tools/android/test-network.sh` on the
+  x86_64 emulator to check what reaches the server.
+- **Blend in** (#549). With fingerprinting protection enabled, the switch
+  selects US English for requests. Android already uses a reduced mobile
+  user agent. Tor uses UTC. Android has no integrated VPN exit feed or
+  local page translation.
+- **Block Element** (#547). Touch an element, adjust the selection and
+  preview the page before saving the rule in My Filters.
 - **Updates** (#481): side-loaded release builds look at the
   `latest-android` release once a day (Settings › Security › *Check for
   updates*) and offer a newer build in the page menu, which opens the

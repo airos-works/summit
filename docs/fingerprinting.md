@@ -401,8 +401,10 @@ for installed font names (#565–572).
 - Glyphs that none of a page's fonts has still come from any installed font
   (system fallback), as in Safari. A script that measures rare characters can
   still learn something about the fonts installed.
-- `devicePixelRatio`, the time zone and the window size are real values, as in
-  Brave and Safari.
+- `devicePixelRatio` and window size retain their real values. On air/OS,
+  Summit bundles Liberation Sans, Serif and Mono for Arial and Helvetica,
+  Times and Times New Roman, and Courier and Courier New (#532). Matching
+  their metrics does not reproduce the full set of fonts on a Mac.
 - Summit's own user agent says Haiku. **Blend in** (#465, off by default,
   under the protection switch; always in Tor windows) gives protected pages
   Safari's user agent on macOS instead, and `platform` (`MacIntel`) follows
@@ -433,11 +435,16 @@ for installed font names (#565–572).
   excepted from protection too, since the language belongs to the session's
   web processes (`"blendIn"` in the session's network settings:
   `WebProcess::setNetworkSettingsHaiku`, `CurlRequest`). Turning it off gives
-  open pages a `languagechange` event and the user's languages back. Pages
-  are not translated automatically: the per-page translation offer stays as
-  it is (#521, future). The exit country's time zone with the VPN is #520
-  (future). Linux has Blend in too (#472, docs/linux.md "Blend in");
-  Android has none.
+  open pages a `languagechange` event and the user's languages back. On air/OS
+  and Linux, local translation can run automatically when the models are
+  installed (#521, `page-translation.md`). Android has the language switch.
+- **Exit time zone** (#520). With Blend in active on air/OS, a connected
+  VPN supplies the country and city. A manual proxy uses the country code
+  entered in Preferences. Summit maps those values locally to IANA zones,
+  using a single default for each country when the city is unknown. For
+  countries with several zones, that default can be wrong. A missing or
+  unknown country leaves the system zone in place. Tor keeps UTC. This
+  setting applies to the session, including sites with shield exceptions.
 - **Blend in hides what Safari lacks** (#539): a page that blends in has no
   WebUSB, WebHID or Web Bluetooth (`navigator.usb`, `.hid`, `.bluetooth`
   and every `USB*`, `HID*`, `Bluetooth*` interface) and no Generic Sensor

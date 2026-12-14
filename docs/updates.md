@@ -270,3 +270,24 @@ said it was up to date. The machine's 1.4 GB boot volume has too little
 free space for the downloads, so its `/boot/system/cache/tmp` pointed to the
 data disk for the test. This test found the R1/beta6 `posix_spawn` failure
 and the MCP port held by leftover processes, both fixed above.
+
+## Runtime list mirror (#526)
+
+Publication is disabled. `ListSigningKeys()` in `src/core/ListsManifest.h`
+is empty, so browsers keep fetching directly from the publishers.
+The scheduled job also requires the repository variable
+`SUMMIT_LIST_MIRROR` to equal `enabled`.
+
+Before enabling it, review the catalogue's redistribution terms, provision
+a separate online minisign key at `/data2/signing/summit-lists.key` on
+`airos-summit`, pin its public key in `ListSigningKeys()`, and create an
+empty `lists` release. Keep the software release key separate. To exercise
+the download and parser checks without signing or uploading, run
+`python3 tools/lists/mirror.py BUILD/summit_list_check` after building
+the helper.
+
+The six-hour job preserves a failed list's previous expiry. It uploads
+the assets and signature before replacing the manifest. Clients verify
+the signature, reject rollback and check each asset's size and SHA-256.
+An unavailable mirror or a list older than seven days permits a publisher
+fetch. An authentication failure keeps the last good local copy.

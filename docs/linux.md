@@ -449,6 +449,13 @@ certificate exceptions and bounce tracking protection.
   change and at quit. Clear History removes the days of its range (and all of
   them when history is cleared on quit), Forget This Site the site's rows.
   `summit:` is a local scheme: web pages can neither link to nor load it.
+- **Local network access** (#544). Public sites need separate permission
+  for HTTP requests to the LAN and loopback. Build dependencies and
+  packages together. Summit ships libsoup 3.6.6 with the same cancellation
+  patch as Android so a request stopped on a reused HTTP/2 connection
+  cannot send headers before the site has permission.
+- **Read by scripts** (#545). The shield lists the script sites and the
+  surfaces read on this page. The list resets on navigation.
 - **Preloading and WebRTC** (#416, #339; Preferences › Privacy › Security),
   as air/OS's: "Preload pages and connect to sites ahead of time" (one
   switch for rel=prefetch, speculation rules and rel=preconnect; never in
