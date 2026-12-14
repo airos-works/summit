@@ -172,6 +172,26 @@ Three things about the nightly shaped the build:
   9 November, x86_64 included, has the same kernel; air/OS's kernel does not.
 - **It has no zstd**: the packages for it are zlib-compressed.
 
+### Loader checks before publication
+
+The air/OS and Haiku package builds run
+[`check-haiku-loader.py`](../tools/release/check-haiku-loader.py) on each
+staging tree after stripping and setting library search paths. A failure
+stops the package before it reaches the package pool or the rolling release.
+To repeat the checks on an extracted package, run
+`python3 tools/release/check-haiku-loader.py arm64 PATH_TO_EXTRACTION`
+with GNU binutils installed. Use `x86_64` for the Intel build.
+
+- Haiku limits the unused space between loadable ELF segments. The test
+  counts gaps after page rounding, including the segment that `patchelf`
+  can add when setting an RPATH. On arm64 the limit is 128 KiB. Exceeding
+  it prevented the loader from mapping libxml2 and other libraries (#563).
+- The pinned arm64 nightly has newer menu APIs than R1/beta6. Summit uses
+  the earlier menu declarations, which the nightly still supports. The test
+  rejects imports of the newer constructors, shortcut methods and
+  `BMenu::SetFont`, including references from subclass vtables that kept
+  Summit from starting on RenkusOS (#564).
+
 ### What was checked on the arm64 nightly
 
 The CI packages of Summit cc0e3fbb with these changes
