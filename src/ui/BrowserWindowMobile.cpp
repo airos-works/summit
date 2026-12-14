@@ -170,7 +170,8 @@ MetalButton* GlyphButton(const char* name, Glyph glyph, uint32 what, const char*
 // A copy of a picture scaled to fit width (keeping its aspect).
 BBitmap* ScaledCopy(const BBitmap& source, float width)
 {
-    const BRect from = source.Bounds();
+    // BView expects zero-based source coordinates even for a screen subrectangle.
+    const BRect from = source.Bounds().OffsetToCopy(B_ORIGIN);
     if (!from.IsValid()) return nullptr;
     const float scale = std::min(1.0f, width / (from.Width() + 1));
     const BRect to(0, 0, std::max(1.0f, floorf((from.Width() + 1) * scale)) - 1,
@@ -179,13 +180,15 @@ BBitmap* ScaledCopy(const BBitmap& source, float width)
     if (scaled->InitCheck() != B_OK) { delete scaled; return nullptr; }
     auto* view = new BView(to, "scale", B_FOLLOW_NONE, 0);
     scaled->AddChild(view);
-    if (scaled->Lock()) {
+    const bool locked = scaled->Lock();
+    if (locked) {
         view->DrawBitmap(&source, from, to, B_FILTER_BITMAP_BILINEAR);
         view->Sync();
         scaled->Unlock();
     }
     scaled->RemoveChild(view);
     delete view;
+    if (!locked) { delete scaled; return nullptr; }
     return scaled;
 }
 
@@ -464,6 +467,10 @@ void BrowserWindow::SetMobileView(bool mobile)
         SetSizeLimits(280, 10000, 150, 10000);
     } else {
         ShowMobilePanel(kPagePanel);
+        for (auto& tab : fTabs) {
+            tab.picture.reset();
+            tab.pictureURL.clear();
+        }
         ui.top->Hide();
         if (!ui.tabBar->IsHidden(ui.tabBar)) ui.tabBar->Hide();
         if (!ui.bottom->IsHidden(ui.bottom)) ui.bottom->Hide();
@@ -503,7 +510,11 @@ void BrowserWindow::ShowMobilePanel(int32 panel)
 #else
     BView* content = fPages;
 #endif
-    if (panel != kPagePanel && ui.panel == kPagePanel)
+    if (ui.panel == kTabsPanel && panel != kTabsPanel) {
+        ui.grid->RemoveCards();
+        ui.cards.clear();
+    }
+    if (panel == kTabsPanel && ui.panel == kPagePanel)
         if (auto* tab = ActiveTab()) CaptureTabPicture(*tab);
     ui.panel = panel;
     const bool page = panel == kPagePanel || !fMobile;
@@ -547,7 +558,7 @@ void BrowserWindow::ShowMobilePanel(int32 panel)
 
 void BrowserWindow::CaptureTabPicture(Tab& tab)
 {
-    if (!fMobile || !tab.view || tab.view->IsHidden(tab.view) || !tab.view->Window() || IsMinimized()) return;
+    if (!fMobile || fMobileUI.panel != kPagePanel || !tab.view || tab.view->IsHidden(tab.view) || !tab.view->Window() || IsMinimized()) return;
 #if SUMMIT_MODERN_WEBKIT
     // A page that has only just come on show may not have been drawn yet.
     if (tab.lastSelected && system_time() - tab.lastSelected < 700000) return;
@@ -561,13 +572,6 @@ void BrowserWindow::CaptureTabPicture(Tab& tab)
         BBitmap* shot = nullptr;
         BRect area = tab.view->ConvertToScreen(tab.view->Bounds()) & screen.Frame();
         if (area.IsValid() && screen.GetBitmap(&shot, false, &area) == B_OK) frame.reset(shot);
-        // The screen's picture keeps its place on the screen as its bounds.
-        if (frame && frame->Bounds().LeftTop() != B_ORIGIN) {
-            auto* origin = new BBitmap(frame->Bounds().OffsetToCopy(B_ORIGIN), frame->ColorSpace());
-            if (origin->InitCheck() == B_OK && origin->BitsLength() == frame->BitsLength())
-                memcpy(origin->Bits(), frame->Bits(), frame->BitsLength());
-            frame.reset(origin);
-        }
     }
 #if SUMMIT_MODERN_WEBKIT
     if (!frame || IsBlank(*frame)) frame.reset(tab.view->CopyPresentedFrame());
@@ -581,7 +585,28 @@ void BrowserWindow::CaptureTabPicture(Tab& tab)
             p[0], p[1], p[2], p[3], p[mid], p[mid + 1], p[mid + 2], p[mid + 3], IsActive(), IsFront());
     }
     if (!frame) return;
-    if (BBitmap* scaled = ScaledCopy(*frame, kPictureWidth)) tab.picture.reset(scaled);
+    std::shared_ptr<BBitmap> picture(ScaledCopy(*frame, kPictureWidth));
+    if (!picture) return;
+    tab.picture = std::move(picture);
+    tab.pictureURL = tab.url;
+    tab.pictureOrder = ++fMobileUI.pictureOrder;
+
+    // CardGrid copies its inputs while visible, so cap each set at 8 MiB.
+    constexpr int64 budget = 8 * 1024 * 1024;
+    int64 bytes = 0;
+    for (const auto& page : fTabs)
+        if (page.picture) bytes += page.picture->BitsLength();
+    while (bytes > budget) {
+        Tab* oldest = nullptr;
+        for (auto& page : fTabs)
+            if (page.picture && (!oldest || page.pictureOrder < oldest->pictureOrder)) oldest = &page;
+        if (!oldest) break;
+        bytes -= oldest->picture->BitsLength();
+        oldest->picture.reset();
+        oldest->pictureURL.clear();
+    }
+    if (std::getenv("SUMMIT_MOBILE_TRACE"))
+        fprintf(stderr, "mobile previews: %lld bytes retained\n", (long long)bytes);
 }
 
 void BrowserWindow::MobileToast(const char* text)
@@ -640,11 +665,12 @@ void BrowserWindow::RefreshMobileEditing()
 void BrowserWindow::RefreshMobileTabs()
 {
     auto& ui = fMobileUI;
+    if (!fMobile || ui.panel != kTabsPanel) return;
     const bool showPrivate = fPrivate || ui.privateShown;
     ui.tabMode->Select(showPrivate ? 1 : 0);
-    ui.grid->RemoveCards();
-    ui.grid->SetEmptyText(nullptr);
     if (showPrivate && !fPrivate) {
+        ui.grid->RemoveCards();
+        ui.cards.clear();
         // No private window yet: what one is, and New Tab opens it.
         ui.grid->SetEmptyText("Private Browsing\nPages you open in private tabs leave no history, cookies or site data "
             "behind when you close them.\nBookmarks you make and files you download are kept.", B_GLYPH_PRIVATE);
@@ -653,10 +679,25 @@ void BrowserWindow::RefreshMobileTabs()
     }
     const BRect pages = ui.panels->Bounds();
     if (pages.IsValid() && pages.Width() > 0) ui.grid->SetAspect(pages.Height() / pages.Width());
+    ui.grid->SetEmptyText(nullptr);
+    std::vector<MobileChrome::Card> cards;
+    cards.reserve(fTabs.size());
     for (const auto& tab : fTabs) {
         std::string title = tab.ShownTitle();
         if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New Tab" : HostOf(tab.url);
-        ui.grid->AddCard(tab.id, title.c_str(), tab.picture.get(), tab.errorView ? nullptr : fFavicons->Icon(tab.url));
+        const auto picture = tab.picture && tab.pictureURL == tab.url && !tab.errorView ? tab.pictureOrder : 0;
+        cards.push_back({tab.id, std::move(title), tab.url, picture, tab.errorView != nullptr});
+    }
+    // Progress and selection changes need no new bitmaps or card layout.
+    if (cards != ui.cards || ui.iconChanges != fFavicons->Changes()) {
+        ui.grid->RemoveCards();
+        for (size_t i = 0; i < cards.size(); ++i) {
+            const auto& card = cards[i];
+            ui.grid->AddCard(card.id, card.title.c_str(), card.picture ? fTabs[i].picture.get() : nullptr,
+                card.error ? nullptr : fFavicons->Icon(card.url));
+        }
+        ui.cards = std::move(cards);
+        ui.iconChanges = fFavicons->Changes();
     }
     ui.grid->SetSelected(fSelected);
     ui.closeAll->SetEnabled(!fTabs.empty());

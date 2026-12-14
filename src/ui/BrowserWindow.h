@@ -379,6 +379,8 @@ private:
         // the tab was last on show, and whether the page asked for the
         // desktop site (the desktop user agent) rather than the mobile one.
         std::shared_ptr<BBitmap> picture;
+        std::string pictureURL;
+        uint64_t pictureOrder = 0;
         bool desktopSite = false;
         // The page area says why the last page could not be loaded (#89):
         // the view, the address that failed and what the page and tab are
@@ -1607,6 +1609,16 @@ private:
         BView* tabsPanel = nullptr;
         BMobileKit::SegmentedControl* tabMode = nullptr;
         BMobileKit::CardGrid* grid = nullptr;
+        uint64_t pictureOrder = 0, iconChanges = 0;
+        // Metadata only. The kit owns its copies of the visible pictures.
+        struct Card {
+            int64 id;
+            std::string title, url;
+            uint64_t picture;
+            bool error;
+            bool operator==(const Card&) const = default;
+        };
+        std::vector<Card> cards;
         BMobileKit::MetalButton *closeAll = nullptr, *add = nullptr, *tabsDone = nullptr;
         // Bookmarks, Reading List and History.
         BView* listPanel = nullptr;
