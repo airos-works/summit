@@ -607,6 +607,34 @@ they carry the run's random token and come from the page itself.
   to the Right, Bookmark All Tabs (a folder named after the time, in Other
   Bookmarks) and Reopen Closed Tab. Test: `kit/ui/steps/tabmenu.txt`
   (GNOME) and `tabmenu-kde.txt`.
+- **Tabs between windows**, as air/OS's: a tab dragged from the strip onto
+  another window's strip goes there, where it was dropped; dropped on
+  another window's page, it goes at the end; dropped outside every window,
+  it opens in a new window. The page moves with it, still loaded (a playing
+  video plays on). Private and normal windows keep their tabs apart (the
+  tab goes back), a web app's window takes none, and a window's only tab
+  stays (GNOME's tab bar does not drag it). `Browser::transferTab` moves it,
+  as Move Tab to New Window does.
+  - GNOME: the tab bar hands the page to the other window's tab view; that
+    window's `page-attached` moves the tab in the model, keeping the page's
+    container (`tabInserted` and `tabRemoving` leave it alone), and gives
+    the tab back when `transferTab` refuses it. A tab dragged out of the
+    windows: `create-window` makes a window of the same kind. That is the
+    compositor's call: GNOME Shell takes a drop outside every window (the
+    root window drop), while sway and some others cancel the drag and the
+    tab goes back. On another window's page the page area's drop target
+    takes it, and `create-window` gives that window's tab view.
+    A new widget for a page that is already drawn shows its last frame
+    (`SummitWPEViewGtk::lastFrame`): a page that does not change draws
+    nothing new for it.
+  - KDE: the window takes a drop of another window's tab anywhere on it
+    (`dropEvent`; on the strip, at the tab under the pointer). A drag that
+    ended with the pointer outside every window (the last drag event was a
+    leave) opens a new window with the tab.
+  - Test: `kit/ui/steps/tabdrag.txt` and `tabdrag-private.txt` (GNOME),
+    `tabdrag-kde.txt`, with `COMPOSITOR=sway IMAGE=summit-uitest:sway`
+    (windows side by side, gaps around them). The KDE tear-off is flaky
+    under sway: it sometimes cancels the drag as it starts.
 - **Back and Forward lists**: a right click or a long press on Back or
   Forward lists up to 15 pages behind or ahead, nearest first; choosing one
   goes there (`Browser::historyEntries`, `goToHistoryOffset`).
@@ -695,7 +723,8 @@ a tab beside one side of another.
   `Window::tileDropAt` (linux/common) works out the tile and side with
   core's `TileDropSide` and `TileDropRect`.
   - GNOME: the tab bar detaches a dragged page and hands it back when the
-    drag ends (`create-window`, which keeps it in its window). A drop
+    drag ends (`create-window` gives this window's own tab view, and the
+    page goes back to its place). A drop
     target on the page area captures the drop ahead of the one the tab bar
     puts on the tab view, which would move the tab to the strip's end.
     The tiling is made once the page is back.

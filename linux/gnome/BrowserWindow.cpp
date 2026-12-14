@@ -37,6 +37,13 @@ namespace summit::gnome {
 namespace {
 
 constexpr const char* kTabIdKey = "summit-tab-id";
+// A tab's container that another window's tab bar has moved here: the model
+// moves the tab after it (Browser::transferTab), and neither window moves the
+// page again (tabRemoving, tabInserted).
+GtkWidget* gAdoptedContainer = nullptr;
+// The window whose page another window's tab was dropped on: the source's tab
+// bar gives the page to it (create-window), which puts the tab at its end.
+uint64_t gPageDropWindow = 0;
 
 Browser& browser()
 {
@@ -171,8 +178,9 @@ GtkWidget* BrowserWindow::webWidget(const Tab& tab) const
 
 AdwTabPage* BrowserWindow::pageForTab(const Tab& tab) const
 {
+    // Not while a drag holds the page (out of every window's tab view).
     auto* container = tabContainer(tab);
-    return container ? adw_tab_view_get_page(ADW_TAB_VIEW(fTabView), container) : nullptr;
+    return container && gtk_widget_is_ancestor(container, fTabView) ? adw_tab_view_get_page(ADW_TAB_VIEW(fTabView), container) : nullptr;
 }
 
 // ---------------------------------------------------------------- building
@@ -825,7 +833,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         gtk_drop_target_set_preload(drop, TRUE);
         gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drop), GTK_PHASE_CAPTURE);
         auto motion = +[](GtkDropTarget* target, double x, double y, BrowserWindow* self) -> GdkDragAction {
-            return self->showTileDrop(target, x, y) ? GDK_ACTION_MOVE : static_cast<GdkDragAction>(0);
+            // Another window's tab moves here when dropped on the page.
+            if (self->showTileDrop(target, x, y) || self->foreignDraggedTab(gtk_drop_target_get_value(target)))
+                return GDK_ACTION_MOVE;
+            return static_cast<GdkDragAction>(0);
         };
         g_signal_connect(drop, "enter", G_CALLBACK(motion), this);
         g_signal_connect(drop, "motion", G_CALLBACK(motion), this);
@@ -834,9 +845,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }), this);
         g_signal_connect(drop, "drop", G_CALLBACK(+[](GtkDropTarget*, const GValue* value, double x, double y, BrowserWindow* self) -> gboolean {
             gtk_widget_set_visible(self->fTileDropPanel, FALSE);
+            if (self->foreignDraggedTab(value))
+                return self->dropForeignTab(value);
             Tab* tab = G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE) ? self->tabForPage(ADW_TAB_PAGE(g_value_get_object(value))) : nullptr;
             if (!tab)
                 return FALSE;
+            // The tab bar's drag ends here: no new window.
+            self->fPageAreaDrop = true;
             // Dropped where it cannot tile: the page goes back to its place.
             if (auto drop = self->fModel->tileDropAt(*tab, static_cast<float>(x), static_cast<float>(y))) {
                 self->fTileDropTab = tab->id();
@@ -1317,17 +1332,25 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         enable("tab-unload", tab->view() && !self->fModel->onScreen(*tab));
         enable("tab-forget-site", !Browser::shieldSite(*tab).empty());
     }), this);
-    g_signal_connect(fTabView, "page-attached", G_CALLBACK(+[](AdwTabView*, AdwTabPage*, int, BrowserWindow* self) {
-        if (self->fTileDropTab)
-            g_idle_add_once([](gpointer data) {
-                if (auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(data)))
-                    self->applyTileDrop();
-            }, GSIZE_TO_POINTER(self->fModel->id()));
+    g_signal_connect(fTabView, "page-attached", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, int position, BrowserWindow* self) {
+        self->pageAttached(page, position);
     }), this);
     g_signal_connect(fTabView, "create-window", G_CALLBACK(+[](AdwTabView*, BrowserWindow* self) -> AdwTabView* {
-        // A tab dragged out of the window: tabs move between windows in a later version.
-        (void)self;
-        return nullptr;
+        // Dropped on another window's page: that window takes it (at its end).
+        // Dropped on this window's page (to tile it): the page comes back.
+        if (std::exchange(self->fPageAreaDrop, false)) {
+            if (auto* target = BrowserWindow::fromWindowId(std::exchange(gPageDropWindow, 0)))
+                return ADW_TAB_VIEW(target->fTabView);
+            return ADW_TAB_VIEW(self->fTabView);
+        }
+        if (self->fModel->tabs().size() < 2 || !self->fModel->webApp().empty())
+            return ADW_TAB_VIEW(self->fTabView);
+        // A tab dragged out of the window, as on air/OS: a new window of the
+        // same kind takes it (page-attached there moves the tab).
+        auto* application = ADW_APPLICATION(gtk_window_get_application(GTK_WINDOW(self->fWindow)));
+        auto* window = BrowserWindow::create(application, self->fModel->isPrivate(), self->fModel->isTor());
+        window->present();
+        return ADW_TAB_VIEW(window->fTabView);
     }), this);
 
     // Find.
@@ -2533,6 +2556,112 @@ void BrowserWindow::applyTiling()
     gtk_widget_set_visible(fTileArea, TRUE);
 }
 
+Tab* BrowserWindow::foreignDraggedTab(const GValue* value) const
+{
+    if (!value || !G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE) || !g_value_get_object(value))
+        return nullptr;
+    auto* child = adw_tab_page_get_child(ADW_TAB_PAGE(g_value_get_object(value)));
+    auto id = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(child), kTabIdKey));
+    if (!id || fModel->find(id))
+        return nullptr;
+    for (auto& window : browser().windows()) {
+        if (auto* tab = window->find(id))
+            return window->isPrivate() == fModel->isPrivate() && window->isTor() == fModel->isTor() && fModel->webApp().empty() ? tab : nullptr;
+    }
+    return nullptr;
+}
+
+// Another window's tab, dropped on this window's page: its tab bar puts it
+// back (no new window), then it moves here, at the end.
+bool BrowserWindow::dropForeignTab(const GValue* value)
+{
+    Tab* foreign = foreignDraggedTab(value);
+    auto* source = foreign ? BrowserWindow::fromWindowId(foreign->window().id()) : nullptr;
+    if (!source)
+        return false;
+    source->fPageAreaDrop = true;
+    gPageDropWindow = fModel->id();
+    fPageDropTarget = true;
+    // The source's tab bar gives the page here when the drag ends; else this.
+    struct Move {
+        uint64_t tab;
+        uint64_t window;
+    };
+    g_idle_add_once([](gpointer data) {
+        std::unique_ptr<Move> move(static_cast<Move*>(data));
+        auto* target = BrowserWindow::fromWindowId(move->window);
+        Tab* tab = nullptr;
+        for (auto& window : browser().windows()) {
+            if (auto* found = window->find(move->tab))
+                tab = found;
+        }
+        if (target && tab && &tab->window() != target->fModel && browser().transferTab(*tab, *target->fModel, target->fModel->tabs().size())) {
+            target->fModel->select(*tab);
+            target->present();
+        }
+    }, new Move { foreign->id(), fModel->id() });
+    return true;
+}
+
+void BrowserWindow::pageAttached(AdwTabPage* page, int position)
+{
+    if (fTileDropTab) {
+        g_idle_add_once([](gpointer data) {
+            if (auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(data)))
+                self->applyTileDrop();
+        }, GSIZE_TO_POINTER(fModel->id()));
+    }
+    // A page from another window's tab bar (a tab dragged onto this one's,
+    // or out of its window into this new one): the model moves the tab and
+    // its page, as Move Tab to New Window does.
+    auto* container = adw_tab_page_get_child(page);
+    auto id = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(container), kTabIdKey));
+    if (!id)
+        return;
+    if (Tab* own = fModel->find(id)) {
+        // One of this window's own, back after a drag: at its place.
+        fPageAreaDrop = false;
+        if (auto index = fModel->indexOf(*own); index && static_cast<int>(*index) != position)
+            adw_tab_view_reorder_page(ADW_TAB_VIEW(fTabView), page, static_cast<int>(*index));
+        return;
+    }
+    Tab* tab = nullptr;
+    for (auto& window : browser().windows()) {
+        if (auto* found = window->find(id))
+            tab = found;
+    }
+    if (!tab)
+        return;
+    auto* source = BrowserWindow::fromWindowId(tab->window().id());
+    gAdoptedContainer = container;
+    // Dropped on this window's page: at the end.
+    const size_t at = fPageDropTarget ? fModel->tabs().size() : static_cast<size_t>(std::max(position, 0));
+    fPageDropTarget = false;
+    const bool moved = browser().transferTab(*tab, *fModel, at);
+    gAdoptedContainer = nullptr;
+    if (moved) {
+        fModel->select(*tab);
+        return;
+    }
+    // Not a window of its kind (private and normal windows keep their tabs
+    // apart): the page goes back.
+    if (!source)
+        return;
+    struct Back { AdwTabPage* page; uint64_t from, to; int position; };
+    auto index = tab->window().indexOf(*tab);
+    g_idle_add_once([](gpointer data) {
+        std::unique_ptr<Back> back(static_cast<Back*>(data));
+        auto* from = BrowserWindow::fromWindowId(back->from);
+        auto* to = BrowserWindow::fromWindowId(back->to);
+        bool here = false;
+        for (int i = 0; from && i < adw_tab_view_get_n_pages(ADW_TAB_VIEW(from->fTabView)); ++i)
+            here = here || adw_tab_view_get_nth_page(ADW_TAB_VIEW(from->fTabView), i) == back->page;
+        if (here && to)
+            adw_tab_view_transfer_page(ADW_TAB_VIEW(from->fTabView), back->page, ADW_TAB_VIEW(to->fTabView), back->position);
+        g_object_unref(back->page);
+    }, new Back { ADW_TAB_PAGE(g_object_ref(page)), fModel->id(), source->fModel->id(), static_cast<int>(index.value_or(0)) });
+}
+
 bool BrowserWindow::showTileDrop(GtkDropTarget* target, double x, double y)
 {
     const GValue* value = gtk_drop_target_get_value(target);
@@ -3131,6 +3260,14 @@ void BrowserWindow::find(bool forward, bool again)
 
 void BrowserWindow::tabInserted(Tab& tab, size_t index)
 {
+    // Its page is here already (another window's tab bar moved it).
+    if (gAdoptedContainer && GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(gAdoptedContainer), kTabIdKey)) == tab.id()) {
+        tab.interfaceData = gAdoptedContainer;
+        if (auto* page = pageForTab(tab); page && adw_tab_view_get_page_position(ADW_TAB_VIEW(fTabView), page) != static_cast<int>(index))
+            adw_tab_view_reorder_page(ADW_TAB_VIEW(fTabView), page, static_cast<int>(index));
+        updateTabPage(tab);
+        return;
+    }
     auto* container = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_hexpand(container, TRUE);
     gtk_widget_set_vexpand(container, TRUE);
@@ -3147,6 +3284,11 @@ void BrowserWindow::tabRemoving(Tab& tab)
     // A tile's page widget leaves the tile area with its tab.
     if (auto* widget = webWidget(tab))
         summit::gnome::RemoveTile(SUMMIT_TILE_AREA(fTileArea), widget);
+    // Moved to another window by its tab bar: the page is gone from here.
+    if (gAdoptedContainer && tabContainer(tab) == gAdoptedContainer) {
+        tab.interfaceData = nullptr;
+        return;
+    }
     if (auto* page = pageForTab(tab)) {
         // Adwaita selects a neighbour during removal. The model chooses the
         // successor once it has removed the tab from the selection.

@@ -34,6 +34,9 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QDropEvent>
 #include <QMimeData>
 #include <optional>
@@ -745,6 +748,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_tileDrop->setVisible(false);
     m_stack->setAcceptDrops(true);
     m_stack->installEventFilter(this);
+    // Another window's tab dropped anywhere on this one (dropEvent).
+    setAcceptDrops(true);
     m_tabBar->containerColor = [this](int index) {
         Tab* tab = tabAt(index);
         const auto* container = tab ? browser().findContainer(tab->container()) : nullptr;
@@ -775,9 +780,39 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             + QByteArray::number(static_cast<qulonglong>(tab->id())));
         drag->setMimeData(data);
         drag->setPixmap(m_tabBar->grab(m_tabBar->tabRect(index)));
-        if (drag->exec(Qt::MoveAction) != Qt::MoveAction)
-            if (Tab* again = m_model->find(id))
-                m_model->select(*again);
+        // Whether the drag ended outside Summit's windows: the last drag
+        // event any of them saw was the pointer leaving it.
+        struct DragWatch final : QObject {
+            bool outside = false;
+            bool eventFilter(QObject*, QEvent* event) override
+            {
+                if (event->type() >= QEvent::DragEnter && event->type() <= QEvent::Drop)                if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)
+                    outside = false;
+                else if (event->type() == QEvent::DragLeave)
+                    outside = true;
+                return false;
+            }
+        } watch;
+        qApp->installEventFilter(&watch);
+        const Qt::DropAction action = drag->exec(Qt::MoveAction);
+        qApp->removeEventFilter(&watch);
+        if (action == Qt::MoveAction)
+            return;
+        Tab* again = m_model->find(id);
+        if (!again)
+            return;
+        if (watch.outside && m_model->tabs().size() > 1 && m_model->webApp().empty()) {
+            // Dropped outside the windows, as on air/OS: a new window of the
+            // same kind takes the tab, with its page.
+            auto* window = new BrowserWindow(m_model->isPrivate(), m_model->isTor());
+            if (browser().transferTab(*again, window->window(), 0)) {
+                window->window().select(*again);
+                window->show();
+                return;
+            }
+            window->deleteLater();
+        }
+        m_model->select(*again);
     };
 
     m_status = new QLabel(m_stack);
@@ -2301,6 +2336,71 @@ Tab* BrowserWindow::draggedTab(const QMimeData* data) const
     if (parts.size() != 2 || parts[0].toULongLong() != m_model->id())
         return nullptr;
     return m_model->find(parts[1].toULongLong());
+}
+
+Tab* BrowserWindow::anyDraggedTab(const QMimeData* data) const
+{
+    if (!data || !data->hasFormat(QString::fromLatin1(kTabMime)) || !m_model->webApp().empty())
+        return nullptr;
+    const auto parts = data->data(QString::fromLatin1(kTabMime)).split(':');
+    if (parts.size() != 2)
+        return nullptr;
+    for (auto& window : browser().windows()) {
+        if (window->id() != parts[0].toULongLong())
+            continue;
+        // Private and normal windows keep their tabs apart.
+        if (window->isPrivate() != m_model->isPrivate() || window->isTor() != m_model->isTor())
+            return nullptr;
+        return window->find(parts[1].toULongLong());
+    }
+    return nullptr;
+}
+
+void BrowserWindow::dragEnterEvent(QDragEnterEvent* event)
+{
+    // This window's own tabs are taken only to tile (tileDropEvent).
+    Tab* tab = anyDraggedTab(event->mimeData());
+    if (!tab || &tab->window() == m_model)
+        return QMainWindow::dragEnterEvent(event);
+    event->setDropAction(Qt::MoveAction);
+    event->accept();
+}
+
+void BrowserWindow::dragMoveEvent(QDragMoveEvent* event)
+{
+    Tab* tab = anyDraggedTab(event->mimeData());
+    if (!tab || &tab->window() == m_model)
+        return QMainWindow::dragMoveEvent(event);
+    event->setDropAction(Qt::MoveAction);
+    event->accept();
+}
+
+void BrowserWindow::dropEvent(QDropEvent* event)
+{
+    Tab* tab = anyDraggedTab(event->mimeData());
+    if (!tab || &tab->window() == m_model)
+        return QMainWindow::dropEvent(event);
+    event->setDropAction(Qt::MoveAction);
+    event->accept();
+    size_t index = m_model->tabs().size();
+    const QPoint inBar = m_tabBar->mapFrom(this, event->position().toPoint());
+    if (m_tabBar->rect().contains(inBar)) {
+        if (int at = m_tabBar->tabAt(inBar); at >= 0)
+            index = static_cast<size_t>(at);
+    }
+    // After the drag (the source window's strip is still in its handler).
+    const uint64_t id = tab->id();
+    QTimer::singleShot(0, this, [this, id, index] {
+        for (auto& window : browser().windows()) {
+            Tab* found = window->find(id);
+            if (found && browser().transferTab(*found, *m_model, index)) {
+                m_model->select(*found);
+                activateWindow();
+                raise();
+                return;
+            }
+        }
+    });
 }
 
 bool BrowserWindow::barDragEvent(QObject* object, QEvent* event)

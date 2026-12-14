@@ -162,6 +162,13 @@ protected:
     // tab named by the drag, and the page's drag events (true when handled).
     summit::desktop::Tab* draggedTab(const QMimeData*) const;
     bool tileDropEvent(QEvent*);
+    // Tabs dragged between windows (as air/OS): a tab of any window of this
+    // kind named by the drag, and its drop anywhere on this window (on the
+    // strip: where it was dropped; elsewhere: at the end).
+    summit::desktop::Tab* anyDraggedTab(const QMimeData*) const;
+    void dragEnterEvent(QDragEnterEvent*) override;
+    void dragMoveEvent(QDragMoveEvent*) override;
+    void dropEvent(QDropEvent*) override;
     // Drag and drop on the bookmarks bar (as air/OS's): a button dragged
     // from it (pressed at m_barPress), and drops on it, marked by m_barMark.
     bool barDragEvent(QObject*, QEvent*);

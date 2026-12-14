@@ -63,6 +63,10 @@ struct _SummitWPEDisplayGtk {
 struct _SummitWPEViewGtk {
     WPEView parent;
     SummitWebViewWidget* widget; // not owned: the widget clears it when it goes
+    // The last frame shown when the view lost its widget (a tab moving to
+    // another window): its next widget shows it until the page draws again,
+    // since a page that does not change draws nothing.
+    GdkTexture* lastFrame;
 };
 
 struct _SummitWPEToplevelGtk {
@@ -869,6 +873,7 @@ static gboolean viewGtkRenderBuffer(WPEView* wpeView, WPEBuffer* buffer, const W
 {
     auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
     if (!view->widget) {
+        g_clear_object(&view->lastFrame);
         // Not on screen yet: done with it at once, so the page keeps drawing.
         wpe_view_buffer_rendered(wpeView, buffer);
         wpe_view_buffer_released(wpeView, buffer);
@@ -915,8 +920,15 @@ static gboolean viewGtkCanBeMapped(WPEView* wpeView)
     return view->widget && gtk_widget_get_mapped(GTK_WIDGET(view->widget));
 }
 
+static void viewGtkDispose(GObject* object)
+{
+    g_clear_object(&SUMMIT_WPE_VIEW_GTK(object)->lastFrame);
+    G_OBJECT_CLASS(summit_wpe_view_gtk_parent_class)->dispose(object);
+}
+
 static void summit_wpe_view_gtk_class_init(SummitWPEViewGtkClass* klass)
 {
+    G_OBJECT_CLASS(klass)->dispose = viewGtkDispose;
     auto* viewClass = WPE_VIEW_CLASS(klass);
     viewClass->render_buffer = viewGtkRenderBuffer;
     viewClass->set_cursor_from_name = viewGtkSetCursorFromName;
@@ -1373,6 +1385,14 @@ static void widgetSnapshot(GtkWidget* gtkWidget, GtkSnapshot* snapshot)
     gtk_widget_snapshot_child(gtkWidget, widget->offload, snapshot);
 }
 
+// Whether the page's view is this widget's: a tab dragged to another window
+// gets a new widget for its view while the drag icon keeps the old one, which
+// then leaves the view alone.
+static bool widgetOwnsView(SummitWebViewWidget* widget)
+{
+    return widget->view && SUMMIT_WPE_VIEW_GTK(widget->view)->widget == widget;
+}
+
 static void widgetRealize(GtkWidget* gtkWidget)
 {
     GTK_WIDGET_CLASS(summit_web_view_widget_parent_class)->realize(gtkWidget);
@@ -1389,7 +1409,7 @@ static void widgetRealize(GtkWidget* gtkWidget)
 static void widgetUnrealize(GtkWidget* gtkWidget)
 {
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
-    if (widget->view) {
+    if (widgetOwnsView(widget)) {
         if (auto* toplevel = wpe_view_get_toplevel(widget->view); toplevel && SUMMIT_IS_WPE_TOPLEVEL_GTK(toplevel))
             toplevelGtkUnbind(SUMMIT_WPE_TOPLEVEL_GTK(toplevel));
     }
@@ -1408,7 +1428,7 @@ static void widgetUnmap(GtkWidget* gtkWidget)
 {
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
     widgetFlushRendered(widget);
-    if (widget->view)
+    if (widgetOwnsView(widget))
         wpe_view_unmap(widget->view);
     GTK_WIDGET_CLASS(summit_web_view_widget_parent_class)->unmap(gtkWidget);
 }
@@ -1422,6 +1442,8 @@ static void widgetDispose(GObject* object)
     }
     g_clear_object(&widget->fencedBuffer);
     widgetFlushRendered(widget);
+    if (widgetOwnsView(widget) && widget->texture)
+        g_set_object(&SUMMIT_WPE_VIEW_GTK(widget->view)->lastFrame, widget->texture);
     if (widget->picture) {
         gtk_picture_set_paintable(GTK_PICTURE(widget->picture), nullptr);
         widget->texture = nullptr;
@@ -1429,7 +1451,8 @@ static void widgetDispose(GObject* object)
     g_clear_pointer(&widget->offload, gtk_widget_unparent);
     widget->picture = nullptr;
     if (widget->view) {
-        SUMMIT_WPE_VIEW_GTK(widget->view)->widget = nullptr;
+        if (widgetOwnsView(widget))
+            SUMMIT_WPE_VIEW_GTK(widget->view)->widget = nullptr;
         widget->view = nullptr;
     }
     g_clear_object(&widget->webView);
@@ -1497,7 +1520,16 @@ GtkWidget* summit_web_view_widget_new(WebKitWebView* webView)
     widget->webView = WEBKIT_WEB_VIEW(g_object_ref(webView));
     widget->view = webkit_web_view_get_wpe_view(webView);
     if (widget->view && SUMMIT_IS_WPE_VIEW_GTK(widget->view)) {
-        SUMMIT_WPE_VIEW_GTK(widget->view)->widget = widget;
+        auto* view = SUMMIT_WPE_VIEW_GTK(widget->view);
+        // The page's last frame, from the widget it had (still there while
+        // another window's tab bar lets go of it, or gone).
+        GdkTexture* last = view->widget && view->widget->texture ? view->widget->texture : view->lastFrame;
+        if (last) {
+            widget->texture = last;
+            gtk_picture_set_paintable(GTK_PICTURE(widget->picture), GDK_PAINTABLE(last));
+        }
+        g_clear_object(&view->lastFrame);
+        view->widget = widget;
         // An input method context made before the widget existed.
     } else {
         g_warning("Summit: the web view was not created on the GTK display");

@@ -127,6 +127,12 @@ private:
     // view has the dragged page back. Whether the drag is this window's tab.
     bool showTileDrop(GtkDropTarget*, double x, double y);
     void applyTileDrop();
+    // Tabs dragged between windows, as on air/OS: a page another window's
+    // tab bar gave this one, and a tab of another window dragged over this
+    // one's page (nullptr for this window's own).
+    void pageAttached(AdwTabPage*, int position);
+    desktop::Tab* foreignDraggedTab(const GValue*) const;
+    bool dropForeignTab(const GValue*);
     GtkWidget* tileArea() const { return fTileArea; }
     void updateToolbar();
     // The bookmarks bar (as air/OS's), on its row with extensions' bookmark-bar
@@ -255,6 +261,11 @@ private:
     GtkWidget* fBanner = nullptr; // permission prompts (AdwBanner)
     summit::desktop::PermissionPrompt* fPrompt = nullptr;
     bool fRemovingTabPage = false;
+    // A tab of this window was dropped on a page area (a tiling, or another
+    // window's page): the tab bar's drag ends without a new window.
+    bool fPageAreaDrop = false;
+    // Another window's tab was dropped on this one's page: it goes at the end.
+    bool fPageDropTarget = false;
     bool fEditingAddress = false;
     bool fSettingAddress = false;
     bool fFullscreenPage = false;
