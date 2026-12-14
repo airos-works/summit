@@ -44897,14 +44897,14 @@ index 7284c98993dc0ab8f282118aed38bd8b8a159132..13899aefde160d01d2e3c24780b0fb8f
  Navigator includes NavigatorServiceWorker;
  Navigator includes NavigatorShare;
 diff --git a/Source/WebCore/page/NavigatorBase.cpp b/Source/WebCore/page/NavigatorBase.cpp
-index 68a2e9109c61e40fc4831e4823d882bc883f6db1..87eaf8ac0e927175585830024ed8c2d2f352a18e 100644
+index 68a2e9109c61e40fc4831e4823d882bc883f6db1..550a0e6d8990d05d349ad8abab59480cfbd7358c 100644
 --- a/Source/WebCore/page/NavigatorBase.cpp
 +++ b/Source/WebCore/page/NavigatorBase.cpp
-@@ -94,8 +94,45 @@ String NavigatorBase::appVersion() const
+@@ -94,8 +94,46 @@ String NavigatorBase::appVersion() const
      return agent.substring(agent.find('/') + 1);
  }
  
-+#if USE(SUMMIT) && OS(HAIKU)
++#if USE(SUMMIT) && (OS(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID)))
 +// The platform a user agent string names (Summit's user agent presets, #123,
 +// its mobile agent, and its own agent, which says "Macintosh; Intel Haiku"
 +// so that sites take it for desktop Safari): the value that browser
@@ -44912,7 +44912,8 @@ index 68a2e9109c61e40fc4831e4823d882bc883f6db1..87eaf8ac0e927175585830024ed8c2d2
 +// and workers (#323, #531). Pages that look for "Mac" in either take their
 +// shortcuts from the Command key, which Summit gives them as metaKey on
 +// such pages (frameSeesMacHaiku). Null for a Haiku agent without the Mac
-+// token and anything unrecognised.
++// token and anything unrecognised. Summit on Linux too (#472: Blend in, Tor
++// windows and presets; Control is metaKey there, frameSeesMacSummit).
 +static String platformForUserAgent(const String& agent)
 +{
 +    if (agent.isEmpty())
@@ -44939,18 +44940,18 @@ index 68a2e9109c61e40fc4831e4823d882bc883f6db1..87eaf8ac0e927175585830024ed8c2d2
 +
  String NavigatorBase::platform() const
  {
-+#if USE(SUMMIT) && OS(HAIKU)
++#if USE(SUMMIT) && (OS(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID)))
 +    if (auto platform = platformForUserAgent(userAgent()); !platform.isNull())
 +        return platform;
 +#endif
  #if OS(LINUX)
      static NeverDestroyed<String> platformName = [] {
          struct utsname osname;
-@@ -130,10 +167,26 @@ String NavigatorBase::productSub()
+@@ -130,10 +168,26 @@ String NavigatorBase::productSub()
      return WEBCORE_NAVIGATOR_PRODUCT_SUB;
  }
  
-+#if USE(SUMMIT) && OS(HAIKU)
++#if USE(SUMMIT) && (OS(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID)))
 +String NavigatorBase::vendor() const
 +{
 +    // A user agent preset of another browser (#123) reports its vendor, so
@@ -44973,7 +44974,7 @@ index 68a2e9109c61e40fc4831e4823d882bc883f6db1..87eaf8ac0e927175585830024ed8c2d2
  
  String NavigatorBase::vendorSub()
  {
-@@ -187,6 +240,13 @@ int NavigatorBase::hardwareConcurrency(ScriptExecutionContext& context)
+@@ -187,6 +241,13 @@ int NavigatorBase::hardwareConcurrency(ScriptExecutionContext& context)
      if (context.requiresScriptTrackingPrivacyProtection(ScriptTrackingPrivacyCategory::HardwareConcurrency))
          return context.advancedPrivacyProtections().contains(AdvancedPrivacyProtections::OverrideHardwareConcurrency) ? 8 : 4;
  
@@ -44988,14 +44989,14 @@ index 68a2e9109c61e40fc4831e4823d882bc883f6db1..87eaf8ac0e927175585830024ed8c2d2
      // fingerprinting for the minority of machines with large numbers of cores.
      // If machines with more than 8 cores become commonplace, we should bump this number.
 diff --git a/Source/WebCore/page/NavigatorBase.h b/Source/WebCore/page/NavigatorBase.h
-index 01775c21bf82744892be66887d2b362832b6016f..81970198c367f7042e0313b7b2637659f3f8a5a4 100644
+index 01775c21bf82744892be66887d2b362832b6016f..d6d8fce60863819560f95a13803a4b01b512972b 100644
 --- a/Source/WebCore/page/NavigatorBase.h
 +++ b/Source/WebCore/page/NavigatorBase.h
 @@ -62,7 +62,12 @@ public:
      static String appCodeName();
      static String product();
      static String productSub();
-+#if USE(SUMMIT) && OS(HAIKU)
++#if USE(SUMMIT) && (OS(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID)))
 +    // The vendor the user agent's browser reports (Summit #323).
 +    String vendor() const;
 +#else
@@ -148277,7 +148278,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..abd85790848a9576d9ab42e3e2f330dd
      GRefPtr<GInputStream> m_inputStream;
      GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..d6babf0a2049bffd963a9da8cc4f79fc3065267c 100644
+index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..7ddcb94e840e819ffcce054e6fa811504f479761 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 @@ -34,8 +34,16 @@
@@ -148297,20 +148298,26 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..d6babf0a2049bffd963a9da8cc4f79fc
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
  #include <wtf/CallbackAggregator.h>
-@@ -118,13 +126,31 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
+@@ -117,14 +125,37 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
+ {
      auto acceptLanguages = buildAcceptLanguages(languages);
      SoupNetworkSession::setInitialAcceptLanguages(acceptLanguages);
++#if USE(SUMMIT)
++    NetworkSessionSoup::setUserAcceptLanguagesSummit(acceptLanguages);
++#endif
      forEachNetworkSession([&acceptLanguages](const auto& session) {
 +#if USE(SUMMIT)
-+        // A Tor session keeps Tor Browser's (setTorSettingsSoup).
-+        if (static_cast<const NetworkSessionSoup&>(session).isTorSummit())
++        // A Tor session keeps Tor Browser's (setTorSettingsSoup), one that
++        // blends in en-US (setNetworkSettingsSoup); its sites' SoupSessions
++        // too (#560).
++        auto& soupSession = static_cast<const NetworkSessionSoup&>(session);
++        if (soupSession.isTorSummit())
 +            return;
-+#endif
-+#if USE(SUMMIT)
-+        // Its sites' SoupSessions too (#560).
-+        static_cast<const NetworkSessionSoup&>(session).forEachSoupNetworkSessionSummit([&](auto& soupSession) {
-+            soupSession.setAcceptLanguages(acceptLanguages);
++        auto sessionLanguages = soupSession.acceptLanguagesSummit();
++        soupSession.forEachSoupNetworkSessionSummit([&](auto& network) {
++            network.setAcceptLanguages(sessionLanguages);
 +        });
++        UNUSED_PARAM(acceptLanguages);
 +#else
          static_cast<const NetworkSessionSoup&>(session).soupNetworkSession().setAcceptLanguages(acceptLanguages);
 +#endif
@@ -148329,7 +148336,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..d6babf0a2049bffd963a9da8cc4f79fc
      g_resolver_set_default(cachedResolver.get());
  
      if (!parameters.localhostAliasesForTesting.isEmpty()) {
-@@ -188,6 +214,50 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
+@@ -188,6 +219,50 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
          static_cast<NetworkSessionSoup&>(*session).setProxySettings(settings);
  }
  
@@ -148381,7 +148388,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..d6babf0a2049bffd963a9da8cc4f79fc
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c102653384e 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834ab735ce7 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,6 +26,9 @@
@@ -148394,7 +148401,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
  #include "NetworkProcess.h"
  #include "NetworkSessionCreationParameters.h"
  #include "NetworkStorageSession.h"
-@@ -37,6 +40,18 @@
+@@ -37,6 +40,19 @@
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
  #include <wtf/TZoneMallocInlines.h>
@@ -148405,6 +148412,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
 +#include <WebCore/RegistrableDomain.h>
 +#include <WebCore/ResourceError.h>
 +#include <wtf/JSONValues.h>
++#include <wtf/NeverDestroyed.h>
 +#include <wtf/glib/GUniquePtr.h>
 +#include <wtf/text/MakeString.h>
 +#include <wtf/text/StringBuilder.h>
@@ -148413,7 +148421,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
  
  namespace WebKit {
  using namespace WebCore;
-@@ -65,6 +80,24 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+@@ -65,6 +81,24 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
  
      if (!parameters.hstsStorageDirectory.isEmpty())
          m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
@@ -148438,7 +148446,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
  }
  
  NetworkSessionSoup::~NetworkSessionSoup() = default;
-@@ -96,7 +129,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -96,7 +130,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
  
  void NetworkSessionSoup::clearCredentials(WallTime)
  {
@@ -148452,7 +148460,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
  }
  
  bool NetworkSessionSoup::hasCompressionDictionarySupport() const
-@@ -108,8 +147,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +148,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
@@ -148474,7 +148482,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +179,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +180,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -148486,7 +148494,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +198,296 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +199,327 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -148531,8 +148539,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
 +    url.append("127.0.0.1:"_s, port ? port : closedTorPortSummit);
 +    // No ignored hosts: localhost goes to tor too, which refuses it.
 +    return SoupNetworkProxySettings(SoupNetworkProxySettings::Mode::Custom, makeUTF8CString(url.toString()), { }, { });
-+}
-+
+ }
+ 
 +void NetworkSessionSoup::setTorSettingsSummit(const String& json)
 +{
 +    TorSummit settings;
@@ -148704,14 +148712,45 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
 +    }
 +}
 +
++static UTF8CString& userAcceptLanguagesSummit()
++{
++    static NeverDestroyed<UTF8CString> languages;
++    return languages.get();
++}
++
++void NetworkSessionSoup::setUserAcceptLanguagesSummit(const UTF8CString& languages)
++{
++    userAcceptLanguagesSummit() = languages;
++}
++
++UTF8CString NetworkSessionSoup::acceptLanguagesSummit() const
++{
++    if (isTorSummit())
++        return torAcceptLanguagesSummit();
++    if (m_blendInSummit)
++        return "en-US,en;q=0.9"_s;
++    return userAcceptLanguagesSummit();
++}
++
 +void NetworkSessionSoup::setNetworkSettingsSummit(const String& json)
 +{
 +    // core/NetworkSettings' "partition" (#327), on unless the settings say otherwise.
 +    auto value = JSON::Value::parseJSON(json);
 +    auto object = value ? value->asObject() : nullptr;
 +    m_partitionsSummit = !object || object->getBoolean("partition"_s).value_or(true);
- }
- 
++    // Blend in (#472): en-US for the session's requests, its sites' too.
++    bool blendIn = object && object->getBoolean("blendIn"_s).value_or(false);
++    if (blendIn == m_blendInSummit)
++        return;
++    m_blendInSummit = blendIn;
++    if (isTorSummit())
++        return;
++    auto languages = acceptLanguagesSummit();
++    forEachSoupNetworkSessionSummit([&](auto& session) {
++        session.setAcceptLanguages(languages);
++    });
++}
++
 +SoupSession* NetworkSessionSoup::soupSessionForSummit(const URL& url, const URL& firstPartyForCookies)
 +{
 +    if (!m_torSummit.enabled && (!m_partitionsSummit || !partitionsConnectionsSummit()))
@@ -148784,7 +148823,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..61f6c7488994701ee1bd93f689904c10
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
-index a9d89e25d7196f428f5c7e46e1582644f922ad6d..a9cd0ec85faad616ce858101b3c3648ddc4a7acc 100644
+index a9d89e25d7196f428f5c7e46e1582644f922ad6d..dcd7d929c5602df594bd3ac460516f4c9eca9580 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 @@ -29,11 +29,20 @@
@@ -148808,7 +148847,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..a9cd0ec85faad616ce858101b3c3648d
  class SoupNetworkSession;
  struct SoupNetworkProxySettings;
  }
-@@ -67,6 +76,61 @@ public:
+@@ -67,6 +76,69 @@ public:
      void allowSpecificHTTPSCertificateForHost(const WebCore::CertificateInfo&, const String&);
      void setProxySettings(const WebCore::SoupNetworkProxySettings&);
  
@@ -148828,6 +148867,12 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..a9cd0ec85faad616ce858101b3c3648d
 +    bool isTorSummit() const { return m_torSummit.enabled; }
 +    // Tor Browser's Accept-Language, for every request of a Tor session.
 +    static UTF8CString torAcceptLanguagesSummit();
++    // The user's languages, as the network process builds them for every
++    // session (userPreferredLanguagesChanged).
++    static void setUserAcceptLanguagesSummit(const UTF8CString&);
++    // The Accept-Language of the session's requests: Tor's, Blend in's or
++    // the user's.
++    UTF8CString acceptLanguagesSummit() const;
 +    // The SoupSession a request to url under the top-level firstParty goes
 +    // through (#560). libsoup reuses an open connection to a host for any
 +    // request of its SoupSession (for up to idle-timeout, 115 s), so with one
@@ -148848,6 +148893,8 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..a9cd0ec85faad616ce858101b3c3648d
 +    // SUMMIT_CONNECTION_PARTITION=0 (to measure what it costs).
 +    SoupSession* soupSessionForSummit(const URL&, const URL& firstPartyForCookies);
 +    // The session's network settings (NetworkProcess::setNetworkSettingsSoup).
++    // With "blendIn" (#472) its requests say en-US only, Safari's on an
++    // English Mac, unless it is a Tor session.
 +    void setNetworkSettingsSummit(const String& json);
 +    // The session's own SoupNetworkSession, then its sites'.
 +    void forEachSoupNetworkSessionSummit(NOESCAPE const Function<void(WebCore::SoupNetworkSession&)>&) const;
@@ -148870,7 +148917,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..a9cd0ec85faad616ce858101b3c3648d
  private:
      RefPtr<WebSocketTask> createWebSocketTask(WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, NetworkSocketChannel&, const WebCore::ResourceRequest&, const String& protocol, const WebCore::ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker) final;
      void clearCredentials(WallTime) final;
-@@ -74,6 +138,24 @@ private:
+@@ -74,6 +146,25 @@ private:
  
      const std::unique_ptr<WebCore::SoupNetworkSession> m_networkSession;
      bool m_persistentCredentialStorageEnabled { true };
@@ -148891,6 +148938,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..a9cd0ec85faad616ce858101b3c3648d
 +    HashMap<String, SiteSessionSummit> m_siteSessionsSummit;
 +    MonotonicTime m_siteSessionsSweptSummit;
 +    bool m_partitionsSummit { true };
++    bool m_blendInSummit { false };
 +#endif
  };
  
@@ -158458,10 +158506,10 @@ index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b0586d98ce83058902617aee978e5e22b7d8afd2
+index 0000000000000000000000000000000000000000..37c62119fc29751f8892f7b732deb228a4fe7829
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,270 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -158500,6 +158548,9 @@ index 0000000000000000000000000000000000000000..b0586d98ce83058902617aee978e5e22
 +    // subdomains): 1 protected, 0 not.
 +    HashMap<String, int32_t> sites;
 +    std::optional<SummitFingerprintingSecret> secret;
++    // Blend in (#472): the user agent protected pages get; empty for their
++    // own (webkit_summit_fingerprinting_set_blend_in_user_agent).
++    String blendInUserAgent;
 +};
 +
 +GQuark sessionQuark()
@@ -158616,6 +158667,10 @@ index 0000000000000000000000000000000000000000..b0586d98ce83058902617aee978e5e22
 +    policies->setAdvancedPrivacyProtections(policies->advancedPrivacyProtections()
 +        | WebCore::AdvancedPrivacyProtections::FingerprintingProtections | WebCore::AdvancedPrivacyProtections::ScriptTrackingPrivacy);
 +    policies->setNoiseInjectionHashSalt(summitFingerprintingSalt(*state->secret, url));
++    // Blend in (#472, air/OS's #465): Safari's user agent on macOS
++    // (navigator.platform and vendor follow it: NavigatorBase).
++    if (!state->blendInUserAgent.isEmpty())
++        policies->setCustomUserAgent(String { state->blendInUserAgent });
 +    return policies;
 +}
 +
@@ -158684,6 +158739,16 @@ index 0000000000000000000000000000000000000000..b0586d98ce83058902617aee978e5e22
 +        state->sites.remove(name);
 +    else
 +        state->sites.set(name, value);
++}
++
++// Blend in (#472): the user agent that the session's protected pages get from
++// their next main-frame navigation, as air/OS gives them Safari's on macOS
++// (WebView.cpp); NULL or "" for the page's own. The application leaves a user
++// agent the user chose alone by not setting one. Main thread.
++WEBKIT_API void webkit_summit_fingerprinting_set_blend_in_user_agent(WebKitNetworkSession* session, const char* userAgent)
++{
++    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
++    sessionFingerprinting(session, true)->blendInUserAgent = String::fromUTF8(userAgent ? userAgent : "");
 +}
 +
 +// The known fingerprinting scripts' sites (resources/fingerprinting/
@@ -158918,6 +158983,47 @@ index 0000000000000000000000000000000000000000..88b97346b6cd837b94b9019b44f7b74d
 +} // namespace WebKit
 +
 +#endif
+diff --git a/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h b/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5dbc99ebd09f619f1d520cb01f81e0de868a95cb
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h
+@@ -0,0 +1,35 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++
++#include <WebCore/Document.h>
++#include <WebCore/FrameLoader.h>
++#include <WebCore/LocalFrame.h>
++
++namespace WebKit {
++
++// Summit on Linux, as air/OS's frameSeesMacHaiku (EditingCommandsHaiku.h,
++// #531): a page whose user agent names a Mac (Blend in, #472, a Tor
++// window or a Mac user agent preset) is told navigator.platform "MacIntel"
++// (NavigatorBase) and takes its shortcuts from metaKey. There the Control
++// key, which plays Command's part on a PC keyboard, arrives as metaKey and
++// the Super key as ctrlKey (WebPage::keyEvent); text editing keeps the same
++// physical keys (WebEditorClientWPE). The UI process keeps the event it
++// sent, so Summit's own shortcuts are unchanged.
++inline bool frameSeesMacSummit(WebCore::LocalFrame* frame)
++{
++    if (!frame)
++        return false;
++    RefPtr document = frame->document();
++    if (!document)
++        return false;
++    return frame->loader().userAgent(document->url()).contains("Macintosh"_s);
++}
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
 diff --git a/Source/WebKit/Platform/summit/SummitSpareProcess.cpp b/Source/WebKit/Platform/summit/SummitSpareProcess.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..2db49812ad11fef40b74bbfb904191e497e05c23
@@ -229048,7 +229154,7 @@ index 0000000000000000000000000000000000000000..11bba1e8bd25e2df13364a96389580e9
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf01ef9032 100644
+index 18bbe940e7fb60afc54447e77f715b61938fef36..ca166ba3062e0b6fbba5ab4b75a46a8d5b188d77 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -25,12 +25,25 @@
@@ -229090,7 +229196,15 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
  #include "WebProcessProxyMessages.h"
  #include "WebPushMessage.h"
  #include "WebResourceLoadStatisticsStore.h"
-@@ -146,6 +165,102 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
+@@ -94,6 +113,7 @@
+ #include <wtf/Borrow.h>
+ #include <wtf/CallbackAggregator.h>
+ #include <wtf/CompletionHandler.h>
++#include <wtf/JSONValues.h>
+ #include <wtf/MainThread.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -146,6 +166,127 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkProcessProxy);
  
@@ -229131,6 +229245,12 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
 +    return settings;
 +}
 +
++static HashSet<PAL::SessionID>& blendInSessionsSoup()
++{
++    static NeverDestroyed<HashSet<PAL::SessionID>> sessions;
++    return sessions;
++}
++
 +void NetworkProcessProxy::setNetworkSettingsSoup(PAL::SessionID sessionID, String&& json)
 +{
 +    if (json.isEmpty())
@@ -229139,6 +229259,25 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
 +        networkSettingsSoup().set(sessionID, json);
 +    for (Ref networkProcess : allNetworkProcesses())
 +        networkProcess->send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
++    // Blend in (#472): the session's web processes see en-US; new ones are
++    // told as they get the session (WebProcessPool, WebProcessProxy).
++    bool blendIn = false;
++    if (auto value = JSON::Value::parseJSON(json)) {
++        if (auto object = value->asObject())
++            blendIn = object->getBoolean("blendIn"_s).value_or(false);
++    }
++    bool changed = blendIn ? blendInSessionsSoup().add(sessionID).isNewEntry : blendInSessionsSoup().remove(sessionID);
++    if (!changed)
++        return;
++    for (Ref webProcess : WebProcessProxy::allProcesses()) {
++        if (webProcess->websiteDataStore() && webProcess->sessionID() == sessionID)
++            webProcess->send(Messages::WebProcess::SetBlendInSoup(blendIn), 0);
++    }
++}
++
++bool NetworkProcessProxy::isBlendInSessionSoup(PAL::SessionID sessionID)
++{
++    return blendInSessionsSoup().contains(sessionID);
 +}
 +
 +static Vector<uint64_t>& cloakedTrackerHostsSoup()
@@ -229193,7 +229332,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
  Vector<Ref<NetworkProcessProxy>> NetworkProcessProxy::allNetworkProcesses()
  {
      return WTF::map(networkProcessesSet(), [](auto& networkProcess) {
-@@ -219,7 +334,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -219,7 +360,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -229202,7 +229341,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -300,6 +415,30 @@ NetworkProcessProxy::NetworkProcessProxy()
+@@ -300,6 +441,30 @@ NetworkProcessProxy::NetworkProcessProxy()
      sendCreationParametersToNewProcess();
      updateProcessAssertion();
      networkProcessesSet().add(*this);
@@ -229233,7 +229372,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -331,6 +470,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
+@@ -331,6 +496,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
  {
      launchOptions.processType = ProcessLauncher::ProcessType::Network;
      AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
@@ -229250,7 +229389,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
  
      if (WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting())
          launchOptions.shouldMakeProcessLaunchFailForTesting = true;
-@@ -631,6 +780,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
+@@ -631,6 +806,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
      });
  }
  
@@ -229292,7 +229431,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
  void NetworkProcessProxy::requestLocalNetworkAccessPermission(PAL::SessionID sessionID, WebPageProxyIdentifier pageID, WebCore::ClientOrigin&& origin, WebCore::IPAddressSpace addressSpace, CompletionHandler<void(WebCore::PermissionState)>&& completionHandler)
  {
      RefPtr store = websiteDataStoreFromSessionID(sessionID);
-@@ -711,8 +895,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -711,8 +921,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -229309,7 +229448,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -794,6 +985,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
+@@ -794,6 +1011,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
      page->resourceLoadDidCompleteWithError(WTF::move(loadInfo), WTF::move(response), WTF::move(error));
  }
  
@@ -229326,7 +229465,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
  void NetworkProcessProxy::didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID sessionID, bool wasAllowed, URL&& resourceURL)
  {
      if (RefPtr store = websiteDataStoreFromSessionID(sessionID))
-@@ -1560,6 +1761,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1560,6 +1787,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -229339,7 +229478,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -1576,7 +1783,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
+@@ -1576,7 +1809,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
      if (completionHandler)
          completionHandler({ });
  
@@ -229353,7 +229492,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
          defaultNetworkProcess() = nullptr;
  }
  
-@@ -2124,6 +2337,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2124,6 +2363,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -229443,7 +229582,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..069a1188d9a1789a90845501e7a8fbaf
  {
      if (!canSendMessage())
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..03b882c0eaf639578c88652834a0cffd6c10f2ec 100644
+index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..4c7b44bb108ff9b66824917c9bed237fdf12d99b 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -39,6 +39,9 @@
@@ -229497,7 +229636,7 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..03b882c0eaf639578c88652834a0cffd
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
  #if ENABLE(APP_BOUND_DOMAINS)
-@@ -381,6 +403,38 @@ public:
+@@ -381,6 +403,41 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
@@ -229522,7 +229661,10 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..03b882c0eaf639578c88652834a0cffd
 +    // (WebProcess::setTorProcessSoup).
 +    static bool isTorSessionSoup(PAL::SessionID);
 +    // A session's network settings (#484, secure DNS), kept the same way.
++    // "blendIn" (#472) is the web processes' too
++    // (WebProcess::setBlendInSoup).
 +    static void setNetworkSettingsSoup(PAL::SessionID, String&& json);
++    static bool isBlendInSessionSoup(PAL::SessionID);
 +    // CNAME uncloaking (#484): the tracker hosts for every network process,
 +    // and whether a page's requests are checked (its blocker is on); kept
 +    // for network processes launched later.
@@ -229536,7 +229678,7 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..03b882c0eaf639578c88652834a0cffd
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
-@@ -432,6 +486,9 @@ private:
+@@ -432,6 +489,9 @@ private:
  
      // Message handlers
      void didReceiveAuthenticationChallenge(PAL::SessionID, WebPageProxyIdentifier, const std::optional<WebCore::SecurityOriginData>&, WebCore::AuthenticationChallenge&&, bool, AuthenticationChallengeIdentifier);
@@ -236595,7 +236737,7 @@ index a03b0c260c5a50b2a96e574fcb3d94ed468e5348..f3164aebea7a05551668f6cfd98a30dc
          }
      }
 diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
-index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e111f7466c3 100644
+index b944e23d9d6afecc38be5118506d1a7409592d2b..8c0cadd1a828aafdc13b4c832d46e40902b5974c 100644
 --- a/Source/WebKit/UIProcess/WebProcessPool.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
 @@ -25,6 +25,13 @@
@@ -236707,7 +236849,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e11
  #endif
  
      parameters.memoryCacheDisabled = m_memoryCacheDisabled;
-@@ -1155,6 +1193,22 @@ void WebProcessPool::initializeNewWebProcess(WebProcessProxy& process, WebsiteDa
+@@ -1155,6 +1193,25 @@ void WebProcessPool::initializeNewWebProcess(WebProcessProxy& process, WebsiteDa
  
      process.initializeWebProcess(WTF::move(parameters));
  
@@ -236717,6 +236859,9 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e11
 +    // (WebProcessProxy::setWebsiteDataStore).
 +    if (websiteDataStore && NetworkProcessProxy::isTorSessionSoup(websiteDataStore->sessionID()))
 +        process.send(Messages::WebProcess::SetTorProcessSoup(), 0);
++    // en-US before the first page of a session that blends in (#472).
++    if (websiteDataStore && NetworkProcessProxy::isBlendInSessionSoup(websiteDataStore->sessionID()))
++        process.send(Messages::WebProcess::SetBlendInSoup(true), 0);
 +#endif
 +
 +#if USE(SUMMIT) && OS(ANDROID)
@@ -236730,7 +236875,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e11
  #if HAVE(MEDIA_ACCESSIBILITY_FRAMEWORK)
      setMediaAccessibilityPreferences(process);
  #endif
-@@ -1192,8 +1246,12 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore)
+@@ -1192,8 +1249,12 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore)
      // Bubblewrap/flatpak can only expose the WebsiteDataStore directories at launch, so
      // a sandboxed prewarmed process is launched for the WebsiteDataStore that will use it.
      if (m_sandboxEnabled) {
@@ -236744,7 +236889,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e11
  
          m_prewarmedProcesses.forEach([&](auto& process) {
              if (process.websiteDataStore() != websiteDataStore)
-@@ -1205,8 +1263,12 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore)
+@@ -1205,8 +1266,12 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore)
      websiteDataStore = nullptr;
  #endif
  
@@ -236758,7 +236903,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e11
  
      if (WebProcessProxy::isNearingProcessCountLimit()) {
          WEBPROCESSPOOL_RELEASE_LOG(PerformanceLogging, "prewarmProcess: Not prewarming a WebProcess due to nearing process count limit (running WebProcesses: %u)", WebProcessProxy::runningProcessCount());
-@@ -1214,6 +1276,9 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore)
+@@ -1214,6 +1279,9 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore)
      }
  
      WEBPROCESSPOOL_RELEASE_LOG(PerformanceLogging, "prewarmProcess: Prewarming a WebProcess for performance");
@@ -236768,7 +236913,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e11
  
      auto lockdownMode = lockdownModeEnabledBySystem() ? WebProcessProxy::LockdownMode::Enabled : WebProcessProxy::LockdownMode::Disabled;
      auto enhancedSecurity = defaultEnhancedSecurity(*this, lockdownMode, protect(m_defaultPageGroup->preferences()));
-@@ -2665,6 +2730,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& process,
+@@ -2665,6 +2733,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& process,
      });
  }
  
@@ -236870,7 +237015,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e11
  std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebProcessPool::processForNavigationInternal(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& pageSourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStore, const std::optional<InheritedSite>& backForwardInheritedSite)
  {
      auto& targetURL = navigation.currentRequest().url();
-@@ -2752,7 +2912,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2752,7 +2915,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
      }
  
      bool isProcessInUseBySingleFrame = !siteIsolationEnabled || (sourceProcess->frameProcessCount() == 1 && frame.frameProcess().frameCount() <= 1);
@@ -236891,7 +237036,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e11
          tryPrewarmWithDomainInformation(sourceProcess, targetSite.domain());
          return { WTF::move(sourceProcess), nullptr, "Process has not yet committed any provisional loads"_s };
      }
-@@ -2877,6 +3050,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2877,6 +3053,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          return { WTF::move(sourceProcess), nullptr, "Navigation within the same non-HTTP(s) protocol"_s };
  
      bool sourceURLIsInvalid = !sourceURL.isValid() || sourceURL.isEmpty();
@@ -236909,7 +237054,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..432c32884a53d1debf53605ba8f54e11
      if (!siteIsolationEnabled && (sourceURLIsInvalid || !targetURL.isValid() || targetSite.domain().matches(sourceURL)))
          return { WTF::move(sourceProcess), nullptr, "Navigation is same-site"_s };
  
-@@ -2923,6 +3107,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2923,6 +3110,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          }
      }
  
@@ -236934,7 +237079,7 @@ index 0eb9ab8428ea66249e6a843e6a73acc50d1ce2fb..069ccca0345b29f52359ec6b7a88d6b3
  #endif
      void textCheckerStateChanged();
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index 8124e7838333688937863f546f22be044432e829..f20b918608e9db20ef0a86f3ce0dfbb69e42f109 100644
+index 8124e7838333688937863f546f22be044432e829..96d9e37f5ec9f7309534627d4ea8a22d23be9f59 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -236958,7 +237103,7 @@ index 8124e7838333688937863f546f22be044432e829..f20b918608e9db20ef0a86f3ce0dfbb6
  #include "WebProcessPool.h"
  #include "WebProcessProxyMessages.h"
  #include "WebSWContextManagerConnectionMessages.h"
-@@ -733,6 +739,15 @@ void WebProcessProxy::setWebsiteDataStore(WebsiteDataStore& dataStore)
+@@ -733,6 +739,17 @@ void WebProcessProxy::setWebsiteDataStore(WebsiteDataStore& dataStore)
      logger().setEnabled(this, isAlwaysOnLoggingAllowed());
      updateRegistrationWithDataStore();
      send(Messages::WebProcess::SetWebsiteDataStoreParameters(protect(processPool())->webProcessDataStoreParameters(*this, dataStore)), 0);
@@ -236970,11 +237115,13 @@ index 8124e7838333688937863f546f22be044432e829..f20b918608e9db20ef0a86f3ce0dfbb6
 +    // UTC, en-US and 100 ms timers before the first page (Summit #556).
 +    if (NetworkProcessProxy::isTorSessionSoup(dataStore.sessionID()))
 +        send(Messages::WebProcess::SetTorProcessSoup(), 0);
++    if (NetworkProcessProxy::isBlendInSessionSoup(dataStore.sessionID()))
++        send(Messages::WebProcess::SetBlendInSoup(true), 0);
 +#endif
  
      // Delay construction of the WebLockRegistryProxy until the WebProcessProxy has a data store since the data store holds the
      // LocalWebLockRegistry.
-@@ -1027,6 +1042,14 @@ void WebProcessProxy::shutDown()
+@@ -1027,6 +1044,14 @@ void WebProcessProxy::shutDown()
          destroyWasmDebuggerTarget();
  #endif
  
@@ -236989,7 +237136,7 @@ index 8124e7838333688937863f546f22be044432e829..f20b918608e9db20ef0a86f3ce0dfbb6
      shutDownProcess();
  
  #if ENABLE(LOGD_BLOCKING_IN_WEBCONTENT)
-@@ -2036,6 +2059,10 @@ bool WebProcessProxy::detectAndHandleTermination()
+@@ -2036,6 +2061,10 @@ bool WebProcessProxy::detectAndHandleTermination()
  void WebProcessProxy::didReceiveInvalidMessage(IPC::Connection& connection, IPC::MessageName messageName, const Vector<uint32_t>& indexOfObjectFailingDecoding)
  {
      logInvalidMessage(connection, messageName);
@@ -237000,7 +237147,7 @@ index 8124e7838333688937863f546f22be044432e829..f20b918608e9db20ef0a86f3ce0dfbb6
  
      WebProcessPool::didReceiveInvalidMessage(messageName);
  
-@@ -2141,6 +2168,13 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
+@@ -2141,6 +2170,13 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
  
      protect(processPool())->processDidFinishLaunching(*this);
      m_backgroundResponsivenessTimer->updateState();
@@ -237014,7 +237161,7 @@ index 8124e7838333688937863f546f22be044432e829..f20b918608e9db20ef0a86f3ce0dfbb6
  
  #if ENABLE(IPC_TESTING_API)
      if (m_ignoreInvalidMessageForTesting)
-@@ -2312,6 +2346,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
+@@ -2312,6 +2348,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
      if (WebKit::isInspectorProcessPool(processPool()))
          return false;
  
@@ -237027,7 +237174,7 @@ index 8124e7838333688937863f546f22be044432e829..f20b918608e9db20ef0a86f3ce0dfbb6
      return true;
  }
  
-@@ -2334,6 +2374,20 @@ void WebProcessProxy::maybeShutDown()
+@@ -2334,6 +2376,20 @@ void WebProcessProxy::maybeShutDown()
          return;
      }
  
@@ -293131,6 +293278,53 @@ index 0000000000000000000000000000000000000000..abc82f6d26d2b1374740dc304282ae75
 +};
 +
 +}
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp b/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
+index ed7d052722789575e24cdf72389295ea54db8f6b..444846c7b2a422f25e485f97728b79dc26853a21 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
+@@ -41,6 +41,9 @@
+ #include <WebCore/WindowsKeyboardCodes.h>
+ #include <array>
+ #include <wtf/NeverDestroyed.h>
++#if USE(SUMMIT) && !OS(ANDROID)
++#include "SummitMacModifiersWPE.h"
++#endif
+ 
+ namespace WebKit {
+ using namespace WebCore;
+@@ -157,9 +160,17 @@ static const char* interpretKeyEvent(const KeyboardEvent& event)
+         modifiers |= ShiftKey;
+     if (event.altKey())
+         modifiers |= AltKey;
+-    if (event.ctrlKey())
++    bool control = event.ctrlKey();
++    bool meta = event.metaKey();
++#if USE(SUMMIT) && !OS(ANDROID)
++    // A page told it runs on a Mac has Control as metaKey and Super as
++    // ctrlKey (WebPage::keyEvent): the same physical keys edit text.
++    if (frameSeesMacSummit(downcast<Node>(event.target())->document().frame()))
++        std::swap(control, meta);
++#endif
++    if (control)
+         modifiers |= CtrlKey;
+-    if (event.metaKey())
++    if (meta)
+         modifiers |= MetaKey;
+ 
+     if (event.type() == eventNames().keydownEvent) {
+@@ -193,6 +204,12 @@ static void handleKeyPress(LocalFrame& frame, KeyboardEvent& event, const Platfo
+     // Don't insert anything if a modifier is pressed and it has not been handled yet
+     if (platformEvent.controlKey() || platformEvent.altKey())
+         return;
++#if USE(SUMMIT) && !OS(ANDROID)
++    // Nor with Super (metaKey), as other Linux browsers: Super+K types
++    // nothing. On a page told it runs on a Mac that is Control.
++    if (platformEvent.metaKey())
++        return;
++#endif
+ 
+     if (frame.editor().insertText(platformEvent.text(), &event))
+         event.setDefaultHandled();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d4479896ed1 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
@@ -300166,7 +300360,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7b559c391 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b3149552071a32 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -300204,7 +300398,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  #include "WebExtensionControllerProxy.h"
  #endif
  
-@@ -544,6 +549,13 @@
+@@ -544,6 +549,16 @@
  #include <WebKitAdditions/WebPreferencesDefaultValuesAdditions.h>
  #endif
  
@@ -300214,11 +300408,14 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
 +#include "EditingCommandsHaiku.h"
 +#endif
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++#include "SummitMacModifiersWPE.h"
++#endif
 +
  namespace WebKit {
  using namespace WebCore;
  
-@@ -876,7 +888,7 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+@@ -876,7 +891,7 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
      pageConfiguration.deviceOrientationUpdateProvider = WebDeviceOrientationUpdateProvider::create(*this);
  #endif
  
@@ -300227,7 +300424,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      if (parameters.webExtensionControllerParameters)
          lazyInitialize(m_webExtensionController, WebExtensionControllerProxy::getOrCreate(parameters.webExtensionControllerParameters.value(), this));
  #endif
-@@ -959,6 +971,9 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+@@ -959,6 +974,9 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  
      Ref page = Page::create(WTF::move(pageConfiguration));
      m_page = page.copyRef();
@@ -300237,7 +300434,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      m_mainFrameOpenerURL = parameters.mainFrameOpenerURL;
  
      updateAfterDrawingAreaCreation(parameters);
-@@ -2223,8 +2238,26 @@ void WebPage::platformDidSelectAll()
+@@ -2223,8 +2241,26 @@ void WebPage::platformDidSelectAll()
  #endif // !PLATFORM(IOS_FAMILY)
  
  #if !PLATFORM(COCOA)
@@ -300266,7 +300463,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      return { url, WebCore::DidFilterLinkDecoration::No };
  }
  
-@@ -2660,6 +2693,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
+@@ -2660,6 +2696,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
          completionHandler(false);
          return;
      }
@@ -300276,7 +300473,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      completionHandler(coreFrame->loader().shouldClose());
  }
  
-@@ -3190,11 +3226,78 @@ WebPage* WebPage::fromCorePage(Page& page)
+@@ -3190,11 +3229,78 @@ WebPage* WebPage::fromCorePage(Page& page)
      return client.isEmptyChromeClient() ? nullptr : downcast<WebChromeClient>(client).page();
  }
  
@@ -300355,7 +300552,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      m_viewSize = viewSize;
      RefPtr view = protect(protect(corePage())->mainFrame())->virtualView();
      if (!view) {
-@@ -3205,6 +3308,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+@@ -3205,6 +3311,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
      view->resize(viewSize);
      protect(drawingArea())->setNeedsDisplay();
  
@@ -300372,7 +300569,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
      cacheAXSize(m_viewSize);
  #endif
-@@ -3225,6 +3338,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -3225,6 +3341,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
  
      protect(m_mainFrame->coreLocalFrame()->view())->paint(graphicsContext, rect);
  
@@ -300388,7 +300585,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -3379,9 +3501,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+@@ -3379,9 +3504,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
      RefPtr frameView = localMainFrameView();
      if (!frameView)
          return;
@@ -300406,7 +300603,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  
      didScalePage(scale, adjustedOrigin);
  }
-@@ -3530,6 +3660,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+@@ -3530,6 +3663,10 @@ void WebPage::setUseFixedLayout(bool fixed)
      view->setUseFixedLayout(fixed);
      if (!fixed)
          setFixedLayoutSize(IntSize());
@@ -300417,7 +300614,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3656,7 +3790,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3656,7 +3793,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
@@ -300432,7 +300629,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -3667,9 +3808,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3667,9 +3811,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
  
  FloatSize WebPage::screenSizeForFingerprintingProtections(const LocalFrame& frame, FloatSize defaultSize) const
  {
@@ -300453,7 +300650,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  
      // The view size including scrollbars, not the zoomed unobscuredContentRectIncludingScrollbars(), since
      // letting the zoom through would leak the value we're hiding here.
-@@ -4184,6 +4336,12 @@ void WebPage::pageDidScroll()
+@@ -4184,6 +4339,12 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -300466,7 +300663,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      // Maintain the current history item's scroll position up-to-date.
      if (RefPtr frame = m_mainFrame->coreLocalFrame())
          frame->loader().history().saveScrollPositionAndViewStateToItem(protect(frame->loader().history().currentItem()).get());
-@@ -4254,6 +4412,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
+@@ -4254,6 +4415,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
      m_layerTreeFreezeReasons.remove(reason);
      WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
      updateDrawingAreaLayerTreeFreezeState();
@@ -300485,7 +300682,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  }
  
  void WebPage::updateDrawingAreaLayerTreeFreezeState()
-@@ -4682,6 +4852,25 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4682,6 +4855,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRef, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -300507,11 +300704,28 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
 +        auto keyboard = keyboardEventRef->keyboardData();
 +        keyboardEventRef = WebKeyboardEvent::create(WTF::move(data), WTF::move(keyboard));
 +    }
++#elif USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // Linux (#472, as air/OS's #531): a page told it runs on a Mac gets
++    // Control as metaKey (Command's part) and Super as ctrlKey
++    // (SummitMacModifiersWPE.h).
++    if (RefPtr webFrame = WebProcess::singleton().webFrame(frameID); webFrame && frameSeesMacSummit(webFrame->coreLocalFrame())) {
++        auto native = keyboardEventRef->modifiers();
++        if (native.containsAny({ WebEventModifier::ControlKey, WebEventModifier::MetaKey })) {
++            auto data = keyboardEventRef->eventData();
++            data.modifiers = native - OptionSet { WebEventModifier::ControlKey, WebEventModifier::MetaKey };
++            if (native.contains(WebEventModifier::ControlKey))
++                data.modifiers.add(WebEventModifier::MetaKey);
++            if (native.contains(WebEventModifier::MetaKey))
++                data.modifiers.add(WebEventModifier::ControlKey);
++            auto keyboard = keyboardEventRef->keyboardData();
++            keyboardEventRef = WebKeyboardEvent::create(WTF::move(data), WTF::move(keyboard));
++        }
++    }
 +#endif
      const auto& keyboardEvent = keyboardEventRef.get();
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5021,6 +5210,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5021,6 +5230,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -300521,7 +300735,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5331,7 +5523,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5331,7 +5543,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -300539,7 +300753,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5752,6 +5954,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5752,6 +5974,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -300557,7 +300771,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5790,7 +6003,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5790,7 +6023,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -300566,7 +300780,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6234,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,10 +6254,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -300582,7 +300796,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -6950,6 +7164,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -6950,6 +7184,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -300623,7 +300837,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -8277,6 +8525,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8545,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -300637,7 +300851,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8896,6 +9151,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9171,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -300651,7 +300865,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9221,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9241,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -300667,7 +300881,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..08e658903ae837a7d1ac65699500def7
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9751,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9771,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -304478,7 +304692,7 @@ index 0000000000000000000000000000000000000000..a7e395fd00c66b2a58b92b1567fbb946
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca48151c47204d 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb74007384a 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,10 @@
@@ -304749,7 +304963,24 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
  void WebProcess::initializeConnection(IPC::Connection* connection)
  {
      AuxiliaryProcess::initializeConnection(connection);
-@@ -522,6 +721,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -512,6 +711,16 @@ static void scheduleLogMemoryStatistics(LogMemoryStatisticsReason reason)
+     });
+ }
+ 
++#if USE(SOUP) && USE(SUMMIT)
++// The languages the application gave (WebProcessCreationParameters,
++// userPreferredLanguagesChanged), given back when Blend in is turned off.
++static Vector<String>& givenLanguagesSoup()
++{
++    static NeverDestroyed<Vector<String>> languages;
++    return languages;
++}
++#endif
++
+ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters, CompletionHandler<void(ProcessIdentity)>&& completionHandler)
+ {
+     TraceScope traceScope(InitializeWebProcessStart, InitializeWebProcessEnd);
+@@ -522,6 +731,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
  
      m_isPrintProcess = parameters.isPrintProcess;
  
@@ -304760,7 +304991,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
      if (parameters.websiteDataStoreParameters)
          setWebsiteDataStoreParameters(WTF::move(*parameters.websiteDataStoreParameters));
  
-@@ -544,6 +747,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -544,6 +757,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      // Match the QoS of the UIProcess and the scrolling thread but use a slightly lower priority.
      WTF::Thread::setCurrentThreadIsUserInteractive(-1);
  
@@ -304773,7 +305004,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
      m_suppressMemoryPressureHandler = parameters.shouldSuppressMemoryPressureHandler;
      if (!m_suppressMemoryPressureHandler) {
          auto& memoryPressureHandler = MemoryPressureHandler::singleton();
-@@ -551,7 +760,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -551,7 +770,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
              // If this process contains only non-visible content (e.g. only contains background
              // tabs), then treat the memory warning as if it was a critical warning to maximize the
              // amount of memory released for foreground apps to use.
@@ -304786,7 +305017,17 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
                  critical = Critical::Yes;
  
              if (JSC::Options::dumpHeapOnLowMemory()) [[unlikely]]
-@@ -841,6 +1055,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
+@@ -662,6 +886,9 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+     if (!parameters.timeZoneOverride.isEmpty())
+         setTimeZoneOverride(parameters.timeZoneOverride);
+ 
++#if USE(SOUP) && USE(SUMMIT)
++    givenLanguagesSoup() = parameters.overrideLanguages;
++#endif
+     if (!parameters.overrideLanguages.isEmpty()) {
+         LOG_WITH_STREAM(Language, stream << "Web Process initialization is setting overrideLanguages: " << parameters.overrideLanguages);
+         overrideUserPreferredLanguages(parameters.overrideLanguages);
+@@ -841,6 +1068,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
  {
      ASSERT(!m_sessionID);
      m_sessionID = parameters.sessionID;
@@ -304797,12 +305038,13 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
  
  #if ENABLE(VIDEO)
      if (!parameters.mediaCacheDirectory.isEmpty())
-@@ -1050,9 +1268,43 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
+@@ -1050,9 +1281,59 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
      WebCore::FontCascade::setDisableFontSubpixelAntialiasingForTesting(disable);
  }
  
 +#if USE(SOUP) && USE(SUMMIT)
 +static bool isTorProcessSoup;
++static bool isBlendInProcessSoup;
 +} // namespace WebKit
 +namespace WebCore {
 +// page/Performance.cpp (Performance.h is not one of WebCore's exported headers).
@@ -304829,19 +305071,34 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
 +    // as the session's network process sends (NetworkSessionSoup).
 +    WebCore::setFingerprintingAcceptLanguageOverrideSummit("en-US,en;q=0.5"_s);
 +}
++
++void WebProcess::setBlendInSoup(bool blendIn)
++{
++    // Blend in (Summit #472, as air/OS's WebProcessHaiku): every page of the
++    // session sees en-US as its only language (protected pages' requests
++    // then say "en-US,en;q=0.9": FrameLoader::fingerprintingProtectionAcceptLanguage),
++    // and the session's network process sends that too (NetworkSessionSoup).
++    // Turned off, pages get a languagechange event and the given languages
++    // back. A Tor process keeps Tor Browser's.
++    if (isTorProcessSoup || blendIn == isBlendInProcessSoup)
++        return;
++    isBlendInProcessSoup = blendIn;
++    overrideUserPreferredLanguages(blendIn ? Vector<String> { "en-US"_s } : givenLanguagesSoup());
++}
 +#endif
 +
  void WebProcess::userPreferredLanguagesChanged(const Vector<String>& languages) const
  {
      LOG_WITH_STREAM(Language, stream << "The web process's userPreferredLanguagesChanged: " << languages);
 +#if USE(SOUP) && USE(SUMMIT)
-+    if (isTorProcessSoup)
++    givenLanguagesSoup() = languages;
++    if (isTorProcessSoup || isBlendInProcessSoup)
 +        return;
 +#endif
      overrideUserPreferredLanguages(languages);
  }
  
-@@ -1105,6 +1357,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -1105,6 +1386,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -304854,7 +305111,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1136,6 +1394,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1136,6 +1423,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
  
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -304867,7 +305124,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1169,6 +1433,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1169,6 +1462,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -304880,7 +305137,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
  #endif
  }
  
-@@ -1939,8 +2209,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1939,8 +2238,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
          updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -304900,10 +305157,10 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..12c23bc996c85ea996738f9b6cca4815
  
  void WebProcess::releaseMemory(CompletionHandler<void()>&& completionHandler)
 diff --git a/Source/WebKit/WebProcess/WebProcess.h b/Source/WebKit/WebProcess/WebProcess.h
-index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1289dfb79e1b1d31a2f51241da8ee7198116e1e6 100644
+index 8a43c71db19a1116bf050ebe32d1a87c1528f520..74dc1804ce9c3f33bafc45048ef755b59e0dc6d6 100644
 --- a/Source/WebKit/WebProcess/WebProcess.h
 +++ b/Source/WebKit/WebProcess/WebProcess.h
-@@ -264,6 +264,13 @@ public:
+@@ -264,6 +264,14 @@ public:
      bool fullKeyboardAccessEnabled() const { return m_fullKeyboardAccessEnabled; }
  
      void contentWorldDestroyed(ContentWorldIdentifier);
@@ -304913,11 +305170,12 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1289dfb79e1b1d31a2f51241da8ee719
 +#if USE(SOUP) && USE(SUMMIT)
 +    // A Tor session's process: UTC, en-US and 100 ms timers, as Tor Browser.
 +    void setTorProcessSoup();
++    void setBlendInSoup(bool);
 +#endif
  #if ENABLE(OFFSCREEN_CANVAS) && ENABLE(GPU_PROCESS)
      void commitOffscreenCanvasPlaceholderFrame(WebCore::PlaceholderRenderingContextIdentifier, WebCore::ImageBufferTransferHandle&&, WebCore::PlaceholderFrameIdentifier, bool originClean, bool opaque, CompletionHandler<void(bool)>&&);
      // For a transferred buffer this process owns but has no use for; it is otherwise kept until this
-@@ -588,6 +595,10 @@ public:
+@@ -588,6 +596,10 @@ public:
  #endif
  
  private:
@@ -304928,7 +305186,7 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1289dfb79e1b1d31a2f51241da8ee719
      WebProcess();
      ~WebProcess();
  
-@@ -618,6 +629,10 @@ private:
+@@ -618,6 +630,10 @@ private:
      NODELETE void setHasSuspendedPageProxy(bool);
      void setIsInProcessCache(bool, CompletionHandler<void()>&&);
      void markIsNoLongerPrewarmed();
@@ -304940,7 +305198,7 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1289dfb79e1b1d31a2f51241da8ee719
      void registerURLSchemeAsEmptyDocument(const String&);
      void registerURLSchemeAsSecure(const String&) const;
 diff --git a/Source/WebKit/WebProcess/WebProcess.messages.in b/Source/WebKit/WebProcess/WebProcess.messages.in
-index 9ed29de2a846355ec777538462818f7cb112c003..a981756d765fc9184041ecf05a64c35c50246043 100644
+index 9ed29de2a846355ec777538462818f7cb112c003..905cb73aea21726aa9c34335bb50265af103c978 100644
 --- a/Source/WebKit/WebProcess/WebProcess.messages.in
 +++ b/Source/WebKit/WebProcess/WebProcess.messages.in
 @@ -133,6 +133,9 @@ messages -> WebProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
@@ -304953,7 +305211,7 @@ index 9ed29de2a846355ec777538462818f7cb112c003..a981756d765fc9184041ecf05a64c35c
      GetActivePagesOriginsForTesting() -> (Vector<String> activeOrigins)
      GetUnhandledMessagesForTesting() -> (std::optional<uint64_t> count, Vector<String> names)
  
-@@ -274,6 +277,18 @@ messages -> WebProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -274,6 +277,20 @@ messages -> WebProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
  
      ContentWorldDestroyed(WebKit::ContentWorldIdentifier identifier)
  
@@ -304967,6 +305225,8 @@ index 9ed29de2a846355ec777538462818f7cb112c003..a981756d765fc9184041ecf05a64c35c
 +#if USE(SOUP) && USE(SUMMIT)
 +    // The process serves a Tor session (Summit #556, as air/OS's #462).
 +    SetTorProcessSoup()
++    // The process serves a session that blends in (Summit #472): en-US.
++    SetBlendInSoup(bool blendIn)
 +#endif
 +
  #if ENABLE(OFFSCREEN_CANVAS) && ENABLE(GPU_PROCESS)

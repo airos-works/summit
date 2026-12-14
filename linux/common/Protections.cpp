@@ -9,6 +9,7 @@
 #include "core/NetworkSettings.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
+#include "core/UserAgent.h"
 #include "ui/PageScripts.h"
 
 #include <nlohmann/json.hpp>
@@ -46,6 +47,7 @@ void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEvent
 void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count);
 void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 void webkit_summit_fingerprinting_set_script_hosts(const char* const* sites);
+void webkit_summit_fingerprinting_set_blend_in_user_agent(WebKitNetworkSession*, const char* userAgent);
 }
 
 namespace summit::desktop {
@@ -796,8 +798,21 @@ void Protections::sessionCreated(WebKitNetworkSession* session)
             webkit_summit_fingerprinting_set_site_policy(session, site.c_str(), value);
     }
     giveBlockerChoices(session);
+    giveBlendIn(session);
     if (webkit_network_session_is_ephemeral(session))
         privateSessionsChanged();
+}
+
+void Protections::giveBlendIn(WebKitNetworkSession* session)
+{
+    // Blend in (#472, air/OS's #465): protected pages get Safari's user
+    // agent on macOS, unless the user chose an agent (a preset, #123). Tor
+    // windows have it on every page already (Browser::torPageSettings). The
+    // session's language is its network settings' (Browser::applyNetworkSettings).
+    const auto& profile = fBrowser.profile();
+    const bool blendIn = profile.fingerprintingBlendIn && session != fBrowser.existingTorSession()
+        && !*summit::FindUserAgentPreset(profile.userAgent).agent;
+    webkit_summit_fingerprinting_set_blend_in_user_agent(session, blendIn ? summit::FindUserAgentPreset("safari-macos").agent : nullptr);
 }
 
 void Protections::privateSessionsChanged()
@@ -820,6 +835,8 @@ void Protections::apply()
     }
     for (auto* session : fBrowser.profileSessions())
         webkit_summit_fingerprinting_set_site_policy(session, "*", profile.fingerprintingProtection ? 1 : 0);
+    for (auto* session : sessions())
+        giveBlendIn(session);
 }
 
 std::optional<std::string> Protections::filterNavigation(const std::string& url, const std::string& source, bool isPrivate) const

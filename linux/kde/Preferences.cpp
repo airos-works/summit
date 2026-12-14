@@ -120,6 +120,11 @@ QWidget* protectionPreferences(QWidget* parent)
     form->addRow(flagBox(group, "Protect against fingerprinting",
         "Pages read canvas, WebGL and audio with a little noise, and see fewer details of this computer.",
         &summit::Profile::fingerprintingProtection));
+    // Blend in (#472, as air/OS's).
+    form->addRow(flagBox(group, "Blend in: tell protected sites this is Safari on a Mac",
+        "Sites see the browser most WebKit users have, and English (US) as your only language; web apps then expect "
+        "Mac shortcuts, which Ctrl gives. Always on in Tor windows.",
+        &summit::Profile::fingerprintingBlendIn));
     form->addRow(flagBox(group, "Remove tracking parameters from links", "On the way to another site, as in private windows.",
         &summit::Profile::removeTrackingParameters));
     form->addRow(flagBox(group, "Skip tracking redirects", "Links through known redirectors go straight to where they lead.",

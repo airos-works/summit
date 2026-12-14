@@ -283,6 +283,10 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), embeds);
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Protect against fingerprinting",
         "Pages read canvas, WebGL and audio with a little noise, and see fewer details of this computer.", &Profile::fingerprintingProtection);
+    // Blend in (#472, as air/OS's).
+    AddSwitch(ADW_PREFERENCES_GROUP(group), "Blend in: tell protected sites this is Safari on a Mac",
+        "Sites see the browser most WebKit users have, and English (US) as your only language; web apps then expect "
+        "Mac shortcuts, which Ctrl gives. Always on in Tor windows.", &Profile::fingerprintingBlendIn);
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Remove tracking parameters from links",
         "On the way to another site, as in private windows.", &Profile::removeTrackingParameters);
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Skip tracking redirects", "Links through known redirectors go straight to where they lead.",

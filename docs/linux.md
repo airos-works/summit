@@ -208,6 +208,23 @@ fetched again weekly into `~/.local/share/summit/link-privacy`, the built-in
 copies until then), Global Privacy Control, hardened mode, HTTPS-Only,
 certificate exceptions and bounce tracking protection.
 
+- **Blend in** (#472, as air/OS's; Preferences › Privacy, off by default):
+  pages fingerprinting protection covers get Safari's user agent on macOS
+  (`navigator.platform` MacIntel, as `navigator.vendor` is already Apple's:
+  `NavigatorBase` follows the agent, as on air/OS), and the whole normal or
+  private session gets English (US) as its only language
+  (`navigator.languages` and `Accept-Language: en-US,en;q=0.9`, the network
+  settings' `"blendIn"`), a site with protection off included, so the
+  language does not change from site to site. Pages told they run on a Mac
+  get Control as `metaKey` and Super as `ctrlKey` (`WebPage::keyEvent`,
+  `SummitMacModifiersWPE.h`), so web apps' Mac shortcuts come from Ctrl, and
+  editing keys still work (Ctrl+A, Ctrl+B: the editor swaps them back). A
+  user agent preset you chose wins over it; Tor windows have their own. Super
+  with a letter types nothing on any page, as other Linux browsers. Test:
+  `kit/ui/steps/blend.txt` (2026-12-14, GNOME and KDE: Safari agent, MacIntel,
+  en-US in `navigator.languages`, page and `fetch()` headers; Ctrl+K reaches
+  the page as metaKey, Ctrl+A then Ctrl+B bolds; with the site's protection
+  off its own agent and still en-US; with Blend in off nothing changes).
 - **The shield** (a button left of the bookmark star, with the count of
   trackers and ads stopped on the page) opens a panel for the page's site, as
   air/OS's: shields for this site (off: nothing blocked or changed there), the

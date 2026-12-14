@@ -8,6 +8,7 @@
 #include "core/LoadError.h"
 #include "core/NetworkSettings.h"
 #include "core/DownloadText.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/PrivacyStats.h"
 #include "core/Protocol.h"
 #include "core/WebAppManifest.h"
@@ -2277,6 +2278,18 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
         auto settings = nlohmann::json::parse(json, nullptr, false);
         if (settings.is_object()) {
             settings["ct"] = { { "logs", logs } };
+            json = settings.dump();
+        }
+    }
+    // Blend in's language (#472, as air/OS's "blendIn"): with fingerprinting
+    // protection in force, every page of the session sees en-US only, on
+    // sites excepted from protection too (the language is the session's web
+    // processes'). A Tor session has Tor Browser's anyway.
+    if (fProfile.fingerprintingBlendIn && session != fTorSession
+        && summit::FingerprintingProtectionInForce(fProfile, webkit_network_session_is_ephemeral(session))) {
+        auto settings = nlohmann::json::parse(json, nullptr, false);
+        if (settings.is_object()) {
+            settings["blendIn"] = true;
             json = settings.dump();
         }
     }

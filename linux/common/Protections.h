@@ -105,6 +105,7 @@ private:
     // The sessions made so far (normal, private, Tor).
     std::vector<WebKitNetworkSession*> sessions() const;
     void giveBlockerChoices(WebKitNetworkSession*);
+    void giveBlendIn(WebKitNetworkSession*);
     void loadLinkRules();
     void scheduleLinkListUpdate(unsigned seconds);
     void updateLinkLists();

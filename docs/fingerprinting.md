@@ -435,7 +435,8 @@ for remaining work.
   open pages a `languagechange` event and the user's languages back. Pages
   are not translated automatically: the per-page translation offer stays as
   it is (#521, future). The exit country's time zone with the VPN is #520
-  (future). air/OS only: Linux and Android have no Blend in.
+  (future). Linux has Blend in too (#472, docs/linux.md "Blend in");
+  Android has none.
 - **Blend in hides what Safari lacks** (#539): a page that blends in has no
   WebUSB, WebHID or Web Bluetooth (`navigator.usb`, `.hid`, `.bluetooth`
   and every `USB*`, `HID*`, `Bluetooth*` interface) and no Generic Sensor
