@@ -309,6 +309,8 @@ public:
     virtual void setWindowSize(double width, double height) { }
     // The bookmarks changed (by an extension, or another window).
     virtual void bookmarksChanged() { }
+    // An accessibility aid was turned on or off (Browser::setAid).
+    virtual void aidsChanged() { }
     // The downloads list changed (Browser::downloads()); a download started
     // in this window (the window in use): its panel opens.
     virtual void downloadsChanged() { }
@@ -697,6 +699,17 @@ public:
 
     // Settings shown in Preferences (profile fields) applied to every page.
     void applySettings();
+    // Accessibility aids (as air/OS's View menu and Preferences › Browsing),
+    // the profile's: caret browsing (F7), zooming text only, pages' reduced
+    // motion and more contrast (their prefers-reduced-motion and
+    // prefers-contrast media queries), and overriding pages' colours (light
+    // text on black, a user style sheet in every frame). Saved and applied
+    // to every page at once.
+    enum class Aid { CaretBrowsing, ZoomTextOnly, ReduceMotion, IncreaseContrast, OverrideColors };
+    bool aid(Aid) const;
+    void setAid(Aid, bool on);
+    // The smallest text size pages get, in pixels (0: none).
+    void setMinimumFontSize(int pixels);
     // The system's name servers (secure DNS's Automatic mode, #484).
     static std::vector<std::string> systemNameServers();
     // Hardened mode (#456, WebKit's Lockdown Mode: no JIT, WebAssembly, WebGL,
@@ -950,6 +963,9 @@ private:
     std::string fCTLogList;
     bool fCTLogListChecked = false;
     WPEDisplay* fDisplay = nullptr;
+    WebKitUserStyleSheet* fOverrideColorsSheet = nullptr;
+    void applyMediaAids(bool initial);
+    void applyOverrideColors(WebKitWebView*);
     WebKitWebContext* fContext = nullptr;
     WebKitNetworkSession* fSession = nullptr;
     WebKitNetworkSession* fPrivateSession = nullptr;

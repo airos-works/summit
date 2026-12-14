@@ -1076,6 +1076,22 @@ void BrowserWindow::buildMenus()
                 tileWithMessage("Follower mode is for two tiles.");
         });
     }
+    // Accessibility aids, as air/OS's View menu (Browser::setAid).
+    {
+        auto* aids = view->addMenu(QStringLiteral("Accessi&bility"));
+        using Aid = summit::desktop::Browser::Aid;
+        const std::pair<const char*, Aid> entries[] = { { "&Caret Browsing", Aid::CaretBrowsing }, { "&Zoom Text Only", Aid::ZoomTextOnly },
+            { "&Reduce Motion", Aid::ReduceMotion }, { "Increase &Contrast", Aid::IncreaseContrast }, { "&Override Page Colours", Aid::OverrideColors } };
+        for (const auto& [label, aid] : entries) {
+            const Aid which = aid;
+            auto* action = aids->addAction(QString::fromUtf8(label), this, [which] { browser().setAid(which, !browser().aid(which)); });
+            action->setCheckable(true);
+            action->setChecked(browser().aid(which));
+            if (which == Aid::CaretBrowsing)
+                action->setShortcut(QKeySequence(Qt::Key_F7));
+            m_aidActions.push_back({ action, static_cast<int>(which) });
+        }
+    }
     view->addSeparator();
     view->addAction(m_reader);
     m_viewSource = add(view, QStringLiteral("View Page &Source"), { QKeySequence(Qt::CTRL | Qt::Key_U) }, [this] {
@@ -1098,7 +1114,7 @@ void BrowserWindow::buildMenus()
         setWindowState(windowState() ^ Qt::WindowFullScreen);
     }, "view-fullscreen");
     view->addSeparator();
-    add(view, QStringLiteral("Copy &Clean Link"), {}, [this] {
+    add(view, QStringLiteral("Copy &Clean Link"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L) }, [this] {
         // The page's address without its tracking parameters (#324).
         if (auto* tab = selectedTab(); tab && !tab->url().empty())
             QGuiApplication::clipboard()->setText(qt(browser().protections().cleanForSharing(tab->url())));

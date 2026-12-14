@@ -215,6 +215,30 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     browsingForm->addRow(spelling);
+    // Accessibility (as air/OS's Preferences › Browsing; also View › Accessibility).
+    using Aid = summit::desktop::Browser::Aid;
+    for (const auto& [title, aid] : { std::pair { "Move through pages with a text cursor (caret browsing, F7)", Aid::CaretBrowsing },
+             std::pair { "Ask sites to reduce motion and animation", Aid::ReduceMotion },
+             std::pair { "Ask sites for more contrast", Aid::IncreaseContrast },
+             std::pair { "Override the colours pages choose (light text on black)", Aid::OverrideColors },
+             std::pair { "Zoom text only", Aid::ZoomTextOnly } }) {
+        auto* box = new QCheckBox(QString::fromUtf8(title), browsing);
+        box->setChecked(Browser::shared().aid(aid));
+        const Aid which = aid;
+        QObject::connect(box, &QCheckBox::toggled, dialog, [which](bool on) { Browser::shared().setAid(which, on); });
+        browsingForm->addRow(box);
+    }
+    static constexpr int kMinimumFontSizes[] = { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
+    auto* fontSize = new QComboBox(browsing);
+    for (int size : kMinimumFontSizes) {
+        fontSize->addItem(size ? QStringLiteral("%1 pixels").arg(size) : QStringLiteral("None"), size);
+        if (size == profile.minimumFontSize)
+            fontSize->setCurrentIndex(fontSize->count() - 1);
+    }
+    QObject::connect(fontSize, &QComboBox::currentIndexChanged, dialog, [fontSize](int) {
+        Browser::shared().setMinimumFontSize(fontSize->currentData().toInt());
+    });
+    browsingForm->addRow(QStringLiteral("Smallest text size:"), fontSize);
     layout->addWidget(browsing);
 
     auto* privacy = new QGroupBox(QStringLiteral("Privacy"), dialog);

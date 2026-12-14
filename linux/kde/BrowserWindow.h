@@ -101,6 +101,11 @@ public:
     using QMainWindow::setWindowState;
     void setWindowSize(double width, double height) override;
     void bookmarksChanged() override { updateToolbar(); }
+    void aidsChanged() override
+    {
+        for (const auto& [action, aid] : m_aidActions)
+            action->setChecked(summit::desktop::Browser::shared().aid(static_cast<summit::desktop::Browser::Aid>(aid)));
+    }
     void downloadsChanged() override;
     void downloadStarted() override;
     void tabPinnedChanged(summit::desktop::Tab& tab) override { updateTab(tab); }
@@ -198,6 +203,7 @@ private:
     QLineEdit* m_findEntry = nullptr;
     QLabel* m_findCount = nullptr;
     QAction* m_back = nullptr;
+    std::vector<std::pair<QAction*, int>> m_aidActions;
     QAction* m_forward = nullptr;
     QAction* m_reload = nullptr;
     QAction* m_bookmark = nullptr;

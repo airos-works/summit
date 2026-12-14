@@ -458,10 +458,11 @@ bool WebViewWidget::event(QEvent* event)
     }
     case QEvent::ShortcutOverride: {
         // Keys the page should have before the window's shortcuts: plain
-        // typing and editing keys (the window keeps Ctrl+T and the like).
+        // typing and editing keys (the window keeps Ctrl+T and the like, and
+        // F5, F6, F7 for caret browsing, F11 and F12).
         auto* key = static_cast<QKeyEvent*>(event);
         if (!(key->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) && key->key() != Qt::Key_F11
-            && key->key() != Qt::Key_F5 && key->key() != Qt::Key_F6 && key->key() != Qt::Key_F12) {
+            && key->key() != Qt::Key_F5 && key->key() != Qt::Key_F6 && key->key() != Qt::Key_F7 && key->key() != Qt::Key_F12) {
             event->accept();
             return true;
         }

@@ -107,6 +107,21 @@ void AppendItem(GMenu* menu, const char* label, const char* action, const std::s
     g_object_unref(item);
 }
 
+// The accessibility aid of a window action (aid-...).
+summit::desktop::Browser::Aid AidForAction(const char* name)
+{
+    using Aid = summit::desktop::Browser::Aid;
+    if (!strcmp(name, "aid-zoom-text-only"))
+        return Aid::ZoomTextOnly;
+    if (!strcmp(name, "aid-reduce-motion"))
+        return Aid::ReduceMotion;
+    if (!strcmp(name, "aid-increase-contrast"))
+        return Aid::IncreaseContrast;
+    if (!strcmp(name, "aid-override-colors"))
+        return Aid::OverrideColors;
+    return Aid::CaretBrowsing;
+}
+
 } // namespace
 
 BrowserWindow* BrowserWindow::create(AdwApplication* application, bool isPrivate, bool tor)
@@ -393,6 +408,15 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(zoom, "Actual Size", "win.zoom-reset");
     g_menu_append_section(section, nullptr, G_MENU_MODEL(zoom));
     g_object_unref(zoom);
+    // Accessibility aids, as air/OS's View menu (Browser::setAid).
+    auto* aids = g_menu_new();
+    g_menu_append(aids, "Caret Browsing", "win.aid-caret-browsing");
+    g_menu_append(aids, "Zoom Text Only", "win.aid-zoom-text-only");
+    g_menu_append(aids, "Reduce Motion", "win.aid-reduce-motion");
+    g_menu_append(aids, "Increase Contrast", "win.aid-increase-contrast");
+    g_menu_append(aids, "Override Page Colours", "win.aid-override-colors");
+    g_menu_append_submenu(section, "Accessibility", G_MENU_MODEL(aids));
+    g_object_unref(aids);
     g_menu_append(section, "Find…", "win.find");
     g_menu_append(section, "Reader View", "win.reader");
     g_menu_append(section, "Print…", "win.print");
@@ -1499,6 +1523,16 @@ void BrowserWindow::installActions()
     }), this);
     g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(hardened));
     g_object_unref(hardened);
+    // Accessibility aids: the profile's, for every window (aidsChanged).
+    for (const char* name : { "aid-caret-browsing", "aid-zoom-text-only", "aid-reduce-motion", "aid-increase-contrast", "aid-override-colors" }) {
+        GSimpleAction* toggle = g_simple_action_new_stateful(name, nullptr, g_variant_new_boolean(browser().aid(AidForAction(name))));
+        g_signal_connect(toggle, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, BrowserWindow*) {
+            const auto which = AidForAction(g_action_get_name(G_ACTION(action)));
+            browser().setAid(which, !browser().aid(which));
+        }), this);
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(toggle));
+        g_object_unref(toggle);
+    }
     // The tab menu's check items: the state setup-menu gave them.
     for (const char* name : { "tab-pinned", "tab-muted" }) {
         GSimpleAction* toggle = g_simple_action_new_stateful(name, nullptr, g_variant_new_boolean(FALSE));
@@ -3219,6 +3253,14 @@ void BrowserWindow::showHistoryList(GtkWidget* button)
         }, g_object_ref(popover), g_object_unref);
     }), nullptr);
     gtk_popover_popup(GTK_POPOVER(popover));
+}
+
+void BrowserWindow::aidsChanged()
+{
+    for (const char* name : { "aid-caret-browsing", "aid-zoom-text-only", "aid-reduce-motion", "aid-increase-contrast", "aid-override-colors" }) {
+        if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), name))
+            g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(browser().aid(AidForAction(name))));
+    }
 }
 
 } // namespace summit::gnome

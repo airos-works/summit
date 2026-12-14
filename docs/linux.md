@@ -465,6 +465,19 @@ they carry the run's random token and come from the page itself.
   Forward lists up to 15 pages behind or ahead, nearest first; choosing one
   goes there (`Browser::historyEntries`, `goToHistoryOffset`).
 
+## Accessibility
+
+As air/OS's View menu and Preferences › Browsing (GNOME: menu ›
+Accessibility and Preferences › General › Accessibility; KDE: View ›
+Accessibility and Preferences › Browsing): **Caret Browsing** (F7), **Zoom
+Text Only**, **Reduce Motion** and **Increase Contrast** (pages'
+`prefers-reduced-motion` and `prefers-contrast` media queries, through the
+display's WPE settings; at start only an aid that is on is set, so off leaves
+the desktop's own choice), **Override Page Colours** (light text on black: a
+user style sheet in every frame of every page, open ones included) and the
+**smallest text size**. They are the profile's (`Browser::setAid`) and apply
+to every window at once. Test: `kit/ui/steps/aids.txt`.
+
 ## Tab tiling
 
 Tab tiling (#336) works as it does on air/OS. It uses core `TabTiling`, and

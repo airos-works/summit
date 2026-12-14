@@ -204,6 +204,9 @@ void Startup(GApplication* application, gpointer)
         { "win.inspector", { "<Control><Shift>i", "F12" } },
         { "win.view-source", { "<Control>u" } },
         { "win.fullscreen", { "F11" } },
+        // As air/OS's and Firefox's.
+        { "win.aid-caret-browsing", { "F7" } },
+        { "win.copy-clean-link", { "<Control><Shift>l" } },
         { "win.stop", { "Escape" } },
     };
     for (const auto& accel : accels)
@@ -376,6 +379,45 @@ void ShowPreferences(GtkApplication* application)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), spelling);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
+
+    // Accessibility (as air/OS's Preferences › Browsing; also the menu's
+    // Accessibility submenu).
+    auto* accessibility = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(accessibility), "Accessibility");
+    using Aid = summit::desktop::Browser::Aid;
+    struct AidRow { const char* title; Aid aid; };
+    for (const auto& entry : { AidRow { "Move through pages with a text cursor (caret browsing, F7)", Aid::CaretBrowsing },
+             AidRow { "Ask sites to reduce motion and animation", Aid::ReduceMotion },
+             AidRow { "Ask sites for more contrast", Aid::IncreaseContrast },
+             AidRow { "Override the colours pages choose (light text on black)", Aid::OverrideColors },
+             AidRow { "Zoom text only", Aid::ZoomTextOnly } }) {
+        auto* row = adw_switch_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), entry.title);
+        adw_switch_row_set_active(ADW_SWITCH_ROW(row), Browser::shared().aid(entry.aid));
+        g_object_set_data(G_OBJECT(row), "summit-aid", GINT_TO_POINTER(static_cast<int>(entry.aid)));
+        g_signal_connect(row, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+            Browser::shared().setAid(static_cast<Aid>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "summit-aid"))), adw_switch_row_get_active(row));
+        }), nullptr);
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(accessibility), row);
+    }
+    static constexpr int kMinimumFontSizes[] = { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
+    auto* fontSizes = gtk_string_list_new(nullptr);
+    guint chosen = 0;
+    for (guint i = 0; i < G_N_ELEMENTS(kMinimumFontSizes); ++i) {
+        gtk_string_list_append(fontSizes, kMinimumFontSizes[i] ? (std::to_string(kMinimumFontSizes[i]) + " pixels").c_str() : "None");
+        if (kMinimumFontSizes[i] == profile.minimumFontSize)
+            chosen = i;
+    }
+    auto* fontSize = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(fontSize), "Smallest text size");
+    adw_combo_row_set_model(ADW_COMBO_ROW(fontSize), G_LIST_MODEL(fontSizes));
+    g_object_unref(fontSizes);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(fontSize), chosen);
+    g_signal_connect(fontSize, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        Browser::shared().setMinimumFontSize(kMinimumFontSizes[std::min<guint>(adw_combo_row_get_selected(row), G_N_ELEMENTS(kMinimumFontSizes) - 1)]);
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(accessibility), fontSize);
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(accessibility));
     summit::gnome::AddTranslationGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddProfilesGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddWebAppsGroup(ADW_PREFERENCES_PAGE(general));

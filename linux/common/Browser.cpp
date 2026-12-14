@@ -970,6 +970,7 @@ std::string Browser::open(WPEDisplay* display)
     fProfile = std::move(load.profile);
     fProfileWritable = load.writable;
     summit::SetSearchEngine(fProfile.searchEngine, fProfile.searchEngineFallback);
+    applyMediaAids(true);
     if (!load.error.empty())
         g_warning("Summit: profile: %s%s%s", load.error.c_str(), load.restoredFrom.empty() ? "" : "; restored ", load.restoredFrom.c_str());
     fMaxLivePages = LivePageBudget();
@@ -3465,9 +3466,103 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     delegate->showPermissionPrompt(*raw);
 }
 
+namespace {
+// Override Page Colours, as air/OS's (BrowserWindow.cpp kOverrideColorsStyle).
+constexpr const char* kOverrideColorsStyle =
+    "*, *::before, *::after { background-color: #000 !important; color: #fff !important; border-color: #ccc !important;"
+    " background-image: none !important; text-shadow: none !important; box-shadow: none !important;"
+    " outline-color: #fff !important; caret-color: #fff !important; }"
+    " a:link, a:link * { color: #ffe066 !important; } a:visited, a:visited * { color: #d4b8ff !important; }"
+    " :focus-visible { outline: 2px solid #ffe066 !important; }"
+    " ::selection { background-color: #fff !important; color: #000 !important; }"
+    " img, video, canvas, svg, picture, iframe { background-color: transparent !important; }";
+} // namespace
+
+bool Browser::aid(Aid which) const
+{
+    switch (which) {
+    case Aid::CaretBrowsing: return fProfile.caretBrowsing;
+    case Aid::ZoomTextOnly: return fProfile.zoomTextOnly;
+    case Aid::ReduceMotion: return fProfile.reduceMotion;
+    case Aid::IncreaseContrast: return fProfile.increaseContrast;
+    case Aid::OverrideColors: return fProfile.overrideColors;
+    }
+    return false;
+}
+
+void Browser::setAid(Aid which, bool on)
+{
+    if (aid(which) == on)
+        return;
+    switch (which) {
+    case Aid::CaretBrowsing: fProfile.caretBrowsing = on; break;
+    case Aid::ZoomTextOnly: fProfile.zoomTextOnly = on; break;
+    case Aid::ReduceMotion: fProfile.reduceMotion = on; break;
+    case Aid::IncreaseContrast: fProfile.increaseContrast = on; break;
+    case Aid::OverrideColors: fProfile.overrideColors = on; break;
+    }
+    if (which == Aid::CaretBrowsing || which == Aid::ZoomTextOnly)
+        settings();
+    else if (which == Aid::OverrideColors) {
+        for (auto& window : fWindows) {
+            for (const auto& tab : window->tabs()) {
+                if (tab->fView)
+                    applyOverrideColors(tab->fView);
+            }
+        }
+    } else
+        applyMediaAids(false);
+    saveSoon();
+    for (auto& window : fWindows) {
+        if (window->fDelegate)
+            window->fDelegate->aidsChanged();
+    }
+}
+
+void Browser::setMinimumFontSize(int pixels)
+{
+    fProfile.minimumFontSize = std::clamp(pixels, 0, 72);
+    settings();
+    saveSoon();
+}
+
+void Browser::applyMediaAids(bool initial)
+{
+    // The display's settings, which every page's media queries read (WPE's
+    // SystemSettingsManagerProxy). At start only an aid that is on: off
+    // leaves the desktop's own choice.
+    WPESettings* settings = fDisplay ? wpe_display_get_settings(fDisplay) : nullptr;
+    if (!settings)
+        return;
+    if (!initial || fProfile.reduceMotion)
+        wpe_settings_set_boolean(settings, WPE_SETTING_REDUCED_MOTION, fProfile.reduceMotion, WPE_SETTINGS_SOURCE_APPLICATION, nullptr);
+    if (!initial || fProfile.increaseContrast)
+        wpe_settings_set_byte(settings, WPE_SETTING_INTERFACE_CONTRAST, fProfile.increaseContrast
+            ? WPE_SETTINGS_INTERFACE_CONTRAST_MORE : WPE_SETTINGS_INTERFACE_CONTRAST_NO_PREFERENCE, WPE_SETTINGS_SOURCE_APPLICATION, nullptr);
+}
+
+void Browser::applyOverrideColors(WebKitWebView* view)
+{
+    auto* manager = webkit_web_view_get_user_content_manager(view);
+    if (!manager)
+        return;
+    if (!fOverrideColorsSheet)
+        fOverrideColorsSheet = webkit_user_style_sheet_new(kOverrideColorsStyle, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_STYLE_LEVEL_USER, nullptr, nullptr);
+    const bool has = g_object_get_data(G_OBJECT(manager), "summit-override-colors");
+    if (fProfile.overrideColors == has)
+        return;
+    if (fProfile.overrideColors)
+        webkit_user_content_manager_add_style_sheet(manager, fOverrideColorsSheet);
+    else
+        webkit_user_content_manager_remove_style_sheet(manager, fOverrideColorsSheet);
+    g_object_set_data(G_OBJECT(manager), "summit-override-colors", GINT_TO_POINTER(fProfile.overrideColors));
+}
+
 void Browser::configurePage(Tab& tab)
 {
     auto* view = tab.fView;
+    applyOverrideColors(view);
     fProtections->pageCreated(view);
     fPasswords->pageCreated(view);
     fAutoFill->pageCreated(view);

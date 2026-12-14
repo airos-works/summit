@@ -63,6 +63,7 @@ public:
     void setWindowState(const std::string&) override;
     void setWindowSize(double width, double height) override;
     void bookmarksChanged() override { updateToolbar(); }
+    void aidsChanged() override;
     void downloadsChanged() override;
     void downloadStarted() override;
     void tabPinnedChanged(summit::desktop::Tab&) override;
