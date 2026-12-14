@@ -115885,7 +115885,7 @@ index 0000000000000000000000000000000000000000..5a1e80e3054defa7b622d352833e2efd
 +#endif
 diff --git a/Source/WebCore/platform/network/SummitCertificateTransparency.h b/Source/WebCore/platform/network/SummitCertificateTransparency.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c0418943e325cb0bfb6ba9b63247da774bdd131b
+index 0000000000000000000000000000000000000000..4e3e421dc112d194a023ef3dd389d3e02b8082ad
 --- /dev/null
 +++ b/Source/WebCore/platform/network/SummitCertificateTransparency.h
 @@ -0,0 +1,75 @@
@@ -115940,8 +115940,8 @@ index 0000000000000000000000000000000000000000..c0418943e325cb0bfb6ba9b63247da77
 +        X509* leaf { nullptr };
 +        X509* issuer { nullptr };
 +        // The SCTs OpenSSL collected for the session (certificate, TLS
-+        // extension, stapled OCSP response): air/OS's. Null: the leaf's
-+        // embedded SCTs only (the libsoup ports' TLS backends keep the others).
++        // extension, stapled OCSP response) on air/OS and Android.
++        // Null: check the leaf's embedded SCTs only (GnuTLS).
 +        const struct stack_st_SCT* scts { nullptr };
 +        const char* host { nullptr };
 +    };
@@ -128660,7 +128660,7 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..6fc521ca97e2acef7ffd17413ea6f1b7
      auto* responseHeaders = soup_message_get_response_headers(soupMessage);
      updateFromSoupMessageHeaders(responseHeaders);
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..9d0a86772c7c495c771f1a7d72dbf0e0daa0f784 100644
+index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ce4621f8f1a4474b481ef41738c7d9bd957fc530 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 @@ -38,6 +38,8 @@
@@ -128702,7 +128702,7 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..9d0a86772c7c495c771f1a7d72dbf0e0
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +166,459 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +166,463 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -128711,9 +128711,9 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..9d0a86772c7c495c771f1a7d72dbf0e0
 +// the server's name alone: the next connection to a name, in any session
 +// (normal, private, Tor), under any top-level site and on any Tor circuit,
 +// offers the ticket an earlier one stored. Its "session-resumption-enabled"
-+// only stops a connection from storing tickets (the lookup ignores it, in the
-+// GnuTLS and the OpenSSL backend alike), so the one partition GIO allows is
-+// none: no connection stores a ticket, so none resumes, as in Tor Browser.
++// only stops a connection from storing tickets on GnuTLS. Keep GIO's
++// shared cache empty. SummitTLSSessions handles explicit copies between
++// connections under the same top-level site.
 +// Set before the handshake, so before the server's tickets come. (#512, #484)
 +static void tlsNetworkEventSummit(SoupMessage*, GSocketClientEvent event, GIOStream* connection, gpointer)
 +{
@@ -128738,11 +128738,10 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..9d0a86772c7c495c771f1a7d72dbf0e0
 +#if USE(OPENSSL)
 +WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
 +// Certificate Transparency (#408), air/OS's policy (SummitCertificateTransparency).
-+// GIO's TLS backends give neither the SCTs of the TLS extension nor the
-+// stapled OCSP response (GnuTLS checks a staple itself: "revoked" and a
-+// must-staple certificate without one already fail), so the certificate's
-+// embedded SCTs are checked, which nearly every public certificate has. The
-+// check runs when the handshake is done and before the connection carries a
++// Android's OpenSSL backend publishes the session's SCTs on the connection.
++// GnuTLS exposes only the certificate, so the shared checker reads its
++// embedded SCTs. Both backends check OCSP staples in the handshake.
++// The CT check runs when the handshake is done and before the connection carries a
 +// request; a refused certificate goes to the message's accept-certificate
 +// handlers as a certificate error (WebKit's: the error page, or a certificate
 +// the user accepted for the host), and a connection nobody accepts is closed
@@ -128985,6 +128984,11 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..9d0a86772c7c495c771f1a7d72dbf0e0
 +    }, &gate.leakRef());
 +}
 +
++static const stack_st_SCT* peerSCTsSummit(GIOStream* connection)
++{
++    return static_cast<const stack_st_SCT*>(g_object_get_data(G_OBJECT(connection), "summit-peer-scts"));
++}
++
 +static void certificateTransparencyNetworkEventSummit(SoupMessage* message, GSocketClientEvent event, GIOStream* connection, gpointer)
 +{
 +    // SUMMIT_CT_TRACE also times each handshake (to weigh the check against it).
@@ -129031,10 +129035,10 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..9d0a86772c7c495c771f1a7d72dbf0e0
 +        gint64 handshakeStart = checkStart ? GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(connection), "summit-ct-handshake")) : 0;
 +        GUniquePtr<char> host(g_strdup(uri && g_uri_get_host(uri) ? g_uri_get_host(uri) : "?"));
 +        certificateCheckersSummit().postTask([gate = Ref { *gate }, runLoop = Ref { RunLoop::currentSingleton() }, peer = GRefPtr<GTlsCertificate>(peer),
-+            database = GRefPtr<GTlsDatabase>(database), leaf, issuerX509, host = WTF::move(host), checkStart, handshakeStart]() mutable {
++            database = GRefPtr<GTlsDatabase>(database), connection = GRefPtr<GIOStream>(connection), leaf, issuerX509, host = WTF::move(host), checkStart, handshakeStart]() mutable {
 +            gint64 workStart = checkStart ? g_get_monotonic_time() : 0;
 +            CertificateChainSummit chain { database.get(), peer.get() };
-+            bool allowed = SummitCertificateTransparency::allows({ leaf, issuerX509, nullptr, host.get() }, chainsToPublicRootSummit, &chain);
++            bool allowed = SummitCertificateTransparency::allows({ leaf, issuerX509, peerSCTsSummit(connection.get()), host.get() }, chainsToPublicRootSummit, &chain);
 +            X509_free(leaf);
 +            X509_free(issuerX509);
 +            gint64 workTime = checkStart ? g_get_monotonic_time() - workStart : 0;
@@ -129064,7 +129068,7 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..9d0a86772c7c495c771f1a7d72dbf0e0
 +
 +    CertificateChainSummit chain { database, peer };
 +    bool allowed = !leaf || !issuerX509
-+        || SummitCertificateTransparency::allows({ leaf, issuerX509, nullptr, uri ? g_uri_get_host(uri) : nullptr }, chainsToPublicRootSummit, &chain);
++        || SummitCertificateTransparency::allows({ leaf, issuerX509, peerSCTsSummit(connection), uri ? g_uri_get_host(uri) : nullptr }, chainsToPublicRootSummit, &chain);
 +    X509_free(leaf);
 +    X509_free(issuerX509);
 +    if (checkStart) {
@@ -151599,10 +151603,10 @@ index 0000000000000000000000000000000000000000..a4c6e12b3c32ce8af44da649063fe3d2
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8af8fb78c82c77550579f54d6d2bb125ce01af74
+index 0000000000000000000000000000000000000000..c40942f5f07d7c880728e32e7c231d630fe737b1
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.cpp
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,181 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -151656,13 +151660,16 @@ index 0000000000000000000000000000000000000000..8af8fb78c82c77550579f54d6d2bb125
 +        const char* setting = g_getenv("SUMMIT_TLS_RESUMPTION");
 +        if (setting && *setting)
 +            return false; // "0": none; "1": glib-networking's own cache.
-+        // Only the GnuTLS backend copies session state; the OpenSSL backend's
-+        // copy_session_state() does nothing (glib-networking 2.90).
 +        GTlsBackend* backend = g_tls_backend_get_default();
 +        GType type = backend ? g_tls_backend_get_client_connection_type(backend) : G_TYPE_INVALID;
-+        bool gnutls = type != G_TYPE_INVALID && !g_strcmp0(g_type_name(type), "GTlsClientConnectionGnutls");
-+        RELEASE_LOG(Network, "Summit: TLS session resumption %" PUBLIC_LOG_STRING, gnutls ? "per top-level site" : "off (the TLS backend cannot copy sessions)");
-+        return gnutls;
++        const char* name = type != G_TYPE_INVALID ? g_type_name(type) : nullptr;
++        bool canCopy = !g_strcmp0(name, "GTlsClientConnectionGnutls");
++#if OS(ANDROID)
++        // Cerbero's OpenSSL backend implements copy_session_state (#557).
++        canCopy |= !g_strcmp0(name, "GTlsClientConnectionOpenssl");
++#endif
++        RELEASE_LOG(Network, "Summit: TLS session resumption %" PUBLIC_LOG_STRING, canCopy ? "per top-level site" : "off (the TLS backend cannot copy sessions)");
++        return canCopy;
 +    }();
 +    return enabled;
 +}
@@ -151783,10 +151790,10 @@ index 0000000000000000000000000000000000000000..8af8fb78c82c77550579f54d6d2bb125
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.h b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d36460675f856f9d12f4c90912fdce036c683813
+index 0000000000000000000000000000000000000000..e6b20e4330bbce91b9d75893e80932aa783e8e1a
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.h
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,46 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -151813,9 +151820,8 @@ index 0000000000000000000000000000000000000000..d36460675f856f9d12f4c90912fdce03
 +// nothing (as Tor Browser), and they run in a network process of their own.
 +//
 +// Entries last ten minutes and a session keeps at most 64, as glib-networking's
-+// own cache (50 entries, ten minutes). Only glib-networking's GnuTLS backend
-+// (Linux) copies session state; with its OpenSSL backend (Android), which
-+// ignores the call, nothing is kept and nothing resumes, as before.
++// own cache (50 entries, ten minutes). GnuTLS on Linux and the OpenSSL
++// backend built by cerbero on Android both support explicit copies.
 +//
 +// SUMMIT_TLS_RESUMPTION=0 turns it off (no session resumes); =1 keeps
 +// glib-networking's own process-wide cache instead (for measurements only).

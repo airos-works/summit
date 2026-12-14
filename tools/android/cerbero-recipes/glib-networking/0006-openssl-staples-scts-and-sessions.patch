@@ -1,0 +1,327 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Tue, 15 Dec 2026 06:54:07 +1100
+Subject: [PATCH] openssl: verify OCSP staples, expose peer SCTs and copy
+ session tickets
+
+---
+ tls/openssl/gtlsclientconnection-openssl.c | 88 +++++++++++++++-----
+ tls/openssl/gtlsconnection-openssl.c       | 19 +++++
+ tls/openssl/gtlsdatabase-openssl.c         | 93 ++++++++++++++++++++++
+ tls/openssl/gtlsdatabase-openssl.h         |  2 +
+ 4 files changed, 183 insertions(+), 19 deletions(-)
+
+diff --git a/tls/openssl/gtlsclientconnection-openssl.c b/tls/openssl/gtlsclientconnection-openssl.c
+index 8bc6473..337db84 100644
+--- a/tls/openssl/gtlsclientconnection-openssl.c
++++ b/tls/openssl/gtlsclientconnection-openssl.c
+@@ -46,6 +46,7 @@ struct _GTlsClientConnectionOpenssl
+   GSocketConnectable *server_identity;
+   gboolean use_ssl3;
+   gboolean session_reused;
++  gboolean session_supplied;
+ 
+   STACK_OF (X509_NAME) *ca_list;
+ 
+@@ -234,6 +235,14 @@ g_tls_client_connection_openssl_complete_handshake (GTlsConnectionBase   *tls,
+                                                                                                     ciphersuite_name,
+                                                                                                     error);
+ 
++  g_tls_connection_openssl_lock (G_TLS_CONNECTION_OPENSSL (client));
++  client->session_reused = handshake_succeeded && SSL_session_reused (client->ssl);
++  /* A resumed TLS 1.2 connection may not receive a replacement ticket.
++   * Keep its reusable session when the new-session callback did not run. */
++  if (client->session_reused && !client->session && SSL_version (client->ssl) == TLS1_2_VERSION)
++    client->session = SSL_SESSION_dup (SSL_get_session (client->ssl));
++  g_tls_connection_openssl_unlock (G_TLS_CONNECTION_OPENSSL (client));
++
+   /* It may have changed during the handshake, but we have to wait until here
+    * because we can't emit notifies on the handshake thread.
+    */
+@@ -246,6 +255,29 @@ g_tls_client_connection_openssl_get_ssl (GTlsConnectionOpenssl *connection)
+   return G_TLS_CLIENT_CONNECTION_OPENSSL (connection)->ssl;
+ }
+ 
++static void
++g_tls_client_connection_openssl_prepare_handshake (GTlsConnectionBase *tls,
++                                                   gchar **advertised_protocols)
++{
++  GTlsClientConnectionOpenssl *client = G_TLS_CLIENT_CONNECTION_OPENSSL (tls);
++
++  /* Wait until the application has set session-resumption-enabled.
++   * An explicit copy must never fall back to the process-wide cache. */
++  g_tls_connection_openssl_lock (G_TLS_CONNECTION_OPENSSL (client));
++  if (!client->session_supplied && g_tls_connection_base_get_session_resumption (tls))
++    {
++      SSL_SESSION *session = g_tls_lookup_session_data (g_tls_connection_base_get_session_id (tls));
++      if (session)
++        {
++          SSL_set_session (client->ssl, session);
++          SSL_SESSION_free (session);
++        }
++    }
++  g_tls_connection_openssl_unlock (G_TLS_CONNECTION_OPENSSL (client));
++
++  G_TLS_CONNECTION_BASE_CLASS (g_tls_client_connection_openssl_parent_class)->prepare_handshake (tls, advertised_protocols);
++}
++
+ static void
+ g_tls_client_connection_openssl_class_init (GTlsClientConnectionOpensslClass *klass)
+ {
+@@ -257,6 +289,7 @@ g_tls_client_connection_openssl_class_init (GTlsClientConnectionOpensslClass *kl
+   gobject_class->get_property         = g_tls_client_connection_openssl_get_property;
+   gobject_class->set_property         = g_tls_client_connection_openssl_set_property;
+ 
++  base_class->prepare_handshake       = g_tls_client_connection_openssl_prepare_handshake;
+   base_class->complete_handshake      = g_tls_client_connection_openssl_complete_handshake;
+ 
+   openssl_class->get_ssl              = g_tls_client_connection_openssl_get_ssl;
+@@ -278,6 +311,29 @@ static void
+ g_tls_client_connection_openssl_copy_session_state (GTlsClientConnection *conn,
+                                                     GTlsClientConnection *source)
+ {
++  GTlsClientConnectionOpenssl *client = G_TLS_CLIENT_CONNECTION_OPENSSL (conn);
++  GTlsClientConnectionOpenssl *previous = G_TLS_CLIENT_CONNECTION_OPENSSL (source);
++  const char *id = g_tls_connection_base_get_session_id (G_TLS_CONNECTION_BASE (client));
++  SSL_SESSION *session = NULL;
++
++  /* Summit chooses the source by top-level site and server. Don't hold
++   * both locks at once. A TLS 1.3 ticket should be offered only once. */
++  if (!id || g_tls_connection_get_peer_certificate_errors (G_TLS_CONNECTION (source)) ||
++      g_strcmp0 (id, g_tls_connection_base_get_session_id (G_TLS_CONNECTION_BASE (previous))))
++    return;
++
++  g_tls_connection_openssl_lock (G_TLS_CONNECTION_OPENSSL (previous));
++  if (previous->session)
++    session = SSL_SESSION_get_protocol_version (previous->session) >= TLS1_3_VERSION
++                ? g_steal_pointer (&previous->session) : SSL_SESSION_dup (previous->session);
++  g_tls_connection_openssl_unlock (G_TLS_CONNECTION_OPENSSL (previous));
++
++  if (!session)
++    return;
++  g_tls_connection_openssl_lock (G_TLS_CONNECTION_OPENSSL (client));
++  client->session_supplied = SSL_set_session (client->ssl, session);
++  g_tls_connection_openssl_unlock (G_TLS_CONNECTION_OPENSSL (client));
++  SSL_SESSION_free (session);
+ }
+ 
+ static void
+@@ -418,6 +474,11 @@ static int g_tls_client_connection_openssl_new_session (SSL *s, SSL_SESSION *ses
+ 
+   tls = G_TLS_CONNECTION_BASE (client);
+ 
++  /* Called with the SSL mutex held, including for post-handshake
++   * tickets. Keep an independent copy even with the global cache off. */
++  SSL_SESSION_free (client->session);
++  client->session = SSL_SESSION_dup (sess);
++
+   if (g_tls_connection_base_get_session_resumption (tls))
+     g_tls_store_session_data (g_tls_connection_base_get_session_id (G_TLS_CONNECTION_BASE (client)),
+                               (gpointer)sess,
+@@ -441,24 +502,6 @@ g_tls_client_connection_openssl_initable_init (GInitable       *initable,
+ 
+   ERR_clear_error ();
+ 
+-  client->session = (SSL_SESSION *)g_tls_lookup_session_data (g_tls_connection_base_get_session_id (G_TLS_CONNECTION_BASE (client)));
+-  if (!client->session)
+-    {
+-      client->session = SSL_SESSION_new ();
+-      if (!client->session)
+-        {
+-          ERR_error_string_n (ERR_get_error (), error_buffer, sizeof (error_buffer));
+-          g_set_error (error, G_TLS_ERROR, G_TLS_ERROR_MISC,
+-                       _("Could not create TLS session: %s"),
+-                       error_buffer);
+-          return FALSE;
+-        }
+-    }
+-  else
+-    {
+-      client->session_reused = TRUE;
+-    }
+-
+   client->ssl_ctx = SSL_CTX_new (g_tls_connection_base_is_dtls (G_TLS_CONNECTION_BASE (client))
+                                  ? DTLS_client_method ()
+                                  : TLS_client_method ());
+@@ -520,7 +563,14 @@ g_tls_client_connection_openssl_initable_init (GInitable       *initable,
+       return FALSE;
+     }
+ 
+-  SSL_set_session (client->ssl, client->session);
++  if (!g_tls_connection_base_is_dtls (G_TLS_CONNECTION_BASE (client)) &&
++      (SSL_set_tlsext_status_type (client->ssl, TLSEXT_STATUSTYPE_ocsp) != 1 ||
++       SSL_enable_ct (client->ssl, SSL_CT_VALIDATION_PERMISSIVE) != 1))
++    {
++      g_set_error_literal (error, G_TLS_ERROR, G_TLS_ERROR_MISC,
++                           "Could not enable OCSP and Certificate Transparency");
++      return FALSE;
++    }
+ 
+   if (hostname && !g_hostname_is_ip_address (hostname))
+     SSL_set_tlsext_host_name (client->ssl, hostname);
+diff --git a/tls/openssl/gtlsconnection-openssl.c b/tls/openssl/gtlsconnection-openssl.c
+index 27f1309..4196c28 100644
+--- a/tls/openssl/gtlsconnection-openssl.c
++++ b/tls/openssl/gtlsconnection-openssl.c
+@@ -48,6 +48,7 @@ typedef struct _GTlsConnectionOpensslPrivate
+   guint8 *dtls_tx;
+   GMutex ssl_mutex;
+ 
++  GTlsCertificateFlags staple_errors;
+   gboolean shutting_down;
+ } GTlsConnectionOpensslPrivate;
+ 
+@@ -503,6 +504,7 @@ g_tls_connection_openssl_verify_chain (GTlsConnectionBase       *tls,
+                                        GError                  **error)
+ {
+   GTlsDatabase *database;
++  GTlsConnectionOpensslPrivate *priv = g_tls_connection_openssl_get_instance_private (G_TLS_CONNECTION_OPENSSL (tls));
+   GTlsCertificateFlags errors = 0;
+   gboolean is_client = G_IS_TLS_CLIENT_CONNECTION (tls);
+ 
+@@ -524,6 +526,8 @@ g_tls_connection_openssl_verify_chain (GTlsConnectionBase       *tls,
+       errors |= g_tls_certificate_verify (chain, identity, NULL);
+     }
+ 
++  errors |= priv->staple_errors;
++
+   return errors;
+ }
+ 
+@@ -835,6 +839,21 @@ g_tls_connection_openssl_handshake_thread_handshake (GTlsConnectionBase  *tls,
+ 
+   if (ret > 0)
+     {
++      if (G_IS_TLS_CLIENT_CONNECTION (tls) && !g_tls_connection_base_is_dtls (tls))
++        {
++          GTlsConnectionOpenssl *openssl = G_TLS_CONNECTION_OPENSSL (tls);
++          GTlsConnectionOpensslPrivate *priv = g_tls_connection_openssl_get_instance_private (openssl);
++          GTlsDatabase *database = g_tls_connection_get_database (G_TLS_CONNECTION (tls));
++          SSL *ssl = g_tls_connection_openssl_get_ssl (openssl);
++
++          g_tls_connection_openssl_lock (openssl);
++          priv->staple_errors = g_tls_database_openssl_check_staple (database, ssl);
++          /* SSL owns these SCTs. WebCore keeps the connection alive
++           * until its CT worker has verified their signatures. */
++          g_object_set_data (G_OBJECT (tls), "summit-peer-scts", (gpointer)SSL_get0_peer_scts (ssl));
++          g_tls_connection_openssl_unlock (openssl);
++        }
++
+       if (!g_tls_connection_base_handshake_thread_verify_certificate (tls))
+         {
+           g_set_error_literal (error, G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE,
+diff --git a/tls/openssl/gtlsdatabase-openssl.c b/tls/openssl/gtlsdatabase-openssl.c
+index 116b856..6b8f153 100644
+--- a/tls/openssl/gtlsdatabase-openssl.c
++++ b/tls/openssl/gtlsdatabase-openssl.c
+@@ -66,6 +66,99 @@ G_DEFINE_TYPE_WITH_CODE (GTlsDatabaseOpenssl, g_tls_database_openssl, G_TYPE_TLS
+                          G_IMPLEMENT_INTERFACE (G_TYPE_INITABLE,
+                                                 g_tls_database_openssl_initable_interface_init))
+ 
++/* Per handshake, outside the chain cache. The peer can staple a new
++ * response for the same certificate. Use GIO's trust store, which on
++ * Android is populated from the platform anchors, not SSL_CTX's store. */
++GTlsCertificateFlags
++g_tls_database_openssl_check_staple (GTlsDatabase *database, SSL *ssl)
++{
++  X509 *leaf = SSL_get0_peer_certificate (ssl);
++  TLS_FEATURE *features;
++  const unsigned char *data = NULL, *cursor;
++  long length;
++  GTlsCertificateFlags result = 0;
++  GTlsDatabaseOpensslPrivate *priv;
++  OCSP_RESPONSE *response = NULL;
++  OCSP_BASICRESP *basic = NULL;
++  X509_STORE_CTX *ctx = NULL;
++  STACK_OF(X509) *chain;
++  int i;
++
++  /* A resumed handshake carries no new certificate or status. */
++  if (!leaf || SSL_session_reused (ssl))
++    return 0;
++
++  features = X509_get_ext_d2i (leaf, NID_tlsfeature, NULL, NULL);
++  for (i = 0; i < sk_ASN1_INTEGER_num (features); i++)
++    if (ASN1_INTEGER_get (sk_ASN1_INTEGER_value (features, i)) == TLSEXT_TYPE_status_request)
++      result = G_TLS_CERTIFICATE_GENERIC_ERROR;
++  TLS_FEATURE_free (features);
++
++  length = SSL_get_tlsext_status_ocsp_resp (ssl, &data);
++  if (!data || length <= 0 || !G_IS_TLS_DATABASE_OPENSSL (database))
++    return result;
++
++  priv = g_tls_database_openssl_get_instance_private (G_TLS_DATABASE_OPENSSL (database));
++  cursor = data;
++  response = d2i_OCSP_RESPONSE (NULL, &cursor, length);
++  if (!response || cursor != data + length ||
++      OCSP_response_status (response) != OCSP_RESPONSE_STATUS_SUCCESSFUL)
++    goto out;
++
++  basic = OCSP_response_get1_basic (response);
++  ctx = X509_STORE_CTX_new ();
++  if (!basic || !ctx ||
++      !X509_STORE_CTX_init (ctx, priv->store, leaf, SSL_get_peer_cert_chain (ssl)) ||
++      X509_verify_cert (ctx) <= 0)
++    goto out;
++
++  chain = X509_STORE_CTX_get0_chain (ctx);
++  if (sk_X509_num (chain) < 2 || OCSP_basic_verify (basic, chain, priv->store, 0) <= 0)
++    goto out;
++
++  for (i = 0; i < OCSP_resp_count (basic); i++)
++    {
++      OCSP_SINGLERESP *single = OCSP_resp_get0 (basic, i);
++      const OCSP_CERTID *id = OCSP_SINGLERESP_get0_id (single);
++      ASN1_OBJECT *algorithm = NULL;
++      ASN1_GENERALIZEDTIME *start = NULL, *end = NULL;
++      const EVP_MD *digest;
++      OCSP_CERTID *expected;
++      int status;
++
++      if (!OCSP_id_get0_info (NULL, &algorithm, NULL, NULL, (OCSP_CERTID *)id))
++        continue;
++      digest = EVP_get_digestbyobj (algorithm);
++      if (!digest)
++        continue;
++      expected = OCSP_cert_to_id (digest, leaf, sk_X509_value (chain, 1));
++      if (!expected)
++        continue;
++      status = OCSP_id_cmp (id, expected);
++      OCSP_CERTID_free (expected);
++      if (status != 0)
++        continue;
++
++      status = OCSP_single_get0_status (single, NULL, NULL, &start, &end);
++      if (!start || !OCSP_check_validity (start, end, 300, end ? -1 : 7 * 86400))
++        continue;
++      if (status == V_OCSP_CERTSTATUS_REVOKED)
++        {
++          result = G_TLS_CERTIFICATE_REVOKED;
++          break;
++        }
++      if (status == V_OCSP_CERTSTATUS_GOOD)
++        result = 0;
++    }
++
++out:
++  X509_STORE_CTX_free (ctx);
++  OCSP_BASICRESP_free (basic);
++  OCSP_RESPONSE_free (response);
++  ERR_clear_error ();
++  return result;
++}
++
+ static void
+ g_tls_database_openssl_finalize (GObject *object)
+ {
+diff --git a/tls/openssl/gtlsdatabase-openssl.h b/tls/openssl/gtlsdatabase-openssl.h
+index 092fdee..e58043e 100644
+--- a/tls/openssl/gtlsdatabase-openssl.h
++++ b/tls/openssl/gtlsdatabase-openssl.h
+@@ -46,4 +46,6 @@ struct _GTlsDatabaseOpensslClass
+ 
+ GTlsDatabaseOpenssl      *g_tls_database_openssl_new                      (GError **error);
+ 
++GTlsCertificateFlags g_tls_database_openssl_check_staple (GTlsDatabase *database, SSL *ssl);
++
+ G_END_DECLS

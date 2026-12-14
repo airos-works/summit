@@ -1,5 +1,5 @@
 # -*- Mode: Python -*- vi:si:et:sw=4:sts=4:ts=4:syntax=python
-# Summit: cerbero's recipe plus 0005 (glib-networking/); tools/android/build-deps.sh copies both into cerbero.
+# Summit: cerbero's recipe plus 0005-0006 (glib-networking/); tools/android/build-deps.sh copies both into cerbero.
 import os
 from cerbero.tools.libtool import LibtoolLibrary
 
@@ -25,6 +25,7 @@ class Recipe(recipe.Recipe):
         'glib-networking/0004-openssl-Guard-some-more-member-accesses-with-mutex.patch',
         # Summit: certificate chain verification results kept a few minutes.
         'glib-networking/0005-openssl-cache-chain-verification-results.patch',
+        'glib-networking/0006-openssl-staples-scts-and-sessions.patch',
     ]
 
     files_plugins = [

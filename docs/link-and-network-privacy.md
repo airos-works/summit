@@ -370,9 +370,9 @@ settings above reach them differently:
   keeps one ticket cache for the whole network process, keyed by the
   server's name alone, so the next connection to a name offered a ticket
   from any earlier one: another top-level site's, a private or Tor
-  session's, another Tor circuit's. Its `session-resumption-enabled` only
-  stops a connection from storing tickets (the lookup ignores it, in the
-  GnuTLS and the OpenSSL backend), so no connection of the network
+  session's, another Tor circuit's. On Linux, `session-resumption-enabled` controls
+  storage only. Android's OpenSSL backend checks the setting before both
+  lookup and storage (#557). No connection of the network
   process's SoupSessions (pages, WebSockets, preconnections, the Secure DNS
   client) stores any there
   (`SoupNetworkSession::disableTLSSessionResumptionSummit`, at network-event
@@ -388,11 +388,10 @@ settings above reach them differently:
   when its session ends), and with the session's cookies (clearing
   website data, Forget This Site). Tor sessions keep none and resume
   nothing, as Tor Browser, and run in a network process of their own
-  (tor-windows.md). Only GnuTLS (Linux's glib-networking) copies a
-  session; with the OpenSSL backend (Android's cerbero glib-networking
-  2.90) `copy_session_state` does nothing, so Android still resumes none
-  (enabling it there takes a glib-networking patch: keep each connection's
-  newest `SSL_SESSION` and set it in `copy_session_state`).
+  (tor-windows.md). Both GnuTLS on Linux and the patched OpenSSL backend
+  on Android support explicit session copies. The latter keeps the newest
+  ticket on its connection even with the global cache off, including tickets
+  received after the handshake. It transfers a TLS 1.3 ticket only once.
   Checked with a local CA and a test server that reports resumption (12
   Dec, Linux): `tracker.test` under `site-a.test` made a full handshake and
   then resumed; its first connection under `site-b.test` made a full
@@ -453,12 +452,12 @@ settings above reach them differently:
   handshake is done and before it carries a request (network-event
   `TLS_HANDSHAKED`, `SoupNetworkSession::checkCertificateTransparencySummit`,
   on every SoupSession of the network process: pages, WebSockets,
-  preconnections, the Secure DNS client). GIO's TLS backends keep the SCTs of
-  the TLS extension and of a stapled OCSP response to themselves (GnuTLS does
-  not even ask for them), so the certificate's own SCTs are counted (the
-  embedded rule: 2 logs, 3 over 180 days, 2 operators); the public CAs embed
-  them in nearly every certificate (all of 109 big sites' certificates
-  passed). Only chains to a public root are checked: the roots the list
+  preconnections, the Secure DNS client). On Linux, GnuTLS exposes the
+  certificate's embedded SCTs. Android's OpenSSL backend also requests
+  SCTs over TLS and extracts them from stapled OCSP responses (#557).
+  WebCore retains the connection while its CT worker verifies OpenSSL's
+  SCT list against the same logs and policy as on air/OS.
+  Only chains to a public root are checked: the roots the list
   names (`summit_public_roots`, Mozilla's, from curl's `cacert.pem`), found
   through the session's TLS database, so a root the system or the person
   added (a company's, a router's; Android's user CAs) is left alone. A
@@ -477,8 +476,11 @@ settings above reach them differently:
   has been revoked"), and so does a must-staple certificate without one; a
   `GTlsDatabase` of Summit's own would turn that off (glib-networking checks
   staples only with its own GnuTLS database), which is why the check is a
-  network-event handler. Android's OpenSSL backend of glib-networking neither
-  asks for nor checks a staple (a glib-networking patch, not done).
+  network-event handler. On Android the handshake thread verifies each
+  staple separately from the cached chain result. It checks the signer,
+  certificate ID and validity window against the platform trust store.
+  A verified revocation fails the handshake. A must-staple certificate
+  requires a valid good response on a full handshake.
   Cost (Linux container on airos-summit, 12 Dec, 110 new connections to 109
   big sites per round, two rounds each way, ABBA): the list is read once per
   network process, 7-20 ms (23 ms on a phone), on a thread of its own as
