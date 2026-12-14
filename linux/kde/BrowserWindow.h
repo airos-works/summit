@@ -64,6 +64,7 @@ public:
     // no address field.
     void becomeWebApp();
     ~BrowserWindow() override;
+    summit::desktop::Window* windowIfOpen() const { return m_model; }
     summit::desktop::Window& window() const { return *m_model; }
 
     // WindowDelegate

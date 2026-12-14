@@ -317,22 +317,25 @@ public:
     bool eventFilter(QObject* object, QEvent* event) override
     {
         if (event->type() == QEvent::WindowDeactivate) {
-            if (auto* window = qobject_cast<BrowserWindow*>(object)) window->window().endCycle(true);
+            // Qt can deactivate a window after closeEvent detached the model.
+            if (auto* window = qobject_cast<BrowserWindow*>(object); window && window->windowIfOpen())
+                window->window().endCycle(true);
         }
         if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease && event->type() != QEvent::ShortcutOverride)
             return QObject::eventFilter(object, event);
         auto* window = qobject_cast<BrowserWindow*>(QApplication::activeWindow());
+        if (!window || !window->windowIfOpen()) return false;
         auto* key = static_cast<QKeyEvent*>(event);
-        if (window && event->type() == QEvent::KeyRelease && key->key() == Qt::Key_Control && !key->isAutoRepeat())
+        if (event->type() == QEvent::KeyRelease && key->key() == Qt::Key_Control && !key->isAutoRepeat())
             return window->window().endCycle(false);
-        if (window && browser().profile().recentTabOrder && (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab)
+        if (browser().profile().recentTabOrder && (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab)
             && (key->modifiers() & ~Qt::ShiftModifier) == Qt::ControlModifier) {
             if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
             if (event->type() == QEvent::KeyPress) return window->window().cycleTab(key->modifiers() & Qt::ShiftModifier);
         }
         if (event->type() != QEvent::KeyPress) return false;
-        if (window && key->key() == Qt::Key_Escape && window->window().endCycle(true)) return true;
-        auto keys = window ? ExtensionKeys(*static_cast<QKeyEvent*>(event)) : std::nullopt;
+        if (key->key() == Qt::Key_Escape && window->window().endCycle(true)) return true;
+        auto keys = ExtensionKeys(*key);
         return keys && browser().extensions().handleShortcut(*keys, window->window());
     }
 };
