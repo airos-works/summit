@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates the Android launcher icon from docs/summit-icon.png.
+"""Generates the Android launcher icon from resources/artwork/launcher.png.
 
 Writes an adaptive icon (white background, the mountain as the foreground,
 and a monochrome layer for Android 13's themed icons) into
@@ -14,18 +14,16 @@ REPO = Path(__file__).resolve().parents[2]
 RES = REPO / "android" / "app" / "src" / "main" / "res"
 DENSITIES = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
 
-art = Image.open(REPO / "docs" / "summit-icon.png").convert("RGBA")
-art = art.crop(art.getbbox())
+art = Image.open(REPO / "resources" / "artwork" / "launcher.png").convert("RGBA")
 
 for name, scale in DENSITIES.items():
     canvas = round(108 * scale)
-    # Keep the drawing inside the 66 dp circle every launcher mask leaves whole.
-    box = round(62 * scale)
-    w, h = art.size
-    factor = box / max(w, h)
-    size = (max(1, round(w * factor)), max(1, round(h * factor)))
+    # Preserve the transparent sky above the flag. Let the mountain extend
+    # 2 dp past the 72 dp mask on each side so its base meets the edge.
+    box = round(76 * scale)
+    inset = (canvas - box) // 2
     fg = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
-    fg.alpha_composite(art.resize(size, Image.LANCZOS), ((canvas - size[0]) // 2, (canvas - size[1]) // 2))
+    fg.alpha_composite(art.resize((box, box), Image.LANCZOS), (inset, inset))
     out = RES / f"mipmap-{name}"
     out.mkdir(parents=True, exist_ok=True)
     fg.save(out / "ic_launcher_foreground.png", optimize=True)

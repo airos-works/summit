@@ -106,11 +106,10 @@ mkdir -p "$STAGE/common/usr/bin"
 ln -sf "$SUMMIT_PREFIX/bin/summit" "$STAGE/common/usr/bin/summit"
 install -Dm644 "$DATA/works.airos.Summit.desktop" "$STAGE/common/usr/share/applications/works.airos.Summit.desktop"
 install -Dm644 "$DATA/works.airos.Summit.metainfo.xml" "$STAGE/common/usr/share/metainfo/works.airos.Summit.metainfo.xml"
-install -Dm644 "$SUMMIT_REPO/resources/artwork/app.svg" "$STAGE/common/usr/share/icons/hicolor/scalable/apps/works.airos.Summit.svg"
 for size in 16 24 32 48 64 128 256 512; do
     dir="$STAGE/common/usr/share/icons/hicolor/${size}x${size}/apps"
     mkdir -p "$dir"
-    rsvg-convert -w $size -h $size "$SUMMIT_REPO/resources/artwork/app.svg" -o "$dir/works.airos.Summit.png"
+    convert "$SUMMIT_REPO/resources/artwork/launcher.png" -resize "${size}x${size}" -strip "$dir/works.airos.Summit.png"
 done
 install -Dm644 "$DATA/apparmor-summit" "$STAGE/common/etc/apparmor.d/summit"
 # Summit's signed package repository (#481), so a package installed from a
