@@ -224,18 +224,20 @@ GtkWidget* ShortcutsWindow()
         { "Windows and Tabs", {
             { "New Window", "app.new-window" }, { "New Private Window", "app.new-private-window" },
             { "New Private Window with Tor", "app.new-tor-window" }, { "New Tor Connection for This Site", "win.new-tor-connection" },
-            { "New Tab", "win.new-tab" }, { "Close Tab", "win.close-tab" }, { "Reopen Closed Tab", "win.reopen-tab" },
+            { "New Tab", "win.new-tab" }, { "Close Tab", "win.close-tab" }, { "Close Window", "win.close-window" },
+            { "Reopen Closed Tab", "win.reopen-tab" }, { "Open File", "win.open-file" },
             { "Next Tab", "win.next-tab" }, { "Previous Tab", "win.previous-tab" }, { "Full Screen", "win.fullscreen" },
             { "Quit", "app.quit" } } },
         { "Navigation", {
-            { "Back", "win.back" }, { "Forward", "win.forward" }, { "Reload", "win.reload" },
+            { "Back", "win.back" }, { "Forward", "win.forward" }, { "Home", "win.home" }, { "Reload", "win.reload" },
             { "Reload Without the Cache", "win.reload-bypass-cache" }, { "Stop", "win.stop" },
             { "Go to the Address Field", "win.focus-address" } } },
         { "Page", {
             { "Find", "win.find" }, { "Find Next", "win.find-next" }, { "Find Previous", "win.find-previous" },
             { "Zoom In", "win.zoom-in" }, { "Zoom Out", "win.zoom-out" }, { "Actual Size", "win.zoom-reset" },
             { "Reader View", "win.reader" }, { "Save Page", "win.save-page" }, { "Print", "win.print" },
-            { "View Page Source", "win.view-source" }, { "Web Inspector", "win.inspector" } } },
+            { "View Page Source", "win.view-source" }, { "Web Inspector", "win.inspector" },
+            { "Copy Clean Link", "win.copy-clean-link" }, { "Caret Browsing", "win.aid-caret-browsing" } } },
         { "Bookmarks, History and More", {
             { "Bookmark This Page", "win.bookmark" }, { "Show Bookmarks", "win.show-bookmarks" },
             { "Show History", "win.history" }, { "Add to Reading List", "win.add-reading-list" }, { "Feeds", "win.feeds" },
@@ -427,6 +429,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     section = g_menu_new();
+    g_menu_append(section, "Home", "win.home");
     g_menu_append(section, "History", "win.history");
     g_menu_append(section, "Bookmarks", "win.show-bookmarks");
     g_menu_append(section, "Reading List", "win.reading-list");
@@ -1406,6 +1409,7 @@ void BrowserWindow::installActions()
         { "downloads", [](BrowserWindow* self, GVariant*) { self->showDownloads(); } },
         // As air/OS's File menu.
         { "open-file", [](BrowserWindow* self, GVariant*) { browser().openFileIn(*self->fModel); } },
+        { "home", [](BrowserWindow* self, GVariant*) { self->fModel->go(browser().homeUrl()); } },
         { "close-window", [](BrowserWindow* self, GVariant*) { gtk_window_close(GTK_WINDOW(self->fWindow)); } },
         { "import-bookmarks", [](BrowserWindow* self, GVariant*) { browser().importBookmarksIn(*self->fModel); } },
         { "export-bookmarks", [](BrowserWindow* self, GVariant*) { browser().exportBookmarksIn(*self->fModel); } },

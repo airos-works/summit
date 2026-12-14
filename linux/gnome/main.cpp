@@ -209,6 +209,7 @@ void Startup(GApplication* application, gpointer)
         { "win.aid-caret-browsing", { "F7" } },
         { "win.copy-clean-link", { "<Control><Shift>l" } },
         { "win.open-file", { "<Control>o" } },
+        { "win.home", { "<Alt>Home" } },
         { "win.close-window", { "<Control><Shift>w" } },
         { "win.stop", { "Escape" } },
     };
