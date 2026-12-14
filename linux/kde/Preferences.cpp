@@ -2,6 +2,7 @@
 // (#483), saved site permissions (#485), the proxy (#484), update checks
 // (#481) and Clear History and Website Data.
 #include "BrowserWindow.h"
+#include "common/Passkeys.h"
 #include "common/Passwords.h"
 #include "common/Secrets.h"
 #include "core/AutoFill.h"
@@ -632,10 +633,13 @@ QGroupBox* passwordsGroup(QWidget* parent)
             guard->clear();
             show->setEnabled(false);
             remove->setEnabled(false);
-            if (!available || logins.empty()) {
-                auto* item = new QTreeWidgetItem(guard, { available ? QStringLiteral("No password is saved")
-                                                                    : QStringLiteral("No keyring: Summit could not reach the Secret Service") });
+            if (!available) {
+                auto* item = new QTreeWidgetItem(guard, { QStringLiteral("No keyring: Summit could not reach the Secret Service") });
                 item->setFlags(Qt::NoItemFlags);
+            } else if (logins.empty()) {
+                auto* item = new QTreeWidgetItem(guard, { QStringLiteral("No password is saved") });
+                item->setFlags(Qt::NoItemFlags);
+                item->setData(0, Qt::UserRole + 1, QStringLiteral("empty"));
             }
             for (auto& login : logins) {
                 auto* item = new QTreeWidgetItem(guard, { qt(login.origin), login.user.empty() ? QStringLiteral("(no user name)") : qt(login.user) });
@@ -648,14 +652,32 @@ QGroupBox* passwordsGroup(QWidget* parent)
                 item->setData(0, Qt::UserRole, qt(origin));
                 item->setData(0, Qt::UserRole + 1, QStringLiteral("never"));
             }
+            // The passkeys Summit made (#111): Remove only (a passkey has
+            // nothing to show).
+            summit::desktop::Passkeys::list([guard](std::vector<summit::desktop::Passkeys::Saved> passkeys, bool) {
+                if (!guard || passkeys.empty())
+                    return;
+                for (int i = guard->topLevelItemCount() - 1; i >= 0; --i) {
+                    if (guard->topLevelItem(i)->data(0, Qt::UserRole + 1).toString() == QStringLiteral("empty"))
+                        delete guard->takeTopLevelItem(i);
+                }
+                for (const auto& passkey : passkeys) {
+                    const std::string user = passkey.user.empty() ? passkey.displayName : passkey.user;
+                    auto* item = new QTreeWidgetItem(guard, { qt(passkey.site), QStringLiteral("Passkey: %1").arg(
+                        user.empty() ? QStringLiteral("(no user name)") : qt(user)) });
+                    item->setData(0, Qt::UserRole, qt(passkey.site));
+                    item->setData(1, Qt::UserRole, qt(passkey.credential));
+                    item->setData(0, Qt::UserRole + 1, QStringLiteral("passkey"));
+                }
+            });
         });
     };
     (*fill)();
     QObject::connect(tree, &QTreeWidget::itemSelectionChanged, group, [tree, show, remove] {
         auto* item = tree->currentItem();
         const bool any = item && !item->data(0, Qt::UserRole).toString().isEmpty();
-        const bool never = any && item->data(0, Qt::UserRole + 1).toString() == QStringLiteral("never");
-        show->setEnabled(any && !never);
+        const QString kind = any ? item->data(0, Qt::UserRole + 1).toString() : QString();
+        show->setEnabled(any && kind != QStringLiteral("never") && kind != QStringLiteral("passkey"));
         remove->setEnabled(any);
     });
     QObject::connect(show, &QPushButton::clicked, group, [tree, group] {
@@ -692,6 +714,19 @@ QGroupBox* passwordsGroup(QWidget* parent)
         }
         remove->setEnabled(false);
         QPointer<QTreeWidget> guard(tree);
+        if (item->data(0, Qt::UserRole + 1).toString() == QStringLiteral("passkey")) {
+            const auto answer = QMessageBox::question(tree->window(), QStringLiteral("Remove Passkey"),
+                QStringLiteral("Remove the passkey for %1? You can no longer sign in to the site with it.").arg(qt(origin)));
+            if (answer != QMessageBox::Yes) {
+                remove->setEnabled(true);
+                return;
+            }
+            summit::desktop::Passkeys::remove(origin, item->data(1, Qt::UserRole).toString().toStdString(), [guard, fill](bool) {
+                if (guard)
+                    (*fill)();
+            });
+            return;
+        }
         summit::desktop::RemoveFormLogin(origin, item->data(1, Qt::UserRole).toString().toStdString(), [guard, fill] {
             if (guard)
                 (*fill)();
@@ -1003,6 +1038,25 @@ QWidget* networkPage(QWidget* parent)
     note->setWordWrap(true);
     layout->addWidget(note);
     layout->addWidget(secureDNSGroup(page));
+    // Proton VPN (#333, #419), as air/OS's.
+    auto* vpn = new QGroupBox(QStringLiteral("VPN"), page);
+    auto* vpnLayout = new QVBoxLayout(vpn);
+    auto* vpnNote = new QLabel(QStringLiteral("Summit follows the VPN connections of NetworkManager, Proton VPN's among them."), vpn);
+    vpnNote->setWordWrap(true);
+    vpnLayout->addWidget(vpnNote);
+    auto vpnCheck = [&](const char* label, bool summit::Profile::*field) {
+        auto* check = new QCheckBox(QString::fromUtf8(label), vpn);
+        check->setChecked(Browser::shared().profile().*field);
+        QObject::connect(check, &QCheckBox::toggled, vpn, [field](bool on) {
+            Browser::shared().profile().*field = on;
+            Browser::shared().applySettings();
+            Browser::shared().saveSoon();
+        });
+        vpnLayout->addWidget(check);
+    };
+    vpnCheck("Show the VPN button in the toolbar (Proton VPN)", &summit::Profile::showVpnButton);
+    vpnCheck("Stop loading pages when Proton VPN disconnects (Tor windows go on)", &summit::Profile::vpnNetworkLock);
+    layout->addWidget(vpn);
     layout->addStretch();
     return page;
 }

@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 
 namespace summit::desktop {
@@ -158,6 +159,15 @@ void AutoFill::handle(Tab& tab, const std::string& text, JSCValue* value, WebKit
         return;
     }
     if (type == "field") {
+        // The field's passkeys (Passkeys, conditional mediation) keep it:
+        // its own list comes after them in either order.
+        if (fOffer && fOffer->chosen && fOffer->tab == tab.id()) {
+            const double zoom = std::max(0.1, tab.zoom());
+            if (std::abs(Number(body, "left") * zoom - fOffer->left) < 2 && std::abs(Number(body, "top") * zoom - fOffer->top) < 2) {
+                answer(reply, value, "");
+                return;
+            }
+        }
         // The list of another field (or of the same one again) goes first.
         close(true);
         const std::string kind = Text(body, "kind"), focused = Text(body, "field"), historyName = Text(body, "history");
@@ -308,6 +318,13 @@ void AutoFill::choose(uint64_t serial, size_t row)
 {
     if (!fOffer || fOffer->serial != serial || row >= fOffer->shown.size())
         return;
+    if (fOffer->chosen) {
+        auto chosen = std::move(fOffer->chosen);
+        const size_t index = fOffer->shown[row];
+        close(true);
+        chosen(index);
+        return;
+    }
     const auto& entry = fOffer->entries[fOffer->shown[row]];
     const std::string values = autofill::ValuesForKeys(entry.values, fOffer->kind, fOffer->keys);
     answer(fOffer->reply, fOffer->value, values);
@@ -319,6 +336,34 @@ void AutoFill::choose(uint64_t serial, size_t row)
 void AutoFill::dismiss()
 {
     close(true);
+}
+
+void AutoFill::offerPasskeys(Tab& tab, double left, double top, double right, double bottom, std::vector<summit::autofill::Entry> rows,
+    std::function<void(size_t)> chosen)
+{
+    close(true);
+    if (rows.empty() || tab.window().selected() != &tab)
+        return;
+    Offer offer;
+    offer.serial = ++fSerial;
+    offer.tab = tab.id();
+    offer.kind = "passkey";
+    offer.entries = std::move(rows);
+    offer.chosen = std::move(chosen);
+    // In the view's pixels: the page's are zoomed.
+    const double zoom = std::max(0.1, tab.zoom());
+    offer.left = left * zoom;
+    offer.top = top * zoom;
+    offer.right = right * zoom;
+    offer.bottom = bottom * zoom;
+    fOffer = std::move(offer);
+    show();
+}
+
+void AutoFill::withdrawPasskeys(uint64_t tab)
+{
+    if (fOffer && fOffer->tab == tab && fOffer->chosen)
+        close(true);
 }
 
 void AutoFill::pageChanged(Tab& tab)

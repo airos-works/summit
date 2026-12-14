@@ -3709,6 +3709,15 @@ void Extensions::applyProxyTo(WebKitNetworkSession* session, const std::string& 
 {
     if (!session)
         return;
+    // The network lock (#419): the VPN went down, so nothing loads until it
+    // is back or the user goes on without it. A proxy nobody listens on
+    // stops every connection at once (the load-failed page says why).
+    if (!fBrowser.networkPaused().empty() && session != fBrowser.existingTorSession()) {
+        auto* settings = webkit_network_proxy_settings_new("http://127.0.0.1:9", nullptr);
+        webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, settings);
+        webkit_network_proxy_settings_free(settings);
+        return;
+    }
     std::optional<summit::network::ProxySettings> proxy;
     if (!valueJSON.empty())
         proxy = summit::network::ProxyFromExtension(json::parse(valueJSON, nullptr, false));

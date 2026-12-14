@@ -289,8 +289,12 @@ void Passwords::submitted(Tab& tab)
         bool update = false;
         for (const auto& saved : logins) {
             if (saved.user == user) {
-                if (saved.password == password)
+                // A sign-in with a saved password: the site may add a
+                // passkey for the account without asking (Passkeys).
+                if (saved.password == password) {
+                    fBrowser.passkeys().notePasswordSignIn(origin, user);
                     return;
+                }
                 update = true;
             }
         }

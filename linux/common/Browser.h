@@ -26,6 +26,8 @@
 #include "common/Mcp.h"
 #include "common/Pages.h"
 #include "common/WebApps.h"
+#include "common/Passkeys.h"
+#include "common/Vpn.h"
 #include "common/Passwords.h"
 #include "common/Protections.h"
 #include "common/Responsive.h"
@@ -339,6 +341,15 @@ public:
     // elsewhere), and closed. While it shows, Up, Down, Enter and Escape are
     // the list's, and the page keeps the keyboard.
     virtual void showAutoFill(const AutoFillList&) { }
+    // Passkeys (#111, Passkeys.h): the prompt for a page's passkey request,
+    // one at a time in a window, over its page (shown again with other
+    // fields, for the same identifier, when a security key asks something
+    // else: it replaces what shows); what a security key is doing, changed
+    // in place; and the prompt's end, when it was answered elsewhere or the
+    // request went.
+    virtual void showPasskeyPrompt(const PasskeyPromptFields&) { }
+    virtual void passkeyNoteChanged(uint64_t identifier, const std::string& note) { }
+    virtual void closePasskeyPrompt(uint64_t identifier) { }
     virtual void hideAutoFill() { }
     // A sent form had a new address: ask whether to save it; answer once.
     virtual void offerToSaveAddress(const AddressSaveOffer&) { }
@@ -401,6 +412,9 @@ public:
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
     // A short message for the person (a toast, a line over the page).
     virtual void notice(const std::string&) { }
+    // The VPN button (#333, Vpn.h): its state changed, or whether it shows
+    // (profile.showVpnButton).
+    virtual void vpnChanged(const VpnState&) { }
     // Block Element… (#320, ElementPicker.h): an element was picked; ask for
     // the rule (ElementPicker::preview and finish, once). close: the page
     // went, the question goes (finish is not called then).
@@ -815,6 +829,17 @@ public:
     Protections& protections() { return *fProtections; }
     // Saved passwords of web forms (#487).
     Passwords& passwords() { return *fPasswords; }
+    Passkeys& passkeys() { return *fPasskeys; }
+    Vpn& vpn() { return *fVpn; }
+    // The VPN's state changed (Vpn); exitChanged: pages' traffic now leaves
+    // elsewhere. vpnSettingsChanged: the button or the network lock was
+    // turned on or off.
+    void vpnChanged(bool exitChanged);
+    void vpnSettingsChanged();
+    // The network lock (#419): why loading is paused, or empty; going on
+    // without the VPN (the paused page's button).
+    const std::string& networkPaused() const { return fNetworkPaused; }
+    void continueWithoutVpn();
     AutoFill& autoFill() { return *fAutoFill; }
     // Fraudulent and malicious website warnings (#150, #483).
     SafeBrowsing& safeBrowsing() { return *fSafeBrowsing; }
@@ -1363,6 +1388,11 @@ private:
     std::unique_ptr<Downloads> fDownloads;
     std::unique_ptr<Protections> fProtections;
     std::unique_ptr<Passwords> fPasswords;
+    std::unique_ptr<Passkeys> fPasskeys;
+    std::unique_ptr<Vpn> fVpn;
+    std::string fNetworkPaused;
+    bool fNetworkLockWaived = false;
+    void setNetworkPaused(const std::string&);
     std::unique_ptr<AutoFill> fAutoFill;
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     std::unique_ptr<Pages> fPages;

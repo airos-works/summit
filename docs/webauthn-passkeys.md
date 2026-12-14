@@ -508,6 +508,53 @@ with a `webauthn` field, and a password form):
   passkeys" keyring (listing, adding, removing) and to "Summit" (passwords),
   once each. The test passkeys and the test password were removed afterwards.
 
+## On Linux (15 December 2026)
+
+Summit for Linux uses the same authenticator: the WPE engine compiles
+air/OS's `UIProcess/WebAuthentication/haiku/*` under `USE(SUMMIT_PASSKEYS)`
+(`SUMMIT_LINUX` with `ENABLE_WEB_AUTHN`), in place of upstream's generic and
+GLib coordinators. What differs is underneath:
+
+- **The Haiku classes** it uses (`BMessage`, `BKey`, `BKeyStore`,
+  `BMallocIO`) are a small shim, `wpe/PasskeyShimWPE.h`: a record is a
+  `GVariant` dictionary (`a{sv}`, a name given more than once becomes an
+  array) with the same fields as air/OS's flattened `BMessage`.
+- **Where the passkeys are kept:** the desktop's keyring (Secret Service:
+  GNOME Keyring, KWallet), one item per passkey, schema
+  `works.airos.Summit.Passkey` with attributes `keyring` ("Summit passkeys",
+  plus `SUMMIT_KEYRING_SUFFIX`), `site` (RP ID) and `credential` (its ID in
+  hexadecimal); the secret is the record, base64. The engine reads and
+  writes it through callbacks the app gives it
+  (`webkit_summit_passkeys_set_store`, called on the passkey queue, never
+  the main thread), so the engine links no libsecret. No sealer: the
+  keyring encrypts at rest.
+- **The window's side** is `linux/common/Passkeys.cpp`, the counterpart of
+  `BrowserWindowAuthentication.cpp`: a per-view handler
+  (`webkit_summit_web_view_set_passkey_handler`) gets each request as a
+  `GVariant` ("request", "changed", "unhandled"), and the answers go back
+  with `webkit_summit_passkey_answer` and
+  `webkit_summit_passkey_answer_security_key`. The prompt, its texts and its
+  security-key states are air/OS's sheet's (GNOME: an `AdwAlertDialog`, KDE:
+  a `QDialog`). Conditional mediation uses the same field script
+  (`kPasskeyFieldScript`) in a world of its own; the passkeys appear in
+  AutoFill's list under the field ("Passkey saved in Summit"). Conditional
+  create follows a sign-in with a password saved in Summit (Passwords),
+  within five minutes, as on air/OS.
+- **Related origins** (`/.well-known/webauthn`) are fetched by the app with
+  curl, https only, through Preferences' proxy, at most 64 KiB, and never
+  for a Tor window (`webkit_summit_passkeys_set_fetcher`).
+- **Security keys** are found through hidraw (`wpe/HIDDeviceLinux.cpp`:
+  `/sys/class/hidraw/*/device/report_descriptor`, usage page `0xF1D0`,
+  read with `poll` on a thread of its own) under the same `HidService` and
+  `CtapHidDriver`. Opening the node needs the desktop's udev rule for FIDO
+  keys (systemd's `60-fido-id.rules` gives the session's user access).
+  `SUMMIT_WEBAUTHN_SOFT_KEY=1` works as on air/OS.
+- **Not on Linux yet:** the fingerprint as the confirmation (fprintd); the
+  prompt's button confirms, as on air/OS without a reader.
+
+Preferences › Privacy › Passwords lists the passkeys with the saved
+passwords ("Passkey: *account*", Remove).
+
 ## Status (September 20, 2026)
 
 Verified on `bundle-dxx4tx8e`:

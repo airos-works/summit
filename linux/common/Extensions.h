@@ -259,6 +259,8 @@ public:
     // one controls it, else Preferences' (#484). After a session is made or
     // Preferences change.
     void reapplyProxy();
+    // The proxy of one session (the network lock's pause included).
+    void applyProxyTo(WebKitNetworkSession*, const std::string& valueJSON);
 
 private:
     using Reply = std::function<void(const nlohmann::json& fields)>;
@@ -276,7 +278,6 @@ private:
     void notificationAction(uint32_t id, const std::string& action);
     void notificationClosed(uint32_t id, uint32_t reason);
     void applyProxy(const nlohmann::json& fields);
-    void applyProxyTo(WebKitNetworkSession*, const std::string& valueJSON);
     // Browser commands answered here: respond(status, data, error).
     using Respond = std::function<void(const char* status, const std::string& data, const std::string& error)>;
     // Updates (#481), as air/OS's ExtensionUpdater with core/ExtensionUpdateCheck.

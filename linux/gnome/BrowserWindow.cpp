@@ -672,6 +672,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fBookmark);
     // The shield (#483), left of the star.
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildShieldButton());
+    // The VPN button (#333), left of the shield.
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildVpnButton());
     // Reader view, shown for pages with an article.
     fReader = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fReader), "view-paged-symbolic");
@@ -3544,6 +3546,235 @@ void BrowserWindow::offerToSavePassword(const summit::desktop::PasswordSaveOffer
         }
     }), callback, [](gpointer data, GClosure*) { delete static_cast<Answer*>(data); }, GConnectFlags(0));
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+// The VPN button (#333), as air/OS's: its icon says whether pages' traffic
+// goes through a VPN; its menu connects, disconnects, opens Proton's app or
+// offers it.
+GtkWidget* BrowserWindow::buildVpnButton()
+{
+    fVpn = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fVpn), "network-vpn-disconnected-symbolic");
+    gtk_menu_button_set_create_popup_func(GTK_MENU_BUTTON(fVpn), [](GtkMenuButton* button, gpointer data) {
+        auto* self = static_cast<BrowserWindow*>(data);
+        gtk_menu_button_set_popover(button, self->buildVpnMenu());
+    }, this, nullptr);
+    vpnChanged(browser().vpn().state());
+    return fVpn;
+}
+
+void BrowserWindow::vpnChanged(const summit::desktop::VpnState& state)
+{
+    if (!fVpn)
+        return;
+    gtk_widget_set_visible(fVpn, browser().profile().showVpnButton);
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fVpn), state.up() ? "network-vpn-symbolic"
+            : state.busy() ? "network-vpn-acquiring-symbolic" : "network-vpn-disconnected-symbolic");
+    gtk_widget_set_tooltip_text(fVpn, summit::desktop::VpnSummary(state).c_str());
+    if (state.up())
+        gtk_widget_add_css_class(fVpn, "accent");
+    else
+        gtk_widget_remove_css_class(fVpn, "accent");
+}
+
+GtkWidget* BrowserWindow::buildVpnMenu()
+{
+    using summit::desktop::Vpn;
+    const auto state = browser().vpn().state();
+    auto* popover = gtk_popover_new();
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_set_margin_top(box, 6);
+    gtk_widget_set_margin_bottom(box, 6);
+    gtk_widget_set_size_request(box, 260, -1);
+    auto note = [&](const std::string& text, const char* style = nullptr) {
+        auto* label = gtk_label_new(text.c_str());
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(label), 36);
+        gtk_widget_set_margin_start(label, 10);
+        gtk_widget_set_margin_end(label, 10);
+        gtk_widget_set_margin_top(label, 4);
+        gtk_widget_set_margin_bottom(label, 4);
+        if (style)
+            gtk_widget_add_css_class(label, style);
+        gtk_box_append(GTK_BOX(box), label);
+    };
+    auto item = [&](const char* text, std::function<void()> action) {
+        auto* button = gtk_button_new_with_label(text);
+        gtk_widget_add_css_class(button, "flat");
+        if (auto* label = gtk_button_get_child(GTK_BUTTON(button)); GTK_IS_LABEL(label))
+            gtk_label_set_xalign(GTK_LABEL(label), 0);
+        auto* callback = new std::function<void()>(std::move(action));
+        g_object_set_data(G_OBJECT(button), "summit-popover", popover);
+        g_signal_connect_data(button, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer data) {
+            gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "summit-popover")));
+            (*static_cast<std::function<void()>*>(data))();
+        }), callback, [](gpointer data, GClosure*) { delete static_cast<std::function<void()>*>(data); }, GConnectFlags(0));
+        gtk_box_append(GTK_BOX(box), button);
+    };
+    auto separator = [&] { gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL)); };
+    note(summit::desktop::VpnSummary(state), "heading");
+    if (state.up() && !state.address.empty())
+        note("Address: " + state.address, "dim-label");
+    separator();
+    if (state.up() || state.busy())
+        item("Disconnect", [] { browser().vpn().disconnect(); });
+    else if (state.installed || !state.saved.empty())
+        item("Connect", [] { browser().vpn().connect(); });
+    if (state.installed) {
+        item("Open Proton VPN", [] { browser().vpn().showApp(); });
+        if (state.up())
+            note("All of this computer's traffic goes through the VPN.", "dim-label");
+    } else {
+        item("Get the Proton VPN App…", [this] { fModel->newTab(Vpn::kDownloadPage); });
+        item("Get the Proton VPN Extension…", [this] { fModel->newTab(Vpn::kExtensionPage); });
+    }
+    separator();
+    item("Hide VPN Button", [] {
+        // Hidden in every window; Preferences › General shows it again.
+        browser().profile().showVpnButton = false;
+        browser().saveSoon();
+        browser().vpnSettingsChanged();
+    });
+    gtk_popover_set_child(GTK_POPOVER(popover), box);
+    return popover;
+}
+
+// The passkey prompt (#111), as air/OS's PasskeyPrompt: one at a time, over
+// the page. A security key's next question replaces it.
+void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields& fields)
+{
+    using Kind = summit::desktop::PasskeyPromptFields::Kind;
+    if (fPasskeyDialog) {
+        g_object_set_data(G_OBJECT(fPasskeyDialog), "summit-passkey-replaced", GINT_TO_POINTER(1));
+        adw_dialog_force_close(ADW_DIALOG(fPasskeyDialog));
+        fPasskeyDialog = nullptr;
+        fPasskeyNote = nullptr;
+    }
+    fPasskeyFields = fields;
+    auto* dialog = adw_alert_dialog_new(fields.heading.c_str(), nullptr);
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    for (const auto& line : fields.lines) {
+        auto* label = gtk_label_new(line.c_str());
+        gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(label), 48);
+        gtk_label_set_justify(GTK_LABEL(label), GTK_JUSTIFY_CENTER);
+        gtk_box_append(GTK_BOX(box), label);
+    }
+    GtkWidget* accounts = nullptr;
+    if (fields.accounts.size() > 1) {
+        std::vector<const char*> names;
+        for (const auto& account : fields.accounts)
+            names.push_back(account.c_str());
+        names.push_back(nullptr);
+        auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_widget_set_halign(row, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Account:"));
+        accounts = gtk_drop_down_new_from_strings(names.data());
+        gtk_box_append(GTK_BOX(row), accounts);
+        gtk_box_append(GTK_BOX(box), row);
+    }
+    GtkWidget* pin = nullptr;
+    GtkWidget* again = nullptr;
+    if (fields.pinFields > 0) {
+        pin = gtk_password_entry_new();
+        g_object_set(pin, "activates-default", TRUE, nullptr);
+        gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(pin), TRUE);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(pin), GTK_ACCESSIBLE_PROPERTY_LABEL, "PIN", -1);
+        gtk_box_append(GTK_BOX(box), pin);
+        if (fields.pinFields > 1) {
+            auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+            gtk_box_append(GTK_BOX(row), gtk_label_new("Again:"));
+            again = gtk_password_entry_new();
+            g_object_set(again, "activates-default", TRUE, nullptr);
+            gtk_widget_set_hexpand(again, TRUE);
+            gtk_box_append(GTK_BOX(row), again);
+            gtk_box_append(GTK_BOX(box), row);
+        }
+    }
+    if (!fields.problem.empty()) {
+        auto* problem = gtk_label_new(fields.problem.c_str());
+        gtk_label_set_wrap(GTK_LABEL(problem), TRUE);
+        gtk_widget_add_css_class(problem, "error");
+        gtk_box_append(GTK_BOX(box), problem);
+    }
+    fPasskeyNote = gtk_label_new(fields.note.c_str());
+    gtk_label_set_wrap(GTK_LABEL(fPasskeyNote), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(fPasskeyNote), 48);
+    gtk_widget_add_css_class(fPasskeyNote, "dim-label");
+    gtk_widget_set_visible(fPasskeyNote, !fields.note.empty());
+    gtk_box_append(GTK_BOX(box), fPasskeyNote);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    if (!fields.cancel.empty())
+        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "cancel", fields.cancel.c_str());
+    if (!fields.confirm.empty()) {
+        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "confirm", fields.confirm.c_str());
+        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "confirm", ADW_RESPONSE_SUGGESTED);
+        adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "confirm");
+    }
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), fields.cancel.empty() ? "confirm" : "cancel");
+    g_object_set_data(G_OBJECT(dialog), "summit-passkey-accounts", accounts);
+    g_object_set_data(G_OBJECT(dialog), "summit-passkey-pin", pin);
+    g_object_set_data(G_OBJECT(dialog), "summit-passkey-again", again);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, BrowserWindow* self) {
+        if (g_object_get_data(G_OBJECT(dialog), "summit-passkey-replaced"))
+            return;
+        if (self->fPasskeyDialog == GTK_WIDGET(dialog)) {
+            self->fPasskeyDialog = nullptr;
+            self->fPasskeyNote = nullptr;
+        }
+        g_object_set_data(G_OBJECT(dialog), "summit-passkey-replaced", GINT_TO_POINTER(1));
+        auto fields = self->fPasskeyFields;
+        auto& passkeys = browser().passkeys();
+        const bool confirmed = !g_strcmp0(response, "confirm");
+        // OK of a prompt that only tells: the request ends as declined.
+        if (!confirmed || fields.kind == Kind::AlreadySaved || fields.kind == Kind::NoPasskey) {
+            passkeys.decline(fields.identifier);
+            return;
+        }
+        auto* accounts = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-passkey-accounts"));
+        const int account = accounts ? static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(accounts))) : 0;
+        if (fields.kind == Kind::SecurityKeyPin || fields.kind == Kind::SecurityKeyNewPin) {
+            auto* pin = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-passkey-pin"));
+            auto* again = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-passkey-again"));
+            const std::string first = pin ? gtk_editable_get_text(GTK_EDITABLE(pin)) : "";
+            const std::string second = again ? gtk_editable_get_text(GTK_EDITABLE(again)) : "";
+            const std::string problem = passkeys.answerPin(fields.identifier, first, second);
+            if (!problem.empty()) {
+                fields.problem = problem;
+                self->showPasskeyPrompt(fields);
+            }
+            return;
+        }
+        if (fields.kind == Kind::SecurityKeyAccount) {
+            passkeys.chooseKeyAccount(fields.identifier, account);
+            return;
+        }
+        passkeys.confirm(fields.identifier, account);
+    }), this);
+    fPasskeyDialog = GTK_WIDGET(dialog);
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    if (pin)
+        gtk_widget_grab_focus(pin);
+}
+
+void BrowserWindow::passkeyNoteChanged(uint64_t identifier, const std::string& note)
+{
+    if (!fPasskeyDialog || fPasskeyFields.identifier != identifier || !fPasskeyNote)
+        return;
+    fPasskeyFields.note = note;
+    gtk_label_set_text(GTK_LABEL(fPasskeyNote), note.c_str());
+    gtk_widget_set_visible(fPasskeyNote, !note.empty());
+}
+
+void BrowserWindow::closePasskeyPrompt(uint64_t identifier)
+{
+    if (!fPasskeyDialog || fPasskeyFields.identifier != identifier)
+        return;
+    g_object_set_data(G_OBJECT(fPasskeyDialog), "summit-passkey-replaced", GINT_TO_POINTER(1));
+    adw_dialog_force_close(ADW_DIALOG(fPasskeyDialog));
+    fPasskeyDialog = nullptr;
+    fPasskeyNote = nullptr;
 }
 
 void BrowserWindow::showAutoFill(const summit::desktop::AutoFillList& list)

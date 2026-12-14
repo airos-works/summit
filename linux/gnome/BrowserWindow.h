@@ -40,6 +40,10 @@ public:
     bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
     void offerToSavePassword(const summit::desktop::PasswordSaveOffer&) override;
     void showAutoFill(const summit::desktop::AutoFillList&) override;
+    void showPasskeyPrompt(const summit::desktop::PasskeyPromptFields&) override;
+    void passkeyNoteChanged(uint64_t identifier, const std::string& note) override;
+    void closePasskeyPrompt(uint64_t identifier) override;
+    void vpnChanged(const summit::desktop::VpnState&) override;
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void profilesChanged() override;
@@ -184,6 +188,10 @@ private:
     void showHistoryList(GtkWidget* button);
     // The shield (BrowserWindowShield.cpp, #483).
     GtkWidget* buildShieldButton();
+    // The VPN button (#333) and its menu, made each time it opens.
+    GtkWidget* buildVpnButton();
+    GtkWidget* buildVpnMenu();
+    GtkWidget* fVpn = nullptr; // GtkMenuButton
     GtkWidget* buildShieldPanel();
     void updateShield();
     // Downloads (BrowserWindowDownloads.cpp).
@@ -260,6 +268,10 @@ private:
     GtkWidget* fFindCount = nullptr;
     GtkWidget* fBanner = nullptr; // permission prompts (AdwBanner)
     summit::desktop::PermissionPrompt* fPrompt = nullptr;
+    // The passkey prompt (AdwAlertDialog), its request and what it shows.
+    GtkWidget* fPasskeyDialog = nullptr;
+    GtkWidget* fPasskeyNote = nullptr;
+    summit::desktop::PasskeyPromptFields fPasskeyFields;
     bool fRemovingTabPage = false;
     // A tab of this window was dropped on a page area (a tiling, or another
     // window's page): the tab bar's drag ends without a new window.

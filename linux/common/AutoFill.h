@@ -61,6 +61,14 @@ public:
     void choose(uint64_t serial, size_t row);
     void dismiss();
 
+    // Passkeys offered under a sign-in field (Passkeys.h, conditional
+    // mediation): its rows in the same list, at the field's place in the
+    // page (CSS pixels of the top frame); chosen gets the row the person
+    // picks. withdrawPasskeys closes the tab's, if it shows.
+    void offerPasskeys(Tab&, double left, double top, double right, double bottom, std::vector<summit::autofill::Entry> rows,
+        std::function<void(size_t)> chosen);
+    void withdrawPasskeys(uint64_t tab);
+
     // What was typed into forms (form-history.json in the profile).
     summit::FormHistory& formHistory() { return *fForms; }
 
@@ -74,6 +82,8 @@ private:
         std::vector<summit::autofill::Entry> entries;
         std::vector<size_t> shown;
         double left = 0, top = 0, right = 0, bottom = 0;
+        // A passkey list's: the row picked (no page reply).
+        std::function<void(size_t)> chosen;
     };
 
     static gboolean message(WebKitUserContentManager*, JSCValue*, WebKitScriptMessageReply*, gpointer);

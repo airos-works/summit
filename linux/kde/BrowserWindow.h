@@ -147,6 +147,10 @@ public:
     void applyTiling();
     void tileWithMessage(const std::string& error);
     void showAutoFill(const summit::desktop::AutoFillList&) override;
+    void showPasskeyPrompt(const summit::desktop::PasskeyPromptFields&) override;
+    void passkeyNoteChanged(uint64_t identifier, const std::string& note) override;
+    void closePasskeyPrompt(uint64_t identifier) override;
+    void vpnChanged(const summit::desktop::VpnState&) override;
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
@@ -224,6 +228,10 @@ private:
     void showNotice(const QString&);
     // The shield (BrowserWindowShield.cpp, #483).
     void buildShieldButton();
+    // The VPN button (#333); its menu is made each time it opens.
+    void fillVpnMenu();
+    QToolButton* m_vpnButton = nullptr;
+    QAction* m_vpnAction = nullptr;
     void updateShield();
     void showShieldPanel();
     // Downloads (BrowserWindowDownloads.cpp).
@@ -277,6 +285,10 @@ private:
     QString m_typed;
     summit::desktop::PermissionPrompt* m_prompt = nullptr;
     QPointer<QMessageBox> m_promptBox;
+    // The passkey prompt, its request and what it shows.
+    QPointer<class QDialog> m_passkeyDialog;
+    QPointer<QLabel> m_passkeyNote;
+    summit::desktop::PasskeyPromptFields m_passkeyFields;
     QWidget* m_tabActions = nullptr;
     QWidget* m_bookmarkActions = nullptr;
     QToolButton* m_actionMenuButton = nullptr;

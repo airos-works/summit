@@ -422,10 +422,52 @@ certificate exceptions and bounce tracking protection.
   Been Pwned's range API: 5 characters of each SHA-1 leave the computer;
   `src/core/PasswordHealth.cpp`). Listing needs libsecret 0.19 or later.
   The keyring is the protection at rest: Linux has no primary password of
-  Summit's own. Not done yet: passkeys and security keys (the WPE engine's
-  WebAuthn coordinator answers every request "not supported"). Tests:
+  Summit's own. Passkeys and security keys are air/OS's (next item). Tests:
   `kit/ui/steps/pw1.txt`, `pw2.txt`, `pw-kde.txt` (image
   `summit-uitest:keyring`, with gnome-keyring and secret-tool).
+- **Passkeys and security keys** (#111, 15 December 2026, as air/OS's; see
+  webauthn-passkeys.md, "On Linux"). The engine is built with
+  `ENABLE_WEB_AUTHN` (build-engine.sh; the option was off in CI's cached
+  configuration, so `OPTIONS_VERSION` in the stamp forces a reconfigure) and
+  `USE(SUMMIT_PASSKEYS)`: air/OS's authenticator itself
+  (`UIProcess/WebAuthentication/haiku/*`) over a small shim of the Haiku
+  classes it uses (`wpe/PasskeyShimWPE.h`), security keys through hidraw
+  (`wpe/HIDDeviceLinux.cpp`). `linux/common/Passkeys.cpp` keeps the records
+  in the keyring (schema `works.airos.Summit.Passkey`; the record is the
+  engine's, base64), fetches related origins (`/.well-known/webauthn`, https
+  only, through Preferences' proxy, never from a Tor window) and asks: the
+  window's passkey prompt (create, sign in with an account menu, "no
+  passkey", a security key's touch, PIN, new PIN and account, with the
+  key's progress), the passkeys in a sign-in field's AutoFill list
+  (conditional mediation), a passkey without a prompt right after a sign-in
+  with a saved password (conditional create), and the notices when a site
+  changes its passkeys or nobody answered. Preferences › Privacy ›
+  Passwords lists them ("Passkey: *account*") with Remove. Not yet: the
+  fingerprint as the confirmation (air/OS's, 3 December; on Linux it would
+  be fprintd): the prompt's button confirms, as on air/OS without a reader.
+  A security key needs the desktop's udev rule that gives the session's
+  user its hidraw node (systemd's `60-fido-id.rules`, present on current
+  distributions). Tests: `kit/ui/steps/passkey.txt` (`www/passkey.html`;
+  image `summit-uitest:keyring`, `SUMMIT_WEBAUTHN_SOFT_KEY=1`).
+- **VPN button and network lock** (#333, #419, 15 December 2026, as
+  air/OS's; `linux/common/Vpn.cpp`). air/OS drives its own Proton VPN app;
+  on Linux Proton's app, like every VPN, is a NetworkManager connection, so
+  Summit follows NetworkManager over D-Bus: the toolbar's button (left of
+  the shield) shows whether a VPN or WireGuard connection is up, Proton's
+  first ("Connected to NL#42", its address), and its menu disconnects it,
+  connects a saved Proton connection, opens Proton's app
+  (`proton.vpn.app.gtk`) or, without it, offers Proton's Linux download page
+  and its browser extension; **Hide VPN Button**. When the exit changes,
+  every window says so ("Pages now load through Proton VPN; reload a
+  page…"). Preferences › Network › VPN: the button, and **Stop loading
+  pages when Proton VPN disconnects**: when the VPN goes down, every session
+  but Tor's gets a proxy nobody listens on, so nothing leaves over the
+  user's own connection, and a page that fails says "Loading is paused"
+  with **Load Without VPN** (air/OS's network process refuses with the
+  reason itself; the soup network process has no such switch, hence the
+  proxy). Tests: `kit/ui/steps/vpn.txt` with `steps/fake-nm` (a
+  NetworkManager on the session bus, `SUMMIT_VPN_SESSION_BUS=1`; source
+  `kit/fake-nm.c`), GNOME and KDE.
 - **Secure DNS** (#484, Preferences › Network beside the proxy): Off,
   Automatic (when the system's name server is a provider Summit knows;
   systemd-resolved's upstream servers count, not its 127.0.0.53 stub), a

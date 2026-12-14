@@ -45,7 +45,11 @@ grep -q SUMMIT_LINUX "$SUMMIT_ENGINE_SOURCE/Source/cmake/OptionsWPE.cmake" ||
 CFLAGS_="$SUMMIT_HARDEN_CFLAGS $SUMMIT_HARDEN_ENGINE_ARCH_CFLAGS"
 LDFLAGS_="-fuse-ld=lld $SUMMIT_HARDEN_LDFLAGS"
 FLAGS_STAMP="$SUMMIT_ENGINE_BUILD/.summit-flags"
-[ "$(cat "$FLAGS_STAMP" 2>/dev/null)" = "$CFLAGS_ | $LDFLAGS_" ] || RECONFIGURE=1
+# OPTIONS_VERSION: raised when an option below changes that a build
+# directory's cache would otherwise keep (CMake keeps a cached value over a
+# new default): 2, Web Authentication on (passkeys, #111).
+OPTIONS_VERSION=2
+[ "$(cat "$FLAGS_STAMP" 2>/dev/null)" = "$CFLAGS_ | $LDFLAGS_ | $OPTIONS_VERSION" ] || RECONFIGURE=1
 
 if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
     mkdir -p "$SUMMIT_ENGINE_BUILD"
@@ -117,11 +121,13 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -DENABLE_BACK_FORWARD_LIST_SWIFT=OFF
         # Summit's WebExtensions implementation, shared with air/OS and Android.
         -DENABLE_WK_WEB_EXTENSIONS=ON
+        # Passkeys and security keys, air/OS's authenticator (USE_SUMMIT_PASSKEYS).
+        -DENABLE_WEB_AUTHN=ON
     )
     # shellcheck disable=SC2206
     OPTIONS+=(${SUMMIT_ENGINE_CMAKE_EXTRA:-})
     cmake "${OPTIONS[@]}"
-    echo "$CFLAGS_ | $LDFLAGS_" > "$FLAGS_STAMP"
+    echo "$CFLAGS_ | $LDFLAGS_ | $OPTIONS_VERSION" > "$FLAGS_STAMP"
 fi
 
 build() {

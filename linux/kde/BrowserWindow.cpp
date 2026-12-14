@@ -585,6 +585,14 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_otrButton->setStyleSheet(QStringLiteral("QToolButton { color: #8e44ad; font-weight: bold; }"));
     m_otrAction = m_toolbar->addWidget(m_otrButton);
     m_otrAction->setVisible(false);
+    // The VPN button (#333), left of the shield.
+    m_vpnButton = new QToolButton(m_toolbar);
+    m_vpnButton->setAutoRaise(true);
+    m_vpnButton->setPopupMode(QToolButton::InstantPopup);
+    m_vpnButton->setMenu(new QMenu(m_vpnButton));
+    connect(m_vpnButton->menu(), &QMenu::aboutToShow, this, [this] { fillVpnMenu(); });
+    m_vpnAction = m_toolbar->addWidget(m_vpnButton);
+    vpnChanged(browser().vpn().state());
     buildShieldButton();
     m_toolbar->addAction(m_bookmark);
     m_downloadsButton = new QToolButton(m_toolbar);
@@ -3086,6 +3094,182 @@ void BrowserWindow::offerToSavePassword(const summit::desktop::PasswordSaveOffer
         }
     });
     box->open();
+}
+
+// The VPN button (#333), as air/OS's: its icon says whether pages' traffic
+// goes through a VPN; its menu connects, disconnects, opens Proton's app or
+// offers it.
+void BrowserWindow::vpnChanged(const summit::desktop::VpnState& state)
+{
+    if (!m_vpnButton)
+        return;
+    m_vpnAction->setVisible(browser().profile().showVpnButton);
+    const QString name = state.up() ? QStringLiteral("network-vpn") : state.busy() ? QStringLiteral("network-vpn-acquiring")
+                                                                                  : QStringLiteral("network-vpn-disconnected");
+    QIcon icon = QIcon::fromTheme(name, QIcon::fromTheme(QStringLiteral("network-vpn")));
+    if (icon.isNull())
+        m_vpnButton->setText(state.up() ? QStringLiteral("VPN ●") : QStringLiteral("VPN"));
+    else
+        m_vpnButton->setIcon(icon);
+    m_vpnButton->setToolTip(qt(summit::desktop::VpnSummary(state)));
+    m_vpnButton->setStyleSheet(state.up() ? QStringLiteral("QToolButton { color: #2e7d32; font-weight: bold; }") : QString());
+}
+
+void BrowserWindow::fillVpnMenu()
+{
+    using summit::desktop::Vpn;
+    QMenu* menu = m_vpnButton->menu();
+    menu->clear();
+    const auto state = browser().vpn().state();
+    auto note = [&](const std::string& text) { menu->addAction(qt(text))->setEnabled(false); };
+    note(summit::desktop::VpnSummary(state));
+    if (state.up() && !state.address.empty())
+        note("Address: " + state.address);
+    menu->addSeparator();
+    if (state.up() || state.busy())
+        menu->addAction(QStringLiteral("Disconnect"), this, [] { browser().vpn().disconnect(); });
+    else if (state.installed || !state.saved.empty())
+        menu->addAction(QStringLiteral("Connect"), this, [] { browser().vpn().connect(); });
+    if (state.installed) {
+        menu->addAction(QStringLiteral("Open Proton VPN"), this, [] { browser().vpn().showApp(); });
+        if (state.up())
+            note("All of this computer's traffic goes through the VPN.");
+    } else {
+        menu->addAction(QStringLiteral("Get the Proton VPN App…"), this, [this] { m_model->newTab(Vpn::kDownloadPage); });
+        menu->addAction(QStringLiteral("Get the Proton VPN Extension…"), this, [this] { m_model->newTab(Vpn::kExtensionPage); });
+    }
+    menu->addSeparator();
+    menu->addAction(QStringLiteral("Hide VPN Button"), this, [] {
+        // Hidden in every window; Preferences › General shows it again.
+        browser().profile().showVpnButton = false;
+        browser().saveSoon();
+        browser().vpnSettingsChanged();
+    });
+}
+
+// The passkey prompt (#111), as air/OS's PasskeyPrompt: one at a time, over
+// the page. A security key's next question replaces it.
+void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields& fields)
+{
+    using Kind = summit::desktop::PasskeyPromptFields::Kind;
+    if (m_passkeyDialog) {
+        m_passkeyDialog->setProperty("summitReplaced", true);
+        m_passkeyDialog->close();
+    }
+    m_passkeyFields = fields;
+    auto* dialog = new QDialog(this);
+    dialog->setWindowTitle(QStringLiteral("Passkey"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* heading = new QLabel(qt(fields.heading), dialog);
+    QFont bold = heading->font();
+    bold.setBold(true);
+    bold.setPointSizeF(bold.pointSizeF() * 1.15);
+    heading->setFont(bold);
+    heading->setWordWrap(true);
+    layout->addWidget(heading);
+    for (const auto& line : fields.lines) {
+        auto* label = new QLabel(qt(line), dialog);
+        label->setWordWrap(true);
+        label->setTextFormat(Qt::PlainText);
+        layout->addWidget(label);
+    }
+    QComboBox* accounts = nullptr;
+    if (fields.accounts.size() > 1) {
+        auto* row = new QHBoxLayout;
+        row->addWidget(new QLabel(QStringLiteral("Account:"), dialog));
+        accounts = new QComboBox(dialog);
+        for (const auto& account : fields.accounts)
+            accounts->addItem(qt(account));
+        row->addWidget(accounts, 1);
+        layout->addLayout(row);
+    }
+    QLineEdit* pin = nullptr;
+    QLineEdit* again = nullptr;
+    if (fields.pinFields > 0) {
+        auto* form = new QFormLayout;
+        pin = new QLineEdit(dialog);
+        pin->setEchoMode(QLineEdit::Password);
+        form->addRow(QStringLiteral("PIN:"), pin);
+        if (fields.pinFields > 1) {
+            again = new QLineEdit(dialog);
+            again->setEchoMode(QLineEdit::Password);
+            form->addRow(QStringLiteral("Again:"), again);
+        }
+        layout->addLayout(form);
+    }
+    if (!fields.problem.empty()) {
+        auto* problem = new QLabel(qt(fields.problem), dialog);
+        problem->setWordWrap(true);
+        QPalette palette = problem->palette();
+        palette.setColor(QPalette::WindowText, QColor(0xc0, 0x1c, 0x28));
+        problem->setPalette(palette);
+        layout->addWidget(problem);
+    }
+    m_passkeyNote = new QLabel(qt(fields.note), dialog);
+    m_passkeyNote->setWordWrap(true);
+    m_passkeyNote->setEnabled(false);
+    m_passkeyNote->setVisible(!fields.note.empty());
+    layout->addWidget(m_passkeyNote);
+    auto* buttons = new QDialogButtonBox(dialog);
+    QPushButton* confirm = fields.confirm.empty() ? nullptr : buttons->addButton(qt(fields.confirm), QDialogButtonBox::AcceptRole);
+    if (!fields.cancel.empty())
+        buttons->addButton(qt(fields.cancel), QDialogButtonBox::RejectRole);
+    if (confirm)
+        confirm->setDefault(true);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::finished, this, [this, dialog, accounts, pin, again](int result) {
+        if (dialog->property("summitReplaced").toBool())
+            return;
+        dialog->setProperty("summitReplaced", true);
+        auto fields = m_passkeyFields;
+        auto& passkeys = browser().passkeys();
+        // Escape on a prompt that only tells is its OK.
+        const bool confirmed = result == QDialog::Accepted || m_passkeyFields.cancel.empty();
+        if (!confirmed || fields.kind == Kind::AlreadySaved || fields.kind == Kind::NoPasskey) {
+            passkeys.decline(fields.identifier);
+            return;
+        }
+        const int account = accounts ? accounts->currentIndex() : 0;
+        if (fields.kind == Kind::SecurityKeyPin || fields.kind == Kind::SecurityKeyNewPin) {
+            const std::string problem = passkeys.answerPin(fields.identifier, pin ? pin->text().toStdString() : std::string(),
+                again ? again->text().toStdString() : std::string());
+            if (!problem.empty()) {
+                fields.problem = problem;
+                // After this dialog is gone.
+                QMetaObject::invokeMethod(this, [this, fields] { showPasskeyPrompt(fields); }, Qt::QueuedConnection);
+            }
+            return;
+        }
+        if (fields.kind == Kind::SecurityKeyAccount) {
+            passkeys.chooseKeyAccount(fields.identifier, account);
+            return;
+        }
+        passkeys.confirm(fields.identifier, account);
+    });
+    m_passkeyDialog = dialog;
+    dialog->open();
+    if (pin)
+        pin->setFocus();
+}
+
+void BrowserWindow::passkeyNoteChanged(uint64_t identifier, const std::string& note)
+{
+    if (!m_passkeyDialog || m_passkeyFields.identifier != identifier || !m_passkeyNote)
+        return;
+    m_passkeyFields.note = note;
+    m_passkeyNote->setText(qt(note));
+    m_passkeyNote->setVisible(!note.empty());
+}
+
+void BrowserWindow::closePasskeyPrompt(uint64_t identifier)
+{
+    if (!m_passkeyDialog || m_passkeyFields.identifier != identifier)
+        return;
+    m_passkeyDialog->setProperty("summitReplaced", true);
+    m_passkeyDialog->close();
 }
 
 void BrowserWindow::updateAvailable(const std::string& version, const std::string& page)

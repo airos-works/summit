@@ -3,8 +3,10 @@
 #include <dlfcn.h>
 #include <glib-object.h>
 #include <nlohmann/json.hpp>
+#include <openssl/crypto.h>
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -34,6 +36,9 @@ const SecretSchema kSchema = { "works.airos.Summit.HttpAuthentication", 0,
 
 const SecretSchema kFormSchema = { "works.airos.Summit.FormPassword", 0,
     { { "origin", 0 }, { nullptr, 0 } }, 0, { } };
+
+const SecretSchema kPasskeySchema = { "works.airos.Summit.Passkey", 0,
+    { { "keyring", 0 }, { "site", 0 }, { "credential", 0 }, { nullptr, 0 } }, 0, { } };
 
 // Form saves read the origin's list and write it back: one at a time.
 std::mutex gFormMutex;
@@ -356,6 +361,112 @@ void SaveFormLogins(std::vector<SavedFormLogin> imported, std::function<void(siz
         }
         return saved;
     }, std::move(done));
+}
+
+namespace {
+
+GHashTable* PasskeyAttributes(const std::string& keyring, const std::string* site, const std::string* credential)
+{
+    GHashTable* table = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
+    g_hash_table_insert(table, const_cast<char*>("keyring"), g_strdup(keyring.c_str()));
+    if (site)
+        g_hash_table_insert(table, const_cast<char*>("site"), g_strdup(site->c_str()));
+    if (credential)
+        g_hash_table_insert(table, const_cast<char*>("credential"), g_strdup(credential->c_str()));
+    return table;
+}
+
+// One change of the passkey items at a time (a passkey replaced is added,
+// then the old one removed).
+std::mutex gPasskeyMutex;
+
+} // namespace
+
+bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>& records)
+{
+    if (!SecretsAvailable() || !library().search || !library().attributesOf)
+        return false;
+    std::lock_guard lock(gPasskeyMutex);
+    GHashTable* attributes = PasskeyAttributes(keyring, nullptr, nullptr);
+    GError* error = nullptr;
+    // SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK.
+    GList* items = library().search(&kPasskeySchema, attributes, (1 << 1) | (1 << 2), nullptr, &error);
+    g_hash_table_unref(attributes);
+    if (error) {
+        g_message("Summit: the keyring (passkeys): %s", error->message);
+        g_clear_error(&error);
+        g_list_free_full(items, g_object_unref);
+        return false;
+    }
+    std::vector<std::pair<std::string, std::string>> keys;
+    for (GList* item = items; item; item = item->next) {
+        if (GHashTable* found = library().attributesOf(item->data)) {
+            auto* site = static_cast<const char*>(g_hash_table_lookup(found, "site"));
+            auto* credential = static_cast<const char*>(g_hash_table_lookup(found, "credential"));
+            if (site && credential)
+                keys.emplace_back(site, credential);
+            g_hash_table_unref(found);
+        }
+    }
+    g_list_free_full(items, g_object_unref);
+    bool readable = true;
+    for (auto& [site, credential] : keys) {
+        GHashTable* exact = PasskeyAttributes(keyring, &site, &credential);
+        char* secret = library().lookup(&kPasskeySchema, exact, nullptr, &error);
+        g_hash_table_unref(exact);
+        if (error) {
+            g_clear_error(&error);
+            readable = false;
+            continue;
+        }
+        if (!secret)
+            continue;
+        gsize length = 0;
+        guchar* data = g_base64_decode(secret, &length);
+        PasskeyRecord record { site, credential, std::vector<uint8_t>(data, data + length) };
+        // Both copies hold a private key.
+        OPENSSL_cleanse(data, length);
+        g_free(data);
+        OPENSSL_cleanse(secret, strlen(secret));
+        library().free(secret);
+        records.push_back(std::move(record));
+    }
+    return readable || !records.empty();
+}
+
+bool AddPasskeyRecord(const std::string& keyring, const PasskeyRecord& record)
+{
+    if (!SecretsAvailable())
+        return false;
+    std::lock_guard lock(gPasskeyMutex);
+    GHashTable* attributes = PasskeyAttributes(keyring, &record.site, &record.credential);
+    char* secret = g_base64_encode(record.data.data(), record.data.size());
+    const std::string label = "Summit passkey: " + record.site;
+    GError* error = nullptr;
+    library().store(&kPasskeySchema, attributes, nullptr, label.c_str(), secret, nullptr, &error);
+    OPENSSL_cleanse(secret, strlen(secret));
+    g_free(secret);
+    g_hash_table_unref(attributes);
+    if (error)
+        g_message("Summit: the keyring (passkeys): %s", error->message);
+    const bool stored = !error;
+    g_clear_error(&error);
+    return stored;
+}
+
+bool RemovePasskeyRecord(const std::string& keyring, const std::string& site, const std::string& credential)
+{
+    if (!SecretsAvailable())
+        return false;
+    std::lock_guard lock(gPasskeyMutex);
+    GHashTable* attributes = PasskeyAttributes(keyring, &site, &credential);
+    GError* error = nullptr;
+    const bool removed = library().clear(&kPasskeySchema, attributes, nullptr, &error);
+    g_hash_table_unref(attributes);
+    if (error)
+        g_message("Summit: the keyring (passkeys): %s", error->message);
+    g_clear_error(&error);
+    return removed;
 }
 
 } // namespace summit::desktop

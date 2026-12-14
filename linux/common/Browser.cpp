@@ -369,6 +369,7 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         }
         if (fDelegate)
             fDelegate->tabSelected(tab);
+        fBrowser->passkeys().tabSelected(*this);
         if (fDelegate && (before || shownTiling()))
             fDelegate->tilingChanged();
         fBrowser->tabsChanged();
@@ -1483,6 +1484,10 @@ std::string Browser::open(WPEDisplay* display)
     fProtections = std::make_unique<Protections>(*this);
     fProtections->start(fDataDir / "content-blocker");
     fPasswords = std::make_unique<Passwords>(*this);
+    fPasskeys = std::make_unique<Passkeys>(*this);
+    fPasskeys->install();
+    fVpn = std::make_unique<Vpn>(*this);
+    vpnSettingsChanged();
     fAutoFill = std::make_unique<AutoFill>(*this);
     // Fraudulent and malicious website warnings (#483).
     fSafeBrowsing = std::make_unique<SafeBrowsing>();
@@ -2870,6 +2875,7 @@ void Browser::setResponsive(Tab& tab, ResponsiveState state)
 void Browser::applySettings()
 {
     settings();
+    vpnSettingsChanged();
     auto sessions = profileSessions();
     if (fPrivateSession)
         sessions.push_back(fPrivateSession);
@@ -3191,6 +3197,8 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     });
     if (fPasswords)
         fPasswords->pageChanged(tab);
+    if (fPasskeys)
+        fPasskeys->pageDestroying(tab);
     if (fAutoFill)
         fAutoFill->pageChanged(tab);
     if (auto* delegate = tab.window().delegate())
@@ -4349,6 +4357,12 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error)
         failure = summit::ClassifyLoadFailure(domain, error->code);
     if (failure == summit::LoadFailure::None)
         return;
+    // The network lock (#419) stopped it: say so, and offer to go on.
+    if (!fNetworkPaused.empty() && !tab.isTor() && uri) {
+        showWarningPage(tab, uri, "Loading is paused", { fNetworkPaused,
+            "Connect the VPN again and reload, or load pages without it until it is back." }, "vpn-continue", "Load Without VPN");
+        return;
+    }
     auto text = summit::DescribeLoadFailure(failure, uri, error->message);
     // An onion site outside Tor windows (refused before any name lookup):
     // "Open in a Tor Window".
@@ -4572,6 +4586,11 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
             }
         }
         g_message("Summit: certificate accepted for %s", host.c_str());
+        tab.fBrowserNavigation = url;
+        webkit_web_view_load_uri(tab.fView, url.c_str());
+    } else if (action == "vpn-continue" && !fNetworkPaused.empty()) {
+        // The network lock (#419): loading goes on without the VPN.
+        continueWithoutVpn();
         tab.fBrowserNavigation = url;
         webkit_web_view_load_uri(tab.fView, url.c_str());
     } else if (action == "tor" && !tab.fBlockedOnion.empty()) {
@@ -4961,6 +4980,7 @@ void Browser::configurePage(Tab& tab)
     applyOverrideColors(view);
     fProtections->pageCreated(view);
     fPasswords->pageCreated(view);
+    fPasskeys->pageCreated(tab);
     fAutoFill->pageCreated(view);
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
@@ -5965,6 +5985,75 @@ void Browser::checkForUpdates(bool now, Window* asker)
                 window->delegate()->updateAvailable(version, page);
         });
     }, new Check { installed, askerID });
+}
+
+// The VPN button and the network lock (#333, #419), as air/OS's.
+void Browser::vpnSettingsChanged()
+{
+    if (!fVpn)
+        return;
+    fVpn->setWatching(fProfile.showVpnButton || fProfile.vpnNetworkLock);
+    if (!fProfile.vpnNetworkLock)
+        setNetworkPaused({});
+    for (auto& window : fWindows) {
+        if (window->delegate())
+            window->delegate()->vpnChanged(fVpn->state());
+    }
+}
+
+void Browser::vpnChanged(bool exitChanged)
+{
+    const VpnState& state = fVpn->state();
+    if (fProfile.vpnNetworkLock) {
+        if (state.up()) {
+            fNetworkLockWaived = false;
+            setNetworkPaused({});
+        } else if (exitChanged && !fNetworkLockWaived)
+            setNetworkPaused(std::string(state.proton || state.name.empty() ? "Proton VPN" : "The VPN")
+                + " is off: Summit paused loading pages until it is connected again.");
+    }
+    std::string notice;
+    if (exitChanged && state.up())
+        // The network process sees the new route for new connections; a
+        // page open before keeps what it loaded.
+        notice = VpnSummary(state) + ". Pages now load through " + (state.proton ? "Proton VPN" : "the VPN")
+            + "; reload a page to load it again that way.";
+    else if (exitChanged && fNetworkPaused.empty())
+        notice = "The VPN is off. Pages now load over your own connection, from your own address.";
+    else if (exitChanged)
+        notice = fNetworkPaused;
+    if (!state.up() && exitChanged)
+        g_message("Summit: the VPN went down");
+    else if (exitChanged)
+        g_message("Summit: the VPN is up (%s)", state.name.c_str());
+    for (auto& window : fWindows) {
+        auto* delegate = window->delegate();
+        if (!delegate)
+            continue;
+        delegate->vpnChanged(state);
+        if (!notice.empty() && (fProfile.showVpnButton || !fNetworkPaused.empty()))
+            delegate->notice(notice);
+    }
+}
+
+void Browser::setNetworkPaused(const std::string& reason)
+{
+    if (reason == fNetworkPaused)
+        return;
+    fNetworkPaused = reason;
+    g_message("Summit: network lock: %s", reason.empty() ? "loading again" : "paused");
+    // Every session but Tor's: the profile's and containers', private and
+    // off-the-record visits'.
+    if (fExtensions)
+        fExtensions->reapplyProxy();
+    for (auto* visit : offTheRecordSessions())
+        fExtensions->applyProxyTo(visit, {});
+}
+
+void Browser::continueWithoutVpn()
+{
+    fNetworkLockWaived = true;
+    setNetworkPaused({});
 }
 
 } // namespace summit::desktop

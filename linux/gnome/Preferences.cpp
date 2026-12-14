@@ -6,6 +6,7 @@
 #include "core/AutoFill.h"
 
 #include "common/Browser.h"
+#include "common/Passkeys.h"
 #include "common/Passwords.h"
 #include "common/Secrets.h"
 #include "core/Address.h"
@@ -724,6 +725,59 @@ void FillPasswords(AdwPreferencesGroup* group)
             }), group);
             add(row);
         }
+        // The passkeys Summit made (#111): Remove only (a passkey has
+        // nothing to show). The fill they belong to: a later one replaces
+        // its rows.
+        const auto fill = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(group), "summit-fill")) + 1;
+        g_object_set_data(G_OBJECT(group), "summit-fill", GUINT_TO_POINTER(fill));
+        GtkWidget* empty = available && logins.empty() && !rows->empty() ? rows->front() : nullptr;
+        summit::desktop::Passkeys::list([ref, fill, empty](std::vector<summit::desktop::Passkeys::Saved> passkeys, bool) {
+            auto* object = g_weak_ref_get(ref.get());
+            if (!object)
+                return;
+            auto* group = ADW_PREFERENCES_GROUP(object);
+            auto* rows = static_cast<std::vector<GtkWidget*>*>(g_object_get_data(G_OBJECT(group), "summit-rows"));
+            if (GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(group), "summit-fill")) == fill && rows && !passkeys.empty()) {
+                if (empty && std::find(rows->begin(), rows->end(), empty) != rows->end()) {
+                    adw_preferences_group_remove(group, empty);
+                    std::erase(*rows, empty);
+                }
+                for (const auto& passkey : passkeys) {
+                    auto* row = adw_action_row_new();
+                    const std::string user = passkey.user.empty() ? passkey.displayName : passkey.user;
+                    g_autofree char* title = g_markup_escape_text(passkey.site.c_str(), -1);
+                    g_autofree char* subtitle = g_markup_escape_text(("Passkey: " + (user.empty() ? std::string("(no user name)") : user)).c_str(), -1);
+                    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+                    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
+                    auto* button = PasswordRowButton(row, "user-trash-symbolic", "Remove Passkey");
+                    gtk_accessible_update_property(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_PROPERTY_LABEL, "Remove Passkey", -1);
+                    g_object_set_data_full(G_OBJECT(button), "summit-site", g_strdup(passkey.site.c_str()), g_free);
+                    g_object_set_data_full(G_OBJECT(button), "summit-credential", g_strdup(passkey.credential.c_str()), g_free);
+                    g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
+                        const std::string site = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-site"));
+                        const std::string credential = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-credential"));
+                        auto* dialog = adw_alert_dialog_new("Remove Passkey?",
+                            ("You can no longer sign in to " + site + " with it.").c_str());
+                        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "remove", "_Remove", nullptr);
+                        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "remove", ADW_RESPONSE_DESTRUCTIVE);
+                        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+                        g_object_set_data_full(G_OBJECT(dialog), "summit-site", g_strdup(site.c_str()), g_free);
+                        g_object_set_data_full(G_OBJECT(dialog), "summit-credential", g_strdup(credential.c_str()), g_free);
+                        g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, AdwPreferencesGroup* group) {
+                            if (g_strcmp0(response, "remove"))
+                                return;
+                            auto later = LaterFor(GTK_WIDGET(group), [](GtkWidget* group, const std::string&) { FillPasswords(ADW_PREFERENCES_GROUP(group)); });
+                            summit::desktop::Passkeys::remove(static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-site")),
+                                static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-credential")), [later](bool) { later({ }); });
+                        }), group);
+                        adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+                    }), group);
+                    adw_preferences_group_add(group, row);
+                    rows->push_back(row);
+                }
+            }
+            g_object_unref(object);
+        });
         g_object_unref(object);
     });
 }
@@ -1377,6 +1431,15 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "No proxy for", &summit::network::ProxySettings::bypass);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(group));
     AddSecureDNSGroup(ADW_PREFERENCES_PAGE(page));
+    // Proton VPN (#333, #419), as air/OS's.
+    auto* vpn = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(vpn), "VPN");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(vpn),
+        "Summit follows the VPN connections of NetworkManager, Proton VPN's among them.");
+    AddSwitch(ADW_PREFERENCES_GROUP(vpn), "Show the VPN button in the toolbar (Proton VPN)", nullptr, &Profile::showVpnButton);
+    AddSwitch(ADW_PREFERENCES_GROUP(vpn), "Stop loading pages when Proton VPN disconnects",
+        "Until it is connected again, or you load pages without it. Tor windows go on.", &Profile::vpnNetworkLock);
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(vpn));
     adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(page));
 }
 

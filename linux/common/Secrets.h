@@ -4,6 +4,7 @@
 // it the sign-in dialogs offer no "Remember".
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -52,5 +53,20 @@ void RemoveFormLogin(const std::string& origin, const std::string& user, std::fu
 // Saves accounts (an import), in one pass; done gets how many were new or
 // changed.
 void SaveFormLogins(std::vector<SavedFormLogin>, std::function<void(size_t saved)> done);
+
+// Passkey records (Passkeys.h; the engine's authenticator keeps them here,
+// as air/OS's keeps them in its key store): one keyring item each, by
+// keyring name, relying party ID and credential ID (hexadecimal); the record
+// is the engine's (a serialized GVariant), base64 in the item. Blocking: any
+// thread but the main one. List returns false when the keyring could not be
+// read (no Secret Service, it stayed locked, or libsecret is older than
+// 0.19).
+struct PasskeyRecord {
+    std::string site, credential;
+    std::vector<uint8_t> data;
+};
+bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>&);
+bool AddPasskeyRecord(const std::string& keyring, const PasskeyRecord&);
+bool RemovePasskeyRecord(const std::string& keyring, const std::string& site, const std::string& credential);
 
 } // namespace summit::desktop
