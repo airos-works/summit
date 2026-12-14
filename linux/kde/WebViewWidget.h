@@ -22,6 +22,8 @@
 #include <wpe/webkit.h>
 #include <wpe/wpe-platform.h>
 
+#include "common/FrameStats.h"
+
 namespace summit::kde {
 
 // The WPE display for Qt, made the engine's primary display on first use
@@ -38,6 +40,8 @@ public:
 
     WebKitWebView* webView() const { return m_webView; }
     WPEView* wpeView() const { return m_view; }
+    // page_frame (MCP): the frame on screen, cut to the page, BGRA premultiplied.
+    bool grabFrame(summit::desktop::frames::Picture&);
     // Where the pointer was last over the widget (for the page's menus).
     QPointF lastPointer() const { return m_lastPointer; }
 

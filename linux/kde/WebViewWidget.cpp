@@ -3,6 +3,7 @@
 
 #include "WPEDisplayQt.h"
 #include "common/Browser.h"
+#include "common/FrameStats.h"
 #include "common/Keymap.h"
 
 #include <QCursor>
@@ -132,6 +133,39 @@ WebViewWidget::WebViewWidget(WebKitWebView* webView, QWidget* parent)
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     attachWidget(m_view, this);
     connect(this, &QOpenGLWidget::frameSwapped, this, &WebViewWidget::frameSwapped);
+    static bool grabberSet = false;
+    if (!grabberSet) {
+        grabberSet = true;
+        summit::desktop::frames::SetGrabber([](WPEView* view, summit::desktop::frames::Picture& picture) {
+            auto* widget = attachedWidget(view);
+            return widget && widget->grabFrame(picture);
+        });
+    }
+}
+
+bool WebViewWidget::grabFrame(summit::desktop::frames::Picture& picture)
+{
+    if (!m_current && !m_pending)
+        return false;
+    // What the widget draws, cut to the page (Responsive Design Mode leaves
+    // a margin around it); the grab paints, so a real paint follows to let
+    // the engine know its frame is on screen.
+    QImage image = grabFramebuffer();
+    update();
+    if (image.isNull())
+        return false;
+    const qreal ratio = devicePixelRatioF();
+    const QRect page = pageRect();
+    const QRect pixels = QRect(std::lround(page.x() * ratio), std::lround(page.y() * ratio), std::lround(page.width() * ratio),
+        std::lround(page.height() * ratio)).intersected(QRect(QPoint(0, 0), image.size()));
+    if (pixels.isEmpty())
+        return false;
+    image = image.copy(pixels).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    picture.width = image.width();
+    picture.height = image.height();
+    picture.stride = static_cast<int>(image.bytesPerLine());
+    picture.pixels.assign(image.constBits(), image.constBits() + image.sizeInBytes());
+    return true;
 }
 
 WebViewWidget::~WebViewWidget()
@@ -168,16 +202,20 @@ void WebViewWidget::present(WPEBuffer* buffer, const WPERectangle*, unsigned)
         ::close(fence);
     }
     if (!isVisible()) {
+        summit::desktop::frames::Delivered(m_view);
+        summit::desktop::frames::Shown(m_view);
         wpe_view_buffer_rendered(m_view, buffer);
         wpe_view_buffer_released(m_view, buffer);
         return;
     }
     // A frame not painted yet is replaced: it counts as shown.
     if (m_pending) {
+        summit::desktop::frames::Shown(m_view);
         wpe_view_buffer_rendered(m_view, m_pending);
         releaseBuffer(m_view, m_pending);
     }
     m_pending = WPE_BUFFER(g_object_ref(buffer));
+    summit::desktop::frames::Delivered(m_view);
     update();
 }
 
@@ -320,6 +358,7 @@ void WebViewWidget::frameSwapped()
 void WebViewWidget::flushRendered()
 {
     if (m_renderedPending && m_view) {
+        summit::desktop::frames::Shown(m_view);
         wpe_view_buffer_rendered(m_view, m_renderedPending);
         m_renderedPending = nullptr;
     }

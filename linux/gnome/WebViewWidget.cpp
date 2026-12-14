@@ -2,6 +2,7 @@
 #include "WebViewWidget.h"
 
 #include "common/Browser.h"
+#include "common/FrameStats.h"
 #include "common/Keymap.h"
 
 #include <epoxy/egl.h>
@@ -922,6 +923,7 @@ static gboolean viewGtkCanBeMapped(WPEView* wpeView)
 
 static void viewGtkDispose(GObject* object)
 {
+    summit::desktop::frames::Forget(WPE_VIEW(object));
     g_clear_object(&SUMMIT_WPE_VIEW_GTK(object)->lastFrame);
     G_OBJECT_CLASS(summit_wpe_view_gtk_parent_class)->dispose(object);
 }
@@ -1045,6 +1047,7 @@ static void widgetAfterPaint(GdkFrameClock*, SummitWebViewWidget* widget)
     g_clear_object(&widget->frameClock);
     if (auto* buffer = widget->renderedPending) {
         widget->renderedPending = nullptr;
+        summit::desktop::frames::Shown(widget->view);
         wpe_view_buffer_rendered(widget->view, buffer);
         g_object_unref(buffer);
     }
@@ -1059,6 +1062,7 @@ static void widgetFlushRendered(SummitWebViewWidget* widget)
     }
     if (auto* buffer = widget->renderedPending) {
         widget->renderedPending = nullptr;
+        summit::desktop::frames::Shown(widget->view);
         wpe_view_buffer_rendered(widget->view, buffer);
         g_object_unref(buffer);
     }
@@ -1069,6 +1073,7 @@ static void widgetShowBuffer(SummitWebViewWidget* widget, WPEBuffer* buffer, con
     GdkTexture* texture = textureForBuffer(widget, buffer, damage, nDamage);
     // A frame still waiting for its paint was replaced: it counts as shown.
     widgetFlushRendered(widget);
+    summit::desktop::frames::Delivered(widget->view);
     widget->renderedPending = WPE_BUFFER(g_object_ref(buffer));
     if (texture) {
         widget->texture = texture;
@@ -1459,8 +1464,32 @@ static void widgetDispose(GObject* object)
     G_OBJECT_CLASS(summit_web_view_widget_parent_class)->dispose(object);
 }
 
+// page_frame (MCP): the frame the widget shows, or the one its view kept
+// while it had no widget, read back as BGRA premultiplied.
+static bool grabViewFrame(WPEView* wpeView, summit::desktop::frames::Picture& picture)
+{
+    if (!SUMMIT_IS_WPE_VIEW_GTK(wpeView))
+        return false;
+    auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
+    GdkTexture* texture = view->widget && view->widget->texture ? view->widget->texture : view->lastFrame;
+    if (!texture)
+        return false;
+    g_autoptr(GdkTextureDownloader) downloader = gdk_texture_downloader_new(texture);
+    gdk_texture_downloader_set_format(downloader, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED);
+    gsize stride = 0;
+    g_autoptr(GBytes) bytes = gdk_texture_downloader_download_bytes(downloader, &stride);
+    gsize size = 0;
+    const auto* data = static_cast<const uint8_t*>(g_bytes_get_data(bytes, &size));
+    picture.width = gdk_texture_get_width(texture);
+    picture.height = gdk_texture_get_height(texture);
+    picture.stride = static_cast<int>(stride);
+    picture.pixels.assign(data, data + size);
+    return true;
+}
+
 static void summit_web_view_widget_class_init(SummitWebViewWidgetClass* klass)
 {
+    summit::desktop::frames::SetGrabber(grabViewFrame);
     G_OBJECT_CLASS(klass)->dispose = widgetDispose;
     auto* widgetClass = GTK_WIDGET_CLASS(klass);
     widgetClass->measure = widgetMeasure;

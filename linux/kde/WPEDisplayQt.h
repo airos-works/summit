@@ -16,6 +16,8 @@ class WebViewWidget;
 WPEDisplay* wpeDisplayQt();
 // The widget that shows the view (null when it goes).
 void attachWidget(WPEView*, WebViewWidget*);
+// The widget attached to a view (none: nullptr).
+WebViewWidget* attachedWidget(WPEView*);
 // The view's toplevel follows window (the widget's window).
 void bindToplevel(WPEView*, QWidget* window);
 // What Qt's input method did (QInputMethodEvent), for the page.

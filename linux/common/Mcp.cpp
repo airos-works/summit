@@ -2,6 +2,7 @@
 #include "Mcp.h"
 
 #include "Browser.h"
+#include "FrameStats.h"
 #include "McpTools.h"
 #include "Protections.h"
 #include "core/ContentBlockerService.h"
@@ -464,6 +465,28 @@ std::string EncodePng(int width, int height, const std::vector<uint8_t>& rgba)
     chunk(png, "IDAT", compressed);
     chunk(png, "IEND", {});
     return png;
+}
+
+// BGRA premultiplied pixels (rows of stride bytes) to a PNG, scaled down by
+// a whole step to at most maxWidth (0: full size); step says which.
+std::string PngFromBgra(int width, int height, int stride, const uint8_t* pixels, int maxWidth, int& step)
+{
+    step = maxWidth > 0 ? std::max(1, (width + maxWidth - 1) / maxWidth) : 1;
+    const int outWidth = width / step, outHeight = height / step;
+    std::vector<uint8_t> rgba(static_cast<size_t>(outWidth) * outHeight * 4);
+    for (int y = 0; y < outHeight; ++y) {
+        for (int x = 0; x < outWidth; ++x) {
+            const uint8_t* in = pixels + static_cast<size_t>(y * step) * stride + static_cast<size_t>(x * step) * 4;
+            uint8_t* out = rgba.data() + (static_cast<size_t>(y) * outWidth + x) * 4;
+            const int alpha = in[3];
+            auto unpremultiply = [alpha](int value) { return alpha ? std::min(255, value * 255 / alpha) : 0; };
+            out[0] = unpremultiply(in[2]);
+            out[1] = unpremultiply(in[1]);
+            out[2] = unpremultiply(in[0]);
+            out[3] = alpha;
+        }
+    }
+    return EncodePng(outWidth, outHeight, rgba);
 }
 
 // ---------------------------------------------------------------- input
@@ -1061,24 +1084,72 @@ void McpService::registerTools()
             g_autofree guchar* pixels = g_base64_decode(shot["pixels"].get<std::string>().c_str(), &decoded);
             if (width <= 0 || height <= 0 || decoded < static_cast<gsize>(stride) * height)
                 throw ToolError("The engine's picture is incomplete.");
-            const int step = std::max(1, (width + maxWidth - 1) / maxWidth);
-            const int outWidth = width / step, outHeight = height / step;
-            std::vector<uint8_t> rgba(static_cast<size_t>(outWidth) * outHeight * 4);
-            for (int y = 0; y < outHeight; ++y) {
-                for (int x = 0; x < outWidth; ++x) {
-                    const guchar* in = pixels + static_cast<size_t>(y * step) * stride + static_cast<size_t>(x * step) * 4;
-                    uint8_t* out = rgba.data() + (static_cast<size_t>(y) * outWidth + x) * 4;
-                    const int alpha = in[3];
-                    auto unpremultiply = [alpha](int value) { return alpha ? std::min(255, value * 255 / alpha) : 0; };
-                    out[0] = unpremultiply(in[2]);
-                    out[1] = unpremultiply(in[1]);
-                    out[2] = unpremultiply(in[0]);
-                    out[3] = alpha;
-                }
-            }
-            const auto png = EncodePng(outWidth, outHeight, rgba);
+            int step = 1;
+            const auto png = PngFromBgra(width, height, stride, pixels, maxWidth, step);
             return ToolResult::Image(mcp::Base64(png.data(), png.size()), "image/png",
                 std::to_string(width) + "×" + std::to_string(height) + " view pixels" + (step > 1 ? ", shown at 1/" + std::to_string(step) : ""));
+        } });
+
+    fServer->Add({ "page_frame", "The last frame the engine presented to a tab's view, as it reached the browser (device pixels, "
+                                 "before the window draws it): compare with screenshot (what the engine snapshots) and page_render "
+                                 "(what WebCore paints).",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).")
+            .Integer("max_width", "Scale down to at most this width (default 1600, 0: full size)."),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const int maxWidth = static_cast<int>(mcp::IntegerArgument(arguments, "max_width", 1600, 0, 16384));
+            auto picture = std::make_shared<frames::Picture>();
+            const Json answer = Sync([&browser, id, picture] {
+                Tab& tab = ResolveTab(browser, id);
+                if (!tab.view())
+                    throw ToolError("The tab has no page (not shown since Summit started, or discarded): select it first.");
+                if (!frames::Grab(webkit_web_view_get_wpe_view(tab.view()), *picture))
+                    throw ToolError("The view has no frame (nothing presented yet).");
+                return Json(TabId(tab.window(), tab));
+            }, 10000);
+            int step = 1;
+            const auto png = PngFromBgra(picture->width, picture->height, picture->stride, picture->pixels.data(), maxWidth, step);
+            return ToolResult::Image(mcp::Base64(png.data(), png.size()), "image/png",
+                "Last frame presented to tab " + answer.get<std::string>() + ", " + std::to_string(picture->width) + "×"
+                    + std::to_string(picture->height) + " device px" + (step > 1 ? ", shown at 1/" + std::to_string(step) : ""));
+        } });
+
+    fServer->Add({ "frame_stats", "Frames the engine delivered to a tab's view over the last seconds (default 5): frames per second, "
+                                  "gaps between frames (median, 95th percentile, longest, counts over 33/50/100 ms), the longest wait "
+                                  "before a frame reached the screen. Use while scrolling, playing video or animating; an idle page "
+                                  "delivers no frames. With scroll=true a wheel burst of 60 notches at 60 per second is sent first and "
+                                  "measured.",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").Number("seconds", "Window to report (0.1-60, default 5).")
+            .Boolean("scroll", "Scroll the page first (a burst; then the report covers it).")
+            .Number("delta", "For scroll: notches per event (positive down, default 3)."),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            double seconds = mcp::NumberArgument(arguments, "seconds", 5);
+            if (mcp::BooleanArgument(arguments, "scroll", false)) {
+                const double delta = mcp::NumberArgument(arguments, "delta", 3);
+                // Wheel notches, as a fast mouse wheel sends them.
+                for (int i = 0; i < 60; ++i) {
+                    Sync([&browser, id, delta] {
+                        Tab& tab = ResolveTab(browser, id);
+                        WPEView* view = ViewOf(tab);
+                        const double x = wpe_view_get_width(view) / 2.0, y = wpe_view_get_height(view) / 2.0;
+                        Send(view, wpe_event_scroll_new(view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers, 0, -delta, FALSE, FALSE, x, y));
+                        return Json();
+                    }, 3000);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
+                if (!mcp::HasArgument(arguments, "seconds"))
+                    seconds = 1.5;
+            }
+            seconds = std::clamp(seconds, 0.1, 60.0);
+            return ToolResult::Data(Sync([&browser, id, seconds] {
+                Tab& tab = ResolveTab(browser, id);
+                Json report = Json::object();
+                report["tab"] = TabId(tab.window(), tab);
+                report["frames"] = frames::Report(tab.view() ? webkit_web_view_get_wpe_view(tab.view()) : nullptr, seconds);
+                return report;
+            }));
         } });
 
     fServer->Add({ "evaluate", "Runs JavaScript in a tab's page and answers its value (JSON). mode expression (default): the "

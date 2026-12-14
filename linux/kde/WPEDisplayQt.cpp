@@ -4,6 +4,7 @@
 #include "WPEDisplayQt.h"
 
 #include "WebViewWidget.h"
+#include "common/FrameStats.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -341,6 +342,11 @@ void attachWidget(WPEView* view, WebViewWidget* widget)
         SUMMIT_WPE_VIEW_QT(view)->widget = widget;
 }
 
+WebViewWidget* attachedWidget(WPEView* view)
+{
+    return view && SUMMIT_IS_WPE_VIEW_QT(view) ? SUMMIT_WPE_VIEW_QT(view)->widget : nullptr;
+}
+
 void bindToplevel(WPEView* view, QWidget* window)
 {
     auto* toplevel = wpe_view_get_toplevel(view);
@@ -394,10 +400,16 @@ QVariant inputMethodQuery(WPEInputMethodContext* context, Qt::InputMethodQuery q
 
 static void summit_wpe_view_qt_class_init(SummitWPEViewQtClass* klass)
 {
+    G_OBJECT_CLASS(klass)->dispose = [](GObject* object) {
+        summit::desktop::frames::Forget(WPE_VIEW(object));
+        G_OBJECT_CLASS(summit_wpe_view_qt_parent_class)->dispose(object);
+    };
     auto* viewClass = WPE_VIEW_CLASS(klass);
     viewClass->render_buffer = [](WPEView* view, WPEBuffer* buffer, const WPERectangle* damage, guint count, GError**) -> gboolean {
         auto* widget = SUMMIT_WPE_VIEW_QT(view)->widget;
         if (!widget) {
+            summit::desktop::frames::Delivered(view);
+            summit::desktop::frames::Shown(view);
             wpe_view_buffer_rendered(view, buffer);
             wpe_view_buffer_released(view, buffer);
             return TRUE;
