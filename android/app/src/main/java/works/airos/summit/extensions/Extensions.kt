@@ -1914,7 +1914,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
     fun ok() = respond("B_OK", emptyList(), "", "null")
     fun refuse(error: String) = respond("B_NOT_SUPPORTED", emptyList(), error, "")
     when (method) {
-      "autoDiscardable" -> { views.forEach { it.autoDiscardable = arguments.optBoolean("value", true) }; ok() }
+      "autoDiscardable" -> {
+        views.forEach { it.autoDiscardable = arguments.optBoolean("value", true) }
+        browser.scheduleBudgetCheck()
+        ok()
+      }
       "successors" -> {
         // A parallel list: the page each view selects when it closes while shown (0: none).
         val successors = fields.strings("successor_page_identifier").map { it.toLongOrNull() ?: 0L }

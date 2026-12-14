@@ -59,7 +59,6 @@ class Browser private constructor(private val appContext: Context) {
     const val TOR_PAGE = "summit:tor"
     /** Tor tabs search with DuckDuckGo's onion service, as Brave's and air/OS's do (core tor::kTorSearchPrefix). */
     private const val TOR_SEARCH = "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/?q="
-    private const val NEW_PAGE_GRACE_MS = 30_000L
     private const val TAG = "Summit"
     const val BACKGROUND_DISCARD_MS = 5 * 60 * 1000L
     private const val PICTURE_WIDTH = 480
@@ -149,7 +148,10 @@ class Browser private constructor(private val appContext: Context) {
   private var nextId = 1L
   private var selectionOrder = 0L
   private val handler = Handler(Looper.getMainLooper())
-  private val backgroundDiscard = Runnable { discardPages(keepSelected = false) }
+  private val backgroundDiscard = Runnable {
+    pictures.clear()
+    discardPages(keepSelected = false)
+  }
 
   val maxLivePages: Int = run {
     val am = appContext.getSystemService(ActivityManager::class.java)
@@ -163,6 +165,9 @@ class Browser private constructor(private val appContext: Context) {
       else -> 8
     }
   }
+
+  // Allow 4–16 MiB of retained previews, independent of live page ownership.
+  private val pictures = TabPictures<Tab>(maxLivePages * 2 * 1024 * 1024) { it.picture = null }
 
   init {
     downloads.confirmOpen = { name, site, open ->
@@ -259,6 +264,7 @@ class Browser private constructor(private val appContext: Context) {
 
   fun onTrimMemory(level: Int) {
     Log.i(TAG, "trim memory level $level")
+    if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) pictures.clear()
     if (!SummitCore.flag("unloadWhenMemoryIsLow") && level < ComponentCallbacks2.TRIM_MEMORY_COMPLETE) return
     when {
       level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> discardPages(keepSelected = host != null)
@@ -522,6 +528,7 @@ class Browser private constructor(private val appContext: Context) {
     target.focusAddress = false
     // A Tor tab waits on the Tor page until tor is connected.
     if (target.tor && !torState.ready) return waitForTor(target, url)
+    pictures.invalidate(target)
     target.url = url
     target.state = null
     var page = target.page
@@ -588,14 +595,12 @@ class Browser private constructor(private val appContext: Context) {
   /** Makes the tab's page live (again, if it was discarded), shows it and keeps within the budget. */
   private fun show(tab: Tab) {
     tab.lastShown = SystemClock.uptimeMillis()
+    scheduleBudgetCheck()
     val v = view ?: return
     val page = tab.page ?: createPage(tab)
     if (v.page !== page) v.setPage(page)
     giveCover(page)
     handler.post { extensions.syncTabs() }
-    // Later, not now: this may run inside an engine callback (a page opening
-    // a window) whose own page must not be destroyed under it.
-    handler.post { if (selected === tab) enforceBudget(keep = tab) }
   }
 
   private fun createPage(tab: Tab): WebPage {
@@ -613,7 +618,6 @@ class Browser private constructor(private val appContext: Context) {
       WebPage(context)
     }
     configure(tab, page)
-    tab.pageCreated = SystemClock.uptimeMillis()
     val state = tab.state
     tab.state = null
     if (tab.tor && (!torState.ready || tab.url.isEmpty() || tab.url == "about:blank" || tab.url == TOR_PAGE)) {
@@ -634,6 +638,8 @@ class Browser private constructor(private val appContext: Context) {
 
   private fun configure(tab: Tab, page: WebPage) {
     tab.page = page
+    tab.pageCreated = SystemClock.uptimeMillis()
+    scheduleBudgetCheck()
     applySettings(tab)
     contentBlocker.attachEmbeds(tab, page)
     // Login forms go to the device's autofill service (#487); private and Tor tabs are filled but never saved.
@@ -644,6 +650,7 @@ class Browser private constructor(private val appContext: Context) {
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
         if (tab === selected) showToolbars()
+        pictures.invalidate(tab)
         if (url != tab.url) tab.onionLocation = ""
         tab.connection = null
         tab.loading = true
@@ -681,6 +688,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun doUpdateVisitedHistory(page: WebPage, url: String, isReload: Boolean) {
+        if (tab.url != url) pictures.invalidate(tab)
         tab.url = url
         tab.canGoBack = page.canGoBack()
         tab.canGoForward = page.canGoForward()
@@ -737,7 +745,9 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onPlayingAudioChanged(page: WebPage, isPlayingAudio: Boolean) {
+        if (page !== tab.page) return
         tab.playingAudio = isPlayingAudio
+        scheduleBudgetCheck()
       }
 
       override fun onCloseWindow(page: WebPage) {
@@ -1079,33 +1089,33 @@ class Browser private constructor(private val appContext: Context) {
   /** The common user agent (Chrome's reduced one), whatever Settings › User Agent says. */
   private fun torUserAgent(tab: Tab): String = if (tab.desktopSite) desktopUserAgent() else SummitCore.mobileUserAgent()
 
-  /** Discards the least recently shown pages beyond the budget. */
-  private fun enforceBudget(keep: Tab) {
-    // A page made in the last half minute (a tab an extension or link just
-    // opened in the background) is not discarded yet: whoever opened it is
-    // likely still working with it.
-    val now = SystemClock.uptimeMillis()
-    val live = tabs.filter { it.live && it !== keep && it.autoDiscardable && now - it.pageCreated >= NEW_PAGE_GRACE_MS }
-      .sortedBy { it.lastShown }
-    var excess = live.size + 1 - maxLivePages
-    for (tab in live) {
-      if (excess <= 0) break
-      discard(tab)
-      excess--
+  // Never destroy a page from inside its own engine callback.
+  private val budgetCheck = object : Runnable {
+    override fun run() {
+      val next = enforcePageBudget(tabs.filter { it.live }, selected, maxLivePages, SystemClock.uptimeMillis(), ::discard)
+      if (next != null) handler.postAtTime(this, next)
     }
   }
+
+  fun scheduleBudgetCheck() {
+    handler.removeCallbacks(budgetCheck)
+    handler.post(budgetCheck)
+  }
+
+  private val syncDiscarded = Runnable { extensions.syncTabs() }
 
   private fun discardPages(keepSelected: Boolean) {
     for (tab in tabs.toList()) if (!(keepSelected && tab === selected)) discard(tab)
   }
 
   /** Destroys the tab's page, keeping its history, title and picture. A page playing sound is kept. */
-  fun discard(tab: Tab) {
-    if (tab.playingAudio && tab.page != null) return
-    if (view?.page === tab.page && tab.page != null) view?.setPage(null)
+  fun discard(tab: Tab): Boolean {
+    if (!tab.live || tab.playingAudio) return false
+    if (view?.page === tab.page) view?.setPage(null)
     destroyPage(tab, keepState = true)
     // Extensions see the tab's placeholder from now on.
-    handler.post { extensions.syncTabs() }
+    if (!handler.hasCallbacks(syncDiscarded)) handler.post(syncDiscarded)
+    return true
   }
 
   /** The tab's placeholder page (see Tab.placeholder), for a tab without a live page. */
@@ -1116,12 +1126,14 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   private fun destroyPage(tab: Tab, keepState: Boolean) {
+    pictures.invalidate(tab, keepPicture = keepState)
     if (!keepState) tab.placeholder?.let { tab.placeholder = null; it.destroy() }
     val page = tab.page ?: return
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
     tab.stoppedRequests = 0
     if (keepState) tab.state = runCatching { page.saveState() }.getOrNull()
     tab.page = null
+    tab.playingAudio = false
     tab.loading = false
     page.destroy()
     Log.i(TAG, "discarded tab ${tab.id}")
@@ -1130,9 +1142,9 @@ class Browser private constructor(private val appContext: Context) {
   /** Keeps a small picture of the page for the tab switcher. */
   fun capturePicture(tab: Tab) {
     val page = tab.page ?: return
-    if (page.view == null) return
+    if (page.view == null || !pictures.begin(tab)) return
     page.captureSnapshot(WebPage.SNAPSHOT_REGION_VISIBLE, PICTURE_WIDTH, PICTURE_HEIGHT) { bitmap ->
-      if (bitmap != null) tab.picture = bitmap.asImageBitmap()
+      if (pictures.finish(tab, bitmap?.allocationByteCount ?: 0) && bitmap != null) tab.picture = bitmap.asImageBitmap()
     }
   }
 
