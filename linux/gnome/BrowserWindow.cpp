@@ -312,6 +312,22 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fReload = gtk_button_new_from_icon_name("view-refresh-symbolic");
     gtk_widget_set_tooltip_text(fReload, "Reload");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fReload), "win.reload-or-stop");
+    // Their lists of pages (as air/OS's): a right click or a long press.
+    for (auto* button : { fBack, fForward }) {
+        auto* secondary = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(secondary), GDK_BUTTON_SECONDARY);
+        g_signal_connect(secondary, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int, double, double, BrowserWindow* self) {
+            self->showHistoryList(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)));
+        }), this);
+        gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(secondary));
+        auto* hold = gtk_gesture_long_press_new();
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(hold), GTK_PHASE_CAPTURE);
+        g_signal_connect(hold, "pressed", G_CALLBACK(+[](GtkGestureLongPress* gesture, double, double, BrowserWindow* self) {
+            gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+            self->showHistoryList(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)));
+        }), this);
+        gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(hold));
+    }
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), fBack);
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), fForward);
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), fReload);
@@ -823,6 +839,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(tabSection, "Duplicate Tab", "win.tab-duplicate");
     g_menu_append(tabSection, "Pin Tab", "win.tab-pinned");
     g_menu_append(tabSection, "Mute Tab", "win.tab-muted");
+    // As air/OS's tab menu: frees what the page holds (it loads again when
+    // selected), and Forget This Site… for the tab's site (#328).
+    g_menu_append(tabSection, "Unload Tab", "win.tab-unload");
+    if (!fModel->isPrivate())
+        g_menu_append(tabSection, "Forget This Site…", "win.tab-forget-site");
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
     g_object_unref(tabSection);
     // Tab tiling (#336): the window's other tabs, filled as the menu opens.
@@ -835,6 +856,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     tabSection = g_menu_new();
     g_menu_append(tabSection, "Move Tab to New Window", "win.tab-move-window");
     g_menu_append(tabSection, "Close Tab", "win.tab-close");
+    g_menu_append(tabSection, "Close Other Tabs", "win.tab-close-others");
+    g_menu_append(tabSection, "Close Tabs to the Right", "win.tab-close-right");
+    g_menu_append(tabSection, "Bookmark All Tabs", "win.bookmark-all-tabs");
     g_menu_append(tabSection, "Reopen Closed Tab", "win.reopen-tab");
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
     g_object_unref(tabSection);
@@ -870,8 +894,15 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-untile"))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tilingOf(*tab) != nullptr);
-        if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-move-window"))
-            g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tabs().size() > 1);
+        auto enable = [self](const char* name, bool on) {
+            if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), name))
+                g_simple_action_set_enabled(G_SIMPLE_ACTION(action), on);
+        };
+        enable("tab-move-window", self->fModel->tabs().size() > 1);
+        enable("tab-close-others", self->fModel->tabs().size() > 1);
+        enable("tab-close-right", !self->fModel->tabs().empty() && self->fModel->tabs().back().get() != tab);
+        enable("tab-unload", tab->view() && !self->fModel->onScreen(*tab));
+        enable("tab-forget-site", !Browser::shieldSite(*tab).empty());
     }), this);
     g_signal_connect(fTabView, "page-attached", G_CALLBACK(+[](AdwTabView*, AdwTabPage*, int, BrowserWindow* self) {
         if (self->fTileDropTab)
@@ -1127,6 +1158,10 @@ void BrowserWindow::installActions()
             auto bar = target.find('|');
             if (auto* tab = self->selectedTab())
                 browser().translation().command(*tab, target.substr(0, bar), bar == std::string::npos ? std::string() : target.substr(bar + 1));
+        }, "s" },
+        { "history-go", [](BrowserWindow* self, GVariant* parameter) {
+            if (auto* tab = self->selectedTab())
+                browser().goToHistoryOffset(*tab, static_cast<int>(g_ascii_strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10)));
         }, "s" },
         { "tab-tile-with", [](BrowserWindow* self, GVariant* parameter) {
             auto* anchor = self->menuTab();
@@ -1384,6 +1419,35 @@ void BrowserWindow::installActions()
         { "tab-close", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab())
                 self->fModel->close(*tab);
+        } },
+        { "tab-close-others", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                self->fModel->closeOtherTabs(*tab);
+        } },
+        { "tab-close-right", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                self->fModel->closeTabsToRight(*tab);
+        } },
+        { "tab-unload", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab(); tab && !self->fModel->onScreen(*tab))
+                browser().discard(*tab);
+        } },
+        { "tab-forget-site", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->menuTab();
+            const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
+            if (site.empty() || self->fModel->isPrivate())
+                return;
+            self->confirm("Forget " + site + "?",
+                "Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and protection "
+                "choices are removed. Saved passwords stay.", "Forget", [site](bool forget) {
+                    if (forget)
+                        browser().forgetSite(site);
+                });
+        } },
+        { "bookmark-all-tabs", [](BrowserWindow* self, GVariant*) {
+            const auto [added, folder] = browser().bookmarkTabs(*self->fModel);
+            self->toast(added ? std::to_string(added) + " tabs bookmarked in Other Bookmarks › " + folder
+                              : std::string("None of these tabs can be bookmarked."));
         } },
         { "tab-move-window", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->menuTab();
@@ -3122,6 +3186,39 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     g_signal_connect_object(request, "cancelled", G_CALLBACK(adw_dialog_force_close), dialog, G_CONNECT_SWAPPED);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
     return true;
+}
+
+void BrowserWindow::showHistoryList(GtkWidget* button)
+{
+    auto* tab = selectedTab();
+    if (!tab)
+        return;
+    const auto entries = browser().historyEntries(*tab, button == fBack);
+    if (entries.empty())
+        return;
+    GMenu* menu = g_menu_new();
+    for (const auto& entry : entries) {
+        std::string label = entry.title.empty() ? entry.url : entry.title;
+        if (g_utf8_strlen(label.c_str(), -1) > 60) {
+            gchar* start = g_utf8_substring(label.c_str(), 0, 57);
+            label = std::string(start) + "…";
+            g_free(start);
+        }
+        AppendItem(menu, label.c_str(), "win.history-go", std::to_string(entry.offset));
+    }
+    GtkWidget* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
+    g_object_unref(menu);
+    gtk_widget_set_parent(popover, button);
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+    gtk_widget_set_halign(popover, GTK_ALIGN_START);
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+        // After the item's action ran.
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
+            gtk_widget_unparent(GTK_WIDGET(data));
+            return G_SOURCE_REMOVE;
+        }, g_object_ref(popover), g_object_unref);
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(popover));
 }
 
 } // namespace summit::gnome

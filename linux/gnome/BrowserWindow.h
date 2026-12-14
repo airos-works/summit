@@ -130,6 +130,8 @@ private:
     void fillExtensionsList();
     void closeExtensionOptions();
     void toast(const std::string&, int seconds = 4);
+    // The Back or Forward button's list of pages (button: fBack or fForward).
+    void showHistoryList(GtkWidget* button);
     // The shield (BrowserWindowShield.cpp, #483).
     GtkWidget* buildShieldButton();
     GtkWidget* buildShieldPanel();

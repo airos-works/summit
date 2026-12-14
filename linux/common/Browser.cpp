@@ -432,6 +432,32 @@ void Window::closeAll()
     fClosing = false;
 }
 
+void Window::closeOtherTabs(Tab& keep)
+{
+    std::vector<Tab*> others;
+    for (const auto& tab : fTabs) {
+        if (tab.get() != &keep)
+            others.push_back(tab.get());
+    }
+    select(keep);
+    for (auto* tab : others)
+        close(*tab);
+}
+
+void Window::closeTabsToRight(Tab& tab)
+{
+    std::vector<Tab*> right;
+    bool after = false;
+    for (const auto& candidate : fTabs) {
+        if (after)
+            right.push_back(candidate.get());
+        if (candidate.get() == &tab)
+            after = true;
+    }
+    for (auto* closing : right)
+        close(*closing);
+}
+
 void Window::setType(const std::string& type)
 {
     if (type == fType || (type != "normal" && type != "popup"))
@@ -2667,6 +2693,32 @@ void Browser::goForward(Tab& tab)
         webkit_web_view_go_forward(tab.fView);
 }
 
+std::vector<Browser::HistoryEntry> Browser::historyEntries(const Tab& tab, bool back, int limit) const
+{
+    std::vector<HistoryEntry> entries;
+    if (!tab.fView)
+        return entries;
+    auto* list = webkit_web_view_get_back_forward_list(tab.fView);
+    for (int step = 1; step <= limit; ++step) {
+        const int offset = back ? -step : step;
+        auto* item = webkit_back_forward_list_get_nth_item(list, offset);
+        if (!item)
+            break;
+        const char* title = webkit_back_forward_list_item_get_title(item);
+        const char* uri = webkit_back_forward_list_item_get_uri(item);
+        entries.push_back({ title ? title : "", uri ? uri : "", offset });
+    }
+    return entries;
+}
+
+void Browser::goToHistoryOffset(Tab& tab, int offset)
+{
+    if (!tab.fView || !offset)
+        return;
+    if (auto* item = webkit_back_forward_list_get_nth_item(webkit_web_view_get_back_forward_list(tab.fView), offset))
+        webkit_web_view_go_to_back_forward_list_item(tab.fView, item);
+}
+
 void Browser::setZoom(Tab& tab, double zoom)
 {
     zoom = std::clamp(zoom, summit::kMinimumZoom, summit::kMaximumZoom);
@@ -2861,6 +2913,32 @@ bool Browser::toggleBookmark(const Tab& tab)
     saveProfile();
     bookmarksEdited();
     return bookmarked;
+}
+
+std::pair<size_t, std::string> Browser::bookmarkTabs(const Window& window)
+{
+    char name[64] = "Tabs";
+    const std::time_t now = std::time(nullptr);
+    if (std::tm local; localtime_r(&now, &local))
+        std::strftime(name, sizeof name, "Tabs %Y-%m-%d %H:%M", &local);
+    const int64_t folder = fProfile.bookmarks.AddFolder(summit::kOtherBookmarksFolder, name);
+    if (!folder)
+        return { 0, { } };
+    size_t added = 0;
+    for (const auto& tab : window.tabs()) {
+        summit::PageRecord page;
+        page.url = tab->url();
+        page.title = tab->title();
+        if (summit::IsBookmarkableURL(page.url) && fProfile.bookmarks.Add(page, folder))
+            ++added;
+    }
+    if (!added) {
+        fProfile.bookmarks.Remove(folder);
+        return { 0, { } };
+    }
+    saveProfile();
+    bookmarksEdited();
+    return { added, name };
 }
 
 void Browser::bookmarksEdited(bool byExtension)

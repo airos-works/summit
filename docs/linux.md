@@ -454,8 +454,16 @@ they carry the run's random token and come from the page itself.
   sites allowed.
 - **Keyboard Shortcuts** (GNOME: menu › Keyboard Shortcuts) lists the keys of
   the window's actions.
- Reload, Duplicate, Pin, Mute, Move Tab
-  to New Window, Close and Reopen Closed Tab.
+- **The tab menu** (a right click on a tab), as air/OS's: Reload, Duplicate,
+  Pin, Mute, Unload Tab (a tab not on screen lets go of its page and loads it
+  again when shown), Forget This Site… (not in private windows), Tile with
+  and Untile, Move Tab to New Window, Close Tab, Close Other Tabs, Close Tabs
+  to the Right, Bookmark All Tabs (a folder named after the time, in Other
+  Bookmarks) and Reopen Closed Tab. Test: `kit/ui/steps/tabmenu.txt`
+  (GNOME) and `tabmenu-kde.txt`.
+- **Back and Forward lists**: a right click or a long press on Back or
+  Forward lists up to 15 pages behind or ahead, nearest first; choosing one
+  goes there (`Browser::historyEntries`, `goToHistoryOffset`).
 
 ## Tab tiling
 

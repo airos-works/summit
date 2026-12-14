@@ -654,6 +654,25 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             if (auto* tab = m_model->find(id))
                 browser().setPinned(*tab, !tab->pinned());
         });
+        // As air/OS's tab menu: frees what the page holds (it loads again
+        // when selected), and Forget This Site… for the tab's site (#328).
+        auto* unload = menu.addAction(QStringLiteral("Unload Tab"), this, [this, id] {
+            if (auto* tab = m_model->find(id); tab && !m_model->onScreen(*tab))
+                browser().discard(*tab);
+        });
+        unload->setEnabled(tab->view() && !m_model->onScreen(*tab));
+        if (!m_model->isPrivate()) {
+            const std::string site = Browser::shieldSite(*tab);
+            auto* forget = menu.addAction(QStringLiteral("Forget This Site…"), this, [this, site] {
+                confirm("Forget " + site + "?",
+                    "Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and protection "
+                    "choices are removed. Saved passwords stay.", "Forget", [site](bool forget) {
+                        if (forget)
+                            browser().forgetSite(site);
+                    });
+            });
+            forget->setEnabled(!site.empty());
+        }
         // Tab tiling (#336).
         menu.addSeparator();
         auto* tileWith = menu.addMenu(QStringLiteral("Tile with"));
@@ -692,6 +711,21 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         menu.addAction(QStringLiteral("Close Tab"), this, [this, id] {
             if (auto* tab = m_model->find(id))
                 m_model->close(*tab);
+        });
+        auto* others = menu.addAction(QStringLiteral("Close Other Tabs"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                m_model->closeOtherTabs(*tab);
+        });
+        others->setEnabled(m_model->tabs().size() > 1);
+        auto* right = menu.addAction(QStringLiteral("Close Tabs to the Right"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                m_model->closeTabsToRight(*tab);
+        });
+        right->setEnabled(m_model->tabs().back().get() != tab);
+        menu.addAction(QStringLiteral("Bookmark All Tabs"), this, [this] {
+            const auto [added, folder] = browser().bookmarkTabs(*m_model);
+            statusBar()->showMessage(added ? QStringLiteral("%1 tabs bookmarked in Other Bookmarks › %2").arg(added).arg(qt(folder))
+                                           : QStringLiteral("None of these tabs can be bookmarked."), 5000);
         });
         menu.addAction(m_reopenTab);
         menu.exec(m_tabBar->mapToGlobal(point));
@@ -833,6 +867,34 @@ void BrowserWindow::buildActions()
     m_toolbar->addAction(m_back);
     m_toolbar->addAction(m_forward);
     m_toolbar->addAction(m_reload);
+    // Their lists of pages (as air/OS's): a long press or a right click.
+    for (QAction* action : { m_back, m_forward }) {
+        auto* button = qobject_cast<QToolButton*>(m_toolbar->widgetForAction(action));
+        if (!button)
+            continue;
+        const bool back = action == m_back;
+        auto* list = new QMenu(button);
+        connect(list, &QMenu::aboutToShow, this, [this, list, back] {
+            list->clear();
+            auto* tab = selectedTab();
+            if (!tab)
+                return;
+            for (const auto& entry : browser().historyEntries(*tab, back)) {
+                QString label = qt(entry.title.empty() ? entry.url : entry.title);
+                if (label.size() > 60)
+                    label = label.left(57) + QStringLiteral("…");
+                const int offset = entry.offset;
+                list->addAction(label, this, [this, offset] {
+                    if (auto* tab = selectedTab())
+                        browser().goToHistoryOffset(*tab, offset);
+                });
+            }
+        });
+        button->setMenu(list);
+        button->setPopupMode(QToolButton::DelayedPopup);
+        button->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(button, &QToolButton::customContextMenuRequested, button, [button] { button->showMenu(); });
+    }
 }
 
 void BrowserWindow::buildMenus()

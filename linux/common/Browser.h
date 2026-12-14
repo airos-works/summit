@@ -391,6 +391,10 @@ public:
     // Goes where the address field's text says: an address, a bookmark keyword or a search.
     void go(const std::string& text, Tab* tab = nullptr);
     void closeAll();
+    // The tab menu's Close Other Tabs and Close Tabs to the Right (as
+    // air/OS's): keep stays selected; pinned tabs close too, as there.
+    void closeOtherTabs(Tab& keep);
+    void closeTabsToRight(Tab& tab);
 
     // Tab tiling (#336, core TabTiling, docs/tab-tiling.md): up to four of
     // the window's tabs shown at once. The selected tab is the focused tile,
@@ -728,6 +732,15 @@ public:
     void stop(Tab&);
     void goBack(Tab&);
     void goForward(Tab&);
+    // The pages behind (back) or ahead of the tab's current one, nearest
+    // first, for the Back and Forward buttons' lists (as air/OS's): each
+    // with its offset for goToHistoryOffset (-1 the previous page).
+    struct HistoryEntry {
+        std::string title, url;
+        int offset = 0;
+    };
+    std::vector<HistoryEntry> historyEntries(const Tab&, bool back, int limit = 15) const;
+    void goToHistoryOffset(Tab&, int offset);
     // Makes the tab's page (again) when it has none, as for showing it.
     void ensurePage(Tab&);
     // Lets go of the tab's page, keeping its history (it loads again when shown).
@@ -748,6 +761,10 @@ public:
     // Bookmarks of the profile.
     bool isBookmarked(const std::string& url) const;
     bool toggleBookmark(const Tab&);
+    // Bookmark All Tabs (as air/OS's): the window's pages in a new folder
+    // named after the time, in Other Bookmarks. The number bookmarked and the
+    // folder's name; none (no folder) when no page can be bookmarked.
+    std::pair<size_t, std::string> bookmarkTabs(const Window&);
     // The profile's bookmarks were changed (by an interface, or by an
     // extension): windows update, extensions hear of the browser's changes.
     void bookmarksEdited(bool byExtension = false);
