@@ -5454,6 +5454,213 @@ index 47ab0cf2bc5428f56b068bcbd2839a901f4b8b09..070c5394200686dd248f686874e35486
  #elif USE(GENERIC_EVENT_LOOP)
      void scheduleWithLock(TimerBase::ScheduledTask&) WTF_REQUIRES_LOCK(m_loopLock);
      void unscheduleWithLock(TimerBase::ScheduledTask&) WTF_REQUIRES_LOCK(m_loopLock);
+diff --git a/Source/WTF/wtf/SHA1.cpp b/Source/WTF/wtf/SHA1.cpp
+index 3ebfe19d2e4464d9e54ff40c6edf24aef1de7876..2a13cc3f924ece99bc77502eea94e2f5bccd8da0 100644
+--- a/Source/WTF/wtf/SHA1.cpp
++++ b/Source/WTF/wtf/SHA1.cpp
+@@ -41,6 +41,12 @@
+ #include <wtf/cf/VectorCF.h>
+ #endif
+ 
++#if !PLATFORM(COCOA) && CPU(ARM64) && (OS(LINUX) || OS(ANDROID))
++#include <arm_neon.h>
++#include <sys/auxv.h>
++#define SUMMIT_SHA1_ARM64 1
++#endif
++
+ namespace WTF {
+ 
+ #if PLATFORM(COCOA)
+@@ -107,14 +113,30 @@ SHA1::SHA1()
+     reset();
+ }
+ 
++// Summit: whole blocks are hashed straight from the input, not copied a byte at a time into the
++// buffer, and on ARM64 with the SHA-1 instructions (sha1c/sha1p/sha1m), which the network cache
++// uses to check every body it reads: ~10x as fast on a Helio G85 (105 -> 1035 MB/s).
+ void SHA1::addBytes(std::span<const std::byte> input)
+ {
+-    for (auto byte : input) {
++    auto data = byteCast<uint8_t>(input);
++    m_totalBytes += data.size();
++    if (m_cursor) {
+         ASSERT(m_cursor < 64);
+-        m_buffer[m_cursor++] = std::to_integer<uint8_t>(byte);
+-        ++m_totalBytes;
+-        if (m_cursor == 64)
+-            processBlock();
++        size_t count = std::min<size_t>(data.size(), 64 - m_cursor);
++        memcpySpan(std::span { m_buffer }.subspan(m_cursor, count), data.first(count));
++        m_cursor += count;
++        data = data.subspan(count);
++        if (m_cursor < 64)
++            return;
++        processBlock();
++    }
++    if (size_t blocks = data.size() / 64) {
++        processBlocks(data.first(blocks * 64));
++        data = data.subspan(blocks * 64);
++    }
++    if (!data.empty()) {
++        memcpySpan(std::span { m_buffer }.first(data.size()), data);
++        m_cursor = data.size();
+     }
+ }
+ 
+@@ -158,37 +180,115 @@ void SHA1::finalize()
+     processBlock();
+ }
+ 
+-void SHA1::processBlock()
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++
++static void processBlocksPortable(std::array<uint32_t, 5>& hash, const uint8_t* data, size_t blocks)
+ {
+-    ASSERT(m_cursor == 64);
++    for (; blocks; --blocks, data += 64) {
++        std::array<uint32_t, 80> w;
++        for (int t = 0; t < 16; ++t)
++            w[t] = (static_cast<uint32_t>(data[t * 4]) << 24) | (static_cast<uint32_t>(data[t * 4 + 1]) << 16) | (static_cast<uint32_t>(data[t * 4 + 2]) << 8) | data[t * 4 + 3];
++        for (int t = 16; t < 80; ++t)
++            w[t] = rotateLeft(1, w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16]);
++
++        uint32_t a = hash[0];
++        uint32_t b = hash[1];
++        uint32_t c = hash[2];
++        uint32_t d = hash[3];
++        uint32_t e = hash[4];
++
++        for (int t = 0; t < 80; ++t) {
++            uint32_t temp = rotateLeft(5, a) + f(t, b, c, d) + e + w[t] + k(t);
++            e = d;
++            d = c;
++            c = rotateLeft(30, b);
++            b = a;
++            a = temp;
++        }
+ 
+-    std::array <uint32_t, 80> w { };
+-    for (int t = 0; t < 16; ++t)
+-        w[t] = (m_buffer[t * 4] << 24) | (m_buffer[t * 4 + 1] << 16) | (m_buffer[t * 4 + 2] << 8) | m_buffer[t * 4 + 3];
+-    for (int t = 16; t < 80; ++t)
+-        w[t] = rotateLeft(1, w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16]);
+-
+-    uint32_t a = m_hash[0];
+-    uint32_t b = m_hash[1];
+-    uint32_t c = m_hash[2];
+-    uint32_t d = m_hash[3];
+-    uint32_t e = m_hash[4];
+-
+-    for (int t = 0; t < 80; ++t) {
+-        uint32_t temp = rotateLeft(5, a) + f(t, b, c, d) + e + w[t] + k(t);
+-        e = d;
+-        d = c;
+-        c = rotateLeft(30, b);
+-        b = a;
+-        a = temp;
++        hash[0] += a;
++        hash[1] += b;
++        hash[2] += c;
++        hash[3] += d;
++        hash[4] += e;
++    }
++}
++
++#if defined(SUMMIT_SHA1_ARM64)
++// ARMv8 Cryptographic Extension: four rounds an instruction, the message schedule in
++// two more (sha1su0/sha1su1), one 64-byte block in about 20 groups.
++__attribute__((target("sha2"))) static void processBlocksARM64(std::array<uint32_t, 5>& hash, const uint8_t* data, size_t blocks)
++{
++    uint32x4_t abcd = vld1q_u32(hash.data());
++    uint32_t e = hash[4];
++    const uint32x4_t k0 = vdupq_n_u32(0x5a827999), k1 = vdupq_n_u32(0x6ed9eba1), k2 = vdupq_n_u32(0x8f1bbcdc), k3 = vdupq_n_u32(0xca62c1d6);
++    for (; blocks; --blocks, data += 64) {
++        const uint32x4_t abcdSaved = abcd;
++        const uint32_t eSaved = e;
++        uint32x4_t w0 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data)));
++        uint32x4_t w1 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data + 16)));
++        uint32x4_t w2 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data + 32)));
++        uint32x4_t w3 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data + 48)));
++#define SHA1_GROUP(op, k, w, n0, n1, n2, schedule) do { \
++            const uint32_t nextE = vsha1h_u32(vgetq_lane_u32(abcd, 0)); \
++            abcd = op(abcd, e, vaddq_u32(w, k)); \
++            e = nextE; \
++            if (schedule) w = vsha1su1q_u32(vsha1su0q_u32(w, n0, n1), n2); \
++        } while (0)
++        // Groups 0-19: w0..w3 hold words 4g..4g+3 in turn; each, once used, becomes the group four later.
++        SHA1_GROUP(vsha1cq_u32, k0, w0, w1, w2, w3, true);
++        SHA1_GROUP(vsha1cq_u32, k0, w1, w2, w3, w0, true);
++        SHA1_GROUP(vsha1cq_u32, k0, w2, w3, w0, w1, true);
++        SHA1_GROUP(vsha1cq_u32, k0, w3, w0, w1, w2, true);
++        SHA1_GROUP(vsha1cq_u32, k0, w0, w1, w2, w3, true);
++        SHA1_GROUP(vsha1pq_u32, k1, w1, w2, w3, w0, true);
++        SHA1_GROUP(vsha1pq_u32, k1, w2, w3, w0, w1, true);
++        SHA1_GROUP(vsha1pq_u32, k1, w3, w0, w1, w2, true);
++        SHA1_GROUP(vsha1pq_u32, k1, w0, w1, w2, w3, true);
++        SHA1_GROUP(vsha1pq_u32, k1, w1, w2, w3, w0, true);
++        SHA1_GROUP(vsha1mq_u32, k2, w2, w3, w0, w1, true);
++        SHA1_GROUP(vsha1mq_u32, k2, w3, w0, w1, w2, true);
++        SHA1_GROUP(vsha1mq_u32, k2, w0, w1, w2, w3, true);
++        SHA1_GROUP(vsha1mq_u32, k2, w1, w2, w3, w0, true);
++        SHA1_GROUP(vsha1mq_u32, k2, w2, w3, w0, w1, true);
++        SHA1_GROUP(vsha1pq_u32, k3, w3, w0, w1, w2, true);
++        SHA1_GROUP(vsha1pq_u32, k3, w0, w1, w2, w3, false);
++        SHA1_GROUP(vsha1pq_u32, k3, w1, w2, w3, w0, false);
++        SHA1_GROUP(vsha1pq_u32, k3, w2, w3, w0, w1, false);
++        SHA1_GROUP(vsha1pq_u32, k3, w3, w0, w1, w2, false);
++#undef SHA1_GROUP
++        abcd = vaddq_u32(abcd, abcdSaved);
++        e += eSaved;
+     }
++    vst1q_u32(hash.data(), abcd);
++    hash[4] = e;
++}
+ 
+-    m_hash[0] += a;
+-    m_hash[1] += b;
+-    m_hash[2] += c;
+-    m_hash[3] += d;
+-    m_hash[4] += e;
++static bool hasSHA1Instructions()
++{
++    static const bool has = getauxval(AT_HWCAP) & (1 << 5); // HWCAP_SHA1
++    return has;
++}
++#endif
++
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++void SHA1::processBlocks(std::span<const uint8_t> data)
++{
++    ASSERT(!(data.size() % 64));
++#if defined(SUMMIT_SHA1_ARM64)
++    if (hasSHA1Instructions()) {
++        processBlocksARM64(m_hash, data.data(), data.size() / 64);
++        return;
++    }
++#endif
++    processBlocksPortable(m_hash, data.data(), data.size() / 64);
++}
+ 
++void SHA1::processBlock()
++{
++    ASSERT(m_cursor == 64);
++    processBlocks(std::span { m_buffer });
+     m_cursor = 0;
+ }
+ 
+diff --git a/Source/WTF/wtf/SHA1.h b/Source/WTF/wtf/SHA1.h
+index a3b88f933657ec3f7a34dfaa3f8940041b191e51..86d414fdb61dbf2ca296f689ee561656212483ba 100644
+--- a/Source/WTF/wtf/SHA1.h
++++ b/Source/WTF/wtf/SHA1.h
+@@ -94,6 +94,7 @@ private:
+ #else
+     void finalize();
+     void processBlock();
++    void processBlocks(std::span<const uint8_t>);
+     void reset();
+ 
+     std::array<uint8_t, 64> m_buffer;
 diff --git a/Source/WTF/wtf/SystemTracing.h b/Source/WTF/wtf/SystemTracing.h
 index f26da662cb42db859e9b308b7f9ce3a4f4d25724..b0434e3360dfa6064008b3e2d285f28c79770a5e 100644
 --- a/Source/WTF/wtf/SystemTracing.h
@@ -49984,7 +50191,7 @@ index 69ac86f3c0a039487c2e14096f656d8143d660ff..bbc8ef074b2d96727c070b4332b18faf
      bool hasButtons(Scrollbar&) override;
      bool hasThumb(Scrollbar&) override;
 diff --git a/Source/WebCore/platform/android/SharedMemoryAndroid.cpp b/Source/WebCore/platform/android/SharedMemoryAndroid.cpp
-index 97e96715b239701df35cd0b427b47721fed24d5f..4161d521ac5d185b287756620109cf655f6176cd 100644
+index 97e96715b239701df35cd0b427b47721fed24d5f..0ba79ded07e625454ce8c0ffa8142318e57f5509 100644
 --- a/Source/WebCore/platform/android/SharedMemoryAndroid.cpp
 +++ b/Source/WebCore/platform/android/SharedMemoryAndroid.cpp
 @@ -34,6 +34,7 @@
@@ -49995,7 +50202,7 @@ index 97e96715b239701df35cd0b427b47721fed24d5f..4161d521ac5d185b287756620109cf65
  #include <stdlib.h>
  #include <sys/mman.h>
  #include <sys/stat.h>
-@@ -149,6 +150,26 @@ auto SharedMemory::createHandle([[maybe_unused]] Protection protection) -> std::
+@@ -149,6 +150,29 @@ auto SharedMemory::createHandle([[maybe_unused]] Protection protection) -> std::
          return std::nullopt;
      }
  
@@ -50006,7 +50213,10 @@ index 97e96715b239701df35cd0b427b47721fed24d5f..4161d521ac5d185b287756620109cf65
 +    // other process gets the file opened again read-only.
 +    struct stat status;
 +    if (!fstat(duplicate.value(), &status) && S_ISREG(status.st_mode)) {
-+        if (protection == SharedMemory::Protection::ReadWrite)
++        // Already read-only (the network cache's bodies): no reopening, which took ~45 ms of the
++        // network process's main thread over five news pages, a path lookup each.
++        const int flags = fcntl(duplicate.value(), F_GETFL);
++        if (protection == SharedMemory::Protection::ReadWrite || (flags != -1 && (flags & O_ACCMODE) == O_RDONLY))
 +            return { Handle(WTF::move(duplicate), m_size) };
 +        char path[64];
 +        snprintf(path, sizeof(path), "/proc/self/fd/%d", duplicate.value());
@@ -148488,7 +148698,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..7ddcb94e840e819ffcce054e6fa81150
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834ab735ce7 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516718a873c 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,6 +26,9 @@
@@ -148501,9 +148711,11 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834
  #include "NetworkProcess.h"
  #include "NetworkSessionCreationParameters.h"
  #include "NetworkStorageSession.h"
-@@ -37,6 +40,19 @@
+@@ -36,7 +39,21 @@
+ #include <WebCore/ResourceRequest.h>
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
++#include <sqlite3.h>
  #include <wtf/TZoneMallocInlines.h>
 +#if USE(SUMMIT)
 +#include "Logging.h"
@@ -148521,7 +148733,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834
  
  namespace WebKit {
  using namespace WebCore;
-@@ -65,6 +81,24 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+@@ -65,6 +82,24 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
  
      if (!parameters.hstsStorageDirectory.isEmpty())
          m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
@@ -148546,7 +148758,39 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834
  }
  
  NetworkSessionSoup::~NetworkSessionSoup() = default;
-@@ -96,7 +130,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -74,6 +109,20 @@ SoupSession* NetworkSessionSoup::soupSession() const
+     return m_networkSession->soupSession();
+ }
+ 
++#if USE(SUMMIT)
++// libsoup's cookie database writes each change as a transaction of its own in SQLite's default
++// rollback-journal mode: a journal file created and deleted every time, on the network process's
++// main thread (~150 ms over five news pages on a Helio G85). With write-ahead logging, which the
++// database file keeps once set, a change is appended to the log instead.
++static void useWriteAheadLogSummit(const char* path)
++{
++    sqlite3* database = nullptr;
++    if (sqlite3_open_v2(path, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK)
++        sqlite3_exec(database, "PRAGMA journal_mode=WAL", nullptr, nullptr, nullptr);
++    sqlite3_close(database);
++}
++#endif
++
+ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, SoupCookiePersistentStorageType storageType)
+ {
+     CheckedPtr storageSession = networkStorageSession();
+@@ -86,6 +135,10 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+         jar = adoptGRef(soup_cookie_jar_text_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
+         break;
+     case SoupCookiePersistentStorageType::SQLite:
++#if USE(SUMMIT)
++        if (!storagePath.isEmpty())
++            useWriteAheadLogSummit(makeUTF8CString(storagePath).legacyCStringPointer());
++#endif
+         jar = adoptGRef(soup_cookie_jar_db_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
+         break;
+     }
+@@ -96,7 +149,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
  
  void NetworkSessionSoup::clearCredentials(WallTime)
  {
@@ -148560,7 +148804,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834
  }
  
  bool NetworkSessionSoup::hasCompressionDictionarySupport() const
-@@ -108,8 +148,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +167,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
@@ -148582,7 +148826,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +180,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +199,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -148594,7 +148838,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +199,327 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +218,327 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -148639,8 +148883,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834
 +    url.append("127.0.0.1:"_s, port ? port : closedTorPortSummit);
 +    // No ignored hosts: localhost goes to tor too, which refuses it.
 +    return SoupNetworkProxySettings(SoupNetworkProxySettings::Mode::Custom, makeUTF8CString(url.toString()), { }, { });
- }
- 
++}
++
 +void NetworkSessionSoup::setTorSettingsSummit(const String& json)
 +{
 +    TorSummit settings;
@@ -148737,8 +148981,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..77c4930055c39dd2a10e4613bfd83834
 +static unsigned queuedMessagesSummit(SoupSession* session)
 +{
 +    return GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(session), "summit-site-queued"));
-+}
-+
+ }
+ 
 +static void countQueuedMessagesSummit(SoupSession* session)
 +{
 +    g_signal_connect(session, "request-queued", G_CALLBACK(+[](SoupSession* session, SoupMessage*, gpointer) {
