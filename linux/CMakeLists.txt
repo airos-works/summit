@@ -50,7 +50,7 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 # ---------------------------------------------------------------- the shared browser
 
 add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Downloads.cpp common/ElementPicker.cpp common/Extensions.cpp
-    common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/Pages.cpp common/Passwords.cpp common/Protections.cpp common/SafeBrowsing.cpp common/Secrets.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp common/WebApps.cpp)
+    common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/Pages.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/Secrets.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp common/WebApps.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # The resources built into Summit (common/BuiltInResources.cpp: .incbin).
 file(GLOB SUMMIT_BUILT_IN_RESOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/resources/content-blocker/*"
@@ -75,7 +75,7 @@ if (SUMMIT_GNOME)
     # gtk4-unix-print: GtkPrintUnixDialog and GtkPrintJob (printing the PDF the engine makes).
     pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 gtk4-unix-print libadwaita-1>=1.5)
     add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
-    gnome/Preferences.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp)
+    gnome/PictureInPictureWindow.cpp gnome/Preferences.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-gnome PRIVATE summit_desktop PkgConfig::SUMMIT_ADWAITA)
@@ -90,7 +90,7 @@ if (SUMMIT_KDE)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets PrintSupport)
     set(CMAKE_AUTOMOC ON)
     add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
-    kde/Preferences.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp)
+    kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
     target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::PrintSupport)

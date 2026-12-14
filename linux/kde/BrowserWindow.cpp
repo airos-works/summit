@@ -1243,6 +1243,11 @@ void BrowserWindow::buildMenus()
         if (auto* tab = selectedTab())
             browser().zoom(*tab, 0);
     }, "zoom-original");
+    // The page's largest video (as air/OS's View menu).
+    add(view, QStringLiteral("&Picture in Picture"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().pictureInPicture().startLargest(*tab);
+    }, "view-restore");
     view->addSeparator();
     // View › Sidebar, as air/OS's: the extensions' sidebars (#389).
     {
@@ -3107,6 +3112,18 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     if (!info.mediaUrl.empty())
         addUrlActions(info.mediaUrl, QStringLiteral("Open Media in New Tab"), QString(), QStringLiteral("Copy Media Address"),
             QStringLiteral("Save Media As…"));
+    // The video under the pointer (players cover theirs), as air/OS's.
+    if (info.tab && browser().pictureInPicture().showing(*info.tab)) {
+        menu->addSeparator();
+        menu->addAction(QStringLiteral("Exit Picture in Picture"), this, [] { browser().pictureInPicture().stop(); });
+    } else if (!info.pictureInPictureToken.empty()) {
+        menu->addSeparator();
+        const std::string token = info.pictureInPictureToken;
+        menu->addAction(QStringLiteral("Picture in Picture"), this, [this, token] {
+            if (auto* tab = selectedTab())
+                browser().pictureInPicture().start(*tab, token);
+        });
+    }
     auto editing = [view](const char* command) { return [view, command] { webkit_web_view_execute_editing_command(view, command); }; };
     bool hasCopy = false;
     if (info.menu) {

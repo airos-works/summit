@@ -5,6 +5,7 @@
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
 #include "BrowserWindow.h"
+#include "PictureInPictureWindow.h"
 #include "WebViewWidget.h"
 
 #include "core/Address.h"
@@ -418,6 +419,8 @@ int main(int argc, char** argv)
         QMessageBox::critical(nullptr, QStringLiteral("Summit"), QStringLiteral("Summit could not start: %1").arg(QString::fromStdString(startError)));
         return 1;
     }
+    // Picture in Picture's window.
+    Browser::shared().pictureInPicture().viewFactory = summit::kde::CreatePictureInPictureWindow;
     // Extensions' windows.create.
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
         auto* window = new BrowserWindow(isPrivate);
@@ -557,3 +560,4 @@ int main(int argc, char** argv)
     g_object_unref(application);
     return status;
 }
+

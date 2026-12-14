@@ -161185,7 +161185,7 @@ index 0000000000000000000000000000000000000000..0065a109753a5717d6d68801cff7ce42
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index e8079f7ae7982427dca11003c126bf11871f0eb1..20e1a66211bec3cfb1df1d473e01dce5603a330f 100644
+index e8079f7ae7982427dca11003c126bf11871f0eb1..d5231c3c6f108e74db004b7f4d0c303b182b9d08 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -161200,7 +161200,7 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..20e1a66211bec3cfb1df1d473e01dce5
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -446,6 +451,84 @@ endif ()
+@@ -446,6 +451,85 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -161235,7 +161235,8 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..20e1a66211bec3cfb1df1d473e01dce5
 +    # API that applies it to navigations.
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitFingerprinting.cpp Platform/summit/SummitFingerprintingWPE.cpp)
 +    # Printing and Save as PDF (SkPDF), and window.print() for the application.
-+    list(APPEND WebKit_SOURCES WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp Platform/summit/SummitPrintWPE.cpp)
++    list(APPEND WebKit_SOURCES WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp Platform/summit/SummitPrintWPE.cpp
++        WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp)
 +    # The compiled-script cache, owned by the network process (#461).
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitBytecodeCache.cpp)
 +    # DNS over HTTPS for the network process (#484).
@@ -161516,7 +161517,7 @@ index 84b6408645e1186ebadf35af8561a6aac278d65c..45d4b950da83eb6eed7491908c1b9d9a
              result.append('#endif\n')
      result.append('    MessageDescription { "<invalid message name>"_s, ReceiverName::Invalid%s, false, ProcessName::Unknown, ProcessName::Unknown }\n' % (", false" * len(attributes_to_generate_validators)))
 diff --git a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
-index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..6f4cc5770d258acf48e1525c275a5710592c7271 100644
+index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..2988989d0f5d6938fc2d39b222a4191994275266 100644
 --- a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 +++ b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 @@ -446,6 +446,8 @@
@@ -161528,7 +161529,7 @@ index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..6f4cc5770d258acf48e1525c275a5710
      [Legacy] MessageParamReply RemoteMediaResourceLoader.DataReceived remoteData
      [Legacy] MessageParam RemoteBuffer.Copy data
      [Legacy] MessageParam RemoteQueue.WriteBuffer data
-@@ -579,3 +581,29 @@
+@@ -579,3 +581,35 @@
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial label std::span<const uint8_t>
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial context std::span<const uint8_t>
  [NeedsReview] MessageParamReply NetworkTransportSession.ExportKeyingMaterial keyingMaterial std::optional<Vector<uint8_t>>
@@ -161558,6 +161559,12 @@ index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..6f4cc5770d258acf48e1525c275a5710
 +# site it has loaded, written to that site's file as bytes; the network process
 +# never decodes it (the web processes of that site do, as before).
 +[UnsafeWrapper, Docs='SummitBytecodeCache writes the bytes unparsed (at most 128 MB) and only to the folder of a site the sending WebProcess may use'] MessageParam NetworkConnectionToWebProcess.WriteBytecodeCacheSummit data WebCore::SharedMemory::Handle
++
++# Summit for Linux's Picture in Picture frames are a video picture's pixels
++# (Skia N32 premultiplied), never parsed as native objects: WebPageProxyWPE.cpp
++# checks the size (width * height * 4, at most 1920x1080) before the browser
++# copies them into its window.
++[UnsafeWrapper, Docs='WebPageProxy::pictureInPictureFrameSummit checks the size and length before the embedder copies the pixels'] MessageParam WebPageProxy.PictureInPictureFrameSummit pixels Vector<uint8_t>
 diff --git a/Source/WebKit/Shared/API/c/WKBase.h b/Source/WebKit/Shared/API/c/WKBase.h
 index e576a9d2c619fdd9102ef5b80c843a90a0134cd8..eef59220899706a429bdce1d7a5af169da247b02 100644
 --- a/Source/WebKit/Shared/API/c/WKBase.h
@@ -172012,7 +172019,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index c3615e86505b84031bdc019c73ccb7026644a05f..ef4ee03c858bb875a004e02e7b5fd19a0bbabfc6 100644
+index c3615e86505b84031bdc019c73ccb7026644a05f..c58e4aab1acea81b268570e78485ab63fe3237f3 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,23 @@
@@ -172460,7 +172467,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..ef4ee03c858bb875a004e02e7b5fd19a
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6329,3 +6603,71 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6329,3 +6603,143 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -172530,6 +172537,78 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..ef4ee03c858bb875a004e02e7b5fd19a
 +{
 +    if (auto completion = summitPendingShares().take(request))
 +        completion(shared);
++}
++
++// Picture in Picture (as air/OS's): the page's <video data-summit-pip=token>
++// (the browser's page script marks it) plays in the browser's window. The
++// handler gets its frames (Skia N32 premultiplied, i.e. BGRA on little-endian
++// machines, width * 4 bytes a row, fitted into the size asked for) and the
++// state the window shows; width 0 and pixels null: it ended (the video went
++// away, or the page left Picture in Picture). Commands, as the user's own
++// action: "toggle", "play", "pause", "mute", "unmute", "seek:<s>",
++// "skip:<s>", "volume:<0-1>". Null stops the handler.
++typedef void (*WebKitSummitPictureInPictureFunc)(WebKitWebView*, int width, int height, const guint8* pixels, gboolean paused,
++    double time, double duration, double volume, gboolean muted, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_web_view_set_picture_in_picture_handler(WebKitWebView*, WebKitSummitPictureInPictureFunc, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_web_view_enter_picture_in_picture(WebKitWebView*, const char* token, int width, int height);
++extern "C" WEBKIT_API void webkit_summit_web_view_set_picture_in_picture_size(WebKitWebView*, int width, int height);
++extern "C" WEBKIT_API void webkit_summit_web_view_picture_in_picture_command(WebKitWebView*, const char* command);
++extern "C" WEBKIT_API void webkit_summit_web_view_exit_picture_in_picture(WebKitWebView*);
++
++void webkit_summit_web_view_set_picture_in_picture_handler(WebKitWebView* webView, WebKitSummitPictureInPictureFunc handler, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    auto& page = getPage(webView);
++    if (!handler) {
++        page.setSummitPictureInPictureHandler(nullptr);
++        return;
++    }
++    GWeakRef* weak = g_new0(GWeakRef, 1);
++    g_weak_ref_init(weak, webView);
++    std::shared_ptr<GWeakRef> view(weak, [](GWeakRef* ref) {
++        g_weak_ref_clear(ref);
++        g_free(ref);
++    });
++    page.setSummitPictureInPictureHandler([handler, userData, view](int32_t width, int32_t height, std::span<const uint8_t> pixels, bool paused, double time, double duration, double volume, bool muted) {
++        GRefPtr<WebKitWebView> webView = adoptGRef(static_cast<WebKitWebView*>(g_weak_ref_get(view.get())));
++        if (webView)
++            handler(webView.get(), width, height, pixels.empty() ? nullptr : pixels.data(), paused, time, duration, volume, muted, userData);
++    });
++}
++
++void webkit_summit_web_view_enter_picture_in_picture(WebKitWebView* webView, const char* token, int width, int height)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    g_return_if_fail(token);
++    auto& page = getPage(webView);
++    if (!page.hasRunningProcess())
++        return;
++    page.legacyMainFrameProcess().send(Messages::WebPage::EnterPictureInPictureHaiku(String::fromUTF8(token), { }, WebCore::IntSize(width, height)), page.webPageIDInMainFrameProcess());
++}
++
++void webkit_summit_web_view_set_picture_in_picture_size(WebKitWebView* webView, int width, int height)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    auto& page = getPage(webView);
++    if (page.hasRunningProcess())
++        page.legacyMainFrameProcess().send(Messages::WebPage::SetPictureInPictureSizeHaiku(WebCore::IntSize(width, height)), page.webPageIDInMainFrameProcess());
++}
++
++void webkit_summit_web_view_picture_in_picture_command(WebKitWebView* webView, const char* command)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    g_return_if_fail(command);
++    auto& page = getPage(webView);
++    if (page.hasRunningProcess())
++        page.legacyMainFrameProcess().send(Messages::WebPage::PictureInPictureCommandHaiku(String::fromUTF8(command)), page.webPageIDInMainFrameProcess());
++}
++
++void webkit_summit_web_view_exit_picture_in_picture(WebKitWebView* webView)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    auto& page = getPage(webView);
++    if (page.hasRunningProcess())
++        page.legacyMainFrameProcess().send(Messages::WebPage::ExitPictureInPictureHaiku(), page.webPageIDInMainFrameProcess());
 +}
 +#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
@@ -237935,7 +238014,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..4b6a2a5afebfbce8f60ebf670a5e60ee
  #if ENABLE(ENCRYPTED_MEDIA)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::MediaKeySystemWasGranted);
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
-index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332219eca1f 100644
+index 67e650308aab45fad5a85ad4a5af1648a472cb60..3161f10b3458beda37ad76912c6ee89289d927fe 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.h
 +++ b/Source/WebKit/UIProcess/WebPageProxy.h
 @@ -153,6 +153,12 @@ using CallbackAggregator = CallbackAggregatorOnThread<DestructionThread::Any>;
@@ -237977,7 +238056,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
      void resourceLoadDidSendRequest(ResourceLoadInfo&&, WebCore::ResourceRequest&&);
      void resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&&, WebCore::ResourceResponse&&, WebCore::ResourceRequest&&);
      void resourceLoadDidReceiveChallenge(ResourceLoadInfo&&, WebCore::AuthenticationChallenge&&);
-@@ -1231,6 +1242,27 @@ public:
+@@ -1231,6 +1242,37 @@ public:
      void clearSelection(std::optional<WebCore::FrameIdentifier> = std::nullopt);
      void restoreSelectionInFocusedEditableElement();
  
@@ -237993,6 +238072,16 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
 +#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    void accessibilityChangedHaiku(uint64_t focusedNode, String&& announcement, bool assertive, String&& nodes, bool treeChanged);
 +#endif
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Picture in Picture on Linux (WebPagePictureInPictureSummitWPE.cpp):
++    // the video's frames (Skia N32 premultiplied, width * 4 a row) and the
++    // state its window shows; ended (pixels empty, width 0) when the video
++    // went away or the page left it.
++    using SummitPictureInPictureHandler = Function<void(int32_t width, int32_t height, std::span<const uint8_t> pixels, bool paused, double time, double duration, double volume, bool muted)>;
++    void setSummitPictureInPictureHandler(SummitPictureInPictureHandler&& handler) { m_summitPictureInPictureHandler = WTF::move(handler); }
++    void pictureInPictureFrameSummit(int32_t width, int32_t height, Vector<uint8_t>&& pixels, bool paused, double time, double duration, double volume, bool muted);
++    void pictureInPictureEndedSummit();
++#endif
 +#if ENABLE(CUSTOM_PROTOCOL_HANDLERS)
 +    void protocolHandlerRequested(IPC::Connection&, WebCore::FrameIdentifier, const String&, IPC::Untrusted<URL>&&, bool);
 +#endif
@@ -238005,7 +238094,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
      NODELETE PageClient* pageClient() const;
  
      void setViewNeedsDisplay(const WebCore::Region&);
-@@ -2007,6 +2039,9 @@ public:
+@@ -2007,6 +2049,9 @@ public:
  #if PLATFORM(GTK) || PLATFORM(WPE)
      void startDrag(WebCore::SelectionData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&& dragImage, WebCore::IntPoint&& dragImageHotspot);
  #endif
@@ -238015,7 +238104,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
  #if ENABLE(MODEL_PROCESS)
      void modelDragEnded(const WebCore::NodeIdentifier);
  #endif
-@@ -2121,6 +2156,9 @@ public:
+@@ -2121,6 +2166,9 @@ public:
  #endif
  
      void preferencesDidChange();
@@ -238025,7 +238114,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
  
  #if ENABLE(CONTEXT_MENUS)
      // Called by the WebContextMenuProxy.
-@@ -2233,6 +2271,9 @@ public:
+@@ -2233,6 +2281,9 @@ public:
      bool mayStartMediaWhenInWindow() const { return m_mayStartMediaWhenInWindow; }
      void setMediaCaptureEnabled(bool);
      bool mediaCaptureEnabled() const { return m_mediaCaptureEnabled; }
@@ -238035,7 +238124,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind);
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind, CompletionHandler<void()>&&);
  
-@@ -2344,6 +2385,9 @@ public:
+@@ -2344,6 +2395,9 @@ public:
      void unwrapCryptoKey(WebCore::WrappedCryptoKey&&, CompletionHandler<void(std::optional<Vector<uint8_t>>&&)>&&);
  
      // These paint the document of the main frame, or of the frame given as the root, with its subframes. The rect is in the contents coordinates of that frame's view.
@@ -238045,7 +238134,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
      void takeSnapshotLegacy(const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
      void takeSnapshotLegacy(std::optional<WebCore::FrameIdentifier> rootFrameID, const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
  #if PLATFORM(COCOA)
-@@ -3606,6 +3650,11 @@ private:
+@@ -3606,6 +3660,11 @@ private:
  
  #if ENABLE(MEDIA_STREAM)
      UserMediaPermissionRequestManagerProxy& userMediaPermissionRequestManager() LIFETIME_BOUND;
@@ -238057,7 +238146,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
      void requestUserMediaPermissionForFrame(IPC::Connection&, WebCore::UserMediaRequestIdentifier, FrameInfoData&&, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginIdentifier, WebCore::MediaStreamRequest&&);
      void enumerateMediaDevicesForFrame(IPC::Connection&, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginData, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginData, CompletionHandler<void(const Vector<WebCore::CaptureDeviceWithCapabilities>&, WebCore::MediaDeviceHashSalts&&)>&&);
      void beginMonitoringCaptureDevices();
-@@ -3748,6 +3797,10 @@ private:
+@@ -3748,6 +3807,10 @@ private:
  
      // Spelling and grammar.
      void checkSpellingOfString(const String& text, CompletionHandler<void(int32_t misspellingLocation, int32_t misspellingLength)>&&);
@@ -238068,7 +238157,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
      void checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&&);
      void spellingUIIsShowing(CompletionHandler<void(bool)>&&);
      void updateSpellingUIWithMisspelledWord(const String& misspelledWord);
-@@ -4238,6 +4291,13 @@ private:
+@@ -4238,6 +4301,13 @@ private:
      Ref<WebProcessProxy> m_legacyMainFrameProcess;
      const Ref<WebPageGroup> m_pageGroup;
      Ref<WebPreferences> m_preferences;
@@ -238082,7 +238171,17 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
  
      const Ref<WebUserContentControllerProxy> m_userContentController;
  
-@@ -4700,6 +4760,10 @@ private:
+@@ -4454,6 +4524,9 @@ private:
+ 
+     // Whether WebPageProxy::close() has been called on this page.
+     bool m_isClosed { false };
++#if USE(SUMMIT) && PLATFORM(WPE)
++    SummitPictureInPictureHandler m_summitPictureInPictureHandler;
++#endif
+ 
+     // Whether it can run modal child web pages.
+     bool m_canRunModal { false };
+@@ -4700,6 +4773,10 @@ private:
      RefPtr<WebDeviceOrientationUpdateProviderProxy> m_webDeviceOrientationUpdateProviderProxy;
  #endif
  
@@ -238094,15 +238193,19 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332
  
  #if ENABLE(APP_BOUND_DOMAINS)
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.messages.in b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-index eb6e08be8be836867fa8e60d270b2cb32b137be9..e6b40ce7c5e3fbbf522d8f775f3612a3c1ed0439 100644
+index eb6e08be8be836867fa8e60d270b2cb32b137be9..930630091b8383b9f984633dec3a54511f216e01 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
 +++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-@@ -27,8 +27,23 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
+@@ -27,8 +27,27 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
      SharedPreferencesNeedsConnection
  ]
  messages -> WebPageProxy {
 +#if PLATFORM(HAIKU)
 +    DidFallBackToSoftwareRenderingHaiku()
++#endif
++#if USE(SUMMIT) && PLATFORM(WPE)
++    PictureInPictureFrameSummit(int32_t width, int32_t height, Vector<uint8_t> pixels, bool paused, double time, double duration, double volume, bool muted)
++    PictureInPictureEndedSummit()
 +#endif
 +#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    AccessibilityChangedHaiku(uint64_t focusedNode, String announcement, bool assertive, String nodes, bool treeChanged)
@@ -238121,7 +238224,7 @@ index eb6e08be8be836867fa8e60d270b2cb32b137be9..e6b40ce7c5e3fbbf522d8f775f3612a3
      ShowPage()
      ClosePage()
      RunJavaScriptAlert(WebCore::FrameIdentifier frameID, struct WebKit::FrameInfoData frameInfo, String message) -> () Synchronous
-@@ -329,6 +344,11 @@ messages -> WebPageProxy {
+@@ -329,6 +348,11 @@ messages -> WebPageProxy {
  
  #if ENABLE(MEDIA_STREAM)
      # MediaSteam messages
@@ -238133,7 +238236,7 @@ index eb6e08be8be836867fa8e60d270b2cb32b137be9..e6b40ce7c5e3fbbf522d8f775f3612a3
      RequestUserMediaPermissionForFrame(WebCore::UserMediaRequestIdentifier userMediaID, struct WebKit::FrameInfoData frameInfo, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier, struct WebCore::MediaStreamRequest request)
      EnumerateMediaDevicesForFrame(WebCore::FrameIdentifier frameID, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier) -> (Vector<WebCore::CaptureDeviceWithCapabilities> devices, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts)
      BeginMonitoringCaptureDevices()
-@@ -348,6 +368,10 @@ messages -> WebPageProxy {
+@@ -348,6 +372,10 @@ messages -> WebPageProxy {
      CheckTextOfParagraph(String text, OptionSet<WebCore::TextCheckingType> checkingTypes, int32_t insertionPoint) -> (Vector<WebCore::TextCheckingResult> results) Synchronous
  #endif
      CheckSpellingOfString(String text) -> (int32_t misspellingLocation, int32_t misspellingLength) Synchronous
@@ -238144,7 +238247,7 @@ index eb6e08be8be836867fa8e60d270b2cb32b137be9..e6b40ce7c5e3fbbf522d8f775f3612a3
      CheckGrammarOfString(String text) -> (Vector<WebCore::GrammarDetail> results, int32_t badGrammarLocation, int32_t badGrammarLength) Synchronous
      SpellingUIIsShowing() -> (bool isShowing) Synchronous
      UpdateSpellingUIWithMisspelledWord(String misspelledWord)
-@@ -367,6 +391,10 @@ messages -> WebPageProxy {
+@@ -367,6 +395,10 @@ messages -> WebPageProxy {
      StartDrag(WebCore::SelectionData selectionData, OptionSet<WebCore::DragOperation> dragOperationMask, std::optional<WebCore::ShareableBitmapHandle> dragImage, WebCore::IntPoint dragImageHotspot)
  #endif
  
@@ -238155,7 +238258,7 @@ index eb6e08be8be836867fa8e60d270b2cb32b137be9..e6b40ce7c5e3fbbf522d8f775f3612a3
  #if PLATFORM(IOS_FAMILY) && ENABLE(DRAG_SUPPORT)
      WillReceiveEditDragSnapshot()
      DidReceiveEditDragSnapshot(RefPtr<WebCore::TextIndicator> textIndicator)
-@@ -517,6 +545,10 @@ messages -> WebPageProxy {
+@@ -517,6 +549,10 @@ messages -> WebPageProxy {
      ContentRuleListMatchedRule(struct WebCore::ContentRuleListMatchedRule matchedRule)
  #endif
  
@@ -261608,10 +261711,10 @@ index 2b02f4d0de65305503f24bc38611cd59f7b7eac6..8b0e9753862b00b39d77f8323587fbec
          manager->propertiesDidChange();
      }), this);
 diff --git a/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp b/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp
-index 1a7067ab0193029ecd4ab149465ad4ce0e88c45d..692673a94a8035bcdebf2d77819d2a85b5acaaef 100644
+index 1a7067ab0193029ecd4ab149465ad4ce0e88c45d..a5b68e0cc67d63372c41f00d9d6f680ca04ff810 100644
 --- a/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp
 +++ b/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp
-@@ -99,6 +99,16 @@ void WebPageProxy::bindAccessibilityTree(const String& plugID)
+@@ -99,6 +99,33 @@ void WebPageProxy::bindAccessibilityTree(const String& plugID)
  #endif
  }
  
@@ -261622,6 +261725,23 @@ index 1a7067ab0193029ecd4ab149465ad4ce0e88c45d..692673a94a8035bcdebf2d77819d2a85
 +{
 +    if (RefPtr client = pageClient())
 +        client->accessibilityChangedHaiku(focusedNode, announcement, assertive, nodes, treeChanged);
++}
++#endif
++
++#if USE(SUMMIT) && PLATFORM(WPE)
++void WebPageProxy::pictureInPictureFrameSummit(int32_t width, int32_t height, Vector<uint8_t>&& pixels, bool paused, double time, double duration, double volume, bool muted)
++{
++    // The web process fitted the picture: anything else is not a frame.
++    if (width <= 0 || height <= 0 || width > 1920 || height > 1080 || pixels.size() != size_t(width) * height * 4)
++        return;
++    if (m_summitPictureInPictureHandler)
++        m_summitPictureInPictureHandler(width, height, pixels.span(), paused, time, duration, volume, muted);
++}
++
++void WebPageProxy::pictureInPictureEndedSummit()
++{
++    if (m_summitPictureInPictureHandler)
++        m_summitPictureInPictureHandler(0, 0, { }, true, 0, 0, 0, false);
 +}
 +#endif
 +
@@ -302585,7 +302705,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index 1d294bb464151580dd1875fc1b978138927dfd3f..74b5e1ccfd12d276ed7f9481cb228702d3ffe01c 100644
+index 1d294bb464151580dd1875fc1b978138927dfd3f..eacec673fd476da85fb77921b5c67d4eecb77f6a 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -302607,7 +302727,7 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..74b5e1ccfd12d276ed7f9481cb228702
  class CachedPage;
  class CaptureDevice;
  class DocumentLoader;
-@@ -964,6 +969,45 @@ public:
+@@ -964,6 +969,48 @@ public:
      bool suspendForProcessSwap();
  
      void sendSetWindowFrame(const WebCore::FloatRect&);
@@ -302625,16 +302745,19 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..74b5e1ccfd12d276ed7f9481cb228702
 +        CompletionHandler<void(std::optional<WebCore::SharedMemoryHandle>&&, uint32_t pageCount, WebCore::IntSize pageSize)>&&);
 +    void setWindowFrameHaiku(const WebCore::FloatRect&);
 +    const WebCore::FloatRect& windowFrameHaiku() const LIFETIME_BOUND { return m_windowFrameHaiku; }
-+    // Picture in Picture (WebPageHaiku.cpp): the frames of the page's
-+    // <video data-summit-pip=token>, in any frame, go to target (a
-+    // flattened BMessage with the BMessenger "target", in hexadecimal),
-+    // fitted into size.
++    void mediaRemoteCommandHaiku(String&& command);
++    void runBookmarkletHaiku(URL&&, WebCore::ScriptExecutionContextIdentifier, CompletionHandler<void(String&&)>&&);
++#endif
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
++    // Picture in Picture (WebPageHaiku.cpp; WebPagePictureInPictureSummitWPE.cpp
++    // on Linux): the frames of the page's <video data-summit-pip=token>, in
++    // any frame, go to target (air/OS: a flattened BMessage with the
++    // BMessenger "target", in hexadecimal; Linux: the UI process, target
++    // unused), fitted into size.
 +    void enterPictureInPictureHaiku(String&& token, String&& target, WebCore::IntSize);
 +    void setPictureInPictureSizeHaiku(WebCore::IntSize);
 +    void pictureInPictureCommandHaiku(String&& command);
-+    void mediaRemoteCommandHaiku(String&& command);
 +    void exitPictureInPictureHaiku();
-+    void runBookmarkletHaiku(URL&&, WebCore::ScriptExecutionContextIdentifier, CompletionHandler<void(String&&)>&&);
 +#endif
 +#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    // air/OS's screen reader, and Android's (summit#315) (WebPageAccessibilityHaiku.cpp, summit#226):
@@ -302653,7 +302776,7 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..74b5e1ccfd12d276ed7f9481cb228702
  
      double textZoomFactor() const;
      void didSetTextZoomFactor(double);
-@@ -1964,7 +2008,7 @@ public:
+@@ -1964,7 +2011,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -302662,7 +302785,7 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..74b5e1ccfd12d276ed7f9481cb228702
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2620,6 +2664,13 @@ private:
+@@ -2620,6 +2667,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -302676,7 +302799,7 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..74b5e1ccfd12d276ed7f9481cb228702
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2740,6 +2791,15 @@ private:
+@@ -2740,6 +2794,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken);
  
  #if ENABLE(MEDIA_STREAM)
@@ -302692,7 +302815,7 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..74b5e1ccfd12d276ed7f9481cb228702
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3179,8 +3239,28 @@ private:
+@@ -3179,8 +3242,28 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -302724,7 +302847,7 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..74b5e1ccfd12d276ed7f9481cb228702
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..eb3f73cf6957b4ccc5549d99c0ae1888637f2110 100644
+index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..f0a6faf270e7fc4bd3c25fb2fe0573dc71b98ccc 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 @@ -297,6 +297,11 @@ messages -> WebPage WantsAsyncDispatchMessage {
@@ -302755,7 +302878,7 @@ index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..eb3f73cf6957b4ccc5549d99c0ae1888
      UserMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice audioDevice, WebCore::CaptureDevice videoDevice, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts, Vector<WebKit::SandboxExtensionHandle> sandboxExtensionHandles) -> ()
      UserMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier userMediaID, uint64_t reason, String messsage, enum:uint8_t WebCore::MediaConstraintType invalidConstraint)
      CaptureDevicesChanged()
-@@ -563,6 +577,22 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -563,6 +577,24 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
      DrawToPDF(std::optional<WebCore::FloatRect> rect, bool allowTransparentBackground) -> (RefPtr<WebCore::SharedBuffer> data)
  #endif
@@ -302763,13 +302886,15 @@ index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..eb3f73cf6957b4ccc5549d99c0ae1888
 +    AccessibilityTreeHaiku(bool enabled) -> (String json)
 +    AccessibilityActionHaiku(uint64_t node, uint32_t action)
 +#endif
-+#if PLATFORM(HAIKU)
-+    RunBookmarkletHaiku(URL url, WebCore::ScriptExecutionContextIdentifier documentIdentifier) -> (String error)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
 +    EnterPictureInPictureHaiku(String token, String target, WebCore::IntSize size)
 +    SetPictureInPictureSizeHaiku(WebCore::IntSize size)
 +    PictureInPictureCommandHaiku(String command)
-+    MediaRemoteCommandHaiku(String command)
 +    ExitPictureInPictureHaiku()
++#endif
++#if PLATFORM(HAIKU)
++    RunBookmarkletHaiku(URL url, WebCore::ScriptExecutionContextIdentifier documentIdentifier) -> (String error)
++    MediaRemoteCommandHaiku(String command)
 +    DrawPagesForPrintingHaiku(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, uint32_t first, uint32_t count, float rasterScale, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount, WebCore::IntSize pageSize)
 +#endif
 +#if USE(SUMMIT) && PLATFORM(WPE)
@@ -302778,7 +302903,7 @@ index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..eb3f73cf6957b4ccc5549d99c0ae1888
  #if PLATFORM(GTK)
      DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
      DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
-@@ -648,6 +678,9 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -648,6 +680,9 @@ messages -> WebPage WantsAsyncDispatchMessage {
      SetWritingSuggestion(String text, struct WebKit::EditingRange selectionRange)
      ConfirmCompositionAsync()
  #endif
@@ -306390,6 +306515,276 @@ index 0000000000000000000000000000000000000000..a7e395fd00c66b2a58b92b1567fbb946
 +}
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp b/Source/WebKit/WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..949b6f23b50d6cae842a4093c241ac4d35176c41
+--- /dev/null
++++ b/Source/WebKit/WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp
+@@ -0,0 +1,264 @@
++/*
++ * Copyright (C) 2026 air/OS contributors.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "WebPage.h"
++
++#if USE(SUMMIT) && PLATFORM(WPE)
++#include "MessageSenderInlines.h"
++#include "WebPageProxyMessages.h"
++#include <WebCore/ContainerNodeInlines.h>
++#include <WebCore/Document.h>
++#include <WebCore/Event.h>
++#include <WebCore/FrameTree.h>
++#include <WebCore/GraphicsContextSkia.h>
++#include <WebCore/HTMLVideoElement.h>
++#include <WebCore/LocalFrame.h>
++#include <WebCore/LocalFrameInlines.h>
++#include <WebCore/Page.h>
++#include <WebCore/TimeRanges.h>
++#include <WebCore/UserGestureIndicator.h>
++#include <skia/core/SkCanvas.h>
++#include <skia/core/SkSurface.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/WeakPtr.h>
++#include <wtf/text/MakeString.h>
++
++namespace WebKit {
++using namespace WebCore;
++
++namespace {
++
++// A page's video shown in the browser's Picture in Picture window, as air/OS
++// shows it (WebPageHaiku.cpp): its frames go to the UI process as
++// PictureInPictureFrameSummit, fitted into the window's size, at most 30 a
++// second and only when the picture or the state the window shows (time,
++// paused, volume) changed. One per page; main thread only.
++struct PictureInPictureSummit {
++    WeakPtr<WebPage> page;
++    WeakPtr<HTMLMediaElement> video;
++    IntSize size;
++    std::unique_ptr<RunLoop::Timer> timer;
++    double lastTime { -1 };
++    bool lastPaused { false };
++    double lastVolume { -1 };
++    bool lastMuted { false };
++    bool seeking { false };
++    IntSize lastVideoSize;
++    uint32_t idleTicks { 0 };
++    // Frames sent whatever changed: after a seek the picture at the new time
++    // can come a little after the time does, also while paused.
++    uint32_t forcedTicks { 0 };
++};
++
++HashMap<uint64_t, std::unique_ptr<PictureInPictureSummit>>& pictureInPicturesSummit()
++{
++    static NeverDestroyed<HashMap<uint64_t, std::unique_ptr<PictureInPictureSummit>>> pictures;
++    return pictures.get();
++}
++
++void endPictureInPictureSummit(uint64_t pageID, bool notifyHost)
++{
++    auto entry = pictureInPicturesSummit().take(pageID);
++    if (!entry)
++        return;
++    if (entry->timer)
++        entry->timer->stop();
++    if (RefPtr video = entry->video.get())
++        video->dispatchEvent(Event::create("leavepictureinpicture"_s, Event::CanBubble::Yes, Event::IsCancelable::No));
++    if (notifyHost) {
++        if (RefPtr page = entry->page.get())
++            page->send(Messages::WebPageProxy::PictureInPictureEndedSummit());
++    }
++}
++
++void sendPictureInPictureFrameSummit(uint64_t pageID)
++{
++    auto found = pictureInPicturesSummit().find(pageID);
++    if (found == pictureInPicturesSummit().end())
++        return;
++    auto& picture = *found->value;
++    RefPtr video = dynamicDowncast<HTMLVideoElement>(picture.video.get());
++    RefPtr page = picture.page.get();
++    if (!video || !video->isConnected() || !page) {
++        endPictureInPictureSummit(pageID, true);
++        return;
++    }
++    const double time = video->currentTime();
++    const bool paused = video->paused();
++    const double volume = video->volume();
++    const bool muted = video->muted();
++    // The picture of a seek that just ended, which a paused video shows at
++    // a time already sent.
++    const bool seekEnded = picture.seeking && !video->seeking();
++    picture.seeking = video->seeking();
++    const bool forced = picture.forcedTicks || seekEnded;
++    if (picture.forcedTicks)
++        --picture.forcedTicks;
++    const bool same = time == picture.lastTime && paused == picture.lastPaused && volume == picture.lastVolume && muted == picture.lastMuted;
++    // A paused picture that was sent stays; check once a second for a seek.
++    if (same && !forced && ++picture.idleTicks < 30)
++        return;
++    picture.idleTicks = 0;
++    // GStreamer's player has no native image: it paints its current frame,
++    // as for a canvas's drawImage().
++    const IntSize videoSize(video->videoWidth(), video->videoHeight());
++    if (videoSize.width() <= 0 || videoSize.height() <= 0)
++        return;
++    if (same && !forced && videoSize == picture.lastVideoSize)
++        return;
++    const IntSize bounds(std::clamp(picture.size.width(), 64, 1920), std::clamp(picture.size.height(), 36, 1080));
++    const double fit = std::min(double(bounds.width()) / videoSize.width(), double(bounds.height()) / videoSize.height());
++    const int width = std::max(1, int(std::round(videoSize.width() * fit)));
++    const int height = std::max(1, int(std::round(videoSize.height() * fit)));
++    Vector<uint8_t> pixels(size_t(width) * height * 4);
++    auto surface = SkSurfaces::WrapPixels(SkImageInfo::MakeN32Premul(width, height), pixels.mutableSpan().data(), width * 4);
++    if (!surface)
++        return;
++    surface->getCanvas()->clear(SK_ColorBLACK);
++    {
++        GraphicsContextSkia context(*surface->getCanvas(), RenderingMode::Unaccelerated, RenderingPurpose::Unspecified);
++        video->paintCurrentFrameInContext(context, FloatRect(0, 0, width, height));
++    }
++    page->send(Messages::WebPageProxy::PictureInPictureFrameSummit(width, height, WTF::move(pixels), paused, time, video->duration(), volume, muted));
++    picture.lastTime = time;
++    picture.lastPaused = paused;
++    picture.lastVolume = volume;
++    picture.lastMuted = muted;
++    picture.lastVideoSize = videoSize;
++}
++
++// A time to seek to, kept within what the video can seek to.
++double clampedPictureInPictureTimeSummit(HTMLMediaElement& video, double time)
++{
++    Ref seekableRanges = video.seekable();
++    const auto& seekable = seekableRanges->ranges();
++    if (seekable.length())
++        return std::clamp(time, seekable.minimumBufferedTime().toDouble(), seekable.maximumBufferedTime().toDouble());
++    const double duration = video.duration();
++    return std::isfinite(duration) ? std::clamp(time, 0.0, duration) : std::max(time, 0.0);
++}
++
++} // namespace
++
++void WebPage::enterPictureInPictureHaiku(String&& token, String&&, IntSize size)
++{
++    const uint64_t pageID = identifier().toUInt64();
++    endPictureInPictureSummit(pageID, true);
++    if (token.isEmpty() || token.length() > 20)
++        return;
++    for (auto character : StringView(token).codeUnits()) {
++        if (!isASCIIDigit(character))
++            return;
++    }
++    RefPtr<HTMLVideoElement> video;
++    const auto selector = makeString("video[data-summit-pip=\""_s, token, "\"]"_s);
++    for (RefPtr<Frame> frame = corePage() ? &corePage()->mainFrame() : nullptr; frame && !video; frame = frame->tree().traverseNext()) {
++        RefPtr localFrame = dynamicDowncast<LocalFrame>(frame);
++        RefPtr document = localFrame ? localFrame->document() : nullptr;
++        if (!document)
++            continue;
++        auto element = document->querySelector(selector);
++        if (!element.hasException())
++            video = dynamicDowncast<HTMLVideoElement>(element.releaseReturnValue());
++    }
++    if (!video) {
++        send(Messages::WebPageProxy::PictureInPictureEndedSummit());
++        return;
++    }
++    auto picture = std::make_unique<PictureInPictureSummit>();
++    picture->page = *this;
++    picture->video = *video;
++    picture->size = size;
++    picture->timer = std::make_unique<RunLoop::Timer>(RunLoop::mainSingleton(), "PictureInPictureSummit"_s, [pageID] {
++        sendPictureInPictureFrameSummit(pageID);
++    });
++    picture->timer->startRepeating(33_ms);
++    pictureInPicturesSummit().set(pageID, WTF::move(picture));
++    video->dispatchEvent(Event::create("enterpictureinpicture"_s, Event::CanBubble::Yes, Event::IsCancelable::No));
++    sendPictureInPictureFrameSummit(pageID);
++}
++
++void WebPage::setPictureInPictureSizeHaiku(IntSize size)
++{
++    if (auto found = pictureInPicturesSummit().find(identifier().toUInt64()); found != pictureInPicturesSummit().end()) {
++        found->value->size = size;
++        found->value->lastVideoSize = { };
++        found->value->lastTime = -1;
++    }
++}
++
++void WebPage::pictureInPictureCommandHaiku(String&& command)
++{
++    auto found = pictureInPicturesSummit().find(identifier().toUInt64());
++    if (found == pictureInPicturesSummit().end())
++        return;
++    RefPtr video = found->value->video.get();
++    if (!video)
++        return;
++    // The window's buttons are the user's own action.
++    UserGestureIndicator gesture(IsProcessingUserGesture::Yes, protect(video->document()).ptr());
++    // The argument of "name:<number>": a finite number, else nothing.
++    auto argument = [&](ASCIILiteral name) -> std::optional<double> {
++        if (command.length() > 40 || !command.startsWith(name))
++            return std::nullopt;
++        bool valid = false;
++        const double value = StringView(command).substring(name.length()).toDouble(valid);
++        if (!valid || !std::isfinite(value))
++            return std::nullopt;
++        return value;
++    };
++    // More frames after a seek: the window shows the new time and picture.
++    auto sendFrames = [pageID = identifier().toUInt64()] {
++        if (auto entry = pictureInPicturesSummit().find(pageID); entry != pictureInPicturesSummit().end())
++            entry->value->forcedTicks = 15;
++    };
++    if (command == "play"_s || (command == "toggle"_s && video->paused()))
++        video->play();
++    else if (command == "pause"_s || command == "toggle"_s)
++        video->pause();
++    else if (command == "mute"_s || command == "unmute"_s)
++        video->setMuted(command == "mute"_s);
++    else if (auto time = argument("seek:"_s)) {
++        (void)video->setCurrentTimeForBindings(clampedPictureInPictureTimeSummit(*video, *time));
++        sendFrames();
++    } else if (auto delta = argument("skip:"_s)) {
++        if (std::fabs(*delta) <= 24 * 3600) {
++            (void)video->setCurrentTimeForBindings(clampedPictureInPictureTimeSummit(*video, video->currentTime() + *delta));
++            sendFrames();
++        }
++    } else if (auto volume = argument("volume:"_s)) {
++        if (*volume >= 0 && *volume <= 1)
++            (void)video->setVolume(*volume);
++    }
++}
++
++void WebPage::exitPictureInPictureHaiku()
++{
++    endPictureInPictureSummit(identifier().toUInt64(), false);
++}
++
++} // namespace WebKit
++#endif
 diff --git a/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp b/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3992bc718

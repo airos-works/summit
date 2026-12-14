@@ -411,6 +411,8 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
         fBrowser->fTranslation->tabRemoved(tab);
     if (fBrowser->fElementPicker)
         fBrowser->fElementPicker->tabRemoved(tab);
+    if (fBrowser->fPictureInPicture)
+        fBrowser->fPictureInPicture->tabRemoved(tab);
     fBrowser->destroyPage(tab, false);
     auto owned = std::move(fTabs[*index]);
     fTabs.erase(fTabs.begin() + *index);
@@ -1396,6 +1398,7 @@ std::string Browser::open(WPEDisplay* display)
     fFeeds = std::make_unique<Feeds>(*this);
     fTranslation = std::make_unique<Translation>(*this);
     fElementPicker = std::make_unique<ElementPicker>(*this);
+    fPictureInPicture = std::make_unique<PictureInPicture>(*this);
     if (fAutomation)
         startAutomation();
     // Off unless Preferences › General › Debugging Tools (or SUMMIT_MCP)
@@ -3017,6 +3020,8 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
 
 void Browser::destroyPage(Tab& tab, bool keepState)
 {
+    if (fPictureInPicture)
+        fPictureInPicture->pageDestroyed(tab);
     if (!keepState && tab.fPlaceholder) {
         webkit_web_view_try_close(tab.fPlaceholder);
         g_clear_object(&tab.fPlaceholder);
@@ -4791,6 +4796,7 @@ void Browser::configurePage(Tab& tab)
     fAutoFill->pageCreated(view);
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
+    fPictureInPicture->pageCreated(view);
     addFollowerScript(view);
     addSelectionScript(view);
     updateFollowers();
@@ -5022,6 +5028,8 @@ void Browser::configurePage(Tab& tab)
             info.imageUrl = webkit_hit_test_result_get_image_uri(hit) ?: "";
         if (webkit_hit_test_result_context_is_media(hit))
             info.mediaUrl = webkit_hit_test_result_get_media_uri(hit) ?: "";
+        // Players cover their video: the script found it under the pointer.
+        info.pictureInPictureToken = Browser::shared().fPictureInPicture->contextToken(*tab);
         info.editable = webkit_hit_test_result_context_is_editable(hit);
         // The selection the page's contextmenu event posted (addSelectionScript),
         // if it came just now.

@@ -948,6 +948,29 @@ showed the badge; GNOME's Preferences group showed the status "Listening on
 http://127.0.0.1:7790/mcp · 24 tools" (KDE's dialog cannot be driven in the
 test container, so its group is only built).
 
+## Picture in Picture
+
+As on air/OS: pages get `requestPictureInPicture`, `exitPictureInPicture`
+and the events (air/OS's page script, `src/ui/PageScripts.cpp`), the
+engine's video controls get their button, and a button shows over the video
+under the pointer (players such as YouTube cover theirs). The page context
+menu's **Picture in Picture** takes the video under the pointer, and the
+main menu's (KDE: View) the page's largest. One video at a time.
+
+The engine (`WebPagePictureInPictureSummitWPE.cpp`, as `WebPageHaiku.cpp`)
+fits the video's frames into the window and sends them, at most 30 a second
+and only when something changed, to the browser
+(`webkit_summit_web_view_set_picture_in_picture_handler`), with the time,
+duration, paused, volume and muted state. The window (GNOME:
+`gnome/PictureInPictureWindow.cpp`, KDE: `kde/PictureInPictureWindow.cpp`,
+above other windows where the compositor allows it) shows them and, while
+the pointer is over it, back and forward 10 seconds, play and pause, the
+timeline (none for live streams), mute, Back to Tab and Close; Space plays
+and pauses, Escape closes. Resizing the window asks for frames of the new
+size. The window closes when the video leaves the page, the page leaves
+Picture in Picture, or its tab closes. Test: `kit/ui/steps/pip.txt`
+(`www/pip.html`).
+
 ## Share
 
 File › Share… (summit#145) and a page's `navigator.share()` (Web Share, files

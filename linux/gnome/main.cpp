@@ -4,6 +4,7 @@
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
 #include "BrowserWindow.h"
+#include "PictureInPictureWindow.h"
 #include "Preferences.h"
 #include "WebViewWidget.h"
 
@@ -107,6 +108,8 @@ void Startup(GApplication* application, gpointer)
         return &window->window();
     };
     Browser::shared().fileIcon = FileIcon;
+    // Picture in Picture's window.
+    Browser::shared().pictureInPicture().viewFactory = summit::gnome::CreatePictureInPictureWindow;
     // Lock Private Windows (#430): while they are hidden, this asks to show
     // them again or close them (a window of its own: no other may be open).
     Browser::shared().privateLockShown = [](bool shown) {

@@ -453,6 +453,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append_submenu(section, "Accessibility", G_MENU_MODEL(aids));
     g_object_unref(aids);
     g_menu_append(section, "Find…", "win.find");
+    // The page's largest video (as air/OS's View menu).
+    AppendItem(section, "Picture in Picture", "win.picture-in-picture", "largest");
     auto* speech = g_menu_new();
     g_menu_append(speech, "Start Speaking", "win.start-speaking");
     g_menu_append(speech, "Stop Speaking", "win.stop-speaking");
@@ -1410,6 +1412,18 @@ void BrowserWindow::installActions()
             // In the page's container (#528).
             Tab* source = self->selectedTab();
             self->fModel->newTab(g_variant_get_string(parameter, nullptr), false, source, 0, source ? source->container() : 0);
+        }, "s" },
+        { "picture-in-picture", [](BrowserWindow* self, GVariant* parameter) {
+            // A token: that video; "exit": leave it; "largest": the page's largest video.
+            const std::string token = g_variant_get_string(parameter, nullptr);
+            auto& pip = Browser::shared().pictureInPicture();
+            Tab* tab = self->selectedTab();
+            if (token == "exit")
+                pip.stop();
+            else if (tab && token == "largest")
+                pip.startLargest(*tab);
+            else if (tab)
+                pip.start(*tab, token);
         }, "s" },
         { "open-container-tab", [](BrowserWindow* self, GVariant* parameter) {
             // "ID URL": a new tab in that container (#528), with the link if
@@ -3577,6 +3591,14 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (!g_str_has_prefix(info.mediaUrl.c_str(), "blob:"))
             AppendItem(part, "Save Media As…", "win.save-link-as", info.mediaUrl);
         AppendItem(part, "Copy Media Address", "win.copy-text", info.mediaUrl);
+    }
+    // The video under the pointer (players cover theirs), as air/OS's.
+    if (!info.pictureInPictureToken.empty() || (info.tab && Browser::shared().pictureInPicture().showing(*info.tab))) {
+        auto* part = section();
+        if (info.tab && Browser::shared().pictureInPicture().showing(*info.tab))
+            AppendItem(part, "Exit Picture in Picture", "win.picture-in-picture", "exit");
+        else
+            AppendItem(part, "Picture in Picture", "win.picture-in-picture", info.pictureInPictureToken);
     }
     if (info.editable) {
         auto* part = section();

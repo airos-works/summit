@@ -14,6 +14,7 @@
 
 #include "common/Downloads.h"
 #include "common/ElementPicker.h"
+#include "common/PictureInPicture.h"
 #include "common/Extensions.h"
 #include "common/Feeds.h"
 #include "common/AutoFill.h"
@@ -281,6 +282,8 @@ struct ShareRequest {
 struct ContextMenuInfo {
     Tab* tab;
     std::string linkUrl, linkText, imageUrl, mediaUrl, selectedText;
+    // The video under the pointer (the Picture in Picture script's token).
+    std::string pictureInPictureToken;
     bool editable = false, isVideo = false;
     double x = 0, y = 0; // in the view
     // The engine's menu (the items it would show: Back, Copy, Paste,
@@ -1067,6 +1070,8 @@ public:
     Translation& translation() { return *fTranslation; }
     // Block Element… (#320, ElementPicker.h).
     ElementPicker& elementPicker() { return *fElementPicker; }
+    // Picture in Picture (PictureInPicture.h).
+    PictureInPicture& pictureInPicture() { return *fPictureInPicture; }
     // The built-in MCP server (Preferences › Developer, Mcp.h).
     McpService& mcp() { return *fMcp; }
     // Websites installed as apps (#75, WebApps.h).
@@ -1313,6 +1318,7 @@ private:
     std::unique_ptr<Feeds> fFeeds;
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<ElementPicker> fElementPicker;
+    std::unique_ptr<PictureInPicture> fPictureInPicture;
     std::unique_ptr<McpService> fMcp;
     GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;
