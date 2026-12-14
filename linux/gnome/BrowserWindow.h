@@ -132,6 +132,16 @@ private:
     // actions: the Bookmarks Bar folder's bookmarks, folders as menus and
     // a » menu with those that do not fit.
     void updateBookmarksBar();
+    // Drag and drop on the bookmarks bar (as air/OS's): where a drop at x
+    // (the bar's coordinates) goes, and its mark.
+    struct BarDrop {
+        int64_t folder = 0;
+        size_t index = 0;
+        GtkWidget* target = nullptr;
+        const char* mark = nullptr;
+    };
+    BarDrop barDropAt(double x) const;
+    void markBarDrop(const BarDrop*);
     void showBookmarkMenu(GtkWidget* button, const summit::BookmarkNode&, double x, double y);
     void showNewBookmarkFolder(int64_t parent);
     GtkWidget* fBookmarksRow = nullptr;

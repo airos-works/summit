@@ -161,6 +161,18 @@ protected:
     // tab named by the drag, and the page's drag events (true when handled).
     summit::desktop::Tab* draggedTab(const QMimeData*) const;
     bool tileDropEvent(QEvent*);
+    // Drag and drop on the bookmarks bar (as air/OS's): a button dragged
+    // from it (pressed at m_barPress), and drops on it, marked by m_barMark.
+    bool barDragEvent(QObject*, QEvent*);
+    bool barDropEvent(QEvent*);
+    struct BarDrop {
+        int64_t folder = 0;
+        size_t index = 0;
+        QRect mark;
+    };
+    BarDrop barDropAt(QPoint) const;
+    QPoint m_barPress;
+    QWidget* m_barMark = nullptr;
 
 private:
     void buildActions();

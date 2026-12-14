@@ -538,9 +538,14 @@ they carry the run's random token and come from the page itself.
   (GNOME's menu, KDE's Bookmarks menu) puts the page at its end. Shown or
   hidden for every window with View › Bookmarks Bar or the menu's
   Bookmarks Bar (Ctrl+Shift+B) and in Preferences (`showBookmarksBar`, as
-  air/OS's); not in pop-ups and web apps. Not yet: dragging buttons and
-  tabs onto it, and site icons on its buttons. Test:
-  `kit/ui/steps/bar.txt` (GNOME) and `bar-kde.txt`.
+  air/OS's); not in pop-ups and web apps. Buttons show their site's icon
+  (WebKit's icon database, `Browser::siteIcon`). Drag and drop, as
+  air/OS's: a button dragged along the bar moves there, or into a folder
+  when dropped on the folder's middle half; a tab, a link or an address
+  dropped on the bar is bookmarked there (a page already bookmarked moves
+  there); an accent line marks where it goes. Tests:
+  `kit/ui/steps/bar.txt` (GNOME) and `bar-kde.txt`; `dnd.txt` and
+  `dnd-kde.txt` (profile `dnd-profile.json`) for icons and dragging.
 - **The File menu's** extras, as air/OS's (GNOME: the main menu; KDE:
   File): **Open File…** (Ctrl+O, in a new tab), **Import Bookmarks and
   History…** (`core/BookmarkIO`: Netscape bookmarks HTML from any browser,

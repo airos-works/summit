@@ -3983,15 +3983,13 @@ void Browser::bookmarksEdited(bool byExtension)
         fPages->refresh(summit::kBookmarksPage);
 }
 
-void Browser::updateIcon(Tab& tab)
+namespace {
+// The largest icon up to 64 pixels, else the smallest.
+Icon BestIcon(WebKitImageList* icons)
 {
-    tab.fIcon = {};
-    if (!tab.fView)
-        return;
-    WebKitImageList* icons = webkit_web_view_get_page_icons(tab.fView);
+    Icon icon;
     if (!icons)
-        return;
-    // The largest icon up to 64 pixels, else the smallest.
+        return icon;
     WebKitImage* best = nullptr;
     for (guint i = 0; i < webkit_image_list_get_length(icons); ++i) {
         WebKitImage* image = webkit_image_list_get(icons, i);
@@ -4005,18 +4003,105 @@ void Browser::updateIcon(Tab& tab)
         }
     }
     if (!best)
-        return;
+        return icon;
     // The image's own bytes (transfer none): unreferencing them freed them
     // under the image, which later unreferenced them again (#561).
     GBytes* bytes = webkit_image_as_bytes(best);
     if (!bytes)
-        return;
+        return icon;
     gsize size = 0;
     auto* data = static_cast<const uint8_t*>(g_bytes_get_data(bytes, &size));
-    tab.fIcon.width = webkit_image_get_width(best);
-    tab.fIcon.height = webkit_image_get_height(best);
-    tab.fIcon.stride = webkit_image_get_stride(best);
-    tab.fIcon.pixels.assign(data, data + size);
+    icon.width = webkit_image_get_width(best);
+    icon.height = webkit_image_get_height(best);
+    icon.stride = webkit_image_get_stride(best);
+    icon.pixels.assign(data, data + size);
+    return icon;
+}
+}
+
+void Browser::updateIcon(Tab& tab)
+{
+    tab.fIcon = {};
+    if (!tab.fView)
+        return;
+    tab.fIcon = BestIcon(webkit_web_view_get_page_icons(tab.fView));
+    // A bookmarks bar button of this page shows it too.
+    if (!tab.fPrivate && !tab.fIcon.empty()) {
+        if (auto known = fSiteIcons.find(tab.fUrl); known != fSiteIcons.end() && known->second.empty()) {
+            known->second = tab.fIcon;
+            siteIconsArrived();
+        }
+    }
+}
+
+const Icon& Browser::siteIcon(const std::string& url)
+{
+    if (auto known = fSiteIcons.find(url); known != fSiteIcons.end())
+        return known->second;
+    auto& icon = fSiteIcons[url]; // empty while asked, and if there is none
+    if (fSiteIcons.size() > 2000 || !summit::IsBookmarkableURL(url) || !fSession)
+        return icon;
+    auto* database = webkit_website_data_manager_get_favicon_database(webkit_network_session_get_website_data_manager(fSession));
+    if (!database)
+        return icon;
+    struct Asked {
+        Browser* browser;
+        std::string url;
+    };
+    webkit_favicon_database_get_page_icons(database, url.c_str(), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<Asked> asked(static_cast<Asked*>(data));
+        WebKitImageList* icons = webkit_favicon_database_get_page_icons_finish(WEBKIT_FAVICON_DATABASE(source), result, nullptr);
+        if (!icons)
+            return;
+        auto icon = BestIcon(icons);
+        g_object_unref(icons);
+        auto known = asked->browser->fSiteIcons.find(asked->url);
+        if (icon.empty() || known == asked->browser->fSiteIcons.end())
+            return;
+        known->second = std::move(icon);
+        asked->browser->siteIconsArrived();
+    }, new Asked { this, url });
+    return icon;
+}
+
+// Icons arrive one by one: the bars are made again once, a moment later.
+void Browser::siteIconsArrived()
+{
+    if (fSiteIconsSource)
+        return;
+    fSiteIconsSource = g_timeout_add(150, [](gpointer data) -> gboolean {
+        auto* browser = static_cast<Browser*>(data);
+        browser->fSiteIconsSource = 0;
+        for (auto& window : browser->windows()) {
+            if (window->delegate())
+                window->delegate()->bookmarksChanged();
+        }
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
+std::string Browser::dropOnBookmarksBar(int64_t id, const std::string& url, const std::string& title, int64_t folder, size_t index)
+{
+    int64_t moving = id;
+    if (!moving) {
+        if (!summit::IsBookmarkableURL(url))
+            return "This page cannot be bookmarked.";
+        if (const auto* existing = fProfile.bookmarks.FindURL(url))
+            moving = existing->id;
+    }
+    if (moving) {
+        if (!fProfile.bookmarks.Move(moving, folder, index))
+            return {};
+    } else {
+        summit::PageRecord page;
+        page.url = url;
+        page.title = title.empty() ? url : title;
+        if (!fProfile.bookmarks.Add(page, folder, index, std::time(nullptr)))
+            return "Summit's bookmarks are full.";
+    }
+    saveProfile();
+    bookmarksEdited();
+    return {};
 }
 
 void Browser::showLoadError(Tab& tab, const char* uri, GError* error)

@@ -987,6 +987,15 @@ public:
     // bookmark into Other Bookmarks; New Folder… makes a folder in a folder
     // (the bar's, or a folder on it). What happened, for the user.
     std::string removeFromBookmarksBar(int64_t id);
+    // Drag and drop on the bookmarks bar, as air/OS's: a bookmark (id) moved,
+    // or a page (url, title) dropped, into folder before its child at index
+    // (kBookmarkEnd: the end). A page already bookmarked moves there. An
+    // error to show, or empty.
+    std::string dropOnBookmarksBar(int64_t id, const std::string& url, const std::string& title, int64_t folder, size_t index);
+    // A page's site icon for the bookmarks bar (as air/OS's): from WebKit's
+    // icon database, looked up once a page. Empty until known; when one
+    // arrives, the windows' bookmarksChanged() shows it.
+    const Icon& siteIcon(const std::string& url);
     std::string newBookmarkFolder(int64_t parent, const std::string& name);
     // Edit Bookmark… (Bookmarks menu, the bar's menu), as air/OS's
     // BookmarkEditor: a bookmark's or folder's fields, and the folders it can
@@ -1212,6 +1221,9 @@ private:
     static std::optional<std::string> torAddress(const std::string& text);
     void handlePermission(Tab&, WebKitPermissionRequest*);
     void updateIcon(Tab&);
+    std::map<std::string, Icon> fSiteIcons;
+    guint fSiteIconsSource = 0;
+    void siteIconsArrived();
     void changed(Tab&, unsigned changes);
     void endPrivateBrowsing();
     void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index);

@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "core/BookmarkQueries.h"
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
 
@@ -41,6 +42,10 @@ Browser& browser()
 {
     return Browser::shared();
 }
+
+// The bookmark a bookmarks bar button drag carries (0: none), so a drop on a
+// bar moves it rather than adding its page again.
+int64_t sDraggedBookmark = 0;
 
 GdkTexture* IconTexture(const summit::desktop::Icon& icon)
 {
@@ -783,6 +788,63 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fBookmarksScroll), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fBookmarksScroll), fBookmarksBox);
     gtk_widget_set_hexpand(fBookmarksScroll, TRUE);
+    {
+        // Pages, links, tabs and the bar's own buttons dropped on the bar
+        // (as air/OS's): before a button, or into a folder's middle half.
+        static bool styled = false;
+        if (!styled) {
+            styled = true;
+            auto* provider = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(provider,
+                ".summit-drop-before { box-shadow: inset 2px 0 @accent_color; }"
+                ".summit-drop-after { box-shadow: inset -2px 0 @accent_color; }"
+                ".summit-drop-into { background: alpha(@accent_color, 0.25); }");
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(provider);
+        }
+        auto* drop = gtk_drop_target_new(G_TYPE_INVALID, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
+        GType types[] = { ADW_TYPE_TAB_PAGE, G_TYPE_STRING };
+        gtk_drop_target_set_gtypes(drop, types, G_N_ELEMENTS(types));
+        auto motion = +[](GtkDropTarget* target, double x, double, BrowserWindow* self) -> GdkDragAction {
+            auto where = self->barDropAt(x);
+            self->markBarDrop(&where);
+            GdkDrop* drop = gtk_drop_target_get_current_drop(target);
+            // A tab's drag only offers to move it (the tab goes back to its place).
+            return drop && (gdk_drop_get_actions(drop) & GDK_ACTION_COPY) ? GDK_ACTION_COPY : GDK_ACTION_MOVE;
+        };
+        g_signal_connect(drop, "enter", G_CALLBACK(motion), this);
+        g_signal_connect(drop, "motion", G_CALLBACK(motion), this);
+        g_signal_connect(drop, "leave", G_CALLBACK(+[](GtkDropTarget*, BrowserWindow* self) { self->markBarDrop(nullptr); }), this);
+        g_signal_connect(drop, "drop", G_CALLBACK(+[](GtkDropTarget*, const GValue* value, double x, double, BrowserWindow* self) -> gboolean {
+            const auto where = self->barDropAt(x);
+            self->markBarDrop(nullptr);
+            int64_t id = 0;
+            std::string url;
+            std::string title;
+            if (G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE)) {
+                Tab* tab = self->tabForPage(ADW_TAB_PAGE(g_value_get_object(value)));
+                if (!tab || tab->isPrivate())
+                    return FALSE;
+                url = tab->url();
+                title = tab->title();
+            } else if (G_VALUE_HOLDS(value, G_TYPE_STRING) && g_value_get_string(value)) {
+                id = sDraggedBookmark;
+                if (!id) {
+                    // A link or an address: its first line.
+                    url = g_value_get_string(value);
+                    url = url.substr(0, url.find_first_of("\r\n"));
+                    url.erase(0, url.find_first_not_of(" \t"));
+                    url.erase(url.find_last_not_of(" \t") + 1);
+                }
+            } else
+                return FALSE;
+            if (const auto message = browser().dropOnBookmarksBar(id, url, title, where.folder, where.index); !message.empty())
+                self->toast(message);
+            return TRUE;
+        }), this);
+        gtk_widget_add_controller(fBookmarksScroll, GTK_EVENT_CONTROLLER(drop));
+    }
     {
         // The secondary button on a separator or the bar's empty space (a
         // button's own gesture takes its clicks): their menus, as air/OS's.
@@ -3973,7 +4035,17 @@ void BrowserWindow::updateBookmarksBar()
             g_object_unref(menu);
         } else {
             button = gtk_button_new();
-            gtk_button_set_child(GTK_BUTTON(button), label);
+            // Its site's icon, as air/OS's bar shows.
+            auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+            if (GdkTexture* texture = IconTexture(browser().siteIcon(item.url))) {
+                auto* image = gtk_image_new_from_paintable(GDK_PAINTABLE(texture));
+                g_object_unref(texture);
+                gtk_image_set_pixel_size(GTK_IMAGE(image), 16);
+                gtk_box_append(GTK_BOX(box), image);
+            } else
+                gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name("web-browser-symbolic"));
+            gtk_box_append(GTK_BOX(box), label);
+            gtk_button_set_child(GTK_BUTTON(button), box);
             gtk_widget_set_tooltip_text(button, (title + "\n" + item.url).c_str());
             gtk_actionable_set_action_name(GTK_ACTIONABLE(button), "win.open-bookmark");
             gtk_actionable_set_action_target_value(GTK_ACTIONABLE(button), g_variant_new_string(item.url.c_str()));
@@ -4001,6 +4073,27 @@ void BrowserWindow::updateBookmarksBar()
                 self->showBookmarkMenu(widget, *node, x, y);
         }), this);
         gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(clicks));
+        // Dragged: to another place on the bar or into a folder (its
+        // address elsewhere, as a link).
+        auto* drag = gtk_drag_source_new();
+        gtk_drag_source_set_actions(drag, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
+        g_object_set_data(G_OBJECT(drag), "summit-bookmark", GSIZE_TO_POINTER(static_cast<gsize>(item.id)));
+        g_signal_connect(drag, "prepare", G_CALLBACK(+[](GtkDragSource* source, double, double, gpointer) -> GdkContentProvider* {
+            const auto id = static_cast<int64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(source), "summit-bookmark")));
+            const auto* node = browser().profile().bookmarks.Find(id);
+            if (!node)
+                return nullptr;
+            return gdk_content_provider_new_typed(G_TYPE_STRING, (node->folder ? node->title : node->url).c_str());
+        }), nullptr);
+        g_signal_connect(drag, "drag-begin", G_CALLBACK(+[](GtkDragSource* source, GdkDrag*, gpointer) {
+            sDraggedBookmark = static_cast<int64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(source), "summit-bookmark")));
+            auto* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(source));
+            GdkPaintable* paintable = gtk_widget_paintable_new(widget);
+            gtk_drag_source_set_icon(source, paintable, 0, 0);
+            g_object_unref(paintable);
+        }), nullptr);
+        g_signal_connect(drag, "drag-end", G_CALLBACK(+[](GtkDragSource*, GdkDrag*, gboolean, gpointer) { sDraggedBookmark = 0; }), nullptr);
+        gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(drag));
         gtk_box_append(GTK_BOX(fBookmarksBox), button);
     }
     // » : the whole bar as a menu (what is cut off is at its end).
@@ -4024,6 +4117,47 @@ void BrowserWindow::updateBookmarksBar()
     g_object_unref(part);
     gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(fBookmarksOverflow), G_MENU_MODEL(all));
     g_object_unref(all);
+}
+
+BrowserWindow::BarDrop BrowserWindow::barDropAt(double x) const
+{
+    // As air/OS's BookmarksBar::DropIndex: before the first button whose
+    // middle is right of x, into a folder in its middle half, else the end.
+    BarDrop where { summit::kBookmarksBarFolder, summit::kBookmarkEnd, nullptr, nullptr };
+    const auto& bar = browser().profile().bookmarks.Bar();
+    size_t index = 0;
+    GtkWidget* last = nullptr;
+    for (GtkWidget* child = gtk_widget_get_first_child(fBookmarksBox); child; child = gtk_widget_get_next_sibling(child)) {
+        const char* id = static_cast<const char*>(g_object_get_data(G_OBJECT(child), "summit-bookmark-id"));
+        graphene_rect_t bounds;
+        if (!id || !gtk_widget_compute_bounds(child, fBookmarksScroll, &bounds))
+            continue;
+        last = child;
+        const float left = bounds.origin.x, width = bounds.size.width;
+        const auto* node = index < bar.children.size() ? &bar.children[index] : nullptr;
+        if (x <= left + width) {
+            if (node && node->folder && !summit::IsBookmarkQueryURL(node->url) && x > left + width / 4 && x < left + width * 3 / 4)
+                return { node->id, summit::kBookmarkEnd, child, "summit-drop-into" };
+            if (x < left + width / 2)
+                return { summit::kBookmarksBarFolder, index, child, "summit-drop-before" };
+            GtkWidget* next = gtk_widget_get_next_sibling(child);
+            return { summit::kBookmarksBarFolder, index + 1, next ? next : child, next ? "summit-drop-before" : "summit-drop-after" };
+        }
+        ++index;
+    }
+    where.target = last;
+    where.mark = last ? "summit-drop-after" : nullptr;
+    return where;
+}
+
+void BrowserWindow::markBarDrop(const BarDrop* where)
+{
+    for (GtkWidget* child = gtk_widget_get_first_child(fBookmarksBox); child; child = gtk_widget_get_next_sibling(child)) {
+        for (const char* mark : { "summit-drop-before", "summit-drop-after", "summit-drop-into" })
+            gtk_widget_remove_css_class(child, mark);
+    }
+    if (where && where->target && where->mark)
+        gtk_widget_add_css_class(where->target, where->mark);
 }
 
 void BrowserWindow::showBookmarkMenu(GtkWidget* button, const summit::BookmarkNode& node, double x, double y)

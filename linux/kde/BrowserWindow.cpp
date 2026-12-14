@@ -5,6 +5,7 @@
 #include "common/Secrets.h"
 
 #include "WebViewWidget.h"
+#include "core/BookmarkQueries.h"
 #include "core/Address.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
@@ -151,6 +152,8 @@ private:
 
 // A tab's drag from the strip: "window:tab".
 constexpr auto kTabMime = "application/x-summit-tab";
+// A bookmarks bar button's drag: its bookmark's id.
+constexpr auto kBookmarkMime = "application/x-summit-bookmark";
 
 namespace {
 
@@ -302,6 +305,12 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_bookmarksBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_bookmarksBar->setIconSize(QSize(16, 16));
     m_bookmarksBar->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_bookmarksBar->setAcceptDrops(true);
+    m_bookmarksBar->installEventFilter(this);
+    m_barMark = new QWidget(m_bookmarksBar);
+    m_barMark->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_barMark->setAutoFillBackground(true);
+    m_barMark->hide();
     // The secondary button: the bookmark's or folder's menu, as air/OS's.
     connect(m_bookmarksBar, &QToolBar::customContextMenuRequested, this, [this](const QPoint& where) {
         QAction* action = m_bookmarksBar->actionAt(where);
@@ -2196,6 +2205,150 @@ Tab* BrowserWindow::draggedTab(const QMimeData* data) const
     return m_model->find(parts[1].toULongLong());
 }
 
+bool BrowserWindow::barDragEvent(QObject* object, QEvent* event)
+{
+    const QVariant id = object->property("summitBookmarkId");
+    if (!id.isValid() || (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseMove))
+        return false;
+    auto* mouse = static_cast<QMouseEvent*>(event);
+    auto* widget = static_cast<QWidget*>(object);
+    if (event->type() == QEvent::MouseButtonPress) {
+        if (mouse->button() == Qt::LeftButton)
+            m_barPress = widget->mapTo(m_bookmarksBar, mouse->position().toPoint());
+        return false;
+    }
+    if (!(mouse->buttons() & Qt::LeftButton) || m_barPress.isNull()
+        || (widget->mapTo(m_bookmarksBar, mouse->position().toPoint()) - m_barPress).manhattanLength() < QApplication::startDragDistance())
+        return false;
+    m_barPress = {};
+    const auto* node = browser().profile().bookmarks.Find(id.toLongLong());
+    if (!node)
+        return false;
+    auto* drag = new QDrag(widget);
+    auto* data = new QMimeData;
+    data->setData(QString::fromLatin1(kBookmarkMime), QByteArray::number(static_cast<qlonglong>(node->id)));
+    if (!node->folder && !node->separator) {
+        data->setUrls({ QUrl(qt(node->url)) });
+        data->setText(qt(node->url));
+    }
+    drag->setMimeData(data);
+    drag->setPixmap(widget->grab());
+    if (auto* button = qobject_cast<QToolButton*>(widget))
+        button->setDown(false);
+    drag->exec(Qt::CopyAction | Qt::MoveAction);
+    return true;
+}
+
+BrowserWindow::BarDrop BrowserWindow::barDropAt(QPoint point) const
+{
+    // As air/OS's BookmarksBar::DropIndex: before the first button whose
+    // middle is right of the point, into a folder in its middle half, else the end.
+    const auto& bar = browser().profile().bookmarks.Bar();
+    BarDrop where { summit::kBookmarksBarFolder, summit::kBookmarkEnd, {} };
+    size_t index = 0;
+    QRect last;
+    for (QAction* action : m_bookmarksBar->actions()) {
+        if (!action->data().isValid() || !action->isVisible())
+            continue;
+        QWidget* widget = m_bookmarksBar->widgetForAction(action);
+        if (!widget || !widget->isVisible())
+            continue;
+        const QRect rect = widget->geometry();
+        last = rect;
+        const auto* node = index < bar.children.size() ? &bar.children[index] : nullptr;
+        if (point.x() <= rect.right()) {
+            if (node && node->folder && !summit::IsBookmarkQueryURL(node->url) && point.x() > rect.left() + rect.width() / 4
+                && point.x() < rect.right() - rect.width() / 4)
+                return { node->id, summit::kBookmarkEnd, rect };
+            const bool before = point.x() < rect.center().x();
+            const int x = before ? rect.left() - 1 : rect.right();
+            return { summit::kBookmarksBarFolder, before ? index : index + 1, QRect(x, rect.top(), 2, rect.height()) };
+        }
+        ++index;
+    }
+    if (!last.isNull())
+        where.mark = QRect(last.right(), last.top(), 2, last.height());
+    return where;
+}
+
+bool BrowserWindow::barDropEvent(QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::DragEnter:
+    case QEvent::DragMove:
+    case QEvent::Drop: {
+        auto* drop = static_cast<QDropEvent*>(event);
+        const QMimeData* data = drop->mimeData();
+        const bool bookmark = data && data->hasFormat(QString::fromLatin1(kBookmarkMime));
+        Tab* tab = nullptr;
+        if (data && data->hasFormat(QString::fromLatin1(kTabMime))) {
+            // A tab of any window.
+            const auto parts = data->data(QString::fromLatin1(kTabMime)).split(':');
+            for (auto& window : browser().windows()) {
+                if (parts.size() == 2 && window->id() == parts[0].toULongLong())
+                    tab = window->find(parts[1].toULongLong());
+            }
+        }
+        const bool page = data && (data->hasUrls() || data->hasText());
+        if (!bookmark && !tab && !page) {
+            m_barMark->hide();
+            return false;
+        }
+        const auto where = barDropAt(drop->position().toPoint());
+        if (event->type() != QEvent::Drop) {
+            if (!where.mark.isNull()) {
+                m_barMark->setGeometry(where.mark);
+                // A line between buttons; over a folder's middle, a light mark.
+                QPalette mark = m_barMark->palette();
+                QColor accent = palette().color(QPalette::Highlight);
+                accent.setAlpha(where.mark.width() > 2 ? 70 : 255);
+                mark.setColor(QPalette::Window, accent);
+                m_barMark->setPalette(mark);
+                m_barMark->show();
+                m_barMark->raise();
+            }
+            drop->setDropAction(tab ? Qt::MoveAction : Qt::CopyAction);
+            drop->accept();
+            return true;
+        }
+        m_barMark->hide();
+        int64_t id = 0;
+        std::string url, title;
+        if (bookmark)
+            id = data->data(QString::fromLatin1(kBookmarkMime)).toLongLong();
+        else if (tab) {
+            if (tab->isPrivate()) {
+                drop->ignore();
+                return true;
+            }
+            url = tab->url();
+            title = tab->title();
+            // The strip showed another tab while this one was dragged.
+            const uint64_t window = tab->window().id(), shown = tab->id();
+            QTimer::singleShot(0, this, [window, shown] {
+                for (auto& each : browser().windows()) {
+                    if (each->id() == window)
+                        if (Tab* again = each->find(shown))
+                            each->select(*again);
+                }
+            });
+        } else {
+            url = (data->hasUrls() && !data->urls().isEmpty() ? data->urls().first().toString() : data->text().section(QLatin1Char('\n'), 0, 0)).trimmed().toStdString();
+        }
+        if (const auto message = browser().dropOnBookmarksBar(id, url, title, where.folder, where.index); !message.empty())
+            statusBar()->showMessage(qt(message), 4000);
+        drop->setDropAction(tab ? Qt::MoveAction : Qt::CopyAction);
+        drop->accept();
+        return true;
+    }
+    case QEvent::DragLeave:
+        m_barMark->hide();
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool BrowserWindow::tileDropEvent(QEvent* event)
 {
     switch (event->type()) {
@@ -2265,6 +2418,10 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
     if (object == m_stack && m_tileDrop)
         if (tileDropEvent(event))
             return true;
+    if (object == m_bookmarksBar && barDropEvent(event))
+        return true;
+    if (barDragEvent(object, event))
+        return true;
     if (object == m_autoFillHost && m_autoFill && m_autoFill->isVisible() && event->type() == QEvent::KeyPress) {
         auto* key = static_cast<QKeyEvent*>(event);
         const int count = m_autoFill->count(), row = m_autoFill->currentRow();
@@ -3217,7 +3374,12 @@ void BrowserWindow::updateBookmarksBar()
     for (const auto& item : bar.children) {
         if (item.separator) {
             // Its menu: Delete Separator.
-            m_bookmarksBar->addSeparator()->setData(QVariant::fromValue<qlonglong>(item.id));
+            auto* separator = m_bookmarksBar->addSeparator();
+            separator->setData(QVariant::fromValue<qlonglong>(item.id));
+            if (auto* widget = m_bookmarksBar->widgetForAction(separator)) {
+                widget->setProperty("summitBookmarkId", QVariant::fromValue<qlonglong>(item.id));
+                widget->installEventFilter(this);
+            }
             continue;
         }
         const QString title = QString::fromStdString(item.title.empty() ? (item.folder ? "Untitled Folder" : summit::ShortAddress(item.url)) : item.title);
@@ -3230,16 +3392,22 @@ void BrowserWindow::updateBookmarksBar()
             action->setIcon(QIcon::fromTheme(QStringLiteral("folder")));
             action->setData(QVariant::fromValue<qlonglong>(item.id));
             m_bookmarksBar->addAction(action);
-            if (auto* button = qobject_cast<QToolButton*>(m_bookmarksBar->widgetForAction(action)))
+            if (auto* button = qobject_cast<QToolButton*>(m_bookmarksBar->widgetForAction(action))) {
                 button->setPopupMode(QToolButton::InstantPopup);
+                button->setAcceptDrops(false);
+            }
         } else {
             const std::string url = item.url;
             auto* action = m_bookmarksBar->addAction(shortTitle, this, [open, url] { open(url); });
             action->setToolTip(title + QStringLiteral("\n") + QString::fromStdString(url));
             action->setData(QVariant::fromValue<qlonglong>(item.id));
-            // A middle click: a new tab.
+            // Its site's icon, as air/OS's bar shows.
+            const auto& icon = browser().siteIcon(url);
+            action->setIcon(icon.empty() ? QIcon::fromTheme(QStringLiteral("text-html")) : iconFor(icon));
+            // A middle click: a new tab; dragged: elsewhere on the bar or into a folder.
             if (auto* button = m_bookmarksBar->widgetForAction(action)) {
                 button->setProperty("summitBookmarkURL", QString::fromStdString(url));
+                button->setProperty("summitBookmarkId", QVariant::fromValue<qlonglong>(item.id));
                 button->installEventFilter(this);
             }
         }
