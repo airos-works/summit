@@ -79,12 +79,6 @@ int64_t Now()
     return static_cast<int64_t>(std::time(nullptr));
 }
 
-std::vector<summit::PageRecord> BookmarkPages()
-{
-    std::vector<summit::PageRecord> pages = gProfile.bookmarks.Pages();
-    return pages;
-}
-
 } // namespace
 
 #define SUMMIT_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_core_SummitCore_##name
@@ -214,7 +208,7 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
 {
     std::lock_guard lock(gLock);
     std::string text = ToString(env, typed);
-    auto matches = summit::MatchAddress(gProfile.history, BookmarkPages(), text, Now(),
+    auto matches = summit::MatchAddress(gProfile.history, gProfile.bookmarks.Pages(), text, Now(),
         static_cast<size_t>(limit), complete);
     json engines = json::array();
     if (!gProfile.bookmarks.ResolveKeyword(text)) {

@@ -3,8 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <map>
-#include <unordered_map>
+#include <functional>
 
 namespace summit {
 namespace {
@@ -103,9 +102,34 @@ struct SearchText : Parts {
     }
 };
 
+// Each scan sees at most one key per input page. Store 1-based indices into
+// the result vector instead of allocating a hash node for every matching URL.
+// Allocate on first hit, with at least one empty slot per two possible keys.
+class MatchIndex {
+public:
+    explicit MatchIndex(size_t pages) : fCapacity(pages + pages / 2 + 1) {}
+
+    template<class KeyAt>
+    size_t FindOrAdd(std::string_view key, size_t count, KeyAt keyAt)
+    {
+        if (fSlots.empty()) fSlots.resize(fCapacity);
+        auto slot = std::hash<std::string_view>{}(key) % fCapacity;
+        while (auto index = fSlots[slot]) {
+            if (keyAt(index - 1) == key) return index - 1;
+            if (++slot == fCapacity) slot = 0;
+        }
+        fSlots[slot] = count + 1;
+        return count;
+    }
+
+private:
+    size_t fCapacity;
+    std::vector<size_t> fSlots;
+};
+
 class InlineCompletion {
 public:
-    InlineCompletion(std::string_view typed, bool enabled) : fTyped(typed)
+    InlineCompletion(std::string_view typed, bool enabled, size_t pages) : fTyped(typed), fIndex(pages)
     {
         if (!enabled || typed.empty() || typed.size() > 2048
             || std::any_of(typed.begin(), typed.end(), [](unsigned char c) { return std::isspace(c); })) return;
@@ -143,38 +167,56 @@ public:
             fCompletion = shown;
             fCompletion.append(text.path, 0, end);
         }
-        auto& group = fGroups[fCompletion];
+        const auto index = fIndex.FindOrAdd(fCompletion, fGroups.size(), [&](size_t i) { return Key(fGroups[i]); });
+        if (index == fGroups.size()) {
+            fGroups.push_back({fKeys.size(), fCompletion.size()});
+            fKeys += fCompletion;
+        }
+        auto& group = fGroups[index];
         group.weight += weight;
         if (weight > group.best) {
             group.best = weight;
-            group.url = text.scheme;
-            group.url += text.authority;
-            group.url.append(fCompletion, shown.size());
+            group.https = text.scheme == "https://";
+            group.restoreWWW = shown.size() != text.authority.size();
         }
     }
 
     Autofill Result() const
     {
-        decltype(fGroups)::const_iterator winner = fGroups.end();
-        for (auto it = fGroups.begin(); it != fGroups.end(); ++it) {
-            if (winner == fGroups.end() || it->second.weight > winner->second.weight
-                || (it->second.weight == winner->second.weight && it->first.size() < winner->first.size()))
-                winner = it;
+        // The old ordered map broke equal-weight, equal-length ties lexically.
+        const Group* winner = nullptr;
+        for (const auto& group : fGroups) {
+            if (!winner || group.weight > winner->weight
+                || (group.weight == winner->weight && (group.length < winner->length
+                    || (group.length == winner->length && Key(group) < Key(*winner)))))
+                winner = &group;
         }
-        if (winner == fGroups.end() || winner->first.size() <= fWanted.size()) return {};
-        return {std::string(fTyped) + winner->first.substr(fWanted.size()), winner->second.url};
+        if (!winner || winner->length <= fWanted.size()) return {};
+        const auto key = Key(*winner);
+        std::string url = winner->https ? "https://" : "http://";
+        if (winner->restoreWWW) url += "www.";
+        url += key;
+        return {std::string(fTyped).append(key.substr(fWanted.size())), std::move(url)};
     }
 
 private:
     struct Group {
+        size_t start, length;
         double weight = 0, best = -1;
-        std::string url;
+        bool https = false, restoreWWW = false;
     };
+    // Offsets remain valid when appending another completion reallocates fKeys.
+    std::string_view Key(const Group& group) const
+    {
+        return std::string_view(fKeys).substr(group.start, group.length);
+    }
     std::string_view fTyped, fScheme;
     std::string fWanted, fCompletion;
     size_t fSlash = std::string::npos;
     bool fWWW = false;
-    std::map<std::string, Group> fGroups;
+    MatchIndex fIndex;
+    std::string fKeys;
+    std::vector<Group> fGroups;
 };
 
 struct RankedPage {
@@ -204,13 +246,14 @@ double MatchWeight(SearchText& text, const std::string& title, const std::vector
 AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
     std::string_view typed, int64_t now, size_t limit, bool complete)
 {
-    InlineCompletion inlineCompletion(typed, complete);
+    const auto total = history.size() + bookmarks.size();
+    InlineCompletion inlineCompletion(typed, complete, total);
     const auto words = limit ? Words(typed) : std::vector<std::string>{};
     if (words.empty() && !inlineCompletion.Active()) return {};
 
     SearchText text;
     std::vector<RankedPage> matches;
-    std::unordered_map<std::string_view, size_t> seen;
+    MatchIndex seen(total);
     const auto scan = [&](const std::vector<PageRecord>& pages, Suggestion::Kind kind) {
         for (const auto& page : pages) {
             if (!text.Set(page, inlineCompletion.NeedsPath())) continue;
@@ -219,11 +262,13 @@ AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::v
             if (words.empty()) continue;
             const double score = weight * MatchWeight(text, page.title, words);
             if (!score) continue;
-            if (seen.empty()) seen.reserve(history.size() + bookmarks.size());
-            const auto [it, inserted] = seen.try_emplace(page.url, matches.size());
-            if (inserted) matches.push_back({&page, &page.title, kind, score, matches.size()});
-            else {
-                auto& row = matches[it->second];
+            const auto index = seen.FindOrAdd(page.url, matches.size(), [&](size_t i) -> std::string_view {
+                return matches[i].page->url;
+            });
+            if (index == matches.size()) {
+                matches.push_back({&page, &page.title, kind, score, matches.size()});
+            } else {
+                auto& row = matches[index];
                 row.score += score;
                 if (kind == Suggestion::Kind::Bookmark) row.kind = kind;
                 if (row.title->empty()) row.title = &page.title;

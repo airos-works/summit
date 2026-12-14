@@ -511,6 +511,13 @@ int main()
         CHECK(combined.fill.text == "zone.example/" && combined.pages.size() == 2);
         CHECK(combined.pages[0].title == "Saved" && combined.pages[0].kind == Suggestion::Kind::Bookmark);
         CHECK(combined.pages[1].url == tied[0].url);
+        // Completion ties use the lexical key, suggestions retain input order.
+        auto lexical = MatchAddress({{"https://zoom.test/", "", now}, {"http://www.ZONE.test/Path", "", now}},
+            {}, "Zo", now, 1, true);
+        CHECK(lexical.fill.text == "Zone.test/" && lexical.fill.url == "http://www.zone.test/");
+        CHECK(lexical.pages.size() == 1 && lexical.pages.front().url == "https://zoom.test/");
+        auto path = MatchAddress({}, {{"https://www.zone.test/Upper/Leaf", "Bookmark"}}, "zone.test/u", now, 8, true);
+        CHECK(path.fill.text == "zone.test/upper/" && path.fill.url == "https://www.zone.test/Upper/");
         CHECK(ShortAddress("https://www.pulsetasmania.com/") == "pulsetasmania.com");
         CHECK(ShortAddress("https://GitHub.com/jmgasper/Summit") == "github.com/jmgasper/Summit");
         CHECK(ShortAddress("summit:history") == "summit:history");

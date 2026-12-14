@@ -211,7 +211,7 @@ private:
     void showPasswordMenu();
     void updateTabLayout();
     void updateTab(summit::desktop::Tab&);
-    void updateSuggestions(const QString& text);
+    std::string updateSuggestions(const QString& text, bool complete);
     void acceptSuggestion();
     void hideSuggestions();
     void activateAddress();

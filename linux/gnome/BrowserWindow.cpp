@@ -1096,12 +1096,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         bool forward = text.size() > self->fTypedAddress.size() && text.compare(0, self->fTypedAddress.size(), self->fTypedAddress) == 0
             && gtk_editable_get_position(editable) == static_cast<int>(g_utf8_strlen(text.c_str(), -1));
         self->fTypedAddress = text;
-        self->updateSuggestions();
-        if (!forward || text.empty())
-            return;
-        auto& profile = browser().profile();
-        auto fill = summit::AutofillAddress(profile.history, profile.bookmarks.Pages(), text, std::time(nullptr));
-        if (fill.Empty() || fill.text.size() <= text.size())
+        auto completed = self->updateSuggestions(forward);
+        if (completed.size() <= text.size())
             return;
         // Idle: GtkText is still inside its insertion.
         struct Fill { BrowserWindow* self; std::string text; long typed; };
@@ -1116,7 +1112,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 self->fSettingAddress = false;
             }
             delete fill;
-        }, new Fill { self, fill.text, g_utf8_strlen(text.c_str(), -1) });
+        }, new Fill { self, std::move(completed), g_utf8_strlen(text.c_str(), -1) });
     }), this);
     auto* addressKeys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(addressKeys, GTK_PHASE_CAPTURE);
@@ -3134,7 +3130,7 @@ void BrowserWindow::activateAddress()
         gtk_widget_grab_focus(tabContainer(*tab));
 }
 
-void BrowserWindow::updateSuggestions()
+std::string BrowserWindow::updateSuggestions(bool complete)
 {
     auto* list = GTK_LIST_BOX(fSuggestionList);
     gtk_list_box_remove_all(list);
@@ -3142,10 +3138,10 @@ void BrowserWindow::updateSuggestions()
     if (summit::Trim(text).empty() || !addressHasFocus()) {
         hideSuggestions();
         if (summit::Trim(text).empty())
-            return;
+            return {};
     }
     auto& profile = browser().profile();
-    auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), text, std::time(nullptr), 8, false);
+    auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), text, std::time(nullptr), 8, complete);
     // The search for the text first, as other browsers do.
     auto addRow = [list](const std::string& title, const std::string& detail, const std::string& url, const char* icon) {
         auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -3189,6 +3185,7 @@ void BrowserWindow::updateSuggestions()
     gtk_widget_set_size_request(fSuggestions, gtk_widget_get_width(fAddress), -1);
     if (addressHasFocus())
         gtk_popover_popup(GTK_POPOVER(fSuggestions));
+    return std::move(matches.fill.text);
 }
 
 // GTK 4 gives the focus to the entry's text widget, not to the entry.

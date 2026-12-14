@@ -167,7 +167,7 @@ private:
     void updatePasswords();
     void showPasswordMenu();
     void updateTabPage(summit::desktop::Tab&);
-    void updateSuggestions();
+    std::string updateSuggestions(bool complete);
     void hideSuggestions();
     bool addressHasFocus() const;
     void activateAddress();

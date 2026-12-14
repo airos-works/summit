@@ -846,13 +846,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         m_editingAddress = true;
         bool forward = text.size() > m_typed.size() && text.startsWith(m_typed) && m_address->cursorPosition() == text.size();
         m_typed = text;
-        updateSuggestions(text);
-        if (!forward || text.isEmpty())
-            return;
-        auto& profile = browser().profile();
-        auto fill = summit::AutofillAddress(profile.history, profile.bookmarks.Pages(), text.toStdString(), std::time(nullptr));
-        QString completed = qt(fill.text);
-        if (fill.Empty() || completed.size() <= text.size() || !completed.startsWith(text, Qt::CaseInsensitive))
+        QString completed = qt(updateSuggestions(text, forward));
+        if (completed.size() <= text.size() || !completed.startsWith(text, Qt::CaseInsensitive))
             return;
         m_settingAddress = true;
         m_address->setText(text + completed.mid(text.size()));
@@ -2716,13 +2711,13 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
     return QMainWindow::eventFilter(object, event);
 }
 
-void BrowserWindow::updateSuggestions(const QString& text)
+std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
 {
     m_suggestions->clear();
     QString trimmed = text.trimmed();
     if (trimmed.isEmpty()) {
         hideSuggestions();
-        return;
+        return {};
     }
     auto addItem = [this](const QString& title, const QString& detail, const QString& url, const char* icon) {
         auto* item = new QListWidgetItem(QIcon::fromTheme(QString::fromLatin1(icon)),
@@ -2734,7 +2729,7 @@ void BrowserWindow::updateSuggestions(const QString& text)
     const auto provider = summit::SuggestionSearchEngine(m_model->isTor());
     addItem(trimmed, QStringLiteral("Search %1").arg(qt(provider.name)), qt(provider.URL(trimmed.toStdString())), "edit-find");
     auto& profile = browser().profile();
-    auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), trimmed.toStdString(), std::time(nullptr), 8, false);
+    auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), trimmed.toStdString(), std::time(nullptr), 8, complete && trimmed == text);
     const auto query = trimmed.toStdString();
     if (!profile.bookmarks.ResolveKeyword(query))
         summit::AddOpenTabs(matches, m_model->suggestibleTabs(), query, 8);
@@ -2757,6 +2752,7 @@ void BrowserWindow::updateSuggestions(const QString& text)
     m_suggestions->setGeometry(origin.x(), origin.y(), m_address->width(), rowHeight * m_suggestions->count() + 4);
     if (!m_suggestions->isVisible())
         m_suggestions->show();
+    return std::move(matches.fill.text);
 }
 
 void BrowserWindow::hideSuggestions()
