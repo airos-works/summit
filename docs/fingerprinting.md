@@ -114,11 +114,16 @@ has a Vulkan driver; Hardened mode turns it off, as it does WebGL.
 | System font keywords (`font: menu`, `caption`, ..., unstyled form controls) | a default install's: Noto Sans, 12px (10px for `-webkit-mini-control`), whatever font and size the user chose in Appearance (#535) |
 | `navigator.languages`, `Accept-Language` | the first language only (`en-AU,en;q=0.9` for an `en-AU` user). WebKit already reported one language to scripts; the header used to list them all. Private windows send the same: a generic `en-US` would give sites the wrong language and is itself rare outside the US |
 | `speechSynthesis.getVoices()` | the voices of the user's language (else the default voice) |
-| WebGL `VENDOR`/`RENDERER`, `UNMASKED_*` | "WebKit", "WebKit WebGL", "Apple Inc.", "Apple GPU" (as WebKit reports everywhere) |
-| WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 25 WebGL 1 and 2 extensions, where the GPU has them |
+| WebGL `VENDOR`/`RENDERER` | "WebKit", "WebKit WebGL". WebGL 1 and 2 omit `WEBGL_debug_renderer_info` from the list and decline explicit requests for it. |
+| Performance clocks | A minimum step of 2 ms for `performance.now()`, time origin, frame callbacks and relative event timestamps in protected contexts, including workers. Tor retains its coarser clock. |
+| `history.length` | The number of contiguous same-origin entries visible through the Navigation API, at least one. This leaves the actual back and forward list alone. |
+| `enumerateDevices()` | No anonymous camera or microphone placeholders before access. A site can still request capture and list permitted devices. |
+| Web Audio `baseLatency` | One render quantum at the context's sample rate, independent of the driver's buffer size. |
+| Media Capabilities | Encoding and decoding queries retain codec support and smoothness, with `powerEfficient` false to withhold the hardware acceleration hint. |
+| WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 24 WebGL 1 and 2 extensions, where the GPU has them |
 | WebGPU `GPUAdapterInfo` | empty vendor, architecture, device and description |
 | `navigator.platform`, `navigator.vendor` | the user agent's: a Chrome-on-Windows preset (#123) reports `Win32` and `Google Inc.`, Firefox on macOS `MacIntel` and an empty vendor, Summit's own agent (which says "Macintosh; Intel Haiku") `MacIntel` (#531: `Haiku` contradicted the agent's Mac token) and `Apple Computer, Inc.` (in workers too; also without protection, because they must agree with the user agent anyway) |
-| WebGL limits (#465): `MAX_TEXTURE_SIZE`, `MAX_VIEWPORT_DIMS`, uniform and varying vectors, texture units, point and line ranges, WebGL 2's block, sample and component limits | Safari-on-Apple-silicon values (16384, 1024, 30, 16/32, [1, 511], [1, 1]; WebGL 2 mostly its guaranteed minimums), or the GPU's own where lower |
+| WebGL limits (#465): `MAX_TEXTURE_SIZE`, `MAX_VIEWPORT_DIMS`, uniform and varying vectors, texture units, point and line ranges, WebGL 2's block, sample and component limits | 8192 for 2D textures, cube maps, renderbuffers and viewport dimensions, 256 for 3D textures and array layers, 16 KiB per uniform block with matching combined limits, 4 samples, or the GPU's own where lower |
 | `getShaderPrecisionFormat` (#465) | 127/127/23 for floats and 31/30/0 for integers, every precision |
 | WebGPU features, limits, subgroup sizes (#465) | 9 common features; each limit rounded down to a power of two but not under its default (Chrome's tiers do the same); alignments 256; subgroups 4 to 128 |
 | Generic Sensor API, `devicemotion`, `deviceorientation` | readings rounded as Chromium rounds them: 0.1 m/s², 0.1 °/s, 1 µT, 0.001 of a quaternion, so a sensor's calibration error does not identify the device |
@@ -174,7 +179,7 @@ and `fingerprinters`. The Privacy Report counts "Fingerprinting attempts seen" (
 
 - **Surfaces**: `canvas` (2D `getImageData`, `toDataURL`, `toBlob`,
   `OffscreenCanvas.convertToBlob`, WebGL `readPixels` of the canvas),
-  `webgl` (`UNMASKED_RENDERER_WEBGL`), `audio` (`OfflineAudioContext`
+  `webgl` (`UNMASKED_RENDERER_WEBGL` or a protected request for its extension), `audio` (`OfflineAudioContext`
   rendering), `voices` (`getVoices()`), `hardware`
   (`hardwareConcurrency`). Font probing is not counted: it is layout, with
   no read to hook.
@@ -331,6 +336,64 @@ cool-downs:
   - No change. Off's low run lost Design (2 against 10-21) and Suits; both
     are CSS stages that protection does not touch. On the phone,
     MotionMark varies by more than ±10 % between runs, as on the X399.
+
+## Checking the isolating.org results
+
+[isolating.org](https://isolating.org/) mixes browser guesses into its score.
+To compare builds, use the same machine, network and window size. Start
+each with a fresh normal profile, record the score and the timer row after
+the tests finish, then reload. A short sample that sees no clock tick
+earns no timer credit. A measured 1 ms or 2 ms step earns 8 or 18 points
+of credit because the site guesses Firefox or Firefox strict. Its private
+window guess also gives 8 points of credit on the test VM, even in a normal
+window. Check the individual rows alongside the score.
+
+For a local regression check, serve `tests/fixtures` on the test machine
+with `python3 -m http.server 8190 --bind 127.0.0.1`. In a fresh Summit
+profile visit `http://127.0.0.1:8190/`, then visit
+`http://localhost:8190/fingerprinting-isolation.html` in the same tab.
+Keep the tab visible for the animation samples. Check
+`window.isolation.failures` once `window.isolation.done` is true.
+A missing WebGL context is marked unavailable. Repeat with protection
+off to see the driver's capabilities and the full tab history.
+
+### air/OS x86_64 in QEMU, 14 December 2026
+
+We ran the 33943d8 release and then changed only the WebKit library.
+The live results were 55 three times and 63 once before (mean 57), then
+60 five times after (mean 60). The service rate-limited the next run.
+Only one pair of scoring conditions overlapped on the live page. When
+neither run saw a timer tick, the score fell from 63 to 60. The removed
+three points came from the debug renderer query, which had returned the
+generic “Apple GPU” even on software rendering.
+
+For a separate local comparison, we used the page's `getGPU` once per
+engine, then ran its `getTimerResolution` and `computePrivacyScore` 1,000
+times each with the remaining factors fixed to the live observations.
+These are local samples in a loop, which has different timing from page
+loads. They measure the effect of the scoring rules.
+
+| Timer sample | Release | Changed engine |
+| --- | --- | --- |
+| No tick observed | 63 (951 samples) | 60 (961 samples) |
+| Tick observed | 55 (49 samples) | 42 (39 samples) |
+| Local mean | 62.61 | 59.30 |
+
+The ten signals we addressed were the debug renderer, 2D texture size,
+3D texture size, uniform block size, clock precision, frame timestamps,
+audio buffer size, codec acceleration, input device presence and the
+tab's cross-origin history depth. Only the renderer and timer affected
+the number. The audio buffer already had 128 frames in this VM. The
+change keeps the same answer when the driver uses another size.
+
+The regression page passed on both WebGL versions. Turning protection
+off restored the original limits, clock precision, anonymous microphone
+and tab history. Summit's built-in privacy test flagged Arial and Courier
+New with both engines. They matched the shared sans-serif and monospace
+metrics in this test (#568). Canvas, offline audio and glyph hashes
+changed between fresh profiles. The site still adds points for readable
+hashes and a font count. See the [isolation issues](https://github.com/airos-works/summit/issues?q=is%3Aissue%20label%3Aisolation)
+for remaining work.
 
 ## Limits
 

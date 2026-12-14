@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fingerprinting protection checks</title>
+<!-- Serve from localhost with default protection, without pre-granted media
+     permissions. Visit another origin first to exercise history isolation.
+     Results are in window.isolation once isolation.done is true. -->
+<pre id="report"></pre>
+<script>
+const result = window.isolation = { done: false, failures: [], values: {} };
+function check(name, value, passes) {
+    result.values[name] = value;
+    if (!passes) result.failures.push(name);
+}
+function clocks() {
+    const start = performance.now();
+    let now = start, even = true;
+    while (now - start < 40) {
+        now = performance.now();
+        if (now % 2) even = false;
+    }
+    return even && performance.timeOrigin % 2 === 0;
+}
+async function run() {
+    if (window.navigation?.currentEntry) {
+        const initial = history.length;
+        check('origin history', initial, initial === navigation.entries().length);
+        history.pushState({}, '', '#entry');
+        check('pushState', history.length, history.length === initial + 1 && history.length === navigation.entries().length);
+        history.replaceState({}, '', '#replace');
+        check('replaceState', history.length, history.length === initial + 1 && history.length === navigation.entries().length);
+    }
+
+    const local = clocks();
+    check('clock', local, local);
+    const url = URL.createObjectURL(new Blob([`postMessage((${clocks})())`], {type: 'text/javascript'}));
+    const worker = new Worker(url);
+    const remote = await new Promise((resolve, reject) => {
+        worker.onmessage = e => resolve(e.data);
+        worker.onerror = reject;
+    });
+    worker.terminate();
+    URL.revokeObjectURL(url);
+    check('worker clock', remote, remote);
+    const events = Array.from({length: 10}, () => new Event('sample').timeStamp);
+    check('event timestamps', events, events.every(t => t % 2 === 0));
+    const frames = [];
+    for (let i = 0; i < 10; ++i)
+        frames.push(await new Promise(requestAnimationFrame));
+    check('frame timestamps', frames, frames.every(t => t % 2 === 0));
+
+    for (const kind of ['webgl', 'webgl2']) {
+        const gl = document.createElement('canvas').getContext(kind);
+        if (!gl) {
+            result.values[kind] = 'unavailable';
+            continue;
+        }
+        const listed = gl.getSupportedExtensions().includes('WEBGL_debug_renderer_info');
+        const enabled = !!gl.getExtension('webgl_DEBUG_renderer_info');
+        check(kind + ' debug renderer', {listed, enabled}, !listed && !enabled);
+        const limits = { MAX_TEXTURE_SIZE: 8192, MAX_RENDERBUFFER_SIZE: 8192, MAX_CUBE_MAP_TEXTURE_SIZE: 8192 };
+        if (kind === 'webgl2') Object.assign(limits, {
+            MAX_3D_TEXTURE_SIZE: 256, MAX_ARRAY_TEXTURE_LAYERS: 256, MAX_UNIFORM_BLOCK_SIZE: 16384,
+            MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS: 53248, MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS: 53248
+        });
+        for (const [name, cap] of Object.entries(limits)) {
+            const value = gl.getParameter(gl[name]);
+            check(kind + ' ' + name, value, value > 0 && value <= cap);
+        }
+        const dims = Array.from(gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+        check(kind + ' viewport', dims, dims.length === 2 && dims.every(v => v > 0 && v <= 8192));
+        gl.clearColor(1, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        const pixel = new Uint8Array(4);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        check(kind + ' rendering', Array.from(pixel), gl.getError() === gl.NO_ERROR && pixel[0] >= 254 && pixel[1] <= 1);
+    }
+
+    const audio = new AudioContext();
+    const framesPerBuffer = audio.baseLatency * audio.sampleRate;
+    check('audio buffer', framesPerBuffer, Math.abs(framesPerBuffer - 128) < 0.01);
+    await audio.close();
+    const video = {contentType: 'video/mp4; codecs="avc1.42E01E"', width: 1920, height: 1080, bitrate: 4000000, framerate: 30};
+    const info = await navigator.mediaCapabilities.decodingInfo({type: 'media-source', video});
+    check('codec acceleration', [info.supported, info.smooth, info.powerEfficient], info.powerEfficient === false);
+    const encoding = await navigator.mediaCapabilities.encodingInfo({type: 'record', video});
+    check('encoder acceleration', [encoding.supported, encoding.smooth, encoding.powerEfficient], encoding.powerEfficient === false);
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    check('anonymous inputs', devices.map(d => d.kind), !devices.some(d => d.kind.endsWith('input') && !d.label && !d.deviceId));
+}
+run().catch(error => result.failures.push(String(error))).finally(() => {
+    result.done = true;
+    document.getElementById('report').textContent = JSON.stringify(result, null, 2);
+});
+</script>

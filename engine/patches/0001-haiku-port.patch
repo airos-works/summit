@@ -14307,6 +14307,44 @@ index db4f776f04dfd3553c8980695fe83cced14d6bb7..60148a2f77f8ea81b482281cf29690ca
  #include <wtf/TZoneMallocInlines.h>
  
  namespace WebCore {
+diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp b/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
+index 6e800c4cf8367965f7a09bb4e09fa12d4eba6f1a..7b5937ca859f1cccc0d404fe0b339b8c9c3fe47a 100644
+--- a/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
++++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
+@@ -25,6 +25,9 @@
+ 
+ #include "config.h"
+ #include "MediaCapabilities.h"
++#if USE(SUMMIT)
++#include "AdvancedPrivacyProtections.h"
++#endif
+ 
+ #include "ContentType.h"
+ #include "DocumentPage.h"
+@@ -259,6 +262,11 @@ void MediaCapabilities::decodingInfo(ScriptExecutionContext& context, MediaDecod
+     // 6. Return p.
+ 
+     PlatformMediaEngineConfigurationFactory::DecodingConfigurationCallback callback = [promise = WTF::move(promise), context = protect(context)](PlatformMediaCapabilitiesDecodingInfo&& info) mutable {
++#if USE(SUMMIT)
++        // Keep codec support and playback estimates, but don't advertise hardware acceleration.
++        if (context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++            info.powerEfficient = false;
++#endif
+         protect(context->eventLoop())->queueTask(TaskSource::MediaElement, [promise = WTF::move(promise), info = WTF::move(info)] mutable {
+             promise->resolve<IDLDictionary<MediaCapabilitiesDecodingInfo>>(fromPlatform(WTF::move(info)));
+         });
+@@ -316,6 +324,11 @@ void MediaCapabilities::encodingInfo(ScriptExecutionContext& context, MediaEncod
+     // 6. Return p.
+ 
+     PlatformMediaEngineConfigurationFactory::EncodingConfigurationCallback callback = [promise = WTF::move(promise), context = protect(context)](PlatformMediaCapabilitiesEncodingInfo&& info) mutable {
++#if USE(SUMMIT)
++        // Keep codec support and playback estimates, but don't advertise hardware acceleration.
++        if (context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++            info.powerEfficient = false;
++#endif
+         protect(context->eventLoop())->queueTask(TaskSource::MediaElement, [promise = WTF::move(promise), info = WTF::move(info)] () mutable {
+             promise->resolve<IDLDictionary<MediaCapabilitiesEncodingInfo>>(fromPlatform(WTF::move(info)));
+         });
 diff --git a/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp b/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp
 index 250483772142c2797a4f3c62ea03ed2438963777..c539e8cd87bd8465704426ee9e76c3a41bfcc4bb 100644
 --- a/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp
@@ -14618,10 +14656,20 @@ index 97dd11bf0f75b3e26a1c6f6c6909bbf63b91689b..4917b55365f3bd001f27b2ca2be5ef7c
      case CaptureDevice::DeviceType::Unknown:
          break;
 diff --git a/Source/WebCore/Modules/mediastream/MediaDevices.cpp b/Source/WebCore/Modules/mediastream/MediaDevices.cpp
-index c2797a98dd9afd5e499afde716a726aa61f76891..959cd6e4b51a231e4a8c4d837eae5c67289ae46f 100644
+index c2797a98dd9afd5e499afde716a726aa61f76891..da9bd1765f9a2df3685977957644b6e341513051 100644
 --- a/Source/WebCore/Modules/mediastream/MediaDevices.cpp
 +++ b/Source/WebCore/Modules/mediastream/MediaDevices.cpp
-@@ -165,6 +165,33 @@ void MediaDevices::getUserMedia(StreamConstraints&& constraints, Promise&& promi
+@@ -36,6 +36,9 @@
+ 
+ #include "AudioMediaStreamTrackRenderer.h"
+ #include "AudioSession.h"
++#if USE(SUMMIT)
++#include "AdvancedPrivacyProtections.h"
++#endif
+ #include "CaptureDeviceWithCapabilities.h"
+ #include "ContextDestructionObserverInlines.h"
+ #include "DocumentPage.h"
+@@ -165,6 +168,33 @@ void MediaDevices::getUserMedia(StreamConstraints&& constraints, Promise&& promi
          return;
      }
  
@@ -14655,7 +14703,7 @@ index c2797a98dd9afd5e499afde716a726aa61f76891..959cd6e4b51a231e4a8c4d837eae5c67
  #if USE(AUDIO_SESSION)
      if (audioConstraints.isValid) {
          auto categoryOverride = AudioSession::singleton().categoryOverride();
-@@ -315,7 +342,20 @@ void MediaDevices::getDisplayMedia(DisplayMediaStreamConstraints&& constraints,
+@@ -315,7 +345,20 @@ void MediaDevices::getDisplayMedia(DisplayMediaStreamConstraints&& constraints,
          return;
      }
  
@@ -14676,6 +14724,25 @@ index c2797a98dd9afd5e499afde716a726aa61f76891..959cd6e4b51a231e4a8c4d837eae5c67
      request->start();
  }
  
+@@ -381,6 +424,18 @@ void MediaDevices::exposeDevices(Vector<CaptureDeviceWithCapabilities>&& newDevi
+     bool canAccessMicrophone = checkMicrophoneAccess(document);
+     bool canAccessSpeaker = checkSpeakerAccess(document);
+ 
++#if USE(SUMMIT)
++    // The UI process sends an empty placeholder for each restricted kind
++    // present. Even an anonymous entry distinguishes machines with a camera
++    // or microphone from those without. Keep granted devices and their IDs.
++    if (document->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections)) {
++        newDevices.removeAllMatching([](auto& entry) {
++            auto& device = entry.device;
++            return device.persistentId().isEmpty() && device.label().isEmpty()
++                && (device.type() == CaptureDevice::DeviceType::Camera || device.type() == CaptureDevice::DeviceType::Microphone);
++        });
++    }
++#endif
+     m_audioOutputDeviceIdToPersistentId.clear();
+ 
+     Vector<Variant<Ref<MediaDeviceInfo>, Ref<InputDeviceInfo>>> devices;
 diff --git a/Source/WebCore/Modules/mediastream/MediaStreamTrack.cpp b/Source/WebCore/Modules/mediastream/MediaStreamTrack.cpp
 index e68fb19a6dbdba739ebc64e4332bd0b977f59c19..ac62d2cb475b4fd1d13b5b6ff720b783f7d25be7 100644
 --- a/Source/WebCore/Modules/mediastream/MediaStreamTrack.cpp
@@ -22681,6 +22748,32 @@ index 786ed0eab2038ca483c4d1e84f7c65243e050028..77a1eb0b2cb0acac00666aed09ed45ce
  };
  
  NODELETE WebCoreOpaqueRoot root(AudioBuffer*);
+diff --git a/Source/WebCore/Modules/webaudio/AudioContext.cpp b/Source/WebCore/Modules/webaudio/AudioContext.cpp
+index ce0ea4615f3d934045d0abd2726541b43e7ad2ee..fc0e45ea76c0bfcadf3d6f0b45663983ce39c9cb 100644
+--- a/Source/WebCore/Modules/webaudio/AudioContext.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioContext.cpp
+@@ -30,6 +30,9 @@
+ #include "AudioContext.h"
+ #include "AudioContextOptions.h"
+ #include "AudioTimestamp.h"
++#if USE(SUMMIT)
++#include "AudioUtilities.h"
++#endif
+ #include "DOMAudioSession.h"
+ #include "DocumentPage.h"
+ #include "DocumentQuirks.h"
+@@ -216,6 +219,11 @@ double AudioContext::baseLatency()
+ {
+     lazyInitialize();
+ 
++#if USE(SUMMIT)
++    // Report one render quantum instead of the audio driver's buffer size.
++    if (noiseInjectionPolicies())
++        return static_cast<double>(AudioUtilities::renderQuantumSize) / sampleRate();
++#endif
+     return static_cast<double>(protect(destination())->framesPerBuffer()) / sampleRate();
+ }
+ 
 diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletNode.cpp b/Source/WebCore/Modules/webaudio/AudioWorkletNode.cpp
 index 096aec868d5ef3260b5dfc4d2d4faa89d080ff73..d96f842232ccbdb46b2d1f84b96fe1c74c54bfab 100644
 --- a/Source/WebCore/Modules/webaudio/AudioWorkletNode.cpp
@@ -38954,7 +39047,7 @@ index 261276a6e5e617b82e4c159c357d881dc61661d8..ba28a8853d1d21ed6cd7a09e48565537
      if (auto fontCascade = Style::resolveForUnresolvedFont(*unresolvedFont, WTF::move(fontDescription), context)) {
          ASSERT(context->cssFontSelector());
 diff --git a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp b/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
-index de6cca63570655ef705a4a31611590d9058adee1..40f8ab2b48713cc9c6a49f3a59dd84a4bc3b7427 100644
+index de6cca63570655ef705a4a31611590d9058adee1..591cedbec4c4d8ce6b1575191793dc31b94646d7 100644
 --- a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
 +++ b/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
 @@ -583,6 +583,11 @@ void WebGL2RenderingContext::copyBufferSubData(GCGLenum readTarget, GCGLenum wri
@@ -39039,7 +39132,7 @@ index de6cca63570655ef705a4a31611590d9058adee1..40f8ab2b48713cc9c6a49f3a59dd84a4
      return result;
  }
  
-@@ -3174,6 +3221,55 @@ WebGLAny WebGL2RenderingContext::getParameter(GCGLenum pname)
+@@ -3174,6 +3221,58 @@ WebGLAny WebGL2RenderingContext::getParameter(GCGLenum pname)
      if (isContextLost())
          return nullptr;
  
@@ -39049,11 +39142,14 @@ index de6cca63570655ef705a4a31611590d9058adee1..40f8ab2b48713cc9c6a49f3a59dd84a4
 +    // limits are in WebGLRenderingContextBase::getParameter.
 +    if (isFingerprintingProtectedSummit()) {
 +        auto cap = [](GCGLint value, GCGLint maximum) -> WebGLAny { return std::min(value, maximum); };
++        // Use the WebGL 2 minimum and derive both combined limits from
++        // the same block size so they don't reveal the original limit.
++        constexpr long long uniformBlockSize = 16384;
 +        auto cap64 = [](long long value, long long maximum) -> WebGLAny { return std::min(value, maximum); };
 +        switch (pname) {
 +        case GraphicsContextGL::MAX_3D_TEXTURE_SIZE:
 +        case GraphicsContextGL::MAX_ARRAY_TEXTURE_LAYERS:
-+            return cap(getIntParameter(pname), 2048);
++            return cap(getIntParameter(pname), 256);
 +        case GraphicsContextGL::MAX_COLOR_ATTACHMENTS:
 +            return cap(maxColorAttachments(), 8);
 +        case GraphicsContextGL::MAX_DRAW_BUFFERS:
@@ -39082,10 +39178,10 @@ index de6cca63570655ef705a4a31611590d9058adee1..40f8ab2b48713cc9c6a49f3a59dd84a4
 +        case GraphicsContextGL::MAX_ELEMENTS_VERTICES:
 +            return cap(getIntParameter(pname), 1048576);
 +        case GraphicsContextGL::MAX_UNIFORM_BLOCK_SIZE:
-+            return cap64(getInt64Parameter(pname), 65536);
++            return cap64(getInt64Parameter(pname), uniformBlockSize);
 +        case GraphicsContextGL::MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS:
 +        case GraphicsContextGL::MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS:
-+            return cap64(getInt64Parameter(pname), 4096 + 12 * 65536 / 4);
++            return cap64(getInt64Parameter(pname), 4096 + 12 * uniformBlockSize / 4);
 +        default:
 +            break;
 +        }
@@ -39095,7 +39191,7 @@ index de6cca63570655ef705a4a31611590d9058adee1..40f8ab2b48713cc9c6a49f3a59dd84a4
      switch (pname) {
      case GraphicsContextGL::SHADING_LANGUAGE_VERSION:
          return "WebGL GLSL ES 3.00"_str;
-@@ -3559,6 +3655,12 @@ void WebGL2RenderingContext::readPixels(GCGLint x, GCGLint y, GCGLsizei width, G
+@@ -3559,6 +3658,12 @@ void WebGL2RenderingContext::readPixels(GCGLint x, GCGLint y, GCGLsizei width, G
          clearIfComposited(CallerTypeOther);
      }
  
@@ -39169,7 +39265,7 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d104ba3e5e 100644
+index ae30489bc640c6fd06977c247ed19457319e6f29..bc52bd32dc2dc8eeef59fe87a34eb07527e55fff 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 @@ -26,9 +26,15 @@
@@ -39217,20 +39313,20 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d1
          return nullptr;
  
 +#if USE(SUMMIT)
-+    // Fingerprinting protection (Summit #465): a protected page sees the
-+    // limits of the "Apple GPU" it is told about (Safari on Apple silicon)
-+    // or the GPU's own where they are lower, not the GPU's exact numbers.
++    // Keep the related image limits together. 16K separates many desktop
++    // and mobile GPUs. Never advertise a size the implementation lacks.
 +    if (isFingerprintingProtectedSummit()) {
++        constexpr GCGLint imageSizeLimit = 8192;
 +        auto cap = [](GCGLint value, GCGLint maximum) -> WebGLAny { return std::min(value, maximum); };
 +        switch (pname) {
 +        case GraphicsContextGL::MAX_COMBINED_TEXTURE_IMAGE_UNITS:
 +            return cap(static_cast<GCGLint>(m_textureUnits.size()), 32);
 +        case GraphicsContextGL::MAX_CUBE_MAP_TEXTURE_SIZE:
-+            return cap(m_maxCubeMapTextureSize, 16384);
++            return cap(m_maxCubeMapTextureSize, imageSizeLimit);
 +        case GraphicsContextGL::MAX_RENDERBUFFER_SIZE:
-+            return cap(m_maxRenderbufferSize, 16384);
++            return cap(m_maxRenderbufferSize, imageSizeLimit);
 +        case GraphicsContextGL::MAX_TEXTURE_SIZE:
-+            return cap(m_maxTextureSize, 16384);
++            return cap(m_maxTextureSize, imageSizeLimit);
 +        case GraphicsContextGL::MAX_VERTEX_ATTRIBS:
 +            return cap(static_cast<GCGLint>(maxVertexAttribs()), 16);
 +        case GraphicsContextGL::MAX_TEXTURE_IMAGE_UNITS:
@@ -39244,7 +39340,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d1
 +        case GraphicsContextGL::MAX_VIEWPORT_DIMS: {
 +            auto dimensions = getWebGLIntArrayParameter(pname);
 +            for (size_t i = 0; dimensions && i < dimensions->length(); ++i)
-+                dimensions->setNative(i, std::min(dimensions->item(i), 16384));
++                dimensions->setNative(i, std::min(dimensions->item(i), imageSizeLimit));
 +            return toWebGLAny(WTF::move(dimensions));
 +        }
 +        case GraphicsContextGL::ALIASED_POINT_SIZE_RANGE:
@@ -39293,7 +39389,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d1
      std::array<GCGLint, 2> range = { };
      GCGLint precision = 0;
      protect(graphicsContextGL())->getShaderPrecisionFormat(shaderType, precisionType, range, &precision);
-@@ -3145,6 +3212,41 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
+@@ -3145,6 +3212,51 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
      protect(graphicsContextGL())->polygonOffset(factor, units);
  }
  
@@ -39304,38 +39400,48 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d1
 +    return context && context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections);
 +}
 +
-+bool WebGLRenderingContextBase::hidesExtensionForFingerprintingProtection(const String& name) const
++static bool isCommonWebGLExtensionSummit(const String& name)
 +{
-+    if (!isFingerprintingProtectedSummit())
-+        return false;
 +    static constexpr ASCIILiteral commonExtensions[] = {
 +        "ANGLE_instanced_arrays"_s, "EXT_blend_minmax"_s, "EXT_color_buffer_float"_s, "EXT_color_buffer_half_float"_s,
 +        "EXT_float_blend"_s, "EXT_frag_depth"_s, "EXT_sRGB"_s, "EXT_shader_texture_lod"_s, "EXT_texture_filter_anisotropic"_s,
 +        "KHR_parallel_shader_compile"_s, "OES_element_index_uint"_s, "OES_fbo_render_mipmap"_s, "OES_standard_derivatives"_s,
 +        "OES_texture_float"_s, "OES_texture_float_linear"_s, "OES_texture_half_float"_s, "OES_texture_half_float_linear"_s,
 +        "OES_vertex_array_object"_s, "WEBGL_color_buffer_float"_s, "WEBGL_compressed_texture_s3tc"_s,
-+        "WEBGL_debug_renderer_info"_s, "WEBGL_depth_texture"_s, "WEBGL_draw_buffers"_s, "WEBGL_lose_context"_s,
++        "WEBGL_depth_texture"_s, "WEBGL_draw_buffers"_s, "WEBGL_lose_context"_s,
 +        "WEBGL_multi_draw"_s,
 +    };
 +    for (auto common : commonExtensions) {
 +        if (equalIgnoringASCIICase(name, common))
-+            return false;
++            return true;
 +    }
-+    return true;
++    return false;
++}
++
++bool WebGLRenderingContextBase::hidesExtensionForFingerprintingProtection(const String& name) const
++{
++    if (!isFingerprintingProtectedSummit())
++        return false;
++    // Record an explicit request for unmasked identifiers even though
++    // getParameter can no longer be used to read them.
++    if (equalIgnoringASCIICase(name, "WEBGL_debug_renderer_info"_s)) {
++        if (RefPtr context = scriptExecutionContext())
++            noteFingerprintingReadSummit(*context, "webgl"_s);
++    }
++    return !isCommonWebGLExtensionSummit(name);
 +}
 +
 +void WebGLRenderingContextBase::removeHiddenExtensions(Vector<String>& names) const
 +{
-+    names.removeAllMatching([&](auto& name) {
-+        return hidesExtensionForFingerprintingProtection(name);
-+    });
++    if (isFingerprintingProtectedSummit())
++        names.removeAllMatching([](auto& name) { return !isCommonWebGLExtensionSummit(name); });
 +}
 +#endif
 +
  void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
  {
      if (isContextLost())
-@@ -3187,12 +3289,80 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+@@ -3187,11 +3299,79 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
              return;
          clearIfComposited(CallerTypeOther);
      }
@@ -39388,8 +39494,8 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d1
 +        return salt;
 +    m_exemptReadbackPixels += pixels;
 +    return std::nullopt;
- }
- 
++}
++
 +ReadbackElement WebGLRenderingContextBase::readbackElementForType(GCGLenum type)
 +{
 +    switch (type) {
@@ -39410,13 +39516,12 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d1
 +    default:
 +        return ReadbackElement::Int;
 +    }
-+}
+ }
 +#endif
-+
+ 
  void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
  {
-     auto functionName = "renderbufferStorage"_s;
-@@ -4624,6 +4794,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const SizedIm
+@@ -4624,6 +4804,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const SizedIm
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
  {
@@ -39433,7 +39538,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d1
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -6169,6 +6349,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+@@ -6169,6 +6359,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
      return m_objectGraphLock;
  }
  
@@ -39450,7 +39555,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d1
  void WebGLRenderingContextBase::prepareForDisplay()
  {
      if (!m_context || !m_compositingResultsNeedUpdating)
-@@ -6182,6 +6372,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -6182,6 +6382,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -43437,6 +43542,36 @@ index 0000000000000000000000000000000000000000..8e86748d483b13458e9c7f87540915c5
 +} // namespace WebCore
 +
 +#endif
+diff --git a/Source/WebCore/page/History.cpp b/Source/WebCore/page/History.cpp
+index 97210db0fd3b3fc85c498edbb01b815bf1f97ed6..ba857e8040e911c2f182fcf6324266883bc1c57f 100644
+--- a/Source/WebCore/page/History.cpp
++++ b/Source/WebCore/page/History.cpp
+@@ -25,6 +25,9 @@
+ 
+ #include "config.h"
+ #include "History.h"
++#if USE(SUMMIT)
++#include "AdvancedPrivacyProtections.h"
++#endif
+ 
+ #include "BackForwardController.h"
+ #include "Document.h"
+@@ -85,6 +88,15 @@ ExceptionOr<unsigned> History::length() const
+     RefPtr page = frame->page();
+     if (!page)
+         return 0;
++#if USE(SUMMIT)
++    // Use the same contiguous same-origin history the Navigation API can
++    // see. A new site shouldn't learn how deep the previous session was.
++    Ref document = *frame->document();
++    if (document->settings().navigationAPIEnabled() && document->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections)) {
++        Ref navigation = protect(document->window())->navigation();
++        return std::max(1u, static_cast<unsigned>(navigation->entries().size()));
++    }
++#endif
+     return protect(page->backForward())->count();
+ }
+ 
 diff --git a/Source/WebCore/page/IntersectionObserver.cpp b/Source/WebCore/page/IntersectionObserver.cpp
 index c6fe96af29765f194870e24555a614ef0b185249..86df772c53dc25e0845856752033b28647655527 100644
 --- a/Source/WebCore/page/IntersectionObserver.cpp
@@ -45335,10 +45470,55 @@ index e8c6f5c3158e93849066b801ee20bb253d6ca508..b9a6e9ff9506ddd427a4e05708a7a851
      FloatRect windowRect = chrome().windowRect();
      if (features.x)
 diff --git a/Source/WebCore/page/Performance.cpp b/Source/WebCore/page/Performance.cpp
-index e6790bf6eb1d2467f0e4c820d3f8775f1d52f869..3a1d4d6ca13e53a0d871e6754f9d11c5031b1963 100644
+index e6790bf6eb1d2467f0e4c820d3f8775f1d52f869..48e0e2bf2a1f27d401ed401f2b045d0a0566a221 100644
 --- a/Source/WebCore/page/Performance.cpp
 +++ b/Source/WebCore/page/Performance.cpp
-@@ -177,6 +177,16 @@ ReducedResolutionSeconds Performance::reduceTimeResolution(Seconds seconds)
+@@ -32,6 +32,9 @@
+ 
+ #include "config.h"
+ #include "Performance.h"
++#if USE(SUMMIT)
++#include "AdvancedPrivacyProtections.h"
++#endif
+ 
+ #include "ContextDestructionObserverInlines.h"
+ #include "Document.h"
+@@ -162,14 +165,34 @@ DOMHighResTimeStamp Performance::now() const
+     return nowInReducedResolutionSeconds().milliseconds();
+ }
+ 
++#if USE(SUMMIT)
++// Scope the floor to this page or worker. Preserve a coarser process
++// precision (Tor) and keep frame, event and clock readings on one grid.
++static Seconds timePrecisionForContext(const Performance& performance)
++{
++    RefPtr context = performance.scriptExecutionContext();
++    if (context && context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++        return std::max(timePrecision, 2_ms);
++    return timePrecision;
++}
++#endif
++
+ DOMHighResTimeStamp Performance::timeOrigin() const
+ {
++#if USE(SUMMIT)
++    return ReducedResolutionSeconds::reduce(m_timeOrigin.approximate<WallTime>().secondsSinceEpoch(), timePrecisionForContext(*this)).milliseconds();
++#else
+     return reduceTimeResolution(m_timeOrigin.approximate<WallTime>().secondsSinceEpoch()).milliseconds();
++#endif
+ }
+ 
+ ReducedResolutionSeconds Performance::nowInReducedResolutionSeconds() const
+ {
++#if USE(SUMMIT)
++    return ReducedResolutionSeconds::reduce(MonotonicTime::now() - m_timeOrigin, timePrecisionForContext(*this));
++#else
+     return reduceTimeResolution(MonotonicTime::now() - m_timeOrigin);
++#endif
+ }
+ 
+ ReducedResolutionSeconds Performance::reduceTimeResolution(Seconds seconds)
+@@ -177,6 +200,16 @@ ReducedResolutionSeconds Performance::reduceTimeResolution(Seconds seconds)
      return ReducedResolutionSeconds::reduce(seconds, timePrecision);
  }
  
@@ -45355,7 +45535,19 @@ index e6790bf6eb1d2467f0e4c820d3f8775f1d52f869..3a1d4d6ca13e53a0d871e6754f9d11c5
  void Performance::allowHighPrecisionTime()
  {
      timePrecision = Seconds::highTimePrecision();
-@@ -370,10 +380,11 @@ void Performance::processEventEntry(const PerformanceEventTimingCandidate& candi
+@@ -189,7 +222,11 @@ Seconds Performance::timeResolution()
+ 
+ ReducedResolutionSeconds Performance::relativeTimeFromTimeOriginInReducedResolutionSeconds(MonotonicTime timestamp) const
+ {
++#if USE(SUMMIT)
++    return ReducedResolutionSeconds::reduce(timestamp - m_timeOrigin, timePrecisionForContext(*this));
++#else
+     return reduceTimeResolution(timestamp - m_timeOrigin);
++#endif
+ }
+ 
+ MonotonicTime Performance::monotonicTimeFromOriginRelative(Seconds offset) const
+@@ -370,10 +407,11 @@ void Performance::processEventEntry(const PerformanceEventTimingCandidate& candi
          return;
  
      auto entry = PerformanceEventTiming::create(candidate);
@@ -45369,7 +45561,7 @@ index e6790bf6eb1d2467f0e4c820d3f8775f1d52f869..3a1d4d6ca13e53a0d871e6754f9d11c5
  }
  
  void Performance::clearResourceTimings()
-@@ -632,7 +643,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
+@@ -632,7 +670,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
      m_observers.remove(observer);
  }
  
@@ -45378,7 +45570,7 @@ index e6790bf6eb1d2467f0e4c820d3f8775f1d52f869..3a1d4d6ca13e53a0d871e6754f9d11c5
  {
      bool shouldScheduleTask = false;
      for (auto& observer : m_observers) {
-@@ -640,6 +651,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
+@@ -640,6 +678,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
          if (entry.performanceEntryType() == PerformanceEntry::Type::Event && entry.duration() < observer->durationThreshold().milliseconds())
              isObserverInterested = false;
  
