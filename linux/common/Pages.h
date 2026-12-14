@@ -38,6 +38,19 @@ public:
     // which is then acted on, or refused when it did not come from its page.
     bool pageLink(Tab&, const std::string& target);
 
+    // A bookmark folder as menus and the bar show it, as air/OS's: its smart
+    // folders (place: queries) become folders of their live results (later
+    // visits and bookmark changes included), nested queries too, eight deep
+    // at most and never in a circle. A query with no results (or an error)
+    // holds one item with no address saying so; a visit-time result's title
+    // ends with its time. Built when the menu opens.
+    static summit::BookmarkNode menuFolder(const summit::BookmarkNode&, const summit::Bookmarks&,
+        const std::vector<summit::PageRecord>& history);
+    // Open All in Tabs of a smart folder: up to 50 of its direct page
+    // results (no scripts, no nested queries), as air/OS's.
+    static std::vector<std::string> smartFolderPages(const summit::BookmarkNode&, const summit::Bookmarks&,
+        const std::vector<summit::PageRecord>& history);
+
     // Shows the page in window: its tab when one shows it (brought up to
     // date), else a new tab after the selected one.
     void show(Window&, const char* page);

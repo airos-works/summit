@@ -4262,10 +4262,13 @@ namespace {
 // folders (submenus), at most 300 items, as air/OS's AddBookmarkItems.
 void AppendBookmarkFolder(GMenu* menu, const summit::BookmarkNode& folder, size_t& budget)
 {
-    auto* top = g_menu_new();
-    AppendItem(top, "Open All in Tabs", "win.open-bookmark-folder", std::to_string(folder.id));
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(top));
-    g_object_unref(top);
+    // Not for a smart folder's result folders (made for the menu, with no id).
+    if (folder.id) {
+        auto* top = g_menu_new();
+        AppendItem(top, "Open All in Tabs", "win.open-bookmark-folder", std::to_string(folder.id));
+        g_menu_append_section(menu, nullptr, G_MENU_MODEL(top));
+        g_object_unref(top);
+    }
     auto* part = g_menu_new();
     for (const auto& child : folder.children) {
         if (!budget)
@@ -4280,6 +4283,10 @@ void AppendBookmarkFolder(GMenu* menu, const summit::BookmarkNode& folder, size_
             AppendBookmarkFolder(sub, child, budget);
             g_menu_append_submenu(part, child.title.empty() ? "Untitled Folder" : child.title.c_str(), G_MENU_MODEL(sub));
             g_object_unref(sub);
+        } else if (child.url.empty()) {
+            // A smart folder's note (no results, an error): not a link.
+            g_autofree char* label = g_utf8_substring(child.title.c_str(), 0, 60);
+            g_menu_append(part, label, nullptr);
         } else {
             g_autofree char* label = g_utf8_substring((child.title.empty() ? summit::ShortAddress(child.url) : child.title).c_str(), 0, 60);
             AppendItem(part, label, "win.open-bookmark", child.url);
@@ -4287,6 +4294,28 @@ void AppendBookmarkFolder(GMenu* menu, const summit::BookmarkNode& folder, size_
     }
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(part));
     g_object_unref(part);
+}
+
+// A bookmark folder's menu as it is now: smart folders hold their live
+// results (Pages::menuFolder).
+GMenu* BookmarkFolderMenu(const summit::BookmarkNode& folder, size_t& budget)
+{
+    const auto& profile = browser().profile();
+    auto* menu = g_menu_new();
+    AppendBookmarkFolder(menu, summit::desktop::Pages::menuFolder(folder, profile.bookmarks, profile.history), budget);
+    return menu;
+}
+
+// A bar folder's menu, made again each time it opens (before it shows).
+void FillFolderButton(GtkMenuButton* button, gpointer data)
+{
+    const auto* node = browser().profile().bookmarks.Find(static_cast<int64_t>(GPOINTER_TO_SIZE(data)));
+    if (!node)
+        return;
+    size_t budget = 300;
+    auto* menu = BookmarkFolderMenu(*node, budget);
+    gtk_menu_button_set_menu_model(button, G_MENU_MODEL(menu));
+    g_object_unref(menu);
 }
 } // namespace
 
@@ -4318,16 +4347,14 @@ void BrowserWindow::fillMainMenus()
         const auto* other = browser().profile().bookmarks.Find(summit::kOtherBookmarksFolder);
         auto* folders = g_menu_new();
         if (bar && !bar->children.empty()) {
-            auto* sub = g_menu_new();
-            AppendBookmarkFolder(sub, *bar, budget);
+            auto* sub = BookmarkFolderMenu(*bar, budget);
             g_menu_append_submenu(folders, "Bookmarks Bar", G_MENU_MODEL(sub));
             g_object_unref(sub);
         }
         g_menu_append_section(fBookmarksMenu, nullptr, G_MENU_MODEL(folders));
         g_object_unref(folders);
         if (other && !other->children.empty()) {
-            auto* items = g_menu_new();
-            AppendBookmarkFolder(items, *other, budget);
+            auto* items = BookmarkFolderMenu(*other, budget);
             g_menu_append_section(fBookmarksMenu, nullptr, G_MENU_MODEL(items));
             g_object_unref(items);
         }
@@ -4412,17 +4439,16 @@ void BrowserWindow::updateBookmarksBar()
         auto* label = gtk_label_new(title.c_str());
         gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
         gtk_label_set_max_width_chars(GTK_LABEL(label), 22);
-        if (item.folder) {
+        if (item.folder || summit::IsBookmarkQueryURL(item.url)) {
+            // A folder, or a smart folder (its results): the menu is made
+            // when it opens, so it lists what is there then.
             button = gtk_menu_button_new();
             auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-            gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name("folder-symbolic"));
+            gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name(item.folder ? "folder-symbolic" : "folder-saved-search-symbolic"));
             gtk_box_append(GTK_BOX(box), label);
             gtk_menu_button_set_child(GTK_MENU_BUTTON(button), box);
-            auto* menu = g_menu_new();
-            size_t budget = 300;
-            AppendBookmarkFolder(menu, item, budget);
-            gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(button), G_MENU_MODEL(menu));
-            g_object_unref(menu);
+            gtk_menu_button_set_create_popup_func(GTK_MENU_BUTTON(button), FillFolderButton,
+                GSIZE_TO_POINTER(static_cast<gsize>(item.id)), nullptr);
         } else {
             button = gtk_button_new();
             // Its site's icon, as air/OS's bar shows.
@@ -4455,7 +4481,7 @@ void BrowserWindow::updateBookmarksBar()
                 return;
             gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
             if (which == GDK_BUTTON_MIDDLE) {
-                if (node->folder)
+                if (node->folder || summit::IsBookmarkQueryURL(node->url))
                     browser().openFolderInTabs(*self->fModel, node->id);
                 else
                     self->fModel->newTab(node->url, false, self->selectedTab());
@@ -4493,9 +4519,8 @@ void BrowserWindow::updateBookmarksBar()
     for (const auto& item : bar.children) {
         if (!budget--)
             break;
-        if (item.folder) {
-            auto* sub = g_menu_new();
-            AppendBookmarkFolder(sub, item, budget);
+        if (item.folder || summit::IsBookmarkQueryURL(item.url)) {
+            auto* sub = BookmarkFolderMenu(item, budget);
             g_menu_append_submenu(part, item.title.empty() ? "Untitled Folder" : item.title.c_str(), G_MENU_MODEL(sub));
             g_object_unref(sub);
         } else if (!item.separator) {

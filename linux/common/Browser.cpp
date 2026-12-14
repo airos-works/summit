@@ -4,6 +4,7 @@
 #include "VideoDrivers.h"
 
 #include "core/BookmarkIO.h"
+#include "core/BookmarkQueries.h"
 #include "core/Address.h"
 #include "core/ContentBlockerService.h"
 #include "core/LoadError.h"
@@ -3706,6 +3707,13 @@ void Browser::openFolderInTabs(Window& window, int64_t folder)
     if (!node)
         return;
     std::vector<std::string> urls;
+    // A smart folder: its page results (Pages::smartFolderPages).
+    if (summit::IsBookmarkQueryURL(node->url)) {
+        Tab* after = window.selected();
+        for (const auto& url : Pages::smartFolderPages(*node, fProfile.bookmarks, fProfile.history))
+            after = &window.newTab(url, false, after);
+        return;
+    }
     std::function<void(const summit::BookmarkNode&)> collect = [&](const summit::BookmarkNode& from) {
         for (const auto& child : from.children) {
             if (urls.size() >= 100)
@@ -4210,7 +4218,7 @@ const Icon& Browser::siteIcon(const std::string& url)
         if (!icons)
             return;
         auto icon = BestIcon(icons);
-        g_object_unref(icons);
+        webkit_image_list_unref(icons);
         auto known = asked->browser->fSiteIcons.find(asked->url);
         if (icon.empty() || known == asked->browser->fSiteIcons.end())
             return;

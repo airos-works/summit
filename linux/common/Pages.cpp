@@ -3,6 +3,7 @@
 #include "common/Browser.h"
 #include "core/Address.h"
 #include "core/BookmarkIO.h"
+#include "core/BookmarkQueries.h"
 #include "core/Bookmarks.h"
 #include "core/ReadingList.h"
 
@@ -53,6 +54,41 @@ std::string BookmarkQueryURL(int64_t id, unsigned section)
     return std::string(summit::kBookmarksPage) + "?query=" + std::to_string(id) + (section ? "&section=" + std::to_string(section) : "");
 }
 
+summit::BookmarkNode ExpandForMenu(const summit::BookmarkNode& node, const summit::Bookmarks& bookmarks,
+    const std::vector<summit::PageRecord>& history, std::vector<std::string>& ancestors, bool expandQueries)
+{
+    summit::BookmarkNode shown = node;
+    shown.children.clear();
+    if (summit::IsBookmarkQueryURL(node.url) && (expandQueries || summit::IsBookmarkFolderQueryURL(node.url))) {
+        shown.folder = true;
+        auto note = [&shown](const std::string& text) {
+            summit::BookmarkNode item;
+            item.title = text;
+            shown.children.push_back(std::move(item));
+        };
+        const std::string identity = node.url + "\n" + node.origin.scope;
+        if (ancestors.size() >= 8 || std::find(ancestors.begin(), ancestors.end(), identity) != ancestors.end()) {
+            note("This smart folder contains a circular query.");
+            return shown;
+        }
+        auto result = summit::QueryBookmarks(node.url, bookmarks, history, node.origin);
+        ancestors.push_back(identity);
+        for (size_t index = 0; index < result.items.size(); ++index) {
+            auto child = ExpandForMenu(result.items[index], bookmarks, history, ancestors, expandQueries && result.expandQueries);
+            if (result.visitTimes.size() == result.items.size())
+                child.title = (child.title.empty() ? child.url : child.title) + " — " + summit::FormatBookmarkVisitTime(result.visitTimes[index]);
+            shown.children.push_back(std::move(child));
+        }
+        ancestors.pop_back();
+        if (shown.children.empty())
+            note(result.error.empty() ? "No results" : result.error);
+        return shown;
+    }
+    for (const auto& child : node.children)
+        shown.children.push_back(ExpandForMenu(child, bookmarks, history, ancestors, expandQueries));
+    return shown;
+}
+
 bool IsBookmarksPage(const std::string& url)
 {
     return url == summit::kBookmarksPage || BookmarkQuery(url);
@@ -91,6 +127,29 @@ constexpr size_t kMaxSources = 20;
 constexpr size_t kMaxSourceBytes = 64 * 1024 * 1024;
 
 } // namespace
+
+summit::BookmarkNode Pages::menuFolder(const summit::BookmarkNode& folder, const summit::Bookmarks& bookmarks,
+    const std::vector<summit::PageRecord>& history)
+{
+    std::vector<std::string> ancestors;
+    return ExpandForMenu(folder, bookmarks, history, ancestors, true);
+}
+
+std::vector<std::string> Pages::smartFolderPages(const summit::BookmarkNode& folder, const summit::Bookmarks& bookmarks,
+    const std::vector<summit::PageRecord>& history)
+{
+    std::vector<std::string> urls;
+    if (!summit::IsBookmarkQueryURL(folder.url))
+        return urls;
+    for (const auto& item : summit::QueryBookmarks(folder.url, bookmarks, history, folder.origin).items) {
+        if (urls.size() >= 50)
+            break;
+        if (item.folder || item.separator || item.url.empty() || summit::IsBookmarkQueryURL(item.url) || item.url.rfind("javascript:", 0) == 0)
+            continue;
+        urls.push_back(item.url);
+    }
+    return urls;
+}
 
 Pages::Pages(Browser& browser)
     : fBrowser(browser)

@@ -203,6 +203,9 @@ constexpr auto kBookmarkMime = "application/x-summit-bookmark";
 
 namespace {
 
+void FillBookmarkMenuLive(QMenu*, int64_t id, BrowserWindow*, const std::function<void(const std::string&)>& open,
+    const std::function<void(int64_t)>& openAll);
+
 Browser& browser()
 {
     return Browser::shared();
@@ -1607,6 +1610,14 @@ void BrowserWindow::buildMenus()
         for (auto it = pages.rbegin(); it != pages.rend() && shown < 30; ++it, ++shown) {
             QString title = qt(it->title.empty() ? summit::ShortAddress(it->url) : it->title);
             QString url = qt(it->url);
+            if (const auto* query = summit::IsBookmarkQueryURL(it->url) ? browser().profile().bookmarks.FindURL(it->url) : nullptr) {
+                // A smart folder: its live results (the submenu goes with its item).
+                auto* sub = bookmarks->addMenu(QIcon::fromTheme(QStringLiteral("folder-saved-search")), title);
+                connect(sub->menuAction(), &QObject::destroyed, sub, &QObject::deleteLater);
+                FillBookmarkMenuLive(sub, query->id, this, [this](const std::string& page) { m_model->go(page); },
+                    [this](int64_t folder) { browser().openFolderInTabs(*m_model, folder); });
+                continue;
+            }
             bookmarks->addAction(title, this, [this, url] { m_model->go(url.toStdString()); });
         }
     });
@@ -3574,9 +3585,11 @@ namespace {
 void FillBookmarkFolder(QMenu* menu, const summit::BookmarkNode& folder, BrowserWindow* window,
     const std::function<void(const std::string&)>& open, const std::function<void(int64_t)>& openAll, size_t& budget)
 {
-    const int64_t id = folder.id;
-    menu->addAction(QStringLiteral("Open All in Tabs"), window, [openAll, id] { openAll(id); });
-    menu->addSeparator();
+    // Not for a smart folder's result folders (made for the menu, with no id).
+    if (const int64_t id = folder.id) {
+        menu->addAction(QStringLiteral("Open All in Tabs"), window, [openAll, id] { openAll(id); });
+        menu->addSeparator();
+    }
     for (const auto& child : folder.children) {
         if (!budget)
             break;
@@ -3587,12 +3600,32 @@ void FillBookmarkFolder(QMenu* menu, const summit::BookmarkNode& folder, Browser
             auto* sub = menu->addMenu(QIcon::fromTheme(QStringLiteral("folder")),
                 QString::fromStdString(child.title.empty() ? "Untitled Folder" : child.title));
             FillBookmarkFolder(sub, child, window, open, openAll, budget);
+        } else if (child.url.empty()) {
+            // A smart folder's note (no results, an error): not a link.
+            menu->addAction(QString::fromStdString(child.title).left(60))->setEnabled(false);
         } else {
             const std::string url = child.url;
             menu->addAction(QString::fromStdString(child.title.empty() ? summit::ShortAddress(url) : child.title).left(60), window,
                 [open, url] { open(url); });
         }
     }
+}
+// A bookmark folder's menu as it is now, made again each time it opens:
+// smart folders hold their live results (Pages::menuFolder).
+void FillBookmarkMenuLive(QMenu* menu, int64_t id, BrowserWindow* window,
+    const std::function<void(const std::string&)>& open, const std::function<void(int64_t)>& openAll)
+{
+    auto fill = [menu, id, window, open, openAll] {
+        menu->clear();
+        const auto& profile = browser().profile();
+        const auto* node = profile.bookmarks.Find(id);
+        if (!node)
+            return;
+        size_t budget = 300;
+        FillBookmarkFolder(menu, summit::desktop::Pages::menuFolder(*node, profile.bookmarks, profile.history), window, open, openAll, budget);
+    };
+    fill();
+    QObject::connect(menu, &QMenu::aboutToShow, window, fill);
 }
 } // namespace
 
@@ -3618,7 +3651,6 @@ void BrowserWindow::updateBookmarksBar()
     }
     auto open = [this](const std::string& url) { m_model->go(url); };
     auto openAll = [this](int64_t id) { browser().openFolderInTabs(*m_model, id); };
-    size_t budget = 300;
     for (const auto& item : bar.children) {
         if (item.separator) {
             // Its menu: Delete Separator.
@@ -3632,12 +3664,13 @@ void BrowserWindow::updateBookmarksBar()
         }
         const QString title = QString::fromStdString(item.title.empty() ? (item.folder ? "Untitled Folder" : summit::ShortAddress(item.url)) : item.title);
         const QString shortTitle = title.length() > 24 ? title.left(23) + QChar(0x2026) : title;
-        if (item.folder) {
+        if (item.folder || summit::IsBookmarkQueryURL(item.url)) {
+            // A folder, or a smart folder (its live results).
             auto* menu = new QMenu(m_bookmarksBar);
-            FillBookmarkFolder(menu, item, this, open, openAll, budget);
+            FillBookmarkMenuLive(menu, item.id, this, open, openAll);
             auto* action = menu->menuAction();
             action->setText(shortTitle);
-            action->setIcon(QIcon::fromTheme(QStringLiteral("folder")));
+            action->setIcon(QIcon::fromTheme(item.folder ? QStringLiteral("folder") : QStringLiteral("folder-saved-search")));
             action->setData(QVariant::fromValue<qlonglong>(item.id));
             m_bookmarksBar->addAction(action);
             if (auto* button = qobject_cast<QToolButton*>(m_bookmarksBar->widgetForAction(action))) {

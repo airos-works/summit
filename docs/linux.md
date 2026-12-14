@@ -554,6 +554,18 @@ they carry the run's random token and come from the page itself.
   there); an accent line marks where it goes. Tests:
   `kit/ui/steps/bar.txt` (GNOME) and `bar-kde.txt`; `dnd.txt` and
   `dnd-kde.txt` (profile `dnd-profile.json`) for icons and dragging.
+- **Smart folders** (Firefox `place:` queries, docs/bookmarks.md "Live
+  smart folders"), as air/OS's: on the bar and in the menus a smart folder
+  is a folder of its live results, made when the menu opens, so a page just
+  visited or bookmarked is there (`Pages::menuFolder`, with
+  `core/BookmarkQueries`): nested queries too, eight deep at most and never
+  in a circle, visit-time results with their time, and "No results" (or
+  the query's error) when it finds nothing. Open All in Tabs opens up to 50
+  of its page results, without scripts or nested queries. The bar's folder
+  menus are made again each time they open as well (GNOME's
+  `create-popup-func`, KDE's `aboutToShow`). The Bookmarks tab's result
+  page is core's, as on air/OS. Tests: `kit/ui/steps/smart.txt` (GNOME) and
+  `smart-kde.txt`, profile `smartprofile.json`.
 - **The File menu's** extras, as air/OS's (GNOME: the main menu; KDE:
   File): **Open File…** (Ctrl+O, in a new tab), **Import Bookmarks and
   History…** (`core/BookmarkIO`: Netscape bookmarks HTML from any browser,
