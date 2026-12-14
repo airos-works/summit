@@ -29469,6 +29469,50 @@ index ff9bcbd579968190f75cc08d9d574c0c4c20ddbd..1e99c814a8c6e3df2cdcc24e9f489b5b
      JSC::Weak<JSDOMGlobalObject> m_globalObject;
  
      class WEBCORE_EXPORT WeakOwner : public JSC::WeakHandleOwner {
+diff --git a/Source/WebCore/bindings/js/JSCustomEventCustom.cpp b/Source/WebCore/bindings/js/JSCustomEventCustom.cpp
+index 75abeaef1032cf896c755aef8fd76f95aafe0720..61282df109095c2c29f303d2f5032da369b1f70f 100644
+--- a/Source/WebCore/bindings/js/JSCustomEventCustom.cpp
++++ b/Source/WebCore/bindings/js/JSCustomEventCustom.cpp
+@@ -29,14 +29,39 @@
+ #include "CustomEvent.h"
+ #include "DOMWrapperWorld.h"
+ #include "JSValueInWrappedObjectInlines.h"
++#if USE(SUMMIT)
++#include "JSEventCustom.h"
++#include <JavaScriptCore/PrivateName.h>
++#include <JavaScriptCore/ProxyObject.h>
++#include <wtf/NeverDestroyed.h>
++#endif
+ #include <JavaScriptCore/JSCInlines.h>
+ #include <JavaScriptCore/JSCJSValue.h>
+ #include <JavaScriptCore/Structure.h>
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT)
++const JSC::PrivateName& extensionEventDetailKey()
++{
++    static MainRunLoopNeverDestroyed<JSC::PrivateName> key(JSC::PrivateName::PrivateSymbol, "Summit extension event detail"_s);
++    return key.get();
++}
++#endif
++
+ JSC::JSValue JSCustomEvent::detail(JSC::JSGlobalObject& lexicalGlobalObject) const
+ {
++#if USE(SUMMIT)
++    // A Firefox content script can supply a cloneInto result as the detail
++    // or as the entire init dictionary. The membrane proxy cannot be
++    // structured-cloned. Only its page may recover the original page value.
++    auto detail = wrapped().detail().getValue(JSC::jsNull());
++    if (auto* proxy = dynamicDowncast<JSC::ProxyObject>(detail); proxy && isMainThread() && currentWorld(lexicalGlobalObject).isNormal()) {
++        auto pageValue = proxy->target()->getDirect(lexicalGlobalObject.vm(), extensionEventDetailKey());
++        if (pageValue && pageValue.isObject() && &worldForDOMObject(*pageValue.getObject()) == &currentWorld(lexicalGlobalObject))
++            return pageValue;
++    }
++#endif
+     auto throwScope = DECLARE_THROW_SCOPE(lexicalGlobalObject.vm());
+     return cachedPropertyValue(throwScope, lexicalGlobalObject, *this, wrapped().cachedDetail(), [this](JSC::ThrowScope&) {
+         return wrapped().detail().getValue(JSC::jsNull());
 diff --git a/Source/WebCore/bindings/js/JSDOMBindingSecurity.cpp b/Source/WebCore/bindings/js/JSDOMBindingSecurity.cpp
 index 312fb7c4fe1a7f21b96ec2fe49ea9e2e1d0b5d47..cd47e5943d517ad882ef9926e439d1bdf57e5927 100644
 --- a/Source/WebCore/bindings/js/JSDOMBindingSecurity.cpp
@@ -29535,6 +29579,20 @@ index 312fb7c4fe1a7f21b96ec2fe49ea9e2e1d0b5d47..cd47e5943d517ad882ef9926e439d1bd
  }
  
  bool BindingSecurity::shouldAllowAccessToDOMWindow(JSC::JSGlobalObject* lexicalGlobalObject, LocalDOMWindow* target, SecurityReportingOption reportingOption)
+diff --git a/Source/WebCore/bindings/js/JSEventCustom.h b/Source/WebCore/bindings/js/JSEventCustom.h
+index 58336992bdf6b77267d8e99d6870cc83a5b20970..0567dd1c01a40a6bf95d2d088488d79fbf946d9b 100644
+--- a/Source/WebCore/bindings/js/JSEventCustom.h
++++ b/Source/WebCore/bindings/js/JSEventCustom.h
+@@ -42,3 +42,9 @@ struct InheritsTraits<WebCore::JSEvent> {
+ };
+ 
+ } // namespace JSC::JSCastingHelpers
++
++#if USE(SUMMIT)
++namespace WebCore {
++WEBCORE_EXPORT const JSC::PrivateName& extensionEventDetailKey();
++}
++#endif
 diff --git a/Source/WebCore/bindings/js/ScriptBytecodeCacheStore.h b/Source/WebCore/bindings/js/ScriptBytecodeCacheStore.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..a69347a55557780a08109deff61edc822d487183
@@ -288527,10 +288585,10 @@ index ad99d13ee86ab5b1bfa76125a069813f66f59613..315a636175e399596a475029518a88d1
      // Windows
      DispatchWindowsEvent(WebKit::WebExtensionEventListenerType type, std::optional<WebKit::WebExtensionWindowParameters> windowParameters)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
-index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012674c4cdd 100644
+index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..efec51c09cd892e1ab1968b7137792f7786dc322 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
-@@ -36,10 +36,20 @@
+@@ -36,10 +36,21 @@
  #include "WebExtensionAPITest.h"
  #include "WebExtensionAPIWebPageNamespace.h"
  #include "WebExtensionContextProxy.h"
@@ -288541,6 +288599,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
 +#include "InjectedBundleScriptWorld.h"
 +#include "WebExtensionLegacyUserScripts.h"
 +#include <JavaScriptCore/PrivateName.h>
++#include <WebCore/JSEventCustom.h>
 +#endif
 +#endif
  #include "WebExtensionControllerMessages.h"
@@ -288551,7 +288610,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
  #include "WebFrame.h"
  #include "WebPage.h"
  #include "WebProcess.h"
-@@ -49,6 +59,43 @@
+@@ -49,6 +60,43 @@
  #include <WebCore/JSDOMGlobalObject.h>
  #include <WebCore/LocalFrame.h>
  #include <wtf/Borrow.h>
@@ -288595,7 +288654,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -158,29 +205,917 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
+@@ -158,29 +206,927 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
  
          auto prefixLength = prefix.length();
          auto uniqueIdentifier = world.name().substring(prefixLength);
@@ -289009,6 +289068,15 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
 +    };
 +
 +    int operation = argument(0).isInt32() ? argument(0).asInt32() : -1;
++    // Keep the page object on the membrane's dummy target under a private
++    // symbol. JSCustomEvent can read it without invoking JavaScript traps.
++    if (operation == 6) {
++        auto dummy = argument(1);
++        auto page = argument(2);
++        if (dummy.isObject() && page.isObject() && isInWorldHaiku(page.getObject(), WebCore::mainThreadNormalWorldSingleton()))
++            dummy.getObject()->putDirect(vm, WebCore::extensionEventDetailKey(), page);
++        return JSValueMakeUndefined(context);
++    }
 +    // The page-world membrane's primitives (#382): 3, whether a value is the
 +    // page's; 4, the page's wrapper of a window, node or event; 5, this
 +    // world's wrapper of the page's window or node.
@@ -289139,6 +289207,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
 +        "    let proxy = proxies.get(v);"
 +        "    if (proxy) return proxy;"
 +        "    const dummy = typeof v === 'function' ? function () {}.bind() : Array.isArray(v) ? [] : {};"
++        "    helper(6, dummy, v);"
 +        "    proxy = new Proxy(dummy, handler(v, dummy));"
 +        "    proxies.set(v, proxy); real.set(proxy, v);"
 +        "    return proxy;"
@@ -289514,7 +289583,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
      if (!browserString)
          return;
  
-@@ -210,9 +1145,23 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
+@@ -210,9 +1156,23 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
@@ -289539,7 +289608,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
          domGlobalObject->addScriptErrorCallback([extension = Ref { *extension }, contentWorldType](const String& message, const String& sourceURL, unsigned lineNumber, unsigned columnNumber) {
              extension->didEncounterScriptError(message, sourceURL, lineNumber, columnNumber, contentWorldType);
-@@ -231,7 +1180,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -231,7 +1191,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      auto context = frame.jsContextForServiceWorkerWorld(world);
      auto globalObject = JSContextGetGlobalObject(context);
  
@@ -289548,7 +289617,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
      if (!browserString)
          return;
  
-@@ -244,7 +1193,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -244,7 +1204,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      namespaceObject = toJS(context, WebExtensionAPINamespace::create(WebExtensionContentWorldType::Main, *extension).ptr());
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -289557,7 +289626,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
          JSObjectSetProperty(context, globalObject, chromeString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
-@@ -254,12 +1203,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -254,12 +1214,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      }
  }
  
@@ -289593,7 +289662,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
      if (!browserString)
          return;
  
-@@ -277,6 +1248,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
+@@ -277,6 +1259,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
          namespaceObject = toJS(context, WebExtensionAPIWebPageNamespace::create(WebExtensionContentWorldType::WebPage).ptr());
  
          JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -289614,7 +289683,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
      }
  
      // For each loaded extension, install a callback that fires only when an error's sourceURL
-@@ -329,17 +1314,153 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
+@@ -329,17 +1325,153 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
  static WebExtensionFrameParameters toFrameParameters(WebFrame& frame, const URL& url, bool includeDocumentIdentifier = true)
  {
      auto parentFrameIdentifier = WebExtensionFrameConstants::NoneIdentifier;
@@ -289770,7 +289839,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
  void WebExtensionControllerProxy::didStartProvisionalLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -353,7 +1474,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
+@@ -353,7 +1485,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
      if (!hasLoadedContexts())
          return;
  
@@ -289783,7 +289852,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
  }
  
  void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
-@@ -364,6 +1489,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
+@@ -364,6 +1500,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
      WebProcess::singleton().send(Messages::WebExtensionController::DidFinishLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
  
@@ -289811,7 +289880,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012
  void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -371,6 +1517,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
+@@ -371,6 +1528,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
  
      WebProcess::singleton().send(Messages::WebExtensionController::DidFailLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }

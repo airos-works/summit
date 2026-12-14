@@ -50,11 +50,17 @@ Builds the copy in the target world (the page's `Object.prototype`,
   (`SerializedScriptValue`, `CloneAcrossWorlds`), deserialised in the target
   world. Functions inside those are not cloned.
 
-Why it matters even without functions: a CustomEvent's `detail` made in the
-content script is structured-cloned when the page reads it
-(`cloneAcrossWorlds`), and becomes `null` if that fails (a function inside,
-for instance). A `detail` made by `cloneInto` is already in the page's world
-and is passed as it is, functions included.
+When a page reads an ordinary content script's `CustomEvent.detail`,
+`cloneAcrossWorlds` makes a structured clone. A function or proxy that cannot
+be cloned gives the page `null`.
+
+The Firefox helpers return proxies to keep the two worlds isolated (#452).
+For `cloneInto` the copy already belongs to the page. The helper records the
+page object under a private symbol on the proxy's dummy target.
+`JSCustomEvent::detail` looks it up without calling any proxy traps and
+returns it only to the normal world that owns it. The content script still
+sees the proxy. This works both for a cloned detail and for a cloned init
+dictionary.
 
 ### exportFunction(func, targetScope, {defineAs})
 
@@ -169,5 +175,5 @@ fixture (`page.html` plus an MV2 extension whose content script runs
   1 µs for a call returning a small object to clone.
 - `SUMMIT_FIREFOX_CONTENT_HELPERS=0`: `undefined` again.
 
-Not yet checked with 1Password's or another real Firefox extension's content
-scripts.
+The [1Password notes](webextensions-1password.md) cover the December
+handshake regression and the CI check.

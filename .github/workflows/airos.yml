@@ -29,6 +29,7 @@ jobs:
     permissions:
       contents: write
     with:
+      extension-handshake: true
       website: airos-works/summit-website
     secrets:
       website-deploy-key: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}

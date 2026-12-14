@@ -37,6 +37,14 @@ try {
     note('clonedA', cloned.a);
     document.dispatchEvent(new CustomEvent('ext106-clone', { detail: cloned }));
     document.dispatchEvent(new CustomEvent('ext106-init', cloneInto({ detail: { validated: true, origin: location.origin } }, window)));
+    // 1Password 8.12.48 sends its handshake as a detail cloned to document.
+    const handshake = cloneInto({ capabilities: { session: true } }, window.document);
+    handshake.extra = { version: 1 };
+    const event = new CustomEvent('ext106-handshake', { detail: handshake });
+    document.dispatchEvent(event);
+    note('handshakeIdentity', event.detail === handshake && handshake.received === true);
+    // An unrelated proxy must not be unwrapped by the page.
+    document.dispatchEvent(new CustomEvent('ext106-proxy', { detail: new Proxy({ value: 1 }, {}) }));
     // wrapReflectors: a node goes as the page's wrapper.
     document.dispatchEvent(new CustomEvent('ext106-node', { detail: cloneInto({ node: document.body }, window, { wrapReflectors: true }) }));
     // Without the options, functions and nodes are refused.

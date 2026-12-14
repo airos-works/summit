@@ -23,6 +23,20 @@ the toolbar popup, fill from the inline menu.
 | Inline field icon on login pages | **Works.** The icon appears in the username field and offers to unlock ([screenshot](screenshots/1password-inline-icon.png)). All eight manifest content scripts are registered and matched, including the `world: MAIN` entry |
 | Unlock popup, inline menu suggestions, autofill, save login | Not yet verified. Needs the owner's master password |
 
+## Sign-in spinner after authentication (14 December 2026)
+
+With Firefox extension 8.12.48.25 on air/OS, the sign-in page completed
+authentication and account requests but reported a null `ExtensionHandshake`
+detail. Both the page and extension background process were responsive.
+The extension sends its ready event with a detail cloned to `window.document`.
+The page tried to read the content script's proxy for that copy and got
+`null`. The [content helper fix](webextensions-content-script-helpers.md)
+lets the page read its own object again.
+
+The [CI fixture](../tests/fixtures/extensions/content-helpers/README.md)
+exercises this exchange with dummy data. It does not sign in to an account
+or test vault unlock end to end.
+
 ## The popup that kept spinning (1 October 2026)
 
 With `bundle-5wfht_91` the toolbar popup showed only a spinner on Proton

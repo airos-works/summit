@@ -14,6 +14,11 @@ SSH_PORT=${2:-2241}
 VNC=${3:-41}
 MEMORY=${SUMMIT_VM_MEMORY:-8G}
 CPUS=${SUMMIT_VM_CPUS:-8}
+# CI uses read-only base images and needs neither a persistent disk nor VNC.
+display=(-vnc "127.0.0.1:$VNC")
+if [[ ${SUMMIT_VM_SNAPSHOT:-0} == 1 ]]; then
+    display=(-snapshot)
+fi
 exec qemu-system-x86_64 -name summit-haiku-stock -machine q35,accel=kvm -cpu host \
 	-smp "$CPUS" -m "$MEMORY" \
 	-drive "file=$DIR/disk.raw,format=raw,if=none,id=disk" \
@@ -21,6 +26,6 @@ exec qemu-system-x86_64 -name summit-haiku-stock -machine q35,accel=kvm -cpu hos
 	-device ide-hd,drive=disk,bus=ahci.0,bootindex=0 -device ide-hd,drive=data,bus=ahci.1 \
 	-netdev "user,id=net,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" -device e1000,netdev=net \
 	-audiodev none,id=sound -device intel-hda -device hda-duplex,audiodev=sound \
-	-vga std -display none -vnc "127.0.0.1:$VNC" \
+	-vga std -display none "${display[@]}" \
 	-qmp "unix:$DIR/qmp.sock,server,nowait" -daemonize -pidfile "$DIR/qemu.pid" \
 	-usb -device usb-tablet

@@ -26,6 +26,14 @@ document.addEventListener('ext106-clone', (event) => {
 });
 document.addEventListener('ext106-plain', (event) => { note('plainDetail (no cloneInto)', String(event.detail)); });
 document.addEventListener('ext106-init', (event) => { note('initDetail', JSON.stringify(event.detail)); });
+document.addEventListener('ext106-handshake', (event) => {
+    const detail = event.detail;
+    note('handshake', detail?.capabilities?.session === true && detail.extra?.version === 1);
+    note('handshakePageObjects', !!detail && [detail, detail.capabilities, detail.extra].every(value => Object.getPrototypeOf(value) === Object.prototype));
+    if (detail)
+        detail.received = true;
+});
+document.addEventListener('ext106-proxy', (event) => { note('unrelatedProxyRejected', event.detail === null); });
 document.addEventListener('ext106-node', (event) => { note('nodeIsPageWrapper', event.detail && event.detail.node === document.body); });
 document.addEventListener('ext106-ready', async () => {
     const run = async (key, f) => { try { note(key, await f()); } catch (e) { note(key, `threw ${e.name}: ${e.message} pageError=${e instanceof Error}`); } };
@@ -44,5 +52,9 @@ document.addEventListener('ext106-ready', async () => {
     await run('constructorEscape', () => ext106Add.constructor.constructor('return [typeof browser.storage, typeof browser.runtime.getURL, this === window].join("/")')());
     await run('callerFunctionWorld', () => ext106Add.constructor === Function);
     note('done', true);
+    if (location.search === '?ci') {
+        const content = JSON.parse(document.getElementById('cs-results').textContent);
+        await fetch('/results', { method: 'POST', body: JSON.stringify({ page: results, content }) });
+    }
 });
 </script>
