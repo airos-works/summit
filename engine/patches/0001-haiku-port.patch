@@ -161379,7 +161379,7 @@ index 0000000000000000000000000000000000000000..0065a109753a5717d6d68801cff7ce42
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index e8079f7ae7982427dca11003c126bf11871f0eb1..815ac876f091fa4b39c07082704297ff0408fe69 100644
+index e8079f7ae7982427dca11003c126bf11871f0eb1..0c0bb5705d92279069039e43ef1bc5605ba8ffd2 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -161394,7 +161394,7 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..815ac876f091fa4b39c07082704297ff
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -446,6 +451,90 @@ endif ()
+@@ -446,6 +451,93 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -161426,6 +161426,9 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..815ac876f091fa4b39c07082704297ff
 +    # Mozilla's push service), with libsoup's WebSocket client.
 +    if (SUMMIT_LINUX)
 +        list(APPEND WebKit_SOURCES NetworkProcess/haiku/WebPushServiceHaiku.cpp)
++        # A Web Inspector protocol frontend for the MCP page tools, as
++        # BWebKitInspectorSession on air/OS.
++        list(APPEND WebKit_SOURCES UIProcess/API/wpe/SummitInspectorSessionWPE.cpp)
 +    endif ()
 +    # The built-in ad and tracker blocker's engine side (summit#346).
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitContentBlockerWPE.cpp)
@@ -181323,6 +181326,199 @@ index 79fdb7699f9cf3593d7865a50948a0bd3cc7b06b..2c61901be6a9407abed02a3e7f641c9d
  
      WebKitWebResourceLoadManager* webResourceLoadManager() override;
  
+diff --git a/Source/WebKit/UIProcess/API/wpe/SummitInspectorSessionWPE.cpp b/Source/WebKit/UIProcess/API/wpe/SummitInspectorSessionWPE.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..89608ed0f123e9cf07fdaacabe019b88c147f8b7
+--- /dev/null
++++ b/Source/WebKit/UIProcess/API/wpe/SummitInspectorSessionWPE.cpp
+@@ -0,0 +1,187 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// Summit for Linux: a Web Inspector protocol frontend for the application's
++// own tools (its MCP page tools), as BWebKitInspectorSession is on air/OS
++// (UIProcess/API/haiku/WebKitInspector.cpp). Everything here runs on the main
++// thread; the page's messages reach the application's function there, in
++// order, until the session is closed.
++
++#include "config.h"
++
++#include "SummitExtensionsWPE.h"
++#include "WebKitWebViewPrivate.h"
++#include "WebPageInspectorController.h"
++#include "WebPageProxy.h"
++#include "WebPreferences.h"
++#include <JavaScriptCore/InspectorFrontendChannel.h>
++#include <glib.h>
++#include <wtf/HashMap.h>
++#include <wtf/HashSet.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/TZoneMallocInlines.h>
++#include <wtf/WeakPtr.h>
++#include <wtf/text/CString.h>
++#include <wtf/text/WTFString.h>
++
++using namespace WebKit;
++
++typedef void (*WebKitSummitInspectorMessageFunc)(const char* message, gsize length, gpointer userData);
++
++namespace {
++
++class SummitInspectorChannelWPE final : public Inspector::FrontendChannel {
++    WTF_MAKE_TZONE_ALLOCATED_INLINE(SummitInspectorChannelWPE);
++public:
++    SummitInspectorChannelWPE(WebKitSummitInspectorMessageFunc function, gpointer userData)
++        : m_function(function)
++        , m_userData(userData)
++    {
++    }
++
++    void stop() { m_function = nullptr; }
++
++private:
++    // The application's tools are not WebKit's own inspector page, which is
++    // what a local connection means to the engine.
++    ConnectionType connectionType() const final { return ConnectionType::Remote; }
++    void sendMessageToFrontend(const String& message) final
++    {
++        if (!m_function)
++            return;
++        auto utf8 = makeUTF8CString(message);
++        m_function(utf8.legacyCStringPointer() ? utf8.legacyCStringPointer() : "", utf8.length(), m_userData);
++    }
++
++    WebKitSummitInspectorMessageFunc m_function;
++    gpointer m_userData;
++};
++
++// Sessions connected to pages of the same preferences. Developer extras are
++// on for as long as somebody is looking: without them the page's console
++// messages stay in the web process.
++HashMap<WebPreferences*, unsigned>& sessionsOfPreferencesWPE()
++{
++    static NeverDestroyed<HashMap<WebPreferences*, unsigned>> sessions;
++    return sessions;
++}
++
++HashSet<WebPreferences*>& extrasTurnedOnWPE()
++{
++    static NeverDestroyed<HashSet<WebPreferences*>> turnedOn;
++    return turnedOn;
++}
++
++} // namespace
++
++struct _WebKitSummitInspectorSession {
++    std::unique_ptr<SummitInspectorChannelWPE> channel;
++    WeakPtr<WebPageProxy> page;
++    RefPtr<WebPreferences> preferences;
++    // An extension's background page is being started for the session.
++    bool waiting { false };
++    // Closed while waiting: the wait's end frees it.
++    bool closed { false };
++};
++typedef struct _WebKitSummitInspectorSession WebKitSummitInspectorSession;
++
++static void connectSessionWPE(WebKitSummitInspectorSession& session, WebPageProxy& page)
++{
++    if (session.closed || page.isClosed() || session.page)
++        return;
++    session.preferences = page.preferences();
++    if (sessionsOfPreferencesWPE().add(session.preferences.get(), 0).iterator->value++ == 0 && !session.preferences->developerExtrasEnabled()) {
++        extrasTurnedOnWPE().add(session.preferences.get());
++        session.preferences->setDeveloperExtrasEnabled(true);
++    }
++    session.page = page;
++    page.inspectorController().connectFrontend(*session.channel);
++}
++
++extern "C" {
++
++// Connects a protocol frontend to the web view's page. The function gets the
++// page's messages (UTF-8, not NUL-terminated past length) on the main thread
++// until webkit_summit_inspector_session_close(). Main thread.
++WEBKIT_API WebKitSummitInspectorSession* webkit_summit_web_view_inspector_connect(WebKitWebView* webView, WebKitSummitInspectorMessageFunc function, gpointer userData)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), nullptr);
++    g_return_val_if_fail(function, nullptr);
++    auto* session = new WebKitSummitInspectorSession;
++    session->channel = makeUnique<SummitInspectorChannelWPE>(function, userData);
++    connectSessionWPE(*session, webkitWebViewGetPage(webView));
++    return session;
++}
++
++// The same for the background page of an installed extension, named by its
++// unique identifier or base URL; the background is started when it is not
++// running, so the session connects later. It stays unconnected when the
++// extension is not loaded or has no background. Main thread.
++WEBKIT_API WebKitSummitInspectorSession* webkit_summit_extensions_inspector_connect(const char* extension, WebKitSummitInspectorMessageFunc function, gpointer userData)
++{
++    g_return_val_if_fail(extension && function, nullptr);
++    auto* session = new WebKitSummitInspectorSession;
++    session->channel = makeUnique<SummitInspectorChannelWPE>(function, userData);
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    // close() during the wait marks the session closed and leaves the
++    // freeing to the wait's end (which may come at once).
++    session->waiting = true;
++    summitExtensionsBackgroundPage(String::fromUTF8(extension), [session](WebPageProxy* page) {
++        session->waiting = false;
++        if (session->closed) {
++            delete session;
++            return;
++        }
++        if (page)
++            connectSessionWPE(*session, *page);
++    });
++#endif
++    return session;
++}
++
++// Whether the session reached its page (an extension's background may still
++// be starting, or never will).
++WEBKIT_API gboolean webkit_summit_inspector_session_is_connected(WebKitSummitInspectorSession* session)
++{
++    g_return_val_if_fail(session, FALSE);
++    RefPtr page = session->page.get();
++    return page && !page->isClosed();
++}
++
++// Sends one protocol message to the page. Main thread.
++WEBKIT_API void webkit_summit_inspector_session_send(WebKitSummitInspectorSession* session, const char* message)
++{
++    g_return_if_fail(session && message);
++    RefPtr page = session->page.get();
++    if (!page || page->isClosed())
++        return;
++    page->inspectorController().dispatchMessageFromFrontend(String::fromUTF8WithLatin1Fallback(std::span<const char> { message, strlen(message) }));
++}
++
++// Disconnects and frees the session; its function is not called again. Main
++// thread.
++WEBKIT_API void webkit_summit_inspector_session_close(WebKitSummitInspectorSession* session)
++{
++    if (!session)
++        return;
++    session->channel->stop();
++    if (session->page || session->preferences) {
++        // A closed page has disconnected its frontends itself.
++        if (RefPtr page = session->page.get(); page && !page->isClosed())
++            page->inspectorController().disconnectFrontend(*session->channel);
++        auto& sessions = sessionsOfPreferencesWPE();
++        if (auto found = sessions.find(session->preferences.get()); found != sessions.end() && !--found->value) {
++            sessions.remove(found);
++            if (extrasTurnedOnWPE().remove(session->preferences.get()))
++                session->preferences->setDeveloperExtrasEnabled(false);
++        }
++        session->preferences = nullptr;
++        session->page = nullptr;
++    }
++    if (session->waiting) {
++        session->closed = true;
++        return;
++    }
++    delete session;
++}
++
++} // extern "C"
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
 index e664c4a2d97eb93f01f31bb1eb9ddd06388e4e32..b814521582ef08df0686f9714d6db2c56d94bb17 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
@@ -228534,10 +228730,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d1c31d553050a85cfc3a08bf1d4e5418d5cf1c0f
+index 0000000000000000000000000000000000000000..c642c40121a6527fbfef4c763c83ba2b9ba64756
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,783 @@
+@@ -0,0 +1,809 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -228645,6 +228841,32 @@ index 0000000000000000000000000000000000000000..d1c31d553050a85cfc3a08bf1d4e5418
 +        return h.controller.get();
 +#endif
 +    return nullptr;
++}
++
++void summitExtensionsBackgroundPage(const String& extension, Function<void(WebPageProxy*)>&& function)
++{
++    auto& h = host();
++    RefPtr<WebExtensionContext> context;
++    if (h.packages && !extension.isEmpty()) {
++        for (Ref candidate : h.packages->loadedContexts()) {
++            if (candidate->uniqueIdentifier() == extension || candidate->baseURL().string() == extension) {
++                context = candidate.ptr();
++                break;
++            }
++        }
++    }
++    if (!context || !context->isLoaded()) {
++        function(nullptr);
++        return;
++    }
++    if (RefPtr page = context->backgroundWebView()) {
++        function(page.get());
++        return;
++    }
++    // Answers at once for an extension without a background.
++    context->wakeUpBackgroundContentIfNecessary([context, function = WTF::move(function)]() mutable {
++        function(context->backgroundWebView());
++    });
 +}
 +
 +void summitExtensionsConfigurePage(API::PageConfiguration& configuration)
@@ -229323,10 +229545,10 @@ index 0000000000000000000000000000000000000000..d1c31d553050a85cfc3a08bf1d4e5418
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.h b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..befaadbbf2c6069b2d0bd29cc4dad1ece5b67cba
+index 0000000000000000000000000000000000000000..0fcf3239d6aaf0f35abd47e56cbefc672e342fb4
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,42 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -229334,6 +229556,9 @@ index 0000000000000000000000000000000000000000..befaadbbf2c6069b2d0bd29cc4dad1ec
 +#pragma once
 +
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && !PLATFORM(HAIKU)
++
++#include <wtf/Function.h>
++#include <wtf/Forward.h>
 +
 +namespace API {
 +class NavigationAction;
@@ -229357,6 +229582,11 @@ index 0000000000000000000000000000000000000000..befaadbbf2c6069b2d0bd29cc4dad1ec
 +// Whether a page made for an extension must not go where the action leads
 +// (another site); a web page is offered to the embedder for a normal page.
 +bool summitExtensionsRefuseNavigation(WebPageProxy&, API::NavigationAction&);
++
++// The background page of a loaded extension, named by its unique identifier
++// or base URL, started first when it is not running; null when the extension
++// is not loaded or has none. Main thread; the function may run at once.
++void summitExtensionsBackgroundPage(const String& extension, Function<void(WebPageProxy*)>&&);
 +
 +} // namespace WebKit
 +

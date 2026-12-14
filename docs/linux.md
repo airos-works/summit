@@ -941,7 +941,8 @@ and `SUMMIT_MCP_PRIVATE=1` set it for one run, and Preferences only show it.
 
 The server is air/OS's (`src/core/Mcp*`: JSON-RPC over HTTP, a bearer token
 compared in constant time, 127.0.0.1 unless the network is allowed);
-`linux/common/Mcp.cpp` has the Linux tools, 24 of them:
+`linux/common/Mcp.cpp` and `McpPageTools.cpp` have the Linux tools, 37 of
+them:
 
 - `summit_info`, `tabs`, `open_tab`, `open_window`, `navigate` (waits for the
   load), `tab_control` (select, close, mute, pin, zoom, discard). Tab ids are
@@ -971,12 +972,37 @@ compared in constant time, 127.0.0.1 unless the network is allowed);
 - `environment` (secret-looking values left out) and `graphics`: the GPUs and
   their drivers from `/sys/class/drm`, which of Summit's processes have a GPU
   open, and the video decoding variables.
+- On the Web Inspector protocol, as air/OS's (added 15 December 2026):
+  `console` (what the page logged and the engine reported, with locations
+  and stacks), `network` (requests with status, timing, sizes and failures;
+  one request's headers and body), `page_metrics` (navigation timing,
+  paints, resources, DOM size, the animation frame rate), `page_media`,
+  `timeline` (main-thread work by kind, rendering frames and the longest
+  tasks; `scroll` sends a wheel burst), `resource_usage` (the web process's
+  CPU per thread and memory by category), `layers`, `heap` (a snapshot by
+  class, or a full collection), `page_render` (WebCore's own painting, to
+  compare with `screenshot`), `inspector` (any protocol command) and
+  `page_detach`. Each tab gets one session on first use, kept so console
+  and network are collected from then on (`core/McpInspector`, the
+  developer tools' model). `console`, `heap` and `inspector` also take an
+  extension's background page (`extension`), started when it is not
+  running. The engine's side is `webkit_summit_web_view_inspector_connect`
+  and `webkit_summit_extensions_inspector_connect`
+  (`UIProcess/API/wpe/SummitInspectorSessionWPE.cpp`, Linux only): a
+  protocol frontend like air/OS's `BWebKitInspectorSession`, whose messages
+  reach the application on the main loop; developer extras are on while a
+  session is open, as there. Test: `kit/ui/steps/inspect.txt` (GNOME, page
+  `www/inspect.html`) and `inspect-ext-kde.txt` (KDE, profile
+  `extprofile.json`, `SUMMIT_TEST_INSTALL=/tmp/www/sidebar.zip`): every tool
+  answered, the console had the page's log, warning, late error and 404
+  with locations, `layers` named `div#box` and `video#v`, and an extension's
+  background page answered `inspector`, `console` and `heap`.
 
 Calls run on the main loop and give up after 10 to 30 s with "Summit's main
 thread did not answer", so a hung browser still answers `processes`, `cpu`,
-`threads` and `logs`. What air/OS has that Linux does not yet: stack traces
-and the sampling profiler, the Web Inspector protocol tools (console, network,
-engine diagnostics), page frame captures and recordings.
+`threads` and `logs`. What air/OS has that Linux does not yet: the sampling
+profiler, the engine's own diagnostics (`engine_report`, `media`,
+`frame_stats`, `page_frame`) and recordings.
 
 Checked in the test container on the NVIDIA Tesla P4: every tool answered.
 `dom` outlined a test page; `click` on `#b` twice gave "clicked 2" and a
@@ -986,7 +1012,7 @@ that, with `event.code` KeyH, Digit1 and so on; `scroll` 500 moved the page
 `/dev/nvidia0` and `renderD128`. Without the token the server answers 401.
 Turned on in the profile, both shells served on its port with its token and
 showed the badge; GNOME's Preferences group showed the status "Listening on
-http://127.0.0.1:7790/mcp · 24 tools" (KDE's dialog cannot be driven in the
+http://127.0.0.1:7790/mcp · 24 tools" at the time (KDE's dialog cannot be driven in the
 test container, so its group is only built).
 
 ## Picture in Picture

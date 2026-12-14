@@ -2,6 +2,7 @@
 #include "Mcp.h"
 
 #include "Browser.h"
+#include "McpTools.h"
 #include "Protections.h"
 #include "core/ContentBlockerService.h"
 #include "core/Mcp.h"
@@ -124,11 +125,15 @@ void Start()
 
 } // namespace mcplog
 
+} // namespace
+
+namespace mcpx {
+
 // ---------------------------------------------------------------- the main loop
 
 // Runs start on the main loop and waits for its answer (start may answer
 // later, from a callback), at most timeoutMs.
-Json OnMain(std::function<void(std::function<void(Json)> reply, std::function<void(std::string)> fail)> start, int timeoutMs = 10000)
+Json OnMain(std::function<void(std::function<void(Json)> reply, std::function<void(std::string)> fail)> start, int timeoutMs)
 {
     struct Call {
         std::mutex lock;
@@ -175,7 +180,7 @@ Json OnMain(std::function<void(std::function<void(Json)> reply, std::function<vo
 }
 
 // A synchronous step on the main loop.
-Json Sync(std::function<Json()> fn, int timeoutMs = 10000)
+Json Sync(std::function<Json()> fn, int timeoutMs)
 {
     return OnMain([fn](auto reply, auto) { reply(fn()); }, timeoutMs);
 }
@@ -283,7 +288,7 @@ Json TabJson(const Window& window, const Tab& tab)
 
 // ---------------------------------------------------------------- /proc
 
-std::string ReadFile(const std::string& path, size_t limit = 1 << 20)
+std::string ReadFile(const std::string& path, size_t limit)
 {
     std::ifstream file(path, std::ios::binary);
     std::string text;
@@ -294,13 +299,6 @@ std::string ReadFile(const std::string& path, size_t limit = 1 << 20)
     text.resize(file.gcount());
     return text;
 }
-
-struct ProcStat {
-    int pid = 0, parent = 0;
-    std::string comm;
-    char state = '?';
-    uint64_t ticks = 0; // utime + stime
-};
 
 bool ReadStat(const std::string& path, ProcStat& stat)
 {
@@ -423,6 +421,12 @@ std::map<int, ProcStat> Threads(int pid)
     return threads;
 }
 
+} // namespace mcpx
+
+using namespace mcpx;
+
+namespace {
+
 // ---------------------------------------------------------------- pictures
 
 std::string EncodePng(int width, int height, const std::vector<uint8_t>& rgba)
@@ -540,6 +544,17 @@ WPEView* ViewOf(Tab& tab)
         throw ToolError("The tab's page has no view.");
     return view;
 }
+
+} // namespace
+
+void mcpx::WheelStep(Tab& tab, double dy, bool end)
+{
+    WPEView* view = ViewOf(tab);
+    const double px = wpe_view_get_width(view) / 2.0, py = wpe_view_get_height(view) / 2.0;
+    Send(view, wpe_event_scroll_new(view, WPE_INPUT_SOURCE_TOUCHPAD, NowTime(), kNoModifiers, 0, end ? 0 : -dy / 2.5, TRUE, end, px, py));
+}
+
+namespace {
 
 // ---------------------------------------------------------------- scripts
 
@@ -1497,6 +1512,8 @@ void McpService::registerTools()
                     environment[name] = value;
             return ToolResult::Data(Json { { "cards", cards }, { "gpu_users", users }, { "environment", environment } });
         } });
+
+    mcp_tools::RegisterPageTools(*fServer, browser);
 }
 
 } // namespace summit::desktop
