@@ -378,7 +378,7 @@ public:
     // 0 for the page): the shell's print dialog, then Browser::printToPDF.
     virtual void printTab(Tab&, uint64_t frame) { }
     // Asks for a file: one to open, or (save) where to save one named
-    // suggestedName. answer gets its path, "" when the person cancelled.
+    // suggestedName (or at a suggested path). answer gets its path, "" when the person cancelled.
     virtual void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string& path)> answer)
     {
@@ -880,6 +880,15 @@ public:
     // Bookmark Link (the page menu, as air/OS's): the link, titled with its
     // text, in Other Bookmarks. The message to show.
     std::string bookmarkLink(const std::string& url, const std::string& title);
+    // Speech › Start Speaking / Stop Speaking and the selection's Speak, as
+    // air/OS's: the page's speechSynthesis (the engine's eSpeak NG voices),
+    // from an isolated world the page's scripts cannot see, speaks the
+    // selection, else the article or the page's text.
+    void speak(Tab&, bool start);
+    // Save Linked File As…, Save Image As…, Save Media As… (as air/OS's):
+    // where to save it (the window's save dialog, the address's file name
+    // suggested), then a download that goes there.
+    void saveLinkAs(Tab&, const std::string& url);
     // Open Link in New Private Window (as air/OS's).
     Window* openInPrivateWindow(const std::string& url);
 
@@ -1077,6 +1086,9 @@ private:
     void askOffTheRecord(Tab&, const std::string& url, const char* reason);
     void startOffTheRecord(Tab&, const std::string& url);
     void moveTabToVisit(Tab&, std::shared_ptr<OffTheRecordVisit>, const std::string& url);
+    // Save As destinations (saveLinkAs) by address, taken by the download's
+    // decide-destination.
+    std::map<std::string, std::string> fSaveAsTargets;
     std::set<std::string> fOtrHosts, fOtrVisitedNormally;
     std::vector<std::weak_ptr<OffTheRecordVisit>> fOtrVisits;
     // Certificates given to the engine this run, by session (normal,

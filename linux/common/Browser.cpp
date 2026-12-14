@@ -1511,6 +1511,16 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             // fails the download rather than make it.
             std::error_code ignored;
             std::filesystem::create_directories(dir, ignored);
+            // Save … As (saveLinkAs): where the user chose, overwriting
+            // what the save dialog asked about.
+            auto* request = webkit_download_get_request(download);
+            const char* address = request ? webkit_uri_request_get_uri(request) : nullptr;
+            if (auto chosen = address ? browser->fSaveAsTargets.find(address) : browser->fSaveAsTargets.end(); chosen != browser->fSaveAsTargets.end()) {
+                webkit_download_set_allow_overwrite(download, TRUE);
+                webkit_download_set_destination(download, chosen->second.c_str());
+                browser->fSaveAsTargets.erase(chosen);
+                return TRUE;
+            }
             std::string name = SafeFileName(suggested ? suggested : "");
             // Never over an existing file: "name (2).ext".
             std::filesystem::path target = dir / name;
@@ -3454,6 +3464,64 @@ bool Browser::toggleBookmark(const Tab& tab)
     saveProfile();
     bookmarksEdited();
     return bookmarked;
+}
+
+void Browser::saveLinkAs(Tab& tab, const std::string& url)
+{
+    auto* delegate = tab.window().delegate();
+    if (!delegate || !tab.view() || url.empty() || url.starts_with("blob:") || url.starts_with("data:"))
+        return;
+    // The address's last path part, unescaped, as the name to suggest.
+    std::string name;
+    if (g_autoptr(GUri) uri = g_uri_parse(url.c_str(), G_URI_FLAGS_NONE, nullptr)) {
+        std::string path = g_uri_get_path(uri) ? g_uri_get_path(uri) : "";
+        if (auto slash = path.rfind('/'); slash != std::string::npos)
+            path = path.substr(slash + 1);
+        g_autofree char* plain = g_uri_unescape_string(path.c_str(), "/");
+        name = SafeFileName(plain ? plain : path);
+    }
+    if (name.empty())
+        name = "download";
+    // In the downloads folder, as a download would be.
+    const std::filesystem::path folder = downloadDirectory();
+    std::error_code ignored;
+    std::filesystem::create_directories(folder, ignored);
+    const uint64_t tabId = tab.id();
+    delegate->chooseFile("Save As", true, (folder / name).string(), [this, tabId, url](const std::string& path) {
+        if (path.empty())
+            return;
+        for (auto& window : windows())
+            if (Tab* tab = window->find(tabId); tab && tab->view()) {
+                fSaveAsTargets[url] = path;
+                noteUserGesture();
+                webkit_web_view_download_uri(tab->view(), url.c_str());
+                return;
+            }
+    });
+}
+
+void Browser::speak(Tab& tab, bool start)
+{
+    if (!tab.view() || tab.crashed())
+        return;
+    static constexpr const char* kStart = R"JS((() => {
+        const synth = window.speechSynthesis;
+        if (!synth) return 'unavailable';
+        synth.cancel();
+        let text = String(window.getSelection ? window.getSelection() : '').trim();
+        if (!text) {
+            const article = document.querySelector('article, main, [role=main]') || document.body;
+            text = article ? article.innerText.trim() : '';
+        }
+        if (!text) return 'empty';
+        const utterance = new SpeechSynthesisUtterance(text.slice(0, 100000));
+        utterance.lang = document.documentElement.lang || navigator.language;
+        synth.speak(utterance);
+        return 'speaking';
+    })())JS";
+    static constexpr const char* kStop = "window.speechSynthesis && window.speechSynthesis.cancel(), 'stopped'";
+    const char* source = start ? kStart : kStop;
+    webkit_web_view_evaluate_javascript(tab.view(), source, -1, "summit-speech", nullptr, nullptr, nullptr, nullptr);
 }
 
 std::string Browser::bookmarkLink(const std::string& url, const std::string& title)

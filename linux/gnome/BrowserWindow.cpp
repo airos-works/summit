@@ -1555,6 +1555,10 @@ void BrowserWindow::installActions()
                 webkit_web_view_download_uri(tab->view(), g_variant_get_string(parameter, nullptr));
             }
         }, "s" },
+        { "save-link-as", [](BrowserWindow* self, GVariant* parameter) {
+            if (auto* tab = self->selectedTab())
+                browser().saveLinkAs(*tab, g_variant_get_string(parameter, nullptr));
+        }, "s" },
         { "search", [](BrowserWindow* self, GVariant* parameter) {
             self->fModel->newTab(summit::SearchURL(g_variant_get_string(parameter, nullptr)), true, self->selectedTab());
         }, "s" },
@@ -1822,8 +1826,22 @@ void BrowserWindow::chooseFile(const std::string& title, bool save, const std::s
     auto* dialog = gtk_file_dialog_new();
     gtk_file_dialog_set_title(dialog, title.c_str());
     gtk_file_dialog_set_modal(dialog, TRUE);
-    if (!suggestedName.empty())
-        gtk_file_dialog_set_initial_name(dialog, suggestedName.c_str());
+    // A suggested path: that folder and name; else the name in the home
+    // folder (not the process's working folder, GTK's default).
+    if (suggestedName.find('/') != std::string::npos) {
+        g_autoptr(GFile) file = g_file_new_for_path(suggestedName.c_str());
+        g_autoptr(GFile) folder = g_file_get_parent(file);
+        g_autofree char* name = g_file_get_basename(file);
+        if (folder)
+            gtk_file_dialog_set_initial_folder(dialog, folder);
+        if (name)
+            gtk_file_dialog_set_initial_name(dialog, name);
+    } else {
+        g_autoptr(GFile) home = g_file_new_for_path(g_get_home_dir());
+        gtk_file_dialog_set_initial_folder(dialog, home);
+        if (!suggestedName.empty())
+            gtk_file_dialog_set_initial_name(dialog, suggestedName.c_str());
+    }
     auto* callback = new std::function<void(const std::string&)>(std::move(answer));
     GAsyncReadyCallback done = [](GObject* source, GAsyncResult* result, gpointer data) {
         std::unique_ptr<std::function<void(const std::string&)>> answer(static_cast<std::function<void(const std::string&)>*>(data));
@@ -3331,6 +3349,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (!fModel->isTor() && (g_str_has_prefix(info.linkUrl.c_str(), "http://") || g_str_has_prefix(info.linkUrl.c_str(), "https://")))
             AppendItem(part, "Open Link in New Tor Window", "win.open-tor-window", info.linkUrl);
         AppendItem(part, "Download Linked File", "win.download", info.linkUrl);
+        AppendItem(part, "Save Linked File As…", "win.save-link-as", info.linkUrl);
         AppendItem(part, "Copy Link", "win.copy-text", info.linkUrl);
         if (auto clean = browser().protections().cleanForSharing(info.linkUrl); clean != info.linkUrl)
             AppendItem(part, "Copy Clean Link", "win.copy-text", clean);
@@ -3349,13 +3368,15 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     if (!info.imageUrl.empty()) {
         auto* part = section();
         AppendItem(part, "Open Image in New Tab", "win.open-new-tab", info.imageUrl);
-        AppendItem(part, "Save Image", "win.download", info.imageUrl);
+        AppendItem(part, "Save Image As…", "win.save-link-as", info.imageUrl);
+        AppendItem(part, "Download Image", "win.download", info.imageUrl);
         AppendItem(part, "Copy Image Address", "win.copy-text", info.imageUrl);
     }
     if (!info.mediaUrl.empty()) {
         auto* part = section();
         AppendItem(part, "Open Media in New Tab", "win.open-new-tab", info.mediaUrl);
-        AppendItem(part, "Save Media", "win.download", info.mediaUrl);
+        if (!g_str_has_prefix(info.mediaUrl.c_str(), "blob:"))
+            AppendItem(part, "Save Media As…", "win.save-link-as", info.mediaUrl);
         AppendItem(part, "Copy Media Address", "win.copy-text", info.mediaUrl);
     }
     if (info.editable) {

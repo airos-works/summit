@@ -2768,7 +2768,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     auto* menu = new QMenu(page);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     WebKitWebView* view = info.tab->view();
-    auto addUrlActions = [&](const std::string& url, const QString& open, const QString& save, const QString& copy) {
+    auto addUrlActions = [&](const std::string& url, const QString& open, const QString& save, const QString& copy, const QString& saveAs) {
         QString address = qt(url);
         menu->addAction(open, this, [this, address] {
             // In the page's container (#528).
@@ -2804,10 +2804,17 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                     });
             }
         }
-        menu->addAction(save, this, [view, address] {
-            browser().noteUserGesture();
-            webkit_web_view_download_uri(view, address.toUtf8().constData());
-        });
+        // As air/OS's: Save … As… asks where; the download goes to Downloads.
+        if (!address.startsWith(QLatin1String("blob:")))
+            menu->addAction(saveAs, this, [this, url] {
+                if (auto* tab = selectedTab())
+                    browser().saveLinkAs(*tab, url);
+            });
+        if (!save.isEmpty())
+            menu->addAction(save, this, [view, address] {
+                browser().noteUserGesture();
+                webkit_web_view_download_uri(view, address.toUtf8().constData());
+            });
         menu->addAction(copy, this, [address] { QGuiApplication::clipboard()->setText(address); });
         // The link without its tracking parameters (#324).
         if (open.contains(QLatin1String("Link"))) {
@@ -2830,11 +2837,14 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         menu->addSeparator();
     };
     if (!info.linkUrl.empty())
-        addUrlActions(info.linkUrl, QStringLiteral("Open Link in New Tab"), QStringLiteral("Download Linked File"), QStringLiteral("Copy Link"));
+        addUrlActions(info.linkUrl, QStringLiteral("Open Link in New Tab"), QStringLiteral("Download Linked File"), QStringLiteral("Copy Link"),
+            QStringLiteral("Save Linked File As…"));
     if (!info.imageUrl.empty())
-        addUrlActions(info.imageUrl, QStringLiteral("Open Image in New Tab"), QStringLiteral("Save Image"), QStringLiteral("Copy Image Address"));
+        addUrlActions(info.imageUrl, QStringLiteral("Open Image in New Tab"), QStringLiteral("Download Image"), QStringLiteral("Copy Image Address"),
+            QStringLiteral("Save Image As…"));
     if (!info.mediaUrl.empty())
-        addUrlActions(info.mediaUrl, QStringLiteral("Open Media in New Tab"), QStringLiteral("Save Media"), QStringLiteral("Copy Media Address"));
+        addUrlActions(info.mediaUrl, QStringLiteral("Open Media in New Tab"), QString(), QStringLiteral("Copy Media Address"),
+            QStringLiteral("Save Media As…"));
     auto editing = [view](const char* command) { return [view, command] { webkit_web_view_execute_editing_command(view, command); }; };
     bool hasCopy = false;
     if (info.menu) {
