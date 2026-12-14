@@ -47,13 +47,14 @@
         .tag .size { color: #b0b0b0; margin-left: 6px; }`;
     const EVENTS = ['pointermove', 'mousemove', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click',
         'dblclick', 'auxclick', 'contextmenu', 'pointerover', 'pointerout', 'mouseover', 'mouseout',
-        'touchstart', 'touchmove', 'touchend', 'wheel', 'keydown', 'scroll', 'resize'];
+        'touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'keydown', 'scroll', 'resize'];
     const KEYS = new Set(['Escape', 'ArrowUp', 'ArrowDown', 'Enter']);
 
     let mode = 'cancelled';      // "picking", "picked" or "cancelled"
     let host = null, veil = null, box = null, tag = null;
     let current = null, picked = null, chain = [], level = 0;
     let candidates = [], previewed = [];
+    let touch = null;
     let pointX = -1, pointY = -1, frame = 0;
     const swallowKeys = new Set();
 
@@ -312,7 +313,24 @@
             }
             return; // a plain wheel scrolls the page
         }
-        if (type.startsWith('touch')) return;
+        if (type.startsWith('touch')) {
+            // WPE need not synthesize a click after a prevented pointerdown.
+            // Do not select on a scroll or a pinch, or activate a link underneath.
+            if (type === 'touchstart') touch = e.touches.length === 1 ? e.touches[0] : null;
+            else if (touch && type === 'touchmove') {
+                const next = e.touches[0];
+                if (!next || Math.hypot(next.clientX - touch.clientX, next.clientY - touch.clientY) > 10)
+                    touch = null;
+            } else if (type === 'touchend' && touch) {
+                e.preventDefault();
+                pointX = touch.clientX;
+                pointY = touch.clientY;
+                touch = null;
+                hover();
+                pick(current);
+            } else touch = null;
+            return;
+        }
         e.preventDefault(); // no focus change, selection, navigation or page menu
         if (type === 'pointermove' || type === 'mousemove') {
             pointX = e.clientX;
@@ -382,6 +400,16 @@
         return true;
     }
 
+    // Touch controls move up and back down after tapping a target.
+    function resizeSelection(up) {
+        if (mode === 'picked') {
+            unpreview();
+            climb(up);
+            pick(current);
+        }
+        return state();
+    }
+
     function state() {
         if (mode === 'picked' && picked && picked.isConnected) {
             for (const c of candidates) {
@@ -394,6 +422,8 @@
         }
         return {
             state: mode,
+            narrower: level > 0,
+            wider: !!current?.parentElement && current.parentElement !== doc.body && current.parentElement !== doc.documentElement,
             candidates: mode === 'picked' ? candidates.map(({ selector, count }) => ({ selector, count })) : [],
             url: location.href,
         };
@@ -428,7 +458,7 @@
     }
 
     globalThis.summitPicker = {
-        start, state, preview, finish,
+        start, state, preview, finish, resizeSelection,
         // For callers (and tests) that already hold the element.
         candidatesFor, pick: (el) => (pick(el), state()),
     };

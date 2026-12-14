@@ -649,6 +649,7 @@ class Browser private constructor(private val appContext: Context) {
     giveCover(page)
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
+        if (pickingElement === tab) pickingElement = null
         if (tab === selected) showToolbars()
         pictures.invalidate(tab)
         if (url != tab.url) tab.onionLocation = ""
@@ -1149,6 +1150,8 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   // ---------------------------------------------------------------- find in page
+
+  var pickingElement by mutableStateOf<Tab?>(null)
 
   /** The find bar: null when closed, else the matches of [findText] ("" until typed). */
   var findMatches by mutableStateOf<Int?>(null)

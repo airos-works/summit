@@ -106,6 +106,8 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     privateSessionsChanged()
   }
 
+  fun canPick() = running && level() != "off"
+
   fun level(): String = SummitCore.setting("contentBlocking").ifEmpty { "standard" }
 
   /** Settings › Privacy › Block trackers and ads. */

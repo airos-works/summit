@@ -791,6 +791,15 @@ public final class WebPage {
         return new ArrayList<>(autofillServed);
     }
 
+    /** Run in a named isolated world retained by addWorldScript. */
+    public void evaluateJavascriptInWorld(@NonNull String world, @NonNull String script, @Nullable JavascriptCallback callback) {
+        checkThread();
+        if (world.isEmpty())
+            throw new IllegalArgumentException("Expected a named world");
+        if (!destroyed)
+            webKitWebView.evaluateJavascriptInWorld(world, script, callback != null ? callback::onResult : null);
+    }
+
     public void evaluateJavascript(@NonNull String script, @Nullable JavascriptCallback callback) {
         checkThread();
         if (!destroyed)

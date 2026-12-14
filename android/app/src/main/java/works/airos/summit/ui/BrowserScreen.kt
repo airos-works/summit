@@ -127,7 +127,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   var menuOpen by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf(false) }
   // The toolbars slide away as the page scrolls down (Browser.toolbarsHidden), unless something needs them.
-  val barsHidden = browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null &&
+  val barsHidden = browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null && browser.pickingElement == null &&
     tab != null && !tab.crashed
   var barsMoving by remember { mutableStateOf(false) }
   // What can cover the page in this composition; dialogs and the popup sheet are windows of their own. While the
@@ -141,6 +141,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       fullscreen -> browser.exitFullscreen()
       menuOpen -> menuOpen = false
       browser.shieldPanel -> browser.shieldPanel = false
+      browser.pickingElement != null -> browser.pickingElement = null
       browser.findMatches != null -> browser.endFind()
       panel != Panel.Page -> panel = Panel.Page
       tab?.canGoBack == true -> tab.page?.goBack()
@@ -213,7 +214,8 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 ExtensionToolbarTheme(browser, tab) {
                   // Opaque: the page's view goes on under it.
                   Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
-                    if (browser.findMatches != null) FindBar(browser)
+                    if (tab != null && browser.pickingElement === tab) ElementPickerBar(browser, tab)
+                    else if (browser.findMatches != null) FindBar(browser)
                     else if (!wide && !editing) {
                       BottomBar(browser, tab, onTabs = {
                         tab?.let { browser.capturePicture(it) }
@@ -932,6 +934,14 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
       context.getSystemService(android.content.ClipboardManager::class.java)
         ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", privacy.cleanLink(tab.url)))
       onDismiss()
+    }
+    if (!tab.private && !tab.tor && !tab.extensionPage && tab.live && !tab.loading &&
+        (tab.url.startsWith("https://") || tab.url.startsWith("http://"))) {
+      if (browser.contentBlocker.canPick()) SheetAction("Block Element…") {
+        browser.endFind()
+        browser.pickingElement = tab
+        onDismiss()
+      }
     }
     SheetAction("Find on Page") {
       browser.startFind()

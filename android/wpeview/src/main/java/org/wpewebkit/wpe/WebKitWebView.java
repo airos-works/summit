@@ -380,13 +380,17 @@ public final class WebKitWebView {
     }
 
     public void evaluateJavascript(@NonNull String script, @Nullable EvalCallback callback) {
+        evaluateJavascriptInWorld(null, script, callback);
+    }
+
+    public void evaluateJavascriptInWorld(@Nullable String world, @NonNull String script, @Nullable EvalCallback callback) {
         if (mNativePtr == 0) {
             if (callback != null) {
                 callback.onResult("null");
             }
             return;
         }
-        nativeEvaluateJavascript(mNativePtr, script, null, callback != null ? new EvalCallbackHolder(callback) : null);
+        nativeEvaluateJavascript(mNativePtr, script, world, callback != null ? new EvalCallbackHolder(callback) : null);
     }
 
     /**

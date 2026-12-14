@@ -63,7 +63,7 @@ await test('one object, kept when evaluated again', () => {
     page.window.eval(source);
     assert.equal(page.window.summitPicker, before);
     assert.deepEqual(page.call('summitPicker.state()'),
-        { state: 'cancelled', candidates: [], url: 'https://example.com/article?id=3' });
+        { state: 'cancelled', narrower: false, wider: false, candidates: [], url: 'https://example.com/article?id=3' });
 });
 
 await test('candidates: stable id, classes, structural path', () => {
@@ -240,6 +240,30 @@ await test('preview hides and shows again', () => {
     picker.finish();
     assert.deepEqual(['a', 'b', 'c'].map(display), ['flex', '', '']);
     assert.equal(picker.preview(''), 0);
+});
+
+await test('touch controls resize selection and undo the previous preview', () => {
+    const page = makePage('<div id="parent"><span id="child">Ad</span></div>');
+    const { picker } = page;
+    page.document.elementsFromPoint = () => [page.$('#child')];
+    picker.start();
+    const host = page.document.querySelector('summit-picker');
+    for (const type of ['touchstart', 'touchend']) {
+        const event = new page.window.Event(type, { bubbles: true, cancelable: true });
+        event.touches = type === 'touchstart' ? [{ clientX: 5, clientY: 5 }] : [];
+        host.dispatchEvent(event);
+        if (type === 'touchend') assert.ok(event.defaultPrevented);
+    }
+    assert.equal(picker.state().narrower, false);
+    assert.equal(picker.state().wider, true);
+    picker.preview('#child');
+    const parent = picker.resizeSelection(true);
+    assert.equal(parent.candidates[0].selector, '#parent');
+    assert.equal(page.$('#child').style.display, '');
+    assert.equal(parent.wider, false);
+    assert.equal(parent.narrower, true);
+    assert.equal(picker.resizeSelection(false).candidates[0].selector, '#child');
+    picker.finish();
 });
 
 await test('counts follow the page', () => {
