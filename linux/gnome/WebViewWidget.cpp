@@ -16,6 +16,7 @@
 #include <gdk/x11/gdkx.h>
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <poll.h>
@@ -104,6 +105,10 @@ struct _SummitWebViewWidget {
     GtkIMContext* imContext; // the view's input method (SummitWPEIMContextGtk's)
     double lastX, lastY;
     bool pointerInside;
+    // Responsive Design Mode (#155): the page's size (0: the widget's), and
+    // where the page is in the widget (centred over a grey background).
+    int pageWidth, pageHeight;
+    int pageX, pageY;
 };
 
 G_DEFINE_FINAL_TYPE(SummitWPEDisplayGtk, summit_wpe_display_gtk, WPE_TYPE_DISPLAY)
@@ -617,6 +622,13 @@ static void imContextGtkFocusOut(WPEInputMethodContext* wpeContext)
 
 static void imContextGtkSetCursorArea(WPEInputMethodContext* wpeContext, int x, int y, int width, int height)
 {
+    // The page's coordinates; the widget's are offset in Responsive Design Mode.
+    if (auto* view = wpe_input_method_context_get_view(wpeContext); view && SUMMIT_IS_WPE_VIEW_GTK(view)) {
+        if (auto* widget = SUMMIT_WPE_VIEW_GTK(view)->widget) {
+            x += widget->pageX;
+            y += widget->pageY;
+        }
+    }
     GdkRectangle area { x, y, width, height };
     gtk_im_context_set_cursor_location(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context, &area);
 }
@@ -1161,9 +1173,18 @@ static bool eventPosition(SummitWebViewWidget* widget, GdkEvent* event, double* 
     graphene_point_t out;
     if (!gtk_widget_compute_point(GTK_WIDGET(native), GTK_WIDGET(widget), &in, &out))
         return false;
-    *x = out.x;
-    *y = out.y;
+    // The page's coordinates (offset in Responsive Design Mode).
+    *x = out.x - widget->pageX;
+    *y = out.y - widget->pageY;
     return true;
+}
+
+// Whether a point (the page's coordinates) is on the page.
+static bool onPage(SummitWebViewWidget* widget, double x, double y)
+{
+    if (!widget->view)
+        return false;
+    return x >= 0 && y >= 0 && x < wpe_view_get_width(widget->view) && y < wpe_view_get_height(widget->view);
 }
 
 static void sendEvent(SummitWebViewWidget* widget, WPEEvent* event)
@@ -1192,6 +1213,9 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
     case GDK_BUTTON_RELEASE: {
         if (!eventPosition(widget, event, &x, &y))
             return FALSE;
+        // The grey around a page in Responsive Design Mode takes presses.
+        if (type == GDK_BUTTON_PRESS && !onPage(widget, x, y))
+            return TRUE;
         // Where menus open (summit_web_view_widget_get_pointer): a tap or a
         // click with no motion before it is there too.
         widget->lastX = x;
@@ -1321,9 +1345,32 @@ static void widgetMeasure(GtkWidget*, GtkOrientation, int, int* minimum, int* na
 static void widgetSizeAllocate(GtkWidget* gtkWidget, int width, int height, int baseline)
 {
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
-    gtk_widget_allocate(widget->offload, width, height, baseline, nullptr);
-    if (widget->view && width > 0 && height > 0 && (wpe_view_get_width(widget->view) != width || wpe_view_get_height(widget->view) != height))
-        wpe_view_resized(widget->view, width, height);
+    // Responsive Design Mode: the page's size, at most the widget's (the
+    // window is never made bigger for it), centred.
+    int pageWidth = widget->pageWidth > 0 ? std::min(widget->pageWidth, width) : width;
+    int pageHeight = widget->pageHeight > 0 ? std::min(widget->pageHeight, height) : height;
+    widget->pageX = (width - pageWidth) / 2;
+    widget->pageY = (height - pageHeight) / 2;
+    GskTransform* transform = nullptr;
+    if (widget->pageX || widget->pageY) {
+        graphene_point_t offset = GRAPHENE_POINT_INIT(static_cast<float>(widget->pageX), static_cast<float>(widget->pageY));
+        transform = gsk_transform_translate(nullptr, &offset);
+    }
+    gtk_widget_allocate(widget->offload, pageWidth, pageHeight, -1, transform);
+    if (widget->view && pageWidth > 0 && pageHeight > 0 && (wpe_view_get_width(widget->view) != pageWidth || wpe_view_get_height(widget->view) != pageHeight))
+        wpe_view_resized(widget->view, pageWidth, pageHeight);
+}
+
+static void widgetSnapshot(GtkWidget* gtkWidget, GtkSnapshot* snapshot)
+{
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
+    if (widget->pageWidth > 0 || widget->pageHeight > 0) {
+        // The neutral background around the page.
+        GdkRGBA grey { 0.55f, 0.55f, 0.57f, 1 };
+        graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, static_cast<float>(gtk_widget_get_width(gtkWidget)), static_cast<float>(gtk_widget_get_height(gtkWidget)));
+        gtk_snapshot_append_color(snapshot, &grey, &bounds);
+    }
+    gtk_widget_snapshot_child(gtkWidget, widget->offload, snapshot);
 }
 
 static void widgetRealize(GtkWidget* gtkWidget)
@@ -1395,6 +1442,7 @@ static void summit_web_view_widget_class_init(SummitWebViewWidgetClass* klass)
     auto* widgetClass = GTK_WIDGET_CLASS(klass);
     widgetClass->measure = widgetMeasure;
     widgetClass->size_allocate = widgetSizeAllocate;
+    widgetClass->snapshot = widgetSnapshot;
     widgetClass->realize = widgetRealize;
     widgetClass->unrealize = widgetUnrealize;
     widgetClass->map = widgetMap;
@@ -1467,8 +1515,27 @@ WebKitWebView* summit_web_view_widget_get_web_view(SummitWebViewWidget* widget)
 void summit_web_view_widget_get_pointer(SummitWebViewWidget* widget, double* x, double* y)
 {
     g_return_if_fail(SUMMIT_IS_WEB_VIEW_WIDGET(widget));
-    *x = widget->lastX;
-    *y = widget->lastY;
+    // The widget's coordinates (the page is offset in Responsive Design Mode).
+    *x = widget->lastX + widget->pageX;
+    *y = widget->lastY + widget->pageY;
+}
+
+void summit_web_view_widget_set_page_size(SummitWebViewWidget* widget, int width, int height)
+{
+    g_return_if_fail(SUMMIT_IS_WEB_VIEW_WIDGET(widget));
+    if (widget->pageWidth == width && widget->pageHeight == height)
+        return;
+    widget->pageWidth = std::max(width, 0);
+    widget->pageHeight = std::max(height, 0);
+    gtk_widget_queue_allocate(GTK_WIDGET(widget));
+    gtk_widget_queue_draw(GTK_WIDGET(widget));
+}
+
+void summit_web_view_widget_get_page_area(SummitWebViewWidget* widget, int* width, int* height)
+{
+    g_return_if_fail(SUMMIT_IS_WEB_VIEW_WIDGET(widget));
+    *width = widget->view ? wpe_view_get_width(widget->view) : 0;
+    *height = widget->view ? wpe_view_get_height(widget->view) : 0;
 }
 
 void summit_web_view_widget_set_offload(SummitWebViewWidget* widget, gboolean enabled)

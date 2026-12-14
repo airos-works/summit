@@ -61,6 +61,8 @@ public:
     bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override { present(); }
     bool showShareMenu(std::shared_ptr<summit::desktop::ShareRequest>) override;
+    // Responsive Design Mode (#155): the tab's bar and page size.
+    void responsiveChanged(summit::desktop::Tab&) override;
     void setLocked(bool locked) override
     {
         gtk_widget_set_visible(fWindow, !locked);

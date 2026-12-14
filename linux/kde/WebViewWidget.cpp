@@ -195,9 +195,34 @@ void WebViewWidget::resizeEvent(QResizeEvent* event)
     // The page follows its widget (a window resize, a tile's splitter,
     // #336): before, only showing the widget told the engine its size, and
     // a resized window kept showing the page at its old size, stretched.
-    if (m_view && isVisible() && width() > 0 && height() > 0
-        && (wpe_view_get_width(m_view) != width() || wpe_view_get_height(m_view) != height()))
-        wpe_view_resized(m_view, width(), height());
+    if (isVisible())
+        resizePage();
+}
+
+QRect WebViewWidget::pageRect() const
+{
+    if (!m_pageSize.isValid())
+        return rect();
+    QSize size = m_pageSize.boundedTo(this->size());
+    return QRect(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size);
+}
+
+void WebViewWidget::resizePage()
+{
+    const QSize size = pageRect().size();
+    if (m_view && size.width() > 0 && size.height() > 0
+        && (wpe_view_get_width(m_view) != size.width() || wpe_view_get_height(m_view) != size.height()))
+        wpe_view_resized(m_view, size.width(), size.height());
+}
+
+void WebViewWidget::setPageSize(QSize size)
+{
+    if (size == m_pageSize)
+        return;
+    m_pageSize = size;
+    if (isVisible())
+        resizePage();
+    update();
 }
 
 unsigned WebViewWidget::textureForBuffer(WPEBuffer* buffer)
@@ -263,7 +288,11 @@ void WebViewWidget::paintGL()
         m_pending = nullptr;
         m_renderedPending = m_current;
     }
-    glClearColor(1, 1, 1, 1);
+    // White, or the neutral background around a page in Responsive Design Mode.
+    if (m_pageSize.isValid())
+        glClearColor(0.55f, 0.55f, 0.57f, 1);
+    else
+        glClearColor(1, 1, 1, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     if (!m_current)
         return;
@@ -274,7 +303,9 @@ void WebViewWidget::paintGL()
     QSize viewport(std::lround(width() * ratio), std::lround(height() * ratio));
     glViewport(0, 0, viewport.width(), viewport.height());
     m_blitter.bind();
-    QMatrix4x4 target = QOpenGLTextureBlitter::targetTransform(QRectF(QPointF(0, 0), QSizeF(viewport)), QRect(QPoint(0, 0), viewport));
+    const QRect page = pageRect();
+    QRectF pageInPixels(page.x() * ratio, page.y() * ratio, page.width() * ratio, page.height() * ratio);
+    QMatrix4x4 target = QOpenGLTextureBlitter::targetTransform(pageInPixels, QRect(QPoint(0, 0), viewport));
     m_blitter.blit(texture, target, QOpenGLTextureBlitter::OriginTopLeft);
     m_blitter.release();
 }
@@ -330,8 +361,13 @@ void WebViewWidget::sendButton(QMouseEvent* event, bool down)
     guint button = wpeButton(event->button());
     if (!button || !m_view)
         return;
-    QPointF position = event->position();
-    m_lastPointer = position;
+    m_lastPointer = event->position();
+    QPointF position = pagePoint(event->position());
+    // The grey around a page in Responsive Design Mode takes presses.
+    if (down && !QRectF(QPointF(0, 0), QSizeF(pageRect().size())).contains(position)) {
+        event->accept();
+        return;
+    }
     guint32 time = static_cast<guint32>(event->timestamp());
     guint count = down ? wpe_view_compute_press_count(m_view, position.x(), position.y(), button, time)
                        : wpe_view_get_press_count(m_view, button);
@@ -363,9 +399,9 @@ void WebViewWidget::mouseMoveEvent(QMouseEvent* event)
 {
     if (!m_view)
         return;
-    QPointF position = event->position();
-    QPointF delta = m_pointerInside ? position - m_lastPointer : QPointF();
-    m_lastPointer = position;
+    QPointF delta = m_pointerInside ? event->position() - m_lastPointer : QPointF();
+    m_lastPointer = event->position();
+    QPointF position = pagePoint(event->position());
     m_pointerInside = true;
     sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, m_view, wpeSource(event), static_cast<guint32>(event->timestamp()),
         wpeModifiers(event->modifiers(), event->buttons()), position.x(), position.y(), delta.x(), delta.y()));
@@ -376,7 +412,7 @@ void WebViewWidget::wheelEvent(QWheelEvent* event)
 {
     if (!m_view)
         return;
-    QPointF position = event->position();
+    QPointF position = pagePoint(event->position());
     double dx, dy;
     gboolean precise;
     if (!event->pixelDelta().isNull()) {
@@ -502,8 +538,8 @@ void WebViewWidget::enterEvent(QEnterEvent* event)
 {
     if (!m_view)
         return;
-    QPointF position = event->position();
-    m_lastPointer = position;
+    m_lastPointer = event->position();
+    QPointF position = pagePoint(event->position());
     m_pointerInside = true;
     sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_ENTER, m_view, wpeSource(event), static_cast<guint32>(event->timestamp()),
         wpeModifiers(event->modifiers(), event->buttons()), position.x(), position.y(), 0, 0));
@@ -515,7 +551,7 @@ void WebViewWidget::leaveEvent(QEvent*)
         return;
     m_pointerInside = false;
     sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_LEAVE, m_view, WPE_INPUT_SOURCE_MOUSE, 0,
-        wpeModifiers(QGuiApplication::keyboardModifiers()), m_lastPointer.x(), m_lastPointer.y(), 0, 0));
+        wpeModifiers(QGuiApplication::keyboardModifiers()), pagePoint(m_lastPointer).x(), pagePoint(m_lastPointer).y(), 0, 0));
 }
 
 void WebViewWidget::showEvent(QShowEvent* event)
@@ -523,7 +559,8 @@ void WebViewWidget::showEvent(QShowEvent* event)
     QOpenGLWidget::showEvent(event);
     bindToplevel();
     if (m_view) {
-        wpe_view_resized(m_view, width(), height());
+        const QSize size = pageRect().size();
+        wpe_view_resized(m_view, size.width(), size.height());
         wpe_view_map(m_view);
     }
 }
@@ -563,6 +600,9 @@ QVariant WebViewWidget::inputMethodQuery(Qt::InputMethodQuery query) const
     if (query == Qt::ImEnabled)
         return m_imContext != nullptr;
     QVariant value = summit::kde::inputMethodQuery(m_imContext, query);
+    // The page's coordinates; the widget's are offset in Responsive Design Mode.
+    if (query == Qt::ImCursorRectangle && value.isValid())
+        value = value.toRect().translated(pageRect().topLeft());
     return value.isValid() ? value : QOpenGLWidget::inputMethodQuery(query);
 }
 

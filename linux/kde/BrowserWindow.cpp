@@ -62,6 +62,7 @@
 #include <QTabBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -1433,6 +1434,16 @@ void BrowserWindow::buildMenus()
                 QStringLiteral("Start Summit with SUMMIT_INSPECTOR=1 to inspect pages. The inspector is then served on a port of "
                                "this computer, which any of its programs can connect to."));
     }, "tools-report-bug");
+    // Responsive Design Mode (#155): Firefox's and Chrome's keys, and
+    // air/OS's Shift+Alt+M.
+    add(tools, QStringLiteral("&Responsive Design Mode"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M), QKeySequence(Qt::SHIFT | Qt::ALT | Qt::Key_M) }, [this] {
+        auto* tab = selectedTab();
+        if (!tab)
+            return;
+        auto state = tab->responsive().active ? tab->responsive() : m_model->lastResponsive;
+        state.active = !tab->responsive().active;
+        browser().setResponsive(*tab, state);
+    }, "smartphone");
 
     auto* settings = menuBar()->addMenu(QStringLiteral("&Settings"));
     add(settings, QStringLiteral("Clear &History and Website Data…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Delete) },
@@ -2509,6 +2520,8 @@ void BrowserWindow::pageCreated(Tab& tab)
     auto* page = new WebViewWidget(tab.view(), box);
     page->setProperty(kTabId, QVariant::fromValue<qulonglong>(tab.id()));
     box->layout()->addWidget(page);
+    if (tab.responsive().active)
+        responsiveChanged(tab);
     if (m_model->tilingOf(tab))
         applyTiling();
     connect(page, &WebViewWidget::navigationButton, this, [this](bool forward) {
@@ -3369,6 +3382,127 @@ bool BrowserWindow::showShareMenu(std::shared_ptr<summit::desktop::ShareRequest>
     });
     menu->popup(QCursor::pos());
     return true;
+}
+
+// ---------------------------------------------------------------- Responsive Design Mode
+
+void BrowserWindow::responsiveChanged(Tab& tab)
+{
+    using namespace summit::desktop;
+    auto* box = container(tab);
+    if (!box)
+        return;
+    const auto& state = tab.responsive();
+    auto* bar = box->findChild<QWidget*>(QStringLiteral("responsiveBar"), Qt::FindDirectChildrenOnly);
+    if (!bar && state.active) {
+        bar = new QWidget(box);
+        bar->setObjectName(QStringLiteral("responsiveBar"));
+        bar->setAutoFillBackground(true);
+        bar->setBackgroundRole(QPalette::Window);
+        auto* row = new QHBoxLayout(bar);
+        row->setContentsMargins(6, 3, 6, 3);
+        auto* title = new QLabel(QStringLiteral("<b>Responsive Design Mode</b>"), bar);
+        auto* devices = new QComboBox(bar);
+        devices->setObjectName(QStringLiteral("devices"));
+        devices->setToolTip(QStringLiteral("Device"));
+        for (const auto& device : ResponsiveDevices())
+            devices->addItem(QStringLiteral("%1  %2×%3").arg(QString::fromUtf8(device.name)).arg(device.width).arg(device.height));
+        devices->addItem(QStringLiteral("Custom"));
+        auto* width = new QSpinBox(bar);
+        auto* height = new QSpinBox(bar);
+        width->setObjectName(QStringLiteral("width"));
+        height->setObjectName(QStringLiteral("height"));
+        for (auto* spin : { width, height })
+            spin->setRange(kResponsiveMinimum, kResponsiveMaximum);
+        width->setToolTip(QStringLiteral("Width (CSS pixels)"));
+        height->setToolTip(QStringLiteral("Height (CSS pixels)"));
+        auto* rotate = new QToolButton(bar);
+        rotate->setIcon(QIcon::fromTheme(QStringLiteral("object-rotate-right")));
+        rotate->setText(QStringLiteral("Rotate"));
+        rotate->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        rotate->setToolTip(QStringLiteral("Rotate the device"));
+        auto* agents = new QComboBox(bar);
+        agents->setObjectName(QStringLiteral("agents"));
+        agents->setToolTip(QStringLiteral("User agent"));
+        for (const auto& agent : ResponsiveAgents())
+            agents->addItem(QString::fromUtf8(agent.name), QString::fromUtf8(agent.id));
+        auto* scale = new QLabel(bar);
+        scale->setObjectName(QStringLiteral("scale"));
+        auto* exit = new QPushButton(QStringLiteral("Exit"), bar);
+        exit->setToolTip(QStringLiteral("Leave Responsive Design Mode"));
+        row->addWidget(title);
+        row->addWidget(devices);
+        row->addWidget(width);
+        row->addWidget(new QLabel(QStringLiteral("×"), bar));
+        row->addWidget(height);
+        row->addWidget(rotate);
+        row->addWidget(agents);
+        row->addWidget(scale);
+        row->addStretch(1);
+        row->addWidget(exit);
+        static_cast<QVBoxLayout*>(box->layout())->insertWidget(0, bar);
+
+        // Each control changes the tab's state (the tab may be gone).
+        const uint64_t id = tab.id();
+        auto edit = [this, bar, id](const std::function<void(ResponsiveState&)>& change) {
+            if (bar->property("updating").toBool())
+                return;
+            auto* tab = m_model->find(id);
+            if (!tab)
+                return;
+            auto state = tab->responsive();
+            change(state);
+            browser().setResponsive(*tab, state);
+        };
+        connect(devices, &QComboBox::currentIndexChanged, bar, [edit](int index) {
+            edit([index](ResponsiveState& state) {
+                const auto devices = ResponsiveDevices();
+                if (index < 0 || index >= static_cast<int>(devices.size()))
+                    return; // Custom: the size stays
+                const bool landscape = state.width > state.height;
+                state.device = index;
+                state.width = landscape ? devices[index].height : devices[index].width;
+                state.height = landscape ? devices[index].width : devices[index].height;
+            });
+        });
+        auto sized = [edit, width, height] {
+            edit([w = width->value(), h = height->value()](ResponsiveState& state) {
+                state.width = w;
+                state.height = h;
+            });
+        };
+        connect(width, &QSpinBox::editingFinished, bar, sized);
+        connect(height, &QSpinBox::editingFinished, bar, sized);
+        connect(width, &QSpinBox::valueChanged, bar, [width, sized] { if (!width->hasFocus()) sized(); });
+        connect(height, &QSpinBox::valueChanged, bar, [height, sized] { if (!height->hasFocus()) sized(); });
+        connect(rotate, &QToolButton::clicked, bar, [edit] {
+            edit([](ResponsiveState& state) { std::swap(state.width, state.height); });
+        });
+        connect(agents, &QComboBox::currentIndexChanged, bar, [edit, agents](int index) {
+            const std::string id = agents->itemData(index).toString().toStdString();
+            edit([id](ResponsiveState& state) { state.agent = id; });
+        });
+        connect(exit, &QPushButton::clicked, bar, [edit] {
+            edit([](ResponsiveState& state) { state.active = false; });
+        });
+    }
+    if (bar) {
+        bar->setVisible(state.active);
+        bar->setProperty("updating", true);
+        const auto devices = ResponsiveDevices();
+        bar->findChild<QComboBox*>(QStringLiteral("devices"))->setCurrentIndex(state.device >= 0 ? state.device : static_cast<int>(devices.size()));
+        bar->findChild<QSpinBox*>(QStringLiteral("width"))->setValue(state.width);
+        bar->findChild<QSpinBox*>(QStringLiteral("height"))->setValue(state.height);
+        auto* agents = bar->findChild<QComboBox*>(QStringLiteral("agents"));
+        agents->setCurrentIndex(std::max(0, agents->findData(QString::fromStdString(state.agent))));
+        // The page's device pixel ratio stays the display's (as on air/OS).
+        const qreal ratio = devicePixelRatioF();
+        bar->findChild<QLabel*>(QStringLiteral("scale"))->setText(ratio > 1 ? QStringLiteral("@%1×").arg(ratio) : QString());
+        bar->setProperty("updating", false);
+    }
+    // The page at the device's size, at most the area's, centred over grey.
+    if (auto* page = pageWidget(tab))
+        page->setPageSize(state.active ? QSize(state.width, state.height) : QSize());
 }
 
 } // namespace summit::kde

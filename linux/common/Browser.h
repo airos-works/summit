@@ -24,6 +24,7 @@
 #include "common/WebApps.h"
 #include "common/Passwords.h"
 #include "common/Protections.h"
+#include "common/Responsive.h"
 #include "common/SafeBrowsing.h"
 #include "common/Translation.h"
 #include "common/TorService.h"
@@ -173,6 +174,8 @@ public:
     std::string fZoomMode = "automatic";
     // The interface's own data for the tab (its widget).
     void* interfaceData = nullptr;
+    // Responsive Design Mode (#155; Browser::setResponsive changes it).
+    const ResponsiveState& responsive() const { return fResponsive; }
 
 private:
     friend class Browser;
@@ -238,6 +241,12 @@ private:
     // Off the record (#345): the visit, and the address the prompt asks about
     // (its links carry fSafetyToken).
     std::shared_ptr<OffTheRecordVisit> fOtr;
+    // Responsive Design Mode: the state, and the page's own settings while it
+    // sends another user agent (made from the settings it would have, with
+    // scripts on or off as those).
+    ResponsiveState fResponsive;
+    std::shared_ptr<WebKitSettings> fResponsiveSettings;
+    bool fResponsiveScriptsOff = false;
     std::string fOtrPrompt;
 };
 
@@ -350,6 +359,8 @@ public:
     // calls Browser::shareChosen, and answers with Browser::answerShare when
     // the menu goes without a choice. Without one, nothing is shared.
     virtual bool showShareMenu(std::shared_ptr<ShareRequest>) { return false; }
+    // The tab's Responsive Design Mode changed: its bar and page size.
+    virtual void responsiveChanged(Tab&) { }
     // Lock Private Windows (#430): a locked window is hidden until unlocked.
     virtual void setLocked(bool) { }
     virtual void setWindowState(const std::string&) { }
@@ -444,6 +455,9 @@ public:
     const std::string& webApp() const { return fWebApp; }
     const std::string& webAppName() const { return fWebAppName; }
     const std::string& webAppScope() const { return fWebAppScope; }
+    // The last Responsive Design Mode choices in the window: a tab put in
+    // the mode starts with them.
+    ResponsiveState lastResponsive;
     const std::vector<std::unique_ptr<Tab>>& tabs() const { return fTabs; }
     Tab* selected() const { return fSelected; }
     WindowDelegate* delegate() const { return fDelegate; }
@@ -675,6 +689,10 @@ public:
     // share menu ("email", "files"; "link" and "text" are the interface's
     // copies) and the page's answer (once; File › Share… has none).
     void sharePage(Tab&);
+    // Develop › Responsive Design Mode (#155): the tab's state; a changed
+    // user agent loads the page again, as in Safari. The interface hears it
+    // (WindowDelegate::responsiveChanged).
+    void setResponsive(Tab&, ResponsiveState);
     void shareChosen(const std::shared_ptr<ShareRequest>&, const std::string& action);
     void answerShare(ShareRequest&, bool shared);
     void watchShares(Tab&);
@@ -1201,6 +1219,11 @@ private:
     // private windows theirs (no preloading, their WebRTC policy).
     WebKitSettings* settings(bool scriptsOff = false, bool isPrivate = false);
     bool isPageSettings(WebKitSettings*) const;
+    // The settings of tab's page: settings(), or its Responsive Design Mode
+    // settings while the mode sends another user agent.
+    WebKitSettings* pageSettings(Tab&, bool scriptsOff);
+    // A page settings object made ready (created: its fixed choices too).
+    void configureSettings(WebKitSettings*, bool created, bool isPrivate, bool scriptsOff);
     // Hardened mode's choices (#456) given to the session, and to both
     // sessions again after a change (sites no longer chosen are forgotten).
     void giveHardened(WebKitNetworkSession*, bool raiseOnly = false);

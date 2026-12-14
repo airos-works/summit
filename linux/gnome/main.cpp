@@ -207,6 +207,9 @@ void Startup(GApplication* application, gpointer)
         { "app.quit", { "<Control>q" } },
         { "app.preferences", { "<Control>comma" } },
         { "app.clear-data", { "<Control><Shift>Delete" } },
+        // Responsive Design Mode (#155): Firefox's and Chrome's keys, and
+        // air/OS's Shift+Alt+M (Ctrl+Alt+R, Safari's, is Reader View here).
+        { "win.responsive-design", { "<Control><Shift>m", "<Shift><Alt>m" } },
         { "win.new-tab", { "<Control>t" } },
         { "win.next-tile", { "<Control><Alt>bracketright" } },
         { "win.previous-tile", { "<Control><Alt>bracketleft" } },

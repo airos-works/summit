@@ -16,6 +16,8 @@
 #include <QOpenGLTextureBlitter>
 #include <QOpenGLWidget>
 #include <QPointF>
+#include <QRect>
+#include <QSize>
 
 #include <wpe/webkit.h>
 #include <wpe/wpe-platform.h>
@@ -45,6 +47,9 @@ public:
     void setCursorFromBytes(GBytes*, unsigned width, unsigned height, unsigned stride, unsigned hotspotX, unsigned hotspotY);
     // The page's input method context (made on focus of an editable element).
     void setInputMethodContext(WPEInputMethodContext*);
+    // Responsive Design Mode (#155): the page at that size (CSS pixels; an
+    // invalid size: the widget's), at most the widget's, centred over grey.
+    void setPageSize(QSize);
 
 Q_SIGNALS:
     // The mouse's back and forward buttons, which go to the shell.
@@ -80,6 +85,11 @@ private:
     void sendButton(QMouseEvent*, bool down);
     void bindToplevel();
     unsigned textureForBuffer(WPEBuffer*);
+    // The page's size and place in the widget now; a point of the widget as
+    // the page's.
+    QRect pageRect() const;
+    QPointF pagePoint(QPointF point) const { return point - QPointF(pageRect().topLeft()); }
+    void resizePage();
 
     WebKitWebView* m_webView = nullptr;
     WPEView* m_view = nullptr;
@@ -92,8 +102,9 @@ private:
     WPEBuffer* m_previous = nullptr;
     unsigned m_texture = 0;
     WPEBuffer* m_textureBuffer = nullptr;
-    QPointF m_lastPointer;
+    QPointF m_lastPointer; // the widget's coordinates
     bool m_pointerInside = false;
+    QSize m_pageSize;
     WPEInputMethodContext* m_imContext = nullptr;
 };
 

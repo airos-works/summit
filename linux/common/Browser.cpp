@@ -2576,51 +2576,111 @@ bool Browser::isPageSettings(WebKitSettings* settings) const
     return settings && (settings == fSettings || settings == fScriptsOffSettings || settings == fPrivateSettings || settings == fPrivateScriptsOffSettings);
 }
 
+void Browser::configureSettings(WebKitSettings* settings, bool created, bool isPrivate, bool scriptsOff)
+{
+    if (created) {
+        webkit_settings_set_enable_developer_extras(settings, TRUE);
+        webkit_settings_set_enable_smooth_scrolling(settings, TRUE);
+        webkit_settings_set_javascript_can_access_clipboard(settings, FALSE);
+        webkit_settings_set_enable_webrtc(settings, TRUE);
+        webkit_settings_set_enable_media_stream(settings, TRUE);
+        // Tests: the engine's own camera and microphone (a test pattern and a tone).
+        if (g_getenv("SUMMIT_TEST_MOCK_CAPTURE"))
+            webkit_settings_set_enable_mock_capture_devices(settings, TRUE);
+        webkit_settings_set_enable_encrypted_media(settings, FALSE);
+        webkit_settings_set_enable_webgl(settings, TRUE);
+        // As air/OS (main.cpp AutoplayValue): WebKit's gesture preference
+        // stays off; the autoplay setting is the website policy.
+        webkit_settings_set_media_playback_requires_user_gesture(settings, FALSE);
+        // The shield's Block scripts (#319): the page's own scripts do
+        // not run (its <noscript> content shows); Summit's script worlds
+        // (saved passwords, click to load) and extensions' still do, as
+        // with Safari's allowsContentJavaScript on air/OS.
+        if (scriptsOff)
+            webkit_settings_set_enable_javascript(settings, FALSE);
+    }
+    webkit_settings_set_enable_caret_browsing(settings, fProfile.caretBrowsing);
+    // In pixels, as air/OS's preference says it.
+    webkit_settings_set_minimum_font_size(settings, std::max(fProfile.minimumFontSize, 0));
+    webkit_settings_set_zoom_text_only(settings, fProfile.zoomTextOnly);
+    const auto& preset = summit::FindUserAgentPreset(fProfile.userAgent);
+    webkit_settings_set_user_agent(settings, *preset.agent ? preset.agent : nullptr);
+    // As air/OS's page settings (BrowserWindow::ApplyPageAids): Preload
+    // pages and connect ahead (#416), never in private windows or with
+    // the blocker set to strict; and the WebRTC IP policy (#339), an
+    // extension's (chrome.privacy) when it set one.
+    webkit_summit_settings_set_network_prediction(settings, fProfile.preloadPages && !isPrivate && fProfile.contentBlocking != "aggressive");
+    webkit_summit_settings_set_webrtc_ip_policy(settings, summit::WebRTCIPPolicyInForce(fProfile, isPrivate));
+    // Web Share (summit#145): the share menu answers it (watchShares).
+    webkit_summit_settings_set_web_share(settings, TRUE);
+}
+
 WebKitSettings* Browser::settings(bool scriptsOff, bool isPrivate)
 {
     for (WebKitSettings** slot : { &fSettings, &fScriptsOffSettings, &fPrivateSettings, &fPrivateScriptsOffSettings }) {
         const bool privateSlot = slot == &fPrivateSettings || slot == &fPrivateScriptsOffSettings;
-        WebKitSettings*& settings = *slot;
-        if (!settings) {
-            settings = webkit_settings_new();
-            webkit_settings_set_enable_developer_extras(settings, TRUE);
-            webkit_settings_set_enable_smooth_scrolling(settings, TRUE);
-            webkit_settings_set_javascript_can_access_clipboard(settings, FALSE);
-            webkit_settings_set_enable_webrtc(settings, TRUE);
-            webkit_settings_set_enable_media_stream(settings, TRUE);
-            // Tests: the engine's own camera and microphone (a test pattern and a tone).
-            if (g_getenv("SUMMIT_TEST_MOCK_CAPTURE"))
-                webkit_settings_set_enable_mock_capture_devices(settings, TRUE);
-            webkit_settings_set_enable_encrypted_media(settings, FALSE);
-            webkit_settings_set_enable_webgl(settings, TRUE);
-            // As air/OS (main.cpp AutoplayValue): WebKit's gesture preference
-            // stays off; the autoplay setting is the website policy.
-            webkit_settings_set_media_playback_requires_user_gesture(settings, FALSE);
-            // The shield's Block scripts (#319): the page's own scripts do
-            // not run (its <noscript> content shows); Summit's script worlds
-            // (saved passwords, click to load) and extensions' still do, as
-            // with Safari's allowsContentJavaScript on air/OS.
-            if (slot == &fScriptsOffSettings || slot == &fPrivateScriptsOffSettings)
-                webkit_settings_set_enable_javascript(settings, FALSE);
-        }
-        webkit_settings_set_enable_caret_browsing(settings, fProfile.caretBrowsing);
-        // In pixels, as air/OS's preference says it.
-        webkit_settings_set_minimum_font_size(settings, std::max(fProfile.minimumFontSize, 0));
-        webkit_settings_set_zoom_text_only(settings, fProfile.zoomTextOnly);
-        const auto& preset = summit::FindUserAgentPreset(fProfile.userAgent);
-        webkit_settings_set_user_agent(settings, *preset.agent ? preset.agent : nullptr);
-        // As air/OS's page settings (BrowserWindow::ApplyPageAids): Preload
-        // pages and connect ahead (#416), never in private windows or with
-        // the blocker set to strict; and the WebRTC IP policy (#339), an
-        // extension's (chrome.privacy) when it set one.
-        webkit_summit_settings_set_network_prediction(settings, fProfile.preloadPages && !privateSlot && fProfile.contentBlocking != "aggressive");
-        webkit_summit_settings_set_webrtc_ip_policy(settings, summit::WebRTCIPPolicyInForce(fProfile, privateSlot));
-        // Web Share (summit#145): the share menu answers it (watchShares).
-        webkit_summit_settings_set_web_share(settings, TRUE);
+        const bool created = !*slot;
+        if (created)
+            *slot = webkit_settings_new();
+        configureSettings(*slot, created, privateSlot, slot == &fScriptsOffSettings || slot == &fPrivateScriptsOffSettings);
     }
+    // Pages in Responsive Design Mode with another user agent: the same
+    // choices, and that agent.
+    for (const auto& window : fWindows)
+        for (const auto& tab : window->tabs())
+            if (tab->fResponsiveSettings) {
+                configureSettings(tab->fResponsiveSettings.get(), false, tab->isPrivate(), tab->fResponsiveScriptsOff);
+                webkit_settings_set_user_agent(tab->fResponsiveSettings.get(), ResponsiveUserAgent(tab->fResponsive));
+            }
     if (isPrivate)
         return scriptsOff ? fPrivateScriptsOffSettings : fPrivateSettings;
     return scriptsOff ? fScriptsOffSettings : fSettings;
+}
+
+WebKitSettings* Browser::pageSettings(Tab& tab, bool scriptsOff)
+{
+    WebKitSettings* base = settings(scriptsOff, tab.isPrivate());
+    const char* agent = tab.isTor() ? nullptr : ResponsiveUserAgent(tab.fResponsive);
+    if (!agent) {
+        tab.fResponsiveSettings.reset();
+        return base;
+    }
+    if (!tab.fResponsiveSettings || tab.fResponsiveScriptsOff != scriptsOff) {
+        tab.fResponsiveSettings.reset(webkit_settings_new(), g_object_unref);
+        tab.fResponsiveScriptsOff = scriptsOff;
+        configureSettings(tab.fResponsiveSettings.get(), true, tab.isPrivate(), scriptsOff);
+    }
+    webkit_settings_set_user_agent(tab.fResponsiveSettings.get(), agent);
+    return tab.fResponsiveSettings.get();
+}
+
+void Browser::setResponsive(Tab& tab, ResponsiveState state)
+{
+    state = ResponsiveNormalized(std::move(state));
+    if (state == tab.fResponsive)
+        return;
+    const char* before = ResponsiveUserAgent(tab.fResponsive);
+    const std::string agentBefore = before ? before : "";
+    tab.fResponsive = state;
+    if (state.active) {
+        tab.window().lastResponsive = state;
+        tab.window().lastResponsive.active = false;
+    }
+    if (WebKitWebView* view = tab.fView) {
+        WebKitSettings* current = webkit_web_view_get_settings(view);
+        if (isPageSettings(current) || (tab.fResponsiveSettings && current == tab.fResponsiveSettings.get()) || ResponsiveUserAgent(state)) {
+            const bool scriptsOff = current && !webkit_settings_get_enable_javascript(current);
+            WebKitSettings* wanted = pageSettings(tab, scriptsOff);
+            if (wanted != current)
+                webkit_web_view_set_settings(view, wanted);
+        }
+        const char* after = ResponsiveUserAgent(state);
+        // As in Safari: the page loads again with the agent it now has.
+        if (agentBefore != (after ? after : "") && !tab.fUrl.empty() && tab.fUrl != "about:blank")
+            webkit_web_view_reload(view);
+    }
+    if (auto* delegate = tab.window().delegate())
+        delegate->responsiveChanged(tab);
 }
 
 void Browser::applySettings()
@@ -4132,8 +4192,8 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     // Scripts: the page's settings before it loads (a page of Summit's own
     // or an extension's keeps the settings it has).
     WebKitSettings* current = webkit_web_view_get_settings(tab.fView);
-    if (isPageSettings(current)) {
-        WebKitSettings* wanted = settings(web && siteScriptsOff(url), tab.isPrivate());
+    if (isPageSettings(current) || (tab.fResponsiveSettings && current == tab.fResponsiveSettings.get())) {
+        WebKitSettings* wanted = pageSettings(tab, web && siteScriptsOff(url));
         if (wanted != current)
             webkit_web_view_set_settings(tab.fView, wanted);
     }

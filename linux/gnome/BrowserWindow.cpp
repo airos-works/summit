@@ -240,6 +240,7 @@ GtkWidget* ShortcutsWindow()
             { "Zoom In", "win.zoom-in" }, { "Zoom Out", "win.zoom-out" }, { "Actual Size", "win.zoom-reset" },
             { "Reader View", "win.reader" }, { "Save Page", "win.save-page" }, { "Print", "win.print" }, { "Save as PDF", "win.save-pdf" },
             { "View Page Source", "win.view-source" }, { "Web Inspector", "win.inspector" },
+            { "Responsive Design Mode", "win.responsive-design" },
             { "Copy Clean Link", "win.copy-clean-link" }, { "Caret Browsing", "win.aid-caret-browsing" } } },
         { "Bookmarks, History and More", {
             { "Bookmark This Page", "win.bookmark" }, { "Show Bookmarks", "win.show-bookmarks" },
@@ -487,6 +488,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "Export Bookmarks…", "win.export-bookmarks");
     g_menu_append(section, "View Page Source", "win.view-source");
     g_menu_append(section, "Web Inspector", "win.inspector");
+    g_menu_append(section, "Responsive Design Mode", "win.responsive-design");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     // Tab tiling (#336).
@@ -1629,6 +1631,16 @@ void BrowserWindow::installActions()
         { "print", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 self->printTab(*tab, 0);
+        } },
+        { "responsive-design", [](BrowserWindow* self, GVariant*) {
+            // Develop › Responsive Design Mode (#155): on with the window's
+            // last choices, or off.
+            auto* tab = self->selectedTab();
+            if (!tab)
+                return;
+            auto state = tab->responsive().active ? tab->responsive() : self->fModel->lastResponsive;
+            state.active = !tab->responsive().active;
+            browser().setResponsive(*tab, state);
         } },
         { "save-pdf", [](BrowserWindow* self, GVariant*) { browser().savePageAsPDF(*self->fModel); } },
         { "view-certificate", [](BrowserWindow* self, GVariant*) {
@@ -2920,6 +2932,8 @@ void BrowserWindow::pageCreated(Tab& tab)
     auto* widget = summit_web_view_widget_new(tab.view());
     gtk_box_append(GTK_BOX(container), widget);
     g_object_set_data(G_OBJECT(container), "summit-web-widget", widget);
+    if (tab.responsive().active)
+        responsiveChanged(tab);
     if (fModel->tilingOf(tab))
         applyTiling();
     if (&tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !addressHasFocus())
@@ -2934,8 +2948,14 @@ void BrowserWindow::pageDestroying(Tab& tab)
     if (auto* widget = webWidget(tab))
         summit::gnome::RemoveTile(SUMMIT_TILE_AREA(fTileArea), widget);
     g_object_set_data(G_OBJECT(container), "summit-web-widget", nullptr);
-    while (auto* child = gtk_widget_get_first_child(container))
-        gtk_box_remove(GTK_BOX(container), child);
+    // The page goes; Responsive Design Mode's bar stays with the tab.
+    auto* bar = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(container), "summit-responsive-bar"));
+    for (auto* child = gtk_widget_get_first_child(container); child;) {
+        auto* next = gtk_widget_get_next_sibling(child);
+        if (child != bar)
+            gtk_box_remove(GTK_BOX(container), child);
+        child = next;
+    }
 }
 
 void BrowserWindow::tabMoved(Tab& tab, size_t index)
@@ -4226,6 +4246,158 @@ void BrowserWindow::nameGroup(int64_t id)
     g_signal_connect(dialog, "response", G_CALLBACK(respond), this);
     adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
     adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
+}
+
+// ---------------------------------------------------------------- Responsive Design Mode
+
+namespace {
+
+struct ResponsiveBar {
+    BrowserWindow* window;
+    uint64_t tab;
+    GtkWidget* box;
+    GtkWidget* devices;
+    GtkWidget* width;
+    GtkWidget* height;
+    GtkWidget* agents;
+    GtkWidget* shown;
+    bool updating = false;
+};
+
+GtkWidget* DropDown(const std::vector<std::string>& names)
+{
+    std::vector<const char*> strings;
+    for (const auto& name : names)
+        strings.push_back(name.c_str());
+    strings.push_back(nullptr);
+    auto* dropDown = gtk_drop_down_new_from_strings(strings.data());
+    gtk_widget_set_valign(dropDown, GTK_ALIGN_CENTER);
+    return dropDown;
+}
+
+// A control of the bar changed the tab's state (the tab may be gone).
+void ResponsiveEdit(ResponsiveBar* bar, const std::function<void(summit::desktop::ResponsiveState&)>& edit)
+{
+    if (bar->updating)
+        return;
+    auto* tab = bar->window->window().find(bar->tab);
+    if (!tab)
+        return;
+    auto state = tab->responsive();
+    edit(state);
+    browser().setResponsive(*tab, state);
+}
+
+} // namespace
+
+void BrowserWindow::responsiveChanged(Tab& tab)
+{
+    using namespace summit::desktop;
+    auto* container = tabContainer(tab);
+    if (!container)
+        return;
+    auto* bar = static_cast<ResponsiveBar*>(g_object_get_data(G_OBJECT(container), "summit-responsive-state"));
+    const auto& state = tab.responsive();
+    if (!bar && state.active) {
+        bar = new ResponsiveBar { this, tab.id() };
+        g_object_set_data_full(G_OBJECT(container), "summit-responsive-state", bar, [](gpointer data) { delete static_cast<ResponsiveBar*>(data); });
+        bar->box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_widget_add_css_class(bar->box, "toolbar");
+        std::vector<std::string> names;
+        for (const auto& device : ResponsiveDevices())
+            names.push_back(std::string(device.name) + "  " + std::to_string(device.width) + "×" + std::to_string(device.height));
+        names.push_back("Custom");
+        bar->devices = DropDown(names);
+        gtk_widget_set_tooltip_text(bar->devices, "Device");
+        bar->width = gtk_spin_button_new_with_range(kResponsiveMinimum, kResponsiveMaximum, 1);
+        bar->height = gtk_spin_button_new_with_range(kResponsiveMinimum, kResponsiveMaximum, 1);
+        for (auto* spin : { bar->width, bar->height }) {
+            gtk_widget_set_valign(spin, GTK_ALIGN_CENTER);
+            gtk_editable_set_width_chars(GTK_EDITABLE(spin), 4);
+        }
+        gtk_widget_set_tooltip_text(bar->width, "Width (CSS pixels)");
+        gtk_widget_set_tooltip_text(bar->height, "Height (CSS pixels)");
+        auto* times = gtk_label_new("×");
+        auto* rotate = gtk_button_new_from_icon_name("object-rotate-right-symbolic");
+        gtk_widget_set_tooltip_text(rotate, "Rotate");
+        gtk_widget_set_valign(rotate, GTK_ALIGN_CENTER);
+        names.clear();
+        for (const auto& agent : ResponsiveAgents())
+            names.push_back(agent.name);
+        bar->agents = DropDown(names);
+        gtk_widget_set_tooltip_text(bar->agents, "User agent");
+        bar->shown = gtk_label_new("");
+        gtk_widget_add_css_class(bar->shown, "dim-label");
+        gtk_widget_set_hexpand(bar->shown, TRUE);
+        gtk_label_set_xalign(GTK_LABEL(bar->shown), 0);
+        auto* exit = gtk_button_new_with_label("Exit");
+        gtk_widget_set_valign(exit, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(exit, "Leave Responsive Design Mode");
+        auto* title = gtk_label_new("Responsive Design Mode");
+        gtk_widget_add_css_class(title, "heading");
+        gtk_widget_set_margin_start(title, 6);
+        for (auto* child : { title, bar->devices, bar->width, times, bar->height, rotate, bar->agents, bar->shown, exit })
+            gtk_box_append(GTK_BOX(bar->box), child);
+        gtk_widget_set_margin_end(exit, 6);
+        gtk_box_prepend(GTK_BOX(container), bar->box);
+        g_object_set_data(G_OBJECT(container), "summit-responsive-bar", bar->box);
+
+        // Each control changes the tab's state (ResponsiveEdit).
+        g_signal_connect(bar->devices, "notify::selected", G_CALLBACK(+[](GtkDropDown* dropDown, GParamSpec*, ResponsiveBar* bar) {
+            const int index = static_cast<int>(gtk_drop_down_get_selected(dropDown));
+            ResponsiveEdit(bar, [index](ResponsiveState& state) {
+                const auto devices = ResponsiveDevices();
+                if (index < 0 || index >= static_cast<int>(devices.size()))
+                    return; // Custom: the size stays
+                const bool landscape = state.width > state.height;
+                state.device = index;
+                state.width = landscape ? devices[index].height : devices[index].width;
+                state.height = landscape ? devices[index].width : devices[index].height;
+            });
+        }), bar);
+        auto sized = +[](GtkSpinButton*, ResponsiveBar* bar) {
+            const int width = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(bar->width));
+            const int height = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(bar->height));
+            ResponsiveEdit(bar, [width, height](ResponsiveState& state) {
+                state.width = width;
+                state.height = height;
+            });
+        };
+        g_signal_connect(bar->width, "value-changed", G_CALLBACK(sized), bar);
+        g_signal_connect(bar->height, "value-changed", G_CALLBACK(sized), bar);
+        g_signal_connect(rotate, "clicked", G_CALLBACK(+[](GtkButton*, ResponsiveBar* bar) {
+            ResponsiveEdit(bar, [](ResponsiveState& state) { std::swap(state.width, state.height); });
+        }), bar);
+        g_signal_connect(bar->agents, "notify::selected", G_CALLBACK(+[](GtkDropDown* dropDown, GParamSpec*, ResponsiveBar* bar) {
+            const auto index = gtk_drop_down_get_selected(dropDown);
+            ResponsiveEdit(bar, [index](ResponsiveState& state) {
+                const auto agents = ResponsiveAgents();
+                if (index < agents.size())
+                    state.agent = agents[index].id;
+            });
+        }), bar);
+        g_signal_connect(exit, "clicked", G_CALLBACK(+[](GtkButton*, ResponsiveBar* bar) {
+            ResponsiveEdit(bar, [](ResponsiveState& state) { state.active = false; });
+        }), bar);
+    }
+    if (bar) {
+        gtk_widget_set_visible(bar->box, state.active);
+        bar->updating = true;
+        const auto devices = ResponsiveDevices();
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(bar->devices), state.device >= 0 ? static_cast<guint>(state.device) : static_cast<guint>(devices.size()));
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(bar->width), state.width);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(bar->height), state.height);
+        const auto agents = ResponsiveAgents();
+        for (guint i = 0; i < agents.size(); ++i)
+            if (state.agent == agents[i].id)
+                gtk_drop_down_set_selected(GTK_DROP_DOWN(bar->agents), i);
+        // The page's device pixel ratio stays the display's (as on air/OS).
+        const int scale = gtk_widget_get_scale_factor(fWindow);
+        gtk_label_set_text(GTK_LABEL(bar->shown), scale > 1 ? ("@" + std::to_string(scale) + "×").c_str() : "");
+        bar->updating = false;
+    }
+    if (auto* widget = webWidget(tab))
+        summit_web_view_widget_set_page_size(SUMMIT_WEB_VIEW_WIDGET(widget), state.active ? state.width : 0, state.active ? state.height : 0);
 }
 
 } // namespace summit::gnome

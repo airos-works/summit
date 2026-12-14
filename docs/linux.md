@@ -952,6 +952,22 @@ session's windows and tabs (`create-web-view::window` and `::tab`) are the
 driver's, and the pages they open are too. `linux/common/Automation.cpp`;
 test `kit/ui/steps/wd.txt` (`wd.py`).
 
+## Responsive Design Mode
+
+As on air/OS (#155, developer-tools.md): the main menu's Responsive Design
+Mode on GNOME, Tools › Responsive Design Mode on KDE, Ctrl+Shift+M or
+Shift+Alt+M, shows the selected tab's page at a device's size (iPhone 15,
+iPad, Pixel 8, Desktop or a typed size, Rotate) centred over grey, with the
+device's browser's user agent or another (a changed agent loads the page
+again). The window keeps its size: a page bigger than the room there gets
+the room (its viewport too). The mode is the tab's own, and a tab put in
+it starts with the window's last choices. The web view widgets lay the
+page out at that size (`summit_web_view_widget_set_page_size`,
+`WebViewWidget::setPageSize`) and take presses on the grey; a page with
+another agent has WebKitSettings of its own (`Browser::pageSettings`).
+devicePixelRatio stays the display's, as on air/OS. Test:
+`kit/ui/steps/responsive.txt` (`responsive-kde.txt`) on `www/responsive.html`.
+
 ## Downloads
 
 Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`). The

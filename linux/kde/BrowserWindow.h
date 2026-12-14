@@ -99,6 +99,8 @@ public:
     void presentWindow() override;
     void setLocked(bool locked) override;
     bool showShareMenu(std::shared_ptr<summit::desktop::ShareRequest>) override;
+    // Responsive Design Mode (#155): the tab's bar and page size.
+    void responsiveChanged(summit::desktop::Tab&) override;
     void setWindowState(const std::string&) override;
     // Qt's own, which the delegate's would hide.
     using QMainWindow::setWindowState;
