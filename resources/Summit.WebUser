@@ -1,0 +1,6 @@
+users {
+    summitweb real-name "Summit web process" home "/nonexistent" shell "/bin/false" groups "summitweb"
+}
+groups {
+    summitweb
+}

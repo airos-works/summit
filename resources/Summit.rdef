@@ -64,6 +64,19 @@ resource(801, "emoji-font") #'RAWT' import "fonts/Noto-COLRv1.ttf";
 resource(802, "emoji-license") #'RAWT' import "fonts/OFL.txt";
 resource(803, "emoji-text-font") #'RAWT' import "fonts/NotoEmoji.ttf";
 resource(804, "emoji-text-license") #'RAWT' import "fonts/NotoEmoji-OFL.txt";
+resource(805, "Liberation-OFL") #'RAWT' import "fonts/Liberation-OFL.txt";
+resource(806, "LiberationMono-Bold") #'RAWT' import "fonts/LiberationMono-Bold.ttf";
+resource(807, "LiberationMono-BoldItalic") #'RAWT' import "fonts/LiberationMono-BoldItalic.ttf";
+resource(808, "LiberationMono-Italic") #'RAWT' import "fonts/LiberationMono-Italic.ttf";
+resource(809, "LiberationMono-Regular") #'RAWT' import "fonts/LiberationMono-Regular.ttf";
+resource(810, "LiberationSans-Bold") #'RAWT' import "fonts/LiberationSans-Bold.ttf";
+resource(811, "LiberationSans-BoldItalic") #'RAWT' import "fonts/LiberationSans-BoldItalic.ttf";
+resource(812, "LiberationSans-Italic") #'RAWT' import "fonts/LiberationSans-Italic.ttf";
+resource(813, "LiberationSans-Regular") #'RAWT' import "fonts/LiberationSans-Regular.ttf";
+resource(814, "LiberationSerif-Bold") #'RAWT' import "fonts/LiberationSerif-Bold.ttf";
+resource(815, "LiberationSerif-BoldItalic") #'RAWT' import "fonts/LiberationSerif-BoldItalic.ttf";
+resource(816, "LiberationSerif-Italic") #'RAWT' import "fonts/LiberationSerif-Italic.ttf";
+resource(817, "LiberationSerif-Regular") #'RAWT' import "fonts/LiberationSerif-Regular.ttf";
 
 // Local page translation: browser-owned document controller and worker.
 resource(901, "translation-document") #'RAWT' import "translation/document.js";

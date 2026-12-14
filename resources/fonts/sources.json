@@ -23,6 +23,78 @@
       "url": "https://raw.githubusercontent.com/google/fonts/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/notoemoji/OFL.txt",
       "sha256": "500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b",
       "bytes": 4330
+    },
+    "Liberation-OFL.txt": {
+      "source": "liberation",
+      "sha256": "aecb6880f8cf2635293e1b0703a9891916e1307f08daf12e819a48feb9d867ce",
+      "bytes": 4377
+    },
+    "LiberationMono-Bold.ttf": {
+      "source": "liberation",
+      "sha256": "50464e64aaadea741fb9516748aee296d570439406be11d63df22294e77ba867",
+      "bytes": 308068
+    },
+    "LiberationMono-BoldItalic.ttf": {
+      "source": "liberation",
+      "sha256": "291872531f0e8013df602c412fc570241860e41b1fa1b7972537c27a19024d4d",
+      "bytes": 284184
+    },
+    "LiberationMono-Italic.ttf": {
+      "source": "liberation",
+      "sha256": "35c3116d4366eb0e58494d8e432d4ee0c60c5735c7f775ffc096008bd2907c74",
+      "bytes": 281608
+    },
+    "LiberationMono-Regular.ttf": {
+      "source": "liberation",
+      "sha256": "d18235f1e874771f4eaec3ddd6ddb4db849d334bdc6930c5c2185d9344834e62",
+      "bytes": 319624
+    },
+    "LiberationSans-Bold.ttf": {
+      "source": "liberation",
+      "sha256": "b72c65e551d653b54217ffad0d1454ce0657e4e8d4a28bcc79e0acd2598f4bf3",
+      "bytes": 414568
+    },
+    "LiberationSans-BoldItalic.ttf": {
+      "source": "liberation",
+      "sha256": "64263238517af60213cdb469165fc7e9acd0c09c35f4155f924a379f97125a57",
+      "bytes": 409108
+    },
+    "LiberationSans-Italic.ttf": {
+      "source": "liberation",
+      "sha256": "4ccb79043bd3a6d131b5a53901abb21261b1417f6052b38a9fa9716a4e5a3d81",
+      "bytes": 415920
+    },
+    "LiberationSans-Regular.ttf": {
+      "source": "liberation",
+      "sha256": "075e71be4c58beda172ecb574a799308f04c3d054c6a5b7434954d3b0f1b28d8",
+      "bytes": 410820
+    },
+    "LiberationSerif-Bold.ttf": {
+      "source": "liberation",
+      "sha256": "bb033fae52dcbf67a55494a08829aaa788324624d72a195af7f93da3061c928f",
+      "bytes": 370196
+    },
+    "LiberationSerif-BoldItalic.ttf": {
+      "source": "liberation",
+      "sha256": "10ec0fa22bc6f12a239d600c051752884d155997aafd19ebc24c4f4a8d2b98d0",
+      "bytes": 376892
+    },
+    "LiberationSerif-Italic.ttf": {
+      "source": "liberation",
+      "sha256": "c1882fbb05e78537b9c39dad3c07c4f231c987a3747b20c8745737aed50cd488",
+      "bytes": 375760
+    },
+    "LiberationSerif-Regular.ttf": {
+      "source": "liberation",
+      "sha256": "350f4ffd773cae53560c63dca3d89a5070595614fde12f772bf43feb63d81064",
+      "bytes": 393692
     }
+  },
+  "liberation": {
+    "project": "Liberation Fonts",
+    "repository": "https://github.com/liberationfonts/liberation-fonts",
+    "license": "SIL Open Font License 1.1",
+    "package": "https://archive.ubuntu.com/ubuntu/pool/main/f/fonts-liberation/fonts-liberation_2.1.5-3build1_all.deb",
+    "sha256": "47f156bc945cfc69cf2f2a0c19b8c82b67a685738d3846673462de6a73266e1b"
   }
 }
