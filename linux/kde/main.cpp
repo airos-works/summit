@@ -239,6 +239,11 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     browsingForm->addRow(spelling);
+    // As air/OS's Preferences (also View › Bookmarks Bar, Ctrl+Shift+B).
+    auto* bar = new QCheckBox(QStringLiteral("Show the bookmarks bar under the toolbar"), browsing);
+    bar->setChecked(Browser::shared().bookmarksBarShown());
+    QObject::connect(bar, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setBookmarksBarShown(on); });
+    browsingForm->addRow(bar);
     // Accessibility (as air/OS's Preferences › Browsing; also View › Accessibility).
     using Aid = summit::desktop::Browser::Aid;
     for (const auto& [title, aid] : { std::pair { "Move through pages with a text cursor (caret browsing, F7)", Aid::CaretBrowsing },

@@ -2946,6 +2946,68 @@ bool Browser::isBookmarked(const std::string& url) const
     return fProfile.bookmarks.Contains(url);
 }
 
+void Browser::setBookmarksBarShown(bool shown)
+{
+    if (fProfile.showBookmarksBar == shown)
+        return;
+    fProfile.showBookmarksBar = shown;
+    saveSoon();
+    for (auto& window : fWindows) {
+        if (window->fDelegate)
+            window->fDelegate->bookmarksChanged();
+    }
+}
+
+std::string Browser::addToBookmarksBar(const Tab& tab)
+{
+    if (!summit::IsBookmarkableURL(tab.fUrl))
+        return "This page cannot be bookmarked.";
+    if (const auto* existing = fProfile.bookmarks.FindURL(tab.fUrl))
+        fProfile.bookmarks.Move(existing->id, summit::kBookmarksBarFolder, summit::kBookmarkEnd);
+    else {
+        summit::PageRecord page;
+        page.url = tab.fUrl;
+        page.title = tab.fTitle;
+        if (!fProfile.bookmarks.Add(page, summit::kBookmarksBarFolder))
+            return "Summit's bookmarks are full.";
+    }
+    saveProfile();
+    bookmarksEdited();
+    if (!fProfile.showBookmarksBar)
+        return "Added to the bookmarks bar, which is hidden: View › Bookmarks Bar shows it.";
+    return {};
+}
+
+void Browser::deleteBookmark(int64_t id)
+{
+    if (!fProfile.bookmarks.Remove(id))
+        return;
+    saveProfile();
+    bookmarksEdited();
+}
+
+void Browser::openFolderInTabs(Window& window, int64_t folder)
+{
+    const auto* node = fProfile.bookmarks.Find(folder);
+    if (!node)
+        return;
+    std::vector<std::string> urls;
+    std::function<void(const summit::BookmarkNode&)> collect = [&](const summit::BookmarkNode& from) {
+        for (const auto& child : from.children) {
+            if (urls.size() >= 100)
+                return;
+            if (child.folder)
+                collect(child);
+            else if (!child.url.empty())
+                urls.push_back(child.url);
+        }
+    };
+    collect(*node);
+    Tab* after = window.selected();
+    for (const auto& url : urls)
+        after = &window.newTab(url, false, after);
+}
+
 bool Browser::toggleBookmark(const Tab& tab)
 {
     bool bookmarked;

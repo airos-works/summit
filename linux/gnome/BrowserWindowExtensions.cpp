@@ -358,6 +358,7 @@ void BrowserWindow::extensionActionsChanged()
         gtk_box_append(GTK_BOX(box), button);
     }
     gtk_widget_set_visible(fBookmarkActions, fModel->type() != "popup" && hasBookmarkAction);
+    updateBookmarksBar();
     gtk_widget_set_visible(fActionMenuButton, gtk_widget_get_first_child(fMenuActions) != nullptr);
 }
 

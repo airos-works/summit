@@ -11,6 +11,7 @@
 #include "core/Zoom.h"
 
 #include "core/Tor.h"
+#include <QMouseEvent>
 #include <QTreeWidget>
 #include <QAction>
 #include <QApplication>
@@ -279,6 +280,36 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_toolbar->setMovable(false);
     m_toolbar->setFloatable(false);
     m_toolbar->setContextMenuPolicy(Qt::PreventContextMenu);
+    addToolBarBreak();
+    m_bookmarksBar = addToolBar(QStringLiteral("Bookmarks Bar"));
+    m_bookmarksBar->setObjectName(QStringLiteral("bookmarks-bar"));
+    m_bookmarksBar->setMovable(false);
+    m_bookmarksBar->setFloatable(false);
+    m_bookmarksBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_bookmarksBar->setIconSize(QSize(16, 16));
+    m_bookmarksBar->setContextMenuPolicy(Qt::CustomContextMenu);
+    // The secondary button: the bookmark's or folder's menu, as air/OS's.
+    connect(m_bookmarksBar, &QToolBar::customContextMenuRequested, this, [this](const QPoint& where) {
+        QAction* action = m_bookmarksBar->actionAt(where);
+        const int64_t id = action ? action->data().toLongLong() : 0;
+        const auto* node = id ? browser().profile().bookmarks.Find(id) : nullptr;
+        QMenu menu(this);
+        if (node && node->folder) {
+            menu.addAction(QStringLiteral("Open All in Tabs"), this, [this, id] { browser().openFolderInTabs(*m_model, id); });
+            menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Folder"), this, [id] { browser().deleteBookmark(id); });
+            menu.addSeparator();
+        } else if (node) {
+            const std::string url = node->url;
+            menu.addAction(QStringLiteral("Open"), this, [this, url] { m_model->go(url); });
+            menu.addAction(QStringLiteral("Open in New Tab"), this, [this, url] { m_model->newTab(url, false, selectedTab()); });
+            menu.addAction(QStringLiteral("Copy Address"), this, [url] { QGuiApplication::clipboard()->setText(QString::fromStdString(url)); });
+            menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Bookmark"), this, [id] { browser().deleteBookmark(id); });
+            menu.addSeparator();
+        }
+        menu.addAction(QStringLiteral("Show All Bookmarks"), this, [this] { browser().pages().show(*m_model, summit::kBookmarksPage); });
+        menu.addAction(QStringLiteral("Hide Bookmarks Bar"), this, [] { browser().setBookmarksBarShown(false); });
+        menu.exec(m_bookmarksBar->mapToGlobal(where));
+    });
 
     m_address = new QLineEdit(this);
     m_address->setPlaceholderText(QStringLiteral("Search or enter address"));
@@ -734,6 +765,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
 
     buildMenus();
     updateToolbar();
+    updateBookmarksBar();
     setExtensionTheme(browser().extensions().defaultTheme());
     if (m_model->isTor()) {
         setWindowTitle(QStringLiteral("Summit — Private with Tor"));
@@ -1082,6 +1114,11 @@ void BrowserWindow::buildMenus()
                 tileWithMessage("Follower mode is for two tiles.");
         });
     }
+    m_bookmarksBarToggle = add(view, QStringLiteral("&Bookmarks Bar"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_B) }, [] {
+        browser().setBookmarksBarShown(!browser().bookmarksBarShown());
+    });
+    m_bookmarksBarToggle->setCheckable(true);
+    m_bookmarksBarToggle->setChecked(browser().bookmarksBarShown());
     // Accessibility aids, as air/OS's View menu (Browser::setAid).
     {
         auto* aids = view->addMenu(QStringLiteral("Accessi&bility"));
@@ -1170,6 +1207,11 @@ void BrowserWindow::buildMenus()
 
     auto* bookmarks = menuBar()->addMenu(QStringLiteral("&Bookmarks"));
     bookmarks->addAction(m_bookmark);
+    add(bookmarks, QStringLiteral("Add to Bookmarks &Bar"), {}, [this] {
+        if (auto* tab = selectedTab())
+            if (auto message = browser().addToBookmarksBar(*tab); !message.empty())
+                showNotice(qt(message));
+    }, "bookmark-new");
     add(bookmarks, QStringLiteral("Show &All Bookmarks"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O) }, [this] {
         browser().pages().show(*m_model, summit::kBookmarksPage);
     }, "bookmarks-organize");
@@ -1210,7 +1252,7 @@ void BrowserWindow::buildMenus()
     connect(bookmarks, &QMenu::aboutToShow, this, [this, bookmarks] {
         // The bookmarks, newest at the end, as the profile keeps them.
         const auto actions = bookmarks->actions();
-        for (int i = 6; i < actions.size(); ++i) {
+        for (int i = 7; i < actions.size(); ++i) {
             bookmarks->removeAction(actions[i]);
             delete actions[i];
         }
@@ -1966,6 +2008,12 @@ bool BrowserWindow::tileDropEvent(QEvent* event)
 
 bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
 {
+    // A bookmarks bar button's middle click: the bookmark in a new tab.
+    if (event->type() == QEvent::MouseButtonRelease && static_cast<QMouseEvent*>(event)->button() == Qt::MiddleButton)
+        if (const auto url = object->property("summitBookmarkURL").toString(); !url.isEmpty()) {
+            m_model->newTab(url.toStdString(), false, selectedTab());
+            return true;
+        }
     if (object == m_stack && m_tileDrop)
         if (tileDropEvent(event))
             return true;
@@ -2783,6 +2831,88 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     });
     dialog->open();
     return true;
+}
+
+namespace {
+// A folder's contents into a menu: Open All in Tabs, then bookmarks and
+// folders (submenus), at most 300 items, as air/OS's AddBookmarkItems.
+void FillBookmarkFolder(QMenu* menu, const summit::BookmarkNode& folder, BrowserWindow* window,
+    const std::function<void(const std::string&)>& open, const std::function<void(int64_t)>& openAll, size_t& budget)
+{
+    const int64_t id = folder.id;
+    menu->addAction(QStringLiteral("Open All in Tabs"), window, [openAll, id] { openAll(id); });
+    menu->addSeparator();
+    for (const auto& child : folder.children) {
+        if (!budget)
+            break;
+        --budget;
+        if (child.separator)
+            menu->addSeparator();
+        else if (child.folder) {
+            auto* sub = menu->addMenu(QIcon::fromTheme(QStringLiteral("folder")),
+                QString::fromStdString(child.title.empty() ? "Untitled Folder" : child.title));
+            FillBookmarkFolder(sub, child, window, open, openAll, budget);
+        } else {
+            const std::string url = child.url;
+            menu->addAction(QString::fromStdString(child.title.empty() ? summit::ShortAddress(url) : child.title).left(60), window,
+                [open, url] { open(url); });
+        }
+    }
+}
+} // namespace
+
+void BrowserWindow::updateBookmarksBar()
+{
+    if (!m_bookmarksBar)
+        return;
+    if (m_bookmarksBarToggle)
+        m_bookmarksBarToggle->setChecked(browser().bookmarksBarShown());
+    // Not in pop-ups and web apps, as air/OS's.
+    const bool shown = browser().bookmarksBarShown() && m_model->type() != "popup" && m_model->webApp().empty();
+    m_bookmarksBar->setVisible(shown);
+    m_bookmarksBar->clear();
+    if (!shown)
+        return;
+    const auto& bar = browser().profile().bookmarks.Bar();
+    if (bar.children.empty()) {
+        auto* hint = new QLabel(QStringLiteral("Add favourite pages here with Bookmarks › Add to Bookmarks Bar"), m_bookmarksBar);
+        hint->setEnabled(false);
+        hint->setContentsMargins(6, 0, 0, 0);
+        m_bookmarksBar->addWidget(hint);
+        return;
+    }
+    auto open = [this](const std::string& url) { m_model->go(url); };
+    auto openAll = [this](int64_t id) { browser().openFolderInTabs(*m_model, id); };
+    size_t budget = 300;
+    for (const auto& item : bar.children) {
+        if (item.separator) {
+            m_bookmarksBar->addSeparator();
+            continue;
+        }
+        const QString title = QString::fromStdString(item.title.empty() ? (item.folder ? "Untitled Folder" : summit::ShortAddress(item.url)) : item.title);
+        const QString shortTitle = title.length() > 24 ? title.left(23) + QChar(0x2026) : title;
+        if (item.folder) {
+            auto* menu = new QMenu(m_bookmarksBar);
+            FillBookmarkFolder(menu, item, this, open, openAll, budget);
+            auto* action = menu->menuAction();
+            action->setText(shortTitle);
+            action->setIcon(QIcon::fromTheme(QStringLiteral("folder")));
+            action->setData(QVariant::fromValue<qlonglong>(item.id));
+            m_bookmarksBar->addAction(action);
+            if (auto* button = qobject_cast<QToolButton*>(m_bookmarksBar->widgetForAction(action)))
+                button->setPopupMode(QToolButton::InstantPopup);
+        } else {
+            const std::string url = item.url;
+            auto* action = m_bookmarksBar->addAction(shortTitle, this, [open, url] { open(url); });
+            action->setToolTip(title + QStringLiteral("\n") + QString::fromStdString(url));
+            action->setData(QVariant::fromValue<qlonglong>(item.id));
+            // A middle click: a new tab.
+            if (auto* button = m_bookmarksBar->widgetForAction(action)) {
+                button->setProperty("summitBookmarkURL", QString::fromStdString(url));
+                button->installEventFilter(this);
+            }
+        }
+    }
 }
 
 } // namespace summit::kde

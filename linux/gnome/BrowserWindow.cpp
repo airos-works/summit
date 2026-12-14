@@ -430,6 +430,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_object_unref(section);
     section = g_menu_new();
     g_menu_append(section, "Home", "win.home");
+    g_menu_append(section, "Bookmarks Bar", "win.bookmarks-bar");
+    g_menu_append(section, "Add to Bookmarks Bar", "win.add-to-bookmarks-bar");
     g_menu_append(section, "History", "win.history");
     g_menu_append(section, "Bookmarks", "win.show-bookmarks");
     g_menu_append(section, "Reading List", "win.reading-list");
@@ -582,7 +584,6 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fTabActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     adw_tab_bar_set_end_action_widget(ADW_TAB_BAR(fTabBar), fTabActions);
     fBookmarkActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_set_visible(fBookmarkActions, FALSE);
 
     // Find bar, under the page.
     fFindBar = gtk_search_bar_new();
@@ -715,9 +716,35 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_box_append(GTK_BOX(content), fFindBar);
 
     fToolbarView = adw_toolbar_view_new();
+    // The bookmarks bar's row, under the toolbar as Safari's favourites
+    // and air/OS's bar: the bar (clipped; » has the rest) and extensions'
+    // bookmark-bar actions at its end.
+    fBookmarksRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(fBookmarksRow, "summit-bookmarks-bar");
+    fBookmarksBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_widget_set_margin_start(fBookmarksBox, 6);
+    fBookmarksScroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fBookmarksScroll), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fBookmarksScroll), fBookmarksBox);
+    gtk_widget_set_hexpand(fBookmarksScroll, TRUE);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(fBookmarksScroll), TRUE);
+    fBookmarksOverflow = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fBookmarksOverflow), "go-next-symbolic");
+    gtk_widget_add_css_class(fBookmarksOverflow, "flat");
+    gtk_widget_set_tooltip_text(fBookmarksOverflow, "More bookmarks");
+    gtk_widget_set_visible(fBookmarksOverflow, FALSE);
+    // » when the bar's buttons are wider than the room for them.
+    g_signal_connect(gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(fBookmarksScroll)), "changed",
+        G_CALLBACK(+[](GtkAdjustment* adjustment, GtkWidget* overflow) {
+            gtk_widget_set_visible(overflow, gtk_adjustment_get_upper(adjustment) > gtk_adjustment_get_page_size(adjustment) + 1);
+        }), fBookmarksOverflow);
+    gtk_box_append(GTK_BOX(fBookmarksRow), fBookmarksScroll);
+    gtk_box_append(GTK_BOX(fBookmarksRow), fBookmarksOverflow);
+    gtk_box_append(GTK_BOX(fBookmarksRow), fBookmarkActions);
+
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), header);
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fBookmarksRow);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fTabBar);
-    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fBookmarkActions);
     adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(fToolbarView), content);
     adw_toolbar_view_set_top_bar_style(ADW_TOOLBAR_VIEW(fToolbarView), ADW_TOOLBAR_RAISED);
     fActionOverlay = gtk_overlay_new();
@@ -976,6 +1003,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     installActions();
     installExtensionActions();
     updateToolbar();
+    updateBookmarksBar();
     extensionActionsChanged();
     // Extensions act in the window last used.
     g_signal_connect(fWindow, "notify::is-active", G_CALLBACK(+[](GtkWindow* window, GParamSpec*, BrowserWindow* self) {
@@ -1410,6 +1438,18 @@ void BrowserWindow::installActions()
         // As air/OS's File menu.
         { "open-file", [](BrowserWindow* self, GVariant*) { browser().openFileIn(*self->fModel); } },
         { "home", [](BrowserWindow* self, GVariant*) { self->fModel->go(browser().homeUrl()); } },
+        // The bookmarks bar's and its menus' items.
+        { "open-bookmark", [](BrowserWindow* self, GVariant* parameter) { self->fModel->go(g_variant_get_string(parameter, nullptr)); }, "s" },
+        { "open-bookmark-folder", [](BrowserWindow* self, GVariant* parameter) {
+            browser().openFolderInTabs(*self->fModel, std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
+        { "delete-bookmark", [](BrowserWindow*, GVariant* parameter) {
+            browser().deleteBookmark(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
+        { "add-to-bookmarks-bar", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                self->notice(browser().addToBookmarksBar(*tab));
+        } },
         { "close-window", [](BrowserWindow* self, GVariant*) { gtk_window_close(GTK_WINDOW(self->fWindow)); } },
         { "import-bookmarks", [](BrowserWindow* self, GVariant*) { browser().importBookmarksIn(*self->fModel); } },
         { "export-bookmarks", [](BrowserWindow* self, GVariant*) { browser().exportBookmarksIn(*self->fModel); } },
@@ -1536,6 +1576,15 @@ void BrowserWindow::installActions()
     }), this);
     g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(hardened));
     g_object_unref(hardened);
+    // View › Bookmarks Bar (Ctrl+Shift+B), the profile's for every window.
+    {
+        GSimpleAction* toggle = g_simple_action_new_stateful("bookmarks-bar", nullptr, g_variant_new_boolean(browser().bookmarksBarShown()));
+        g_signal_connect(toggle, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant*, BrowserWindow*) {
+            browser().setBookmarksBarShown(!browser().bookmarksBarShown());
+        }), this);
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(toggle));
+        g_object_unref(toggle);
+    }
     // Accessibility aids: the profile's, for every window (aidsChanged).
     for (const char* name : { "aid-caret-browsing", "aid-zoom-text-only", "aid-reduce-motion", "aid-increase-contrast", "aid-override-colors" }) {
         GSimpleAction* toggle = g_simple_action_new_stateful(name, nullptr, g_variant_new_boolean(browser().aid(AidForAction(name))));
@@ -3277,6 +3326,162 @@ void BrowserWindow::aidsChanged()
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), name))
             g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(browser().aid(AidForAction(name))));
     }
+}
+
+namespace {
+// A folder's contents as a menu: Open All in Tabs, then its bookmarks and
+// folders (submenus), at most 300 items, as air/OS's AddBookmarkItems.
+void AppendBookmarkFolder(GMenu* menu, const summit::BookmarkNode& folder, size_t& budget)
+{
+    auto* top = g_menu_new();
+    AppendItem(top, "Open All in Tabs", "win.open-bookmark-folder", std::to_string(folder.id));
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(top));
+    g_object_unref(top);
+    auto* part = g_menu_new();
+    for (const auto& child : folder.children) {
+        if (!budget)
+            break;
+        --budget;
+        if (child.separator) {
+            g_menu_append_section(menu, nullptr, G_MENU_MODEL(part));
+            g_object_unref(part);
+            part = g_menu_new();
+        } else if (child.folder) {
+            auto* sub = g_menu_new();
+            AppendBookmarkFolder(sub, child, budget);
+            g_menu_append_submenu(part, child.title.empty() ? "Untitled Folder" : child.title.c_str(), G_MENU_MODEL(sub));
+            g_object_unref(sub);
+        } else {
+            g_autofree char* label = g_utf8_substring((child.title.empty() ? summit::ShortAddress(child.url) : child.title).c_str(), 0, 60);
+            AppendItem(part, label, "win.open-bookmark", child.url);
+        }
+    }
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(part));
+    g_object_unref(part);
+}
+} // namespace
+
+void BrowserWindow::updateBookmarksBar()
+{
+    if (!fBookmarksRow)
+        return;
+    auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "bookmarks-bar");
+    if (action)
+        g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(browser().bookmarksBarShown()));
+    // Not in pop-ups and web apps (as air/OS's), unless extensions' actions are there.
+    const bool barShown = browser().bookmarksBarShown() && fModel->type() != "popup" && fModel->webApp().empty();
+    const bool actions = gtk_widget_get_visible(fBookmarkActions) && gtk_widget_get_first_child(fBookmarkActions);
+    gtk_widget_set_visible(fBookmarksRow, barShown || actions);
+    gtk_widget_set_visible(fBookmarksScroll, barShown);
+    while (auto* child = gtk_widget_get_first_child(fBookmarksBox))
+        gtk_box_remove(GTK_BOX(fBookmarksBox), child);
+    if (!barShown)
+        return;
+    const auto& bar = browser().profile().bookmarks.Bar();
+    if (bar.children.empty()) {
+        auto* hint = gtk_label_new("Add favourite pages here with the menu’s Add to Bookmarks Bar");
+        gtk_widget_add_css_class(hint, "dim-label");
+        gtk_widget_set_margin_top(hint, 6);
+        gtk_widget_set_margin_bottom(hint, 6);
+        gtk_box_append(GTK_BOX(fBookmarksBox), hint);
+    }
+    for (const auto& item : bar.children) {
+        if (item.separator) {
+            gtk_box_append(GTK_BOX(fBookmarksBox), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
+            continue;
+        }
+        GtkWidget* button;
+        const std::string title = item.title.empty() ? (item.folder ? "Untitled Folder" : summit::ShortAddress(item.url)) : item.title;
+        auto* label = gtk_label_new(title.c_str());
+        gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(label), 22);
+        if (item.folder) {
+            button = gtk_menu_button_new();
+            auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+            gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name("folder-symbolic"));
+            gtk_box_append(GTK_BOX(box), label);
+            gtk_menu_button_set_child(GTK_MENU_BUTTON(button), box);
+            auto* menu = g_menu_new();
+            size_t budget = 300;
+            AppendBookmarkFolder(menu, item, budget);
+            gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(button), G_MENU_MODEL(menu));
+            g_object_unref(menu);
+        } else {
+            button = gtk_button_new();
+            gtk_button_set_child(GTK_BUTTON(button), label);
+            gtk_widget_set_tooltip_text(button, (title + "\n" + item.url).c_str());
+            gtk_actionable_set_action_name(GTK_ACTIONABLE(button), "win.open-bookmark");
+            gtk_actionable_set_action_target_value(GTK_ACTIONABLE(button), g_variant_new_string(item.url.c_str()));
+        }
+        gtk_widget_add_css_class(button, "flat");
+        // A middle click: a new tab; the secondary button: the item's menu.
+        auto* clicks = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(clicks), 0);
+        g_object_set_data(G_OBJECT(clicks), "summit-id", GINT_TO_POINTER(0));
+        g_object_set_data_full(G_OBJECT(button), "summit-bookmark-id", g_strdup(std::to_string(item.id).c_str()), g_free);
+        g_signal_connect(clicks, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int, double x, double y, BrowserWindow* self) {
+            const guint which = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+            auto* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+            const char* id = static_cast<const char*>(g_object_get_data(G_OBJECT(widget), "summit-bookmark-id"));
+            const auto* node = id ? browser().profile().bookmarks.Find(std::strtoll(id, nullptr, 10)) : nullptr;
+            if (!node || (which != GDK_BUTTON_MIDDLE && which != GDK_BUTTON_SECONDARY))
+                return;
+            gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+            if (which == GDK_BUTTON_MIDDLE) {
+                if (node->folder)
+                    browser().openFolderInTabs(*self->fModel, node->id);
+                else
+                    self->fModel->newTab(node->url, false, self->selectedTab());
+            } else
+                self->showBookmarkMenu(widget, *node, x, y);
+        }), this);
+        gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(clicks));
+        gtk_box_append(GTK_BOX(fBookmarksBox), button);
+    }
+    // » : the whole bar as a menu (what is cut off is at its end).
+    auto* all = g_menu_new();
+    auto* part = g_menu_new();
+    size_t budget = 300;
+    for (const auto& item : bar.children) {
+        if (!budget--)
+            break;
+        if (item.folder) {
+            auto* sub = g_menu_new();
+            AppendBookmarkFolder(sub, item, budget);
+            g_menu_append_submenu(part, item.title.empty() ? "Untitled Folder" : item.title.c_str(), G_MENU_MODEL(sub));
+            g_object_unref(sub);
+        } else if (!item.separator) {
+            g_autofree char* label = g_utf8_substring((item.title.empty() ? summit::ShortAddress(item.url) : item.title).c_str(), 0, 60);
+            AppendItem(part, label, "win.open-bookmark", item.url);
+        }
+    }
+    g_menu_append_section(all, nullptr, G_MENU_MODEL(part));
+    g_object_unref(part);
+    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(fBookmarksOverflow), G_MENU_MODEL(all));
+    g_object_unref(all);
+}
+
+void BrowserWindow::showBookmarkMenu(GtkWidget* button, const summit::BookmarkNode& node, double x, double y)
+{
+    // As air/OS's bar buttons' menus.
+    auto* menu = g_menu_new();
+    const std::string id = std::to_string(node.id);
+    if (node.folder) {
+        AppendItem(menu, "Open All in Tabs", "win.open-bookmark-folder", id);
+        AppendItem(menu, "Delete Folder", "win.delete-bookmark", id);
+    } else {
+        AppendItem(menu, "Open", "win.open-bookmark", node.url);
+        AppendItem(menu, "Open in New Tab", "win.open-new-tab", node.url);
+        AppendItem(menu, "Copy Address", "win.copy-text", node.url);
+        AppendItem(menu, "Delete Bookmark", "win.delete-bookmark", id);
+    }
+    auto* more = g_menu_new();
+    AppendItem(more, "Show All Bookmarks", "win.show-bookmarks");
+    AppendItem(more, "Hide Bookmarks Bar", "win.bookmarks-bar");
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(more));
+    g_object_unref(more);
+    showMenu(button, G_MENU_MODEL(menu), x, y);
+    g_object_unref(menu);
 }
 
 } // namespace summit::gnome

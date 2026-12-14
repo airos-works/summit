@@ -100,7 +100,7 @@ public:
     // Qt's own, which the delegate's would hide.
     using QMainWindow::setWindowState;
     void setWindowSize(double width, double height) override;
-    void bookmarksChanged() override { updateToolbar(); }
+    void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
     void aidsChanged() override
     {
         for (const auto& [action, aid] : m_aidActions)
@@ -151,6 +151,12 @@ private:
     QWidget* container(const summit::desktop::Tab&) const;
     class WebViewWidget* pageWidget(const summit::desktop::Tab&) const;
     void updateToolbar();
+    // The bookmarks bar (as air/OS's): a toolbar under the navigation one with
+    // the Bookmarks Bar folder's bookmarks, folders as menus; Qt's » has
+    // those that do not fit.
+    void updateBookmarksBar();
+    QToolBar* m_bookmarksBar = nullptr;
+    QAction* m_bookmarksBarToggle = nullptr;
     void updateCapture();
     void updateFeed();
     void updateOnion();

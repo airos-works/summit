@@ -210,6 +210,7 @@ void Startup(GApplication* application, gpointer)
         { "win.copy-clean-link", { "<Control><Shift>l" } },
         { "win.open-file", { "<Control>o" } },
         { "win.home", { "<Alt>Home" } },
+        { "win.bookmarks-bar", { "<Control><Shift>b" } },
         { "win.close-window", { "<Control><Shift>w" } },
         { "win.stop", { "Escape" } },
     };
@@ -406,6 +407,14 @@ void ShowPreferences(GtkApplication* application)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), spelling);
+    // As air/OS's Preferences (also the menu's Bookmarks Bar, Ctrl+Shift+B).
+    auto* barRow = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(barRow), "Show the bookmarks bar under the toolbar");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(barRow), Browser::shared().bookmarksBarShown());
+    g_signal_connect(barRow, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().setBookmarksBarShown(adw_switch_row_get_active(row));
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), barRow);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
 
     // Accessibility (as air/OS's Preferences › Browsing; also the menu's

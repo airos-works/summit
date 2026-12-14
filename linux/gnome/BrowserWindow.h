@@ -62,7 +62,7 @@ public:
     void presentWindow() override { present(); }
     void setWindowState(const std::string&) override;
     void setWindowSize(double width, double height) override;
-    void bookmarksChanged() override { updateToolbar(); }
+    void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
     void aidsChanged() override;
     void downloadsChanged() override;
     void downloadStarted() override;
@@ -106,6 +106,15 @@ private:
     void applyTileDrop();
     GtkWidget* tileArea() const { return fTileArea; }
     void updateToolbar();
+    // The bookmarks bar (as air/OS's), on its row with extensions' bookmark-bar
+    // actions: the Bookmarks Bar folder's bookmarks, folders as menus and
+    // a » menu with those that do not fit.
+    void updateBookmarksBar();
+    void showBookmarkMenu(GtkWidget* button, const summit::BookmarkNode&, double x, double y);
+    GtkWidget* fBookmarksRow = nullptr;
+    GtkWidget* fBookmarksScroll = nullptr;
+    GtkWidget* fBookmarksBox = nullptr;
+    GtkWidget* fBookmarksOverflow = nullptr;
     void updateCapture();
     void updateFeed();
     void updateOnion();

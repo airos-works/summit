@@ -774,6 +774,18 @@ public:
     // Bookmarks of the profile.
     bool isBookmarked(const std::string& url) const;
     bool toggleBookmark(const Tab&);
+    // The bookmarks bar (as air/OS's): the Bookmarks Bar folder's items under
+    // the toolbar, shown unless the profile says not (View › Bookmarks Bar,
+    // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
+    bool bookmarksBarShown() const { return fProfile.showBookmarksBar; }
+    void setBookmarksBarShown(bool);
+    // Bookmarks › Add to Bookmarks Bar: the tab's page at the bar's end
+    // (moved there if it is bookmarked elsewhere). What happened, for the user.
+    std::string addToBookmarksBar(const Tab&);
+    // A bar button's menu: deletes the bookmark, folder (with what is in it) or separator.
+    void deleteBookmark(int64_t id);
+    // Opens every bookmark in a folder (and its folders) in new tabs after the window's tab.
+    void openFolderInTabs(Window&, int64_t folder);
     // Bookmark All Tabs (as air/OS's): the window's pages in a new folder
     // named after the time, in Other Bookmarks. The number bookmarked and the
     // folder's name; none (no folder) when no page can be bookmarked.
