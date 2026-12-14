@@ -277,7 +277,16 @@ about 6). The 3 Dec 2026 profile (`summit-android-arm64-20261203.profdata`
 on the build server, CI's `SUMMIT_ANDROID_PGO_PROFILE`; two Speedometer
 runs and six scrolled sites, `kit/vp-train.sh`) scored 11.98 against 11.49
 for the 29 Nov one without indirect-call data, five alternating rounds,
-every run ahead (#308). Ninja does not track the profile's contents: a new
+every run ahead (#308). The 13 Dec 2026 profile
+(`summit-android-arm64-20261213.profdata`, CI's now) was trained after the
+content blocker's host and word tables changed the interpreter
+(`DFABytecodeInterpreter::interpret`) and the blocker's paths, which the 3
+Dec one no longer matched. It was trained on the POCO C95 Pro with a release
+APK signed with its own key and made debuggable for that build only
+(`isDebuggable = true`), so `run-as` could collect the counters without
+losing the phone's data, and with two blocker-heavy news sites added to the
+six. Speedometer 3.1 on the POCO: 3.77 and 3.81 against 3.12, 3.18 and 3.20
+with the 3 Dec profile, runs alternated, same engine source. Ninja does not track the profile's contents: a new
 profile needs a new file name, so the flags change and everything is
 recompiled. A change of `SUMMIT_ANDROID_PGO` (including leaving it out)
 reconfigures the build directory. Use the NDK's `llvm-profdata` (cerbero's `android-ndk-29`), whose
