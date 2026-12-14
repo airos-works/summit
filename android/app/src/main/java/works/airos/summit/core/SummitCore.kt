@@ -14,6 +14,7 @@ object SummitCore {
   }
 
   /** Opens <directory>/profile.json, restoring a backup when it is damaged. */
+  @JvmStatic external fun browserProfiles(directory: String, add: String): String
   @JvmStatic external fun open(directory: String): String
   /** Queues a snapshot. Wait for disk and report write errors at durability boundaries. */
   @JvmStatic external fun save(wait: Boolean = false): String
@@ -48,6 +49,9 @@ object SummitCore {
   @JvmStatic external fun addToReadingList(url: String, title: String)
   @JvmStatic external fun session(): String
   @JvmStatic external fun setSession(session: String)
+  @JvmStatic external fun familiarHosts(): String
+  @JvmStatic external fun webRTCPolicy(privateTab: Boolean): Int
+  @JvmStatic external fun extensionPrivacy(regular: String, incognito: String)
   @JvmStatic external fun setting(key: String): String
   @JvmStatic external fun forgetExtensionSearchEngine(identifier: String): Boolean
   @JvmStatic external fun setSetting(key: String, value: String): Boolean

@@ -29,6 +29,11 @@ import org.wpewebkit.wpe.WebKitWebView;
  * the constants of {@link WPEResourceError}.
  */
 public class WebPageClient {
+    /** Return true to discard this main-frame HTTPS response while asking the user about Request-OTR. */
+    public boolean onRequestOffTheRecord(@NonNull WebPage page, @NonNull String uri) {
+        return false;
+    }
+
     // The reasons of onWebProcessTerminated.
 
     /**

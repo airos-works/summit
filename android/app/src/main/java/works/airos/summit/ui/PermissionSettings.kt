@@ -36,6 +36,8 @@ private val permissionWords = mapOf(
   "microphone" to "use your microphone",
   "geolocation" to "know your location",
   "notifications" to "show notifications",
+  "local-network" to "connect to devices on your local network",
+  "loopback-network" to "connect to servers on this device",
   "display" to "see your screen",
   "storage-access" to "use its cookies and data on this site",
   "clipboard" to "read the clipboard",

@@ -63,6 +63,8 @@ QString Summary(Tab& tab, const std::string& site)
         summary = protections.Stopped() ? Blocked(protections.Stopped()) + QLatin1Char('.') : QStringLiteral("Nothing was blocked on this page.");
     if (!choices.shields.off && protections.cookieNoticeHidden)
         summary += QStringLiteral(" A cookie notice was hidden.");
+    if (profile.hardenUnfamiliar && !choices.shields.hardened && !choices.shields.hardenedOff && profile.HardenedDefault(site))
+        summary += QStringLiteral(" Hardened because this site is unfamiliar. Turn off hardened mode to trust it.");
     return summary;
 }
 
@@ -134,6 +136,15 @@ void BrowserWindow::showShieldPanel()
     label(qt(site), true);
     m_shieldSummary = label(Summary(*tab, site));
     m_shieldPanelSite = site;
+    if (!tab->protections().readers.empty()) {
+        label(QStringLiteral("Read by scripts"), true);
+        auto* details = new QPlainTextEdit(panel);
+        details->setReadOnly(true);
+        details->setMaximumHeight(112);
+        for (const auto& reader : tab->protections().readers)
+            details->appendPlainText(qt(reader.site + " — " + reader.Description()));
+        layout->addWidget(details);
+    }
     // The page's certificate, as air/OS's Connection security window.
     if (tab->url().rfind("https://", 0) == 0) {
         auto* certificate = new QPushButton(QIcon::fromTheme(QStringLiteral("security-high")), QStringLiteral("View Certificate…"), panel);

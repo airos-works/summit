@@ -475,14 +475,12 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         if (auto only = j.find("httpsOnly"); only != j.end() && only->is_boolean()) profile.httpsOnly = *only;
         if (auto hardened = j.find("hardenedEverywhere"); hardened != j.end() && hardened->is_boolean())
             profile.hardenedEverywhere = *hardened;
+        if (auto unfamiliar = j.find("hardenUnfamiliar"); unfamiliar != j.end() && unfamiliar->is_boolean())
+            profile.hardenUnfamiliar = !profile.hardenedEverywhere && *unfamiliar;
         if (auto preload = j.find("preloadPages"); preload != j.end() && preload->is_boolean()) profile.preloadPages = *preload;
         if (auto devices = j.find("deviceAccess"); devices != j.end() && devices->is_boolean()) profile.deviceAccess = *devices;
-        if (auto policy = j.find("webrtcIPPolicy"); policy != j.end() && policy->is_string()) {
-            const std::string value = *policy;
-            if (value == "default" || value == "default_public_and_private_interfaces" || value == "default_public_interface_only"
-                || value == "disable_non_proxied_udp")
-                profile.webrtcIPPolicy = value;
-        }
+        if (auto policy = j.find("webrtcIPPolicy"); policy != j.end() && policy->is_string())
+            profile.SetWebRTCIPPolicy(*policy);
         if (auto lock = j.find("vpnNetworkLock"); lock != j.end() && lock->is_boolean()) profile.vpnNetworkLock = *lock;
         if (auto prevent = j.find("preventCrossSiteTracking"); prevent != j.end() && prevent->is_boolean())
             profile.preventCrossSiteTracking = *prevent;
@@ -819,6 +817,40 @@ template<typename P> constexpr bool HasFingerprintingSites()
 bool SiteFingerprintingChoices()
 {
     return HasFingerprintingSites<Profile>();
+}
+
+std::set<std::string> Profile::FamiliarHosts() const
+{
+    std::set<std::string> familiar;
+    if (!hardenUnfamiliar || hardenedEverywhere)
+        return familiar;
+    auto host = [](const PageRecord& page) {
+        return page.url.starts_with("https://") || page.url.starts_with("http://") ? CrossSiteCookieSite(page.url) : std::string();
+    };
+    for (const auto& bookmark : bookmarks.Pages()) {
+        if (auto site = host(bookmark); !site.empty())
+            familiar.insert(site);
+    }
+    // Two distinct UTC dates, even if the visits were to different pages.
+    // Use the daily samples so a burst of reloads cannot confer trust.
+    std::map<std::string, int64_t> days;
+    for (const auto& page : history) {
+        auto site = host(page);
+        if (site.empty() || page.visited <= 0 || familiar.contains(site))
+            continue;
+        auto [first, inserted] = days.emplace(site, page.visited / 86400);
+        if ((!inserted && first->second != page.visited / 86400)
+            || std::any_of(page.earlier.begin(), page.earlier.end(), [&](int64_t time) {
+                return time > 0 && time / 86400 != first->second;
+            }))
+            familiar.insert(site);
+    }
+    return familiar;
+}
+
+bool Profile::HardenedDefault(const std::string& site) const
+{
+    return hardenedEverywhere || (hardenUnfamiliar && !FamiliarHosts().contains(site));
 }
 
 SiteShieldChoices Profile::ShieldChoices(const std::string& site) const
@@ -1177,7 +1209,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
-            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"hardenedEverywhere", hardenedEverywhere}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock},
+            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"hardenedEverywhere", hardenedEverywhere}, {"hardenUnfamiliar", hardenUnfamiliar}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock},
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
             {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingBlendIn", fingerprintingBlendIn}, {"fingerprintingOff", fingerprintingOff},

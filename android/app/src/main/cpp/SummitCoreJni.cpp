@@ -5,6 +5,7 @@
 // static natives of works.airos.summit.core.SummitCore; structured results are
 // JSON strings.
 #include "core/Address.h"
+#include "core/BrowserProfiles.h"
 #include "core/TabSelection.h"
 #include "core/ContentBlocker.h"
 #include "core/DownloadText.h"
@@ -14,6 +15,7 @@
 #include "core/NetworkSettings.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/Protocol.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
@@ -84,6 +86,23 @@ int64_t Now()
 } // namespace
 
 #define SUMMIT_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_core_SummitCore_##name
+
+SUMMIT_JNI(jstring, browserProfiles)(JNIEnv* env, jclass, jstring directory, jstring add)
+{
+    const auto base = std::filesystem::path(ToString(env, directory));
+    const auto name = summit::BrowserProfiles::CleanName(ToString(env, add));
+    std::string error;
+    if (!name.empty()) {
+        summit::BrowserProfiles::Update(base, [&](auto& profiles) {
+            profiles.Add(name, profiles.UnusedColor());
+            return true;
+        }, error);
+    }
+    json entries = json::object();
+    for (const auto& profile : summit::BrowserProfiles::Load(base).entries)
+        entries[profile.id] = profile.name;
+    return ToJava(env, json({{"profiles", entries}, {"error", error}}).dump());
+}
 
 // Opens (or restores from its backups) <dir>/profile.json. Returns JSON
 // {"error": "...", "restoredFrom": "...", "writable": bool}.
@@ -356,6 +375,7 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
             auto page = PageJson(window.tabs[i]);
             page["pinned"] = i < window.pinned;
             page["pinTarget"] = window.PinTarget(i);
+            if (i < window.containers.size()) page["container"] = window.containers[i];
             tabs.push_back(std::move(page));
         }
         selected = gProfile.windows.front().selected;
@@ -381,6 +401,7 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
             window.pinTargets.push_back(summit::WebActionURL(tab.value("pinTarget", "")));
         }
         window.tabs.push_back(page);
+        window.containers.push_back(tab.value("container", 0u));
     }
     window.selected = session.value("selected", 0u);
     if (window.selected >= window.tabs.size())
@@ -401,6 +422,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     if (key == "searchEngine") value = summit::CurrentSearchEngine().id;
     else if (key == "homeURL") value = gProfile.homeURL;
     else if (key == "userAgent") value = gProfile.userAgent;
+    else if (key == "webrtcIPPolicy") value = gProfile.webrtcIPPolicy;
     else if (key == "autoplay") value = gProfile.autoplay;
     else if (key == "restoreSession") value = flag(gProfile.restoreSession);
     else if (key == "verticalTabs") value = flag(gProfile.verticalTabs);
@@ -413,12 +435,31 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "spellChecking") value = flag(gProfile.spellChecking);
     else if (key == "minimumFontSize") value = std::to_string(gProfile.minimumFontSize);
     else if (key == "fingerprintingProtection") value = flag(gProfile.fingerprintingProtection);
+    else if (key == "fingerprintingBlendIn") value = flag(gProfile.fingerprintingBlendIn);
     else if (key == "contentBlocking") value = gProfile.contentBlocking;
     else if (key == "extensionDeveloperMode") value = flag(gProfile.extensionDeveloperMode);
     else if (key == "recordDownloadOrigin") value = flag(gProfile.recordDownloadOrigin);
     else if (key == "globalPrivacyControl") value = flag(gProfile.network.gpc);
+    else if (key == "hardenUnfamiliar") value = flag(gProfile.hardenUnfamiliar);
     else if (key == "hardenedEverywhere") value = flag(gProfile.hardenedEverywhere);
     return ToJava(env, value);
+}
+
+SUMMIT_JNI(jstring, familiarHosts)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, json(gProfile.FamiliarHosts()).dump());
+}
+
+SUMMIT_JNI(jint, webRTCPolicy)(JNIEnv*, jclass, jboolean privateTab)
+{
+    std::lock_guard lock(gLock);
+    return summit::WebRTCIPPolicyInForce(gProfile, privateTab);
+}
+
+SUMMIT_JNI(void, extensionPrivacy)(JNIEnv* env, jclass, jstring regular, jstring incognito)
+{
+    summit::SetExtensionPrivacyValues(ToString(env, regular), ToString(env, incognito));
 }
 
 SUMMIT_JNI(jboolean, forgetExtensionSearchEngine)(JNIEnv* env, jclass, jstring identifier)
@@ -437,6 +478,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
         gProfile.ChooseSearchEngine(value);
     } else if (key == "homeURL") gProfile.homeURL = value;
     else if (key == "userAgent") gProfile.userAgent = summit::FindUserAgentPreset(value).id;
+    else if (key == "webrtcIPPolicy") return gProfile.SetWebRTCIPPolicy(value);
     else if (key == "autoplay") gProfile.autoplay = value;
     else if (key == "restoreSession") gProfile.restoreSession = on;
     else if (key == "verticalTabs") gProfile.verticalTabs = on;
@@ -449,9 +491,11 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "spellChecking") gProfile.spellChecking = on;
     else if (key == "minimumFontSize") gProfile.minimumFontSize = std::atoi(value.c_str());
     else if (key == "fingerprintingProtection") gProfile.fingerprintingProtection = on;
+    else if (key == "fingerprintingBlendIn") gProfile.fingerprintingBlendIn = on;
     else if (key == "extensionDeveloperMode") gProfile.extensionDeveloperMode = on;
     else if (key == "recordDownloadOrigin") gProfile.recordDownloadOrigin = on;
     else if (key == "globalPrivacyControl") gProfile.network.gpc = on;
+    else if (key == "hardenUnfamiliar") gProfile.hardenUnfamiliar = on;
     else if (key == "hardenedEverywhere") gProfile.hardenedEverywhere = on;
     else if (key == "contentBlocking") {
         // Preferences › Privacy › Block trackers and ads (#318, #346).
@@ -596,6 +640,11 @@ SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, j
     {
         std::lock_guard lock(gLock);
         settings = summit::network::EngineSettingsJSON(gProfile.network, servers, isPrivate, !isPrivate);
+        if (gProfile.fingerprintingBlendIn && summit::FingerprintingProtectionInForce(gProfile, isPrivate)) {
+            auto value = json::parse(settings);
+            value["blendIn"] = true;
+            settings = value.dump();
+        }
     }
     // Certificate Transparency's log list (#408), as Linux's Browser::applyNetworkSettings names it.
     if (auto logs = ToString(env, ctLogList); !logs.empty()) {

@@ -145,6 +145,17 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
           }
         }
       }
+      protections.optJSONArray("readers")?.let { readers ->
+        if (readers.length() > 0) {
+          HorizontalDivider(Modifier.padding(vertical = 8.dp))
+          Text("Read by scripts", style = MaterialTheme.typography.titleSmall)
+          for (i in 0 until readers.length()) {
+            val reader = readers.getJSONObject(i)
+            Text(reader.getString("site"), modifier = Modifier.padding(top = 6.dp))
+            Note(reader.getString("description"))
+          }
+        }
+      }
       // The site's own protections (#529, as Linux's and air/OS's shield): normal tabs only; a private tab keeps the
       // choices that raise protection (Block scripts, Only HTTPS) without offering any.
       if (!forced && site.isNotEmpty()) {
@@ -204,10 +215,11 @@ private fun SiteProtections(browser: Browser, tab: Tab, site: String, generation
   // Hardened mode (#519, as Linux's shield): on or off here, back to Settings' choice where that is what was asked for.
   val hardened = browser.hardened
   if (hardened.applies(tab)) {
-    val hardenedEverywhere = hardened.everywhere()
-    SiteSwitch("Hardened mode", "No JavaScript compiler, WebAssembly, WebGL or other risky features; slower, and some " +
-      "sites may not work.", remember(tab.url, generation) { hardened.isOn(tab) }) {
-      onChange("hardened", if (it) (if (hardenedEverywhere) -1 else 1) else (if (hardenedEverywhere) 0 else -1))
+    val defaultOn = hardened.defaultFor(site)
+    val hint = if (hardened.mode() == 1 && defaultOn) "Unfamiliar site. Turn this off to trust it."
+      else "Limits scripts, graphics and fonts. Some sites may not work."
+    SiteSwitch("Hardened mode", hint, remember(tab.url, generation) { hardened.isOn(tab) }) {
+      onChange("hardened", if (it == defaultOn) -1 else if (it) 1 else 0)
     }
   }
   val httpsState = when {

@@ -61,6 +61,8 @@ public final class WebKitWebView {
     // What a permission request asks for, as a set of these flags, which the native side maps WebKit's requests to.
     public static final int PERMISSION_LOCATION = 1;
     public static final int PERMISSION_NOTIFICATIONS = 1 << 1;
+    public static final int PERMISSION_LOCAL_NETWORK = 1 << 2;
+    public static final int PERMISSION_LOOPBACK = 1 << 3;
 
     // Mirrors WebKitPermissionState.
     public static final int PERMISSION_STATE_GRANTED = 0;
@@ -456,6 +458,8 @@ public final class WebKitWebView {
         @Nullable
         WebKitWebView onCreateWindow(boolean isUserGesture);
 
+        boolean onRequestOffTheRecord(@NonNull String uri);
+
         boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
                                          boolean hasGesture, boolean isRedirect);
         void onDownloadStarted(@NonNull WebKitDownload download);
@@ -625,6 +629,12 @@ public final class WebKitWebView {
         Listener currentListener = listener;
         WebKitWebView newView = currentListener != null ? currentListener.onCreateWindow(isUserGesture) : null;
         return newView != null && newView.mNativePtr != 0 ? newView.getWebKitWebViewPtr() : 0;
+    }
+
+    @Keep
+    private boolean onRequestOffTheRecord(String uri) {
+        Listener currentListener = listener;
+        return currentListener != null && currentListener.onRequestOffTheRecord(uri);
     }
 
     // WebKit waits for the answer, so it is given right away, on the main thread, where WebKit runs.

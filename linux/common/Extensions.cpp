@@ -2052,7 +2052,7 @@ void Extensions::checkBlocklist()
     fBlocklistFetching = true;
     std::thread([root = fRoot, cancelled = fStoreCancelled] {
         std::string text, error;
-        bool saved = summit::FetchStoreText(summit::ExtensionBlocklistURL(), 8u << 20, *cancelled, text, error)
+        bool saved = summit::FetchExtensionBlocklist(root, *cancelled, text, error)
             && summit::SaveExtensionBlocklist(root, text, error);
         auto* result = new std::string(saved ? std::string() : error);
         g_idle_add_once([](gpointer data) {

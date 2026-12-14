@@ -2900,7 +2900,14 @@ void Browser::giveHardened(WebKitNetworkSession* session, bool raiseOnly)
     // applies them to main-frame http(s) navigations. The Tor session takes
     // only what raises security (#463's rule): a site turned off stays on
     // when hardened mode is on everywhere.
-    webkit_summit_hardened_set_site_policy(session, "*", fProfile.hardenedEverywhere ? 1 : -1);
+    webkit_summit_hardened_set_site_policy(session, "*", fProfile.hardenedEverywhere || fProfile.hardenUnfamiliar ? 1 : -1);
+    if (!raiseOnly) {
+        for (const auto& host : fProfile.FamiliarHosts()) {
+            const auto key = "=" + host;
+            webkit_summit_hardened_set_site_policy(session, key.c_str(), 0);
+            fHardenedSites.insert(key);
+        }
+    }
     for (const auto& [site, shields] : fProfile.siteShields) {
         if (shields.hardened || (shields.hardenedOff && !raiseOnly)) {
             webkit_summit_hardened_set_site_policy(session, site.c_str(), shields.hardened ? 1 : 0);
@@ -3059,7 +3066,7 @@ bool Browser::siteHardened(const std::string& url) const
         return false;
     // The site's entry covers its subdomains, as the engine reads it.
     const auto shields = fProfile.ShieldChoices(site).shields;
-    return fProfile.hardenedEverywhere ? !shields.hardenedOff : shields.hardened;
+    return fProfile.HardenedDefault(site) ? !shields.hardenedOff : shields.hardened;
 }
 
 void Browser::setSiteHardened(Tab& tab, bool on)
@@ -3072,7 +3079,7 @@ void Browser::setSiteHardened(Tab& tab, bool on)
     // As the shield panel on air/OS: "hardened" 1 on, 0 off even when on
     // everywhere, -1 the default.
     auto choices = fProfile.ShieldChoices(site);
-    summit::ApplyShieldChange(choices, "hardened", on ? (fProfile.hardenedEverywhere ? -1 : 1) : (fProfile.hardenedEverywhere ? 0 : -1));
+    summit::ApplyShieldChange(choices, "hardened", on == fProfile.HardenedDefault(site) ? -1 : int(on));
     if (!fProfile.SetShieldChoices(site, choices))
         return;
     applyHardened();
@@ -4178,6 +4185,7 @@ std::string Browser::exportBookmarks(const std::string& path)
 
 void Browser::bookmarksEdited(bool byExtension)
 {
+    if (fProfile.hardenUnfamiliar) applyHardened();
     for (auto& window : fWindows) {
         if (window->fDelegate)
             window->fDelegate->bookmarksChanged();
@@ -4751,7 +4759,13 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     }
     auto* view = tab.fView;
     std::vector<std::string> permissions;
-    if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request))
+    if (auto* network = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-permission"))) {
+        if (tab.isTor()) {
+            webkit_permission_request_deny(request);
+            return;
+        }
+        permissions.emplace_back(network);
+    } else if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request))
         permissions.push_back("geolocation");
     else if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request))
         permissions.push_back("notifications");
@@ -5029,8 +5043,11 @@ void Browser::configurePage(Tab& tab)
                 summit::PageRecord page;
                 page.url = uri;
                 page.title = tab->fTitle;
-                if (browser.fProfile.Visit(page, NowSeconds()))
+                if (browser.fProfile.Visit(page, NowSeconds())) {
+                    if (browser.fProfile.hardenUnfamiliar)
+                        browser.applyHardened();
                     browser.saveSoon();
+                }
                 browser.fExtensions->historyVisited(uri);
             }
             browser.fExtensions->readerPageChanged(*tab, true);
@@ -5429,28 +5446,10 @@ void Browser::configurePage(Tab& tab)
 
 void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std::function<void(const std::string&)> done)
 {
-    // WebKit's soup cookie store does not know when a cookie was set: it
-    // clears cookies for all time only. For a range, the cookies of the
-    // sites visited in it go instead (read before the history goes), all of
-    // them, except those of sites kept signed in (as clearing on quit).
-    std::vector<std::string> visitedSites;
-    if (choices.cookies && since > 0) {
-        std::set<std::string> sites;
-        for (const auto& page : fProfile.history) {
-            if (page.visited >= since) {
-                if (auto site = webSite(page.url); !site.empty())
-                    sites.insert(std::move(site));
-            }
-        }
-        for (const auto& [site, shields] : fProfile.siteShields) {
-            if (shields.keepSignedIn)
-                sites.erase(site);
-        }
-        visitedSites.assign(sites.begin(), sites.end());
-    }
     if (choices.history) {
         auto removal = historyRemoval(since);
         removal(fProfile);
+        if (fProfile.hardenUnfamiliar) applyHardened();
         // The Privacy Report's counts say which sites were visited.
         fProtections->forgetStatisticsSince(since);
         saveAndScrub(removal);
@@ -5473,10 +5472,6 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     };
     auto pending = std::make_shared<Pending>();
     pending->done = std::move(done);
-    if (!visitedSites.empty()) {
-        ++pending->count;
-        clearWebsiteData(WEBKIT_WEBSITE_DATA_COOKIES, { }, std::move(visitedSites), [pending] { pending->finished(); });
-    }
     // The profile's session and every container's (#528, as Firefox).
     session(false);
     for (auto* each : types ? profileSessions() : std::vector<WebKitNetworkSession*>()) {

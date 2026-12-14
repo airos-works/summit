@@ -45,6 +45,8 @@ std::string Summary(Tab& tab, const std::string& site)
         summary = protections.Stopped() ? Blocked(protections.Stopped()) + "." : std::string("Nothing was blocked on this page.");
     if (!choices.shields.off && protections.cookieNoticeHidden)
         summary += " A cookie notice was hidden.";
+    if (profile.hardenUnfamiliar && !choices.shields.hardened && !choices.shields.hardenedOff && profile.HardenedDefault(site))
+        summary += " Hardened because this site is unfamiliar. Turn off hardened mode to trust it.";
     return summary;
 }
 
@@ -140,6 +142,23 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     const auto choices = profile.ShieldChoices(site);
     label(site, "title-4");
     g_object_set_data(G_OBJECT(popover), "summit-summary", label(Summary(*tab, site), nullptr));
+    if (!tab->protections().readers.empty()) {
+        label("Read by scripts", "heading");
+        auto* scroll = GTK_SCROLLED_WINDOW(gtk_scrolled_window_new());
+        gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_max_content_height(scroll, 112);
+        gtk_scrolled_window_set_propagate_natural_height(scroll, TRUE);
+        auto* details = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+        for (const auto& reader : tab->protections().readers) {
+            auto* row = GTK_LABEL(gtk_label_new((reader.site + " — " + reader.Description()).c_str()));
+            gtk_label_set_xalign(row, 0);
+            gtk_label_set_wrap(row, TRUE);
+            gtk_label_set_max_width_chars(row, 44);
+            gtk_box_append(GTK_BOX(details), GTK_WIDGET(row));
+        }
+        gtk_scrolled_window_set_child(scroll, details);
+        gtk_box_append(GTK_BOX(box), GTK_WIDGET(scroll));
+    }
     g_object_set_data_full(G_OBJECT(popover), "summit-site", g_strdup(site.c_str()), g_free);
     // The page's certificate, as air/OS's Connection security window.
     if (tab->url().rfind("https://", 0) == 0) {

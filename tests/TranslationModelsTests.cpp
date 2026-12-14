@@ -12,6 +12,13 @@ int main(int argc, char** argv)
     unsigned checks = 0;
     auto check = [&](bool value, const char* label) { ++checks; if (!value) { std::cerr << "FAIL " << label << '\n'; std::exit(1); } };
     check(argc == 2, "model registry argument");
+    const std::filesystem::path registryPath(argv[1]);
+    std::vector<TranslationModel> cached {{"en", "fr", "", {{"model", "", registryPath.filename().string(), std::filesystem::file_size(registryPath)}}, ""}};
+    check(TranslationRouteCached(cached, registryPath.parent_path()), "complete cached model");
+    ++cached[0].files[0].size;
+    check(!TranslationRouteCached(cached, registryPath.parent_path()), "truncated model needs consent to download");
+    check(!TranslationRouteCached({}, registryPath.parent_path()), "no route");
+
     std::ifstream file(argv[1]);
     const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     const auto models = ReadTranslationModels(text);

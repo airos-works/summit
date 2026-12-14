@@ -31,7 +31,7 @@ public:
 
 private:
     struct Proxy {
-        std::string mode = "system", http, https, socks, bypass = "localhost, 127.0.0.1, ::1", pac;
+        std::string mode = "system", http, https, socks, bypass = "localhost, 127.0.0.1, ::1", pac, exitCountry;
         bool socksResolves = true, useProfile = true;
     };
     void ShowProxy();
@@ -51,6 +51,7 @@ private:
     BTextControl* fSocks = nullptr;
     BCheckBox* fSocksResolves = nullptr;
     BTextControl* fBypass = nullptr;
+    BTextControl* fExitCountry = nullptr;
     BButton* fApply = nullptr;
     BStringView* fProxyNote = nullptr;
     BStringView* fExtension = nullptr;

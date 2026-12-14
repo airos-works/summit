@@ -309,6 +309,11 @@ struct Profile {
     // Hardened mode for every site (#456, Preferences › Privacy); a site's
     // own choice (SiteShields::hardenedOff) still counts.
     bool hardenedEverywhere = false;
+    // #517. Familiarity is derived from the current profile, never a
+    // second record of history. A site's explicit choice takes precedence.
+    bool hardenUnfamiliar = false;
+    std::set<std::string> FamiliarHosts() const;
+    bool HardenedDefault(const std::string& site) const;
     // Preload pages and connect ahead (#416): rel=prefetch and preconnect,
     // speculation rules, DNS prefetching and the address field's
     // connection while typing. Off in private windows and with the
@@ -324,6 +329,14 @@ struct Profile {
     // (host addresses never shown), "disable_non_proxied_udp" (relay only).
     // A manual proxy makes the default relay only.
     std::string webrtcIPPolicy = "default_public_and_private_interfaces";
+    bool SetWebRTCIPPolicy(const std::string& value)
+    {
+        if (value != "default" && value != "default_public_and_private_interfaces"
+            && value != "default_public_interface_only" && value != "disable_non_proxied_udp")
+            return false;
+        webrtcIPPolicy = value;
+        return true;
+    }
     // The engine's value of it (0-3) for a window.
     int WebRTCIPPolicyValue() const
     {

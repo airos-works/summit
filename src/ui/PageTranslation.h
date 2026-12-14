@@ -60,7 +60,7 @@ public:
     // Reports go to target, or to the owner window.
     explicit PageTranslator(BWindow& owner, BMessenger target = BMessenger());
     ~PageTranslator() override;
-    uint64 Prepare(const std::vector<TranslationModel>& route, const std::filesystem::path& cache);
+    uint64 Prepare(const std::vector<TranslationModel>& route, const std::filesystem::path& cache, bool localOnly = false);
     // Only downloads and verifies the route's files (a language pack ahead
     // of time): "downloading" while it runs, then "downloaded" or "error".
     uint64 Download(const std::vector<TranslationModel>& route, const std::filesystem::path& cache);

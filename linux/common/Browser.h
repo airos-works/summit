@@ -824,9 +824,6 @@ public:
     // Preferences › Privacy › Clear History and Website Data (#483): what was
     // recorded since (seconds since the epoch; 0: everything) in the normal
     // session. done(error) on the main loop ("" when it went).
-    // For a range, cookies go for the sites visited in it (all of theirs;
-    // WebKit's soup backend clears cookies for all time only), except sites
-    // kept signed in. History goes from the profile's backup copies too.
     struct ClearChoices {
         bool history = true, cookies = true, cache = true, downloads = false;
     };

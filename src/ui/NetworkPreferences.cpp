@@ -66,6 +66,7 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
     fHttps = text("proxy-https", "HTTPS proxy:");
     fSocks = text("proxy-socks", "SOCKS5 host:");
     fBypass = text("proxy-bypass", "No proxy for:");
+    fExitCountry = text("proxy-exit", "Blend in exit country (e.g. US):");
     fPacURL = text("proxy-pac-url", "");
     fSocksResolves = new BCheckBox("proxy-socks-dns", "Proxy DNS lookups when using SOCKS5", new BMessage(kEdited));
     fSocksResolves->SetValue(B_CONTROL_ON);
@@ -111,6 +112,7 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
                 .AddTextControl(fSocks, 0, 2)
                 .Add(fSocksResolves, 1, 3)
                 .AddTextControl(fBypass, 0, 4)
+                .AddTextControl(fExitCountry, 0, 5)
             .End()
             .Add(fPac)
             .AddGroup(B_VERTICAL, 4).SetInsets(20, 0, 0, 0)
@@ -148,7 +150,7 @@ void NetworkPreferences::AttachedToWindow()
     BGroupView::AttachedToWindow();
     for (BControl* control : { static_cast<BControl*>(fUseProfile), static_cast<BControl*>(fSystem), static_cast<BControl*>(fNone),
              static_cast<BControl*>(fManual), static_cast<BControl*>(fPac), static_cast<BControl*>(fPacURL), static_cast<BControl*>(fHttp), static_cast<BControl*>(fHttps),
-             static_cast<BControl*>(fSocks), static_cast<BControl*>(fBypass), static_cast<BControl*>(fSocksResolves),
+             static_cast<BControl*>(fSocks), static_cast<BControl*>(fBypass), static_cast<BControl*>(fExitCountry), static_cast<BControl*>(fSocksResolves),
              static_cast<BControl*>(fApply), static_cast<BControl*>(fNextDNS), static_cast<BControl*>(fCustom) })
         control->SetTarget(this);
     fScope->Menu()->SetTargetForItems(this);
@@ -164,6 +166,7 @@ void NetworkPreferences::ShowProxy()
     fHttps->SetText(proxy.https.c_str());
     fSocks->SetText(proxy.socks.c_str());
     fBypass->SetText(proxy.bypass.c_str());
+    fExitCountry->SetText(proxy.exitCountry.c_str());
     fSocksResolves->SetValue(proxy.socksResolves ? B_CONTROL_ON : B_CONTROL_OFF);
     fUseProfile->SetValue(fShown && proxy.useProfile ? B_CONTROL_ON : B_CONTROL_OFF);
     SetVisible(fUseProfile, fShown != 0);
@@ -180,7 +183,7 @@ void NetworkPreferences::UpdateEnabled()
     fPacURL->SetEnabled(editable && fPac->Value() == B_CONTROL_ON);
     const bool manual = editable && fManual->Value() == B_CONTROL_ON;
     for (BControl* control : { static_cast<BControl*>(fHttp), static_cast<BControl*>(fHttps), static_cast<BControl*>(fSocks),
-             static_cast<BControl*>(fBypass), static_cast<BControl*>(fSocksResolves) })
+             static_cast<BControl*>(fBypass), static_cast<BControl*>(fExitCountry), static_cast<BControl*>(fSocksResolves) })
         control->SetEnabled(manual);
     fUseProfile->SetEnabled(!fControlledByExtension);
     fScope->SetEnabled(!fControlledByExtension && !fContainers.empty());
@@ -214,6 +217,7 @@ void NetworkPreferences::SendProxy()
     proxy.https = fHttps->Text();
     proxy.socks = fSocks->Text();
     proxy.bypass = fBypass->Text();
+    proxy.exitCountry = fExitCountry->Text();
     proxy.socksResolves = fSocksResolves->Value() == B_CONTROL_ON;
     proxy.useProfile = fShown && fUseProfile->Value() == B_CONTROL_ON;
     BMessage changed(kPreferencesChanged);
@@ -226,6 +230,7 @@ void NetworkPreferences::SendProxy()
     changed.AddString("proxy_https", proxy.https.c_str());
     changed.AddString("proxy_socks", proxy.socks.c_str());
     changed.AddString("proxy_bypass", proxy.bypass.c_str());
+    changed.AddString("proxy_exit_country", proxy.exitCountry.c_str());
     changed.AddBool("proxy_socks_resolves", proxy.socksResolves);
     changed.AddString("proxy_pac", proxy.pac.c_str());
     fOwner.SendMessage(&changed);
@@ -293,6 +298,7 @@ void NetworkPreferences::ShowState(const BMessage& state)
         proxy.https = from.GetString("proxy_https", "");
         proxy.socks = from.GetString("proxy_socks", "");
         proxy.bypass = from.GetString("proxy_bypass", "");
+        proxy.exitCountry = from.GetString("proxy_exit_country", "");
         proxy.socksResolves = from.GetBool("proxy_socks_resolves", true);
         proxy.pac = from.GetString("proxy_pac", "");
     };

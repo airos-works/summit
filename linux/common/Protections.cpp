@@ -1,3 +1,4 @@
+#include "core/ListsManifest.h"
 #include "Protections.h"
 
 #include "Browser.h"
@@ -389,8 +390,13 @@ void Protections::updateLinkLists()
         static const std::atomic<bool> never { false };
         std::string error;
         std::vector<std::pair<std::string, std::string>> lists;
+        summit::ListMirror mirror(directory);
         for (const char* name : kLinkLists) {
-            auto download = PlatformLinux::FetchList(std::string(kLinkListBase) + name, { }, { }, false, never, error);
+            summit::ContentBlockerPlatform::Download download;
+            if (!mirror.Try(name, download, [&](const auto& address, auto& reason) {
+                    return PlatformLinux::FetchList(address, { }, { }, false, never, reason);
+                }, error))
+                download = PlatformLinux::FetchList(std::string(kLinkListBase) + name, { }, { }, false, never, error);
             if (error.empty() && download.status != 200)
                 error = "HTTP " + std::to_string(download.status);
             summit::linkprivacy::Rules probe;
@@ -588,6 +594,15 @@ void Protections::protectionEvent(guint64 page, const char* kind, const char* ur
             if (!tab->fView || self->fBrowser.extensions().pageIdentifier(tab->fView) != page)
                 continue;
             g_debug("Summit: %s %s (%s) on tab %" G_GUINT64_FORMAT, kind, url ? url : "", list ? list : "", tab->fId);
+            if (std::string_view(kind) == "read") {
+                bool newAttempt;
+                tab->fProtections.AddRead(url ? url : "", type ? type : "", &newAttempt);
+                if (newAttempt && !tab->unrecorded()) {
+                    self->fStats.RecordFingerprinting(Now());
+                    self->statisticsChanged();
+                }
+                return;
+            }
             // The Privacy Report counts normal windows' pages only, as
             // air/OS's RecordForStatistics (ProtectionEvents.cpp).
             if (!tab->unrecorded()) {

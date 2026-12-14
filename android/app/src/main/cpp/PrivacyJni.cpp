@@ -7,6 +7,7 @@
 // own choices, as linux/common/Browser.cpp). The website data itself is
 // removed by the app through wpeview's WebContext. Kotlin:
 // works.airos.summit.browser.PrivacyNative.
+#include "core/ListsManifest.h"
 #include "core/ContentBlockerService.h"
 #include "core/LinkPrivacy.h"
 #include "core/LoadError.h"
@@ -473,8 +474,13 @@ SUMMIT_PRIVACY_JNI(jstring, updateLinkLists)(JNIEnv* env, jclass, jstring direct
     const std::filesystem::path directory = ToString(env, directoryString);
     std::string error;
     std::vector<std::pair<std::string, std::string>> lists;
+    summit::ListMirror mirror(directory);
     for (const char* name : kLinkLists) {
-        auto download = SummitFetchList(std::string(kLinkListBase) + name, error);
+        summit::ContentBlockerPlatform::Download download;
+        if (!mirror.Try(name, download, [&](const auto& address, auto& reason) {
+                return SummitFetchList(address, reason);
+            }, error))
+            download = SummitFetchList(std::string(kLinkListBase) + name, error);
         if (error.empty() && download.status != 200)
             error = "HTTP " + std::to_string(download.status);
         summit::linkprivacy::Rules probe;
@@ -656,22 +662,4 @@ SUMMIT_PRIVACY_JNI(jstring, siteChoices)(JNIEnv* env, jclass, jstring url)
     return ToJava(env, json({ { "site", site }, { "scriptsOff", shields.scriptsOff },
         { "httpsOnly", shields.httpsOnly || (gProfile.httpsOnly && !shields.httpsOnlyOff) }, { "httpsOnlyEverywhere", gProfile.httpsOnly },
         { "httpAllowed", httpAllowed }, { "linkTrackingKept", shields.linkTrackingKept }, { "keepSignedIn", shields.keepSignedIn } }).dump());
-}
-
-// The sites of the pages visited from since on (seconds since 1970), a JSON
-// array: Clear Browsing Data for a time range removes their cookies, as the
-// engine's soup backend cannot clear cookies by the time they were set.
-SUMMIT_PRIVACY_JNI(jstring, historySitesSince)(JNIEnv* env, jclass, jlong since)
-{
-    std::set<std::string> sites;
-    {
-        std::lock_guard lock(gLock);
-        for (const auto& page : gProfile.history) {
-            if (page.visited < since)
-                continue;
-            if (auto site = WebSite(page.url); !site.empty())
-                sites.insert(std::move(site));
-        }
-    }
-    return ToJava(env, json(sites).dump());
 }

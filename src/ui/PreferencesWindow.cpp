@@ -480,7 +480,13 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     // HTTPS-Only (#343) and one switch for loading ahead (#416).
     fHttpsOnly = new BCheckBox("https-only", "Always use HTTPS: warn before loading a page over http", new BMessage(httpsOnlyToggled));
     // Hardened mode (#456), as Safari's Lockdown Mode.
-    fHardened = new BCheckBox("hardened-everywhere", "Hardened mode for every site", new BMessage(hardenedToggled));
+    fHardened = new BPopUpMenu("hardened-mode");
+    for (const char* label : { "Only sites I choose", "Unfamiliar sites", "Every site" }) {
+        auto* choice = new BMessage(hardenedToggled);
+        choice->AddInt32("mode", fHardened->CountItems());
+        fHardened->AddItem(new BMenuItem(label, choice));
+    }
+    fHardened->ItemAt(0)->SetMarked(true);
     auto* hardenedHint = new BStringView("hardened-hint", "No JIT, WebAssembly, WebGL or WebGPU, fewer fonts and formats: "
         "much less to attack, slower scripts. One site at a time: the shield panel.");
     hardenedHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
@@ -588,7 +594,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHttpsFirst)
             .Add(httpsHint)
             .Add(fHttpsOnly)
-            .Add(fHardened)
+            .Add(new BMenuField("hardened-field", "Hardened mode:", fHardened))
             .Add(hardenedHint)
             .Add(fPreloadPages)
             .Add(preloadHint)
@@ -915,7 +921,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         }
         case hardenedToggled: {
             BMessage changed(kPreferencesChanged);
-            changed.AddBool("hardened_everywhere", fHardened->Value() == B_CONTROL_ON);
+            changed.AddBool("hardened_everywhere", message->GetInt32("mode", 0) == 2);
+            changed.AddBool("harden_unfamiliar", message->GetInt32("mode", 0) == 1);
             fOwner.SendMessage(&changed);
             break;
         }
@@ -1279,7 +1286,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (bool only = false; fHttpsOnly && message->FindBool("https_only", &only) == B_OK)
                 fHttpsOnly->SetValue(only ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool hardened = false; fHardened && message->FindBool("hardened_everywhere", &hardened) == B_OK)
-                fHardened->SetValue(hardened ? B_CONTROL_ON : B_CONTROL_OFF);
+                fHardened->ItemAt(hardened ? 2 : message->GetBool("harden_unfamiliar", false) ? 1 : 0)->SetMarked(true);
             if (bool preload = true; fPreloadPages && message->FindBool("preload_pages", &preload) == B_OK)
                 fPreloadPages->SetValue(preload ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool devices = true; fDeviceAccess && message->FindBool("device_access", &devices) == B_OK)

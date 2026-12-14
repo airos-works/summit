@@ -16,6 +16,7 @@
 #include "core/ProfileLock.h"
 #include "core/BrowserProfiles.h"
 #include "core/PageProtections.h"
+#include "core/ExtensionPrivacy.h"
 #include <algorithm>
 #include <iterator>
 #include <map>
@@ -659,6 +660,13 @@ int main()
     CHECK(!profile.fingerprintingBlendIn && profile.deviceAccess && profile.WebRTCIPPolicyValue() == 1);
     profile.fingerprintingBlendIn = true;
     profile.deviceAccess = false;
+    CHECK(!profile.SetWebRTCIPPolicy("invalid") && profile.WebRTCIPPolicyValue() == 1);
+    CHECK(profile.SetWebRTCIPPolicy("default") && profile.WebRTCIPPolicyValue() == 0);
+    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"disable_non_proxied_udp"})",
+        R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only"})");
+    CHECK(WebRTCIPPolicyInForce(profile, false) == 3 && WebRTCIPPolicyInForce(profile, true) == 2);
+    SetExtensionPrivacyValues("{}", "{}");
+    CHECK(WebRTCIPPolicyInForce(profile, false) == 0);
     profile.webrtcIPPolicy = "default_public_interface_only";
     CHECK(profile.SetProtocolHandler("mailto", mail));
     CHECK(!profile.SetProtocolHandler("mailto", mail));
@@ -885,6 +893,25 @@ int main()
         CHECK(page.Add("redirect", "redirectingat.com", "", ""));
         CHECK(page.parameters == 2 && page.redirectsSkipped.size() == 1 && page.Stopped() == 0 && !page.Empty());
     }
+    // Unfamiliar-site mode trusts exact hosts, and respects history removal.
+    {
+        Profile p;
+        CHECK(!p.HardenedDefault("example.org"));
+        p.hardenUnfamiliar = true;
+        p.history = { { "https://example.org/a", "", 86401 }, { "https://example.org/b", "", 86402 } };
+        CHECK(p.HardenedDefault("example.org"));
+        p.history.back().visited += 86400;
+        CHECK(!p.HardenedDefault("example.org") && p.HardenedDefault("child.example.org"));
+        p.history.erase(p.history.begin());
+        CHECK(p.HardenedDefault("example.org"));
+        p.history.front().earlier = {86401};
+        CHECK(!p.HardenedDefault("example.org"));
+        p.history.clear();
+        p.bookmarks.AssignPages({ { "https://saved.example.org/" } });
+        CHECK(!p.HardenedDefault("saved.example.org") && p.HardenedDefault("example.org"));
+        p.hardenedEverywhere = true;
+        CHECK(p.HardenedDefault("saved.example.org"));
+    }
     // The access ledger (#471): surfaces per script site, once each; three make the label.
     {
         PageProtections page;
@@ -893,9 +920,13 @@ int main()
         CHECK(page.AddRead("https://cdn.fp.example/agent.js", "webgl"));
         CHECK(!page.AddRead("https://cdn.fp.example/agent.js", "battery"));
         CHECK(page.Fingerprinters() == 0);
-        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "audio"));
+        bool attempt = false;
+        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "audio", &attempt) && attempt);
+        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "audio", &attempt) && !attempt);
+        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "voices", &attempt) && !attempt);
+        CHECK(page.readers.front().Description() == "Possible fingerprinting · canvas, WebGL, audio, voices");
         CHECK(page.AddRead("https://news.example/app.js", "hardware"));
-        CHECK(page.readers.size() == 2 && page.readers[0].surfaces.size() == 3 && page.Fingerprinters() == 1);
+        CHECK(page.readers.size() == 2 && page.readers[0].surfaces.size() == 4 && page.Fingerprinters() == 1);
         CHECK(page.Stopped() == 0 && !page.Empty());
     }
     // Site choices of #324 and #328 survive the profile and the shield change messages.

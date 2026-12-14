@@ -11,6 +11,10 @@
 
 namespace summit::network {
 
+// An exit reported locally by the VPN or entered for a manual proxy. No network lookup.
+// An unknown country clears the override. Unknown cities use the capital's zone.
+std::string ExitTimeZone(std::string_view country, std::string_view city = {});
+
 struct ProxySettings {
     // "system": libcurl's default (the environment's proxy variables, else
     // none); "none": never a proxy; "manual": the hosts below; "pac": a proxy
@@ -18,6 +22,7 @@ struct ProxySettings {
     // WPAD), or pacScript's text (an extension's pacScript.data).
     std::string mode = "system";
     std::string pacURL, pacScript;
+    std::string exitCountry;
     // "host:port"; empty for none. A SOCKS proxy alone carries everything; with
     // an HTTP proxy too, it carries only what the others do not.
     std::string http, https, socks;

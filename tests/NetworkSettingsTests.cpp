@@ -16,6 +16,12 @@ void Expect(bool condition, const std::string& what)
 
 int main()
 {
+    Expect(ExitTimeZone("AU", "Perth") == "Australia/Perth", "VPN exit city");
+    Expect(ExitTimeZone("au", "unknown") == "Australia/Sydney", "capital zone fallback");
+    Expect(ExitTimeZone(" US ", "Seattle") == "America/Los_Angeles", "Pacific VPN");
+    Expect(ExitTimeZone("US", "Phoenix") == "America/Phoenix", "no DST in Phoenix");
+    Expect(ExitTimeZone("NL") == "Europe/Amsterdam", "proxy country");
+    Expect(ExitTimeZone("XX").empty() && ExitTimeZone("", "London").empty(), "no guessed exit");
     const auto servers = NameServers("# comment\nnameserver 1.1.1.1\nnameserver   9.9.9.9 # quad9\nsearch lan\nnameserver 2606:4700:4700::1111\n");
     Expect(servers == std::vector<std::string>({ "1.1.1.1", "9.9.9.9", "2606:4700:4700::1111" }), "name servers");
 

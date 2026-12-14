@@ -60,7 +60,7 @@ class PrivacyReport private constructor(appContext: Context) {
 
   init {
     // Off the main thread (the first page's start comes here); events before it is read are not counted.
-    val path = appContext.filesDir.resolve("profile").resolve("privacy-stats.json").absolutePath
+    val path = Profiles.directory(appContext).resolve("privacy-stats.json").absolutePath
     writer.execute {
       PrivacyReportNative.load(path)
       handler.post { changes++ }

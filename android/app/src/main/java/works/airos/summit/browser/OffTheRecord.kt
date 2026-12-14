@@ -18,11 +18,8 @@ object OffTheRecordNative {
 /**
  * Off-the-record visits (#345, Request-OTR, as air/OS's): a normal tab's navigation to a site on Brave's list (help
  * lines for people who may need to hide the visit from someone with access to the device) first asks, before its
- * request is made, whether to visit it off the record. Off the record opens it in a private tab, which Summit records
- * nowhere (no history, session, closed tab, permissions or statistics) and whose cookies and data go when the last
- * private tab closes; Visit Normally goes on and does not ask again for the site until Summit's process ends. Private
- * and Tor tabs never ask. The response header `Request-OTR: 1` is not looked at: wpeview gives the app no say between
- * a response and its commit (issue filed). One per process, made by [get].
+ * request is made. A main-frame HTTPS response asking for the same thing is discarded before
+ * commit and retried only after the user chooses. Each visit has its own ephemeral context.
  */
 class OffTheRecord private constructor(private val appContext: Context, private val browser: Browser) {
   companion object {
@@ -50,7 +47,7 @@ class OffTheRecord private constructor(private val appContext: Context, private 
       val builtIn = runCatching { appContext.assets.open("request-otr/request-otr.json").use { it.readBytes().decodeToString() } }
         .getOrDefault("")
       var count = OffTheRecordNative.addList(builtIn)
-      val own = appContext.filesDir.resolve("profile").resolve("request-otr.json")
+      val own = Profiles.directory(appContext).resolve("request-otr.json")
       if (own.isFile) count += OffTheRecordNative.addList(runCatching { own.readText() }.getOrDefault(""))
       loaded = true
       Log.i(TAG, "off-the-record list: $count sites")
@@ -86,17 +83,29 @@ class OffTheRecord private constructor(private val appContext: Context, private 
     return QUESTION_URL
   }
 
+  fun interceptResponse(tab: Tab, page: org.wpewebkit.wpeview.WebPage, url: String): Boolean {
+    if (tab.private || tab.extensionPage || tab.page !== page) return false
+    val site = PrivacyNative.domainOf(url).ifEmpty { return false }
+    if (site in declined || OffTheRecordNative.listedSite(url) in declined) return false
+    pending[tab.id] = url
+    tab.url = QUESTION_URL
+    handler.post {
+      if (tab.page === page && pending[tab.id] == url) page.loadAlternateHtml(question(site), QUESTION_URL, null)
+    }
+    return true
+  }
+
   /** The question's links: true when url is one of them. */
   fun pageAction(tab: Tab, url: String): Boolean {
     if (!url.startsWith("summit-otr:")) return false
     val target = pending.remove(tab.id) ?: return true
     when (url) {
       "summit-otr:normal?token=$token" -> {
-        OffTheRecordNative.listedSite(target).takeIf { it.isNotEmpty() }?.let { declined += it }
+        OffTheRecordNative.listedSite(target).ifEmpty { PrivacyNative.domainOf(target) }.takeIf { it.isNotEmpty() }?.let { declined += it }
         handler.post { tab.page?.loadUrl(target) }
       }
       "summit-otr:private?token=$token" -> handler.post {
-        browser.newTab(target, private = true, after = tab)
+        browser.visitOffTheRecord(target, tab)
         // The normal tab goes back to where it was, or closes when it was opened for this.
         if (tab.canGoBack) tab.page?.goBack() else browser.close(tab)
       }
@@ -104,6 +113,14 @@ class OffTheRecord private constructor(private val appContext: Context, private 
     }
     return true
   }
+
+  fun asking(tab: Tab) = pending.containsKey(tab.id)
+
+  fun navigationStarted(tab: Tab, url: String) {
+    if (url != QUESTION_URL) pending.remove(tab.id)
+  }
+
+  fun closed(tab: Tab) { pending.remove(tab.id) }
 
   private fun question(site: String): String {
     val s = Html.escapeHtml(site)
@@ -120,8 +137,8 @@ a.otr{background:#6b3fa0;color:#fff}
 a.normal{border:1px solid #888;color:inherit}
 </style></head><body><h1>Visit $s off the record?</h1>
 <p>$s may be visited by people who need to keep the visit from someone with access to this device. Off the record, it
-opens in a private tab: Summit keeps no history, session or other record of it, and its cookies and data go when you
-close your private tabs.</p>
+opens in a separate private session. Summit removes its cookies and site data when the last tab for this visit
+closes or leaves the site.</p>
 <p>Off the record is not invisible: your network, and the site, can still see the visit.</p>
 <a class="otr" href="summit-otr:private?token=$token">Visit Off the Record</a>
 <a class="normal" href="summit-otr:normal?token=$token">Visit Normally</a></body></html>"""

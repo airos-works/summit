@@ -55,6 +55,8 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       }) { Text("Done") }
     }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+      ProfileSettings(browser)
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Appearance")
       Toggle("Vertical tabs", "verticalTabs", "Show tabs on the left on tablets and unfolded screens.")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -113,6 +115,26 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       FingerprintingSettings(browser)
       HardenedSettings(browser)
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      Heading("WebRTC may use")
+      var rtcPolicy by remember { mutableStateOf(SummitCore.setting("webrtcIPPolicy")) }
+      for ((id, label) in listOf("default" to "Every network interface",
+          "default_public_and_private_interfaces" to "Default route",
+          "default_public_interface_only" to "Public address only",
+          "disable_non_proxied_udp" to "Relays only")) {
+        Row(Modifier.fillMaxWidth().clickable {
+          if (SummitCore.setSetting("webrtcIPPolicy", id)) {
+            SummitCore.save()
+            rtcPolicy = id
+            browser.extensions.updateWebRTCPolicy()
+          }
+        }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+          RadioButton(selected = rtcPolicy == id, onClick = null, modifier = Modifier.padding(8.dp))
+          Text(label)
+        }
+      }
+      Text("Applies to new calls. Some calls need a relay server and may fail with the most restrictive setting.",
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
       if (browser.torAvailable) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         TorSettings(browser)

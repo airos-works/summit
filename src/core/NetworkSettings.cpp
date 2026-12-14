@@ -392,7 +392,7 @@ nlohmann::json ToJSON(const NetworkChoices& choices)
 {
     return {
         { "proxy", { { "mode", choices.proxy.mode }, { "http", choices.proxy.http }, { "https", choices.proxy.https },
-            { "socks", choices.proxy.socks }, { "socksResolves", choices.proxy.socksResolves }, { "bypass", choices.proxy.bypass },
+            { "socks", choices.proxy.socks }, { "socksResolves", choices.proxy.socksResolves }, { "bypass", choices.proxy.bypass }, { "exitCountry", choices.proxy.exitCountry },
             { "tls", choices.proxy.tls }, { "pacURL", choices.proxy.pacURL }, { "pacScript", choices.proxy.pacScript } } },
         { "secureDNS", { { "mode", choices.dns.mode }, { "provider", choices.dns.provider }, { "nextDNSId", choices.dns.nextDNSId },
             { "customURL", choices.dns.customURL } } },
@@ -426,6 +426,7 @@ NetworkChoices FromJSON(const nlohmann::json& value)
         choices.proxy.socksResolves = flag(*proxy, "socksResolves", true);
         choices.proxy.tls = flag(*proxy, "tls", false);
         choices.proxy.bypass = text(*proxy, "bypass", choices.proxy.bypass);
+        choices.proxy.exitCountry = text(*proxy, "exitCountry", "");
     }
     if (const auto dns = value.find("secureDNS"); dns != value.end() && dns->is_object()) {
         choices.dns.mode = text(*dns, "mode", "automatic");
@@ -438,6 +439,31 @@ NetworkChoices FromJSON(const nlohmann::json& value)
     choices.partition = flag(value, "partition", true);
     choices.gpc = flag(value, "gpc", true);
     return choices;
+}
+
+std::string ExitTimeZone(std::string_view country, std::string_view city)
+{
+    static constexpr struct { std::string_view country, zone; } zones[] = {
+#include "ExitTimeZones.inc"
+    };
+    auto code = Lower(Trim(country));
+    if (code.size() != 2) return {};
+    auto name = Lower(Trim(city));
+    std::replace(name.begin(), name.end(), ' ', '_');
+    if (code == "us") {
+        if (name == "san_francisco" || name == "san_jose" || name == "seattle" || name == "las_vegas") name = "los_angeles";
+        if (name == "dallas" || name == "houston" || name == "kansas_city" || name == "minneapolis") name = "chicago";
+        if (name == "salt_lake_city") name = "denver";
+    }
+    if (code == "ca" && (name == "calgary" || name == "banff")) name = "edmonton";
+    std::string_view fallback;
+    for (const auto& entry : zones) {
+        if (entry.country != code) continue;
+        if (fallback.empty()) fallback = entry.zone;
+        if (name.empty() || Lower(std::string(entry.zone.substr(entry.zone.rfind('/') + 1))) == name)
+            return std::string(entry.zone);
+    }
+    return std::string(fallback);
 }
 
 } // namespace summit::network

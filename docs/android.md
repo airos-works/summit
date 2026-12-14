@@ -466,10 +466,9 @@ profile format matches the compiler's.
   *Clear Browsing Data…* (also History's *Clear*) clears the last hour, 24
   hours, 7 days, 4 weeks or all of history, cookies and site data, the cache
   and the downloads list. The profile's backup copies are scrubbed after it
-  is saved (`Profile::ScrubBackups`). libsoup cannot remove cookies by time
-  (`deleteAllCookiesModifiedSince` works only for all of them), so a time
-  range removes the cookies of the sites visited in that range, as their
-  history says; other data goes by time. The shield's *Forget This Site…*
+  is saved (`Profile::ScrubBackups`). A time range removes cookies set or
+  replaced in it, including third-party cookies. Cookies saved before
+  Summit recorded timestamps survive until cleared for all time. The shield's *Forget This Site…*
   removes the registrable domain's cookies, data and cache, history,
   downloads, saved choices of each of its hosts, permissions and http
   allowance, and loads its normal tabs again (as Linux: the pages would

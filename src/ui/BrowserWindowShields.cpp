@@ -316,7 +316,11 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
     state.AddBool("https_continued", tab.url.rfind("http://", 0) == 0 && ContinuedOverHttp(LoadFailureHost(tab.url)));
     // #456: the site's choice and everywhere's (Tor windows: always).
     state.AddInt32("hardened", choices.shields.hardened ? 1 : choices.shields.hardenedOff ? 0 : -1);
-    state.AddBool("hardened_everywhere", fTor || fShared->Read([](const Profile& profile) { return profile.hardenedEverywhere; }));
+    const auto [hardened, unfamiliar] = fShared->Read([&](const Profile& profile) {
+        return std::pair { profile.HardenedDefault(site), profile.hardenUnfamiliar };
+    });
+    state.AddBool("hardened_everywhere", fTor || hardened);
+    state.AddBool("unfamiliar", !fTor && unfamiliar && hardened && !choices.shields.hardened && !choices.shields.hardenedOff);
     state.AddBool("cookie_notices_shown", choices.shields.cookieNoticesShown);
     state.AddInt32("stopped", int32(page.Stopped()));
     state.AddInt32("cookies", int32(page.cookies));

@@ -15,6 +15,11 @@ import org.wpewebkit.wpeview.WebPage
  * is shown.
  */
 class Tab(val id: Long, val private: Boolean, url: String, title: String = "", val tor: Boolean = false) {
+  // An off-the-record visit owns its context until the last related tab leaves.
+  class Visit(val site: String, val context: org.wpewebkit.wpeview.WebContext)
+  var visit: Visit? = null
+  var container: Container? = null
+  val isolated get() = tor || visit != null || container != null
   var url by mutableStateOf(url)
   var title by mutableStateOf(title)
   var progress by mutableIntStateOf(0)

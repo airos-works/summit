@@ -392,6 +392,7 @@ public:
         , m_onScriptDialog(getMethod<void(jlong, jint, jstring, jstring, jstring)>("onScriptDialog"))
         , m_onWebProcessTerminated(getMethod<void(jint)>("onWebProcessTerminated"))
         , m_onCreateWindow(getMethod<jlong(jboolean)>("onCreateWindow"))
+        , m_onRequestOffTheRecord(getMethod<jboolean(jstring)>("onRequestOffTheRecord"))
         , m_shouldOverrideUrlLoading(
               getMethod<jboolean(jstring, jstring, jboolean, jboolean, jboolean)>("shouldOverrideUrlLoading"))
         , m_onDownloadStarted(
@@ -494,6 +495,7 @@ public:
     const JNI::Method<void(jlong, jint, jstring, jstring, jstring)> m_onScriptDialog;
     const JNI::Method<void(jint)> m_onWebProcessTerminated;
     const JNI::Method<jlong(jboolean)> m_onCreateWindow;
+    const JNI::Method<jboolean(jstring)> m_onRequestOffTheRecord;
     const JNI::Method<jboolean(jstring, jstring, jboolean, jboolean, jboolean)> m_shouldOverrideUrlLoading;
     const JNI::Method<void(jlong, jstring, jstring, jstring, jlong, jboolean, jstring)> m_onDownloadStarted;
     const JNI::Method<void(jstring, jint, jstring)> m_onDownloadFailedBeforeResponse;
@@ -665,10 +667,14 @@ static const JNIWebKitWebViewCache& getJNIWebKitWebViewCache()
 // The PERMISSION_* flags of WebKitWebView.java, for the kinds of permission that WPEView passes to the app.
 static constexpr jint permissionLocation = 1;
 static constexpr jint permissionNotifications = 1 << 1;
+static constexpr jint permissionLocalNetwork = 1 << 2;
+static constexpr jint permissionLoopback = 1 << 3;
 
 // What a permission request asks for, or 0 for the kinds that WPEView does not pass to the app yet.
 static jint permissionResources(WebKitPermissionRequest* request)
 {
+    if (auto* kind = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-permission")))
+        return !g_strcmp0(kind, "loopback-network") ? permissionLoopback : permissionLocalNetwork;
     if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request))
         return permissionLocation;
     if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request))
@@ -1214,6 +1220,20 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
     auto* responseDecision = WEBKIT_RESPONSE_POLICY_DECISION(decision);
     auto* uriResponse = webkit_response_policy_decision_get_response(responseDecision);
     guint statusCode = webkit_uri_response_get_status_code(uriResponse);
+    // Only safe main-frame navigations may be retried in a fresh session.
+    auto* headers = webkit_uri_response_get_http_headers(uriResponse);
+    if (headers && webkit_response_policy_decision_is_main_frame_main_resource(responseDecision)
+        && !g_strcmp0(soup_message_headers_get_one(headers, "Request-OTR"), "1")
+        && !g_strcmp0(webkit_uri_request_get_http_method(webkit_response_policy_decision_get_request(responseDecision)), "GET")) {
+        const char* address = webkit_uri_response_get_uri(uriResponse);
+        if (address && g_str_has_prefix(address, "https://")) {
+            auto uri = JNI::String(address);
+            if (getJNIWebKitWebViewCache().m_onRequestOffTheRecord.invoke(bridge->m_javaRef.get(), static_cast<jstring>(uri))) {
+                webkit_policy_decision_ignore(decision);
+                return TRUE;
+            }
+        }
+    }
     if (statusCode < 400) {
         // WebKit saves a response sent as an attachment, but does nothing with a page of a type it cannot show, such
         // as an archive, in the main frame or in a frame: save that too, unless it is an error, which WebKit does not

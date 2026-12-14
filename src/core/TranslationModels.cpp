@@ -84,6 +84,19 @@ std::vector<TranslationModel> TranslationRoute(const std::vector<TranslationMode
     return first && second ? std::vector<TranslationModel>{*first, *second} : std::vector<TranslationModel>{};
 }
 
+bool TranslationRouteCached(const std::vector<TranslationModel>& route, const std::filesystem::path& cache)
+{
+    if (route.empty()) return false;
+    for (const auto& model : route) {
+        if (model.files.empty()) return false;
+        for (const auto& file : model.files) {
+            std::error_code error;
+            if (std::filesystem::file_size(cache / file.sha256, error) != file.size || error) return false;
+        }
+    }
+    return true;
+}
+
 std::string TranslationLanguageName(const std::string& code)
 {
     static const std::map<std::string, std::string> names {

@@ -108,6 +108,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // (summitProxyChangedWPE, to the browser target).
     private val DOWNLOAD_CANCEL = fourCharCode("wxdc")
     private val PROXY_CHANGED = fourCharCode("wxpx")
+    private val PRIVACY_CHANGED = fourCharCode("wxpv")
     private const val STARTUP_LOADS_AT_ONCE = 4
     // Regular and private tab lists have separate window IDs. Each popup has its own ID.
     const val WINDOW = 1L
@@ -274,10 +275,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
     normalSession = sessionHandle
     applyProxy(sessionHandle, proxyRegular, "")
     reapplyNetwork()
-    val storage = File(context.filesDir, "extensions/storage").apply { mkdirs() }
-    val catalog = File(context.filesDir, "extensions/catalog").apply { mkdirs() }
+    val storage = File(works.airos.summit.browser.Profiles.files(context), "extensions/storage").apply { mkdirs() }
+    val catalog = File(works.airos.summit.browser.Profiles.files(context), "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
+    updateWebRTCPolicy()
     if (privateSession != 0L) ExtensionsNative.attachPrivateSession(privateSession)
     watchScreenLock()
     // Pages' own downloads in chrome.downloads, and downloads.setUiOptions.
@@ -598,7 +600,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * Tells the engine which regular, private and popup window owns each tab.
    */
   fun syncTabs(moved: Tab? = null) {
-    windowThemes.keys.removeAll { id -> id != WINDOW && browser.tabs.none { !it.tor && it.windowTarget == id } }
+    windowThemes.keys.removeAll { id -> id != WINDOW && browser.tabs.none { !it.isolated && it.windowTarget == id } }
     if (!ready) return
     val windows = LinkedHashMap<Long, JSONArray>().apply { put(WINDOW, JSONArray()) }
     val active = HashMap<Long, Long>()
@@ -606,7 +608,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     var focused = WINDOW
     var movedWindow = 0L
     var movedPage = 0L
-    for (tab in browser.tabs.filter { !it.tor }) {
+    for (tab in browser.tabs.filter { !it.isolated }) {
       // Tabs without a live page are tabs too (Tab.placeholder).
       browser.ensurePlaceholder(tab)
       val id = pageIdOf(tab)
@@ -736,7 +738,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun installFromStore(pageUrl: String) {
     if (!ready) return
     status = "Downloading the extension…"
-    val temporary = File(context.cacheDir, "extension-downloads").absolutePath
+    val temporary = File(works.airos.summit.browser.Profiles.cache(context), "extension-downloads").absolutePath
     storeWorker.execute {
       val staged = JSONObject(ExtensionsNative.downloadStoreItem(pageUrl, temporary))
       Log.i(TAG, "store download of $pageUrl: ${staged.toString().take(300)}")
@@ -763,6 +765,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** The browser changed the bookmarks: their events to extensions. */
   fun bookmarksChanged() {
+    browser.hardened.refreshFamiliarHosts()
+    browser.hardened.refreshFamiliarHosts()
     if (ready) forwardBookmarkEvents(JSONArray(SummitCore.bookmarkChanges()))
   }
 
@@ -877,7 +881,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       .put("json", JSONObject().put("isOnToolbar", false).toString()))
   }
 
-  private fun selectedActionWindow(): Long = browser.selected?.takeUnless { it.tor }?.windowTarget ?: 0L
+  private fun selectedActionWindow(): Long = browser.selected?.takeUnless { it.isolated }?.windowTarget ?: 0L
 
   fun refreshActions() {
     if (!ready) return
@@ -897,7 +901,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   fun activate(action: Action) {
-    val tab = browser.selected?.takeUnless { it.tor } ?: return
+    val tab = browser.selected?.takeUnless { it.isolated } ?: return
     val page = pageIdOf(tab)
     call(JSONObject().put("op", "activateAction").put("extension", action.extension).put("window", tab.windowTarget.toString())
       .put("load", action.loadIdentifier).put("page", page.toString())) { }
@@ -907,6 +911,20 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   private var normalSession = 0L
   private var privateSession = 0L
+  private val additionalSessions = mutableMapOf<Long, Boolean>()
+
+  // Isolated contexts follow the same network choices without registering
+  // their tabs with extensions or replacing the ordinary private context.
+  fun additionalSession(session: Long, isPrivate: Boolean) {
+    additionalSessions[session] = isPrivate
+    applyProxy(session, if (isPrivate) proxyPrivate else proxyRegular, "")
+    SummitCore.applyNetworkSettings(session, isPrivate, nameServers(), works.airos.summit.browser.CertificateTransparency.logListFile(context))
+  }
+
+  fun removeSession(session: Long) {
+    additionalSessions.remove(session)
+  }
+
   // proxy.settings: the controlling extensions' values (JSON; "" for none), as the engine last gave them.
   private var proxyRegular = ""
   private var proxyPrivate = ""
@@ -937,6 +955,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val ctLogList = works.airos.summit.browser.CertificateTransparency.logListFile(context)
     if (normalSession != 0L) SummitCore.applyNetworkSettings(normalSession, false, servers, ctLogList)
     if (privateSession != 0L) SummitCore.applyNetworkSettings(privateSession, true, servers, ctLogList)
+    for ((session, private) in additionalSessions) SummitCore.applyNetworkSettings(session, private, servers, ctLogList)
     if (watchingNetwork) return
     watchingNetwork = true
     val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -946,6 +965,18 @@ class Extensions(private val context: Context, private val browser: Browser) {
           main.post { reapplyNetwork() }
         }
       })
+  }
+
+  /** The profile supplies the default. The engine resolves extension precedence separately for private tabs. */
+  fun updateWebRTCPolicy() {
+    if (ready) call(JSONObject().put("op", "webRTCPolicy").put("value", SummitCore.setting("webrtcIPPolicy")))
+    applyWebRTCPolicy()
+  }
+
+  private fun applyWebRTCPolicy() {
+    for (tab in browser.tabs) {
+      if (!tab.tor) tab.page?.settings?.setWebRTCIPPolicy(SummitCore.webRTCPolicy(tab.private))
+    }
   }
 
   private var watchingSystemProxy = false
@@ -974,6 +1005,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun reapplyProxy() {
     applyProxy(normalSession, proxyRegular, "")
     applyProxy(privateSession, proxyPrivate, "")
+    for ((session, private) in additionalSessions) applyProxy(session, if (private) proxyPrivate else proxyRegular, "")
+    applyWebRTCPolicy()
   }
 
   private fun applyProxy(session: Long, value: String, extension: String) {
@@ -1154,7 +1187,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }
     updating = true
     if (manual && only == null) updateStatus = "Looking for updates…"
-    val temporary = File(context.cacheDir, "extension-updates").path
+    val temporary = File(works.airos.summit.browser.Profiles.cache(context), "extension-updates").path
     val list = candidates.map { it.identifier to it.name }
     Thread {
       val results = list.map { (identifier, name) -> Triple(identifier, name, JSONObject(ExtensionsNative.checkUpdate(identifier, temporary))) }
@@ -1654,11 +1687,16 @@ class Extensions(private val context: Context, private val browser: Browser) {
           val url = fields.string("url")
           browser.tabs.firstOrNull { pageIdOf(it) == page }?.let { tab -> handler.post { browser.go(url, tab) } }
         }
+        PRIVACY_CHANGED -> handler.post {
+          SummitCore.extensionPrivacy(fields.string("regular"), fields.string("private"))
+          applyWebRTCPolicy()
+        }
         PROXY_CHANGED -> handler.post {
           proxyRegular = fields.string("regular")
           proxyPrivate = fields.string("private")
           applyProxy(normalSession, proxyRegular, fields.string("regular_extension"))
           applyProxy(privateSession, proxyPrivate, fields.string("private_extension"))
+          for ((session, private) in additionalSessions) applyProxy(session, if (private) proxyPrivate else proxyRegular, "")
         }
       }
     }
@@ -1674,7 +1712,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       call(request)
     }
     val privateAllowed = installed.any { it.identifier == fields.string("extension_identifier") && it.allowPrivateBrowsing }
-    fun accessible(tab: Tab) = !tab.tor && (!tab.private || privateAllowed)
+    fun accessible(tab: Tab) = !tab.isolated && (!tab.private || privateAllowed)
     fun tabsNamed(field: String): List<Tab> {
       val ids = fields.optJSONArray("${field}_identifier")?.let { a -> (0 until a.length()).map { a.optString(it).toLongOrNull() ?: 0 } }
         ?: emptyList()

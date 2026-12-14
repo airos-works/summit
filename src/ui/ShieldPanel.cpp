@@ -428,6 +428,8 @@ void ShieldPanel::ShowState(const BMessage& state)
         : "Not secure: this page came over http.");
     // #456: the site's choice, else everywhere's (always on in Tor windows).
     fHardenedEverywhere = state.GetBool("hardened_everywhere", false);
+    fHardened->SetLabel(state.GetBool("unfamiliar", false)
+        ? "Hardened for an unfamiliar site (uncheck to trust)" : "Hardened mode (no JIT, WebAssembly, WebGL)");
     const int32 hardened = state.GetInt32("hardened", -1);
     fHardened->SetValue(hardened == 1 || (hardened == -1 && fHardenedEverywhere) ? B_CONTROL_ON : B_CONTROL_OFF);
     // #324: on unless the site keeps its parameters; off everywhere in

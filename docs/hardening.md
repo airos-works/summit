@@ -144,11 +144,11 @@ default** on every platform. Linux engines are built without it
 driver from the web process (no GPU process, #475), and upstream ships WebGPU
 only on Apple platforms. WebGL stays on outside hardened mode.
 
-Deferred by the owner (label `future`): hardened by default for sites the
-user never visited (Edge's idea, #517); web fonts limited (the Cocoa ports'
-safe font parser has no FreeType counterpart, #518); Android (its process
-manager cannot start a web process with `--lockdown` yet, so the engine leaves
-its navigations alone, #519).
+Hardened pages on air/OS and WPE use WebKit's `Restricted` font policy
+(#518). WebKit checks the SHA-256 of the downloaded bytes against the
+pinned list in `TrustedFonts.cpp` before parsing them. Updated or unknown
+fonts fall back to local faces. Icon fonts can leave missing icons. An
+existing policy that disables downloadable fonts entirely stays in force.
 
 On Linux (`linux.md` › Sandbox): the same Preferences switch and a per-site
 menu item, the same profile fields; the engine's WPE navigation policies

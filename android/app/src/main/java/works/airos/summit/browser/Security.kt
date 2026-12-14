@@ -59,7 +59,7 @@ object AndroidSettings {
   /** #481: Summit looks for a newer build of itself once a day. */
   const val CHECK_FOR_UPDATES = "checkForUpdates"
 
-  private fun preferences(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+  private fun preferences(context: Context) = context.getSharedPreferences(Profiles.preferenceName(context, "settings"), Context.MODE_PRIVATE)
 
   fun flag(context: Context, key: String, default: Boolean = false) = preferences(context).getBoolean(key, default)
 

@@ -96,6 +96,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.Container
 import kotlinx.coroutines.flow.first
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
@@ -539,6 +540,12 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
       .padding(horizontal = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
+    if (!focused) tab?.container?.let { ContainerBadge(it) }
+    if (tab?.visit != null && !focused) {
+      Text("Off the record", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 6.dp, vertical = 1.dp))
+      Spacer(Modifier.width(6.dp))
+    }
     if (tab?.tor == true && !focused) {
       // The Tor badge, as air/OS's Tor windows have.
       Text("Tor", style = MaterialTheme.typography.labelMedium, color = Color.White,
@@ -937,6 +944,10 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
     }
     if (!tab.private && !tab.tor && !tab.extensionPage && tab.live && !tab.loading &&
         (tab.url.startsWith("https://") || tab.url.startsWith("http://"))) {
+      SheetAction("Reload Off the Record") {
+        browser.visitOffTheRecord(tab.url, tab)
+        onDismiss()
+      }
       if (browser.contentBlocker.canPick()) SheetAction("Block Element…") {
         browser.endFind()
         browser.pickingElement = tab
@@ -956,6 +967,10 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
     HorizontalDivider()
     SheetAction("New Tab") {
       browser.newTab()
+      onDismiss()
+    }
+    for (container in Container.entries) SheetAction("New ${container.title} Tab") {
+      browser.newTab(container = container)
       onDismiss()
     }
     SheetAction("New Private Tab") {
@@ -1043,6 +1058,9 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
       val url = menu.linkUrl
       add("Open in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
       if (!tab.private) add("Open in private tab" to { browser.newTab(url, private = true, select = true); Unit })
+      if (!tab.private) for (container in Container.entries)
+        add("Open in ${container.title}" to { browser.newTab(url, after = tab, container = container); Unit })
+      if (tab.container != null) add("Open outside container" to { browser.newTab(url); Unit })
       if (!tab.tor && browser.torAvailable) add("Open in Tor tab" to { browser.newTorTab(url); Unit })
       add("Copy link" to { copy("Link", url) })
       // #529: without its tracking parameters, as Firefox's Copy Clean Link; Share sends the clean link too.

@@ -94,7 +94,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     if (started) return
     started = true
     instance = this
-    val directory = context.filesDir.resolve("profile/ContentBlocker").apply { mkdirs() }
+    val directory = Profiles.directory(context).resolve("ContentBlocker").apply { mkdirs() }
     val languages = android.os.LocaleList.getDefault().let { list ->
       (0 until list.size()).joinToString(",") { list[it].toLanguageTag().replace('-', '_') }
     }.ifEmpty { Locale.getDefault().toLanguageTag() }

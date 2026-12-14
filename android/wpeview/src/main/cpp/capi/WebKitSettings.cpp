@@ -22,6 +22,8 @@
 
 #include <wpe/webkit.h>
 
+extern "C" void webkit_summit_settings_set_webrtc_ip_policy(WebKitSettings*, guint) __attribute__((weak));
+
 DECLARE_JNI_CLASS_SIGNATURE(JNIWebKitSettings, "org/wpewebkit/wpe/WebKitSettings");
 
 namespace WebKit {
@@ -33,6 +35,7 @@ public:
     {
         registerNativeMethods(JNI::NativeMethod<jlong()>("nativeInit", nativeInit),
             JNI::NativeMethod<void(jlong)>("nativeDestroy", nativeDestroy),
+            JNI::NativeMethod<jboolean(jlong, jint)>("nativeSetWebRTCIPPolicy", nativeSetWebRTCIPPolicy),
             JNI::NativeMethod<jstring(jlong)>("nativeGetUserAgentString", nativeGetUserAgentString),
             JNI::NativeMethod<void(jlong, jstring)>("nativeSetUserAgentString", nativeSetUserAgentString),
             JNI::NativeMethod<jboolean(jlong)>(
@@ -119,6 +122,14 @@ private:
     static void nativeDestroy(JNIEnv*, jobject, jlong settingsPtr)
     {
         g_object_unref(JNI::from_jlong<WebKitSettings>(settingsPtr));
+    }
+
+    static jboolean nativeSetWebRTCIPPolicy(JNIEnv*, jobject, jlong settingsPtr, jint policy)
+    {
+        if (!webkit_summit_settings_set_webrtc_ip_policy)
+            return JNI_FALSE;
+        webkit_summit_settings_set_webrtc_ip_policy(JNI::from_jlong<WebKitSettings>(settingsPtr), policy);
+        return JNI_TRUE;
     }
 
     static jstring nativeGetUserAgentString(JNIEnv* env, jobject, jlong settingsPtr)

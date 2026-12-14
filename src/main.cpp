@@ -343,11 +343,29 @@ public:
             return;
         }
 #endif
-        std::filesystem::create_directories(fProfile, error);
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+        const bool created =
+#endif
+            std::filesystem::create_directories(fProfile, error);
         if (error) {
             StartupError("Could not open the profile folder:\n" + fProfile.string() + "\n\n" + error.message());
             return;
         }
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+        // Never change the mode of an unrelated directory passed as --profile.
+        // A new or known dedicated profile is private before its first write.
+        struct stat profileStat;
+        if (lstat(fProfile.c_str(), &profileStat) || !S_ISDIR(profileStat.st_mode) || profileStat.st_uid != geteuid()
+            || ((profileStat.st_mode & 0077) && ((!created && !fDefaultProfile
+                && !std::filesystem::is_regular_file(fProfile / "profile.json", error)) || chmod(fProfile.c_str(), 0700)))) {
+            StartupError("Summit needs a private profile folder owned by the current user (mode 0700).");
+            return;
+        }
+        if (setenv("SUMMIT_REQUIRE_WEB_USER", "1", 1)) {
+            StartupError("Could not request the Summit web process account.");
+            return;
+        }
+#endif
         if (!LockProfile()) return;
 #if SUMMIT_MODERN_WEBKIT
         // Browser profiles (#157): which one this is, of which default
@@ -372,8 +390,8 @@ public:
         // The debugging server (Preferences › Developer) starts before the
         // engine, so that its log has the engine processes' output.
         ApplyMcpSettings();
-        if (!PrepareEmojiFont())
-            std::fputs("Summit: could not prepare bundled emoji; using the installed fonts\n", stderr);
+        if (!PrepareBundledFonts())
+            std::fputs("Summit: could not prepare bundled fonts; using the installed fonts\n", stderr);
         status_t initialization = BWebKitInitialize();
         if (initialization != B_OK) {
             StartupError("Could not initialize WebKit: " + std::string(std::strerror(initialization)));
@@ -1193,7 +1211,8 @@ public:
                 { "forget_bounce_trackers", &summit::Profile::forgetBounceTrackers },
                 { "forget_sites_on_close", &summit::Profile::forgetSitesOnClose },
                 // Hardened mode everywhere (#456).
-                { "hardened_everywhere", &summit::Profile::hardenedEverywhere } };
+                { "hardened_everywhere", &summit::Profile::hardenedEverywhere },
+                { "harden_unfamiliar", &summit::Profile::hardenUnfamiliar } };
             // Preferences › Network and the network side of Privacy (#325,
             // #327, #329, #338), and History and Data's clear-on-quit (#328).
             const bool networkChange = ReadNetworkPreferences(*message);
@@ -1316,7 +1335,7 @@ public:
             if (hasPreventTracking || hasFingerprinting || hasBlendIn) ApplyExtensionPrivacy();
             GiveLinkPrivacyChoices();
             if (networkChange) GiveNetworkSettings();
-            if (hasVpnLock) WatchVpnForNetworkLock();
+            if (hasVpnLock || hasBlendIn) WatchVpnForNetworkLock();
             if ((hasHttpsOnly || message->HasBool("hardened_everywhere") || hasBlendIn || hasFingerprinting) && !networkChange) GiveNetworkSettings();
             if (hasContentBlocking) {
                 ApplyExtensionPrivacy();
@@ -1694,6 +1713,9 @@ public:
                 GiveLinkPrivacyChoices();
                 UpdateClosedSites();
             }
+            if (message->GetUInt32("changes", 0) & (summit::SharedProfile::kHistoryChanged | summit::SharedProfile::kHistoryCleared
+                    | summit::SharedProfile::kBookmarksChanged))
+                UpdateFamiliarHosts();
             // Clear History: tracking prevention's records of the sites
             // visited and used are a copy of the history (#424).
             int64 since = 0;
@@ -2498,11 +2520,17 @@ private:
         }
         return result;
     }
-    // Keep fontconfig's system/user configuration and add Summit's own color
-    // font. FONTCONFIG_FILE is inherited by WebProcess, before Skia creates
+    // Keep fontconfig's system/user configuration and add the bundled
+    // fonts. FONTCONFIG_FILE is inherited by WebProcess, before Skia creates
     // its font manager. No system font installation or configuration changes.
-    bool PrepareEmojiFont()
+    bool PrepareBundledFonts()
     {
+#if defined(SUMMIT_WEB_USER)
+        // Read-only package data remains visible after the web process
+        // changes identity. Nothing inside the profile is shared with it.
+        const char* config = "/boot/system/data/Summit/Fonts/fonts.conf";
+        return !access(config, R_OK) && !setenv("FONTCONFIG_FILE", config, 1);
+#else
         app_info info;
         if (GetAppInfo(&info) != B_OK) return false;
         BFile executable(&info.ref, B_READ_ONLY);
@@ -2533,14 +2561,27 @@ private:
             std::remove(temporary.c_str());
             return false;
         };
-        // The fonts (7 MB) were read from the executable and compared with
+        // The fonts (11 MB) were read from the executable and compared with
         // the profile's copies at every launch, before the engine started
         // (0.4 s or more from an SD card when cold, #219). The copies are
         // checked the whole way only when this executable (by its time and
         // size) is not the one that wrote them, or a copy's size is wrong.
         constexpr std::pair<const char*, const char*> fonts[] = { { "emoji-font", "Noto-COLRv1.ttf" },
             { "emoji-license", "OFL.txt" }, { "emoji-text-font", "NotoEmoji.ttf" },
-            { "emoji-text-license", "NotoEmoji-OFL.txt" } };
+            { "emoji-text-license", "NotoEmoji-OFL.txt" },
+            { "Liberation-OFL", "Liberation-OFL.txt" },
+            { "LiberationMono-Bold", "LiberationMono-Bold.ttf" },
+            { "LiberationMono-BoldItalic", "LiberationMono-BoldItalic.ttf" },
+            { "LiberationMono-Italic", "LiberationMono-Italic.ttf" },
+            { "LiberationMono-Regular", "LiberationMono-Regular.ttf" },
+            { "LiberationSans-Bold", "LiberationSans-Bold.ttf" },
+            { "LiberationSans-BoldItalic", "LiberationSans-BoldItalic.ttf" },
+            { "LiberationSans-Italic", "LiberationSans-Italic.ttf" },
+            { "LiberationSans-Regular", "LiberationSans-Regular.ttf" },
+            { "LiberationSerif-Bold", "LiberationSerif-Bold.ttf" },
+            { "LiberationSerif-BoldItalic", "LiberationSerif-BoldItalic.ttf" },
+            { "LiberationSerif-Italic", "LiberationSerif-Italic.ttf" },
+            { "LiberationSerif-Regular", "LiberationSerif-Regular.ttf" } };
         std::string stamp;
         {
             struct stat status;
@@ -2627,6 +2668,7 @@ private:
         if (!store(configPath, configuration.data(), configuration.size())) return false;
         return !setenv("SUMMIT_BASE_FONTCONFIG_FILE", base.c_str(), 1)
             && !setenv("FONTCONFIG_FILE", configPath.c_str(), 1);
+#endif
     }
     // Spell checking (#66) with the en_US dictionary Summit carries, copied
     // to the profile's Dictionaries folder, or one installed in data/hunspell:
@@ -2729,8 +2771,16 @@ private:
         // Accept-Language), as Tor windows do. Translation stays per page.
         if (fShared->Read([&](const summit::Profile& profile) {
                 return profile.fingerprintingBlendIn && summit::FingerprintingProtectionInForce(profile, privateSession);
-            }))
+            })) {
             json["blendIn"] = true;
+            const auto vpn = summit::VpnService::Default().State();
+            std::string zone;
+            if (choices.proxy.Manual())
+                zone = summit::network::ExitTimeZone(choices.proxy.exitCountry);
+            else if (vpn.Up() && choices.proxy.mode != "pac")
+                zone = summit::network::ExitTimeZone(vpn.exitCountry, vpn.city);
+            if (!zone.empty()) json["timeZone"] = zone;
+        }
         context.SetNetworkSettings(json.dump().c_str());
         context.SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(privateSession));
         // HTTPS-Only mode (#343): every site's pages, unless the user went on
@@ -2739,8 +2789,32 @@ private:
         context.SetSitePermission("https-only", "*", httpsOnly ? 1 : -1);
         // Hardened mode everywhere (#456); always in Tor windows, as Tor
         // Browser's "Safer" level.
-        const bool hardened = fShared->Read([](const summit::Profile& profile) { return profile.hardenedEverywhere; });
-        if (&context != fTorContext.get()) context.SetSitePermission("hardened", "*", hardened ? 1 : -1);
+        if (&context != fTorContext.get()) {
+            const bool hardened = fShared->Read([](const summit::Profile& profile) {
+                return profile.hardenedEverywhere || profile.hardenUnfamiliar;
+            });
+            context.SetSitePermission("hardened", "*", hardened ? 1 : -1);
+            if (!container) {
+                // Containers obtain their owner's site policies. A new private
+                // context inherits this snapshot without writing visits to it.
+                for (const auto& host : fFamiliarHosts)
+                    context.SetSitePermission("hardened", ("=" + host).c_str(), 0);
+            }
+        }
+    }
+    void UpdateFamiliarHosts()
+    {
+        auto next = fShared->Read([](const summit::Profile& profile) { return profile.FamiliarHosts(); });
+        if (next == fFamiliarHosts) return;
+        auto contexts = PrivateSessionContexts();
+        if (fWebKitContext) contexts.push_back(fWebKitContext);
+        for (const auto& context : contexts) {
+            for (const auto& host : fFamiliarHosts)
+                if (!next.contains(host)) context->SetSitePermission("hardened", ("=" + host).c_str(), -1);
+            for (const auto& host : next)
+                if (!fFamiliarHosts.contains(host)) context->SetSitePermission("hardened", ("=" + host).c_str(), 0);
+        }
+        fFamiliarHosts = std::move(next);
     }
     // The HSTS preload list (#407) and Certificate Transparency's log list
     // (#408), from the application's resources to files the network process
@@ -2789,12 +2863,11 @@ private:
     void WatchVpnForNetworkLock()
     {
         const bool lock = fShared && fShared->Read([](const summit::Profile& profile) { return profile.vpnNetworkLock; });
-        if (lock == fWatchingVpn) {
-            if (!lock && !fNetworkPaused.empty()) SetNetworkPaused({});
-            return;
-        }
-        fWatchingVpn = lock;
-        if (lock) summit::VpnService::Default().AddListener(BMessenger(this));
+        if (!lock && !fNetworkPaused.empty()) SetNetworkPaused({});
+        const bool watch = lock || (fShared && fShared->Read([](const summit::Profile& profile) { return profile.fingerprintingBlendIn; }));
+        if (watch == fWatchingVpn) return;
+        fWatchingVpn = watch;
+        if (watch) summit::VpnService::Default().AddListener(BMessenger(this));
         else {
             summit::VpnService::Default().RemoveListener(BMessenger(this));
             SetNetworkPaused({});
@@ -2803,6 +2876,9 @@ private:
     void VpnChangedForNetworkLock(const BMessage& message)
     {
         if (!fWatchingVpn) return;
+        if (fShared->Read([](const summit::Profile& profile) { return profile.fingerprintingBlendIn; }))
+            GiveNetworkSettings();
+        if (!fShared->Read([](const summit::Profile& profile) { return profile.vpnNetworkLock; })) return;
         const auto state = summit::VpnService::Default().State();
         if (state.Up()) {
             fNetworkLockWaived = false;
@@ -2835,6 +2911,7 @@ private:
     void GiveNetworkSettings()
     {
         if (!fShared) return;
+        UpdateFamiliarHosts();
         fNameServers = summit::SystemNameServers();
         auto choices = fShared->Read([](const summit::Profile& profile) { return profile.network; });
         if (fExtensionProxy) choices.proxy = *fExtensionProxy;
@@ -2874,6 +2951,7 @@ private:
             for (auto [name, field] : { std::pair { "proxy_http", &summit::network::ProxySettings::http },
                      std::pair { "proxy_https", &summit::network::ProxySettings::https },
                      std::pair { "proxy_socks", &summit::network::ProxySettings::socks },
+                     std::pair { "proxy_exit_country", &summit::network::ProxySettings::exitCountry },
                      std::pair { "proxy_bypass", &summit::network::ProxySettings::bypass } })
                 if (message.FindString(name, &text) == B_OK && text && std::strlen(text) < 4096) proxy.*field = summit::Trim(text);
             if (message.FindBool("proxy_socks_resolves", &flag) == B_OK) proxy.socksResolves = flag;
@@ -3244,6 +3322,7 @@ private:
         if (fPrivateLock.IsValid()) fPrivateLock.SendMessage(B_QUIT_REQUESTED);
         fPrivateLock = BMessenger();
     }
+    std::set<std::string> fFamiliarHosts;
     std::vector<std::string> fNameServers;
     std::optional<summit::network::ProxySettings> fExtensionProxy, fExtensionPrivateProxy;
     std::string fHSTSPreload;
@@ -3888,6 +3967,7 @@ private:
             state.AddBool("https_first", profile.httpsFirst);
             state.AddBool("https_only", profile.httpsOnly);
             state.AddBool("hardened_everywhere", profile.hardenedEverywhere);
+            state.AddBool("harden_unfamiliar", profile.hardenUnfamiliar);
             state.AddBool("preload_pages", profile.preloadPages);
             state.AddBool("device_access", profile.deviceAccess);
             state.AddString("webrtc_ip_policy", profile.webrtcIPPolicy.c_str());
@@ -3938,6 +4018,7 @@ private:
                 into.AddString("proxy_https", proxy.https.c_str());
                 into.AddString("proxy_socks", proxy.socks.c_str());
                 into.AddString("proxy_bypass", proxy.bypass.c_str());
+                into.AddString("proxy_exit_country", proxy.exitCountry.c_str());
                 into.AddBool("proxy_socks_resolves", proxy.socksResolves);
                 into.AddString("proxy_pac", proxy.pacURL.c_str());
             };

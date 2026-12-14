@@ -70,7 +70,14 @@ class Fingerprinting {
   }
 
   // The contexts the profile's choices go to: the normal one (#463: not private sessions).
-  private fun contexts() = listOfNotNull(normal)
+  private val containers = mutableMapOf<Container, WebContext>()
+
+  fun containerCreated(container: Container, context: WebContext) {
+    containers[container] = context
+    give(context)
+  }
+
+  private fun contexts() = listOfNotNull(normal) + containers.values
 
   /** A site's policy from its shields (#346: shields down turn protection off there; -1 gives the default back). */
   fun applyShieldPolicy(site: String, value: Int) {
@@ -88,7 +95,7 @@ class Fingerprinting {
 
   /** Whether the tab's next load of its address is protected (the site menu's switch). */
   fun protects(tab: Tab): Boolean {
-    val context = (if (tab.private) private else normal) ?: return false
+    val context = (tab.visit?.context ?: containers[tab.container] ?: if (tab.private) private else normal) ?: return false
     return FingerprintingNative.salt(context.networkSessionHandle, tab.url) != 0L
   }
 
@@ -101,7 +108,7 @@ class Fingerprinting {
    */
   fun setSiteProtected(tab: Tab, protect: Boolean) {
     if (tab.private) {
-      val context = private ?: return
+      val context = tab.visit?.context ?: private ?: return
       val site = siteOf(tab.url) ?: return
       FingerprintingNative.setSitePolicy(context.networkSessionHandle, site, if (protect) 1 else 0)
       return

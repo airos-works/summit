@@ -50,7 +50,7 @@ class TorService(private val context: Context, private val onChange: (TorState) 
     private const val SIGTERM = 15
   }
 
-  private val directory = File(context.filesDir, "tor")
+  private val directory = File(Profiles.files(context), "tor")
   private val main = Handler(Looper.getMainLooper())
   /** Starts and stops in order: a start waits until the tor before it is gone. */
   private val worker = Executors.newSingleThreadExecutor { Thread(it, "summit-tor") }

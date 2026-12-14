@@ -103,6 +103,7 @@ private fun PrivacyReportScreen(stats: PrivacyReport, onDone: () -> Unit) {
         add(totals.optString("savedText") to "Data saved (estimate)")
         add(totals.optString("cookiesText") to "Cross-site cookies refused")
         if (totals.optLong("parametersStripped") > 0) add(totals.optString("parametersText") to "Tracking parameters removed")
+        if (totals.optLong("fingerprinting") > 0) add(totals.optString("fingerprintingText") to "Fingerprinting attempts seen")
         add(totals.optString("httpsText") to "Pages upgraded to HTTPS")
       }
       for (row in tiles.chunked(2)) {

@@ -65,6 +65,7 @@ json TotalsJson(const summit::PrivacyStats::Totals& totals)
         { "trackersText", summit::FormatCount(totals.trackers) }, { "adsText", summit::FormatCount(totals.ads) },
         { "savedText", summit::FormatBytes(totals.bytesSaved) }, { "cookiesText", summit::FormatCount(totals.cookiesRefused) },
         { "parametersText", summit::FormatCount(totals.parametersStripped) },
+        { "fingerprinting", totals.fingerprinting }, { "fingerprintingText", summit::FormatCount(totals.fingerprinting) },
         { "httpsText", summit::FormatCount(totals.httpsUpgrades) } };
 }
 
@@ -95,6 +96,8 @@ void SummitPrivacyStatsEvent(uint64_t page, const std::string& kind, const char*
         gStats.RecordCookiesRefused(Now());
     else if (kind == "https")
         gStats.RecordHttpsUpgrade(Now());
+    else if (kind == "read")
+        gStats.RecordFingerprinting(Now());
     else
         return;
     gStatsDirty = true;

@@ -55,6 +55,8 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
         .Add(hint("fingerprinting-blend-hint", "Few browsers say \"Haiku\": with this, sites see the browser most "
             "WebKit users have, but web apps then expect Mac shortcuts (⌘ rather than Ctrl). "
             "Always on in Tor windows."))
+        .Add(hint("fingerprinting-language", "Pages see US English and the VPN exit time zone. With translation offers enabled, "
+            "Summit translates automatically using downloaded languages."))
         .AddStrut(2)
         .Add(new BStringView("fingerprinting-sites-title", "Sites where it is off:"))
         .Add(fSites)

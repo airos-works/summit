@@ -1263,6 +1263,11 @@ public final class WebPage {
         }
 
         @Override
+        public boolean onRequestOffTheRecord(@NonNull String uri) {
+            return client.onRequestOffTheRecord(WebPage.this, uri);
+        }
+
+        @Override
         public boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
                                                 boolean hasGesture, boolean isRedirect) {
             return client.shouldOverrideUrlLoading(
@@ -1507,6 +1512,10 @@ public final class WebPage {
             names.add(WPEPermissionRequest.RESOURCE_LOCATION);
         if ((resources & WebKitWebView.PERMISSION_NOTIFICATIONS) != 0)
             names.add(WPEPermissionRequest.RESOURCE_NOTIFICATIONS);
+        if ((resources & WebKitWebView.PERMISSION_LOCAL_NETWORK) != 0)
+            names.add("local-network");
+        if ((resources & WebKitWebView.PERMISSION_LOOPBACK) != 0)
+            names.add("loopback-network");
         return names.toArray(new String[0]);
     }
 
