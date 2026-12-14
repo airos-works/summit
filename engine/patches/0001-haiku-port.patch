@@ -48438,6 +48438,26 @@ index 23ff6624e90cdeb63395a8b4c8ea14082244f680..b5e2804a537ee13fff9efb2dd6857d92
  #else
  using PlatformDragImage = void*;
  #endif
+diff --git a/Source/WebCore/platform/GStreamer.cmake b/Source/WebCore/platform/GStreamer.cmake
+index ce1c66972cff22281f3b5e7d41ce220f09fb08a1..b564dd3ac03182d4554ab233e1532936ff7f6b65 100644
+--- a/Source/WebCore/platform/GStreamer.cmake
++++ b/Source/WebCore/platform/GStreamer.cmake
+@@ -168,7 +168,14 @@ if (ENABLE_ENCRYPTED_MEDIA AND ENABLE_THUNDER)
+ endif ()
+ 
+ if (ENABLE_SPEECH_SYNTHESIS)
+-    if (USE_SPIEL)
++    if (USE_SUMMIT_ESPEAK)
++        list(APPEND WebCore_SOURCES
++            platform/wpe/PlatformSpeechSynthesizerSummitWPE.cpp
++        )
++        list(APPEND WebCore_LIBRARIES
++            ${CMAKE_DL_LIBS}
++        )
++    elseif (USE_SPIEL)
+         list(APPEND WebCore_SOURCES
+             platform/spiel/PlatformSpeechSynthesizerSpiel.cpp
+         )
 diff --git a/Source/WebCore/platform/Haiku.cmake b/Source/WebCore/platform/Haiku.cmake
 new file mode 100644
 index 0000000000000000000000000000000000000000..44faf4f950d8a073a4a58e424bfa79496558a97f
@@ -48753,26 +48773,31 @@ index 36b507da73f5ad8008672a0c7160caf1c9fa3884..85f9acdcbe0eed59237f8ea4f34bb164
      enum class IsTouch : bool { No, Yes };
  
 diff --git a/Source/WebCore/platform/PlatformSpeechSynthesizer.h b/Source/WebCore/platform/PlatformSpeechSynthesizer.h
-index bc755f616177d49b4d47e5246db2803ccf36bbfe..670bae0efa24c9efe80d3d8f7a15be9f877c2dd5 100644
+index bc755f616177d49b4d47e5246db2803ccf36bbfe..e61a66b065d665781a8c39480e11eb437086d1e7 100644
 --- a/Source/WebCore/platform/PlatformSpeechSynthesizer.h
 +++ b/Source/WebCore/platform/PlatformSpeechSynthesizer.h
-@@ -48,6 +48,10 @@ namespace WebCore {
+@@ -48,6 +48,13 @@ namespace WebCore {
  class SpielSpeechWrapper;
  #endif
  
 +#if PLATFORM(HAIKU)
 +class HaikuSpeechWrapper;
 +#endif
++#if USE(SUMMIT_ESPEAK)
++class SummitSpeechWrapper;
++#endif
 +
  enum class SpeechBoundary : uint8_t {
      SpeechWordBoundary,
      SpeechSentenceBoundary
-@@ -111,6 +115,8 @@ private:
+@@ -111,6 +118,10 @@ private:
      const std::unique_ptr<GstSpeechSynthesisWrapper> m_platformSpeechWrapper;
  #elif USE(SPIEL)
      const std::unique_ptr<SpielSpeechWrapper> m_platformSpeechWrapper;
 +#elif PLATFORM(HAIKU)
 +    const std::unique_ptr<HaikuSpeechWrapper> m_platformSpeechWrapper;
++#elif USE(SUMMIT_ESPEAK)
++    const std::unique_ptr<SummitSpeechWrapper> m_platformSpeechWrapper;
  #endif
  };
  
@@ -101439,10 +101464,10 @@ index 0000000000000000000000000000000000000000..f1de3de0f4136315c52ad85642605d91
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/haiku/PlatformSpeechSynthesizerHaiku.cpp b/Source/WebCore/platform/haiku/PlatformSpeechSynthesizerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..23094d53fbdd594e4a70282f44d0cf957c681cd3
+index 0000000000000000000000000000000000000000..72f3ce68e7c2aa6c0b4a1039a4418f1505146c75
 --- /dev/null
 +++ b/Source/WebCore/platform/haiku/PlatformSpeechSynthesizerHaiku.cpp
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,630 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc.
 + *
@@ -101727,7 +101752,6 @@ index 0000000000000000000000000000000000000000..23094d53fbdd594e4a70282f44d0cf95
 +            locale = locale.left(end);
 +        preferred = makeStringByReplacingAll(locale, '_', '-');
 +    }
-+    bool defaultChosen = false;
 +    m_voiceNames.clear();
 +    for (size_t index = 0; list[index]; ++index) {
 +        const EspeakVoice* voice = list[index];
@@ -101760,24 +101784,40 @@ index 0000000000000000000000000000000000000000..23094d53fbdd594e4a70282f44d0cf95
 +            uri = makeString(name, " ("_s, identifier, ')');
 +        if (m_voiceNames.contains(uri))
 +            continue;
-+        bool isDefault = false;
-+        if (!defaultChosen && (equalIgnoringASCIICase(language, preferred) || language.startsWithIgnoringASCIICase(makeString(preferred, '-'))
-+            || equalIgnoringASCIICase(preferred.left(preferred.find('-')), language.left(language.find('-'))))) {
-+            isDefault = true;
-+            defaultChosen = true;
-+        }
 +        m_voiceNames.add(uri, std::string(voice->identifier ? voice->identifier : voice->name));
-+        result.append(PlatformSpeechSynthesisVoice::create(uri, name, language, true, isDefault));
++        result.append(PlatformSpeechSynthesisVoice::create(uri, name, language, true, false));
 +    }
-+    if (!defaultChosen && !result.isEmpty()) {
-+        for (auto& voice : result) {
-+            if (voice->lang().startsWithIgnoringASCIICase("en"_s)) {
-+                voice->setIsDefault(true);
-+                defaultChosen = true;
-+                break;
-+            }
++    // The default: the user's language and region ("en-US"), else that
++    // language's main voice ("en": en-US, "fr": fr-FR, as eSpeak names its
++    // main voices after the language), else any of that language, else
++    // English. eSpeak lists English (Caribbean) before en-US.
++    auto base = [](const String& tag) { return tag.left(tag.find('-')); };
++    const String preferredBase = base(preferred);
++    const String mainRegion = equalIgnoringASCIICase(preferredBase, "en"_s) ? "en-US"_s : makeString(preferredBase, '-', preferredBase.convertToASCIIUppercase());
++    RefPtr<PlatformSpeechSynthesisVoice> chosen;
++    int chosenScore = 0;
++    for (auto& voice : result) {
++        const String& language = voice->lang();
++        int score = 0;
++        if (equalIgnoringASCIICase(language, preferred))
++            score = 5;
++        else if (equalIgnoringASCIICase(language, mainRegion))
++            score = 4;
++        else if (equalIgnoringASCIICase(language, preferredBase))
++            score = 3;
++        else if (equalIgnoringASCIICase(base(language), preferredBase))
++            score = 2;
++        else if (equalIgnoringASCIICase(language, "en-US"_s))
++            score = 1;
++        if (score > chosenScore) {
++            chosen = voice.ptr();
++            chosenScore = score;
 +        }
 +    }
++    if (!chosen && !result.isEmpty())
++        chosen = result.first().ptr();
++    if (chosen)
++        chosen->setIsDefault(true);
 +    SPEECH_TRACE("%zu voices", result.size());
 +    return result;
 +}
@@ -129544,6 +129584,704 @@ index 1b73ef6a8820075de4d31096d3cca13128e9d43d..e5433b35802ade54df4f9d3f99651da2
  
  #include <errno.h>
  #include <fcntl.h>
+diff --git a/Source/WebCore/platform/wpe/PlatformSpeechSynthesizerSummitWPE.cpp b/Source/WebCore/platform/wpe/PlatformSpeechSynthesizerSummitWPE.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8726f3e7a6f122a7de7a310bbbd57845c23246a
+--- /dev/null
++++ b/Source/WebCore/platform/wpe/PlatformSpeechSynthesizerSummitWPE.cpp
+@@ -0,0 +1,692 @@
++/*
++ * Copyright (C) 2026 Haiku, Inc.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ */
++
++// speechSynthesis in Summit for Linux, as on air/OS
++// (PlatformSpeechSynthesizerHaiku.cpp, Summit #145): eSpeak NG (or classic
++// eSpeak), loaded at run time so that it is not a build or package
++// dependency, speaks into a buffer on a worker thread; a GStreamer pipeline
++// in the web process (appsrc into the platform's audio sink, as media's)
++// plays the buffer, and start, word/sentence boundaries, pause/resume and the
++// end are reported on the main run loop as the audio reaches them. Without
++// the library getVoices() is empty and speak() fails with an error event.
++//
++// SUMMIT_SPEECH_LIBRARY names another library file; SUMMIT_SPEECH_TRACE=1
++// logs to stderr.
++
++#include "config.h"
++#include "PlatformSpeechSynthesizer.h"
++
++#if ENABLE(SPEECH_SYNTHESIS) && USE(SUMMIT_ESPEAK)
++
++#include "PlatformSpeechSynthesisUtterance.h"
++#include "PlatformSpeechSynthesisVoice.h"
++#include "GStreamerCommon.h"
++#include <gst/app/gstappsrc.h>
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <dlfcn.h>
++#include <mutex>
++#include <thread>
++#include <unicode/utf16.h>
++#include <wtf/HashMap.h>
++#include <wtf/RunLoop.h>
++#include <wtf/TZoneMallocInlines.h>
++#include <string>
++#include <wtf/text/CString.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore {
++
++namespace {
++
++// The few declarations of eSpeak's speak_lib.h that are needed (the same in
++// eSpeak 1.48 and eSpeak NG).
++enum { EspeakOutputSynchronous = 2 };
++enum { EspeakEventListTerminated = 0, EspeakEventWord = 1, EspeakEventSentence = 2, EspeakEventEnd = 5, EspeakEventMessageTerminated = 6 };
++enum { EspeakRate = 1, EspeakVolume = 2, EspeakPitch = 3 };
++enum { EspeakCharsUtf8 = 1, EspeakSsml = 0x10 };
++enum { EspeakPositionCharacter = 1 };
++
++struct EspeakEvent {
++    int type;
++    unsigned uniqueIdentifier;
++    int textPosition;
++    int length;
++    int audioPosition;
++    int sample;
++    void* userData;
++    union {
++        int number;
++        const char* name;
++        char string[8];
++    } id;
++};
++
++struct EspeakVoice {
++    const char* name;
++    const char* languages;
++    const char* identifier;
++    unsigned char gender;
++    unsigned char age;
++    unsigned char variant;
++    unsigned char xx1;
++    int score;
++    void* spare;
++};
++
++using EspeakCallback = int (*)(short*, int, EspeakEvent*);
++
++struct Espeak {
++    int (*initialize)(int output, int bufferLength, const char* path, int options) { nullptr };
++    void (*setSynthCallback)(EspeakCallback) { nullptr };
++    int (*synth)(const void* text, size_t size, unsigned position, int positionType, unsigned endPosition, unsigned flags, unsigned* uniqueIdentifier, void* userData) { nullptr };
++    int (*setParameter)(int parameter, int value, int relative) { nullptr };
++    int (*setVoiceByName)(const char* name) { nullptr };
++    const EspeakVoice** (*listVoices)(EspeakVoice*) { nullptr };
++    int sampleRate { 0 };
++};
++
++bool traceEnabled()
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_SPEECH_TRACE");
++        return value && !std::strcmp(value, "1");
++    }();
++    return enabled;
++}
++
++#define SPEECH_TRACE(...) do { if (traceEnabled()) { std::fprintf(stderr, "Summit speech: " __VA_ARGS__); std::fputc('\n', stderr); } } while (0)
++
++// eSpeak keeps global state: one engine for the process, used by one
++// utterance at a time (the worker holds this lock while it synthesizes).
++std::mutex& engineLock()
++{
++    static std::mutex lock;
++    return lock;
++}
++
++const Espeak* loadEspeak()
++{
++    static Espeak* engine = [] () -> Espeak* {
++        Vector<const char*> names;
++        if (const char* chosen = std::getenv("SUMMIT_SPEECH_LIBRARY"); chosen && *chosen)
++            names.append(chosen);
++        names.appendList({ "libespeak-ng.so.1", "libespeak-ng.so", "libespeak.so.1", "libespeak.so" });
++        void* library = nullptr;
++        for (auto* name : names) {
++            if ((library = dlopen(name, RTLD_NOW | RTLD_LOCAL))) {
++                SPEECH_TRACE("loaded %s", name);
++                break;
++            }
++        }
++        if (!library) {
++            SPEECH_TRACE("no speech engine (eSpeak NG or eSpeak) is installed");
++            return nullptr;
++        }
++        auto* espeak = new Espeak;
++        espeak->initialize = reinterpret_cast<decltype(espeak->initialize)>(dlsym(library, "espeak_Initialize"));
++        espeak->setSynthCallback = reinterpret_cast<decltype(espeak->setSynthCallback)>(dlsym(library, "espeak_SetSynthCallback"));
++        espeak->synth = reinterpret_cast<decltype(espeak->synth)>(dlsym(library, "espeak_Synth"));
++        espeak->setParameter = reinterpret_cast<decltype(espeak->setParameter)>(dlsym(library, "espeak_SetParameter"));
++        espeak->setVoiceByName = reinterpret_cast<decltype(espeak->setVoiceByName)>(dlsym(library, "espeak_SetVoiceByName"));
++        espeak->listVoices = reinterpret_cast<decltype(espeak->listVoices)>(dlsym(library, "espeak_ListVoices"));
++        if (!espeak->initialize || !espeak->setSynthCallback || !espeak->synth || !espeak->setParameter || !espeak->setVoiceByName || !espeak->listVoices) {
++            SPEECH_TRACE("the speech library lacks eSpeak's functions");
++            delete espeak;
++            return nullptr;
++        }
++        espeak->sampleRate = espeak->initialize(EspeakOutputSynchronous, 500, nullptr, 0);
++        if (espeak->sampleRate <= 0) {
++            SPEECH_TRACE("espeak_Initialize failed (%d): no voice data?", espeak->sampleRate);
++            delete espeak;
++            return nullptr;
++        }
++        SPEECH_TRACE("engine ready, %d Hz", espeak->sampleRate);
++        return espeak;
++    }();
++    return engine;
++}
++
++
++// What one utterance produced and how far playback has got. The worker
++// appends; the sound player's thread reads. Shared by both, so refcounted.
++struct SpeechRun : public ThreadSafeRefCounted<SpeechRun> {
++    struct Boundary {
++        size_t sample;
++        SpeechBoundary kind;
++        unsigned charIndex;
++        unsigned charLength;
++    };
++
++    std::mutex lock;
++    Vector<int16_t> samples;
++    Vector<Boundary> boundaries;
++    size_t played { 0 };
++    size_t nextBoundary { 0 };
++    bool synthesisDone { false };
++    bool failed { false };
++    std::atomic<bool> cancelled { false };
++    std::atomic<bool> paused { false };
++    // Silence pushed after the last sample: the end is reported once the
++    // sink has had time to play what it holds.
++    size_t tailSilence { 0 };
++    uint64_t pushedFrames { 0 };
++    bool startReported { false };
++    bool endReported { false };
++    int sampleRate { 22050 };
++    // UTF-8 byte offset -> UTF-16 index of the utterance text, for boundary
++    // events (eSpeak counts characters of its UTF-8 input from 1).
++    Vector<unsigned> utf16IndexOfCharacter;
++};
++
++thread_local SpeechRun* currentRun;
++
++int synthCallback(short* wave, int count, EspeakEvent* events)
++{
++    SpeechRun* run = currentRun;
++    if (!run)
++        return 1;
++    if (run->cancelled)
++        return 1;
++    std::lock_guard lock(run->lock);
++    for (auto* event = events; event && event->type != EspeakEventListTerminated; ++event) {
++        if (event->type != EspeakEventWord && event->type != EspeakEventSentence)
++            continue;
++        unsigned position = event->textPosition > 0 ? event->textPosition - 1 : 0;
++        unsigned length = event->length > 0 ? event->length : 0;
++        auto toUTF16 = [&](unsigned character) -> unsigned {
++            if (run->utf16IndexOfCharacter.isEmpty())
++                return character;
++            return run->utf16IndexOfCharacter[std::min<size_t>(character, run->utf16IndexOfCharacter.size() - 1)];
++        };
++        unsigned start = toUTF16(position);
++        unsigned end = toUTF16(position + length);
++        // audio_position: milliseconds into this utterance's audio.
++        size_t sample = static_cast<size_t>(std::max(event->audioPosition, 0)) * run->sampleRate / 1000;
++        run->boundaries.append({ sample,
++            event->type == EspeakEventWord ? SpeechBoundary::SpeechWordBoundary : SpeechBoundary::SpeechSentenceBoundary,
++            start, end > start ? end - start : 0 });
++    }
++    if (wave && count > 0)
++        run->samples.append(std::span<const int16_t>(wave, count));
++    return 0;
++}
++
++} // namespace
++
++class SummitSpeechWrapper {
++    WTF_MAKE_TZONE_ALLOCATED_INLINE(SummitSpeechWrapper);
++    WTF_MAKE_NONCOPYABLE(SummitSpeechWrapper);
++public:
++    explicit SummitSpeechWrapper(PlatformSpeechSynthesizer& synthesizer)
++        : m_synthesizer(synthesizer)
++    {
++    }
++
++    ~SummitSpeechWrapper()
++    {
++        stop(false);
++    }
++
++    Vector<Ref<PlatformSpeechSynthesisVoice>> voices();
++    void speak(RefPtr<PlatformSpeechSynthesisUtterance>&&);
++    void pause();
++    void resume();
++    void cancel();
++
++private:
++    static void needData(GstAppSrc*, guint, gpointer);
++    bool startOutput(int sampleRate);
++    void stopOutput();
++    void pump();
++    void stop(bool reportEnd);
++    void finish(bool error);
++
++    PlatformSpeechSynthesizer& m_synthesizer;
++    HashMap<String, std::string> m_voiceNames;
++    RefPtr<PlatformSpeechSynthesisUtterance> m_utterance;
++    RefPtr<SpeechRun> m_run;
++    GRefPtr<GstElement> m_pipeline;
++    std::unique_ptr<RunLoop::Timer> m_timer;
++    bool m_reportedPause { false };
++};
++
++Vector<Ref<PlatformSpeechSynthesisVoice>> SummitSpeechWrapper::voices()
++{
++    Vector<Ref<PlatformSpeechSynthesisVoice>> result;
++    auto* espeak = loadEspeak();
++    if (!espeak)
++        return result;
++    std::lock_guard lock(engineLock());
++    const EspeakVoice** list = espeak->listVoices(nullptr);
++    if (!list)
++        return result;
++    // The default voice is the first one of the user's language (the
++    // locale's language part), else English.
++    String preferred = "en"_s;
++    if (const char* language = std::getenv("LANG"); language && *language && std::strcmp(language, "C")) {
++        String locale = String::fromUTF8(language);
++        size_t end = locale.find(+[](char16_t c) -> bool { return c == '.' || c == '@'; });
++        if (end != notFound)
++            locale = locale.left(end);
++        preferred = makeStringByReplacingAll(locale, '_', '-');
++    }
++    m_voiceNames.clear();
++    for (size_t index = 0; list[index]; ++index) {
++        const EspeakVoice* voice = list[index];
++        if (!voice->name || !voice->languages)
++            continue;
++        // languages: a priority byte, then a NUL-terminated name; repeated,
++        // ended by a zero priority byte.
++        const char* entry = voice->languages;
++        String language;
++        if (*entry) {
++            ++entry;
++            language = String::fromUTF8(entry);
++        }
++        if (language.isEmpty())
++            continue;
++        // eSpeak writes "en-gb", "en-us"; BCP 47 wants the region upper case.
++        size_t dash = language.find('-');
++        if (dash != notFound && language.length() - dash - 1 == 2)
++            language = makeString(language.left(dash + 1), language.substring(dash + 1).convertToASCIIUppercase());
++        // Variants that only change the accent of another language
++        // ("mb/mb-en1" MBROLA voices without their data) are skipped.
++        String identifier = String::fromUTF8(voice->identifier ? voice->identifier : voice->name);
++        if (identifier.startsWith("mb/"_s))
++            continue;
++        String name = makeString("eSpeak "_s, String::fromUTF8(voice->name));
++        // The voice's name is its URI, as in Chrome (#539): an address of
++        // Summit's own named the browser to every page that lists voices.
++        String uri = name;
++        if (m_voiceNames.contains(uri))
++            uri = makeString(name, " ("_s, identifier, ')');
++        if (m_voiceNames.contains(uri))
++            continue;
++        m_voiceNames.add(uri, std::string(voice->identifier ? voice->identifier : voice->name));
++        result.append(PlatformSpeechSynthesisVoice::create(uri, name, language, true, false));
++    }
++    // The default: the user's language and region ("en-US"), else that
++    // language's main voice ("en": en-US, "fr": fr-FR, as eSpeak names its
++    // main voices after the language), else any of that language, else
++    // English. eSpeak lists English (Caribbean) before en-US.
++    auto base = [](const String& tag) { return tag.left(tag.find('-')); };
++    const String preferredBase = base(preferred);
++    const String mainRegion = equalIgnoringASCIICase(preferredBase, "en"_s) ? "en-US"_s : makeString(preferredBase, '-', preferredBase.convertToASCIIUppercase());
++    RefPtr<PlatformSpeechSynthesisVoice> chosen;
++    int chosenScore = 0;
++    for (auto& voice : result) {
++        const String& language = voice->lang();
++        int score = 0;
++        if (equalIgnoringASCIICase(language, preferred))
++            score = 5;
++        else if (equalIgnoringASCIICase(language, mainRegion))
++            score = 4;
++        else if (equalIgnoringASCIICase(language, preferredBase))
++            score = 3;
++        else if (equalIgnoringASCIICase(base(language), preferredBase))
++            score = 2;
++        else if (equalIgnoringASCIICase(language, "en-US"_s))
++            score = 1;
++        if (score > chosenScore) {
++            chosen = voice.ptr();
++            chosenScore = score;
++        }
++    }
++    if (!chosen && !result.isEmpty())
++        chosen = result.first().ptr();
++    if (chosen)
++        chosen->setIsDefault(true);
++    SPEECH_TRACE("%zu voices", result.size());
++    return result;
++}
++
++void SummitSpeechWrapper::speak(RefPtr<PlatformSpeechSynthesisUtterance>&& utterance)
++{
++    if (!utterance)
++        return;
++    stop(true);
++    m_utterance = WTF::move(utterance);
++    auto* espeak = loadEspeak();
++    if (!espeak) {
++        finish(true);
++        return;
++    }
++
++    Ref run = adoptRef(*new SpeechRun);
++    run->sampleRate = espeak->sampleRate;
++    m_run = run.copyRef();
++    m_reportedPause = false;
++
++    String text = m_utterance->text();
++    auto textUTF8 = makeUTF8CString(text);
++    std::string utf8(textUTF8.legacyCStringPointer(), textUTF8.length());
++    // Map eSpeak's character positions (code points) to UTF-16 indexes.
++    {
++        unsigned utf16 = 0;
++        for (size_t i = 0; i < text.length();) {
++            run->utf16IndexOfCharacter.append(utf16);
++            char32_t c = text[i];
++            unsigned width = (U16_IS_LEAD(c) && i + 1 < text.length() && U16_IS_TRAIL(text[i + 1])) ? 2 : 1;
++            i += width;
++            utf16 += width;
++        }
++        run->utf16IndexOfCharacter.append(utf16);
++    }
++
++    std::string voiceName;
++    if (auto voice = m_utterance->voice()) {
++        auto it = m_voiceNames.find(voice->voiceURI());
++        if (it != m_voiceNames.end())
++            voiceName = it->value;
++    }
++    if (voiceName.empty() && !m_utterance->lang().isEmpty()) {
++        auto language = makeUTF8CString(m_utterance->lang().convertToASCIILowercase());
++        voiceName.assign(language.legacyCStringPointer(), language.length());
++    }
++
++    // Web rate 1 = eSpeak's normal 175 words a minute (range 80-450);
++    // pitch 0..2 -> 0..100 (50 normal); volume 0..1 -> 0..100.
++    int rate = std::clamp(static_cast<int>(std::lround(175 * m_utterance->rate())), 80, 450);
++    int pitch = std::clamp(static_cast<int>(std::lround(50 * m_utterance->pitch())), 0, 100);
++    int volume = std::clamp(static_cast<int>(std::lround(100 * m_utterance->volume())), 0, 200);
++    bool ssml = text.trim(isASCIIWhitespace<char16_t>).startsWith("<speak"_s);
++
++    SPEECH_TRACE("speak %zu bytes, voice '%s', rate %d pitch %d volume %d%s", utf8.length(), voiceName.c_str(), rate, pitch, volume, ssml ? " (SSML)" : "");
++
++    std::thread([run, espeak, utf8 = WTF::move(utf8), voiceName = WTF::move(voiceName), rate, pitch, volume, ssml] {
++        int status = 0;
++        {
++            std::lock_guard lock(engineLock());
++            if (!run->cancelled) {
++                espeak->setSynthCallback(synthCallback);
++                // The chosen voice, else the language without its region
++                // ("de-at" -> "de"), else English.
++                bool chosen = !voiceName.empty() && !espeak->setVoiceByName(voiceName.c_str());
++                if (!chosen && voiceName.find('-') != std::string::npos)
++                    chosen = !espeak->setVoiceByName(voiceName.substr(0, voiceName.find('-')).c_str());
++                if (!chosen)
++                    espeak->setVoiceByName("en");
++                espeak->setParameter(EspeakRate, rate, 0);
++                espeak->setParameter(EspeakPitch, pitch, 0);
++                espeak->setParameter(EspeakVolume, volume, 0);
++                currentRun = run.ptr();
++                status = espeak->synth(utf8.data(), utf8.length() + 1, 0, EspeakPositionCharacter, 0,
++                    EspeakCharsUtf8 | (ssml ? EspeakSsml : 0), nullptr, nullptr);
++                currentRun = nullptr;
++            }
++        }
++        std::lock_guard lock(run->lock);
++        run->synthesisDone = true;
++        if (status && !run->cancelled)
++            run->failed = true;
++    }).detach();
++
++    if (!startOutput(espeak->sampleRate)) {
++        SPEECH_TRACE("no sound output");
++        run->cancelled = true;
++        finish(true);
++        return;
++    }
++
++    // Events are reported from the main run loop: the pipeline's streaming
++    // thread only advances run->played.
++    if (!m_timer)
++        m_timer = makeUnique<RunLoop::Timer>(RunLoop::mainSingleton(), "SummitSpeech"_s, [this] { pump(); });
++    m_timer->startRepeating(20_ms);
++}
++
++bool SummitSpeechWrapper::startOutput(int sampleRate)
++{
++    if (!ensureGStreamerInitialized())
++        return false;
++    GRefPtr<GstElement> pipeline = gst_pipeline_new("summit-speech");
++    GRefPtr<GstElement> source = makeGStreamerElement("appsrc"_s);
++    GRefPtr<GstElement> convert = makeGStreamerElement("audioconvert"_s);
++    GRefPtr<GstElement> resample = makeGStreamerElement("audioresample"_s);
++    GRefPtr<GstElement> sink = createPlatformAudioSink("speech"_s);
++    if (!pipeline || !source || !convert || !resample || !sink)
++        return false;
++    GRefPtr<GstCaps> caps = adoptGRef(gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, GST_AUDIO_NE(S16),
++        "layout", G_TYPE_STRING, "interleaved", "rate", G_TYPE_INT, sampleRate, "channels", G_TYPE_INT, 1, nullptr));
++    // A small queue: run->played follows what the sink takes, not what
++    // waits in front of it.
++    g_object_set(source.get(), "caps", caps.get(), "format", GST_FORMAT_TIME, "max-bytes", static_cast<guint64>(4096), nullptr);
++    GstAppSrcCallbacks callbacks { };
++    callbacks.need_data = needData;
++    gst_app_src_set_callbacks(GST_APP_SRC(source.get()), &callbacks, this, nullptr);
++    gst_bin_add_many(GST_BIN_CAST(pipeline.get()), source.get(), convert.get(), resample.get(), sink.get(), nullptr);
++    if (!gst_element_link_many(source.get(), convert.get(), resample.get(), sink.get(), nullptr))
++        return false;
++    m_pipeline = WTF::move(pipeline);
++    if (gst_element_set_state(m_pipeline.get(), GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
++        stopOutput();
++        return false;
++    }
++    return true;
++}
++
++void SummitSpeechWrapper::stopOutput()
++{
++    if (!m_pipeline)
++        return;
++    // Stopped (to NULL) here, so the streaming thread is done with this
++    // wrapper before the pipeline goes.
++    gst_element_set_state(m_pipeline.get(), GST_STATE_NULL);
++    m_pipeline = nullptr;
++}
++
++void SummitSpeechWrapper::needData(GstAppSrc* source, guint, gpointer cookie)
++{
++    auto* self = static_cast<SummitSpeechWrapper*>(cookie);
++    constexpr size_t wanted = 1024;
++    GstBuffer* buffer = gst_buffer_new_allocate(nullptr, wanted * sizeof(int16_t), nullptr);
++    GstMapInfo map;
++    if (!buffer || !gst_buffer_map(buffer, &map, GST_MAP_WRITE)) {
++        if (buffer)
++            gst_buffer_unref(buffer);
++        return;
++    }
++    auto* output = reinterpret_cast<int16_t*>(map.data);
++    RefPtr run = self->m_run;
++    size_t copied = 0;
++    int rate = 22050;
++    uint64_t pushed = 0;
++    if (run) {
++        std::lock_guard lock(run->lock);
++        rate = run->sampleRate;
++        if (!run->paused && !run->cancelled) {
++            size_t available = run->samples.size() > run->played ? run->samples.size() - run->played : 0;
++            copied = std::min(available, wanted);
++            if (copied)
++                std::memcpy(output, run->samples.span().subspan(run->played).data(), copied * sizeof(int16_t));
++            run->played += copied;
++            if (run->synthesisDone && run->played >= run->samples.size())
++                run->tailSilence += wanted - copied;
++        }
++        pushed = run->pushedFrames;
++        run->pushedFrames += wanted;
++    }
++    if (copied < wanted)
++        std::memset(output + copied, 0, (wanted - copied) * sizeof(int16_t));
++    gst_buffer_unmap(buffer, &map);
++    GST_BUFFER_PTS(buffer) = gst_util_uint64_scale(pushed, GST_SECOND, rate);
++    GST_BUFFER_DURATION(buffer) = gst_util_uint64_scale(wanted, GST_SECOND, rate);
++    gst_app_src_push_buffer(source, buffer);
++}
++
++void SummitSpeechWrapper::pump()
++{
++    RefPtr run = m_run;
++    if (!run || !m_utterance) {
++        if (m_timer)
++            m_timer->stop();
++        return;
++    }
++    // A sink that cannot play (no sound server) ends the utterance with an error.
++    if (m_pipeline) {
++        GRefPtr<GstBus> bus = adoptGRef(gst_element_get_bus(m_pipeline.get()));
++        if (GRefPtr<GstMessage> message = adoptGRef(gst_bus_pop_filtered(bus.get(), GST_MESSAGE_ERROR))) {
++            SPEECH_TRACE("sound output failed");
++            finish(true);
++            return;
++        }
++    }
++    Vector<SpeechRun::Boundary> reached;
++    bool done = false;
++    bool failed = false;
++    bool started = false;
++    {
++        std::lock_guard lock(run->lock);
++        if (!run->startReported && (run->played > 0 || (run->synthesisDone && run->samples.isEmpty()))) {
++            run->startReported = true;
++            started = true;
++        }
++        while (run->nextBoundary < run->boundaries.size() && run->boundaries[run->nextBoundary].sample <= run->played)
++            reached.append(run->boundaries[run->nextBoundary++]);
++        failed = run->failed;
++        // A third of a second of silence after the end: what the sink holds.
++        done = run->synthesisDone && run->played >= run->samples.size() && run->tailSilence >= static_cast<size_t>(run->sampleRate / 3);
++    }
++    RefPtr client = m_synthesizer.client();
++    Ref utterance = *m_utterance;
++    if (started && client)
++        client->didStartSpeaking(utterance);
++    for (auto& boundary : reached) {
++        if (client)
++            client->boundaryEventOccurred(utterance, boundary.kind, boundary.charIndex, boundary.charLength);
++    }
++    if (failed) {
++        finish(true);
++        return;
++    }
++    if (done)
++        finish(false);
++}
++
++void SummitSpeechWrapper::finish(bool error)
++{
++    RefPtr utterance = WTF::move(m_utterance);
++    if (m_timer)
++        m_timer->stop();
++    if (m_run)
++        m_run->cancelled = true;
++    stopOutput();
++    m_run = nullptr;
++    if (!utterance)
++        return;
++    RefPtr client = m_synthesizer.client();
++    if (!client)
++        return;
++    if (error)
++        client->speakingErrorOccurred(*utterance);
++    else
++        client->didFinishSpeaking(*utterance);
++}
++
++void SummitSpeechWrapper::stop(bool reportEnd)
++{
++    if (!m_utterance && !m_run)
++        return;
++    if (m_run)
++        m_run->cancelled = true;
++    if (reportEnd)
++        finish(false);
++    else {
++        if (m_timer)
++            m_timer->stop();
++        stopOutput();
++        m_run = nullptr;
++        m_utterance = nullptr;
++    }
++}
++
++void SummitSpeechWrapper::pause()
++{
++    if (!m_run || !m_utterance || m_run->paused)
++        return;
++    m_run->paused = true;
++    if (RefPtr client = m_synthesizer.client())
++        client->didPauseSpeaking(*m_utterance);
++}
++
++void SummitSpeechWrapper::resume()
++{
++    if (!m_run || !m_utterance || !m_run->paused)
++        return;
++    m_run->paused = false;
++    if (RefPtr client = m_synthesizer.client())
++        client->didResumeSpeaking(*m_utterance);
++}
++
++void SummitSpeechWrapper::cancel()
++{
++    stop(true);
++}
++
++Ref<PlatformSpeechSynthesizer> PlatformSpeechSynthesizer::create(PlatformSpeechSynthesizerClient& client)
++{
++    return adoptRef(*new PlatformSpeechSynthesizer(client));
++}
++
++PlatformSpeechSynthesizer::PlatformSpeechSynthesizer(PlatformSpeechSynthesizerClient& client)
++    : m_speechSynthesizerClient(client)
++    , m_platformSpeechWrapper(makeUnique<SummitSpeechWrapper>(*this))
++{
++}
++
++PlatformSpeechSynthesizer::~PlatformSpeechSynthesizer() = default;
++
++void PlatformSpeechSynthesizer::initializeVoiceList()
++{
++    m_voiceList = m_platformSpeechWrapper->voices();
++}
++
++void PlatformSpeechSynthesizer::pause()
++{
++    m_platformSpeechWrapper->pause();
++}
++
++void PlatformSpeechSynthesizer::resume()
++{
++    m_platformSpeechWrapper->resume();
++}
++
++void PlatformSpeechSynthesizer::speak(RefPtr<PlatformSpeechSynthesisUtterance>&& utterance)
++{
++    m_platformSpeechWrapper->speak(WTF::move(utterance));
++}
++
++void PlatformSpeechSynthesizer::cancel()
++{
++    m_platformSpeechWrapper->cancel();
++}
++
++void PlatformSpeechSynthesizer::resetState()
++{
++    m_platformSpeechWrapper->cancel();
++}
++
++} // namespace WebCore
++
++#endif // ENABLE(SPEECH_SYNTHESIS) && USE(SUMMIT_ESPEAK)
 diff --git a/Source/WebCore/rendering/BaselineAlignment.cpp b/Source/WebCore/rendering/BaselineAlignment.cpp
 index 827dc2d5d66bbfee7fe42946e075dbf2c662216c..f7bb1fb9f087da7d590b034caae4b0807db70ba8 100644
 --- a/Source/WebCore/rendering/BaselineAlignment.cpp
@@ -170622,6 +171360,53 @@ index e78fae27ce9e85c80768b0adf0a2cbd0aa7bf8bd..e26b82ef9b3efcac7fdc5d74e7a49a9b
  }
  #endif
  
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp
+index cfd60b91989f00d7f8d306a58465b4711e286efd..13f3d2496b797c98e038f665f7d36008ac1a3dbf 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp
+@@ -73,6 +73,12 @@ struct _WebKitAutomationSessionPrivate {
+     WebKitApplicationInfo* applicationInfo;
+     WebKitWebContext* webContext;
+     UTF8CString id;
++#if USE(SUMMIT)
++    // Summit: brings a page the driver switches to to the front (its tab is
++    // selected), as air/OS's ACTIVATE_TAB browser command does.
++    void (*summitSwitchHandler)(WebKitWebView*, void*) { nullptr };
++    void* summitSwitchData { nullptr };
++#endif
+ };
+ 
+ static std::array<unsigned, LAST_SIGNAL> signals;
+@@ -111,6 +117,15 @@ private:
+             completionHandler(&webkitWebViewGetPage(webView));
+     }
+ 
++#if USE(SUMMIT)
++    void requestSwitchToPage(WebAutomationSession&, WebPageProxy& page, CompletionHandler<void()>&& completionHandler) override
++    {
++        if (auto* webView = webkitWebContextGetWebViewForPage(m_session->priv->webContext, &page); webView && m_session->priv->summitSwitchHandler)
++            m_session->priv->summitSwitchHandler(webView, m_session->priv->summitSwitchData);
++        completionHandler();
++    }
++#endif
++
+     void requestMaximizeWindowOfPage(WebAutomationSession&, WebPageProxy& page, CompletionHandler<void()>&& completionHandler) override
+     {
+         if (auto* webView = webkitWebContextGetWebViewForPage(m_session->priv->webContext, &page))
+@@ -526,3 +541,13 @@ WebKitApplicationInfo* webkit_automation_session_get_application_info(WebKitAuto
+ 
+     return session->priv->applicationInfo;
+ }
++
++#if USE(SUMMIT)
++extern "C" WEBKIT_API void webkit_summit_automation_session_set_switch_handler(WebKitAutomationSession*, void (*)(WebKitWebView*, void*), void*);
++extern "C" WEBKIT_API void webkit_summit_automation_session_set_switch_handler(WebKitAutomationSession* session, void (*handler)(WebKitWebView*, void*), void* userData)
++{
++    g_return_if_fail(WEBKIT_IS_AUTOMATION_SESSION(session));
++    session->priv->summitSwitchHandler = handler;
++    session->priv->summitSwitchData = userData;
++}
++#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
 index 35975d90dc3962ed5354a1f4d8bf8f7154365313..0ae820fd9397ff47af99544d0542e4eb07df23c6 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
@@ -170942,6 +171727,55 @@ index 760f1c793394ed84889ad8683f8e47df792658e2..bcbb7588fca54b63711ed0e40bd74d62
  #if ENABLE(2022_GLIB_API)
  unsigned toWebKitWebExtensionError(unsigned apiError);
  unsigned toWebKitWebExtensionContextError(unsigned apiError);
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp b/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
+index 3c3e99df729510d88909de7865cf97b854ed6e6f..f10c8b3770127b785d3e20ffc34c6833b06cedd6 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
+@@ -4550,3 +4550,44 @@ void webkit_settings_set_show_on_screen_keyboard_on_view_focus(WebKitSettings* s
+     priv->preferences->setShowOnScreenKeyboardOnViewFocus(enabled);
+     g_object_notify_by_pspec(G_OBJECT(settings), sObjProperties[PROP_SHOW_ON_SCREEN_KEYBOARD_ON_VIEW_FOCUS]);
+ }
++
++#if USE(SUMMIT)
++// Summit for Linux's Preferences › Privacy, as air/OS's page settings
++// (BWebKitView::SetPageSettings "networkPrediction" and "webrtcIPPolicy").
++extern "C" WEBKIT_API void webkit_summit_settings_set_network_prediction(WebKitSettings*, gboolean);
++extern "C" WEBKIT_API void webkit_summit_settings_set_webrtc_ip_policy(WebKitSettings*, guint);
++extern "C" WEBKIT_API void webkit_summit_settings_set_web_share(WebKitSettings*, gboolean);
++
++// navigator.share() and canShare(), files too: the browser answers them
++// (webkit_summit_web_view_set_share_handler).
++void webkit_summit_settings_set_web_share(WebKitSettings* settings, gboolean enabled)
++{
++    g_return_if_fail(WEBKIT_IS_SETTINGS(settings));
++    settings->priv->preferences->setWebShareEnabled(enabled);
++    settings->priv->preferences->setWebShareFileAPIEnabled(enabled);
++}
++
++// Preload pages and connect ahead (#416): one switch for rel=prefetch,
++// speculation rules, rel=preconnect (and Early Hints').
++void webkit_summit_settings_set_network_prediction(WebKitSettings* settings, gboolean enabled)
++{
++    g_return_if_fail(WEBKIT_IS_SETTINGS(settings));
++    auto& preferences = *settings->priv->preferences;
++    preferences.setLinkPrefetchEnabled(enabled);
++    preferences.setSpeculationRulesPrefetchEnabled(enabled);
++    preferences.setLinkPreconnect(enabled);
++    preferences.setLinkPreconnectEarlyHintsEnabled(enabled);
++}
++
++// WebRTC may use (#339): 0 every interface, 1 the default route, 2 the
++// public address only, 3 relays only (LibWebRTCProvider, RTCController).
++void webkit_summit_settings_set_webrtc_ip_policy(WebKitSettings* settings, guint policy)
++{
++    g_return_if_fail(WEBKIT_IS_SETTINGS(settings));
++#if ENABLE(WEB_RTC)
++    settings->priv->preferences->setWebRTCIPHandlingPolicySummit(std::min(policy, 3u));
++#else
++    UNUSED_PARAM(policy);
++#endif
++}
++#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
 index b71bcd8207d294b9845574c09592fc41143f70cc..ef307ff52fd466f7718664405c1302f6e75add96 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
@@ -171171,7 +172005,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e63088179a 100644
+index c3615e86505b84031bdc019c73ccb7026644a05f..ef4ee03c858bb875a004e02e7b5fd19a0bbabfc6 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,23 @@
@@ -171198,7 +172032,22 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
  #include "WebKitWindowPropertiesPrivate.h"
  #include "WebPageMessages.h"
  #include <JavaScriptCore/APICast.h>
-@@ -140,9 +154,13 @@
+@@ -82,12 +96,14 @@
+ #include <WebCore/FloatSize.h>
+ #include <WebCore/JSDOMExceptionHandling.h>
+ #include <WebCore/RunJavaScriptParameters.h>
++#include <WebCore/ShareData.h>
+ #include <WebCore/SharedBuffer.h>
+ #include <WebCore/URLSoup.h>
+ #include <glib-object.h>
+ #include <glib/gi18n-lib.h>
+ #include <jsc/JSCContextPrivate.h>
+ #include <libsoup/soup.h>
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/SetForScope.h>
+ #include <wtf/StdLibExtras.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -140,9 +156,13 @@
  #include "WebKitJavascriptResultPrivate.h"
  #endif
  
@@ -171213,7 +172062,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
  
  using namespace WebKit;
  using namespace WebCore;
-@@ -273,7 +291,7 @@ enum {
+@@ -273,7 +293,7 @@ enum {
      PROP_PAGE_ICONS,
  #endif
  
@@ -171222,7 +172071,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      PROP_WEB_EXTENSION_CONTEXT,
  #endif
  
-@@ -467,7 +485,7 @@ struct _WebKitWebViewPrivate {
+@@ -467,7 +487,7 @@ struct _WebKitWebViewPrivate {
  #if ENABLE(WEBXR) && USE(OPENXR)
      bool isImmersiveModeEnabled;
  #endif
@@ -171231,7 +172080,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      GWeakPtr<WebKitWebExtensionContext> webExtensionContext;
  #endif
  };
-@@ -744,7 +762,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
+@@ -744,7 +764,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
  }
  #endif // PLATFORM(GTK) || ENABLE(2021_GLIB_API)
  
@@ -171240,7 +172089,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
  WebKitWebExtensionContext* webkitWebViewGetWebExtensionContext(WebKitWebView *webView)
  {
      return webView->priv->webExtensionContext.get();
-@@ -847,6 +865,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
+@@ -847,6 +867,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
      return !!webView->priv->loadObserver;
  }
  
@@ -171282,7 +172131,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
  static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  {
      // The "settings" property is set on construction, and in that
-@@ -857,6 +910,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
+@@ -857,6 +912,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  
      Ref page = getPage(webView);
      WebKitSettings* settings = webView->priv->settings.get();
@@ -171293,7 +172142,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      page->setPreferences(*webkitSettingsGetPreferences(settings));
      page->setCanRunModal(webkit_settings_get_allow_modal_dialogs(settings));
      page->setCustomUserAgent(String::fromUTF8(webkit_settings_get_user_agent(settings)));
-@@ -907,6 +964,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -907,6 +966,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
      auto pageConfiguration = API::PageConfiguration::create();
      pageConfiguration->setProcessPool(&webkitWebContextGetProcessPool(priv->context.get()));
      pageConfiguration->setPreferences(webkitSettingsGetPreferences(priv->settings.get()));
@@ -171305,7 +172154,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      pageConfiguration->preferences().setAllowTestOnlyIPC(pageConfiguration->allowTestOnlyIPC());
      pageConfiguration->preferences().setUsesSingleWebProcess(pageConfiguration->processPool().usesSingleWebProcess());
      pageConfiguration->setRelatedPage(priv->relatedView ? &webkitWebViewGetPage(priv->relatedView) : nullptr);
-@@ -924,7 +986,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -924,7 +988,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
          break;
      }
  
@@ -171314,7 +172163,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      if (WebKitWebExtensionContext *ctx = webkitWebViewGetWebExtensionContext(webView); priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE && ctx) {
          RefPtr<WebExtensionContext> context = webkitWebExtensionContextToImpl(ctx);
          pageConfiguration->setCrossOriginAccessControlCheckEnabled(false);
-@@ -950,6 +1012,20 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -950,6 +1014,20 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
  
      pageConfiguration->setDefaultWebsitePolicies(webkitWebsitePoliciesGetWebsitePolicies(priv->websitePolicies.get()));
  
@@ -171335,7 +172184,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      return pageConfiguration;
  }
  
-@@ -965,6 +1041,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
+@@ -965,6 +1043,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
          webView->priv->view = WKWPE::ViewPlatform::create(webkit_web_view_get_display(webView), configuration.get());
          if (auto* wpeView = webView->priv->view->wpeView())
              g_signal_connect_object(wpeView, "closed", G_CALLBACK(webkitWebViewClosePage), webView, G_CONNECT_SWAPPED);
@@ -171350,7 +172199,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
          return;
  #if USE(LIBWPE)
      }
-@@ -1061,7 +1145,7 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1061,7 +1147,7 @@ static void webkitWebViewConstructed(GObject* object)
      }
  #endif
  
@@ -171359,7 +172208,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      if (!priv->websitePolicies && priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE)
          priv->websitePolicies = adoptGRef(webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr));
  #endif
-@@ -1070,6 +1154,10 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1070,6 +1156,10 @@ static void webkitWebViewConstructed(GObject* object)
  
      Ref configuration = priv->relatedView && priv->relatedView->priv->configurationForNextRelatedView ? priv->relatedView->priv->configurationForNextRelatedView.releaseNonNull() : webkitWebViewCreatePageConfiguration(webView);
      webkitWebViewCreatePage(webView, WTF::move(configuration));
@@ -171370,7 +172219,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      webkitWebContextWebViewCreated(priv->context.get(), webView);
  
      priv->loadObserver = PageLoadStateObserver::create(webView);
-@@ -1205,7 +1293,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
+@@ -1205,7 +1295,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
      case PROP_DEFAULT_CONTENT_SECURITY_POLICY:
          webView->priv->defaultContentSecurityPolicy = UTF8CString::unsafeFromUTF8(g_value_get_string(value));
          break;
@@ -171379,7 +172228,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      case PROP_WEB_EXTENSION_CONTEXT:
          webView->priv->webExtensionContext.reset(static_cast<WebKitWebExtensionContext*>(g_value_get_object(value)));
          break;
-@@ -1340,7 +1428,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
+@@ -1340,7 +1430,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
          g_value_set_boxed(value, webkit_web_view_get_page_icons(webView));
          break;
  #endif
@@ -171388,7 +172237,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      case PROP_WEB_EXTENSION_CONTEXT:
          g_value_set_object(value, webkitWebViewGetWebExtensionContext(webView));
          break;
-@@ -1962,7 +2050,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+@@ -1962,7 +2052,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
          FALSE,
          WEBKIT_PARAM_READABLE);
  
@@ -171397,7 +172246,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      /**
       * WebKitWebView:web-extension-context:
       *
-@@ -2808,8 +2896,64 @@ void webkitWebViewWillStartLoad(WebKitWebView* webView)
+@@ -2808,8 +2898,64 @@ void webkitWebViewWillStartLoad(WebKitWebView* webView)
          error.get());
  }
  
@@ -171462,7 +172311,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
      WebKitWebViewPrivate* priv = webView->priv;
      switch (loadEvent) {
      case WEBKIT_LOAD_STARTED:
-@@ -3243,6 +3387,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
+@@ -3243,6 +3389,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
          webkit_context_menu_set_user_data(WEBKIT_CONTEXT_MENU(contextMenu.get()), userData);
      if (auto* contextMenuProxy = getPage(webView).activeContextMenu())
          webkitContextMenuSetPosition(contextMenu.get(), contextMenuProxy->menuLocation());
@@ -171475,7 +172324,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3787,6 +3937,128 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3787,6 +3939,128 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -171604,6 +172453,78 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e6
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
+@@ -6329,3 +6603,71 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+         completionHandler(success);
+     });
+ }
++
++#if USE(SUMMIT) && PLATFORM(WPE)
++// navigator.share() (summit#145's Linux share menu): the handler gets the
++// title, text and address (null when the page gave none), the files' names
++// and bytes, and a request to answer with webkit_summit_answer_share (on
++// the main thread, now or later: the page's promise waits). Without a
++// handler, or once the view is gone, the share fails. Null stops it.
++typedef void (*WebKitSummitShareFunc)(WebKitWebView*, const char* title, const char* text, const char* url,
++    const char* const* fileNames, GBytes* const* fileData, guint fileCount, guint64 request, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_web_view_set_share_handler(WebKitWebView*, WebKitSummitShareFunc, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_answer_share(guint64 request, gboolean shared);
++
++static HashMap<uint64_t, CompletionHandler<void(bool)>>& summitPendingShares()
++{
++    static NeverDestroyed<HashMap<uint64_t, CompletionHandler<void(bool)>>> shares;
++    return shares;
++}
++
++void webkit_summit_web_view_set_share_handler(WebKitWebView* webView, WebKitSummitShareFunc handler, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    if (!handler) {
++        webView->priv->view->setSummitShareHandler(nullptr);
++        return;
++    }
++    GWeakRef* weak = g_new0(GWeakRef, 1);
++    g_weak_ref_init(weak, webView);
++    std::shared_ptr<GWeakRef> view(weak, [](GWeakRef* ref) {
++        g_weak_ref_clear(ref);
++        g_free(ref);
++    });
++    webView->priv->view->setSummitShareHandler([handler, userData, view](WebCore::ShareDataWithParsedURL&& share, CompletionHandler<void(bool)>&& completion) {
++        GRefPtr<WebKitWebView> webView = adoptGRef(static_cast<WebKitWebView*>(g_weak_ref_get(view.get())));
++        if (!webView) {
++            completion(false);
++            return;
++        }
++        static uint64_t lastRequest;
++        const uint64_t request = ++lastRequest;
++        summitPendingShares().set(request, WTF::move(completion));
++        auto title = makeUTF8CString(share.shareData.title), text = makeUTF8CString(share.shareData.text);
++        auto url = makeUTF8CString(share.url ? share.url->string() : String());
++        Vector<UTF8CString> names;
++        Vector<const char*> namePointers;
++        Vector<GRefPtr<GBytes>> data;
++        Vector<GBytes*> dataPointers;
++        for (auto& file : share.files) {
++            names.append(makeUTF8CString(file.fileName));
++            auto bytes = file.fileData ? file.fileData->span() : std::span<const uint8_t> { };
++            data.append(adoptGRef(g_bytes_new(bytes.data(), bytes.size())));
++        }
++        for (size_t i = 0; i < names.size(); ++i) {
++            namePointers.append(names[i].legacyCStringPointer());
++            dataPointers.append(data[i].get());
++        }
++        namePointers.append(nullptr);
++        handler(webView.get(), share.shareData.title.isNull() ? nullptr : title.legacyCStringPointer(),
++            share.shareData.text.isNull() ? nullptr : text.legacyCStringPointer(), share.url ? url.legacyCStringPointer() : nullptr,
++            namePointers.span().data(), dataPointers.span().data(), names.size(), request, userData);
++    });
++}
++
++void webkit_summit_answer_share(guint64 request, gboolean shared)
++{
++    if (auto completion = summitPendingShares().take(request))
++        completion(shared);
++}
++#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
 index 05704df1c663136a3881c76584399f57b58232db..dc977bbdaaa5849bcce79fa6ebf848ffa1adf645 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
@@ -179900,10 +180821,10 @@ index 0000000000000000000000000000000000000000..76c801492fff9daa106e386dcfeb1ae1
 +};
 +
 diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..fab3a7e13a8f7f1b755ded31d11dd7ba6c19e4da 100644
+index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..6a1b80e0d3199f591cd91ebacefdff0e2aa07132 100644
 --- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-@@ -173,6 +173,20 @@ void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
+@@ -173,6 +173,26 @@ void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
  {
  }
  
@@ -179919,12 +180840,18 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..fab3a7e13a8f7f1b755ded31d11dd7ba
 +{
 +    m_view.summitPageDidScroll(scrollOffset);
 +}
++
++bool PageClientImpl::showShareSheet(WebCore::ShareDataWithParsedURL&& shareData, WTF::CompletionHandler<void(bool)>&& completionHandler)
++{
++    m_view.summitShowShareSheet(WTF::move(shareData), WTF::move(completionHandler));
++    return true;
++}
 +#endif
 +
  void PageClientImpl::didChangeContentSize(const WebCore::IntSize&)
  {
  }
-@@ -513,6 +527,13 @@ bool PageClientImpl::isFullScreen()
+@@ -513,6 +533,13 @@ bool PageClientImpl::isFullScreen()
  
  void PageClientImpl::enterFullScreen(WebCore::FloatSize, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -179939,10 +180866,10 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..fab3a7e13a8f7f1b755ded31d11dd7ba
          return completionHandler(false);
  
 diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h
-index 79fdb7699f9cf3593d7865a50948a0bd3cc7b06b..3892c35477bff822bd395cb857ff9ee2c74847f5 100644
+index 79fdb7699f9cf3593d7865a50948a0bd3cc7b06b..2c61901be6a9407abed02a3e7f641c9df254788f 100644
 --- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h
 +++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h
-@@ -197,6 +197,12 @@ private:
+@@ -197,6 +197,13 @@ private:
      void didChangeWebPageID() const override;
  
      void selectionDidChange() override;
@@ -179951,15 +180878,54 @@ index 79fdb7699f9cf3593d7865a50948a0bd3cc7b06b..3892c35477bff822bd395cb857ff9ee2
 +#endif
 +#if USE(SUMMIT)
 +    void pageDidScroll(const WebCore::IntPoint&) override;
++    bool showShareSheet(WebCore::ShareDataWithParsedURL&&, WTF::CompletionHandler<void(bool)>&&) override;
 +#endif
  
      WebKitWebResourceLoadManager* webResourceLoadManager() override;
  
+diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
+index e664c4a2d97eb93f01f31bb1eb9ddd06388e4e32..b814521582ef08df0686f9714d6db2c56d94bb17 100644
+--- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
++++ b/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
+@@ -38,6 +38,7 @@
+ #include <WebCore/DoublePoint.h>
+ #include <WebCore/DragData.h>
+ #include <WebCore/SelectionData.h>
++#include <WebCore/ShareData.h>
+ 
+ using namespace WebKit;
+ 
+@@ -73,6 +74,17 @@ void View::setClient(std::unique_ptr<API::ViewClient>&& client)
+         m_client = WTF::move(client);
+ }
+ 
++#if USE(SUMMIT)
++void View::summitShowShareSheet(WebCore::ShareDataWithParsedURL&& shareData, CompletionHandler<void(bool)>&& completionHandler)
++{
++    if (!m_summitShareHandler) {
++        completionHandler(false);
++        return;
++    }
++    m_summitShareHandler(WTF::move(shareData), WTF::move(completionHandler));
++}
++#endif
++
+ void View::frameDisplayed()
+ {
+     m_client->frameDisplayed(*this);
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
-index 17faa577b107fe154c654d8f6155b82a0b5905c3..de277d02629946fa35080b135cb57a4152056617 100644
+index 17faa577b107fe154c654d8f6155b82a0b5905c3..d4f4192a47455d414f4ad68a021dee95fcbabfaa 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
-@@ -80,6 +80,9 @@ public:
+@@ -48,6 +48,7 @@ class ViewClient;
+ 
+ namespace WebCore {
+ class Cursor;
++struct ShareDataWithParsedURL;
+ struct CompositionUnderline;
+ }
+ 
+@@ -80,6 +81,9 @@ public:
  
  #if ENABLE(FULLSCREEN_API)
      bool isFullScreen() const;
@@ -179969,7 +180935,7 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..de277d02629946fa35080b135cb57a41
      void willEnterFullScreen(CompletionHandler<void(bool)>&&);
      void willExitFullScreen(CompletionHandler<void()>&&);
  #endif
-@@ -87,6 +90,31 @@ public:
+@@ -87,6 +91,38 @@ public:
      void selectionDidChange();
      void close();
  
@@ -179996,12 +180962,19 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..de277d02629946fa35080b135cb57a41
 +        if (m_summitScrollHandler)
 +            m_summitScrollHandler(offset.x(), offset.y());
 +    }
++
++    // navigator.share() (Summit for Linux's share menu): the handler answers
++    // the completion (shared or not) now or later. Without one, nothing is
++    // shared.
++    using SummitShareHandler = Function<void(WebCore::ShareDataWithParsedURL&&, CompletionHandler<void(bool)>&&)>;
++    void setSummitShareHandler(SummitShareHandler&& handler) { m_summitShareHandler = WTF::move(handler); }
++    void summitShowShareSheet(WebCore::ShareDataWithParsedURL&&, CompletionHandler<void(bool)>&&);
 +#endif
 +
      WebKit::WebPageProxy& page() { return *m_pageProxy; }
  
  #if ENABLE(DRAG_SUPPORT)
-@@ -130,6 +158,12 @@ protected:
+@@ -130,6 +166,13 @@ protected:
  #endif
      WebKit::InputMethodFilter m_inputMethodFilter;
      WebKit::KeyAutoRepeatHandler m_keyAutoRepeatHandler;
@@ -180010,6 +180983,7 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..de277d02629946fa35080b135cb57a41
 +#endif
 +#if USE(SUMMIT)
 +    SummitScrollHandler m_summitScrollHandler;
++    SummitShareHandler m_summitShareHandler;
 +#endif
  };
  
@@ -180274,7 +181248,7 @@ index 786a5617c826291c059ad27ca7f230fd7239d19f..7e69bf31b46991f78ea35daf6ab7be5f
      uint64_t m_runCompletionCount { 0 };
  
 diff --git a/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp b/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
-index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..8b46460e10af483950c51baa570318a8a67e578b 100644
+index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..c3e16e9c2f3472223b57cad4357e454ed3caacd2 100644
 --- a/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
 +++ b/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
 @@ -68,6 +68,7 @@
@@ -180397,7 +181371,7 @@ index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..8b46460e10af483950c51baa570318a8
      bool clipToViewport = optionalClipToViewport && *optionalClipToViewport;
  
 -#if PLATFORM(COCOA) || (!PLATFORM(GTK) && !PLATFORM(WPE))
-+#if PLATFORM(COCOA) || (!PLATFORM(GTK) && !PLATFORM(WPE)) || OS(ANDROID)
++#if PLATFORM(COCOA) || (!PLATFORM(GTK) && !PLATFORM(WPE)) || OS(ANDROID) || (USE(SUMMIT) && PLATFORM(WPE))
      auto ipcCompletionHandler = [] (CommandCallback<String>&& callback) mutable {
          return CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, String&&)> { [callback = WTF::move(callback)] (std::optional<ShareableBitmap::Handle>&& imageDataHandle, String&& errorType) mutable {
              if (!errorType.isEmpty())
@@ -180438,18 +181412,51 @@ index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..8b46460e10af483950c51baa570318a8
  #if PLATFORM(COCOA)
      // We can only get viewport-bounded snapshots from the UIProcess (the on-screen window capture is physically clipped
      // to the visible viewport), so fall back to taking the snapshot in the WebProcess whenever we need pixels outside the
-@@ -4327,7 +4393,10 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
+@@ -4327,11 +4393,40 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
          return page->sendWithAsyncReplyToProcessContainingFrameWithoutDestinationIdentifier(frameID, Messages::WebAutomationSessionProxy::TakeScreenshot(page->webPageIDInProcessForFrame(frameID), frameID, nodeHandle, scrollIntoViewIfNeeded, clipToViewport), ipcCompletionHandler(WTF::move(callback)));
      }
  #endif
 -#if PLATFORM(GTK) || PLATFORM(COCOA) || PLATFORM(WPE)
+-    Function<void(WebPageProxy&, std::optional<WebCore::IntRect>&&, CommandCallback<String>&&)> takeViewSnapshot = [](WebPageProxy& page, std::optional<WebCore::IntRect>&& rect, CommandCallback<String>&& callback) {
+-        page.callAfterNextPresentationUpdate([page = protect(page), rect = WTF::move(rect), callback = WTF::move(callback)] () mutable {
+-            auto snapshotView = [page, rect = WTF::move(rect), callback = WTF::move(callback)] mutable {
 +// Summit for Android: the view's snapshot is not available there (wpeview
 +// presents through its own surfaces); the web process paints the screenshot,
 +// as on the ports without one.
 +#if (PLATFORM(GTK) || PLATFORM(COCOA) || PLATFORM(WPE)) && !OS(ANDROID)
-     Function<void(WebPageProxy&, std::optional<WebCore::IntRect>&&, CommandCallback<String>&&)> takeViewSnapshot = [](WebPageProxy& page, std::optional<WebCore::IntRect>&& rect, CommandCallback<String>&& callback) {
-         page.callAfterNextPresentationUpdate([page = protect(page), rect = WTF::move(rect), callback = WTF::move(callback)] () mutable {
-             auto snapshotView = [page, rect = WTF::move(rect), callback = WTF::move(callback)] mutable {
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Summit for Linux: the presented frame cannot always be read back
++    // (gbm_bo_map fails on NVIDIA's tiled DMA-BUFs); then the web process
++    // paints the screenshot, as on the ports without a view snapshot.
++    Function<void(CommandCallback<String>&&)> paintedScreenshot = [page = protect(*page), frameID, nodeHandle, scrollIntoViewIfNeeded, clipToViewport, ipcCompletionHandler](CommandCallback<String>&& callback) mutable {
++        page->sendWithAsyncReplyToProcessContainingFrameWithoutDestinationIdentifier(frameID, Messages::WebAutomationSessionProxy::TakeScreenshot(page->webPageIDInProcessForFrame(frameID), frameID, nodeHandle, scrollIntoViewIfNeeded, clipToViewport), ipcCompletionHandler(WTF::move(callback)));
++    };
++#endif
++    Function<void(WebPageProxy&, std::optional<WebCore::IntRect>&&, CommandCallback<String>&&)> takeViewSnapshot = [
++#if USE(SUMMIT) && PLATFORM(WPE)
++        paintedScreenshot = WTF::move(paintedScreenshot)
++#endif
++    ](WebPageProxy& page, std::optional<WebCore::IntRect>&& rect, CommandCallback<String>&& callback) mutable {
++        page.callAfterNextPresentationUpdate([page = protect(page), rect = WTF::move(rect), callback = WTF::move(callback)
++#if USE(SUMMIT) && PLATFORM(WPE)
++            , paintedScreenshot = WTF::move(paintedScreenshot)
++#endif
++        ] () mutable {
++            auto snapshotView = [page, rect = WTF::move(rect), callback = WTF::move(callback)
++#if USE(SUMMIT) && PLATFORM(WPE)
++                , paintedScreenshot = WTF::move(paintedScreenshot)
++#endif
++            ] mutable {
+                 RefPtr snapshot = page->takeViewSnapshot(WTF::move(rect), ForceSoftwareCapturingViewportSnapshot::Yes);
++#if USE(SUMMIT) && PLATFORM(WPE)
++                if (!snapshot && paintedScreenshot) {
++                    paintedScreenshot(WTF::move(callback));
++                    return;
++                }
++#endif
+                 ASYNC_FAIL_WITH_PREDEFINED_ERROR_IF(!snapshot, InternalError);
+ 
+                 std::optional<String> base64EncodedData = platformGetBase64EncodedPNGData(*snapshot);
 diff --git a/Source/WebKit/UIProcess/Automation/haiku/WebAutomationSessionHaiku.cpp b/Source/WebKit/UIProcess/Automation/haiku/WebAutomationSessionHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..be63f09a1a86cb6e58b904fac36544624a7c339d
@@ -323668,7 +324675,7 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 5f2f817317ff2a0e0e9840e41605cea767217890..d911d3efce3f32f5ec091ad448c5cbc1a1ad4e36 100644
+index 5f2f817317ff2a0e0e9840e41605cea767217890..8f8cd8513659fe4a01e0c96305d2d80aae159154 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
 @@ -29,6 +29,53 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
@@ -323763,6 +324770,21 @@ index 5f2f817317ff2a0e0e9840e41605cea767217890..d911d3efce3f32f5ec091ad448c5cbc1
  find_package(GI)
  if (ENABLE_INTROSPECTION AND NOT GI_FOUND)
      message(FATAL_ERROR "GObjectIntrospection is needed for ENABLE_INTROSPECTION.")
+@@ -240,7 +316,13 @@ if (USE_ATK)
+ endif ()
+ 
+ if (ENABLE_SPEECH_SYNTHESIS)
+-    if (USE_SPIEL)
++    if (SUMMIT_LINUX)
++        # Summit for Linux: eSpeak NG loaded at run time, as on air/OS
++        # (platform/wpe/PlatformSpeechSynthesizerSummitWPE.cpp).
++        SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_ESPEAK ON)
++        SET_AND_EXPOSE_TO_BUILD(USE_FLITE OFF)
++        SET_AND_EXPOSE_TO_BUILD(USE_SPIEL OFF)
++    elseif (USE_SPIEL)
+         find_package(LibSpiel)
+         if (NOT LibSpiel_FOUND)
+             message(FATAL_ERROR "LibSpiel is needed for ENABLE_SPEECH_SYNTHESIS")
 diff --git a/Source/cmake/WebKitCommon.cmake b/Source/cmake/WebKitCommon.cmake
 index eb711f54c6a4f51f496c73331863452babdba25f..cd00341ebae0be1eabe1572d590f7884e7a62946 100644
 --- a/Source/cmake/WebKitCommon.cmake

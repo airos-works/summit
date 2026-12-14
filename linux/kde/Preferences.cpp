@@ -190,6 +190,28 @@ QWidget* protectionPreferences(QWidget* parent)
     // engine's, SUMMIT_HTTPS_FIRST=0 turns it off.)
     form->addRow(flagBox(group, "Always use HTTPS: warn before loading a page over http",
         "Turn it on or off for one site with the shield's Only HTTPS.", &summit::Profile::httpsOnly));
+    // As air/OS's Preferences › Privacy (#416, #339).
+    form->addRow(flagBox(group, "Preload pages and connect to sites ahead of time",
+        "Faster pages; sites may see a connection for a page you never open. Always off in private windows and with Strict blocking.",
+        &summit::Profile::preloadPages));
+    {
+        auto* policy = new QComboBox(group);
+        for (const auto& [id, name] : std::initializer_list<std::pair<const char*, const char*>> { { "default", "Every network connection" },
+                 { "default_public_and_private_interfaces", "The main connection (recommended)" },
+                 { "default_public_interface_only", "Only the public address" }, { "disable_non_proxied_udp", "Only through relay servers" } }) {
+            policy->addItem(QString::fromUtf8(name), QString::fromUtf8(id));
+            if (Browser::shared().profile().webrtcIPPolicy == id)
+                policy->setCurrentIndex(policy->count() - 1);
+        }
+        policy->setToolTip(QStringLiteral("Calls and other WebRTC connections: which of this computer's addresses sites and "
+            "the other side may learn. With a proxy, relay servers only."));
+        QObject::connect(policy, &QComboBox::currentIndexChanged, policy, [policy](int) {
+            Browser::shared().profile().webrtcIPPolicy = policy->currentData().toString().toStdString();
+            Browser::shared().applySettings();
+            Browser::shared().saveSoon();
+        });
+        form->addRow(QStringLiteral("WebRTC may use:"), policy);
+    }
     auto* lists = new QWidget(group);
     auto* listsLayout = new QHBoxLayout(lists);
     listsLayout->setContentsMargins(0, 0, 0, 0);
@@ -269,6 +291,13 @@ QWidget* protectionPreferences(QWidget* parent)
     lockHint->setEnabled(false);
     form->addRow(QString(), lockHint);
     return group;
+}
+
+QCheckBox* automationBox(QWidget* parent)
+{
+    // As air/OS's (docs/linux.md "WebDriver").
+    return flagBox(parent, "Allow remote automation (WebDriver) of this profile",
+        "Without it, only a Summit started with --profile and another profile can be automated.", &summit::Profile::automationAllowed);
 }
 
 QCheckBox* developerModeBox(QWidget* parent)

@@ -291,6 +291,14 @@ void OpenFirstWindows(GApplication* application)
 
 void Activate(GApplication* application, gpointer)
 {
+    if (Browser::shared().automation()) {
+        // WebDriver's sessions open the windows (as air/OS's); Summit runs
+        // on without any until the driver ends it.
+        static bool held = false;
+        if (!std::exchange(held, true))
+            g_application_hold(application);
+        return;
+    }
     if (!gFirstWebApp.empty()) {
         // Started for a web app: only its window.
         OpenWebApp(application, std::exchange(gFirstWebApp, {}));
@@ -575,10 +583,13 @@ int main(int argc, char** argv)
     summit::desktop::GateSandboxSwitches(argc, argv);
     // --profile=ID (#157): that profile's folders and D-Bus name.
     summit::desktop::TakeProfileArgument(argc, argv);
+    summit::desktop::TakeAutomationArgument(argc, argv);
     // Pages' own scroll bars and menus look like the desktop's.
     g_set_prgname("works.airos.Summit");
     g_set_application_name("Summit");
-    auto* application = adw_application_new(summit::desktop::ApplicationID().c_str(), G_APPLICATION_HANDLES_OPEN);
+    // Under WebDriver: a browser of its own, never the running one's.
+    auto* application = adw_application_new(summit::desktop::ApplicationID().c_str(),
+        static_cast<GApplicationFlags>(G_APPLICATION_HANDLES_OPEN | (summit::desktop::AutomationRequested() ? G_APPLICATION_NON_UNIQUE : 0)));
     g_signal_connect(application, "startup", G_CALLBACK(Startup), nullptr);
     g_signal_connect(application, "activate", G_CALLBACK(Activate), nullptr);
     g_signal_connect(application, "open", G_CALLBACK(Open), nullptr);

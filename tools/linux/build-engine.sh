@@ -104,7 +104,9 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -DENABLE_MINIBROWSER=OFF
         -DENABLE_API_TESTS=OFF
         -DENABLE_LAYOUT_TESTS=OFF
-        -DENABLE_SPEECH_SYNTHESIS=OFF
+        # speechSynthesis: eSpeak NG loaded at run time, as on air/OS
+        # (USE_SUMMIT_ESPEAK, OptionsWPE.cmake).
+        -DENABLE_SPEECH_SYNTHESIS=ON
         -DENABLE_WEBXR=OFF
         -DUSE_ATK=OFF
         -DUSE_LIBBACKTRACE=OFF

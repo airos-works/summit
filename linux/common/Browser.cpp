@@ -54,6 +54,9 @@ extern "C" gboolean webkit_summit_network_session_use_own_network_process(WebKit
 extern "C" void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // The sites whose third parties keep their cookies (#483, UIProcess/API/glib/WebKitNetworkSession.cpp).
 extern "C" void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession*, const char* const* sites);
+extern "C" void webkit_summit_settings_set_network_prediction(WebKitSettings*, gboolean);
+extern "C" void webkit_summit_settings_set_webrtc_ip_policy(WebKitSettings*, guint);
+extern "C" void webkit_summit_settings_set_web_share(WebKitSettings*, gboolean);
 
 namespace summit::desktop {
 
@@ -1198,11 +1201,22 @@ void GateSandboxSwitches(int& argc, char** argv)
     // traces...), as air/OS applies it: unset in the installed packages unless
     // started with --testing, before anything reads them.
     if (release) {
+        // WebDriver's address (WEBKIT_INSPECTOR_SERVER) is the one switch
+        // --automation keeps: the driver sets it, and AutomationRequested
+        // allows it on this computer only.
+        std::string automationAddress;
+        for (int i = 1; i < argc; ++i)
+            if (!strcmp(argv[i], "--automation"))
+                if (const char* address = g_getenv("WEBKIT_INSPECTOR_SERVER"))
+                    automationAddress = address;
         g_autofree char* folder = g_path_get_dirname(binary);
         summit::testing::GateEnvironment(true, testing, environ, folder);
+        if (!automationAddress.empty() && !g_getenv("WEBKIT_INSPECTOR_SERVER"))
+            g_setenv("WEBKIT_INSPECTOR_SERVER", automationAddress.c_str(), TRUE);
         std::string names;
         for (const auto& name : summit::testing::IgnoredSwitches())
-            names += (names.empty() ? "" : ", ") + name;
+            if (automationAddress.empty() || name != "WEBKIT_INSPECTOR_SERVER")
+                names += (names.empty() ? "" : ", ") + name;
         if (!names.empty())
             fprintf(stderr, "Summit: ignoring %s (start with --testing to keep them)\n", names.c_str());
     }
@@ -1265,6 +1279,16 @@ std::string Browser::open(WPEDisplay* display)
     fCacheDir = XdgDirectory(g_get_user_cache_dir());
     // Another profile than the default (#157): its folders of its own.
     if (sProfileID != summit::BrowserProfiles::kDefaultID) {
+        // WebDriver's runs name a profile of their own (--automation
+        // --profile wpt): made when there is none yet.
+        if (!summit::BrowserProfiles::Load(fConfigDir).Find(sProfileID) && AutomationRequested()) {
+            std::string error;
+            summit::BrowserProfiles::Update(fConfigDir, [](summit::BrowserProfiles& list) {
+                return !list.Find(sProfileID) && list.Add(sProfileID, list.UnusedColor()).id == sProfileID;
+            }, error);
+            if (!error.empty())
+                g_warning("Summit: making the profile \"%s\": %s", sProfileID.c_str(), error.c_str());
+        }
         if (!summit::BrowserProfiles::Load(fConfigDir).Find(sProfileID))
             return "There is no profile \"" + sProfileID + "\".";
         fConfigDir = summit::BrowserProfiles::Directory(fConfigDir, sProfileID);
@@ -1289,6 +1313,8 @@ std::string Browser::open(WPEDisplay* display)
     applyMediaAids(true);
     loadOffTheRecordSites();
     watchPrivateLock();
+    // Before the content blocker starts (Protections), which automation skips.
+    fAutomation = AutomationRequested();
     // window.print(): the tab's window prints it (printTab).
     webkit_summit_set_print_handler(+[](WebKitWebView* view, guint64 frame, gpointer data) {
         auto* self = static_cast<Browser*>(data);
@@ -1368,6 +1394,8 @@ std::string Browser::open(WPEDisplay* display)
     fFeeds = std::make_unique<Feeds>(*this);
     fTranslation = std::make_unique<Translation>(*this);
     fElementPicker = std::make_unique<ElementPicker>(*this);
+    if (fAutomation)
+        startAutomation();
     // Off unless Preferences › General › Debugging Tools (or SUMMIT_MCP)
     // turns it on.
     fMcp = std::make_unique<McpService>(*this);
@@ -1486,6 +1514,8 @@ Browser::~Browser()
     g_clear_object(&fTorSession);
     g_clear_object(&fSettings);
     g_clear_object(&fScriptsOffSettings);
+    g_clear_object(&fPrivateSettings);
+    g_clear_object(&fPrivateScriptsOffSettings);
     g_clear_object(&fPrivateSession);
     for (auto& [id, session] : fContainerSessions)
         g_clear_object(&session);
@@ -2052,7 +2082,8 @@ void Browser::saveSession()
     // last one closed.
     // Apps' windows are not part of it (#75): their launchers open them.
     bool anyNormal = std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate() && w->webApp().empty(); });
-    if (fQuitting || !anyNormal) {
+    // A WebDriver run's windows are never the profile's session.
+    if (fQuitting || !anyNormal || fAutomation) {
         saveProfile();
         return;
     }
@@ -2508,11 +2539,14 @@ WebKitWebsitePolicies* Browser::websitePolicies(bool tor)
         nullptr);
 }
 
-WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, WebKitNetworkSession* in)
+WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, WebKitNetworkSession* in, bool tabPage)
 {
     WebKitWebsitePolicies* policies = websitePolicies(tor);
+    // A tab's page under remote automation is the driver's (its windows are
+    // the only ones then); extensions' pages are not.
     auto* view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", fDisplay, "web-context", fContext,
-        "network-session", in ? in : session(isPrivate, tor, container), "settings", tor ? torPageSettings() : settings(), "website-policies", policies, nullptr));
+        "network-session", in ? in : session(isPrivate, tor, container), "settings", tor ? torPageSettings() : settings(false, isPrivate), "website-policies", policies,
+        "is-controlled-by-automation", fAutomation && tabPage, nullptr));
     g_object_unref(policies);
     if (tor)
         enforceTorPageSettings();
@@ -2532,14 +2566,20 @@ void Browser::ensurePlaceholder(Tab& tab)
         return;
     if (fExtensions)
         fExtensions->preparePage(std::string());
-    tab.fPlaceholder = makeView(tab.fPrivate, false, tab.fContainer);
+    tab.fPlaceholder = makeView(tab.fPrivate, false, tab.fContainer, nullptr, true);
 }
 
 // ---------------------------------------------------------------- pages
 
-WebKitSettings* Browser::settings(bool scriptsOff)
+bool Browser::isPageSettings(WebKitSettings* settings) const
 {
-    for (WebKitSettings** slot : { &fSettings, &fScriptsOffSettings }) {
+    return settings && (settings == fSettings || settings == fScriptsOffSettings || settings == fPrivateSettings || settings == fPrivateScriptsOffSettings);
+}
+
+WebKitSettings* Browser::settings(bool scriptsOff, bool isPrivate)
+{
+    for (WebKitSettings** slot : { &fSettings, &fScriptsOffSettings, &fPrivateSettings, &fPrivateScriptsOffSettings }) {
+        const bool privateSlot = slot == &fPrivateSettings || slot == &fPrivateScriptsOffSettings;
         WebKitSettings*& settings = *slot;
         if (!settings) {
             settings = webkit_settings_new();
@@ -2560,7 +2600,7 @@ WebKitSettings* Browser::settings(bool scriptsOff)
             // not run (its <noscript> content shows); Summit's script worlds
             // (saved passwords, click to load) and extensions' still do, as
             // with Safari's allowsContentJavaScript on air/OS.
-            if (slot == &fScriptsOffSettings)
+            if (slot == &fScriptsOffSettings || slot == &fPrivateScriptsOffSettings)
                 webkit_settings_set_enable_javascript(settings, FALSE);
         }
         webkit_settings_set_enable_caret_browsing(settings, fProfile.caretBrowsing);
@@ -2569,7 +2609,17 @@ WebKitSettings* Browser::settings(bool scriptsOff)
         webkit_settings_set_zoom_text_only(settings, fProfile.zoomTextOnly);
         const auto& preset = summit::FindUserAgentPreset(fProfile.userAgent);
         webkit_settings_set_user_agent(settings, *preset.agent ? preset.agent : nullptr);
+        // As air/OS's page settings (BrowserWindow::ApplyPageAids): Preload
+        // pages and connect ahead (#416), never in private windows or with
+        // the blocker set to strict; and the WebRTC IP policy (#339), an
+        // extension's (chrome.privacy) when it set one.
+        webkit_summit_settings_set_network_prediction(settings, fProfile.preloadPages && !privateSlot && fProfile.contentBlocking != "aggressive");
+        webkit_summit_settings_set_webrtc_ip_policy(settings, summit::WebRTCIPPolicyInForce(fProfile, privateSlot));
+        // Web Share (summit#145): the share menu answers it (watchShares).
+        webkit_summit_settings_set_web_share(settings, TRUE);
     }
+    if (isPrivate)
+        return scriptsOff ? fPrivateScriptsOffSettings : fPrivateSettings;
     return scriptsOff ? fScriptsOffSettings : fSettings;
 }
 
@@ -2799,7 +2849,7 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         WebKitWebsitePolicies* policies = websitePolicies(tab.isTor());
         if (fExtensions)
             fExtensions->preparePage(std::string());
-        view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", tab.isTor() ? torPageSettings() : settings(),
+        view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", tab.isTor() ? torPageSettings() : settings(false, tab.isPrivate()),
             "website-policies", policies, nullptr));
         if (tab.isTor())
             enforceTorPageSettings();
@@ -2826,7 +2876,7 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
                 webkit_web_view_try_close(tab.fPlaceholder);
                 g_clear_object(&tab.fPlaceholder);
             }
-            view = makeView(tab.fPrivate, tab.isTor(), tab.fContainer, tab.fOtr ? tab.fOtr->session : nullptr);
+            view = makeView(tab.fPrivate, tab.isTor(), tab.fContainer, tab.fOtr ? tab.fOtr->session : nullptr, true);
         }
     }
     tab.fView = view;
@@ -4082,8 +4132,8 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     // Scripts: the page's settings before it loads (a page of Summit's own
     // or an extension's keeps the settings it has).
     WebKitSettings* current = webkit_web_view_get_settings(tab.fView);
-    if (current == fSettings || current == fScriptsOffSettings) {
-        WebKitSettings* wanted = settings(web && siteScriptsOff(url));
+    if (isPageSettings(current)) {
+        WebKitSettings* wanted = settings(web && siteScriptsOff(url), tab.isPrivate());
         if (wanted != current)
             webkit_web_view_set_settings(tab.fView, wanted);
     }
@@ -4561,6 +4611,9 @@ void Browser::configurePage(Tab& tab)
     addFollowerScript(view);
     addSelectionScript(view);
     updateFollowers();
+    // navigator.share() (summit#145): Tor pages have none (their settings).
+    if (!tab.isTor())
+        watchShares(tab);
     auto connect = [&](const char* signal, GCallback callback) {
         tab.fSignals.push_back(g_signal_connect(view, signal, callback, &tab));
     };
@@ -5407,29 +5460,57 @@ bool Browser::holdDownload(WebKitDownload* download)
     return true;
 }
 
-void Browser::checkForUpdates(bool now)
+void Browser::checkForUpdates(bool now, Window* asker)
 {
     if (!now && (!fProfile.checkForUpdates || !summit::UpdateCheckDue(fProfile.lastUpdateCheck, NowSeconds())))
         return;
+    const uint64_t askerID = asker ? asker->id() : 0;
+    // The asking window, if it is still open.
+    auto tell = [](uint64_t id, const std::string& text) {
+        if (!sShared || !id)
+            return;
+        for (auto& window : sShared->fWindows) {
+            if (window->id() == id && window->delegate())
+                window->delegate()->notice(text);
+        }
+    };
     const std::string installed = InstalledPackageVersion();
-    if (installed.empty())
+    if (installed.empty()) {
+        tell(askerID, "This Summit was not installed from a package: its updates come from where it was built");
         return;
+    }
+    if (askerID)
+        tell(askerID, "Checking for updates…");
     // Not on the start's path: a minute after starting, or at once when asked.
-    auto* version = new std::string(installed);
+    struct Check {
+        std::string installed;
+        uint64_t asker;
+    };
     g_timeout_add_seconds_once(now ? 0 : 60, [](gpointer data) {
-        std::unique_ptr<std::string> installed(static_cast<std::string*>(data));
-        CheckForLinuxUpdate(*installed, [](const std::string& version, const std::string& page, const std::string& error) {
+        std::unique_ptr<Check> check(static_cast<Check*>(data));
+        const uint64_t asker = check->asker;
+        const std::string installed = check->installed;
+        CheckForLinuxUpdate(installed, [asker, installed](const std::string& version, const std::string& page, const std::string& error) {
             if (!sShared)
                 return;
             auto& browser = *sShared;
+            auto tell = [asker](const std::string& text) {
+                for (auto& window : Browser::shared().fWindows) {
+                    if (asker && window->id() == asker && window->delegate())
+                        window->delegate()->notice(text);
+                }
+            };
             if (!error.empty()) {
                 g_message("Summit: update check: %s", error.c_str());
+                tell("Could not check for updates: " + error);
                 return;
             }
             browser.fProfile.lastUpdateCheck = NowSeconds();
             browser.saveSoon();
-            if (version.empty())
+            if (version.empty()) {
+                tell("Summit " + installed + " is the latest version");
                 return;
+            }
             g_message("Summit %s is out", version.c_str());
             Window* window = browser.fFocused;
             if (!window && !browser.fWindows.empty())
@@ -5437,7 +5518,7 @@ void Browser::checkForUpdates(bool now)
             if (window && window->delegate())
                 window->delegate()->updateAvailable(version, page);
         });
-    }, version);
+    }, new Check { installed, askerID });
 }
 
 } // namespace summit::desktop

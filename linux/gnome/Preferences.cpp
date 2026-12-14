@@ -349,6 +349,35 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     // engine's, SUMMIT_HTTPS_FIRST=0 turns it off.)
     AddSwitch(ADW_PREFERENCES_GROUP(security), "Always use HTTPS",
         "Warn before loading a page over http. Turn it on or off for one site with the shield's Only HTTPS.", &Profile::httpsOnly);
+    // As air/OS's Preferences › Privacy (#416, #339).
+    AddSwitch(ADW_PREFERENCES_GROUP(security), "Preload pages and connect to sites ahead of time",
+        "Faster pages; sites may see a connection for a page you never open. Always off in private windows and with Strict blocking.",
+        &Profile::preloadPages);
+    {
+        static const std::pair<const char*, const char*> kPolicies[] = { { "default", "Every network connection" },
+            { "default_public_and_private_interfaces", "The main connection (recommended)" },
+            { "default_public_interface_only", "Only the public address" }, { "disable_non_proxied_udp", "Only through relay servers" } };
+        auto* names = gtk_string_list_new(nullptr);
+        guint selected = 1;
+        for (guint i = 0; i < G_N_ELEMENTS(kPolicies); ++i) {
+            gtk_string_list_append(names, kPolicies[i].second);
+            if (profile.webrtcIPPolicy == kPolicies[i].first)
+                selected = i;
+        }
+        auto* row = adw_combo_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "WebRTC may use");
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row),
+            "Calls and other WebRTC connections: which of this computer’s addresses sites and the other side may learn. With a proxy, relay servers only.");
+        adw_combo_row_set_model(ADW_COMBO_ROW(row), G_LIST_MODEL(names));
+        g_object_unref(names);
+        adw_combo_row_set_selected(ADW_COMBO_ROW(row), selected);
+        g_signal_connect(row, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+            Browser::shared().profile().webrtcIPPolicy = kPolicies[std::min<guint>(adw_combo_row_get_selected(row), G_N_ELEMENTS(kPolicies) - 1)].first;
+            Browser::shared().applySettings();
+            Browser::shared().saveSoon();
+        }), nullptr);
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(security), row);
+    }
     adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(security));
 
     auto* data = adw_preferences_group_new();
@@ -807,6 +836,9 @@ void AddDeveloperPreferences(AdwPreferencesPage* page)
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Extension developer mode",
         "Install extensions that neither the Chrome Web Store nor Mozilla has signed. Only for extensions you trust.",
         &Profile::extensionDeveloperMode);
+    // As air/OS's (docs/linux.md "WebDriver").
+    AddSwitch(ADW_PREFERENCES_GROUP(group), "Allow remote automation (WebDriver) of this profile",
+        "Without it, only a Summit started with --profile and another profile can be automated.", &Profile::automationAllowed);
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 
     // The built-in MCP server (docs/mcp.md, Mcp.h).

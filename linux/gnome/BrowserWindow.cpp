@@ -427,6 +427,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         g_menu_append(section, "New Tor Connection for This Site", "win.new-tor-connection");
     g_menu_append(section, "Reopen Closed Tab", "win.reopen-tab");
     g_menu_append(section, "Open File…", "win.open-file");
+    g_menu_append(section, "Share…", "win.share");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     section = g_menu_new();
@@ -446,6 +447,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append_submenu(section, "Accessibility", G_MENU_MODEL(aids));
     g_object_unref(aids);
     g_menu_append(section, "Find…", "win.find");
+    auto* speech = g_menu_new();
+    g_menu_append(speech, "Start Speaking", "win.start-speaking");
+    g_menu_append(speech, "Stop Speaking", "win.stop-speaking");
+    g_menu_append_submenu(section, "Speech", G_MENU_MODEL(speech));
+    g_object_unref(speech);
+    // As air/OS's Edit menu (also Preferences › General).
+    g_menu_append(section, "Check Spelling While Typing", "win.spell-checking");
     g_menu_append(section, "Reader View", "win.reader");
     g_menu_append(section, "Print…", "win.print");
     g_menu_append(section, "Save as PDF…", "win.save-pdf");
@@ -516,6 +524,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     section = g_menu_new();
     g_menu_append(section, "Preferences", "app.preferences");
     g_menu_append(section, "Keyboard Shortcuts", "win.show-help-overlay");
+    g_menu_append(section, "Check for Updates…", "win.check-updates");
     g_menu_append(section, "About Summit", "app.about");
     g_menu_append(section, "Close Window", "win.close-window");
     g_menu_append(section, "Quit", "app.quit");
@@ -1322,6 +1331,14 @@ void BrowserWindow::installActions()
                 browser().translation().translatePage(*tab);
         } },
         { "translate-menu", [](BrowserWindow* self, GVariant*) { self->showTranslateMenu(); } },
+        { "start-speaking", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().speak(*tab, true);
+        } },
+        { "stop-speaking", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().speak(*tab, false);
+        } },
         { "translate-text", [](BrowserWindow* self, GVariant* parameter) {
             self->showTranslateText(parameter ? g_variant_get_string(parameter, nullptr) : "");
         } },
@@ -1652,6 +1669,24 @@ void BrowserWindow::installActions()
                     id = browser().bookmarkOf(*tab);
             self->editBookmark(id);
         }, "s" },
+        { "add-to-folder", [](BrowserWindow* self, GVariant*) { self->addToFolder(); } },
+        { "check-updates", [](BrowserWindow* self, GVariant*) { browser().checkForUpdates(true, self->fModel); } },
+        { "share", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().sharePage(*tab);
+        } },
+        { "share-choice", [](BrowserWindow* self, GVariant* parameter) {
+            auto share = self->fShare;
+            if (!share)
+                return;
+            const std::string action = g_variant_get_string(parameter, nullptr);
+            auto* clipboard = gtk_widget_get_clipboard(self->fWindow);
+            if (action == "link" || action == "text") {
+                gdk_clipboard_set_text(clipboard, (action == "link" ? share->url : share->text).c_str());
+                browser().answerShare(*share, true);
+            } else
+                browser().shareChosen(share, action);
+        }, "s" },
         { "add-to-bookmarks-bar", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 self->notice(browser().addToBookmarksBar(*tab));
@@ -1782,6 +1817,19 @@ void BrowserWindow::installActions()
     }), this);
     g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(hardened));
     g_object_unref(hardened);
+    // Check Spelling While Typing: the profile's (its state as the menu opens).
+    {
+        GSimpleAction* toggle = g_simple_action_new_stateful("spell-checking", nullptr, g_variant_new_boolean(browser().profile().spellChecking));
+        g_signal_connect(toggle, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, gpointer) {
+            auto& profile = browser().profile();
+            profile.spellChecking = !profile.spellChecking;
+            g_simple_action_set_state(action, g_variant_new_boolean(profile.spellChecking));
+            browser().applySettings();
+            browser().saveSoon();
+        }), nullptr);
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(toggle));
+        g_object_unref(toggle);
+    }
     // View › Bookmarks Bar (Ctrl+Shift+B), the profile's for every window.
     {
         GSimpleAction* toggle = g_simple_action_new_stateful("bookmarks-bar", nullptr, g_variant_new_boolean(browser().bookmarksBarShown()));
@@ -2288,6 +2336,8 @@ void BrowserWindow::profilesChanged()
     g_object_unref(list);
     auto* more = g_menu_new();
     g_menu_append(more, "New Profile…", "win.new-profile");
+    // As air/OS's: Preferences, whose General page has the profiles.
+    g_menu_append(more, "Manage Profiles…", "app.preferences");
     g_menu_append_section(fProfilesMenu, nullptr, G_MENU_MODEL(more));
     g_object_unref(more);
 }
@@ -2493,6 +2543,8 @@ void BrowserWindow::updateToolbar()
         title += " — Private with Tor";
     else if (fModel && fModel->isPrivate())
         title += " — Private";
+    if (Browser::shared().automation())
+        title += " (Automated)";
     if (fModel)
         title = fModel->windowTitlePrefix() + title;
     gtk_window_set_title(GTK_WINDOW(fWindow), title.c_str());
@@ -3431,6 +3483,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         AppendItem(part, label.c_str(), "win.search", info.selectedText);
         // On this computer, in the Translate window (#334), as air/OS's.
         AppendItem(part, "Translate Selection", "win.translate-selection", info.selectedText);
+        g_menu_append(part, "Speak", "win.start-speaking");
     }
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
         auto* part = section();
@@ -3479,15 +3532,13 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 || action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING || action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING;
             if (!wanted)
                 continue;
-            GAction* gaction = webkit_context_menu_item_get_gaction(item);
-            const char* label = nullptr;
-            if (gaction)
-                label = static_cast<const char*>(g_object_get_data(G_OBJECT(gaction), "label"));
-            if (!label)
-                label = action == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT ? "Inspect Element"
-                    : action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING ? "Ignore Spelling"
-                    : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? "Learn Spelling"
-                    : "Spelling Suggestion";
+            // A guess is its word (the item's title); the others as air/OS
+            // names them.
+            const char* title = webkit_context_menu_item_get_title(item);
+            const char* label = action == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT ? "Inspect Element"
+                : action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING ? "Ignore Spelling"
+                : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? "Add to Dictionary"
+                : title && *title ? title : "Spelling Suggestion";
             GMenuItem* entry = g_menu_item_new(label, nullptr);
             g_menu_item_set_action_and_target_value(entry, "win.context-item", g_variant_new_int32(i));
             g_menu_append_item(part, entry);
@@ -3505,6 +3556,46 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover*, gpointer) {
         g_idle_add_once([](gpointer) { browser().extensions().contextMenuClosed(); }, nullptr);
     }), nullptr);
+    return true;
+}
+
+bool BrowserWindow::showShareMenu(std::shared_ptr<summit::desktop::ShareRequest> share)
+{
+    // As air/OS's share menu, at the pointer over the page.
+    auto* tab = selectedTab();
+    auto* widget = tab && tab->id() == share->tab ? webWidget(*tab) : nullptr;
+    if (!widget)
+        return false;
+    auto* menu = g_menu_new();
+    if (!share->url.empty())
+        AppendItem(menu, "Copy Link", "win.share-choice", "link");
+    if (!share->text.empty())
+        AppendItem(menu, "Copy Text", "win.share-choice", "text");
+    if (!share->url.empty() || !share->text.empty())
+        AppendItem(menu, "E-mail…", "win.share-choice", "email");
+    if (const size_t files = share->files.size())
+        AppendItem(menu, files == 1 ? "Save File to Downloads" : ("Save " + std::to_string(files) + " Files to Downloads").c_str(), "win.share-choice", "files");
+    if (!g_menu_model_get_n_items(G_MENU_MODEL(menu))) {
+        g_object_unref(menu);
+        return false;
+    }
+    if (fShare)
+        browser().answerShare(*fShare, false);
+    fShare = share;
+    double x, y;
+    summit_web_view_widget_get_pointer(SUMMIT_WEB_VIEW_WIDGET(widget), &x, &y);
+    auto* popover = showMenu(widget, G_MENU_MODEL(menu), x, y);
+    g_object_unref(menu);
+    // Gone without a choice: the page's promise fails (after a choice's
+    // action, which comes first).
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover*, BrowserWindow* self) {
+        auto* pending = new std::shared_ptr<summit::desktop::ShareRequest>(self->fShare);
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<std::shared_ptr<summit::desktop::ShareRequest>> share(static_cast<std::shared_ptr<summit::desktop::ShareRequest>*>(data));
+            if (*share)
+                browser().answerShare(**share, false);
+        }, pending);
+    }), this);
     return true;
 }
 
@@ -3701,6 +3792,7 @@ void BrowserWindow::fillMainMenus()
         auto* commands = g_menu_new();
         g_menu_append(commands, "Bookmark This Page", "win.bookmark");
         AppendItem(commands, "Edit Bookmark…", "win.edit-bookmark", "");
+        g_menu_append(commands, "Add to Folder…", "win.add-to-folder");
         g_menu_append(commands, "Add to Bookmarks Bar", "win.add-to-bookmarks-bar");
         g_menu_append(commands, "Bookmarks Bar", "win.bookmarks-bar");
         g_menu_append(commands, "Show All Bookmarks", "win.show-bookmarks");
@@ -3982,7 +4074,23 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
     gtk_window_present(GTK_WINDOW(dialog));
 }
 
-void BrowserWindow::editBookmark(int64_t id)
+void BrowserWindow::addToFolder()
+{
+    // As air/OS's star menu's Add to Folder…: the editor of a new bookmark
+    // of the page, its folder to choose.
+    auto* tab = selectedTab();
+    if (!tab)
+        return;
+    if (const int64_t id = browser().bookmarkOf(*tab)) {
+        editBookmark(id);
+        return;
+    }
+    browser().toggleBookmark(*tab);
+    updateToolbar();
+    editBookmark(browser().bookmarkOf(*tab), true);
+}
+
+void BrowserWindow::editBookmark(int64_t id, bool added)
 {
     // As air/OS's BookmarkEditor: name, address, folder, tags, keywords, description.
     auto fields = std::make_shared<summit::desktop::Browser::BookmarkFields>();
@@ -3990,7 +4098,7 @@ void BrowserWindow::editBookmark(int64_t id)
         toast("This page is not bookmarked.");
         return;
     }
-    auto* dialog = adw_alert_dialog_new(fields->isFolder ? "Edit Folder" : "Edit Bookmark", nullptr);
+    auto* dialog = adw_alert_dialog_new(added ? "Add Bookmark" : fields->isFolder ? "Edit Folder" : "Edit Bookmark", nullptr);
     auto* grid = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
@@ -4049,13 +4157,19 @@ void BrowserWindow::editBookmark(int64_t id)
         BrowserWindow* window;
         std::shared_ptr<summit::desktop::Browser::BookmarkFields> fields;
         GtkWidget *name, *address, *folder, *tags, *keywords, *description;
+        bool added;
     };
-    auto* editor = new Editor { this, fields, name, address, folder, tags, keywords, description };
+    auto* editor = new Editor { this, fields, name, address, folder, tags, keywords, description, added };
     g_object_set_data_full(G_OBJECT(dialog), "summit-editor", editor, [](gpointer data) { delete static_cast<Editor*>(data); });
     auto respond = +[](AdwAlertDialog* dialog, const char* response, gpointer) {
-        if (g_strcmp0(response, "save"))
-            return;
         auto* editor = static_cast<Editor*>(g_object_get_data(G_OBJECT(dialog), "summit-editor"));
+        if (g_strcmp0(response, "save")) {
+            if (editor->added) {
+                browser().deleteBookmark(editor->fields->id);
+                editor->window->updateToolbar();
+            }
+            return;
+        }
         auto& fields = *editor->fields;
         fields.title = gtk_editable_get_text(GTK_EDITABLE(editor->name));
         if (editor->address)

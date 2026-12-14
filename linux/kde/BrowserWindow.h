@@ -37,6 +37,7 @@ QWidget* sitePermissionsPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
 QCheckBox* updateCheckBox(QWidget* parent);
 QCheckBox* developerModeBox(QWidget* parent);
+QCheckBox* automationBox(QWidget* parent);
 // Preferences › General › Web Apps: the installed apps, each removable (#75).
 QGroupBox* webAppsGroup(QWidget* parent);
 // Preferences › General › Translation: the language pages go to, and whether
@@ -97,6 +98,7 @@ public:
     bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override;
     void setLocked(bool locked) override;
+    bool showShareMenu(std::shared_ptr<summit::desktop::ShareRequest>) override;
     void setWindowState(const std::string&) override;
     // Qt's own, which the delegate's would hide.
     using QMainWindow::setWindowState;
@@ -106,7 +108,9 @@ public:
     // The shield panel's View Certificate (BrowserWindowShield.cpp).
     void showCertificate(summit::desktop::Tab&);
     // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).
-    void editBookmark(int64_t id);
+    // added: Add to Folder… made the bookmark, and Cancel takes it away.
+    void editBookmark(int64_t id, bool added = false);
+    void addToFolder();
     // Translate Text… / Translate Selection (#334): text, when given, is translated at once.
     void showTranslateText(const QString& text = { });
     void tabGroupsChanged() override;

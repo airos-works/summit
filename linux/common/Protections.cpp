@@ -692,7 +692,9 @@ void Protections::start(const std::filesystem::path& directory)
     }
     auto& service = summit::ContentBlockerService::Shared();
     service.SetPlatform(std::make_unique<PlatformLinux>());
-    if (BlockerSwitchedOff())
+    // Not under WebDriver, as air/OS (and Safari's automation windows):
+    // test pages load as they are written (Interop runs).
+    if (BlockerSwitchedOff() || fBrowser.automation())
         return;
     auto& profile = fBrowser.profile();
     std::error_code ignored;

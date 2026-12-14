@@ -60,6 +60,7 @@ public:
     void showExtensions() override;
     bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override { present(); }
+    bool showShareMenu(std::shared_ptr<summit::desktop::ShareRequest>) override;
     void setLocked(bool locked) override
     {
         gtk_widget_set_visible(fWindow, !locked);
@@ -74,7 +75,9 @@ public:
     // The shield panel's View Certificate (BrowserWindowShield.cpp).
     void showCertificate(desktop::Tab&);
     // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).
-    void editBookmark(int64_t id);
+    // added: Add to Folder… made the bookmark, and Cancel takes it away.
+    void editBookmark(int64_t id, bool added = false);
+    void addToFolder();
     // Translate Text… / Translate Selection (#334): text, when given, is translated at once.
     void showTranslateText(const std::string& text = { });
     void downloadsChanged() override;
@@ -246,6 +249,8 @@ private:
     GtkWidget* fShieldCount = nullptr;
     GtkWidget* fDownloadsButton = nullptr; // GtkMenuButton
     GtkWidget* fDownloadsList = nullptr; // GtkListBox in its popover
+    // The share menu's request while it is open (summit#145).
+    std::shared_ptr<summit::desktop::ShareRequest> fShare;
 };
 
 // The extensions' items of a context menu, added to menu.

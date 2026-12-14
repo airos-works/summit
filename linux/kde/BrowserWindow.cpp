@@ -44,6 +44,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QCursor>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -1125,8 +1126,15 @@ void BrowserWindow::buildMenus()
             if (!error.empty())
                 QMessageBox::warning(this, QStringLiteral("Profiles"), qt(error));
         });
+        // As air/OS's: Settings, whose General tab has the profiles.
+        connect(profiles->addAction(QStringLiteral("&Manage Profiles…")), &QAction::triggered, this, [this] { showPreferences(this); });
     });
     add(file, QStringLiteral("&Open File…"), { QKeySequence::Open }, [this] { browser().openFileIn(*m_model); }, "document-open");
+    // As air/OS's File menu (summit#145).
+    add(file, QStringLiteral("S&hare…"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().sharePage(*tab);
+    }, "document-share");
     file->addSeparator();
     m_installApp = add(file, QStringLiteral("Install as &App…"), {}, [this] {
         if (auto* tab = selectedTab())
@@ -1163,6 +1171,26 @@ void BrowserWindow::buildMenus()
     add(edit, QStringLiteral("&Find…"), { QKeySequence::Find, QKeySequence(Qt::Key_Slash) }, [this] { showFindBar(true); }, "edit-find");
     add(edit, QStringLiteral("Find &Next"), { QKeySequence::FindNext }, [this] { find(true, true); });
     add(edit, QStringLiteral("Find Pre&vious"), { QKeySequence::FindPrevious }, [this] { find(false, true); });
+    // As air/OS's Edit › Speech.
+    edit->addSeparator();
+    auto* speech = edit->addMenu(QStringLiteral("S&peech"));
+    add(speech, QStringLiteral("&Start Speaking"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().speak(*tab, true);
+    }, "media-playback-start");
+    add(speech, QStringLiteral("S&top Speaking"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().speak(*tab, false);
+    }, "media-playback-stop");
+    // As air/OS's Edit menu (also Preferences › General).
+    auto* spelling = edit->addAction(QStringLiteral("Check Spelling While &Typing"));
+    spelling->setCheckable(true);
+    connect(edit, &QMenu::aboutToShow, spelling, [spelling] { spelling->setChecked(browser().profile().spellChecking); });
+    connect(spelling, &QAction::triggered, this, [](bool on) {
+        browser().profile().spellChecking = on;
+        browser().applySettings();
+        browser().saveSoon();
+    });
 
     auto* view = menuBar()->addMenu(QStringLiteral("&View"));
     add(view, QStringLiteral("Zoom &In"), { QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal) }, [this] {
@@ -1330,6 +1358,7 @@ void BrowserWindow::buildMenus()
         if (auto* tab = selectedTab())
             editBookmark(browser().bookmarkOf(*tab));
     }, "bookmark-edit");
+    add(bookmarks, QStringLiteral("Add to &Folder…"), {}, [this] { addToFolder(); }, "folder-bookmark");
     add(bookmarks, QStringLiteral("Show &All Bookmarks"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O) }, [this] {
         browser().pages().show(*m_model, summit::kBookmarksPage);
     }, "bookmarks-organize");
@@ -1451,6 +1480,8 @@ void BrowserWindow::buildMenus()
         dialog->resize(640, 560);
         dialog->show();
     }, "input-keyboard");
+    // As air/OS's: the outcome in the window, up to date too.
+    add(help, QStringLiteral("Check for &Updates…"), {}, [this] { browser().checkForUpdates(true, m_model); }, "system-software-update");
     add(help, QStringLiteral("&About Summit"), {}, [this] {
         QMessageBox::about(this, QStringLiteral("About Summit"),
             QStringLiteral("<h3>Summit %1</h3><p>A fast, private web browser.</p><p>WebKit %2.%3.%4</p>"
@@ -1985,6 +2016,8 @@ void BrowserWindow::updateToolbar()
         title += QStringLiteral(" — Private with Tor");
     else if (m_model && m_model->isPrivate())
         title += QStringLiteral(" — Private");
+    if (Browser::shared().automation())
+        title += QStringLiteral(" (Automated)");
     if (m_model)
         title = qt(m_model->windowTitlePrefix()) + title;
     if (m_model && !m_model->webApp().empty() && tab) {
@@ -2875,6 +2908,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             [this, text] { m_model->newTab(summit::SearchURL(text), true, selectedTab()); });
         // On this computer, in the Translate window (#334), as air/OS's.
         menu->addAction(QStringLiteral("Translate Selection"), this, [this, text] { showTranslateText(QString::fromStdString(text)); });
+        menu->addAction(QStringLiteral("Speak"), this, [this] {
+            if (auto* tab = selectedTab())
+                browser().speak(*tab, true);
+        });
         menu->addSeparator();
     }
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
@@ -2945,10 +2982,13 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             if (action != WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT && action != WEBKIT_CONTEXT_MENU_ACTION_SPELLING_GUESS
                 && action != WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING && action != WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING)
                 continue;
+            // A guess is its word (the item's title); the others as air/OS
+            // names them.
+            const char* title = webkit_context_menu_item_get_title(item);
             QString label = action == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT ? QStringLiteral("Inspect Element")
                 : action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING ? QStringLiteral("Ignore Spelling")
-                : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? QStringLiteral("Learn Spelling")
-                : QStringLiteral("Spelling Suggestion");
+                : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? QStringLiteral("Add to Dictionary")
+                : title && *title ? QString::fromUtf8(title).replace(QLatin1Char('&'), QStringLiteral("&&")) : QStringLiteral("Spelling Suggestion");
             menu->addAction(label, this, [item] {
                 if (GAction* gaction = webkit_context_menu_item_get_gaction(item))
                     g_action_activate(gaction, webkit_context_menu_item_get_gaction_target(item));
@@ -3201,7 +3241,23 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
     });
 }
 
-void BrowserWindow::editBookmark(int64_t id)
+void BrowserWindow::addToFolder()
+{
+    // As air/OS's star menu's Add to Folder…: the editor of a new bookmark
+    // of the page, its folder to choose.
+    auto* tab = selectedTab();
+    if (!tab)
+        return;
+    if (const int64_t id = browser().bookmarkOf(*tab)) {
+        editBookmark(id);
+        return;
+    }
+    browser().toggleBookmark(*tab);
+    updateToolbar();
+    editBookmark(browser().bookmarkOf(*tab), true);
+}
+
+void BrowserWindow::editBookmark(int64_t id, bool added)
 {
     // As air/OS's BookmarkEditor: name, address, folder, tags, keywords, description.
     summit::desktop::Browser::BookmarkFields fields;
@@ -3210,7 +3266,7 @@ void BrowserWindow::editBookmark(int64_t id)
         return;
     }
     QDialog dialog(this);
-    dialog.setWindowTitle(fields.isFolder ? QStringLiteral("Edit Folder") : QStringLiteral("Edit Bookmark"));
+    dialog.setWindowTitle(added ? QStringLiteral("Add Bookmark") : fields.isFolder ? QStringLiteral("Edit Folder") : QStringLiteral("Edit Bookmark"));
     auto* form = new QFormLayout(&dialog);
     auto* name = new QLineEdit(qt(fields.title), &dialog);
     name->setMinimumWidth(360);
@@ -3243,8 +3299,13 @@ void BrowserWindow::editBookmark(int64_t id)
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     form->addRow(buttons);
-    if (dialog.exec() != QDialog::Accepted)
+    if (dialog.exec() != QDialog::Accepted) {
+        if (added) {
+            browser().deleteBookmark(fields.id);
+            updateToolbar();
+        }
         return;
+    }
     fields.title = name->text().toStdString();
     if (address)
         fields.url = address->text().toStdString();
@@ -3273,6 +3334,41 @@ void BrowserWindow::nameGroup(int64_t id)
     const QString title = QInputDialog::getText(this, QStringLiteral("Name Group"), QStringLiteral("Group name:"), QLineEdit::Normal, qt(group->title), &ok);
     if (ok)
         m_model->updateGroup(id, title.toStdString(), std::nullopt, std::nullopt);
+}
+
+bool BrowserWindow::showShareMenu(std::shared_ptr<summit::desktop::ShareRequest> share)
+{
+    // As air/OS's share menu, at the pointer.
+    auto* tab = selectedTab();
+    if (!tab || tab->id() != share->tab)
+        return false;
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    auto copy = [share](const std::string& text) {
+        QGuiApplication::clipboard()->setText(QString::fromStdString(text));
+        browser().answerShare(*share, true);
+    };
+    if (!share->url.empty())
+        menu->addAction(QStringLiteral("Copy Link"), this, [copy, share] { copy(share->url); });
+    if (!share->text.empty())
+        menu->addAction(QStringLiteral("Copy Text"), this, [copy, share] { copy(share->text); });
+    if (!share->url.empty() || !share->text.empty())
+        menu->addAction(QStringLiteral("E-mail…"), this, [share] { browser().shareChosen(share, "email"); });
+    if (const size_t files = share->files.size()) {
+        menu->addAction(files == 1 ? QStringLiteral("Save File to Downloads") : QStringLiteral("Save %1 Files to Downloads").arg(files), this,
+            [share] { browser().shareChosen(share, "files"); });
+    }
+    if (menu->isEmpty()) {
+        delete menu;
+        return false;
+    }
+    // Gone without a choice: the page's promise fails (after a choice's
+    // action, which Qt triggers once the menu has hidden).
+    connect(menu, &QMenu::aboutToHide, this, [share] {
+        QTimer::singleShot(0, [share] { browser().answerShare(*share, false); });
+    });
+    menu->popup(QCursor::pos());
+    return true;
 }
 
 } // namespace summit::kde

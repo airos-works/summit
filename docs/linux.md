@@ -431,6 +431,18 @@ certificate exceptions and bounce tracking protection.
   change and at quit. Clear History removes the days of its range (and all of
   them when history is cleared on quit), Forget This Site the site's rows.
   `summit:` is a local scheme: web pages can neither link to nor load it.
+- **Preloading and WebRTC** (#416, #339; Preferences › Privacy › Security),
+  as air/OS's: "Preload pages and connect to sites ahead of time" (one
+  switch for rel=prefetch, speculation rules and rel=preconnect; never in
+  private windows, which have settings of their own, or with Strict
+  blocking) and "WebRTC may use" (every connection, the main connection,
+  the public address only, relay servers only; an extension's
+  `privacy.network.webRTCIPHandlingPolicy` wins). The engine's
+  `webkit_summit_settings_set_network_prediction` and
+  `_set_webrtc_ip_policy` apply them (WebRTCIPHandlingPolicySummit, which
+  air/OS's engine reads in LibWebRTCProvider and RTCController). Linux's
+  engine has no WebUSB, WebHID or Web Bluetooth, so there is no device
+  access switch.
 
 ## History, bookmarks, the reading list and tabs
 
@@ -599,6 +611,13 @@ the desktop's own choice), **Override Page Colours** (light text on black: a
 user style sheet in every frame of every page, open ones included) and the
 **smallest text size**. They are the profile's (`Browser::setAid`) and apply
 to every window at once. Test: `kit/ui/steps/aids.txt`.
+
+**Speech** (GNOME: menu › Speech; KDE: Edit › Speech; Speak in a selection's
+menu): Start Speaking reads the selection, else the page's article, aloud
+with the page's `speechSynthesis` from an isolated world, as air/OS's; Stop
+Speaking ends it. The voices are eSpeak NG's, loaded at run time
+([web-apis.md](web-apis.md#speech-synthesis-145)). Test:
+`kit/ui/steps/speech.txt` (image `summit-uitest:speech`, with eSpeak NG).
 
 ## Tab tiling
 
@@ -905,6 +924,34 @@ showed the badge; GNOME's Preferences group showed the status "Listening on
 http://127.0.0.1:7790/mcp · 24 tools" (KDE's dialog cannot be driven in the
 test container, so its group is only built).
 
+## Share
+
+File › Share… (summit#145) and a page's `navigator.share()` (Web Share, files
+too: `webkit_summit_settings_set_web_share`) open air/OS's share menu at the
+pointer: Copy Link (the page's address without tracking parameters), Copy
+Text, E-mail… (a new message in the desktop's mail application, mailto:)
+and Save File to Downloads (never over a file that is there). A menu closed
+without a choice fails the page's promise with AbortError. Only the selected
+tab of a window shares; Tor windows have no Web Share.
+`webkit_summit_web_view_set_share_handler` and `webkit_summit_answer_share`
+are the engine's side; `linux/common/Share.cpp` the browser's. Test page:
+`uitest/www/share.html` (step files `parity4.txt`, `share.txt`).
+
+## WebDriver
+
+As on air/OS (docs/webdriver.md): the engine's WebDriver,
+`/opt/summit/bin/WPEWebDriver --port=4444`, starts Summit from the session's
+`wpe:browserOptions` (`{"binary": "/opt/summit/bin/summit-gnome", "args":
+["--automation", "--profile", "wpt"]}`; summit-kde works the same). The
+address it gives (`WEBKIT_INSPECTOR_SERVER`) must be on this computer
+(`SUMMIT_REMOTE_AUTOMATION=1`, a testing switch, allows another). Your own
+profile is automated only when Preferences › General › Developer allows it;
+another profile always is. Under automation Summit opens no window of its
+own, restores and saves no session and runs no content blocker; the
+session's windows and tabs (`create-web-view::window` and `::tab`) are the
+driver's, and the pages they open are too. `linux/common/Automation.cpp`;
+test `kit/ui/steps/wd.txt` (`wd.py`).
+
 ## Downloads
 
 Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`). The
@@ -1009,8 +1056,10 @@ messages.
   `core/ExtensionShortcut` matches the keys, Ctrl on Linux standing for
   Command, and Alt for Control. A key Summit itself uses is not given to an
   extension.
-- Refused with an error: the sidebar, devtools panels and containers
-  (`contextualIdentities`): Summit for Linux has none of these.
+- Refused with an error: the sidebar (`sidebarAction`, `sidePanel`),
+  devtools panels and `contextualIdentities`. Summit for Linux has
+  containers (New Container Tab), but the engine's container API for
+  extensions is air/OS's alone so far.
 
 ## Sandbox
 

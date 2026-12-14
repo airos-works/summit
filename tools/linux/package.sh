@@ -62,8 +62,9 @@ SYSTEM_LIBS+=')\.so(\.[0-9]+)*$'
 # (GStreamer's elements, hardware decoders through VA-API and V4L2), TLS for libsoup.
 DEB_DEPENDS="bubblewrap, xdg-dbus-proxy, glib-networking, ca-certificates, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-gl"
 # The VA-API drivers (Intel, AMD) are recommended: GStreamer's va elements
-# decode nothing without them.
-DEB_RECOMMENDS="gstreamer1.0-libav, gstreamer1.0-pipewire, va-driver-all, xdg-desktop-portal, fonts-noto-color-emoji"
+# decode nothing without them. eSpeak NG is speechSynthesis's voices (loaded
+# at run time: without it pages list none).
+DEB_RECOMMENDS="gstreamer1.0-libav, gstreamer1.0-pipewire, va-driver-all, xdg-desktop-portal, fonts-noto-color-emoji, libespeak-ng1"
 # Fedora's openh264 plugin comes with a stub library (noopenh264) that decodes
 # nothing; openh264 is Cisco's, from a repository Fedora enables. A recommended
 # package never replaces an installed stub (Workstation has it): docs/linux.md.
@@ -71,7 +72,7 @@ DEB_RECOMMENDS="gstreamer1.0-libav, gstreamer1.0-pipewire, va-driver-all, xdg-de
 # on Fedora 45 mesa-dri-drivers provides mesa-va-drivers) and Intel's
 # (Fedora's own build, x86 only: dnf skips a recommended package it lacks).
 RPM_REQUIRES="bubblewrap xdg-dbus-proxy glib-networking ca-certificates gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free"
-RPM_RECOMMENDS="gstreamer1-plugin-libav gstreamer1-plugin-openh264 openh264 mesa-va-drivers libva-intel-media-driver xdg-desktop-portal google-noto-color-emoji-fonts"
+RPM_RECOMMENDS="gstreamer1-plugin-libav gstreamer1-plugin-openh264 openh264 mesa-va-drivers libva-intel-media-driver xdg-desktop-portal google-noto-color-emoji-fonts espeak-ng"
 # Minimum versions: what the build container links (Dockerfile).
 declare -A DEB_MIN=([libgtk-4-1]=4.14 [libadwaita-1-0]=1.5 [libgstreamer1.0-0]=1.24 [libglib2.0-0t64]=2.80
     [libstdc++6]=14 [libsoup-3.0-0]=3.4)

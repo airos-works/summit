@@ -206,6 +206,7 @@ void showPreferences(QWidget* parent)
     auto* developer = new QGroupBox(QStringLiteral("Developer"), dialog);
     auto* developerForm = new QFormLayout(developer);
     developerForm->addRow(developerModeBox(developer));
+    developerForm->addRow(summit::kde::automationBox(developer));
     layout->addWidget(developer);
     layout->addWidget(summit::kde::mcpGroup(dialog));
 
@@ -335,6 +336,7 @@ int main(int argc, char** argv)
     summit::desktop::GateSandboxSwitches(argc, argv);
     // --profile=ID (#157): that profile's folders and D-Bus name.
     summit::desktop::TakeProfileArgument(argc, argv);
+    summit::desktop::TakeAutomationArgument(argc, argv);
     // --new-window and --private-window (the desktop entry's actions).
     bool newWindowAsked = false, privateWindowAsked = false;
     // --app=ID (an installed web app's launcher, #75).
@@ -357,7 +359,9 @@ int main(int argc, char** argv)
 
     // Launched again: the running Summit opens the window (or the
     // addresses), and this process ends. The actions are the running one's.
-    auto* application = g_application_new(summit::desktop::ApplicationID().c_str(), G_APPLICATION_HANDLES_OPEN);
+    // Under WebDriver: a browser of its own, never the running one's.
+    auto* application = g_application_new(summit::desktop::ApplicationID().c_str(),
+        static_cast<GApplicationFlags>(G_APPLICATION_HANDLES_OPEN | (summit::desktop::AutomationRequested() ? G_APPLICATION_NON_UNIQUE : 0)));
     for (const char* name : { "new-window", "new-private-window" }) {
         auto* action = g_simple_action_new(name, nullptr);
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, gpointer) {
@@ -517,7 +521,11 @@ int main(int argc, char** argv)
         if (url.isValid())
             urls.push_back(url.toString(QUrl::FullyEncoded).toStdString());
     }
-    if (!webApp.empty())
+    if (Browser::shared().automation()) {
+        // WebDriver's sessions open the windows (as air/OS's); Summit runs
+        // on without any until the driver ends it.
+        QApplication::setQuitOnLastWindowClosed(false);
+    } else if (!webApp.empty())
         openWebApp(webApp); // started for a web app: only its window
     else if (privateWindowAsked)
         newWindow(true);

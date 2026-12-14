@@ -80,6 +80,15 @@ error event. air/OS images don't ship an engine yet: airos-works/haiku#52
 (`pkgman install espeak` adds one). `SUMMIT_SPEECH_LIBRARY` names another
 library file; `SUMMIT_SPEECH_TRACE=1` logs to stderr.
 
+On Linux the same synthesizer is `platform/wpe/PlatformSpeechSynthesizerSummitWPE.cpp`
+(`USE_SUMMIT_ESPEAK`, chosen by `SUMMIT_LINUX` in `OptionsWPE.cmake` instead
+of WPE's Flite or Spiel): WPE speaks in the web process, so a GStreamer
+pipeline there (`appsrc` into the platform audio sink media plays to) takes
+the place of the `BSoundPlayer`, and the end is reported a third of a second
+after the last sample, once the sink has played what it holds. The packages
+recommend eSpeak NG (`libespeak-ng1`, Fedora's `espeak-ng`); the menus are as
+air/OS's (GNOME: menu › Speech; KDE: Edit › Speech; Speak on a selection).
+
 ## Speech recognition (#159)
 
 `webkitSpeechRecognition`, on air/OS's Neural Kit: a Whisper model the system

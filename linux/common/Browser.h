@@ -259,6 +259,16 @@ struct PermissionPrompt {
 };
 
 // What was under the pointer when the page's context menu opened.
+// Share (summit#145), as air/OS's: File › Share… (the page, request 0) or a
+// page's navigator.share() (the engine's request, answered once).
+struct ShareRequest {
+    uint64_t tab = 0;
+    uint64_t request = 0;
+    std::string title, text, url;
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> files;
+    bool answered = false;
+};
+
 struct ContextMenuInfo {
     Tab* tab;
     std::string linkUrl, linkText, imageUrl, mediaUrl, selectedText;
@@ -335,6 +345,11 @@ public:
     // An extension asks to raise the window, change its state ("normal",
     // "minimized", "maximized", "fullscreen") or size (NaN: keep).
     virtual void presentWindow() { }
+    // The share menu at the pointer: Copy Link, Copy Text, E-mail…, Save
+    // Files to Downloads (ShareRequest's choices); the interface copies, or
+    // calls Browser::shareChosen, and answers with Browser::answerShare when
+    // the menu goes without a choice. Without one, nothing is shared.
+    virtual bool showShareMenu(std::shared_ptr<ShareRequest>) { return false; }
     // Lock Private Windows (#430): a locked window is hidden until unlocked.
     virtual void setLocked(bool) { }
     virtual void setWindowState(const std::string&) { }
@@ -589,6 +604,10 @@ void GateSandboxSwitches(int& argc, char** argv);
 // the profile's D-Bus name keeps one process per profile, a second start
 // handing its windows to the first.
 void TakeProfileArgument(int& argc, char** argv);
+// --automation (WebDriver, docs/linux.md "WebDriver"): takes it from the
+// arguments; AutomationRequested() says whether it was there.
+void TakeAutomationArgument(int& argc, char** argv);
+bool AutomationRequested();
 // This process's profile ("default" without --profile) and its D-Bus name
 // (works.airos.Summit, works.airos.Summit.Profile_<id> for the others).
 const std::string& CurrentProfileID();
@@ -652,6 +671,23 @@ public:
     // or takes it away); Close Them ends them. They lock after Preferences'
     // minutes without input in Summit's windows (noteInput) and when the
     // desktop's screen saver starts, and close after the longer time.
+    // Share (summit#145): File › Share… for the tab's page; a choice of the
+    // share menu ("email", "files"; "link" and "text" are the interface's
+    // copies) and the page's answer (once; File › Share… has none).
+    void sharePage(Tab&);
+    void shareChosen(const std::shared_ptr<ShareRequest>&, const std::string& action);
+    void answerShare(ShareRequest&, bool shared);
+    void watchShares(Tab&);
+    // Remote automation (WebDriver), as air/OS's --automation: on when
+    // started with --automation and allowed (a profile of its own, or
+    // Preferences › Developer). Its sessions open windows of their own,
+    // whose pages the driver controls; no session is restored or saved and
+    // no content blocker runs (test pages load as written).
+    bool automation() const { return fAutomation; }
+    // A session's new page: in a new window, or a tab of the window it uses.
+    WebKitWebView* automationView(bool asTab);
+    // The driver switched to view's page: its tab selected, its window in front.
+    void switchToAutomationView(WebKitWebView*);
     void lockPrivateWindows();
     void unlockPrivateWindows(bool close);
     bool privateWindowsLocked() const { return fPrivateLocked; }
@@ -810,7 +846,9 @@ public:
 
     // The once-a-day update check (#481), when Preferences allow it; now:
     // at once (Help › Check for Updates).
-    void checkForUpdates(bool now = false);
+    // asker: the window whose Check for Updates… asked (as air/OS's menu
+    // item): it is told the outcome, up to date or not checked too.
+    void checkForUpdates(bool now = false, Window* asker = nullptr);
     WPEDisplay* display() const { return fDisplay; }
 
     // Settings shown in Preferences (profile fields) applied to every page.
@@ -1011,7 +1049,7 @@ public:
     Extensions& extensions() { return *fExtensions; }
     // A page with the normal session that is not a tab's (a popup's, a placeholder).
     // in: a session of the caller's (an off-the-record visit's, #345).
-    WebKitWebView* makeView(bool isPrivate, bool tor = false, uint32_t container = 0, WebKitNetworkSession* in = nullptr);
+    WebKitWebView* makeView(bool isPrivate, bool tor = false, uint32_t container = 0, WebKitNetworkSession* in = nullptr, bool tabPage = false);
     // The tab gets a placeholder page while it has no page (Extensions::syncTabs).
     void ensurePlaceholder(Tab&);
 
@@ -1095,6 +1133,8 @@ private:
     // visited normally since Summit started, and the visits there are.
     void loadOffTheRecordSites();
     void watchPrivateLock();
+    void startAutomation();
+    bool fAutomation = false;
     void privateLockPulse();
     bool fPrivateLocked = false;
     int64_t fLastInput = 0;
@@ -1157,7 +1197,10 @@ private:
     void tabsChanged();
     // The pages' settings; those of the sites whose scripts are off (the
     // shield) differ in that only.
-    WebKitSettings* settings(bool scriptsOff = false);
+    // The pages' settings: the shield's Block scripts has its own, and
+    // private windows theirs (no preloading, their WebRTC policy).
+    WebKitSettings* settings(bool scriptsOff = false, bool isPrivate = false);
+    bool isPageSettings(WebKitSettings*) const;
     // Hardened mode's choices (#456) given to the session, and to both
     // sessions again after a change (sites no longer chosen are forgotten).
     void giveHardened(WebKitNetworkSession*, bool raiseOnly = false);
@@ -1202,6 +1245,8 @@ private:
     WebKitNetworkSession* fPrivateSession = nullptr;
     WebKitSettings* fSettings = nullptr;
     WebKitSettings* fScriptsOffSettings = nullptr;
+    WebKitSettings* fPrivateSettings = nullptr;
+    WebKitSettings* fPrivateScriptsOffSettings = nullptr;
     std::vector<std::unique_ptr<Window>> fWindows;
     std::vector<std::unique_ptr<PermissionPrompt>> fPrompts;
     uint64_t fNextTabId = 1;

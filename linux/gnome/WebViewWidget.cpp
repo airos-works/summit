@@ -1192,6 +1192,10 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
     case GDK_BUTTON_RELEASE: {
         if (!eventPosition(widget, event, &x, &y))
             return FALSE;
+        // Where menus open (summit_web_view_widget_get_pointer): a tap or a
+        // click with no motion before it is there too.
+        widget->lastX = x;
+        widget->lastY = y;
         guint button = gdk_button_event_get_button(event);
         // Button 8 and 9 (side buttons) go back and forward in the shell.
         if (button > 7)
