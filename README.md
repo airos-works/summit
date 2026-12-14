@@ -102,13 +102,13 @@ Install the engine package and an interface together, for example
 <!-- summit-android:builds:start -->
 ## Latest Android build
 
-Built automatically by CI from commit `84247b5` on 2026-12-13 ([all files](https://github.com/airos-works/summit/releases/tag/latest-android)).
+Built automatically by CI from commit `b309b64` on 2026-12-14 ([all files](https://github.com/airos-works/summit/releases/tag/latest-android)).
 
 | APK | For |
 |---|---|
-| [summit-0.1.0.git20261213.0710-universal.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261213.0710-universal.apk) | Every Android 13+ device (all ABIs) |
-| [summit-0.1.0.git20261213.0710-arm64-v8a.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261213.0710-arm64-v8a.apk) | ARM64 phones and tablets |
-| [summit-0.1.0.git20261213.0710-x86_64.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261213.0710-x86_64.apk) | x86_64 emulators and Chromebooks |
+| [summit-0.1.0.git20261214.0748-universal.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261214.0748-universal.apk) | Every Android 13+ device (all ABIs) |
+| [summit-0.1.0.git20261214.0748-arm64-v8a.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261214.0748-arm64-v8a.apk) | ARM64 phones and tablets |
+| [summit-0.1.0.git20261214.0748-x86_64.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261214.0748-x86_64.apk) | x86_64 emulators and Chromebooks |
 
 Open the APK on the device and allow installing from that app, or `adb install summit-*-universal.apk` ([Summit for Android](docs/android.md)).
 <!-- summit-android:builds:end -->
