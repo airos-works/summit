@@ -17,6 +17,9 @@ void AddProfilesGroup(AdwPreferencesPage*);
 // Preferences › General › Translation: the language pages go to, and
 // whether they are offered (#334).
 void AddTranslationGroup(AdwPreferencesPage*);
+// Preferences › Privacy › Passwords: the saved accounts, Import, Export,
+// Check Passwords (#487, as air/OS's).
+void AddPasswordsGroup(AdwPreferencesPage*);
 // Preferences › Privacy › AutoFill: addresses and form history (#149).
 void AddAutoFillGroup(AdwPreferencesPage*);
 // Preferences › Privacy › Tor: bridges for Tor windows (#556, #332).

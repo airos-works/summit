@@ -3,11 +3,23 @@
 #include "Browser.h"
 #include "Protections.h"
 #include "Secrets.h"
+#include "core/ExtensionPrivacy.h"
+#include "core/NetworkSettings.h"
+#include "core/PasswordHealth.h"
 
+#include <curl/curl.h>
+#include <fcntl.h>
 #include <nlohmann/json.hpp>
+#include <openssl/crypto.h>
+#include <openssl/sha.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <fstream>
+#include <map>
 #include <sstream>
+#include <thread>
 
 namespace summit::desktop {
 
@@ -263,6 +275,11 @@ void Passwords::submitted(Tab& tab)
     }
     if (password.empty())
         return;
+    // Preferences' "Offer to save passwords" (or an extension's
+    // privacy.services.passwordSavingEnabled), and "Never for This Site".
+    const auto& profile = fBrowser.profile();
+    if (!summit::SavePasswordsInForce(profile, false) || profile.passwordNever.contains(form.origin))
+        return;
     const uint64_t tabId = tab.id();
     const std::string origin = form.origin, host = form.host;
     LookUpFormLogins(origin, [this, tabId, origin, host, user, password](std::vector<FormLogin> logins, bool available) {
@@ -281,9 +298,13 @@ void Passwords::submitted(Tab& tab)
             Tab* tab = window->find(tabId);
             if (!tab || !window->delegate())
                 continue;
-            PasswordSaveOffer offer { host, user, update, [origin, user, password](bool save) {
-                if (save)
+            PasswordSaveOffer offer { host, user, update, [browser = &fBrowser, origin, user, password](PasswordAnswer answer) {
+                if (answer == PasswordAnswer::Save)
                     SaveFormLogin(origin, { user, password });
+                else if (answer == PasswordAnswer::Never) {
+                    browser->profile().passwordNever.insert(origin);
+                    browser->saveSoon();
+                }
             } };
             window->delegate()->offerToSavePassword(offer);
             return;
@@ -352,6 +373,297 @@ void Passwords::pageChanged(Tab& tab)
     fForms.erase(it);
     if (hadAccounts)
         changed(tab);
+}
+
+std::vector<std::vector<std::string>> ParsePasswordsCSV(const std::string& text)
+{
+    std::vector<std::vector<std::string>> rows(1);
+    std::string field;
+    bool quoted = false, any = false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char character = text[i];
+        if (quoted) {
+            if (character == '"' && i + 1 < text.size() && text[i + 1] == '"') {
+                field += '"';
+                ++i;
+            } else if (character == '"')
+                quoted = false;
+            else
+                field += character;
+        } else if (character == '"') {
+            quoted = true;
+            any = true;
+        } else if (character == ',') {
+            rows.back().push_back(field);
+            field.clear();
+            any = true;
+        } else if (character == '\n' || character == '\r') {
+            if (character == '\r' && i + 1 < text.size() && text[i + 1] == '\n')
+                ++i;
+            if (any || !field.empty())
+                rows.back().push_back(field);
+            field.clear();
+            any = false;
+            rows.emplace_back();
+        } else {
+            field += character;
+            any = true;
+        }
+    }
+    if (any || !field.empty())
+        rows.back().push_back(field);
+    std::erase_if(rows, [](const std::vector<std::string>& row) { return row.empty(); });
+    return rows;
+}
+
+std::string PasswordOrigin(const std::string& url)
+{
+    GUri* uri = g_uri_parse(url.c_str(), G_URI_FLAGS_NONE, nullptr);
+    if (!uri)
+        return { };
+    // GUri gives the scheme in lower case.
+    const std::string scheme = g_uri_get_scheme(uri) ? g_uri_get_scheme(uri) : "";
+    std::string host = g_uri_get_host(uri) ? g_uri_get_host(uri) : "";
+    const int port = g_uri_get_port(uri);
+    g_uri_unref(uri);
+    if ((scheme != "https" && scheme != "http") || host.empty())
+        return { };
+    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return std::tolower(c); });
+    if (host.find(':') != std::string::npos && host.front() != '[')
+        host = "[" + host + "]";
+    std::string origin = scheme + "://" + host;
+    if (port > 0 && port != (scheme == "https" ? 443 : 80))
+        origin += ":" + std::to_string(port);
+    return origin;
+}
+
+namespace {
+
+std::string CSVField(const std::string& value)
+{
+    if (value.find_first_of(",\"\r\n") == std::string::npos)
+        return value;
+    std::string quoted = "\"";
+    for (char character : value) {
+        if (character == '"')
+            quoted += '"';
+        quoted += character;
+    }
+    return quoted + "\"";
+}
+
+void Cleanse(std::vector<SavedFormLogin>& logins)
+{
+    for (auto& login : logins)
+        OPENSSL_cleanse(login.password.data(), login.password.size());
+}
+
+// work() in a thread, done(its text) on the main loop.
+void ReportInBackground(std::function<std::string()> work, std::function<void(std::string)> done)
+{
+    struct Job {
+        std::function<void(std::string)> done;
+        std::string text;
+    };
+    auto* job = new Job { std::move(done), { } };
+    std::thread([work = std::move(work), job] {
+        job->text = work();
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<Job> job(static_cast<Job*>(data));
+            job->done(std::move(job->text));
+        }, job);
+    }).detach();
+}
+
+std::string Label(const SavedFormLogin& login)
+{
+    std::string site = login.origin;
+    if (site.starts_with("https://"))
+        site.erase(0, 8);
+    return site + (login.user.empty() ? "" : " (" + login.user + ")");
+}
+
+} // namespace
+
+void ExportPasswords(const std::string& path, std::function<void(std::string)> done)
+{
+    ListFormLogins([path, done = std::move(done)](std::vector<SavedFormLogin> logins, bool available) mutable {
+        if (!available) {
+            done("Summit could not read the keyring.");
+            return;
+        }
+        ReportInBackground([path, logins = std::move(logins)]() mutable {
+            std::string csv = "url,username,password\n";
+            for (const auto& login : logins)
+                csv += CSVField(login.origin) + ',' + CSVField(login.user) + ',' + CSVField(login.password) + '\n';
+            Cleanse(logins);
+            // Readable by the user only, before anything is in it.
+            const int file = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+            bool written = file >= 0 && fchmod(file, 0600) == 0;
+            for (size_t offset = 0; written && offset < csv.size();) {
+                const ssize_t wrote = write(file, csv.data() + offset, csv.size() - offset);
+                if (wrote <= 0)
+                    written = false;
+                else
+                    offset += static_cast<size_t>(wrote);
+            }
+            if (file >= 0 && close(file) != 0)
+                written = false;
+            OPENSSL_cleanse(csv.data(), csv.size());
+            if (!written)
+                return std::string("The file could not be written.");
+            const size_t count = logins.size();
+            return "Exported " + std::to_string(count) + (count == 1 ? " account." : " accounts.");
+        }, std::move(done));
+    });
+}
+
+void ImportPasswords(const std::string& path, std::function<void(std::string)> done)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    std::string contents = text.str();
+    const auto rows = ParsePasswordsCSV(contents);
+    OPENSSL_cleanse(contents.data(), contents.size());
+    if (rows.empty()) {
+        done("The file is empty.");
+        return;
+    }
+    // Firefox: "url","username","password",...; Chrome: name,url,username,password.
+    size_t urlColumn = 0, userColumn = 1, passwordColumn = 2;
+    const auto& header = rows.front();
+    for (size_t i = 0; i < header.size(); ++i) {
+        if (header[i] == "url" || header[i] == "origin")
+            urlColumn = i;
+        else if (header[i] == "username" || header[i] == "login")
+            userColumn = i;
+        else if (header[i] == "password")
+            passwordColumn = i;
+    }
+    std::vector<SavedFormLogin> logins;
+    for (size_t row = 1; row < rows.size(); ++row) {
+        const auto& fields = rows[row];
+        if (fields.size() <= std::max({ urlColumn, userColumn, passwordColumn }))
+            continue;
+        const auto origin = PasswordOrigin(fields[urlColumn]);
+        if (!origin.empty() && !fields[passwordColumn].empty())
+            logins.push_back({ origin, fields[userColumn], fields[passwordColumn] });
+    }
+    if (logins.empty()) {
+        done("No accounts were found in the file.");
+        return;
+    }
+    SaveFormLogins(std::move(logins), [done = std::move(done)](size_t saved) {
+        done(saved ? "Imported " + std::to_string(saved) + (saved == 1 ? " account." : " accounts.")
+                   : std::string("Nothing new was found in the file, or the keyring could not be written."));
+    });
+}
+
+void CheckPasswords(bool breaches, std::function<void(std::string)> done)
+{
+    ListFormLogins([breaches, done = std::move(done)](std::vector<SavedFormLogin> logins, bool available) mutable {
+        if (!available) {
+            done("Summit could not read the keyring.");
+            return;
+        }
+        ReportInBackground([breaches, logins = std::move(logins)]() mutable {
+            std::map<std::string, std::vector<std::string>> byPassword;
+            std::vector<std::string> weak;
+            for (const auto& login : logins) {
+                if (login.password.empty())
+                    continue;
+                byPassword[login.password].push_back(Label(login));
+                if (summit::WeakPassword(login.password))
+                    weak.push_back(Label(login));
+            }
+            std::vector<std::string> reused, breached;
+            std::string error;
+            for (const auto& [password, labels] : byPassword) {
+                if (labels.size() > 1)
+                    reused.insert(reused.end(), labels.begin(), labels.end());
+                if (!breaches || !error.empty())
+                    continue;
+                unsigned char digest[SHA_DIGEST_LENGTH];
+                SHA1(reinterpret_cast<const unsigned char*>(password.data()), password.size(), digest);
+                static constexpr char hex[] = "0123456789ABCDEF";
+                std::string sha1;
+                for (unsigned char byte : digest) {
+                    sha1 += hex[byte >> 4];
+                    sha1 += hex[byte & 15];
+                }
+                const std::string url = "https://api.pwnedpasswords.com/range/" + sha1.substr(0, 5);
+                std::string body;
+                std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+                if (!curl) {
+                    error = "libcurl did not start";
+                    continue;
+                }
+                CURL* handle = curl.get();
+                curl_slist* headers = curl_slist_append(nullptr, "Add-Padding: true");
+                curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
+                summit::network::ApplyToCurl(handle, url);
+                curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
+                curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
+                // Summit's libcurl has no bundle path: the distribution's roots.
+                for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                         "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem" }) {
+                    if (access(bundle, R_OK) == 0) {
+                        curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
+                        break;
+                    }
+                }
+                curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
+                curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
+                curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
+                curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
+                curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, +[](char* data, size_t size, size_t count, void* out) {
+                    auto* text = static_cast<std::string*>(out);
+                    if (text->size() < 4 * 1024 * 1024)
+                        text->append(data, size * count);
+                    return size * count;
+                });
+                curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
+                const CURLcode result = curl_easy_perform(handle);
+                long status = 0;
+                curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+                curl_slist_free_all(headers);
+                if (result != CURLE_OK || status != 200) {
+                    error = result != CURLE_OK ? curl_easy_strerror(result) : "the server answered " + std::to_string(status);
+                    continue;
+                }
+                if (const unsigned long count = summit::BreachCount(body, sha1)) {
+                    for (const auto& label : labels)
+                        breached.push_back(label + ", seen " + std::to_string(count) + " times");
+                }
+            }
+            Cleanse(logins);
+            std::string text;
+            auto section = [&](const char* title, const std::vector<std::string>& labels) {
+                if (labels.empty())
+                    return;
+                text += std::string(title) + "\n";
+                for (size_t i = 0; i < labels.size() && i < 12; ++i)
+                    text += "  \u2022 " + labels[i] + "\n";
+                if (labels.size() > 12)
+                    text += "  and " + std::to_string(labels.size() - 12) + " more\n";
+                text += "\n";
+            };
+            section("Found in data breaches (change these first):", breached);
+            section("Used on more than one site:", reused);
+            section("Weak (easy to guess):", weak);
+            if (text.empty()) {
+                text = logins.empty() ? "No passwords are saved."
+                                      : "No weak or reused passwords were found"
+                        + std::string(breaches && error.empty() ? ", and none is known from a data breach." : ".");
+            }
+            if (breaches && !error.empty())
+                text += "\nThe breach check did not finish: " + error + ".";
+            while (!text.empty() && text.back() == '\n')
+                text.pop_back();
+            return text;
+        }, std::move(done));
+    });
 }
 
 } // namespace summit::desktop

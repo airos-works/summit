@@ -313,6 +313,7 @@ void showPreferences(QWidget* parent)
     privacyForm->addRow(QStringLiteral("Identify as:"), agent);
     privacyLayout->addWidget(privacy);
     privacyLayout->addWidget(protectionPreferences(privacyPage));
+    privacyLayout->addWidget(summit::kde::passwordsGroup(privacyPage));
     privacyLayout->addWidget(summit::kde::autoFillGroup(privacyPage));
     privacyLayout->addWidget(summit::kde::torGroup(privacyPage));
     privacyLayout->addStretch();

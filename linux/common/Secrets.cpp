@@ -1,11 +1,14 @@
 #include "Secrets.h"
 
 #include <dlfcn.h>
-#include <glib.h>
+#include <glib-object.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -40,6 +43,10 @@ struct Library {
     gboolean (*store)(const SecretSchema*, GHashTable*, const char*, const char*, const char*, void*, GError**) = nullptr;
     gboolean (*clear)(const SecretSchema*, GHashTable*, void*, GError**) = nullptr;
     void (*free)(char*) = nullptr;
+    // libsecret 0.19 and later: listing a schema's items (Preferences'
+    // saved passwords).
+    GList* (*search)(const SecretSchema*, GHashTable*, int flags, void*, GError**) = nullptr;
+    GHashTable* (*attributesOf)(void* retrievable) = nullptr;
     bool loaded() const { return lookup && store && clear && free; }
 };
 
@@ -52,6 +59,8 @@ const Library& library()
             l.store = reinterpret_cast<decltype(l.store)>(dlsym(handle, "secret_password_storev_sync"));
             l.clear = reinterpret_cast<decltype(l.clear)>(dlsym(handle, "secret_password_clearv_sync"));
             l.free = reinterpret_cast<decltype(l.free)>(dlsym(handle, "secret_password_free"));
+            l.search = reinterpret_cast<decltype(l.search)>(dlsym(handle, "secret_password_searchv_sync"));
+            l.attributesOf = reinterpret_cast<decltype(l.attributesOf)>(dlsym(handle, "secret_retrievable_get_attributes"));
         }
         return l;
     }();
@@ -164,6 +173,64 @@ std::vector<FormLogin> ReadFormLogins(const std::string& origin, bool& available
     return logins;
 }
 
+// In the background thread: the origin's accounts, or none (the item goes).
+bool WriteFormLogins(const std::string& origin, const std::vector<FormLogin>& logins)
+{
+    GHashTable* attributes = FormAttributes(origin);
+    GError* error = nullptr;
+    if (logins.empty())
+        library().clear(&kFormSchema, attributes, nullptr, &error);
+    else {
+        nlohmann::json list = nlohmann::json::array();
+        for (const auto& saved : logins)
+            list.push_back({ { "user", saved.user }, { "password", saved.password } });
+        std::string label = "Summit: " + origin;
+        std::string secret = list.dump();
+        library().store(&kFormSchema, attributes, nullptr, label.c_str(), secret.c_str(), nullptr, &error);
+        std::fill(secret.begin(), secret.end(), '\0');
+    }
+    const bool written = !error;
+    if (error)
+        g_message("Summit: the keyring: %s", error->message);
+    g_clear_error(&error);
+    g_hash_table_unref(attributes);
+    return written;
+}
+
+// Adds the account, or gives the same user's account its password; false
+// when it was saved already.
+bool Merge(std::vector<FormLogin>& logins, const FormLogin& login)
+{
+    for (auto& saved : logins) {
+        if (saved.user == login.user) {
+            if (saved.password == login.password)
+                return false;
+            saved.password = login.password;
+            return true;
+        }
+    }
+    logins.push_back(login);
+    return true;
+}
+
+// work() in a thread of its own, then answer(its result) on the main loop.
+template<typename T>
+void RunInBackground(std::function<T()> work, std::function<void(T)> answer)
+{
+    struct Job {
+        std::function<void(T)> answer;
+        T result;
+    };
+    auto* job = new Job { std::move(answer), T() };
+    std::thread([work = std::move(work), job] {
+        job->result = work();
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<Job> job(static_cast<Job*>(data));
+            job->answer(std::move(job->result));
+        }, job);
+    }).detach();
+}
+
 } // namespace
 
 void LookUpFormLogins(const std::string& origin, std::function<void(std::vector<FormLogin>, bool available)> answer)
@@ -198,29 +265,97 @@ void SaveFormLogin(const std::string& origin, const FormLogin& login)
         std::lock_guard lock(gFormMutex);
         bool available = false;
         auto logins = ReadFormLogins(origin, available);
-        if (!available)
-            return;
-        bool replaced = false;
-        for (auto& saved : logins) {
-            if (saved.user == login.user) {
-                saved.password = login.password;
-                replaced = true;
+        if (available && Merge(logins, login))
+            WriteFormLogins(origin, logins);
+    }).detach();
+}
+
+void ListFormLogins(std::function<void(std::vector<SavedFormLogin>, bool available)> answer)
+{
+    if (!SecretsAvailable() || !library().search || !library().attributesOf) {
+        answer({ }, false);
+        return;
+    }
+    RunInBackground<std::pair<std::vector<SavedFormLogin>, bool>>([] {
+        std::lock_guard lock(gFormMutex);
+        std::pair<std::vector<SavedFormLogin>, bool> result { { }, true };
+        GHashTable* none = g_hash_table_new(g_str_hash, g_str_equal);
+        GError* error = nullptr;
+        // SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK.
+        GList* items = library().search(&kFormSchema, none, (1 << 1) | (1 << 2), nullptr, &error);
+        g_hash_table_unref(none);
+        if (error) {
+            g_message("Summit: the keyring: %s", error->message);
+            g_clear_error(&error);
+            result.second = false;
+        }
+        std::set<std::string> origins;
+        for (GList* item = items; item; item = item->next) {
+            if (GHashTable* attributes = library().attributesOf(item->data)) {
+                if (auto* origin = static_cast<const char*>(g_hash_table_lookup(attributes, "origin")); origin && *origin)
+                    origins.insert(origin);
+                g_hash_table_unref(attributes);
             }
         }
-        if (!replaced)
-            logins.push_back(login);
-        nlohmann::json list = nlohmann::json::array();
-        for (const auto& saved : logins)
-            list.push_back({ { "user", saved.user }, { "password", saved.password } });
-        GHashTable* attributes = FormAttributes(origin);
-        GError* error = nullptr;
-        std::string label = "Summit: " + origin;
-        library().store(&kFormSchema, attributes, nullptr, label.c_str(), list.dump().c_str(), nullptr, &error);
-        if (error)
-            g_message("Summit: the keyring: %s", error->message);
-        g_clear_error(&error);
-        g_hash_table_unref(attributes);
-    }).detach();
+        g_list_free_full(items, g_object_unref);
+        for (const auto& origin : origins) {
+            bool available = false;
+            for (auto& login : ReadFormLogins(origin, available))
+                result.first.push_back({ origin, std::move(login.user), std::move(login.password) });
+        }
+        return result;
+    }, [answer = std::move(answer)](std::pair<std::vector<SavedFormLogin>, bool> result) {
+        answer(std::move(result.first), result.second);
+    });
+}
+
+void RemoveFormLogin(const std::string& origin, const std::string& user, std::function<void()> done)
+{
+    if (!SecretsAvailable()) {
+        done();
+        return;
+    }
+    RunInBackground<bool>([origin, user] {
+        std::lock_guard lock(gFormMutex);
+        bool available = false;
+        auto logins = ReadFormLogins(origin, available);
+        if (available && std::erase_if(logins, [&](const FormLogin& saved) { return saved.user == user; }))
+            WriteFormLogins(origin, logins);
+        return true;
+    }, [done = std::move(done)](bool) { done(); });
+}
+
+void SaveFormLogins(std::vector<SavedFormLogin> imported, std::function<void(size_t saved)> done)
+{
+    if (!SecretsAvailable()) {
+        done(0);
+        return;
+    }
+    RunInBackground<size_t>([imported = std::move(imported)] {
+        std::lock_guard lock(gFormMutex);
+        std::map<std::string, std::vector<FormLogin>> byOrigin;
+        for (const auto& login : imported) {
+            if (!login.origin.empty() && !login.password.empty())
+                byOrigin[login.origin].push_back({ login.user, login.password });
+        }
+        size_t saved = 0;
+        for (const auto& [origin, logins] : byOrigin) {
+            bool available = false;
+            auto existing = ReadFormLogins(origin, available);
+            if (!available)
+                break;
+            bool changed = false;
+            for (const auto& login : logins) {
+                if (Merge(existing, login)) {
+                    changed = true;
+                    ++saved;
+                }
+            }
+            if (changed && !WriteFormLogins(origin, existing))
+                break;
+        }
+        return saved;
+    }, std::move(done));
 }
 
 } // namespace summit::desktop

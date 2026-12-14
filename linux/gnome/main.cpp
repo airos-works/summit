@@ -540,6 +540,7 @@ void ShowPreferences(GtkApplication* application)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(security), hardened);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(security));
+    summit::gnome::AddPasswordsGroup(ADW_PREFERENCES_PAGE(privacy));
     summit::gnome::AddAutoFillGroup(ADW_PREFERENCES_PAGE(privacy));
 
     auto* compatibility = adw_preferences_group_new();

@@ -25,12 +25,32 @@ struct FocusMessage;
 
 // A sign-in the person sent that the keyring does not have: the interface
 // asks "Save password for site?" and answers once.
+enum class PasswordAnswer { NotNow, Save, Never };
 struct PasswordSaveOffer {
     std::string site; // the origin's host, to show
     std::string user;
     bool update = false; // the user's other password is saved
-    std::function<void(bool save)> answer;
+    // Never: the origin goes to the profile's passwordNever (Preferences
+    // lists it), and its sign-ins are not offered again.
+    std::function<void(PasswordAnswer)> answer;
 };
+
+// Preferences' saved passwords, as air/OS's (BrowsingPreferences.cpp).
+// Export writes them to a CSV file (url,username,password, as Firefox and
+// Chrome export them) readable by the user only; done says what came of it.
+void ExportPasswords(const std::string& path, std::function<void(std::string message)> done);
+// Imports a Firefox or Chrome CSV export.
+void ImportPasswords(const std::string& path, std::function<void(std::string message)> done);
+// Password health (#423): weak and reused passwords, and with breaches
+// those Have I Been Pwned knows (only 5 characters of each SHA-1 leave the
+// computer). done gets the report.
+void CheckPasswords(bool breaches, std::function<void(std::string report)> done);
+// The CSV's rows (Passwords.cpp, also for tests); quoted fields may hold
+// commas, quotes and line breaks.
+std::vector<std::vector<std::string>> ParsePasswordsCSV(const std::string& text);
+// A URL's origin as Summit keys saved passwords ("https://example.com", a
+// port when not the scheme's own); empty for what is not http(s).
+std::string PasswordOrigin(const std::string& url);
 
 class Passwords {
 public:

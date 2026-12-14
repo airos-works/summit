@@ -6,12 +6,16 @@
 #include "core/AutoFill.h"
 
 #include "common/Browser.h"
+#include "common/Passwords.h"
+#include "common/Secrets.h"
 #include "core/Address.h"
 #include "core/ContentBlockerService.h"
 #include "core/NetworkSettings.h"
 #include "core/Profile.h"
 
+#include <algorithm>
 #include <ctime>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -578,6 +582,260 @@ void FillAddresses(AdwPreferencesGroup* group)
         adw_preferences_group_add(group, row);
         rows->push_back(row);
     }
+}
+namespace {
+
+// Preferences › Privacy › Passwords, as air/OS's (Preferences › Browsing ›
+// Passwords): the switch, the saved accounts (Show, Remove), Import, Export,
+// Check Passwords, and the sites saving was refused for.
+
+// A message in a dialog over the widget's window, if it is still shown.
+void Tell(GtkWidget* widget, const char* heading, const std::string& body)
+{
+    if (!gtk_widget_get_root(widget))
+        return;
+    auto* dialog = adw_alert_dialog_new(heading, body.c_str());
+    adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "close", "_Close");
+    adw_dialog_present(ADW_DIALOG(dialog), widget);
+}
+
+// Calls done(widget, text) later on the main loop, if the widget is still alive.
+std::function<void(std::string)> LaterFor(GtkWidget* widget, void (*done)(GtkWidget*, const std::string&))
+{
+    auto* weak = g_new0(GWeakRef, 1);
+    g_weak_ref_init(weak, widget);
+    auto ref = std::shared_ptr<GWeakRef>(weak, [](GWeakRef* weak) {
+        g_weak_ref_clear(weak);
+        g_free(weak);
+    });
+    return [ref, done](std::string text) {
+        if (auto* widget = static_cast<GtkWidget*>(g_weak_ref_get(ref.get()))) {
+            done(widget, text);
+            g_object_unref(widget);
+        }
+    };
+}
+
+void FillPasswords(AdwPreferencesGroup* group);
+
+void ShowPasswordOf(GtkWidget* button)
+{
+    const std::string origin = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-origin"));
+    const std::string user = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-user"));
+    auto later = LaterFor(button, [](GtkWidget* button, const std::string& text) { Tell(button, "Saved Password", text); });
+    summit::desktop::LookUpFormLogins(origin, [origin, user, later](std::vector<summit::desktop::FormLogin> logins, bool) {
+        for (auto& login : logins) {
+            if (login.user == user) {
+                std::string text = "Site: " + origin + "\nAccount: " + (user.empty() ? "(none)" : user) + "\nPassword: " + login.password;
+                later(text);
+                std::fill(text.begin(), text.end(), '\0');
+            }
+            std::fill(login.password.begin(), login.password.end(), '\0');
+        }
+    });
+}
+
+void RemovePasswordOf(GtkWidget* button, AdwPreferencesGroup* group)
+{
+    const std::string origin = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-origin"));
+    const std::string user = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-user"));
+    gtk_widget_set_sensitive(button, FALSE);
+    auto later = LaterFor(GTK_WIDGET(group), [](GtkWidget* group, const std::string&) { FillPasswords(ADW_PREFERENCES_GROUP(group)); });
+    summit::desktop::RemoveFormLogin(origin, user, [later] { later({ }); });
+}
+
+GtkWidget* PasswordRowButton(GtkWidget* row, const char* icon, const char* tip)
+{
+    auto* button = gtk_button_new_from_icon_name(icon);
+    gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(button, tip);
+    gtk_widget_add_css_class(button, "flat");
+    adw_action_row_add_suffix(ADW_ACTION_ROW(row), button);
+    return button;
+}
+
+void FillPasswords(AdwPreferencesGroup* group)
+{
+    auto* weak = g_new0(GWeakRef, 1);
+    g_weak_ref_init(weak, group);
+    auto ref = std::shared_ptr<GWeakRef>(weak, [](GWeakRef* weak) {
+        g_weak_ref_clear(weak);
+        g_free(weak);
+    });
+    summit::desktop::ListFormLogins([ref](std::vector<summit::desktop::SavedFormLogin> logins, bool available) {
+        auto* object = g_weak_ref_get(ref.get());
+        if (!object)
+            return;
+        auto* group = ADW_PREFERENCES_GROUP(object);
+        RemoveRows(group);
+        auto* rows = static_cast<std::vector<GtkWidget*>*>(g_object_get_data(G_OBJECT(group), "summit-rows"));
+        auto add = [&](GtkWidget* row) {
+            adw_preferences_group_add(group, row);
+            rows->push_back(row);
+        };
+        if (!available || logins.empty()) {
+            auto* row = adw_action_row_new();
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), available ? "No password is saved" : "No keyring");
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row), available
+                    ? "Signing in to a site offers to save its password."
+                    : "Summit keeps passwords in the desktop's Secret Service (GNOME Keyring or KWallet), which it could not reach.");
+            add(row);
+        }
+        for (auto& login : logins) {
+            auto* row = adw_action_row_new();
+            g_autofree char* title = g_markup_escape_text(login.origin.c_str(), -1);
+            g_autofree char* subtitle = g_markup_escape_text(login.user.empty() ? "(no user name)" : login.user.c_str(), -1);
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
+            std::fill(login.password.begin(), login.password.end(), '\0');
+            for (bool show : { true, false }) {
+                auto* button = (PasswordRowButton(row, show ? "view-reveal-symbolic" : "user-trash-symbolic",
+                    show ? "Show Password" : "Remove"));
+                gtk_accessible_update_property(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                    show ? "Show Password" : "Remove", -1);
+                g_object_set_data_full(G_OBJECT(button), "summit-origin", g_strdup(login.origin.c_str()), g_free);
+                g_object_set_data_full(G_OBJECT(button), "summit-user", g_strdup(login.user.c_str()), g_free);
+                if (show)
+                    g_signal_connect(button, "clicked", G_CALLBACK(ShowPasswordOf), nullptr);
+                else
+                    g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
+                        RemovePasswordOf(GTK_WIDGET(button), group);
+                    }), group);
+            }
+            add(row);
+        }
+        // Sites saving was refused for ("Never for This Site").
+        for (const auto& origin : Browser::shared().profile().passwordNever) {
+            auto* row = adw_action_row_new();
+            g_autofree char* title = g_markup_escape_text(origin.c_str(), -1);
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row), "Never saved");
+            auto* button = (PasswordRowButton(row, "user-trash-symbolic", "Offer to save again"));
+            gtk_accessible_update_property(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_PROPERTY_LABEL, "Offer to save again", -1);
+            g_object_set_data_full(G_OBJECT(button), "summit-origin", g_strdup(origin.c_str()), g_free);
+            g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
+                Browser::shared().profile().passwordNever.erase(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-origin")));
+                Browser::shared().saveSoon();
+                g_object_ref(group);
+                g_idle_add_once([](gpointer data) {
+                    FillPasswords(ADW_PREFERENCES_GROUP(data));
+                    g_object_unref(data);
+                }, group);
+            }), group);
+            add(row);
+        }
+        g_object_unref(object);
+    });
+}
+
+void ChoosePasswordsFile(GtkWidget* button, bool save)
+{
+    auto* chooser = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(chooser, save ? "Export Passwords" : "Import Passwords (CSV)");
+    if (save)
+        gtk_file_dialog_set_initial_name(chooser, "Summit passwords.csv");
+    auto* filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "CSV files");
+    gtk_file_filter_add_suffix(filter, "csv");
+    gtk_file_filter_add_mime_type(filter, "text/csv");
+    auto* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+    g_list_store_append(filters, filter);
+    gtk_file_dialog_set_filters(chooser, G_LIST_MODEL(filters));
+    gtk_file_dialog_set_default_filter(chooser, filter);
+    g_object_unref(filters);
+    g_object_unref(filter);
+    g_object_set_data(G_OBJECT(chooser), "summit-save", GINT_TO_POINTER(save));
+    auto* window = GTK_WINDOW(gtk_widget_get_root(button));
+    g_object_ref(button);
+    auto done = [](GObject* source, GAsyncResult* result, gpointer data) {
+        auto* button = GTK_WIDGET(data);
+        auto* chooser = GTK_FILE_DIALOG(source);
+        const bool save = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(chooser), "summit-save"));
+        g_autoptr(GFile) file = save ? gtk_file_dialog_save_finish(chooser, result, nullptr) : gtk_file_dialog_open_finish(chooser, result, nullptr);
+        g_autofree char* path = file ? g_file_get_path(file) : nullptr;
+        if (path) {
+            auto later = LaterFor(button, [](GtkWidget* button, const std::string& text) {
+                Tell(button, "Passwords", text);
+                if (auto* group = g_object_get_data(G_OBJECT(button), "summit-list"))
+                    FillPasswords(ADW_PREFERENCES_GROUP(group));
+            });
+            if (save)
+                summit::desktop::ExportPasswords(path, later);
+            else
+                summit::desktop::ImportPasswords(path, later);
+        }
+        g_object_unref(button);
+    };
+    if (save)
+        gtk_file_dialog_save(chooser, window, nullptr, done, button);
+    else
+        gtk_file_dialog_open(chooser, window, nullptr, done, button);
+    g_object_unref(chooser);
+}
+
+void ExportClicked(GtkButton* button, gpointer)
+{
+    // Warned before anything is written (#421).
+    auto* dialog = adw_alert_dialog_new("Export Passwords?", "The file will hold your saved passwords unencrypted: anyone and "
+        "any program that can read it gets them. Keep it safe, and delete it when you no longer need it.");
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "export", "_Export…", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "export", ADW_RESPONSE_DESTRUCTIVE);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, GtkWidget* button) {
+        if (!g_strcmp0(response, "export"))
+            ChoosePasswordsFile(button, true);
+    }), button);
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+}
+
+void CheckClicked(GtkButton* button, gpointer)
+{
+    auto* dialog = adw_alert_dialog_new("Check Passwords", "Summit looks for weak and reused passwords on this computer.\n\n"
+        "It can also check them against passwords known from data breaches with Have I Been Pwned (haveibeenpwned.com): only "
+        "the first 5 characters of each password's SHA-1 hash are sent, never the password or the site.");
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "here", "Check _Here Only", "breaches",
+        "Also Check _Breaches", nullptr);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, GtkWidget* button) {
+        if (!g_strcmp0(response, "cancel"))
+            return;
+        summit::desktop::CheckPasswords(!g_strcmp0(response, "breaches"),
+            LaterFor(button, [](GtkWidget* button, const std::string& text) { Tell(button, "Check Passwords", text); }));
+    }), button);
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+}
+
+} // namespace
+
+void AddPasswordsGroup(AdwPreferencesPage* page)
+{
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Passwords");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
+        "Saved in the desktop's keyring (GNOME Keyring, KWallet), encrypted and unlocked with your login. Private windows "
+        "fill in but never save.");
+    AddSwitch(ADW_PREFERENCES_GROUP(group), "Offer to save passwords", "After you sign in to a site.", &Profile::savePasswords);
+    auto* buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_margin_top(buttons, 8);
+    auto* importButton = gtk_button_new_with_mnemonic("_Import…");
+    auto* exportButton = gtk_button_new_with_mnemonic("E_xport…");
+    auto* check = gtk_button_new_with_mnemonic("_Check Passwords…");
+    g_signal_connect(importButton, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) { ChoosePasswordsFile(GTK_WIDGET(button), false); }), nullptr);
+    g_signal_connect(exportButton, "clicked", G_CALLBACK(ExportClicked), nullptr);
+    g_signal_connect(check, "clicked", G_CALLBACK(CheckClicked), nullptr);
+    for (auto* button : { importButton, exportButton, check })
+        gtk_box_append(GTK_BOX(buttons), button);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), buttons);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+
+    auto* list = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(list), "Saved passwords");
+    g_object_set_data_full(G_OBJECT(list), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
+        delete static_cast<std::vector<GtkWidget*>*>(data);
+    });
+    g_object_set_data(G_OBJECT(importButton), "summit-list", list);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(list));
+    FillPasswords(ADW_PREFERENCES_GROUP(list));
 }
 
 void AddAutoFillGroup(AdwPreferencesPage* page)

@@ -2612,15 +2612,18 @@ void BrowserWindow::offerToSavePassword(const summit::desktop::PasswordSaveOffer
     box->setInformativeText((offer.user.empty() ? QString() : QStringLiteral("Account: %1\n").arg(qt(offer.user)))
         + QStringLiteral("Summit keeps it in your keyring, encrypted, and fills it when you choose the key in the address field."));
     auto* save = box->addButton(offer.update ? QStringLiteral("Update") : QStringLiteral("Save"), QMessageBox::AcceptRole);
+    auto* never = box->addButton(QStringLiteral("Never for This Site"), QMessageBox::DestructiveRole);
     box->addButton(QStringLiteral("Not Now"), QMessageBox::RejectRole);
     box->setDefaultButton(save);
     box->setAttribute(Qt::WA_DeleteOnClose);
-    auto shared = std::make_shared<std::function<void(bool)>>(offer.answer);
-    connect(box, &QMessageBox::finished, this, [box, save, shared](int) {
+    auto shared = std::make_shared<std::function<void(summit::desktop::PasswordAnswer)>>(offer.answer);
+    connect(box, &QMessageBox::finished, this, [box, save, never, shared](int) {
         if (*shared) {
             auto once = std::move(*shared);
             *shared = nullptr;
-            once(box->clickedButton() == save);
+            once(box->clickedButton() == save ? summit::desktop::PasswordAnswer::Save
+                    : box->clickedButton() == never ? summit::desktop::PasswordAnswer::Never
+                                                    : summit::desktop::PasswordAnswer::NotNow);
         }
     });
     box->open();

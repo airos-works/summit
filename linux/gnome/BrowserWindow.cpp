@@ -3056,19 +3056,23 @@ void BrowserWindow::offerToSavePassword(const summit::desktop::PasswordSaveOffer
     const std::string body = (offer.user.empty() ? std::string() : "Account: " + offer.user + "\n")
         + "Summit keeps it in your keyring, encrypted, and fills it when you choose the key in the address field.";
     auto* dialog = adw_alert_dialog_new(heading.c_str(), body.c_str());
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "not-now", "_Not Now", "save", offer.update ? "_Update" : "_Save", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "never", "N_ever for This Site", "not-now", "_Not Now", "save",
+        offer.update ? "_Update" : "_Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "not-now");
-    auto* callback = new std::function<void(bool)>(offer.answer);
+    using Answer = std::function<void(summit::desktop::PasswordAnswer)>;
+    auto* callback = new Answer(offer.answer);
     g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
-        auto& answer = *static_cast<std::function<void(bool)>*>(data);
+        auto& answer = *static_cast<Answer*>(data);
         if (answer) {
             auto once = std::move(answer);
             answer = nullptr;
-            once(!g_strcmp0(response, "save"));
+            once(!g_strcmp0(response, "save") ? summit::desktop::PasswordAnswer::Save
+                    : !g_strcmp0(response, "never") ? summit::desktop::PasswordAnswer::Never
+                                                    : summit::desktop::PasswordAnswer::NotNow);
         }
-    }), callback, [](gpointer data, GClosure*) { delete static_cast<std::function<void(bool)>*>(data); }, GConnectFlags(0));
+    }), callback, [](gpointer data, GClosure*) { delete static_cast<Answer*>(data); }, GConnectFlags(0));
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 

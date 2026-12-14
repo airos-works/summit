@@ -38,4 +38,19 @@ void LookUpFormLogins(const std::string& origin, std::function<void(std::vector<
 // in the background.
 void SaveFormLogin(const std::string& origin, const FormLogin&);
 
+// Preferences' saved passwords (as air/OS's Preferences › Browsing ›
+// Passwords): every account of every origin, sorted by origin, answered on
+// the main loop; available is false when the keyring could not be asked
+// (or libsecret is older than 0.19).
+struct SavedFormLogin {
+    std::string origin, user, password;
+};
+void ListFormLogins(std::function<void(std::vector<SavedFormLogin>, bool available)>);
+// Removes the user's account of the origin (the keyring item goes with its
+// last one), then calls done on the main loop.
+void RemoveFormLogin(const std::string& origin, const std::string& user, std::function<void()> done);
+// Saves accounts (an import), in one pass; done gets how many were new or
+// changed.
+void SaveFormLogins(std::vector<SavedFormLogin>, std::function<void(size_t saved)> done);
+
 } // namespace summit::desktop

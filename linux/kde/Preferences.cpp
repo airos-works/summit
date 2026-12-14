@@ -2,6 +2,8 @@
 // (#483), saved site permissions (#485), the proxy (#484), update checks
 // (#481) and Clear History and Website Data.
 #include "BrowserWindow.h"
+#include "common/Passwords.h"
+#include "common/Secrets.h"
 #include "core/AutoFill.h"
 
 #include "core/Address.h"
@@ -16,7 +18,11 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
+#include <QDir>
 #include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QHeaderView>
+#include <QPointer>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QGuiApplication>
@@ -35,6 +41,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <functional>
 #include <memory>
 
 using summit::desktop::Browser;
@@ -564,6 +571,181 @@ QGroupBox* torGroup(QWidget* parent)
         : tor + (transport.empty() ? " (no lyrebird or obfs4proxy: bridges with a transport need one)" : ", transports: " + transport)), group);
     program->setWordWrap(true);
     form->addRow(QStringLiteral("tor:"), program);
+    return group;
+}
+
+// Preferences › Privacy › Passwords, as air/OS's (Preferences › Browsing ›
+// Passwords): the switch, the saved accounts (Show, Remove), Import, Export,
+// Check Passwords, and the sites saving was refused for.
+QGroupBox* passwordsGroup(QWidget* parent)
+{
+    auto& profile = Browser::shared().profile();
+    auto* group = new QGroupBox(QStringLiteral("Passwords"), parent);
+    auto* layout = new QVBoxLayout(group);
+    auto* text = new QLabel(QStringLiteral("Saved in the desktop's keyring (KWallet, GNOME Keyring), encrypted and unlocked with your "
+                                           "login. Private windows fill in but never save."),
+        group);
+    text->setWordWrap(true);
+    layout->addWidget(text);
+    auto* offer = new QCheckBox(QStringLiteral("Offer to save passwords after you sign in to a site"), group);
+    offer->setChecked(profile.savePasswords);
+    QObject::connect(offer, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().savePasswords = on;
+        Browser::shared().saveSoon();
+    });
+    layout->addWidget(offer);
+    auto* tree = new QTreeWidget(group);
+    tree->setObjectName(QStringLiteral("savedPasswords"));
+    tree->setHeaderLabels({ QStringLiteral("Site"), QStringLiteral("Account") });
+    tree->setRootIsDecorated(false);
+    tree->setMinimumHeight(110);
+    tree->setMaximumHeight(180);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    layout->addWidget(tree);
+    auto* buttons = new QHBoxLayout;
+    auto* importButton = new QPushButton(QStringLiteral("Import…"), group);
+    auto* exportButton = new QPushButton(QStringLiteral("Export…"), group);
+    auto* check = new QPushButton(QStringLiteral("Check Passwords…"), group);
+    auto* show = new QPushButton(QStringLiteral("Show Password…"), group);
+    auto* remove = new QPushButton(QStringLiteral("Remove"), group);
+    show->setEnabled(false);
+    remove->setEnabled(false);
+    // The selected account's buttons, then the list's: two rows, so that a
+    // narrow window keeps them all in sight.
+    buttons->addWidget(show);
+    buttons->addWidget(remove);
+    buttons->addStretch();
+    layout->addLayout(buttons);
+    auto* listButtons = new QHBoxLayout;
+    for (auto* button : { importButton, exportButton, check })
+        listButtons->addWidget(button);
+    listButtons->addStretch();
+    layout->addLayout(listButtons);
+
+    // Rows: data 0 = origin, 1 = user; never-saved sites have kind "never".
+    auto fill = std::make_shared<std::function<void()>>();
+    *fill = [tree, show, remove] {
+        QPointer<QTreeWidget> guard(tree);
+        summit::desktop::ListFormLogins([guard, show, remove](std::vector<summit::desktop::SavedFormLogin> logins, bool available) {
+            if (!guard)
+                return;
+            guard->clear();
+            show->setEnabled(false);
+            remove->setEnabled(false);
+            if (!available || logins.empty()) {
+                auto* item = new QTreeWidgetItem(guard, { available ? QStringLiteral("No password is saved")
+                                                                    : QStringLiteral("No keyring: Summit could not reach the Secret Service") });
+                item->setFlags(Qt::NoItemFlags);
+            }
+            for (auto& login : logins) {
+                auto* item = new QTreeWidgetItem(guard, { qt(login.origin), login.user.empty() ? QStringLiteral("(no user name)") : qt(login.user) });
+                item->setData(0, Qt::UserRole, qt(login.origin));
+                item->setData(1, Qt::UserRole, qt(login.user));
+                std::fill(login.password.begin(), login.password.end(), '\0');
+            }
+            for (const auto& origin : Browser::shared().profile().passwordNever) {
+                auto* item = new QTreeWidgetItem(guard, { qt(origin), QStringLiteral("Never saved") });
+                item->setData(0, Qt::UserRole, qt(origin));
+                item->setData(0, Qt::UserRole + 1, QStringLiteral("never"));
+            }
+        });
+    };
+    (*fill)();
+    QObject::connect(tree, &QTreeWidget::itemSelectionChanged, group, [tree, show, remove] {
+        auto* item = tree->currentItem();
+        const bool any = item && !item->data(0, Qt::UserRole).toString().isEmpty();
+        const bool never = any && item->data(0, Qt::UserRole + 1).toString() == QStringLiteral("never");
+        show->setEnabled(any && !never);
+        remove->setEnabled(any);
+    });
+    QObject::connect(show, &QPushButton::clicked, group, [tree, group] {
+        auto* item = tree->currentItem();
+        if (!item)
+            return;
+        const std::string origin = item->data(0, Qt::UserRole).toString().toStdString();
+        const std::string user = item->data(1, Qt::UserRole).toString().toStdString();
+        QPointer<QGroupBox> guard(group);
+        summit::desktop::LookUpFormLogins(origin, [guard, origin, user](std::vector<summit::desktop::FormLogin> logins, bool) {
+            for (auto& login : logins) {
+                if (guard && login.user == user) {
+                    auto* box = new QMessageBox(QMessageBox::Information, QStringLiteral("Saved Password"),
+                        QStringLiteral("Site: %1\nAccount: %2\nPassword: %3").arg(qt(origin), user.empty() ? QStringLiteral("(none)") : qt(user), qt(login.password)),
+                        QMessageBox::Close, guard->window());
+                    box->setObjectName(QStringLiteral("savedPassword"));
+                    box->setAttribute(Qt::WA_DeleteOnClose);
+                    box->open();
+                }
+                std::fill(login.password.begin(), login.password.end(), '\0');
+            }
+        });
+    });
+    QObject::connect(remove, &QPushButton::clicked, group, [tree, remove, fill] {
+        auto* item = tree->currentItem();
+        if (!item)
+            return;
+        const std::string origin = item->data(0, Qt::UserRole).toString().toStdString();
+        if (item->data(0, Qt::UserRole + 1).toString() == QStringLiteral("never")) {
+            Browser::shared().profile().passwordNever.erase(origin);
+            Browser::shared().saveSoon();
+            (*fill)();
+            return;
+        }
+        remove->setEnabled(false);
+        QPointer<QTreeWidget> guard(tree);
+        summit::desktop::RemoveFormLogin(origin, item->data(1, Qt::UserRole).toString().toStdString(), [guard, fill] {
+            if (guard)
+                (*fill)();
+        });
+    });
+    auto tell = [](QPointer<QGroupBox> guard, const char* title) {
+        return [guard, title](std::string text) {
+            if (!guard)
+                return;
+            auto* box = new QMessageBox(QMessageBox::Information, QString::fromUtf8(title), qt(text), QMessageBox::Close, guard->window());
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->open();
+        };
+    };
+    QObject::connect(importButton, &QPushButton::clicked, group, [group, fill, tell] {
+        const QString path = QFileDialog::getOpenFileName(group->window(), QStringLiteral("Import Passwords (CSV)"), QString(),
+            QStringLiteral("CSV files (*.csv);;All files (*)"));
+        if (path.isEmpty())
+            return;
+        auto report = tell(QPointer<QGroupBox>(group), "Passwords");
+        QPointer<QGroupBox> guard(group);
+        summit::desktop::ImportPasswords(path.toStdString(), [report, guard, fill](std::string text) {
+            report(text);
+            if (guard)
+                (*fill)();
+        });
+    });
+    QObject::connect(exportButton, &QPushButton::clicked, group, [group, tell] {
+        // Warned before anything is written (#421).
+        const auto answer = QMessageBox::warning(group->window(), QStringLiteral("Export Passwords"),
+            QStringLiteral("The file will hold your saved passwords unencrypted: anyone and any program that can read it gets "
+                           "them. Keep it safe, and delete it when you no longer need it."),
+            QMessageBox::Cancel | QMessageBox::Save, QMessageBox::Cancel);
+        if (answer != QMessageBox::Save)
+            return;
+        const QString path = QFileDialog::getSaveFileName(group->window(), QStringLiteral("Export Passwords"),
+            QDir::home().filePath(QStringLiteral("Summit passwords.csv")), QStringLiteral("CSV files (*.csv)"));
+        if (!path.isEmpty())
+            summit::desktop::ExportPasswords(path.toStdString(), tell(QPointer<QGroupBox>(group), "Passwords"));
+    });
+    QObject::connect(check, &QPushButton::clicked, group, [group, tell] {
+        QMessageBox box(QMessageBox::Question, QStringLiteral("Check Passwords"),
+            QStringLiteral("Summit looks for weak and reused passwords on this computer.\n\nIt can also check them against "
+                           "passwords known from data breaches with Have I Been Pwned (haveibeenpwned.com): only the first 5 "
+                           "characters of each password's SHA-1 hash are sent, never the password or the site."),
+            QMessageBox::NoButton, group->window());
+        auto* here = box.addButton(QStringLiteral("Check Here Only"), QMessageBox::AcceptRole);
+        auto* breaches = box.addButton(QStringLiteral("Also Check Breaches"), QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Cancel);
+        box.exec();
+        if (box.clickedButton() != here && box.clickedButton() != breaches)
+            return;
+        summit::desktop::CheckPasswords(box.clickedButton() == breaches, tell(QPointer<QGroupBox>(group), "Check Passwords"));
+    });
     return group;
 }
 

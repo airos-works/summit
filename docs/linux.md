@@ -404,9 +404,20 @@ certificate exceptions and bounce tracking protection.
   focused and accounts saved for its origin, a key appears at the end of the
   address field; choosing an account fills that form's frame only. Private
   windows fill but never save. Without a keyring (no Secret Service) nothing
-  is saved or offered. Not done yet: passkeys and security keys (the WPE
-  engine's WebAuthn coordinator answers every request "not supported"), a list of the saved passwords in Preferences, "Never for This
-  Site" (air/OS's `docs/saved-passwords.md` has both).
+  is saved or offered. The offer also has **Never for This Site** (the
+  profile's `passwordNever`, as air/OS's). Preferences › Privacy ›
+  Passwords, as air/OS's Preferences › Browsing › Passwords: "Offer to save
+  passwords", the saved accounts with Show Password and Remove, the sites
+  saving was refused for, **Import…** (Firefox and Chrome CSV exports),
+  **Export…** (warned first; `url,username,password`, written 0600) and
+  **Check Passwords…** (weak and reused passwords here, and on request Have I
+  Been Pwned's range API: 5 characters of each SHA-1 leave the computer;
+  `src/core/PasswordHealth.cpp`). Listing needs libsecret 0.19 or later.
+  The keyring is the protection at rest: Linux has no primary password of
+  Summit's own. Not done yet: passkeys and security keys (the WPE engine's
+  WebAuthn coordinator answers every request "not supported"). Tests:
+  `kit/ui/steps/pw1.txt`, `pw2.txt`, `pw-kde.txt` (image
+  `summit-uitest:keyring`, with gnome-keyring and secret-tool).
 - **Secure DNS** (#484, Preferences › Network beside the proxy): Off,
   Automatic (when the system's name server is a provider Summit knows;
   systemd-resolved's upstream servers count, not its 127.0.0.53 stub), a

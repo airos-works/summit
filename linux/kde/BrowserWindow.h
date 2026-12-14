@@ -46,6 +46,7 @@ QGroupBox* translationGroup(QWidget* parent);
 // Preferences › General › Debugging Tools: the built-in MCP server (Mcp.h).
 QGroupBox* mcpGroup(QWidget* parent);
 // Preferences › Privacy › AutoFill: addresses and form history (#149).
+QGroupBox* passwordsGroup(QWidget* parent);
 QGroupBox* autoFillGroup(QWidget* parent);
 // Preferences › Privacy › Tor (#556).
 QGroupBox* torGroup(QWidget* parent);
