@@ -15,7 +15,8 @@ mk staple tls-staple.test "tlsfeature=status_request"
 touch index.txt
 printf "V\t300101000000Z\t\t%s\tunknown\t/CN=tls-ok.test\n" $(openssl x509 -in good.pem -noout -serial | cut -d= -f2) >> index.txt
 printf "R\t300101000000Z\t251201000000Z\t%s\tunknown\t/CN=tls-revoked.test\n" $(openssl x509 -in revoked.pem -noout -serial | cut -d= -f2) >> index.txt
-for c in good revoked; do
+printf "V\t300101000000Z\t\t%s\tunknown\t/CN=tls-staple.test\n" $(openssl x509 -in staple.pem -noout -serial | cut -d= -f2) >> index.txt
+for c in good revoked staple; do
   openssl ocsp -issuer ca.pem -cert $c.pem -reqout $c.req -no_nonce 2>/dev/null
   openssl ocsp -index index.txt -rsigner ca.pem -rkey ca.key -CA ca.pem -reqin $c.req -respout $c.ocsp -ndays 7 2>/dev/null
   openssl ocsp -respin $c.ocsp -CAfile ca.pem -issuer ca.pem -cert $c.pem 2>&1 | head -2

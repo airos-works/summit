@@ -118,6 +118,22 @@ cached branch protection flags before reusing a build directory. See
 [compiler hardening](hardening.md#allocator-and-compiler-hardening-457-458)
 for the arm64 interpreter exception and release APK checks.
 
+### Android networking tests
+
+After building the x86_64 dependencies, start an x86_64 emulator and run
+`ANDROID_SERIAL=emulator-5554 tools/android/test-network.sh` with its serial.
+The script needs adb, OpenSSL, Node.js and pkg-config. It uses the NDK from
+Cerbero and local servers on ports 18922–18929. It checks the following
+behaviour in the same shared libraries the APK packages.
+
+- Host-only cookies on a public suffix such as httpbin.org survive a cookie
+  database reopen and stay confined to that host (#574).
+- An asynchronous HTTP/2 connection on its owning context shares one GLib
+  source between socket reads and the idle deadline (#573). The test uses a
+  two-second timeout for the reuse and expiry checks. Summit keeps 115 seconds.
+- A local CA exercises OCSP stapling, must-staple, delivery of TLS SCTs and
+  explicit TLS 1.2 and 1.3 session copies with the global cache disabled (#557).
+
 ### One command, and CI
 
 `tools/android/ci-build-apk.sh [OUT_DIR] [ABI...]` does all of the above from a
