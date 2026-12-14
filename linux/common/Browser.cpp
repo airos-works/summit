@@ -3,6 +3,7 @@
 #include "UpdateCheck.h"
 #include "VideoDrivers.h"
 
+#include "core/BookmarkIO.h"
 #include "core/Address.h"
 #include "core/ContentBlockerService.h"
 #include "core/LoadError.h"
@@ -2953,6 +2954,120 @@ std::pair<size_t, std::string> Browser::bookmarkTabs(const Window& window)
     saveProfile();
     bookmarksEdited();
     return { added, name };
+}
+
+std::string Browser::importBookmarks(const std::string& path)
+{
+    summit::BookmarkImportOptions options;
+    options.sqliteLibrary = "libsqlite3.so.0";
+    summit::ImportedBookmarks imported;
+    std::string error;
+    if (!summit::ReadImport(path, options, imported, error))
+        return error;
+    const std::string folderTitle = "Imported from " + imported.source;
+    const size_t found = summit::CountBookmarks(imported.bookmarks);
+    const auto result = fProfile.bookmarks.Import(imported.bookmarks, folderTitle, std::time(nullptr));
+    bool historyChanged = false;
+    const size_t pages = fProfile.ImportHistory(imported.history, &historyChanged);
+    if (result.Changed() || historyChanged) {
+        saveProfile();
+        bookmarksEdited();
+        if (fPages)
+            fPages->refresh(summit::kHistoryPage);
+    }
+    auto count = [](size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); };
+    std::string text;
+    if (result.added || result.foldersAdded || result.separatorsAdded) {
+        std::string items;
+        auto describe = [&](size_t n, const char* one, const char* many) {
+            if (n) items += (items.empty() ? "" : ", ") + count(n, one, many);
+        };
+        describe(result.added, "bookmark", "bookmarks");
+        describe(result.foldersAdded, "folder", "folders");
+        describe(result.separatorsAdded, "separator", "separators");
+        text = "Imported " + items + " from " + imported.source + " into the folder “" + folderTitle + "” in Other Bookmarks.";
+    } else if (!result.updated && found && result.duplicates == found)
+        text = "Nothing new to import: every bookmark from " + imported.source + " is bookmarked already.";
+    else if (!result.updated && (found || imported.history.empty()))
+        text = "There were no new bookmarks to import from " + imported.source + ".";
+    if (result.updated)
+        text += (text.empty() ? "" : " ") + std::string("Updated bookmark metadata on ") + count(result.updated, "existing item", "existing items") + ".";
+    if (result.unsupported)
+        text += " " + count(result.unsupported, "bookmark", "bookmarks") + " could not be kept: Summit bookmarks web addresses, files, "
+            "javascript: bookmarklets and place: smart folders.";
+    if (result.overLimit)
+        text += " Some items did not fit in Summit's bookmarks.";
+    if (pages)
+        text += (text.empty() ? "" : " ") + std::string("Added ") + count(pages, "page", "pages") + " to History.";
+    else if (historyChanged)
+        text += (text.empty() ? "" : " ") + std::string("Updated visits for pages already in History.");
+    return text;
+}
+
+namespace {
+// The window still open with this id (a file dialog outlives nothing else).
+Window* LiveWindow(Browser& browser, uint64_t id)
+{
+    for (auto& window : browser.windows())
+        if (window->id() == id)
+            return window.get();
+    return nullptr;
+}
+} // namespace
+
+void Browser::openFileIn(Window& window)
+{
+    if (!window.fDelegate)
+        return;
+    const uint64_t id = window.id();
+    window.fDelegate->chooseFile("Open File", false, {}, [this, id](const std::string& path) {
+        auto* window = LiveWindow(*this, id);
+        if (!window || path.empty())
+            return;
+        g_autofree char* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+        if (uri)
+            window->newTab(uri);
+    });
+}
+
+void Browser::importBookmarksIn(Window& window)
+{
+    if (!window.fDelegate)
+        return;
+    const uint64_t id = window.id();
+    window.fDelegate->chooseFile("Import Bookmarks and History", false, {}, [this, id](const std::string& path) {
+        auto* window = LiveWindow(*this, id);
+        if (!window || path.empty())
+            return;
+        const auto message = importBookmarks(path);
+        if (window->fDelegate)
+            window->fDelegate->notice(message);
+    });
+}
+
+void Browser::exportBookmarksIn(Window& window)
+{
+    if (!window.fDelegate)
+        return;
+    const uint64_t id = window.id();
+    window.fDelegate->chooseFile("Export Bookmarks", true, "bookmarks.html", [this, id](const std::string& path) {
+        auto* window = LiveWindow(*this, id);
+        if (!window || path.empty())
+            return;
+        const auto message = exportBookmarks(path);
+        if (window->fDelegate)
+            window->fDelegate->notice(message);
+    });
+}
+
+std::string Browser::exportBookmarks(const std::string& path)
+{
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << summit::WriteNetscapeBookmarks(fProfile.bookmarks);
+    if (!file.flush())
+        return "Could not write " + path + ": " + std::strerror(errno);
+    const size_t count = fProfile.bookmarks.Count();
+    return "Exported " + std::to_string(count) + (count == 1 ? " bookmark" : " bookmarks") + " to " + path + ".";
 }
 
 void Browser::bookmarksEdited(bool byExtension)

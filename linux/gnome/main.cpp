@@ -208,6 +208,8 @@ void Startup(GApplication* application, gpointer)
         // As air/OS's and Firefox's.
         { "win.aid-caret-browsing", { "F7" } },
         { "win.copy-clean-link", { "<Control><Shift>l" } },
+        { "win.open-file", { "<Control>o" } },
+        { "win.close-window", { "<Control><Shift>w" } },
         { "win.stop", { "Escape" } },
     };
     for (const auto& accel : accels)

@@ -778,6 +778,19 @@ public:
     // named after the time, in Other Bookmarks. The number bookmarked and the
     // folder's name; none (no folder) when no page can be bookmarked.
     std::pair<size_t, std::string> bookmarkTabs(const Window&);
+    // As air/OS's File menu: Import Bookmarks and History… reads another
+    // browser's export or profile file (Netscape bookmarks HTML, Chrome's
+    // Bookmarks JSON or History, Firefox's places.sqlite) into "Imported
+    // from <browser>" in Other Bookmarks and History; Export Bookmarks… writes
+    // Netscape bookmarks HTML. What happened, for the user.
+    std::string importBookmarks(const std::string& path);
+    std::string exportBookmarks(const std::string& path);
+    // The File menu's flows for a window: asks for the file (its delegate's
+    // chooseFile), then opens it in a new tab (Open File…) or imports or
+    // exports, telling the user what happened (notice).
+    void openFileIn(Window&);
+    void importBookmarksIn(Window&);
+    void exportBookmarksIn(Window&);
     // The profile's bookmarks were changed (by an interface, or by an
     // extension): windows update, extensions hear of the browser's changes.
     void bookmarksEdited(bool byExtension = false);

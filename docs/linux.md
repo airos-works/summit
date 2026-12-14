@@ -471,6 +471,14 @@ they carry the run's random token and come from the page itself.
   sites allowed.
 - **Keyboard Shortcuts** (GNOME: menu › Keyboard Shortcuts) lists the keys of
   the window's actions.
+- **The File menu's** extras, as air/OS's (GNOME: the main menu; KDE:
+  File): **Open File…** (Ctrl+O, in a new tab), **Import Bookmarks and
+  History…** (`core/BookmarkIO`: Netscape bookmarks HTML from any browser,
+  Chrome's Bookmarks JSON or History, Firefox's places.sqlite, into
+  "Imported from …" in Other Bookmarks, and History), **Export Bookmarks…**
+  (Netscape bookmarks HTML) and **Close Window** (Ctrl+Shift+W). Test:
+  `kit/ui/steps/filemenu.txt` (GNOME: 2 bookmarks and a folder imported and
+  exported, a local file opened, the window closed).
 - **The tab menu** (a right click on a tab), as air/OS's: Reload, Duplicate,
   Pin, Mute, Unload Tab (a tab not on screen lets go of its page and loads it
   again when shown), Forget This Site… (not in private windows), Tile with

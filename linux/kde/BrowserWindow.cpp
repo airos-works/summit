@@ -976,6 +976,7 @@ void BrowserWindow::buildMenus()
                 QMessageBox::warning(this, QStringLiteral("Profiles"), qt(error));
         });
     });
+    add(file, QStringLiteral("&Open File…"), { QKeySequence::Open }, [this] { browser().openFileIn(*m_model); }, "document-open");
     file->addSeparator();
     m_installApp = add(file, QStringLiteral("Install as &App…"), {}, [this] {
         if (auto* tab = selectedTab())
@@ -997,6 +998,10 @@ void BrowserWindow::buildMenus()
             webkit_web_view_evaluate_javascript(tab->view(), "window.print()", -1, nullptr, nullptr, nullptr, nullptr, nullptr);
     }, "document-print");
     file->addSeparator();
+    add(file, QStringLiteral("&Import Bookmarks and History…"), {}, [this] { browser().importBookmarksIn(*m_model); }, "document-import");
+    add(file, QStringLiteral("&Export Bookmarks…"), {}, [this] { browser().exportBookmarksIn(*m_model); }, "document-export");
+    file->addSeparator();
+    add(file, QStringLiteral("Close &Window"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W) }, [this] { close(); }, "window-close");
     add(file, QStringLiteral("&Close Tab"), { QKeySequence(Qt::CTRL | Qt::Key_W), QKeySequence(Qt::CTRL | Qt::Key_F4) }, [this] {
         if (auto* tab = selectedTab())
             m_model->close(*tab);

@@ -399,6 +399,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     if (fModel->isTor())
         g_menu_append(section, "New Tor Connection for This Site", "win.new-tor-connection");
     g_menu_append(section, "Reopen Closed Tab", "win.reopen-tab");
+    g_menu_append(section, "Open File…", "win.open-file");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     section = g_menu_new();
@@ -441,6 +442,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "Extensions", "win.extensions");
     g_menu_append(section, "Privacy Report", "win.privacy-report");
     g_menu_append(section, "Clear History and Website Data…", "app.clear-data");
+    g_menu_append(section, "Import Bookmarks and History…", "win.import-bookmarks");
+    g_menu_append(section, "Export Bookmarks…", "win.export-bookmarks");
     g_menu_append(section, "View Page Source", "win.view-source");
     g_menu_append(section, "Web Inspector", "win.inspector");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
@@ -481,6 +484,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "Preferences", "app.preferences");
     g_menu_append(section, "Keyboard Shortcuts", "win.show-help-overlay");
     g_menu_append(section, "About Summit", "app.about");
+    g_menu_append(section, "Close Window", "win.close-window");
     g_menu_append(section, "Quit", "app.quit");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
@@ -1400,6 +1404,11 @@ void BrowserWindow::installActions()
             }
         } },
         { "downloads", [](BrowserWindow* self, GVariant*) { self->showDownloads(); } },
+        // As air/OS's File menu.
+        { "open-file", [](BrowserWindow* self, GVariant*) { browser().openFileIn(*self->fModel); } },
+        { "close-window", [](BrowserWindow* self, GVariant*) { gtk_window_close(GTK_WINDOW(self->fWindow)); } },
+        { "import-bookmarks", [](BrowserWindow* self, GVariant*) { browser().importBookmarksIn(*self->fModel); } },
+        { "export-bookmarks", [](BrowserWindow* self, GVariant*) { browser().exportBookmarksIn(*self->fModel); } },
         { "history", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kHistoryPage); } },
         { "show-bookmarks", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kBookmarksPage); } },
         { "reading-list", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kReadingListPage); } },
