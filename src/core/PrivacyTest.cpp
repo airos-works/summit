@@ -46,9 +46,20 @@ function fnv(text) { let h = 2166136261; for (let i = 0; i < text.length; ++i) {
 function fonts() {
   const c = document.createElement('canvas').getContext('2d'), found = [];
   const width = font => { c.font = '40px ' + font; return c.measureText('mmmmmmmmmmlli WQ 0123').width; };
-  const bases = ['monospace', 'serif', 'sans-serif'].map(base => [base, width(base)]);
-  for (const name of ['DejaVu Sans', 'DejaVu Sans Mono', 'DejaVu Serif', 'Liberation Sans', 'Arial', 'Ubuntu', 'Cantarell', 'Roboto', 'Bitstream Vera Sans', 'Courier New'])
-    if (bases.some(([base, w]) => width('"' + name + '", ' + base) !== w)) found.push(name);
+  const bases = new Map(['monospace', 'serif', 'sans-serif'].map(base => [base, width(base)]));
+  // Common aliases (#532) should match their generic even with another fallback.
+  // An installed face overriding the alias must still fail the test.
+  const aliases = new Map([['Arial', 'sans-serif'], ['Verdana', 'sans-serif'], ['Tahoma', 'sans-serif'],
+    ['Georgia', 'serif'], ['Courier New', 'monospace']]);
+  const local = ['DejaVu Sans', 'DejaVu Sans Mono', 'DejaVu Serif', 'Liberation Sans', 'Ubuntu', 'Cantarell', 'Roboto', 'Bitstream Vera Sans'];
+  for (const name of [...local, ...aliases.keys()]) {
+    for (const base of bases.keys()) {
+      if (width('"' + name + '", ' + base) !== bases.get(aliases.get(name) ?? base)) {
+        found.push(name);
+        break;
+      }
+    }
+  }
   return found;
 }
 async function fingerprint() {

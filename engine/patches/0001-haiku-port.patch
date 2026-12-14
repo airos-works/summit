@@ -36606,6 +36606,28 @@ index eb1f85397581cba9a4f8075d278786d8d333b970..dc90da176b5582e6a53d198960878654
      using CachedFrameBase::view;
      using CachedFrameBase::url;
      using CachedFrameBase::containsFrame;
+diff --git a/Source/WebCore/html/CanvasBase.cpp b/Source/WebCore/html/CanvasBase.cpp
+index 1e8e8fd3c7da360b99db9b64611ce9696d7b7943..8cf9001acb05b31f615c4602d940266f36ddea9f 100644
+--- a/Source/WebCore/html/CanvasBase.cpp
++++ b/Source/WebCore/html/CanvasBase.cpp
+@@ -90,8 +90,15 @@ RefPtr<ImageBuffer> CanvasBase::makeRenderingResultsAvailable(ShouldApplyPostPro
+         if (RefPtr scriptExecutionContext = canvasBaseScriptExecutionContext())
+             ASSERT(!(scriptExecutionContext->isWorkerGlobalScope() && buffer && buffer->surface() && !buffer->isRemoteImageBufferProxy()), "Worker OffscreenCanvas is backed by a local IOSurface");
+ #endif
+-        if (m_canvasNoiseHashSalt && shouldApplyPostProcessingToDirtyRect == ShouldApplyPostProcessingToDirtyRect::Yes)
+-            m_canvasNoiseInjection.postProcessDirtyCanvasBuffer(buffer.get(), *m_canvasNoiseHashSalt, context->is2d() ? CanvasNoiseInjectionPostProcessArea::DirtyRect : CanvasNoiseInjectionPostProcessArea::FullBuffer);
++        if (m_canvasNoiseHashSalt && shouldApplyPostProcessingToDirtyRect == ShouldApplyPostProcessingToDirtyRect::Yes) {
++            bool useDirtyRect = context->is2d();
++#if USE(SUMMIT)
++            // Offscreen 2D tracks dirty regions too. Processing the full buffer
++            // on each read compounds noise and changes putImageData edits (#565).
++            useDirtyRect |= context->isOffscreen2d();
++#endif
++            m_canvasNoiseInjection.postProcessDirtyCanvasBuffer(buffer.get(), *m_canvasNoiseHashSalt, useDirtyRect ? CanvasNoiseInjectionPostProcessArea::DirtyRect : CanvasNoiseInjectionPostProcessArea::FullBuffer);
++        }
+         return buffer;
+     }
+     if (!validateArea())
 diff --git a/Source/WebCore/html/CanvasBase.h b/Source/WebCore/html/CanvasBase.h
 index cc3d5d80a5b71f4e5a650878d09d83e009b90385..464a3d92feb533d6eee5dbf1d4ba03358be4262b 100644
 --- a/Source/WebCore/html/CanvasBase.h
@@ -54888,17 +54910,16 @@ index 4d1c7677b66b46355481d11bdc17a2d4b24f096f..76139f8e622520a61abdc607e9c15304
      const RefPtr<cairo_font_face_t> m_fontFace;
  #elif USE(SKIA)
 diff --git a/Source/WebCore/platform/graphics/FontDescription.cpp b/Source/WebCore/platform/graphics/FontDescription.cpp
-index 9acf864337471ce6abed2ec8949f0deb108f198b..813c6eb1fc6c8b8254326a91f494bf5dfabbbf74 100644
+index 9acf864337471ce6abed2ec8949f0deb108f198b..aec9f86f180e08a644e1f3c85f3409383903e6ed 100644
 --- a/Source/WebCore/platform/graphics/FontDescription.cpp
 +++ b/Source/WebCore/platform/graphics/FontDescription.cpp
-@@ -65,7 +65,14 @@ FontDescription::FontDescription()
+@@ -65,7 +65,13 @@ FontDescription::FontDescription()
      , m_variantEastAsianRuby(std::to_underlying(FontVariantEastAsianRuby::Normal))
      , m_variantEmoji(std::to_underlying(FontVariantEmoji::Normal))
      , m_opticalSizing(std::to_underlying(FontOpticalSizing::Auto))
-+#if USE(SUMMIT) && (PLATFORM(HAIKU) || OS(ANDROID))
-+    // On Haiku and Android the flag is fingerprinting protection's (Summit
-+    // #323, #350): No limits a page to the fonts every Summit has. Nothing
-+    // else sets it.
++#if USE(SUMMIT)
++    // Canvas contexts without a computed style start here. Protected
++    // contexts explicitly restrict font lookup, including in workers (#568).
 +    , m_shouldAllowUserInstalledFonts(std::to_underlying(AllowUserInstalledFonts::Yes))
 +#else
      , m_shouldAllowUserInstalledFonts(std::to_underlying(AllowUserInstalledFonts::No))
@@ -87182,7 +87203,7 @@ index 4f36e003381b45afbf9f9eb0dc41d21b3b681fd1..a5e6f0dfadfc60691c24244928f9c4d2
      auto shapeFunction = [&](const HBRun& run) {
          hb_buffer_set_cluster_level(buffer.get(), HB_BUFFER_CLUSTER_LEVEL_CHARACTERS);
 diff --git a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
-index 9e692852b6e63df61448e9d88303cf86c18c1fb4..67e9269f059509a15b3ee755c98de00cbb8c6ba4 100644
+index 9e692852b6e63df61448e9d88303cf86c18c1fb4..0c59e73cd5535c2bb5c98c631559628f5e416dde 100644
 --- a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 @@ -30,7 +30,16 @@
@@ -87288,7 +87309,7 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..67e9269f059509a15b3ee755c98de00c
          fontDescription.orientation(), fontDescription.widthVariant(), fontDescription.textRenderingMode(), computeFeatures(fontDescription, { }));
      return fontForPlatformData(platformData);
  }
-@@ -403,18 +455,324 @@ Vector<hb_feature_t> FontCache::computeFeatures(const FontDescription& fontDescr
+@@ -403,18 +455,323 @@ Vector<hb_feature_t> FontCache::computeFeatures(const FontDescription& fontDescr
      return features;
  }
  
@@ -87299,9 +87320,31 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..67e9269f059509a15b3ee755c98de00c
 +        || family == "-apple-system-font";
 +}
 +
++#if USE(SUMMIT) && (PLATFORM(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID)))
++// Common web and Mac names (#532, #539). Protected pages always get the
++// generic, even if a user installed a face with this exact name.
++static AtomString summitGenericForAlias(const String& family)
++{
++    for (auto name : { "Arial"_s, "Helvetica"_s, "Helvetica Neue"_s, "Verdana"_s, "Tahoma"_s, "Trebuchet MS"_s, "Geneva"_s, "Lucida Grande"_s, "-apple-system"_s, "BlinkMacSystemFont"_s }) {
++        if (equalIgnoringASCIICase(family, name))
++            return "sans-serif"_s;
++    }
++    for (auto name : { "Times"_s, "Times New Roman"_s, "Georgia"_s, "Palatino"_s }) {
++        if (equalIgnoringASCIICase(family, name))
++            return "serif"_s;
++    }
++    for (auto name : { "Courier"_s, "Courier New"_s, "Menlo"_s, "Monaco"_s, "Andale Mono"_s }) {
++        if (equalIgnoringASCIICase(family, name))
++            return "monospace"_s;
++    }
++    return { };
++}
++#endif
++
 +#if PLATFORM(HAIKU)
 +static String haikuSystemFontFamily(const BFont* font)
-+{
+ {
+-    return m_typefaceCache.ensure({ familyName, style }, [&] {
 +    font_family family;
 +    font_style style;
 +    font->GetFamilyAndStyle(&family, &style);
@@ -87344,31 +87387,6 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..67e9269f059509a15b3ee755c98de00c
 +        return withSans({ "Noto Sans Math"_s, "STIX Two Math"_s, "Latin Modern Math"_s });
 +    if (equalIgnoringASCIICase(family, "emoji"_s))
 +        return withSans({ "Noto Color Emoji"_s, "Noto Emoji"_s, "Twemoji"_s });
-+    return { };
-+}
-+
-+// The web's common font names (#532) and the Mac's (#539), which a stock
-+// Haiku has none of: a page that named only Arial or "Courier New" got the
-+// serif default, and a font test found none of them. Each stands for the
-+// generic family it looks like, after the font itself where one is
-+// installed (not on protected pages: there every Summit answers alike).
-+// Windows-only names (Segoe UI, Consolas, Lucida Console) and display faces
-+// (Impact, Comic Sans MS) are left out: Safari on a Mac has none of the
-+// first, and the second look nothing like Noto.
-+static Vector<String> haikuFamilyAliases(const String& family, bool sharedFamiliesOnly)
-+{
-+    for (auto name : { "Arial"_s, "Helvetica"_s, "Helvetica Neue"_s, "Verdana"_s, "Tahoma"_s, "Trebuchet MS"_s, "Geneva"_s, "Lucida Grande"_s, "-apple-system"_s, "BlinkMacSystemFont"_s }) {
-+        if (equalIgnoringASCIICase(family, name))
-+            return haikuFamilyCandidates("sans-serif"_s, sharedFamiliesOnly);
-+    }
-+    for (auto name : { "Times"_s, "Times New Roman"_s, "Georgia"_s, "Palatino"_s }) {
-+        if (equalIgnoringASCIICase(family, name))
-+            return haikuFamilyCandidates("serif"_s, sharedFamiliesOnly);
-+    }
-+    for (auto name : { "Courier"_s, "Courier New"_s, "Menlo"_s, "Monaco"_s, "Andale Mono"_s }) {
-+        if (equalIgnoringASCIICase(family, name))
-+            return haikuFamilyCandidates("monospace"_s, sharedFamiliesOnly);
-+    }
 +    return { };
 +}
 +
@@ -87535,8 +87553,11 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..67e9269f059509a15b3ee755c98de00c
 +            systemFamily = true;
 +    }
 +    auto candidates = haikuFamilyCandidates(family, sharedFamiliesOnly);
-+    if (candidates.isEmpty())
-+        candidates = haikuFamilyAliases(family, sharedFamiliesOnly);
++    if (candidates.isEmpty()) {
++        auto generic = summitGenericForAlias(family);
++        if (!generic.isEmpty())
++            candidates = haikuFamilyCandidates(generic, sharedFamiliesOnly);
++    }
 +    if (sharedFamiliesOnly) {
 +        // A generic family only through its Noto candidates (fontconfig's
 +        // aliases may pick an installed font); anything else by its own name.
@@ -87588,8 +87609,7 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..67e9269f059509a15b3ee755c98de00c
 +
 +#if USE(SUMMIT)
 +sk_sp<SkTypeface> FontCache::matchFamilyStyle(const AtomString& familyName, const SkFontStyle& style, bool sharedFamiliesOnly)
- {
--    return m_typefaceCache.ensure({ familyName, style }, [&] {
++{
 +    return m_typefaceCache.ensure({ familyName, style, sharedFamiliesOnly }, [&] -> sk_sp<SkTypeface> {
 +#if PLATFORM(HAIKU)
 +        return haikuMatchFamilyStyle(fontManager(), familyName, style, sharedFamiliesOnly);
@@ -87619,7 +87639,7 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..67e9269f059509a15b3ee755c98de00c
  
  std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDescription& fontDescription, const AtomString& family, const FontCreationContext& fontCreationContext, OptionSet<FontLookupOptions> options)
  {
-@@ -422,7 +780,26 @@ std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDe
+@@ -422,7 +779,48 @@ std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDe
          return nullptr;
      auto familyName = getFamilyNameStringFromFamily(family);
      auto skFontStyle = skiaFontStyle(fontDescription);
@@ -87639,6 +87659,28 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..67e9269f059509a15b3ee755c98de00c
 +        if (!systemFamily && !androidIsSharedFamily(familyName))
 +            return nullptr;
 +    }
++    auto typeface = matchFamilyStyle(familyName, skFontStyle);
++#elif USE(SUMMIT) && PLATFORM(WPE)
++    // Linux (#568). Do this before looking in the typeface cache, also for
++    // local() sources. Web fonts loaded from bytes do not pass through here.
++    if (fontDescription.shouldAllowUserInstalledFonts() == AllowUserInstalledFonts::No) {
++        auto generic = summitGenericForAlias(familyName);
++        if (!generic.isEmpty())
++            familyName = generic;
++#if ENABLE(WPE_PLATFORM)
++        else if (isSystemUIFamilyFont(family))
++            familyName = "sans-serif"_s;
++#endif
++        else if (familyName == "ui-serif"_s)
++            familyName = "serif"_s;
++        else if (familyName == "ui-monospace"_s)
++            familyName = "monospace"_s;
++        else if (familyName == "ui-rounded"_s)
++            familyName = "sans-serif"_s;
++        else if (familyName != "sans-serif"_s && familyName != "serif"_s && familyName != "monospace"_s
++            && familyName != "cursive"_s && familyName != "fantasy"_s && familyName != "math"_s && familyName != "emoji"_s)
++            return nullptr;
++    }
      auto typeface = matchFamilyStyle(familyName, skFontStyle);
 +#else
 +    auto typeface = matchFamilyStyle(familyName, skFontStyle);
@@ -87646,7 +87688,7 @@ index 9e692852b6e63df61448e9d88303cf86c18c1fb4..67e9269f059509a15b3ee755c98de00c
      if (!typeface)
          return nullptr;
  
-@@ -454,6 +831,10 @@ void FontCache::platformReleaseNoncriticalMemory()
+@@ -454,6 +852,10 @@ void FontCache::platformReleaseNoncriticalMemory()
  
  void FontCache::platformInvalidate()
  {
