@@ -576,6 +576,15 @@ int main(int argc, char** argv)
                 pulseHidden = rule["action"]["type"] == "css-display-none" && rule["trigger"]["if-domain"] == json::array({ "*pulsetasmania.com.au" });
         }
         Expect(pulseHidden, "Pulse ad containers hidden only on the publisher's site");
+        for (auto options : { Standard(), Aggressive() }) {
+            const auto converted = Convert({ SummitRules(GroupPrefix(Group::Main)) }, WithHostTable(WithResources(options)));
+            bool found = false;
+            for (const auto& rule : json::parse(converted.hiding.json)) {
+                if (rule["action"].value("notification", "") == std::string("summit:js:\x1eset-constant.js\x1f" "Object.prototype.hasAd\x1f" "false"))
+                    found = rule["trigger"]["url-filter"] == "^summit-h:" + HostTableHex(HostTableHash("www.nytimes.com")) + "[/:]";
+            }
+            Expect(found, "New York Times hasAd trap routed to www.nytimes.com (#562)");
+        }
         // Summit's own cookie notice rules: a hidden Fides notice leaves no scroll lock.
         Expect(SummitRules(GroupPrefix(Group::Annoyances)).empty(), "no own rules for annoyances");
         const Converted own = Convert({ "##.cookie-banner\n", SummitRules(GroupPrefix(Group::CookieNotices)) }, cookies);

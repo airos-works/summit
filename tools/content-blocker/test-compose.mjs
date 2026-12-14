@@ -210,13 +210,18 @@ await test('set-constant (and its alias set) sets and holds properties', async (
     page.window.eval(compose([
         [ 'set-constant', 'adsBlocked', 'false' ],
         [ 'set', 'pageConfig.showAds', '0' ],
+        [ 'set', 'Object.prototype.hasAd', 'false' ],
         [ 'set-constant.js', 'adCount', 'noopFunc' ],
     ]));
     page.pageScript(`
         window.adsBlocked = true;
+        const item = {};
+        item.hasAd = true;
+        window.hasAdResult = item.hasAd;
         window.pageConfig = { showAds: 5, other: 1 };
         window.result = [ adsBlocked, pageConfig.showAds, pageConfig.other, typeof adCount, adCount() ];
     `);
+    assert.equal(page.window.hasAdResult, false);
     assert.deepEqual(Array.from(page.window.result), [ false, 0, 1, 'function', undefined ]);
 });
 
