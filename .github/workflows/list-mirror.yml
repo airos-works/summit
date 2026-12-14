@@ -1,0 +1,25 @@
+name: Signed runtime lists
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+concurrency: summit-list-mirror
+jobs:
+  mirror:
+    # Disabled until a separate list key and release have been provisioned.
+    if: github.repository == 'airos-works/summit' && github.ref == 'refs/heads/main' && vars.SUMMIT_LIST_MIRROR == 'enabled'
+    runs-on: [self-hosted, airos-summit]
+    permissions:
+      contents: write
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cmake -S . -B "$RUNNER_TEMP/list-check" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/list-check" --target summit_list_check summit_lists_tests -j4
+          "$RUNNER_TEMP/list-check/summit_lists_tests"
+          python3 tools/lists/mirror.py "$RUNNER_TEMP/list-check/summit_list_check" --publish
+        env:
+          GH_TOKEN: ${{ github.token }}

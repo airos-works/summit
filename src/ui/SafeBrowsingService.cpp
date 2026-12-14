@@ -1,3 +1,4 @@
+#include "core/ListsManifest.h"
 #include "SafeBrowsingService.h"
 #include "core/BuildTarget.h"
 #include <WebKit/WebKitView.h>
@@ -348,9 +349,14 @@ bool SafeBrowsingService::UpdateFeed(Feed& feed, std::string& error)
     // Without the file, nothing to be conditional on.
     const bool have = std::filesystem::exists(path);
     std::string reasons;
+    summit::ListMirror mirror(fDirectory);
     for (const auto& url : feed.urls) {
         std::string failure;
-        const auto download = Fetch(url, have ? feed.etag : "", have ? feed.lastModified : "", feed.custom, fStopping, failure);
+        Download download;
+        if (feed.custom || !mirror.Try(std::string("safe-") + feed.name, download, [&](const auto& address, auto& reason) {
+                return Fetch(address, "", "", false, fStopping, reason);
+            }, failure))
+            download = Fetch(url, have ? feed.etag : "", have ? feed.lastModified : "", feed.custom, fStopping, failure);
         if (fStopping) return false;
         if (failure.empty() && download.status == 304) {
             std::fprintf(stderr, "Summit: safe browsing %s list unchanged\n", feed.name);

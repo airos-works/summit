@@ -21,6 +21,8 @@ bool ResolveFirefoxStoreItem(const ExtensionStoreItem&, std::string& identifier,
 // The text a store's HTTPS address answers (update checks), at most limit
 // bytes, and its HTTP status. Blocks for the network; false with error on
 // failure.
+bool FetchExtensionBlocklist(const std::filesystem::path& root, const std::atomic<bool>& cancelled,
+    std::string& text, std::string& error);
 bool FetchStoreText(const std::string& url, size_t limit, const std::atomic<bool>& cancelled, std::string& text,
     std::string& error, long* status = nullptr);
 }

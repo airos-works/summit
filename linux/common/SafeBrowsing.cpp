@@ -1,3 +1,4 @@
+#include "core/ListsManifest.h"
 #include "SafeBrowsing.h"
 
 #include "Protections.h"
@@ -233,9 +234,14 @@ bool SafeBrowsing::updateFeed(Feed& feed, std::string& error)
     // Without the file, nothing to be conditional on.
     const bool have = std::filesystem::exists(path);
     std::string reasons;
+    summit::ListMirror mirror(fDirectory);
     for (const auto& url : feed.urls) {
         std::string failure;
-        const auto download = DownloadBlockList(url, have ? feed.etag : "", have ? feed.lastModified : "", feed.custom, fStopping, failure);
+        summit::ContentBlockerPlatform::Download download;
+        if (feed.custom || !mirror.Try(std::string("safe-") + feed.name, download, [&](const auto& address, auto& reason) {
+                return DownloadBlockList(address, "", "", false, fStopping, reason);
+            }, failure))
+            download = DownloadBlockList(url, have ? feed.etag : "", have ? feed.lastModified : "", feed.custom, fStopping, failure);
         if (fStopping)
             return false;
         if (failure.empty() && download.status == 304) {

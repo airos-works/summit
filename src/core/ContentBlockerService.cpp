@@ -1,3 +1,4 @@
+#include "core/ListsManifest.h"
 #include "core/ContentBlockerService.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -1046,6 +1047,7 @@ void ContentBlockerService::PageLoadStarted()
 
 bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
 {
+    ListMirror mirror(fDirectory);
     std::vector<FilterList> lists;
     std::map<std::string, Source> sources;
     {
@@ -1067,7 +1069,9 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
         // Differential update first (uBlock Origin's lists and its copies
         // of EasyList): the patch its Diff-Path names exists once the list
         // changed; a missing patch means it did not.
-        if (have && !info.diffPath.empty() && !list.urls.empty()) {
+        const bool mirrored = list.category != Category::Custom && !ListSigningKeys().empty();
+        // Unsigned differential patches must never modify signed lists.
+        if (!mirrored && have && !info.diffPath.empty() && !list.urls.empty()) {
             const int64_t diffExpires = std::max<int64_t>(info.diffExpires, kShortestDiffExpiry);
             const int64_t patchTime = contentblocker::DiffPatchTime(info.diffPath, diffExpires);
             if (all || (patchTime && Now() >= patchTime && Now() >= source.updated + kShortestDiffExpiry) || due) {
@@ -1120,8 +1124,12 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
             std::string failure;
             const bool first = url == list.urls.front();
             const bool plainHTTP = url.rfind("http://", 0) == 0;
-            const auto download = fPlatform->Fetch(url, have && first ? source.etag : "", have && first ? source.lastModified : "", plainHTTP,
-                fStopping, failure);
+            ContentBlockerPlatform::Download download;
+            if (!mirrored || !mirror.Try(list.name, download, [&](const auto& address, auto& error) {
+                    return fPlatform->Fetch(address, "", "", false, fStopping, error);
+                }, failure))
+                download = fPlatform->Fetch(url, have && first ? source.etag : "", have && first ? source.lastModified : "", plainHTTP,
+                    fStopping, failure);
             if (fStopping) return changed;
             if (failure.empty() && download.status == 304) {
                 source.updated = Now();
