@@ -235,6 +235,39 @@ QWidget* protectionPreferences(QWidget* parent)
         quitLayout->addWidget(box);
     }
     form->addRow(QStringLiteral("When Summit quits, clear:"), quit);
+    // Private and Tor windows (#430), as air/OS's: locked or closed after
+    // minutes without input.
+    auto minutesBox = [group](std::vector<int> choices, int summit::Profile::*field) {
+        auto* box = new QComboBox(group);
+        for (int minutes : choices) {
+            const QString label = !minutes ? QStringLiteral("Never")
+                : minutes < 60 ? QStringLiteral("After %1 %2 without input").arg(minutes).arg(minutes == 1 ? QStringLiteral("minute") : QStringLiteral("minutes"))
+                : QStringLiteral("After %1 %2 without input").arg(minutes / 60).arg(minutes == 60 ? QStringLiteral("hour") : QStringLiteral("hours"));
+            box->addItem(label, minutes);
+            if (minutes == Browser::shared().profile().*field)
+                box->setCurrentIndex(box->count() - 1);
+        }
+        QObject::connect(box, &QComboBox::currentIndexChanged, box, [box, field](int) {
+            Browser::shared().profile().*field = box->currentData().toInt();
+            Browser::shared().saveSoon();
+        });
+        return box;
+    };
+    form->addRow(QStringLiteral("Lock private and Tor windows:"), minutesBox({ 0, 1, 5, 15, 30, 60 }, &summit::Profile::lockPrivateWindowsMinutes));
+    auto* saver = new QCheckBox(QStringLiteral("Also when the screen saver starts"), group);
+    saver->setChecked(profile.lockPrivateWindowsOnScreenSaver);
+    QObject::connect(saver, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().lockPrivateWindowsOnScreenSaver = on;
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QString(), saver);
+    form->addRow(QStringLiteral("Close private and Tor windows:"),
+        minutesBox({ 0, 60, 2 * 60, 4 * 60, 8 * 60, 24 * 60 }, &summit::Profile::closePrivateWindowsMinutes));
+    auto* lockHint = new QLabel(QStringLiteral("Locked windows are hidden and their media paused until unlocked; "
+        "File › Lock Private Windows locks them at once."), group);
+    lockHint->setWordWrap(true);
+    lockHint->setEnabled(false);
+    form->addRow(QString(), lockHint);
     return group;
 }
 

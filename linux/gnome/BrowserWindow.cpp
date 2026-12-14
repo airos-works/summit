@@ -274,6 +274,27 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_window_set_default_size(GTK_WINDOW(fWindow), 1280, 860);
     gtk_window_set_title(GTK_WINDOW(fWindow), "Summit");
     gtk_window_set_icon_name(GTK_WINDOW(fWindow), "works.airos.Summit");
+    {
+        // Input in the window: private windows lock after minutes without
+        // any (#430).
+        auto* input = gtk_event_controller_legacy_new();
+        gtk_event_controller_set_propagation_phase(input, GTK_PHASE_CAPTURE);
+        g_signal_connect(input, "event", G_CALLBACK(+[](GtkEventControllerLegacy*, GdkEvent* event, gpointer) -> gboolean {
+            switch (gdk_event_get_event_type(event)) {
+            case GDK_KEY_PRESS:
+            case GDK_BUTTON_PRESS:
+            case GDK_MOTION_NOTIFY:
+            case GDK_SCROLL:
+            case GDK_TOUCH_BEGIN:
+                browser().noteInput();
+                break;
+            default:
+                break;
+            }
+            return FALSE;
+        }), nullptr);
+        gtk_widget_add_controller(fWindow, input);
+    }
     if (isPrivate)
         gtk_widget_add_css_class(fWindow, "devel"); // the striped header of a different kind of window
     if (tor) {
@@ -401,6 +422,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "New Window", "app.new-window");
     g_menu_append(section, "New Private Window", "app.new-private-window");
     g_menu_append(section, "New Private Window with Tor", "app.new-tor-window");
+    g_menu_append(section, "Lock Private Windows", "win.lock-private-windows");
     if (fModel->isTor())
         g_menu_append(section, "New Tor Connection for This Site", "win.new-tor-connection");
     g_menu_append(section, "Reopen Closed Tab", "win.reopen-tab");
@@ -1555,6 +1577,7 @@ void BrowserWindow::installActions()
                 webkit_web_view_download_uri(tab->view(), g_variant_get_string(parameter, nullptr));
             }
         }, "s" },
+        { "lock-private-windows", [](BrowserWindow*, GVariant*) { browser().lockPrivateWindows(); } },
         { "save-link-as", [](BrowserWindow* self, GVariant* parameter) {
             if (auto* tab = self->selectedTab())
                 browser().saveLinkAs(*tab, g_variant_get_string(parameter, nullptr));

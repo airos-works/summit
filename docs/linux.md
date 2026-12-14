@@ -670,11 +670,27 @@ a tab beside one side of another.
 
 Private windows with Tor (#556), as air/OS's (#330-#332): **New Private
 Window with Tor** (Shift+Alt+N) sends every page of the window through a tor
-Summit runs itself from the system's tor program (install the `tor`
+that Summit runs itself from the system's tor program (install the `tor`
 package). A window has a Tor page while tor connects, onion sites, bridges in
 Preferences › Privacy › Tor, and New Tor Connection for This Site
 (Ctrl+Shift+U). docs/tor-windows.md ("Linux") has how it works and the leak
 test.
+
+## Locking private windows
+
+Lock Private Windows (#430), as air/OS's: the File menu's **Lock Private
+Windows** hides every private and Tor window and pauses its media. A dialog
+then offers Unlock (the windows come back as they were) or Close Them (their
+sessions end). Preferences › Privacy › History and Data locks them after
+1-60 minutes without input in Summit's windows, and also when the desktop's
+screen saver starts (the `org.gnome.ScreenSaver` or
+`org.freedesktop.ScreenSaver` `ActiveChanged` signal). It closes them after
+1-24 hours without input. air/OS asks for the fingerprint reader or the
+primary password before unlocking; Linux has neither, so Unlock is like
+air/OS's without them. `linux/common/PrivateLock.cpp`; tests
+`kit/ui/steps/lock.txt` (menu, Unlock), `lock2.txt` (one minute, Close Them)
+and `lock-kde.txt`. These need `PROFILE_JSON` with `"lockPrivateWindows": 1`
+and a valid profile (`tabs`, `bookmarks`, `history`).
 
 ## Profiles
 

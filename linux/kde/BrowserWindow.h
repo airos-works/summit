@@ -96,6 +96,7 @@ public:
     void showExtensions() override;
     bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override;
+    void setLocked(bool locked) override;
     void setWindowState(const std::string&) override;
     // Qt's own, which the delegate's would hide.
     using QMainWindow::setWindowState;

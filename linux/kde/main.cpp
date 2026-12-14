@@ -29,6 +29,7 @@
 #include <QIcon>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPointer>
 #include <QMimeDatabase>
 #include <QStyle>
 #include <QTabWidget>
@@ -424,6 +425,54 @@ int main(int argc, char** argv)
         return &window->window();
     };
     Browser::shared().openWebAppWindow = [](const std::string& id) { openWebApp(id); };
+    // Input anywhere in Summit: private windows lock after minutes without
+    // any (#430).
+    struct InputWatch : QObject {
+        bool eventFilter(QObject* object, QEvent* event) override
+        {
+            switch (event->type()) {
+            case QEvent::KeyPress:
+            case QEvent::MouseButtonPress:
+            case QEvent::MouseMove:
+            case QEvent::Wheel:
+            case QEvent::TouchBegin:
+                Browser::shared().noteInput();
+                break;
+            default:
+                break;
+            }
+            return QObject::eventFilter(object, event);
+        }
+    };
+    app.installEventFilter(new InputWatch);
+    // Lock Private Windows (#430): while they are hidden, this asks to show
+    // them again or close them.
+    Browser::shared().privateLockShown = [](bool shown) {
+        static QPointer<QMessageBox> sBox;
+        if (!shown) {
+            if (sBox)
+                sBox->deleteLater();
+            sBox = nullptr;
+            return;
+        }
+        if (sBox)
+            return;
+        auto* box = new QMessageBox(QMessageBox::Information, QStringLiteral("Private windows locked — Summit"),
+            QStringLiteral("Private and Tor windows are locked."), QMessageBox::NoButton);
+        box->setInformativeText(QStringLiteral("Unlock shows them again; closing them ends their sessions."));
+        auto* close = box->addButton(QStringLiteral("Close Them"), QMessageBox::DestructiveRole);
+        auto* unlock = box->addButton(QStringLiteral("Unlock"), QMessageBox::AcceptRole);
+        box->setDefaultButton(unlock);
+        box->setEscapeButton(unlock);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        QObject::connect(box, &QMessageBox::buttonClicked, box, [box, close](QAbstractButton* button) {
+            sBox = nullptr;
+            Browser::shared().unlockPrivateWindows(button == close);
+            box->close();
+        });
+        sBox = box;
+        box->show();
+    };
     // downloads.getFileIcon: the icon theme's icon for the file's type, as PNG.
     Browser::shared().fileIcon = [](const std::string& path, int size) -> std::string {
         QMimeType type = QMimeDatabase().mimeTypeForFile(QString::fromStdString(path));

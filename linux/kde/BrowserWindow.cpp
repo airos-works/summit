@@ -1081,6 +1081,8 @@ void BrowserWindow::buildMenus()
         window->window().newTab();
         window->show();
     }, "security-high");
+    // As air/OS's Window menu (#430).
+    add(file, QStringLiteral("&Lock Private Windows"), {}, [] { browser().lockPrivateWindows(); }, "object-locked");
     if (m_model->isTor()) {
         add(file, QStringLiteral("New Tor &Connection for This Site"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_U) }, [this] {
             if (auto* tab = selectedTab())

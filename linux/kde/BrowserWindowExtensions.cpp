@@ -693,6 +693,15 @@ void BrowserWindow::confirmWithOption(const std::string& title, const std::strin
 
 // ---------------------------------------------------------------- windows
 
+void BrowserWindow::setLocked(bool locked)
+{
+    // Lock Private Windows (#430): hidden until unlocked.
+    if (locked)
+        hide();
+    else
+        presentWindow();
+}
+
 void BrowserWindow::presentWindow()
 {
     show();

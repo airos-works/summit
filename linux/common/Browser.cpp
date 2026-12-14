@@ -1288,6 +1288,7 @@ std::string Browser::open(WPEDisplay* display)
     summit::SetSearchEngine(fProfile.searchEngine, fProfile.searchEngineFallback);
     applyMediaAids(true);
     loadOffTheRecordSites();
+    watchPrivateLock();
     // window.print(): the tab's window prints it (printTab).
     webkit_summit_set_print_handler(+[](WebKitWebView* view, guint64 frame, gpointer data) {
         auto* self = static_cast<Browser*>(data);
@@ -1467,6 +1468,12 @@ Browser::~Browser()
 {
     if (fSaveSource)
         g_source_remove(fSaveSource);
+    if (fPrivateLockPulse)
+        g_source_remove(fPrivateLockPulse);
+    if (!fScreenSaverSubscriptions.empty())
+        if (g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr))
+            for (guint id : fScreenSaverSubscriptions)
+                g_dbus_connection_signal_unsubscribe(bus, id);
     for (auto& window : fWindows)
         window->closeAll();
     if (fTorRestart)

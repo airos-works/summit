@@ -60,6 +60,12 @@ public:
     void showExtensions() override;
     bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override { present(); }
+    void setLocked(bool locked) override
+    {
+        gtk_widget_set_visible(fWindow, !locked);
+        if (!locked)
+            present();
+    }
     void setWindowState(const std::string&) override;
     void setWindowSize(double width, double height) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }

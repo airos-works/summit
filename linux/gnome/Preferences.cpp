@@ -384,6 +384,45 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
         adw_expander_row_add_row(ADW_EXPANDER_ROW(quit), row);
     }
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), quit);
+
+    // Private and Tor windows (#430), as air/OS's: locked or closed after
+    // minutes without input.
+    struct Minutes {
+        const char* title;
+        std::vector<int> choices;
+        int Profile::*field;
+    };
+    static const Minutes kTimes[] = {
+        { "Lock private and Tor windows", { 0, 1, 5, 15, 30, 60 }, &Profile::lockPrivateWindowsMinutes },
+        { "Close private and Tor windows", { 0, 60, 2 * 60, 4 * 60, 8 * 60, 24 * 60 }, &Profile::closePrivateWindowsMinutes },
+    };
+    for (const auto& time : kTimes) {
+        auto* names = gtk_string_list_new(nullptr);
+        guint selected = 0;
+        for (guint i = 0; i < time.choices.size(); ++i) {
+            const int minutes = time.choices[i];
+            const std::string label = !minutes ? "Never"
+                : minutes < 60 ? "After " + std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes") + " without input"
+                : "After " + std::to_string(minutes / 60) + (minutes == 60 ? " hour" : " hours") + " without input";
+            gtk_string_list_append(names, label.c_str());
+            if (minutes == profile.*time.field)
+                selected = i;
+        }
+        auto* row = adw_combo_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), time.title);
+        adw_combo_row_set_model(ADW_COMBO_ROW(row), G_LIST_MODEL(names));
+        g_object_unref(names);
+        adw_combo_row_set_selected(ADW_COMBO_ROW(row), selected);
+        g_signal_connect(row, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer data) {
+            const auto& time = *static_cast<const Minutes*>(data);
+            Browser::shared().profile().*time.field = time.choices[std::min<size_t>(adw_combo_row_get_selected(row), time.choices.size() - 1)];
+            Browser::shared().saveSoon();
+        }), const_cast<Minutes*>(&time));
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), row);
+    }
+    AddSwitch(ADW_PREFERENCES_GROUP(data), "Also lock them when the screen saver starts",
+        "Locked windows are hidden and their media paused until unlocked; the menu’s Lock Private Windows locks them at once.",
+        &Profile::lockPrivateWindowsOnScreenSaver);
     adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(data));
 }
 

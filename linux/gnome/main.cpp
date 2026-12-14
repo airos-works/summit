@@ -107,6 +107,38 @@ void Startup(GApplication* application, gpointer)
         return &window->window();
     };
     Browser::shared().fileIcon = FileIcon;
+    // Lock Private Windows (#430): while they are hidden, this asks to show
+    // them again or close them (a window of its own: no other may be open).
+    Browser::shared().privateLockShown = [](bool shown) {
+        static AdwDialog* sDialog = nullptr;
+        if (!shown) {
+            if (auto* dialog = std::exchange(sDialog, nullptr))
+                adw_dialog_force_close(dialog);
+            return;
+        }
+        if (sDialog)
+            return;
+        auto* dialog = adw_alert_dialog_new("Private and Tor windows are locked",
+            "Unlock shows them again; closing them ends their sessions.");
+        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "close", "_Close Them", "unlock", "_Unlock", nullptr);
+        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "close", ADW_RESPONSE_DESTRUCTIVE);
+        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "unlock", ADW_RESPONSE_SUGGESTED);
+        adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "unlock");
+        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "unlock");
+        sDialog = ADW_DIALOG(dialog);
+        g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer) {
+            sDialog = nullptr;
+            Browser::shared().unlockPrivateWindows(!g_strcmp0(response, "close"));
+        }), nullptr);
+        // Over a window that stays shown, else on its own.
+        GtkWidget* parent = nullptr;
+        for (GList* windows = gtk_application_get_windows(GTK_APPLICATION(g_application_get_default())); windows; windows = windows->next)
+            if (gtk_widget_get_visible(GTK_WIDGET(windows->data))) {
+                parent = GTK_WIDGET(windows->data);
+                break;
+            }
+        adw_dialog_present(ADW_DIALOG(dialog), parent);
+    };
     Browser::shared().openWebAppWindow = [application](const std::string& id) { OpenWebApp(application, id); };
     {
         // --app=ID of a later launch, in this Summit.

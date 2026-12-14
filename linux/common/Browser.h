@@ -335,6 +335,8 @@ public:
     // An extension asks to raise the window, change its state ("normal",
     // "minimized", "maximized", "fullscreen") or size (NaN: keep).
     virtual void presentWindow() { }
+    // Lock Private Windows (#430): a locked window is hidden until unlocked.
+    virtual void setLocked(bool) { }
     virtual void setWindowState(const std::string&) { }
     virtual void setWindowSize(double width, double height) { }
     // The bookmarks changed (by an extension, or another window).
@@ -644,6 +646,17 @@ public:
     // The same for a private window with Tor (the onion page's "Open in a
     // Tor Window", the MCP server).
     std::function<Window*()> torWindowFactory;
+    // Lock Private Windows (#430), as air/OS's Window menu and Preferences ›
+    // Privacy: private and Tor windows are hidden and their media paused
+    // until Unlock in the lock dialog (privateLockShown: the shell shows it,
+    // or takes it away); Close Them ends them. They lock after Preferences'
+    // minutes without input in Summit's windows (noteInput) and when the
+    // desktop's screen saver starts, and close after the longer time.
+    void lockPrivateWindows();
+    void unlockPrivateWindows(bool close);
+    bool privateWindowsLocked() const { return fPrivateLocked; }
+    void noteInput();
+    std::function<void(bool shown)> privateLockShown;
 
     // Private windows with Tor (#556, docs/tor-windows.md, as air/OS's
     // #330-#332): one ephemeral session for all of them, every request of it
@@ -1081,6 +1094,12 @@ private:
     // list and the profile's request-otr.json; their subdomains too), those
     // visited normally since Summit started, and the visits there are.
     void loadOffTheRecordSites();
+    void watchPrivateLock();
+    void privateLockPulse();
+    bool fPrivateLocked = false;
+    int64_t fLastInput = 0;
+    guint fPrivateLockPulse = 0;
+    std::vector<guint> fScreenSaverSubscriptions;
     bool offTheRecordListed(const std::string& url) const;
     // The prompt (in the tab, before the request; reason "list" or "header").
     void askOffTheRecord(Tab&, const std::string& url, const char* reason);
