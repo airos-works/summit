@@ -98,8 +98,16 @@ std::optional<std::string> ListMirror::Get(const std::string& name, const Fetch&
         auto found = fManifest->entries.find(name);
         if (found != fManifest->entries.end() && found->second.expires > now) {
             const auto& entry = found->second;
-            if (auto body = fetch(base + entry.file)) {
-                if (body->size() == entry.size && Digest(*body) == entry.sha256) return body;
+            // A caller can have several upstream URLs. Once this asset
+            // fails authentication, a retry must not silently downgrade
+            // to an unsigned publisher copy during this update pass.
+            if (!fRejected.contains(name)) {
+                if (auto body = fetch(base + entry.file)) {
+                    if (body->size() == entry.size && Digest(*body) == entry.sha256) return body;
+                    fRejected.insert(name);
+                }
+            }
+            if (fRejected.contains(name)) {
                 error = "List does not match the signed manifest";
                 return {};
             }

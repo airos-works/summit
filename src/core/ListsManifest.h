@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,6 +65,7 @@ private:
     std::vector<std::string> fKeys;
     bool fAttempted = false;
     std::optional<ListsManifest> fManifest;
+    std::set<std::string> fRejected;
     std::string fFailure;
 };
 }

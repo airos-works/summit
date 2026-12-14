@@ -35,6 +35,8 @@ KspAQFYMfuPdOwbhgsJwVeVJl+G/lgjCw4iqvR5+7cQBizSIGIN/oGHTc61HoCmREtEA4O4Gjur8q1HT
     check(mirror.Get("easylist", fetch, now, error) == asset && requests == 3, "verified mirror");
     asset = "xyz";
     check(!mirror.Get("easylist", fetch, now, error) && !error.empty(), "tampered bytes");
+    check(!mirror.Get("easylist", [](const auto&) { return std::nullopt; }, now, error)
+        && !error.empty(), "tampered asset cannot retry unsigned");
     check(!mirror.Get("easylist", fetch, now + 604800, error) && error.empty(), "expired list falls back");
     check(!ListsManifest::Verify(manifest + " ", signature, keys, now, 0, error), "changed manifest");
     check(!ListsManifest::Verify(manifest, signature, keys, now - 3600, 0, error), "future manifest");
