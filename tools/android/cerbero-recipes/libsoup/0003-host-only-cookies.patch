@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Tue, 15 Dec 2026 06:49:43 +1100
+Subject: [PATCH] cookies: allow host-only cookies at a public suffix
+
+---
+ libsoup/cookies/soup-cookie-jar.c | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/libsoup/cookies/soup-cookie-jar.c b/libsoup/cookies/soup-cookie-jar.c
+index 20805c2..b09c339 100644
+--- a/libsoup/cookies/soup-cookie-jar.c
++++ b/libsoup/cookies/soup-cookie-jar.c
+@@ -610,9 +610,12 @@ soup_cookie_jar_add_cookie_full (SoupCookieJar *jar, SoupCookie *cookie, GUri *u
+ 	g_return_if_fail (SOUP_IS_COOKIE_JAR (jar));
+ 	g_return_if_fail (cookie != NULL);
+ 
+-	/* Never accept cookies for public domains. */
+-	if (!g_hostname_is_ip_address (soup_cookie_get_domain (cookie)) &&
+-	    soup_tld_domain_is_public_suffix (soup_cookie_get_domain (cookie))) {
++	/* Public suffixes must never set cookies for their subdomains.
++	 * SoupCookie marks domain cookies with a leading dot. A host-only
++	 * cookie (also when read back from disk) is scoped to exactly one
++	 * host, even if the host itself is a public suffix (#574). */
++	const char *domain = soup_cookie_get_domain (cookie);
++	if (domain && domain[0] == '.' && soup_tld_domain_is_public_suffix (domain + 1)) {
+ 		soup_cookie_free (cookie);
+ 		return;
+ 	}
