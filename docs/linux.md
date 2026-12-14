@@ -971,6 +971,45 @@ size. The window closes when the video leaves the page, the page leaves
 Picture in Picture, or its tab closes. Test: `kit/ui/steps/pip.txt`
 (`www/pip.html`).
 
+## Web Push and notifications from service workers
+
+As on air/OS (#148): `PushManager` on service worker registrations and push
+events in service workers, in the profile's windows and its containers (not
+in private or Tor windows, as in Firefox). The network process keeps each
+session's subscriptions (`PushSubscriptions.db` beside its service workers)
+and, while there is one, a WebSocket to Mozilla's push service (autopush,
+Firefox's, which needs no account; `SUMMIT_PUSH_SERVICE` names another), with
+libsoup's WebSocket client, the session's proxy and certificate authorities
+and no cookies. Messages are decrypted there (RFC 8291) and fired at the
+service worker, which shows its notification through the desktop's
+notification service (`org.freedesktop.Notifications`, or the portal in a
+sandbox); a click on it fires `notificationclick`, and `clients.openWindow()`
+opens the page in a tab of the session's container and raises its window
+(`webkit_summit_network_session_set_open_window_handler`). air/OS's push
+service (`NetworkProcess/haiku/WebPushServiceHaiku.cpp`) is shared:
+`SUMMIT_WEB_PUSH=0` turns it off, `SUMMIT_PUSH_TRACE=1` traces it.
+
+A site may subscribe only while it may show notifications. Service workers
+get the saved answers (Site Permissions) and this run's unsaved ones
+(`initialize-notification-permissions`); a change reaches the running ones,
+and a site whose answer is removed or turned to Block loses its
+subscriptions (`webkit_summit_web_context_notification_permission_changed`).
+Clearing a site's data or Forget This Site removes them too.
+
+Push messages arrive only while Summit runs, so closing the last window
+leaves it running without windows while a site may notify, as on air/OS
+(Preferences › General › *Keep running after the last window closes*, on by
+default). GNOME says so once in a notification with a Quit button; KDE shows
+an icon in the system tray that opens the windows again or quits. Starting
+Summit again opens the last session's windows; File › Quit quits.
+
+Tests: `kit/ui/steps/push.txt` (subscribe on Mozilla's service, a message
+from `kit/push-send.py`, the notification, its click),
+`push-bg.txt`/`push-bg-kde.txt` (a message while no window is open, a click
+that opens a window, starting again) and `push-remove.txt` (Site Permissions
+removal ends the subscription), with `kit/ui/notifyd` standing in for the
+desktop's notification service.
+
 ## Share
 
 File › Share… (summit#145) and a page's `navigator.share()` (Web Share, files

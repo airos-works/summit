@@ -264,6 +264,8 @@ struct PermissionPrompt {
     // windows, nor for screen sharing and clipboard reads (Profile keeps only
     // SitePermissionNames()). The interface's "Remember" box starts unticked.
     bool rememberable = false;
+    // Asked by a private or off-the-record tab.
+    bool unrecorded = false;
     // The interface's answer. remember: keep it for the site.
     std::function<void(bool allow, bool remember)> answer;
 };
@@ -686,6 +688,9 @@ public:
     // Makes a window of the interface (shown, with no tabs yet), for
     // extensions' windows.create; set by the interface.
     std::function<Window*(bool isPrivate)> windowFactory;
+    // Called whenever a window is made (the KDE interface leaves running
+    // without windows, keepRunningForNotifications()).
+    std::function<void()> windowCreated;
     // The same for a private window with Tor (the onion page's "Open in a
     // Tor Window", the MCP server).
     std::function<Window*()> torWindowFactory;
@@ -1072,6 +1077,15 @@ public:
     ElementPicker& elementPicker() { return *fElementPicker; }
     // Picture in Picture (PictureInPicture.h).
     PictureInPicture& pictureInPicture() { return *fPictureInPicture; }
+    // Web Push and service workers' notifications (#148), as air/OS's: the
+    // engine's notification permissions follow the profile's saved answers
+    // (and this run's unsaved ones). A site that may no longer notify loses
+    // its push subscriptions. saveSoon() calls it after a change.
+    void syncNotificationPermissions();
+    // Push messages arrive only while Summit runs: closing the last window
+    // leaves it running without windows while a site may notify, unless
+    // Preferences › General says otherwise (backgroundNotifications).
+    bool keepRunningForNotifications() const;
     // The built-in MCP server (Preferences › Developer, Mcp.h).
     McpService& mcp() { return *fMcp; }
     // Websites installed as apps (#75, WebApps.h).
@@ -1319,6 +1333,14 @@ private:
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
+    // Notification permissions: what the engine's processes know, and this
+    // run's answers that were not saved (origin, allowed).
+    std::map<std::string, bool> fAppliedNotificationPermissions;
+    std::map<std::string, bool> fSessionNotificationPermissions;
+    std::map<std::string, bool> notificationPermissions() const;
+    void initializeNotificationPermissions();
+    // A service worker's clients.openWindow() (a notification's click).
+    static WebKitWebView* openWindowForServiceWorker(WebKitNetworkSession*, const char* url, gpointer);
     std::unique_ptr<McpService> fMcp;
     GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;

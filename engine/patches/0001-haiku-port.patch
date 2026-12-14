@@ -141681,7 +141681,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..32354b59e697a4f369f2273b45aad65d
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 61607bf0aa293c2022b790d813bb739f322ac9ec..a7187be2635ef240c2f5de59a03f4b33391be02f 100644
+index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bdb7d9d9a6 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -100,6 +100,7 @@
@@ -141705,7 +141705,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a7187be2635ef240c2f5de59a03f4b33
  #include <WebCore/CurlContext.h>
  #endif
  
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +#include "haiku/WebPushServiceHaiku.h"
 +#endif
 +
@@ -141727,7 +141727,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a7187be2635ef240c2f5de59a03f4b33
          session->notificationManager().getAllPushSubscriptionOrigins(WTF::move(completionHandler));
          return;
      }
-+#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +    if (RefPtr service = session ? WebPushServiceHaiku::forSession(sessionID) : nullptr) {
 +        service->getOrigins(WTF::move(completionHandler));
 +        return;
@@ -141791,7 +141791,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a7187be2635ef240c2f5de59a03f4b33
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
-+#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +        if (RefPtr service = WebPushServiceHaiku::forSession(sessionID))
 +            service->removeSubscriptions(std::nullopt, [clearTasksHandler](unsigned) { });
  #endif
@@ -141840,7 +141840,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a7187be2635ef240c2f5de59a03f4b33
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
-+#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +            if (RefPtr service = WebPushServiceHaiku::forSession(sessionID))
 +                service->removeSubscriptions(originData, [clearTasksHandler](unsigned) { });
  #endif
@@ -141861,7 +141861,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a7187be2635ef240c2f5de59a03f4b33
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
-+#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +                    if (RefPtr service = WebPushServiceHaiku::forSession(session->sessionID()))
 +                        service->removeSubscriptions(securityOrigin, [callbackAggregator](unsigned) { });
  #endif
@@ -141952,7 +141952,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a7187be2635ef240c2f5de59a03f4b33
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
-+#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +    // Blocked in Site Permissions: the site's subscriptions end, as in
 +    // Firefox. (They exist only while it may show notifications.)
 +    if (RefPtr service = WebPushServiceHaiku::forSession(sessionID); service && !enabled) {
@@ -141968,7 +141968,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a7187be2635ef240c2f5de59a03f4b33
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
-+#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +    if (RefPtr service = WebPushServiceHaiku::forSession(sessionID)) {
 +        service->removeSubscriptions(origin, WTF::move(callback));
 +        return;
@@ -144269,7 +144269,7 @@ index 0000000000000000000000000000000000000000..946467899244c474c799b24fb0d97651
 +
 +#endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkSession.cpp b/Source/WebKit/NetworkProcess/NetworkSession.cpp
-index bf336b121b266a9b69619c8f6b25352616d84c48..f4d412302f588726abcb7d2efe07839496a3034f 100644
+index bf336b121b266a9b69619c8f6b25352616d84c48..ec71f417afb178b0af0d51ddbe8791c7947c2fe6 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSession.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkSession.cpp
 @@ -86,6 +86,10 @@
@@ -144277,7 +144277,7 @@ index bf336b121b266a9b69619c8f6b25352616d84c48..f4d412302f588726abcb7d2efe078394
  #include "NetworkSessionCurl.h"
  #endif
 +
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +#include "haiku/WebPushServiceHaiku.h"
 +#endif
  #if ENABLE(CONTENT_EXTENSIONS)
@@ -144304,7 +144304,7 @@ index bf336b121b266a9b69619c8f6b25352616d84c48..f4d412302f588726abcb7d2efe078394
 +    // The host's persisted sites are its cross-site cookie exceptions.
 +    setCrossSiteCookieExceptionsHaiku(m_sessionID, m_persistedDomains);
 +#endif
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +    // Web Push: the session's subscriptions, kept with its service workers.
 +    WebPushServiceHaiku::sessionCreated(NetworkProcess::singleton(), m_sessionID, parameters.serviceWorkerRegistrationDirectory);
 +#endif
@@ -144318,7 +144318,7 @@ index bf336b121b266a9b69619c8f6b25352616d84c48..f4d412302f588726abcb7d2efe078394
 +#if USE(SUMMIT)
 +    setCrossSiteCookieExceptionsHaiku(m_sessionID, { });
 +#endif
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +    WebPushServiceHaiku::sessionDestroyed(m_sessionID);
 +#endif
      for (auto& loader : std::exchange(m_keptAliveLoads, { }))
@@ -145011,14 +145011,14 @@ index 5600bcd17bdd378af2222f04a1b0019bf5c9e6d5..6f63bab404174d87c5ebf22fcb5f5275
  
      if (shouldSetSource == ShouldSetSource::Yes)
 diff --git a/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp b/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp
-index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..9f4f8b1cc2e571955273499e7b1d16468e63d9a8 100644
+index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..6d0b101133c9f0eaf12970b0fd0cf01eee081dc9 100644
 --- a/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp
 +++ b/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp
 @@ -62,6 +62,9 @@
  #include <WebCore/ServiceWorkerUpdateViaCache.h>
  #include <algorithm>
  #include <cstdint>
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +#include "haiku/WebPushServiceHaiku.h"
 +#endif
  #include <wtf/Borrow.h>
@@ -145048,7 +145048,7 @@ index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..9f4f8b1cc2e571955273499e7b1d1646
      }
  }
  
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +static RefPtr<WebCore::SWServerRegistration> pushRegistrationHaiku(WebSWServerConnection& connection, WebCore::ServiceWorkerRegistrationIdentifier registrationIdentifier)
 +{
 +    RefPtr server = connection.server();
@@ -145065,7 +145065,7 @@ index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..9f4f8b1cc2e571955273499e7b1d1646
  void WebSWServerConnection::subscribeToPushService(WebCore::ServiceWorkerRegistrationIdentifier registrationIdentifier, Vector<uint8_t>&& applicationServerKey, CompletionHandler<void(std::expected<PushSubscriptionData, ExceptionData>&&)>&& completionHandler)
  {
 -#if !ENABLE(WEB_PUSH_NOTIFICATIONS)
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +    // The session's own push service (WebPushServiceHaiku); the web process
 +    // asked for the notification permission first.
 +    RefPtr registration = pushRegistrationHaiku(*this, registrationIdentifier);
@@ -145084,7 +145084,7 @@ index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..9f4f8b1cc2e571955273499e7b1d1646
  void WebSWServerConnection::unsubscribeFromPushService(WebCore::ServiceWorkerRegistrationIdentifier registrationIdentifier, WebCore::PushSubscriptionIdentifier subscriptionIdentifier, CompletionHandler<void(std::expected<bool, ExceptionData>&&)>&& completionHandler)
  {
 -#if !ENABLE(WEB_PUSH_NOTIFICATIONS)
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +    RefPtr registration = pushRegistrationHaiku(*this, registrationIdentifier);
 +    RefPtr service = pushServiceHaiku(*this);
 +    if (!registration || !service) {
@@ -145101,7 +145101,7 @@ index ad79ba815681bc71a15ee54a2d93c0dd848dee1d..9f4f8b1cc2e571955273499e7b1d1646
  void WebSWServerConnection::getPushSubscription(WebCore::ServiceWorkerRegistrationIdentifier registrationIdentifier, CompletionHandler<void(std::expected<std::optional<PushSubscriptionData>, ExceptionData>&&)>&& completionHandler)
  {
 -#if !ENABLE(WEB_PUSH_NOTIFICATIONS)
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID))
 +    RefPtr registration = pushRegistrationHaiku(*this, registrationIdentifier);
 +    RefPtr service = pushServiceHaiku(*this);
 +    if (!registration || !service) {
@@ -147623,10 +147623,10 @@ index 0000000000000000000000000000000000000000..3382baa3a9773022fcf15d40877521e0
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.cpp b/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4c76fd45386a360ae6e627fc730bf29b59b620d6
+index 0000000000000000000000000000000000000000..9771edb62571c377013456da6280a669e772c73e
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.cpp
-@@ -0,0 +1,1190 @@
+@@ -0,0 +1,1378 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -147640,16 +147640,26 @@ index 0000000000000000000000000000000000000000..4c76fd45386a360ae6e627fc730bf29b
 +#include <WebCore/SWServerRegistration.h>
 +#include <WebCore/SWServerWorker.h>
 +#endif
++#if PLATFORM(HAIKU)
 +#include <WebCore/CurlContext.h>
 +#include <WebCore/CurlNetworkSettingsHaiku.h>
++#else
++#include "NetworkSessionSoup.h"
++#include <libsoup/soup.h>
++#include <wtf/RunLoop.h>
++#include <wtf/glib/GRefPtr.h>
++#include <wtf/glib/GUniquePtr.h>
++#endif
 +#include <WebCore/NotificationPayload.h>
 +#include <WebCore/PushDatabase.h>
 +#include <WebCore/PushMessageCrypto.h>
 +#include <WebCore/SWServer.h>
++#if PLATFORM(HAIKU)
 +#include <curl/curl.h>
 +#include <fcntl.h>
 +#include <poll.h>
 +#include <unistd.h>
++#endif
 +#include <wtf/FileSystem.h>
 +#include <wtf/Lock.h>
 +#include <wtf/NeverDestroyed.h>
@@ -147764,6 +147774,7 @@ index 0000000000000000000000000000000000000000..4c76fd45386a360ae6e627fc730bf29b
 +
 +} // namespace
 +
++#if PLATFORM(HAIKU)
 +// One connection to the push service, on a thread of its own with libcurl's
 +// WebSocket support (blocking calls: the network process's curl scheduler
 +// has no WebSocket client of its own, and this connection lives for hours).
@@ -148022,6 +148033,172 @@ index 0000000000000000000000000000000000000000..4c76fd45386a360ae6e627fc730bf29b
 +    Deque<UTF8CString> m_outgoing WTF_GUARDED_BY_LOCK(m_lock);
 +    bool m_stopping WTF_GUARDED_BY_LOCK(m_lock) { false };
 +};
++#else
++// Linux (WPE): one connection to the push service with libsoup's WebSocket
++// client, on the network process's main run loop. A session of its own
++// (no cookies, no cache) that goes out as the browsing session's
++// connections do: its proxy settings and certificate authorities.
++class WebPushSocketHaiku final : public ThreadSafeRefCounted<WebPushSocketHaiku> {
++public:
++    struct Client {
++        Function<void()> opened;
++        Function<void(String&&)> received;
++        Function<void(String&&)> closed;
++    };
++
++    static RefPtr<WebPushSocketHaiku> start(const String& url, SoupSession* networkSession, Client&& client)
++    {
++        Ref socket = adoptRef(*new WebPushSocketHaiku(WTF::move(client)));
++        if (!socket->connect(url, networkSession))
++            return nullptr;
++        return socket;
++    }
++
++    ~WebPushSocketHaiku()
++    {
++        dropConnection();
++    }
++
++    void send(UTF8CString&& text)
++    {
++        if (m_connection && soup_websocket_connection_get_state(m_connection.get()) == SOUP_WEBSOCKET_STATE_OPEN)
++            soup_websocket_connection_send_text(m_connection.get(), text.legacyCStringPointer());
++        else
++            m_outgoing.append(WTF::move(text));
++    }
++
++    // No callback runs after this.
++    void cancel()
++    {
++        m_cancelled = true;
++        m_client = { };
++        m_connectTimer.stop();
++        if (m_cancellable)
++            g_cancellable_cancel(m_cancellable.get());
++        dropConnection();
++    }
++
++private:
++    explicit WebPushSocketHaiku(Client&& client)
++        : m_client(WTF::move(client))
++        , m_connectTimer(RunLoop::mainSingleton(), "WebPushSocketHaiku::connectTimer"_s, [this] { connectTimedOut(); })
++    {
++    }
++
++    bool connect(const String& url, SoupSession* networkSession)
++    {
++        GRefPtr<SoupMessage> message = adoptGRef(soup_message_new("GET", makeUTF8CString(url).legacyCStringPointer()));
++        if (!message)
++            return false;
++        m_session = adoptGRef(soup_session_new());
++        if (networkSession) {
++            if (auto* resolver = soup_session_get_proxy_resolver(networkSession))
++                soup_session_set_proxy_resolver(m_session.get(), resolver);
++            if (auto* database = soup_session_get_tls_database(networkSession))
++                soup_session_set_tls_database(m_session.get(), database);
++        }
++        m_cancellable = adoptGRef(g_cancellable_new());
++        m_connectTimer.startOneShot(connectTimeout);
++        const char* protocols[] = { "push-notification", nullptr };
++        soup_session_websocket_connect_async(m_session.get(), message.get(), nullptr, const_cast<char**>(protocols), G_PRIORITY_DEFAULT, m_cancellable.get(), connected, &leakRef());
++        return true;
++    }
++
++    WebPushSocketHaiku& leakRef()
++    {
++        ref();
++        return *this;
++    }
++
++    void connectTimedOut()
++    {
++        m_timedOut = true;
++        if (m_cancellable)
++            g_cancellable_cancel(m_cancellable.get());
++    }
++
++    static void connected(GObject* source, GAsyncResult* result, gpointer data)
++    {
++        Ref socket = adoptRef(*static_cast<WebPushSocketHaiku*>(data));
++        GUniqueOutPtr<GError> error;
++        GRefPtr<SoupWebsocketConnection> connection = adoptGRef(soup_session_websocket_connect_finish(SOUP_SESSION(source), result, &error.outPtr()));
++        socket->m_connectTimer.stop();
++        if (socket->m_cancelled) {
++            if (connection)
++                soup_websocket_connection_close(connection.get(), SOUP_WEBSOCKET_CLOSE_NORMAL, nullptr);
++            return;
++        }
++        if (!connection) {
++            socket->closed(socket->m_timedOut ? "connection timed out"_s : String::fromUTF8(error ? error->message : "cannot connect"));
++            return;
++        }
++        socket->m_connection = WTF::move(connection);
++        auto* webSocket = socket->m_connection.get();
++        soup_websocket_connection_set_max_incoming_payload_size(webSocket, largestMessage);
++        g_signal_connect(webSocket, "message", G_CALLBACK(messageReceived), socket.ptr());
++        g_signal_connect(webSocket, "error", G_CALLBACK(errorReceived), socket.ptr());
++        g_signal_connect(webSocket, "closed", G_CALLBACK(connectionClosed), socket.ptr());
++        for (auto& text : std::exchange(socket->m_outgoing, { }))
++            soup_websocket_connection_send_text(webSocket, text.legacyCStringPointer());
++        if (socket->m_client.opened)
++            socket->m_client.opened();
++    }
++
++    static void messageReceived(SoupWebsocketConnection*, gint type, GBytes* message, gpointer data)
++    {
++        Ref socket = *static_cast<WebPushSocketHaiku*>(data);
++        if (type != SOUP_WEBSOCKET_DATA_TEXT || !socket->m_client.received)
++            return;
++        gsize size = 0;
++        auto* bytes = static_cast<const uint8_t*>(g_bytes_get_data(message, &size));
++        socket->m_client.received(String::fromUTF8(std::span { bytes, size }));
++    }
++
++    static void errorReceived(SoupWebsocketConnection*, GError* error, gpointer data)
++    {
++        auto& socket = *static_cast<WebPushSocketHaiku*>(data);
++        if (error && socket.m_error.isNull())
++            socket.m_error = String::fromUTF8(error->message);
++    }
++
++    static void connectionClosed(SoupWebsocketConnection* connection, gpointer data)
++    {
++        Ref socket = *static_cast<WebPushSocketHaiku*>(data);
++        String reason = socket->m_error;
++        if (reason.isNull())
++            reason = soup_websocket_connection_get_close_code(connection) ? "closed by the push service"_s : "connection closed"_s;
++        socket->dropConnection();
++        socket->closed(WTF::move(reason));
++    }
++
++    void closed(String&& reason)
++    {
++        if (auto closed = std::exchange(m_client.closed, nullptr)) {
++            m_client = { };
++            closed(WTF::move(reason));
++        }
++    }
++
++    void dropConnection()
++    {
++        if (auto connection = std::exchange(m_connection, nullptr)) {
++            g_signal_handlers_disconnect_by_data(connection.get(), this);
++            if (soup_websocket_connection_get_state(connection.get()) == SOUP_WEBSOCKET_STATE_OPEN)
++                soup_websocket_connection_close(connection.get(), SOUP_WEBSOCKET_CLOSE_NORMAL, nullptr);
++        }
++    }
++
++    Client m_client;
++    bool m_cancelled { false };
++    bool m_timedOut { false };
++    String m_error;
++    GRefPtr<SoupSession> m_session;
++    GRefPtr<GCancellable> m_cancellable;
++    GRefPtr<SoupWebsocketConnection> m_connection;
++    Deque<UTF8CString> m_outgoing;
++    RunLoop::Timer m_connectTimer;
++};
++#endif
 +
 +void WebPushServiceHaiku::sessionCreated(NetworkProcess& networkProcess, PAL::SessionID sessionID, const String& directory)
 +{
@@ -148029,6 +148206,7 @@ index 0000000000000000000000000000000000000000..4c76fd45386a360ae6e627fc730bf29b
 +        return;
 +    if (const char* setting = getenv("SUMMIT_WEB_PUSH"); setting && !strcmp(setting, "0"))
 +        return;
++#if PLATFORM(HAIKU)
 +    // A libcurl built without WebSockets (stock Haiku's may be) cannot
 +    // reach the push service: subscribe() then fails at once.
 +    static bool hasWebSockets = [] {
@@ -148043,6 +148221,7 @@ index 0000000000000000000000000000000000000000..4c76fd45386a360ae6e627fc730bf29b
 +        PUSH_TRACE("libcurl has no WebSocket support: no push messages");
 +        return;
 +    }
++#endif
 +    Ref service = adoptRef(*new WebPushServiceHaiku(networkProcess, sessionID, FileSystem::pathByAppendingComponent(directory, "PushSubscriptions.db"_s)));
 +    services().set(sessionID, service.copyRef());
 +    service->openDatabase();
@@ -148432,12 +148611,21 @@ index 0000000000000000000000000000000000000000..4c76fd45386a360ae6e627fc730bf29b
 +    PUSH_TRACE("connecting to %s", traceText(makeUTF8CString(url)));
 +    m_state = State::Connecting;
 +    WeakPtr weakThis { *this };
++#if PLATFORM(HAIKU)
 +    // Without the session's settings nothing connects (#413).
 +    RefPtr settings = m_networkProcess->networkSettingsHaiku(m_sessionID);
 +    if (!settings) {
 +        socketClosed("no network settings"_s);
 +        return;
 +    }
++#else
++    CheckedPtr session = m_networkProcess->networkSession(m_sessionID);
++    auto* settings = session ? static_cast<NetworkSessionSoup&>(*session).soupSession() : nullptr;
++    if (!settings) {
++        socketClosed("no network session"_s);
++        return;
++    }
++#endif
 +    m_socket = WebPushSocketHaiku::start(url, WTF::move(settings), {
 +        [weakThis] {
 +            if (RefPtr protectedThis = weakThis.get())
@@ -161185,7 +161373,7 @@ index 0000000000000000000000000000000000000000..0065a109753a5717d6d68801cff7ce42
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index e8079f7ae7982427dca11003c126bf11871f0eb1..d5231c3c6f108e74db004b7f4d0c303b182b9d08 100644
+index e8079f7ae7982427dca11003c126bf11871f0eb1..815ac876f091fa4b39c07082704297ff0408fe69 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -161200,7 +161388,7 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..d5231c3c6f108e74db004b7f4d0c303b
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -446,6 +451,85 @@ endif ()
+@@ -446,6 +451,90 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -161228,6 +161416,11 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..d5231c3c6f108e74db004b7f4d0c303b
 +if (SUMMIT_WPE)
 +    # Summit on Android and Linux: the preferences Summit gives web pages, as on air/OS.
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitWebPagePreferences.cpp)
++    # Web Push (Summit #148) on Linux: air/OS's push service (subscriptions,
++    # Mozilla's push service), with libsoup's WebSocket client.
++    if (SUMMIT_LINUX)
++        list(APPEND WebKit_SOURCES NetworkProcess/haiku/WebPushServiceHaiku.cpp)
++    endif ()
 +    # The built-in ad and tracker blocker's engine side (summit#346).
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitContentBlockerWPE.cpp)
 +    # Fingerprinting protection (#322, #323, #350): the noise salt and the
@@ -171523,7 +171716,7 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..0ae820fd9397ff47af99544d0542e4eb
      }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
-index 1ed3c66da4f72a45fe51108b18be760afd623dd3..86ba1420e278c513ba717f2db6e0048aa92d2de3 100644
+index 1ed3c66da4f72a45fe51108b18be760afd623dd3..ca9bfc45eca62cb2f6b54638b119ea395cb69b50 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 @@ -26,6 +26,7 @@
@@ -171534,7 +171727,14 @@ index 1ed3c66da4f72a45fe51108b18be760afd623dd3..86ba1420e278c513ba717f2db6e0048a
  #include "WebKitCookieManagerPrivate.h"
  #include "WebKitDownloadPrivate.h"
  #include "WebKitInitialize.h"
-@@ -38,9 +39,12 @@
+@@ -33,14 +34,19 @@
+ #include "WebKitMemoryPressureSettingsPrivate.h"
+ #include "WebKitNetworkProxySettingsPrivate.h"
+ #include "WebKitPrivate.h"
++#include "WebKitWebViewPrivate.h"
+ #include "WebKitWebsiteDataManagerPrivate.h"
++#include "WebsiteDataStoreClient.h"
+ #include "WebProcessPool.h"
  #include <glib/gi18n-lib.h>
  #include <pal/HysteresisActivity.h>
  #include <wtf/HashSet.h>
@@ -171547,7 +171747,7 @@ index 1ed3c66da4f72a45fe51108b18be760afd623dd3..86ba1420e278c513ba717f2db6e0048a
  
  using namespace WebKit;
  
-@@ -668,4 +672,85 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
+@@ -668,4 +674,125 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
      return download.leakRef();
  }
  
@@ -171631,6 +171831,46 @@ index 1ed3c66da4f72a45fe51108b18be760afd623dd3..86ba1420e278c513ba717f2db6e0048a
 +    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
 +    websiteDataStore->setPersistedSiteURLs(WTF::move(urls));
 +}
++
++#if PLATFORM(WPE)
++// clients.openWindow() of a service worker, which a click on its notification
++// calls (a push message's): the browser opens the page in a tab of the
++// session and returns its view (loading the URL), or NULL. WebKit's default
++// client opens nothing. As air/OS's WebsiteDataStoreClientHaiku.
++typedef WebKitWebView* (*WebKitSummitOpenWindowFunc)(WebKitNetworkSession*, const char* url, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_network_session_set_open_window_handler(WebKitNetworkSession*, WebKitSummitOpenWindowFunc, gpointer userData);
++
++class WebsiteDataStoreClientSummitWPE final : public WebsiteDataStoreClient {
++public:
++    WebsiteDataStoreClientSummitWPE(WebKitNetworkSession* session, WebKitSummitOpenWindowFunc handler, gpointer userData)
++        : m_session(session)
++        , m_handler(handler)
++        , m_userData(userData)
++    {
++    }
++
++    void openWindowFromServiceWorker(const String& url, const WebCore::SecurityOriginData&, CompletionHandler<void(WebPageProxy*)>&& completion) final
++    {
++        auto* view = m_handler(m_session, makeUTF8CString(url).legacyCStringPointer(), m_userData);
++        completion(view ? &webkitWebViewGetPage(view) : nullptr);
++    }
++
++private:
++    WebKitNetworkSession* m_session;
++    WebKitSummitOpenWindowFunc m_handler;
++    gpointer m_userData;
++};
++
++void webkit_summit_network_session_set_open_window_handler(WebKitNetworkSession* session, WebKitSummitOpenWindowFunc handler, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
++    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
++    if (handler)
++        websiteDataStore->setClient(makeUniqueRef<WebsiteDataStoreClientSummitWPE>(session, handler, userData));
++    else
++        websiteDataStore->setClient(makeUniqueRef<WebsiteDataStoreClient>());
++}
++#endif
 +#endif
  #endif // ENABLE(2022_GLIB_API)
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp b/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp
@@ -171847,10 +172087,24 @@ index b71bcd8207d294b9845574c09592fc41143f70cc..ef307ff52fd466f7718664405c1302f6
      bool canRunModal() const final { return true; }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
-index 4c8ee2e8bf5ad3ff1e06c45eeb42d418b17449e6..dc8e5764f3f810a6c8d6fe61a362ad928c35423b 100644
+index 4c8ee2e8bf5ad3ff1e06c45eeb42d418b17449e6..79cf8318770c4afeaf0261d4121f686634517243 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
-@@ -955,6 +955,22 @@ WebKitNetworkSession* webkit_web_context_get_network_session_for_automation(WebK
+@@ -20,10 +20,13 @@
+ #include "config.h"
+ #include "WebKitWebContext.h"
+ 
++#include "APIArray.h"
+ #include "APIAutomationClient.h"
+ #include "APIInjectedBundleClient.h"
+ #include "APIProcessPoolConfiguration.h"
++#include "APISecurityOrigin.h"
+ #include "APIString.h"
++#include "NetworkProcessProxy.h"
+ #include "FrameInfoData.h"
+ #include "LegacyGlobalSettings.h"
+ #include "NetworkProcessMessages.h"
+@@ -955,6 +958,22 @@ WebKitNetworkSession* webkit_web_context_get_network_session_for_automation(WebK
  #endif
  }
  #endif
@@ -171873,6 +172127,45 @@ index 4c8ee2e8bf5ad3ff1e06c45eeb42d418b17449e6..dc8e5764f3f810a6c8d6fe61a362ad92
  /**
   * webkit_web_context_set_cache_model:
   * @context: the #WebKitWebContext
+@@ -2072,3 +2091,38 @@ WebKitWebView* webkitWebContextGetWebViewForPage(WebKitWebContext* context, WebP
+ {
+     return page ? context->priv->webViews.get(page->identifier()) : nullptr;
+ }
++
++#if USE(SUMMIT) && PLATFORM(WPE)
++// A site's notification permission changed in the browser (Summit, as
++// air/OS's SitePermissionsHaiku::updateWebProcesses): the running web
++// processes and service workers learn the answer (new ones ask with
++// ::initialize-notification-permissions), and a site that may no longer
++// notify loses its push subscriptions in the persistent sessions whose
++// network process runs. state: 1 allowed, 0 blocked, -1 forgotten.
++extern "C" WEBKIT_API void webkit_summit_web_context_notification_permission_changed(WebKitWebContext*, const char* origin, gint32 state);
++
++void webkit_summit_web_context_notification_permission_changed(WebKitWebContext* context, const char* origin, gint32 state)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_CONTEXT(context));
++    g_return_if_fail(origin);
++    RefPtr manager = context->priv->processPool->supplement<WebNotificationManagerProxy>();
++    if (!manager)
++        return;
++    Ref apiOrigin = API::SecurityOrigin::createFromString(String::fromUTF8(origin));
++    if (apiOrigin->securityOrigin().isNull())
++        return;
++    if (state != 1) {
++        auto securityOrigin = apiOrigin->securityOrigin();
++        WebsiteDataStore::forEachWebsiteDataStore([&](WebsiteDataStore& store) {
++            if (RefPtr networkProcess = store.isPersistent() ? store.networkProcessIfExists() : nullptr)
++                networkProcess->removePushSubscriptionsForOrigin(store.sessionID(), securityOrigin, [](unsigned) { });
++        });
++    }
++    if (state == 1 || !state)
++        manager->providerDidUpdateNotificationPolicy(apiOrigin.ptr(), state == 1);
++    else {
++        Ref origins = API::Array::create({ RefPtr<API::Object> { WTF::move(apiOrigin) } });
++        manager->providerDidRemoveNotificationPolicies(origins.ptr());
++    }
++}
++#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebExtension.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebExtension.cpp
 index 9de26c2fcda85a36fffc80ea089a765c064b9208..d818ba3cf74aa58d72c2a17671542cccca845548 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebExtension.cpp

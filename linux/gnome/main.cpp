@@ -368,6 +368,17 @@ void ShowPreferences(GtkApplication* application)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), restore);
 
+    // Push messages (#148) arrive only while Summit runs.
+    auto* background = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(background), "Keep running after the last window closes");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(background), "For notifications from sites you allowed");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(background), profile.backgroundNotifications);
+    g_signal_connect(background, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().backgroundNotifications = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), background);
+
     // As air/OS's Preferences: the desktop's browser for web links.
     auto* defaultBrowser = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(defaultBrowser), "Default browser");
@@ -601,6 +612,31 @@ int main(int argc, char** argv)
     g_signal_connect(application, "startup", G_CALLBACK(Startup), nullptr);
     g_signal_connect(application, "activate", G_CALLBACK(Activate), nullptr);
     g_signal_connect(application, "open", G_CALLBACK(Open), nullptr);
+    // Push messages (#148) arrive only while Summit runs: when the last
+    // window closes while a site may notify (Preferences › General), Summit
+    // runs on without windows, as air/OS's. A notification says so once and
+    // can quit it; starting Summit again (or the notification) opens the
+    // windows, as a page a notification opens does.
+    static bool background = false;
+    g_signal_connect(application, "window-removed", G_CALLBACK(+[](GtkApplication* app, GtkWindow*, gpointer) {
+        if (gtk_application_get_windows(app) || background || !Browser::shared().keepRunningForNotifications())
+            return;
+        background = true;
+        g_application_hold(G_APPLICATION(app));
+        static bool told = false;
+        if (std::exchange(told, true))
+            return;
+        g_autoptr(GNotification) notification = g_notification_new("Summit is running in the background");
+        g_notification_set_body(notification, "Sites you allowed can still send notifications. Quit Summit to stop them.");
+        g_notification_add_button(notification, "Quit", "app.quit");
+        g_application_send_notification(G_APPLICATION(app), "background", notification);
+    }), nullptr);
+    g_signal_connect(application, "window-added", G_CALLBACK(+[](GtkApplication* app, GtkWindow*, gpointer) {
+        if (!std::exchange(background, false))
+            return;
+        g_application_withdraw_notification(G_APPLICATION(app), "background");
+        g_application_release(G_APPLICATION(app));
+    }), nullptr);
     // The desktop entry's actions: in the running Summit when there is one.
     g_application_add_main_option(G_APPLICATION(application), "new-window", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, "Open a new window", nullptr);
     g_application_add_main_option(G_APPLICATION(application), "private-window", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, "Open a new private window", nullptr);

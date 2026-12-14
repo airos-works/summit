@@ -59,6 +59,9 @@ extern "C" void webkit_summit_network_session_set_cross_site_cookie_sites(WebKit
 extern "C" void webkit_summit_settings_set_network_prediction(WebKitSettings*, gboolean);
 extern "C" void webkit_summit_settings_set_webrtc_ip_policy(WebKitSettings*, guint);
 extern "C" void webkit_summit_settings_set_web_share(WebKitSettings*, gboolean);
+extern "C" void webkit_summit_web_context_notification_permission_changed(WebKitWebContext*, const char* origin, gint32 state);
+extern "C" void webkit_summit_network_session_set_open_window_handler(WebKitNetworkSession*,
+    WebKitWebView* (*)(WebKitNetworkSession*, const char* url, gpointer), gpointer userData);
 
 namespace summit::desktop {
 
@@ -1367,6 +1370,12 @@ std::string Browser::open(WPEDisplay* display)
     if (const char* disabled = g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); disabled && strcmp(disabled, "0"))
         g_warning("Summit: the sandbox is off (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS): web pages run with your rights");
     fContext = webkit_web_context_new();
+    // The notification permissions each new web process and service worker
+    // starts with (#148); changes reach the running ones (syncNotificationPermissions).
+    fAppliedNotificationPermissions = notificationPermissions();
+    g_signal_connect(fContext, "initialize-notification-permissions", G_CALLBACK(+[](WebKitWebContext*, gpointer data) {
+        static_cast<Browser*>(data)->initializeNotificationPermissions();
+    }), this);
     webkit_web_context_register_uri_scheme(fContext, "summit-reader", [](WebKitURISchemeRequest* request, gpointer data) {
         auto* view = webkit_uri_scheme_request_get_web_view(request);
         const char* uri = webkit_uri_scheme_request_get_uri(request);
@@ -1592,6 +1601,9 @@ void Browser::setUpSession(WebKitNetworkSession* session)
     if (fProtections)
         fProtections->sessionCreated(session);
     watchSessionDownloads(session);
+    // A click on a push message's notification opens its page here (#148).
+    if (!webkit_network_session_is_ephemeral(session))
+        webkit_summit_network_session_set_open_window_handler(session, &Browser::openWindowForServiceWorker, this);
 }
 
 WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t container)
@@ -2098,6 +2110,7 @@ std::string Browser::deleteProfile(const std::string& id)
 
 void Browser::saveSoon()
 {
+    syncNotificationPermissions();
     if (fSaveSource)
         return;
     fSaveSource = g_timeout_add_seconds(2, [](gpointer data) -> gboolean {
@@ -2210,6 +2223,8 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
     fWindows.push_back(std::unique_ptr<Window>(new Window(*this, fNextWindowId++, isPrivate, tor, delegate)));
     if (!fFocused)
         fFocused = fWindows.back().get();
+    if (windowCreated)
+        windowCreated();
     return *fWindows.back();
 }
 
@@ -4666,6 +4681,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     prompt->tab = &tab;
     prompt->request = WEBKIT_PERMISSION_REQUEST(g_object_ref(request));
     prompt->origin = origin;
+    prompt->unrecorded = tab.unrecorded();
     prompt->permissions = permissions;
     prompt->site = summit::ShortAddress(origin);
     const auto& saveable = summit::SitePermissionNames();
@@ -4683,6 +4699,10 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
             for (auto& permission : owned->permissions)
                 fProfile.SetSitePermission(permission, owned->origin, allow);
             saveSoon();
+        } else if (!owned->unrecorded && std::find(owned->permissions.begin(), owned->permissions.end(), "notifications") != owned->permissions.end()) {
+            // For this run: service workers (push messages) need it too.
+            fSessionNotificationPermissions[owned->origin] = allow;
+            syncNotificationPermissions();
         }
         if (allow)
             webkit_permission_request_allow(owned->request);
@@ -5346,6 +5366,89 @@ std::vector<Browser::SavedPermission> Browser::savedPermissions()
         return std::tie(a.origin, a.permission) < std::tie(b.origin, b.permission);
     });
     return list;
+}
+
+std::map<std::string, bool> Browser::notificationPermissions() const
+{
+    std::map<std::string, bool> permissions = fSessionNotificationPermissions;
+    if (auto saved = fProfile.sitePermissions.find("notifications"); saved != fProfile.sitePermissions.end()) {
+        for (const auto& [origin, allowed] : saved->second)
+            permissions[origin] = allowed;
+    }
+    return permissions;
+}
+
+void Browser::initializeNotificationPermissions()
+{
+    // The running processes first, so that what they know matches.
+    syncNotificationPermissions();
+    GList* allowed = nullptr;
+    GList* denied = nullptr;
+    for (const auto& [origin, allow] : fAppliedNotificationPermissions) {
+        if (auto* securityOrigin = webkit_security_origin_new_for_uri(origin.c_str()))
+            (allow ? allowed : denied) = g_list_prepend(allow ? allowed : denied, securityOrigin);
+    }
+    webkit_web_context_initialize_notification_permissions(fContext, allowed, denied);
+    g_list_free_full(allowed, reinterpret_cast<GDestroyNotify>(webkit_security_origin_unref));
+    g_list_free_full(denied, reinterpret_cast<GDestroyNotify>(webkit_security_origin_unref));
+}
+
+void Browser::syncNotificationPermissions()
+{
+    if (!fContext)
+        return;
+    auto current = notificationPermissions();
+    for (const auto& [origin, allowed] : current) {
+        auto applied = fAppliedNotificationPermissions.find(origin);
+        if (applied == fAppliedNotificationPermissions.end() || applied->second != allowed)
+            webkit_summit_web_context_notification_permission_changed(fContext, origin.c_str(), allowed ? 1 : 0);
+    }
+    for (const auto& [origin, allowed] : fAppliedNotificationPermissions) {
+        if (!current.count(origin))
+            webkit_summit_web_context_notification_permission_changed(fContext, origin.c_str(), -1);
+    }
+    fAppliedNotificationPermissions = std::move(current);
+}
+
+bool Browser::keepRunningForNotifications() const
+{
+    if (fAutomation || fQuitting || !fProfile.backgroundNotifications)
+        return false;
+    auto notifications = fProfile.sitePermissions.find("notifications");
+    if (notifications == fProfile.sitePermissions.end())
+        return false;
+    return std::any_of(notifications->second.begin(), notifications->second.end(), [](const auto& entry) { return entry.second; });
+}
+
+WebKitWebView* Browser::openWindowForServiceWorker(WebKitNetworkSession* session, const char* url, gpointer data)
+{
+    auto& browser = *static_cast<Browser*>(data);
+    if (!url || !*url)
+        return nullptr;
+    // The tab goes in the session's container, as air/OS's.
+    uint32_t container = 0;
+    for (const auto& [id, each] : browser.fContainerSessions) {
+        if (each == session)
+            container = id;
+    }
+    if (!container && session != browser.fSession)
+        return nullptr;
+    auto browserWindow = [](Window* window) { return window && !window->isPrivate() && window->webApp().empty(); };
+    Window* target = browserWindow(browser.fFocused) ? browser.fFocused : nullptr;
+    for (auto it = browser.fWindows.rbegin(); !target && it != browser.fWindows.rend(); ++it) {
+        if (browserWindow(it->get()))
+            target = it->get();
+    }
+    if (!target && browser.windowFactory)
+        target = browser.windowFactory(false);
+    if (!target)
+        return nullptr;
+    Tab& tab = browser.openTab(*target, url, true, 0, container);
+    if (!tab.fView)
+        browser.createPage(tab);
+    if (target->delegate())
+        target->delegate()->presentWindow();
+    return tab.fView;
 }
 
 void Browser::removeSavedPermission(const std::string& permission, const std::string& origin)

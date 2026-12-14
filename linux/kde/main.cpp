@@ -29,6 +29,8 @@
 #include <QScrollArea>
 #include <QIcon>
 #include <QLineEdit>
+#include <QMenu>
+#include <QSystemTrayIcon>
 #include <QMessageBox>
 #include <QPointer>
 #include <QMimeDatabase>
@@ -119,6 +121,49 @@ void openWebApp(const std::string& id)
     window->show();
 }
 
+// Push messages (#148) arrive only while Summit runs: when the last window
+// closes while a site may notify (Preferences › General), Summit runs on
+// without windows, as air/OS's, with an icon in the system tray that opens
+// the windows again or quits. Starting Summit again opens them too.
+QPointer<QSystemTrayIcon> gBackgroundIcon;
+bool gBackground = false;
+
+void leaveBackground()
+{
+    if (!std::exchange(gBackground, false))
+        return;
+    if (gBackgroundIcon)
+        gBackgroundIcon->hide();
+}
+
+void enterBackground()
+{
+    gBackground = true;
+    if (!QSystemTrayIcon::isSystemTrayAvailable())
+        return;
+    bool first = !gBackgroundIcon;
+    if (first) {
+        auto* icon = new QSystemTrayIcon(QApplication::windowIcon(), qApp);
+        icon->setToolTip(QStringLiteral("Summit — running for notifications from sites"));
+        auto* menu = new QMenu;
+        menu->addAction(QStringLiteral("Open Summit"), [] { openFirstWindows(); });
+        menu->addAction(QStringLiteral("Quit Summit"), [] {
+            Browser::shared().quit();
+            QApplication::quit();
+        });
+        icon->setContextMenu(menu);
+        QObject::connect(icon, &QSystemTrayIcon::activated, [](QSystemTrayIcon::ActivationReason reason) {
+            if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+                openFirstWindows();
+        });
+        gBackgroundIcon = icon;
+    }
+    gBackgroundIcon->show();
+    if (first)
+        gBackgroundIcon->showMessage(QStringLiteral("Summit is running in the background"),
+            QStringLiteral("Sites you allowed can still send notifications. Quit Summit from this icon to stop them."));
+}
+
 void openUrls(const std::vector<std::string>& urls)
 {
     BrowserWindow* window = activeWindow();
@@ -172,6 +217,14 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     startingForm->addRow(restore);
+    // Push messages (#148) arrive only while Summit runs.
+    auto* background = new QCheckBox(QStringLiteral("Keep running after the last window closes, for notifications from sites"), starting);
+    background->setChecked(profile.backgroundNotifications);
+    QObject::connect(background, &QCheckBox::toggled, dialog, [](bool on) {
+        Browser::shared().profile().backgroundNotifications = on;
+        Browser::shared().saveSoon();
+    });
+    startingForm->addRow(background);
     // As air/OS's Preferences: the desktop's browser for web links.
     auto* defaultInfo = new QLabel(starting);
     auto* makeDefault = new QPushButton(QStringLiteral("Make Summit the Default Browser"), starting);
@@ -408,6 +461,8 @@ int main(int argc, char** argv)
     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("Summit"));
+    // The engine's notifications (D-Bus) name Summit, not the program.
+    g_set_application_name("Summit");
     QApplication::setApplicationDisplayName(QStringLiteral("Summit"));
     QApplication::setOrganizationDomain(QStringLiteral("airos.works"));
     QApplication::setApplicationVersion(QStringLiteral(SUMMIT_VERSION));
@@ -502,8 +557,12 @@ int main(int argc, char** argv)
 
     if (unique) {
         g_signal_connect(application, "activate", G_CALLBACK(+[](GApplication*, gpointer) {
-            // As other browsers do: a new window.
-            newWindow(false);
+            // As other browsers do: a new window; running without windows
+            // (for notifications), the windows as a start opens them.
+            if (gBackground || !activeWindow())
+                openFirstWindows();
+            else
+                newWindow(false);
         }), nullptr);
         g_signal_connect(application, "open", G_CALLBACK(+[](GApplication*, GFile** files, int count, const char*, gpointer) {
             std::vector<std::string> urls;
@@ -545,6 +604,18 @@ int main(int argc, char** argv)
         openUrls(urls);
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [] { Browser::shared().quit(); });
+    // The last window's close quits, unless Summit runs on for notifications.
+    QApplication::setQuitOnLastWindowClosed(false);
+    Browser::shared().windowCreated = [] { leaveBackground(); };
+    QObject::connect(&app, &QGuiApplication::lastWindowClosed, [] {
+        if (Browser::shared().automation())
+            return;
+        if (!Browser::shared().quitting() && Browser::shared().keepRunningForNotifications()) {
+            enterBackground();
+            return;
+        }
+        QApplication::quit();
+    });
     // Logging out (SIGTERM) or Ctrl+C quits as File › Quit does: the session
     // is saved and what Preferences say to clear when Summit quits is
     // cleared. (Qt's event loop here is GLib's.)
