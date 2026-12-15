@@ -38,6 +38,10 @@ def check_manifest(apk):
 
 def check_library(path, arm64):
     info = subprocess.check_output(["readelf", "-Wldn", path], text=True)
+    if path.name == ENGINE and "[libZ.so]" not in info:
+        yield "engine does not use the bundled zlib"
+    if path.name == "libZ.so" and "[libZ.so]" not in info:
+        yield "incorrect bundled zlib SONAME"
     if "GNU_RELRO" not in info or "BIND_NOW" not in info:
         yield "missing full RELRO"
     if not re.search(r"GNU_STACK\s+.*\sRW\s", info):
@@ -64,7 +68,7 @@ def main():
     args = parser.parse_args()
     os.environ["LC_ALL"] = "C"
     errors = list(check_manifest(args.apk))
-    required = {f"lib/{args.abi}/{name}" for name in BRANCH_PROTECTED | FORTIFIED}
+    required = {f"lib/{args.abi}/{name}" for name in BRANCH_PROTECTED | FORTIFIED | {"libZ.so"}}
     with zipfile.ZipFile(args.apk) as apk, tempfile.TemporaryDirectory() as directory:
         for name in sorted(required.difference(apk.namelist())):
             errors.append(f"missing {name}")

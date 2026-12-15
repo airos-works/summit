@@ -109,7 +109,10 @@ build produces one APK per staged ABI.
   closure of the engine, the injected bundle, the GIO TLS module and the
   GStreamer plugins Summit uses), not everything cerbero built. It renames
   versioned sonames (`libfoo.so.1` → `libfoo_1.so`), as Android installs only
-  `lib*.so` files. `--sysroot` stages from a WPE Android prebuilt package
+  `lib*.so` files. It also stages Cerbero's zlib as `libZ.so` and updates
+  the engine and plugin references to it. Otherwise Android can satisfy
+  those references with an already loaded system `libz.so` (#508).
+  `--sysroot` stages from a WPE Android prebuilt package
   instead, which helps when working on the app without an engine build.
 
 Changes to `tools/android/cerbero-hardening.config` trigger a one-time

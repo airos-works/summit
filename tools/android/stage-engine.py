@@ -91,6 +91,11 @@ def read_elf(path):
 
 
 def adjusted_soname(soname):
+    # Android exports libz.so to apps. An already loaded system copy wins
+    # over the one in the APK. Give Cerbero's copy a distinct, equal-length
+    # SONAME and update its consumers (including plugins) in the same pass.
+    if soname == "libz.so":
+        return "libZ.so"
     if soname.endswith(".so"):
         return soname
     parts = soname.split(".")

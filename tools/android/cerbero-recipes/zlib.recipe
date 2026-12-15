@@ -1,0 +1,22 @@
+# Use the upstream CMake build for the zlib staged as libZ.so in the APK.
+# The Meson port in the pinned Cerbero tree targets older zlib headers
+# and reports 1.2.11 in zlib.pc independently of the source version.
+from cerbero.tools.libtool import LibtoolLibrary
+
+
+class Recipe(recipe.Recipe):
+    name = 'zlib'
+    version = '1.4'
+    stype = SourceType.TARBALL
+    btype = BuildType.CMAKE
+    cmake_generator = 'ninja'
+    url = 'https://github.com/madler/zlib/releases/download/v%(version)s/zlib-%(version)s.tar.xz'
+    tarball_checksum = '4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c'
+    licenses = [{License.Zlib: ['README']}]
+    configure_options = ['-DZLIB_BUILD_TESTING=OFF']
+    files_libs = ['libz']
+    files_devel = ['include/zlib.h', 'include/zconf.h', '%(libdir)s/pkgconfig/zlib.pc']
+
+    def post_install(self):
+        LibtoolLibrary('z', None, None, None, self.config.libdir, self.config.target_platform).save()
+        super().post_install()
