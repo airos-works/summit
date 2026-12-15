@@ -36,7 +36,7 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
         check('layout', lambda v: v['elements'] == 4000 and v['sum'] > 0)
         check('raf', lambda v: v['seconds'] > 0)
     if capture:
-        check('capture', lambda v: v.get('count') == 48 and v.get('pixels') == 48 * 1728 * 972 and not v.get('failure'))
+        check('capture', lambda v: v.get('count') == 49 and v.get('pixels') == 49 * 1728 * 972 and not v.get('failure'))
     if background:
         def active(sample):
             return sample['ms'] >= 1000 and min(sample['ticks'], sample['frames']) > sample['ms'] / 100

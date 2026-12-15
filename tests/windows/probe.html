@@ -256,7 +256,12 @@ async function captureFrames() {
     const ctx = canvas.getContext('2d', {willReadFrequently:true});
     let reference, count = 0;
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-    function compare() {
+    async function compare() {
+        // A timed sample can fall in the automatic seek back to zero.
+        // At HAVE_METADATA drawImage must leave the canvas untouched.
+        if (video.seeking) await once(video, 'seeked', 5000);
+        if (video.readyState < video.HAVE_CURRENT_DATA)
+            throw Error('No decoded frame for capture ' + count);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(video, 0, 0);
         const pixels = new Uint32Array(ctx.getImageData(0,0,canvas.width,canvas.height).data.buffer);
@@ -275,31 +280,38 @@ async function captureFrames() {
         video.loop = true;
         await video.play();
         await wait(450);
-        compare();
+        await compare();
         for (const width of [864,512,863,432,768,288,576]) {
             video.style.width = width + 'px';
             await wait(640);
-            compare();
+            await compare();
         }
         video.pause();
-        compare();
+        await compare();
         const sought = once(video, 'seeked');
         video.currentTime = 3.08;
         await sought;
-        compare();
+        await compare();
         await video.play();
         for (let i = 0; i < 36; ++i) {
             await new Promise((resolve, reject) => {
                 const timer = setTimeout(() => reject(Error('Frame callback timeout')), 5000);
                 video.requestVideoFrameCallback(() => { clearTimeout(timer); resolve(); });
             });
-            compare();
+            await compare();
         }
         for (const transform of ['scaleX(-1)', 'none']) {
             video.style.transform = transform;
             await wait(850);
-            compare();
+            await compare();
         }
+        // Exercise that boundary even if every timed sample missed it.
+        const nearEnd = once(video, 'seeked', 5000);
+        video.currentTime = video.duration - 0.5;
+        await nearEnd;
+        await once(video, 'seeked', 5000);
+        if (video.currentTime >= video.duration / 2) throw Error('Loop did not return to the start');
+        await compare();
         report('capture', {count, pixels:count * reference.length});
     } catch (e) {
         report('capture', {count, failure:String(e)});

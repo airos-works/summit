@@ -286,9 +286,11 @@ python3 tests/windows/results.py /tmp/summit-results.jsonl fast --uhd --play uhd
 ```
 
 For full-resolution canvas checks, set `SUMMIT_CAPTURE=1` when generating
-the clips and open `?run=canvas&capture=1`. The test compares 48 captures
+the clips and open `?run=canvas&capture=1`. The test compares 49 captures
 of the same detailed 1728×972 picture across size changes, a pause,
-a seek, repeated frame callbacks and a mirrored view.
+a seek, repeated frame callbacks, a mirrored view and a loop back to
+the start. If a sample lands during the loop seek, the test waits up to
+five seconds for the seek to finish before reading the image.
 
 ```sh
 python3 tests/windows/results.py /tmp/summit-results.jsonl canvas --capture
