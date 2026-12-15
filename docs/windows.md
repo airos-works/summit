@@ -169,8 +169,14 @@ use the baseline code. Set `SUMMIT_SKIA_CPU_FEATURES=0` to measure that
 baseline on a newer CPU. During local software painting the decoder can
 also prepare a smaller copy at the display size, up to 2,097,152 pixels,
 while retaining the original frame for canvas. Use `SUMMIT_VIDEO_SCALE=0`
-to disable this optimization. Quit all Summit windows before changing
-overrides.
+to disable this optimization.
+
+For repeated paints the browser can reuse a read-only view of the web
+process's shared buffer. It checks that the two handles refer to the
+same Windows object and validates the bitmap layout on every update.
+Each backing store keeps at most one mapping, up to 16 MiB, for one
+second after the last update. To measure without reuse, set
+`SUMMIT_REUSE_MAPPING=0`. Quit all Summit windows before changing overrides.
 
 ## Reproducing the Windows tests
 
