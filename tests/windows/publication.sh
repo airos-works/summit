@@ -22,7 +22,9 @@ case "$1 $2" in
     "release create"|"release edit")
         while [[ $1 != --notes-file ]]; do shift; done
         cp "$2" "$MOCK/notes" ;;
-    "release upload"|"release delete-asset"|"api --silent") ;;
+    "release upload") [[ ${FAIL_UPLOAD:-} != 1 ]] ;;
+    "release delete-asset") ;;
+    "api --silent") [[ ${DENY_TAG:-} != 1 ]] ;;
     "api repos/example/summit/releases/tags/latest-windows") echo 42 ;;
     "api --paginate") cat "$MOCK/assets" ;;
     *) exit 1 ;;
@@ -41,6 +43,14 @@ grep -q '^release create latest-windows ' log
 echo Summit-0.1.9.1-x64-Setup.exe >assets
 publish 10
 grep -q '^release edit latest-windows ' log
+grep -Fq "PATCH repos/example/summit/git/refs/tags/latest-windows -f sha=$GITHUB_SHA -F force=false" log
+# A failed upload must stop publication. A denied tag move after the
+# release is live must let the website job publish its verified links.
+if FAIL_UPLOAD=1 publish 10 >failed 2>&1; then exit 1; fi
+[[ $(grep -c '^release edit ' log) == 1 ]]
+DENY_TAG=1 publish 10 >denied
+grep -Fq "::warning::Published Summit-0.1.10.1-x64-Setup.exe from $GITHUB_SHA" denied
+grep -Fq "Built from $GITHUB_SHA " notes
 # Retrying only the publish job increments GITHUB_RUN_ATTEMPT, but the
 # installer is the one that already passed the Windows job.
 GITHUB_RUN_ATTEMPT=2 SUMMIT_BUILD_ATTEMPT=1 publish 10

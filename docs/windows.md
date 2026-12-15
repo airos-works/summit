@@ -176,7 +176,10 @@ and attempt. Each build performs these steps.
    then runs the shared website updater with `WEBSITE_RELEASE=latest-windows`.
    The site reads the asset named and hashed in this build's release
    notes, validates the source commit, builds and checks the pages,
-   then deploys the download link.
+   then deploys the download link. Use the commit in the notes for
+   source builds. If workflows changed on main during the build, GitHub
+   can refuse to move the rolling source tag. CI reports a warning and
+   continues the website update with the published build's commit.
 
 ### Media sources
 

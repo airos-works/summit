@@ -44,7 +44,13 @@ if current=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/n
     gh release upload "$tag" "$installer" --clobber
     gh release upload "$tag" SHA256SUMS SHA256SUMS.minisig --clobber
     gh release edit "$tag" --title "$title" --notes-file "$notes" --prerelease
-    gh api --silent -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true
+    # The workflow token can publish the release but lose permission to
+    # tag an older commit if main's workflows changed during the build.
+    # Keep the release and its URLs intact. The website validates the exact
+    # commit and installer in the notes. The next build can advance the tag.
+    if ! gh api --silent -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=false; then
+        echo "::warning::Published $installer from $GITHUB_SHA but could not advance the $tag source tag."
+    fi
 else
     gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file "$notes" --prerelease \
         "$installer" SHA256SUMS SHA256SUMS.minisig "${assets[@]}"
