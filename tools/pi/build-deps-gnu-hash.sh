@@ -97,7 +97,11 @@ fontconfig() { rm -rf $B/gl-fontconfig; mkdir -p $B/gl-fontconfig; cd $B/gl-font
         --with-add-fonts=/boot/system/non-packaged/data/fonts,/boot/home/config/data/fonts,/boot/home/config/non-packaged/data/fonts \
         --with-cache-dir=/boot/home/config/cache/fontconfig
     make -j$J; make install sysconfdir=$P/etc fc_cachedir=$B/unused-fontconfig-cache; }
-harfbuzz() { gcm harfbuzz-10.1.0 -DHB_HAVE_FREETYPE=ON -DHB_HAVE_ICU=ON -DHB_BUILD_UTILS=OFF -DHB_BUILD_SUBSET=OFF -DHB_HAVE_GLIB=OFF; }
+# Unpack the HarfBuzz 15.2.0 release tarball in $GS alongside FreeType.
+harfbuzz() {
+    gcm harfbuzz-15.2.0 -DHB_HAVE_FREETYPE=ON -DHB_HAVE_ICU=ON -DHB_BUILD_UTILS=OFF -DHB_BUILD_SUBSET=OFF \
+        -DHB_HAVE_GLIB=OFF -DHB_BUILD_RASTER=OFF -DHB_BUILD_VECTOR=OFF -DHB_BUILD_GPU=OFF
+}
 epoxy() { local cross=$B/haiku-aarch64-gl.ini
     cat > $cross <<INI
 [binaries]
@@ -129,5 +133,5 @@ step zlib zlib; step openssl openssl; step nghttp2 nghttp2; step libpsl libpsl; 
 step sqlite sqlite; step libxml2 libxml2; step libxslt libxslt; step jpeg jpeg; step png-1.6.59 png
 step webp webp; step lcms2-2.20 lcms2; step brotli brotli; step woff2 woff2; step libzip libzip
 step icu icu; step execinfo execinfo
-step freetype freetype; step expat expat; step fontconfig fontconfig; step harfbuzz harfbuzz; step epoxy epoxy
+step freetype freetype; step expat expat; step fontconfig fontconfig; step harfbuzz-15.2.0 harfbuzz; step epoxy epoxy
 echo ALL DEPS DONE $(date +%T)
