@@ -11,6 +11,13 @@
   },
   "patch": {
     "path": "engine/patches/0001-haiku-port.patch",
-    "sha256": "c7c35f3414b412aedd2c7040e4a6c9c3be3b29bc6dcf8fde166d0385fac8bdb3"
+    "sha256": "3da1db0f625fbb28b5777ec86e3aaf40c0f3db6881f016b2c674b4a092f15158",
+    "backports": {
+      "31b710a896c2af288dc6dc41538346bc9e282ebd": {
+        "Source/WebCore/Modules/webaudio/AsyncAudioDecoder.cpp": "cff77943732ce2077ca932fd9261930124508160097dbe50c4e9cc71ec3b298d",
+        "Source/WebCore/Modules/webaudio/AsyncAudioDecoder.h": "c5ed728a2838e65f1873547f65b88ef0a7e780540f943213b6f32194d9d6cea5",
+        "Source/WebCore/Modules/webaudio/BaseAudioContext.cpp": "f326cfa92b31d7247cd32bdaabb43846954500a3e01276610fa0f55aeb70de67"
+      }
+    }
   }
 }

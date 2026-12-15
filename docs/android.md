@@ -116,6 +116,9 @@ build produces one APK per staged ABI.
   `lib*.so` files. It also stages Cerbero's zlib as `libZ.so` and updates
   the engine and plugin references to it. Otherwise Android can satisfy
   those references with an already loaded system `libz.so` (#508).
+  Web Audio uses the GStreamer `gio` plugin for `giostreamsrc` (#598).
+  Summit's build requires it in both ABIs. A prebuilt SDK missing it
+  produces a warning and `decodeAudioData()` can remain pending.
   `--sysroot` stages from a WPE Android prebuilt package
   instead, which helps when working on the app without an engine build.
 

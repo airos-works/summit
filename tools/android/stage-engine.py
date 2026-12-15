@@ -57,6 +57,7 @@ BUILD_INCLUDES = [
 GST_PLUGINS = [
     # core and playback
     "coreelements", "app", "playback", "typefindfunctions", "autodetect",
+    "gio",  # AudioFileReaderGStreamer uses giostreamsrc for decodeAudioData().
     "audioconvert", "audioresample", "audiorate", "volume", "videoconvertscale", "videorate",
     "audiomixer", "interleave", "deinterlace", "rawparse", "subparse",
     # containers and parsers
@@ -136,6 +137,8 @@ def main():
         p = gst_dir / f"libgst{name}.so"
         if p.exists():
             plugin_paths.append(p)
+        elif name == "gio" and not args.sysroot:
+            raise SystemExit(f"Missing {p}, required for Web Audio decoding")
         else:
             print(f"warning: GStreamer plugin {name} not built", file=sys.stderr)
     gio_module = lib / "gio" / "modules" / "libgioopenssl.so"

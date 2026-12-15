@@ -28,6 +28,35 @@ bug stays exploitable in Summit until then. This page is the policy (#459).
   (`Engine: back-port upstream 1a2b3c4d5e (CVE-2026-12345)`); the next move
   drops it when the merge meets upstream's own copy of the change.
 
+## Recording a back-port
+
+After reviewing the upstream production changes and testing the port, add
+the full upstream commit ID under `patch.backports` in
+`engine/sources.lock.json`. Its value maps each affected source path to
+the SHA-256 of its complete `diff --git` section, including the header and
+final newline. To print the hashes for the files you reviewed, run
+
+```sh
+audio=Source/WebCore/Modules/webaudio
+python3 - "$audio/AsyncAudioDecoder.cpp" "$audio/AsyncAudioDecoder.h" "$audio/BaseAudioContext.cpp" <<'PY'
+import json, pathlib, runpy, sys
+watch = runpy.run_path("tools/security/engine-watch.py")
+port = pathlib.Path("engine/patches/0001-haiku-port.patch")
+hashes = dict(watch["patch_sections"](port.read_bytes()))
+print(json.dumps({name: hashes[f"a/{name} b/{name}".encode()] for name in sys.argv[1:]}, indent=2))
+PY
+```
+
+The command uses the three files of [WebKit 31b710a896](https://github.com/WebKit/WebKit/commit/31b710a896c2af288dc6dc41538346bc9e282ebd)
+as an example. Summit carries that Web Audio change for CVE-2026-112695
+on `d36e87a2` (#598). The decoder takes its own copy of the input.
+`tests/fixtures/audio-decode.html` checks simultaneous PCM decodes, input
+reuse, samples, callbacks and error handling.
+
+Run `python3 tests/test_engine_backports.py` after changing the patch.
+If one of these files changes, verify the fix again before updating its
+hash. Remove the record once the pin contains the change.
+
 ## Watching for fixes
 
 `tools/security/engine-watch.py` (weekly, `.github/workflows/engine-watch.yml`)
@@ -40,6 +69,8 @@ fix, with the table of CVEs, bugs, commits and status; it closes the issue
 when neither holds.
 
 - **"in pin"**: nothing to do.
+- **"back-ported"** means every matched commit is recorded and all its
+  reviewed patch sections still match.
 - **"missing"**: the fix is on `main` after the pin: back-port it or move the
   pin.
 - **"no public commit"**: no commit on `main` names the bug (the fix landed

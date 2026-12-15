@@ -22930,6 +22930,79 @@ index 7d66ddd1d9ff6c2fdd404ab6c0eeff03ffcdc9df..a0bf7b8910cb09444d6f4e1d1f92c0d8
  {
      addOutput(1);
      
+diff --git a/Source/WebCore/Modules/webaudio/AsyncAudioDecoder.cpp b/Source/WebCore/Modules/webaudio/AsyncAudioDecoder.cpp
+index b50bc45d84fcb6b2b45a5acfcc5f2f81d2ca66c9..e1fedbfcd06d13be54df45262fac7deb20490264 100644
+--- a/Source/WebCore/Modules/webaudio/AsyncAudioDecoder.cpp
++++ b/Source/WebCore/Modules/webaudio/AsyncAudioDecoder.cpp
+@@ -29,8 +29,12 @@
+ #include "AsyncAudioDecoder.h"
+ 
+ #include "AudioBuffer.h"
++#if USE(SUMMIT)
++#include "SharedBuffer.h"
++#else
+ #include <JavaScriptCore/GenericTypedArrayViewInlines.h>
+ #include <JavaScriptCore/TypedArrayAdaptors.h>
++#endif
+ #include <wtf/NativePromise.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+@@ -50,12 +54,18 @@ AsyncAudioDecoder::~AsyncAudioDecoder()
+     });
+ }
+ 
++#if USE(SUMMIT)
++Ref<DecodingTaskPromise> AsyncAudioDecoder::decodeAsync(Ref<SharedBuffer>&& audioData, float sampleRate)
++#else
+ Ref<DecodingTaskPromise> AsyncAudioDecoder::decodeAsync(Ref<ArrayBuffer>&& audioData, float sampleRate)
++#endif
+ {
+     return WTF::invokeAsync(m_runLoop, [audioData = WTF::move(audioData), sampleRate] () mutable {
+         auto audioBuffer = AudioBuffer::createFromAudioFileData(audioData->span(), false, sampleRate);
++#if !USE(SUMMIT)
+         // The ArrayBuffer must be deleted on the main thread, send it back there to be derefed.
+         callOnMainThread([audioData = WTF::move(audioData)] { });
++#endif
+         if (!audioBuffer)
+             return DecodingTaskPromise::createAndReject(Exception { ExceptionCode::EncodingError, "Decoding failed"_s });
+         return DecodingTaskPromise::createAndResolve(audioBuffer.releaseNonNull());
+diff --git a/Source/WebCore/Modules/webaudio/AsyncAudioDecoder.h b/Source/WebCore/Modules/webaudio/AsyncAudioDecoder.h
+index ec7428f16969e03d2e50c5e3d1111d45488a148f..eaa28e44f87e96af605b2b396b30960f04c4a86b 100644
+--- a/Source/WebCore/Modules/webaudio/AsyncAudioDecoder.h
++++ b/Source/WebCore/Modules/webaudio/AsyncAudioDecoder.h
+@@ -30,14 +30,19 @@
+ #include <wtf/RunLoop.h>
+ #include <wtf/TZoneMalloc.h>
+ 
++#if !USE(SUMMIT)
+ namespace JSC {
+ class ArrayBuffer;
+ }
++#endif
+ 
+ namespace WebCore {
+ class AudioBuffer;
++#if USE(SUMMIT)
++class SharedBuffer;
++#endif
+ 
+-// AsyncAudioDecoder asynchronously decodes audio file data from an ArrayBuffer in a worker thread.
++// AsyncAudioDecoder asynchronously decodes audio file data on a worker thread.
+ // Upon successful decoding, the DecodingTaskPromise will be resolved with the decoded AudioBuffer
+ // otherwise an Exception will be returned.
+ using DecodingTaskPromise = WTF::NativePromise<Ref<WebCore::AudioBuffer>, Exception>;
+@@ -50,7 +55,11 @@ public:
+     ~AsyncAudioDecoder();
+ 
+     // Must be called on the main thread.
++#if USE(SUMMIT)
++    Ref<DecodingTaskPromise> decodeAsync(Ref<SharedBuffer>&& audioData, float sampleRate);
++#else
+     Ref<DecodingTaskPromise> decodeAsync(Ref<JSC::ArrayBuffer>&& audioData, float sampleRate);
++#endif
+ 
+ private:
+     const Ref<RunLoop> m_runLoop;
 diff --git a/Source/WebCore/Modules/webaudio/AudioBuffer.cpp b/Source/WebCore/Modules/webaudio/AudioBuffer.cpp
 index 4687c24c0cb4f457e1b3eccf913efaa6ef150a18..a6f486d3a5cfdb66864fd7fc30de1dcd5f1e888b 100644
 --- a/Source/WebCore/Modules/webaudio/AudioBuffer.cpp
@@ -23028,10 +23101,20 @@ index 096aec868d5ef3260b5dfc4d2d4faa89d080ff73..d96f842232ccbdb46b2d1f84b96fe1c7
              }
          }
 diff --git a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
-index f46acd5b03afaf8aee53fa687bcd5b2fed4bf651..f503af2cbacb38eabaa4cce444af928d4e782b40 100644
+index f46acd5b03afaf8aee53fa687bcd5b2fed4bf651..ef3974f9bd91c034c776ac9d00dab350c608d6f8 100644
 --- a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
 +++ b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
-@@ -154,6 +154,9 @@ BaseAudioContext::BaseAudioContext(Document& document)
+@@ -88,6 +88,9 @@
+ #include "ScriptController.h"
+ #include "ScriptProcessorNode.h"
+ #include "ScriptTrackingPrivacyCategory.h"
++#if USE(SUMMIT)
++#include "SharedBuffer.h"
++#endif
+ #include "StereoPannerNode.h"
+ #include "StereoPannerOptions.h"
+ #include "WaveShaperNode.h"
+@@ -154,6 +157,9 @@ BaseAudioContext::BaseAudioContext(Document& document)
      , m_worklet(AudioWorklet::create(*this))
      , m_listener(AudioListener::create(*this))
      , m_noiseInjectionPolicies(effectiveNoiseInjectionPolicies(document))
@@ -23041,6 +23124,32 @@ index f46acd5b03afaf8aee53fa687bcd5b2fed4bf651..f503af2cbacb38eabaa4cce444af928d
  {
      liveAudioContexts().add(m_contextID);
  
+@@ -347,6 +353,17 @@ void BaseAudioContext::decodeAudioData(Ref<ArrayBuffer>&& audioData, RefPtr<Deco
+     if (!m_audioDecoder)
+         WTF::lazyInitialize(m_audioDecoder, makeUnique<AsyncAudioDecoder>());
+ 
++#if USE(SUMMIT)
++    Vector<uint8_t> audioDataCopy;
++    if (!audioDataCopy.tryAppend(audioData->span())) {
++        promise->reject(Exception { ExceptionCode::QuotaExceededError, "Not enough memory to decode the audio data"_s });
++        return;
++    }
++
++    auto p = m_audioDecoder->decodeAsync(SharedBuffer::create(WTF::move(audioDataCopy)), sampleRate());
++    p->whenSettled(RunLoop::currentSingleton(), [activity = makePendingActivity(*this), successCallback = WTF::move(successCallback), errorCallback = WTF::move(errorCallback), promise = WTF::move(promise)] (DecodingTaskPromise::Result&& result) mutable {
++        activity->object().queueTaskKeepingObjectAlive(activity->object(), TaskSource::MediaElement, [successCallback = WTF::move(successCallback), errorCallback = WTF::move(errorCallback), promise = WTF::move(promise), result = WTF::move(result)](auto&) mutable {
++#else
+     audioData->pin();
+ 
+     auto p = m_audioDecoder->decodeAsync(audioData.copyRef(), sampleRate());
+@@ -354,6 +371,7 @@ void BaseAudioContext::decodeAudioData(Ref<ArrayBuffer>&& audioData, RefPtr<Deco
+         activity->object().queueTaskKeepingObjectAlive(activity->object(), TaskSource::MediaElement, [audioData = WTF::move(audioData), successCallback = WTF::move(successCallback), errorCallback = WTF::move(errorCallback), promise = WTF::move(promise), result = WTF::move(result)](auto&) mutable {
+ 
+             audioData->unpin();
++#endif
+ 
+             if (!result) {
+                 Ref exception = DOMException::create(result.error());
 diff --git a/Source/WebCore/Modules/webaudio/BaseAudioContext.h b/Source/WebCore/Modules/webaudio/BaseAudioContext.h
 index 7dd56f94de69f35759bf020adc813dcc61c7df25..1668375ea5c20003a4c1a37a9c55a9f0a0b36865 100644
 --- a/Source/WebCore/Modules/webaudio/BaseAudioContext.h

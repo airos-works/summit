@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking Web Audio decoding</title>
+<pre id="result">Decoding PCM audio…</pre>
+<script>
+// A short, mono, 16-bit PCM square wave, already at the context's sample rate.
+function wave(amplitude) {
+    const frames = 4096;
+    const bytes = new ArrayBuffer(44 + frames * 2);
+    const data = new DataView(bytes);
+    function tag(offset, text) {
+        for (let i = 0; i < text.length; ++i)
+            data.setUint8(offset + i, text.charCodeAt(i));
+    }
+    tag(0, "RIFF");
+    data.setUint32(4, bytes.byteLength - 8, true);
+    tag(8, "WAVEfmt ");
+    data.setUint32(16, 16, true);
+    data.setUint16(20, 1, true);
+    data.setUint16(22, 1, true);
+    data.setUint32(24, 48000, true);
+    data.setUint32(28, 96000, true);
+    data.setUint16(32, 2, true);
+    data.setUint16(34, 16, true);
+    tag(36, "data");
+    data.setUint32(40, frames * 2, true);
+    for (let i = 0; i < frames; ++i)
+        data.setInt16(44 + i * 2, i % 48 < 24 ? amplitude : -amplitude, true);
+    return bytes;
+}
+
+function check(condition, description) {
+    if (!condition)
+        throw new Error(description);
+}
+
+async function test() {
+    const context = new OfflineAudioContext(1, 4096, 48000);
+    let successes = 0;
+    let errors = 0;
+    const jobs = [4096, 8192, 12288, 16384].map(async amplitude => {
+        const input = wave(amplitude);
+        const pending = context.decodeAudioData(input, () => ++successes, () => ++errors);
+        // A caller can reuse the input for the next block as soon as the
+        // request has been submitted. The decoder needs its own snapshot.
+        if (input.byteLength)
+            new Uint8Array(input).fill(0);
+        const audio = await pending;
+        check(audio.length === 4096 && audio.numberOfChannels === 1 && audio.sampleRate === 48000,
+            "Unrecognized audio format");
+        const samples = audio.getChannelData(0);
+        for (let i = 0; i < samples.length; ++i) {
+            const expected = (i % 48 < 24 ? amplitude : -amplitude) / 32768;
+            check(Math.abs(samples[i] - expected) < 0.001, "Incorrect sample " + i);
+        }
+    });
+    await Promise.all(jobs);
+    try {
+        await context.decodeAudioData(new ArrayBuffer(16), () => ++successes, () => ++errors);
+        throw new Error("Invalid audio was accepted");
+    } catch (error) {
+        check(error.name === "EncodingError", error.toString());
+    }
+    check(successes === 4 && errors === 1, "Unexpected callback count " + successes + "/" + errors);
+    return "PASS 4 decodes, 16384 samples, 1 expected error";
+}
+
+test().catch(error => "FAIL " + error).then(message => {
+    document.title = document.getElementById("result").textContent = message;
+});
+</script>

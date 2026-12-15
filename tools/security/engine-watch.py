@@ -16,9 +16,11 @@ when neither holds. Run weekly by .github/workflows/engine-watch.yml.
 """
 import argparse
 import datetime
+import hashlib
 import html
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -84,6 +86,27 @@ def fix_status(bug, pin):
     return "missing", shas
 
 
+def patch_sections(data):
+    # Byte ranges include the diff header and the old and new blob IDs. A
+    # change to any part of a reviewed file requires checking it again.
+    for part in re.split(rb"^diff --git ", data, flags=re.MULTILINE)[1:]:
+        header = part.partition(b"\n")[0]
+        yield header, hashlib.sha256(b"diff --git " + part).hexdigest()
+
+
+def verified_backports(patch):
+    records = patch.get("backports", {})
+    if not records:
+        return set()
+    data = (Path(ROOT) / patch["path"]).read_bytes()
+    if hashlib.sha256(data).hexdigest() != patch["sha256"]:
+        raise ValueError("Engine patch differs from sources.lock.json")
+    hashes = dict(patch_sections(data))
+    return {sha for sha, files in records.items() if files and all(
+        digest and hashes.get(f"a/{name} b/{name}".encode()) == digest
+        for name, digest in files.items())}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--advisories", type=int, default=2, help="how many of the newest advisories to check")
@@ -92,8 +115,9 @@ def main():
     parser.add_argument("--issues", metavar="REPO")
     options = parser.parse_args()
 
-    lock = json.load(open(os.path.join(ROOT, "engine/sources.lock.json")))
+    lock = json.loads((Path(ROOT) / "engine/sources.lock.json").read_bytes())
     pin = lock["upstream"]["commit"]
+    backports = verified_backports(lock["patch"])
     pin_date = gh_json(f"repos/{UPSTREAM}/commits/{pin}")["commit"]["committer"]["date"][:10]
     age = (datetime.date.today() - datetime.date.fromisoformat(pin_date)).days
     behind = gh_json(f"repos/{UPSTREAM}/compare/{pin}...main").get("ahead_by", 0)
@@ -104,6 +128,8 @@ def main():
         rows = []
         for cve, bug, versions in advisory["bugs"]:
             status, shas = fix_status(bug, pin)
+            if status == "missing" and shas and backports.issuperset(shas):
+                status = "back-ported"
             rows.append({"cve": cve, "bug": bug, "versions": versions, "status": status, "commits": shas})
             if status == "missing":
                 missing.append((advisory["id"], cve, bug, shas))
@@ -117,7 +143,7 @@ def main():
             counts[row["status"]] = counts.get(row["status"], 0) + 1
         summary = ", ".join(f"{n} {status}" for status, n in sorted(counts.items()))
         lines += [f"## [{advisory['id']}]({advisory['url']}) ({advisory['date']}): {summary}", "",
-                  "| CVE | WebKit bug | Fixed upstream in | In the pin |", "|---|---|---|---|"]
+                  "| CVE | WebKit bug | Fixed upstream in | Summit status |", "|---|---|---|---|"]
         for row in advisory["bugs"]:
             commits = ", ".join(f"[{sha[:10]}](https://github.com/{UPSTREAM}/commit/{sha})" for sha in row["commits"]) or "-"
             lines.append(f"| {row['cve']} | [{row['bug']}](https://bugs.webkit.org/show_bug.cgi?id={row['bug']}) | {commits} | {row['status']} |")
@@ -125,7 +151,7 @@ def main():
     text = "\n".join(lines)
     print(text)
     if options.json:
-        json.dump(report, open(options.json, "w"), indent=1)
+        Path(options.json).write_text(json.dumps(report, indent=1) + "\n")
 
     if options.issues:
         stale = age > options.max_age
@@ -144,7 +170,7 @@ def main():
                 gh("label", "create", LABEL, "-R", options.issues, "--color", "B60205", "--description", "WebKit security fixes and the engine pin", check=False)
                 gh("issue", "create", "-R", options.issues, "--title", TITLE, "--label", LABEL, "--body", body)
         elif number:
-            gh("issue", "close", str(number), "-R", options.issues, "-c", f"The pin {pin[:10]} is {age} days old and has every fix the checked advisories name.")
+            gh("issue", "close", str(number), "-R", options.issues, "-c", f"The pin {pin[:10]} is {age} days old. The pin and verified back-ports cover the matched upstream commits. Rows without a public commit still need manual review.")
     return 0
 
 
