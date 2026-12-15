@@ -3,23 +3,27 @@ name: Windows build
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'artifacts/**'
-      - 'android/**'
-      - 'tools/android/**'
-      - '.github/workflows/android.yml'
-      - 'linux/**'
-      - 'tools/linux/**'
-      - '.github/workflows/linux.yml'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!artifacts/**'
+      - '!android/**'
+      - '!tools/android/**'
+      - '!.github/workflows/android.yml'
+      - '!linux/**'
+      - '!tools/linux/**'
+      - '!.github/workflows/linux.yml'
       # Manual ARM64 and Haiku VM build scripts don't affect Windows x64.
-      - 'engine/arm64/**'
-      - 'tools/pi/**'
-      - 'tools/haiku-vm/**'
-      - 'legacy/**'
-      - 'src/ui/**'
-      - 'src/main.cpp'
-      - '.github/workflows/airos.yml'
+      - '!engine/arm64/**'
+      - '!tools/pi/**'
+      - '!tools/haiku-vm/**'
+      - '!legacy/**'
+      - '!src/ui/**'
+      - '!src/main.cpp'
+      - '!.github/workflows/airos.yml'
+      # Both the browser and the sign-in tests build these scripts.
+      - 'src/ui/PageScripts.cpp'
+      - 'src/ui/PageScripts.h'
   workflow_dispatch:
 
 concurrency:
