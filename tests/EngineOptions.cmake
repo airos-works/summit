@@ -8,6 +8,7 @@
 set(required
     ENABLE_PDFJS                # PDFs in tabs, object, embed and iframe
     ENABLE_FULLSCREEN_API       # element.requestFullscreen, video fullscreen
+    ENABLE_SMOOTH_SCROLLING     # animate wheel notches on ARM64 too (#303)
     ENABLE_VIDEO
     ENABLE_MEDIA_SOURCE         # YouTube and other adaptive streams
     ENABLE_MEDIA_STREAM         # cameras and microphones

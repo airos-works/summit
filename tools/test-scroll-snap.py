@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise real wheel input through an isolated Summit's built-in MCP server.
+"""Exercise scrolling through an isolated Summit's built-in MCP server.
 
 Serve tests/fixtures, launch a test browser with MCP enabled, then pass its URL,
 tab and fixture URL. Read its access token from SUMMIT_TEST_MCP_TOKEN.
@@ -12,11 +12,49 @@ import time
 import urllib.request
 
 
+def check_smooth_scrolling(call, evaluate, reset):
+    # Snap animations can mask a build with ordinary wheel animation disabled.
+    evaluate("vertical.style.scrollSnapType = 'none'; vertical.tabIndex = 0; true")
+    for target in ('y', 'vertical'):
+        for gesture in ('wheel', 'down'):
+            reset()
+            evaluate('vertical.focus()' if target == 'vertical' else 'vertical.blur()')
+            point = evaluate("""(() => {
+                const box = vertical.getBoundingClientRect();
+                return {x: box.left + 8, y: document.activeElement === vertical ? box.top + 8 : box.bottom + 32};
+            })()""")
+            evaluate('beginScrollRecording(); true')
+            if gesture == 'wheel':
+                call('scroll', **point, dy=1, activate=True)
+            else:
+                call('press_key', key='down', activate=True)
+
+            deadline = time.monotonic() + 5
+            previous = None
+            while time.monotonic() < deadline:
+                time.sleep(.25)
+                state = evaluate('scrollState()')
+                if state[target] > 0 and state == previous:
+                    break
+                previous = state
+            else:
+                raise AssertionError(f'{target} {gesture} did not settle at a positive offset')
+            positions = evaluate(f"""recording = false;
+                scrollSamples.filter(s => s.kind === 'raf').map(s => s.{target})""")
+            if not any(0 < y < state[target] for y in positions):
+                raise AssertionError(f'{target} {gesture} jumped to {state[target]} with no intermediate frame')
+            if any(value for axis, value in state.items() if axis != target):
+                raise AssertionError(f'{target} {gesture} also moved another scroller {state}')
+            print(f'PASS {target} {gesture} moved {state[target]} px over {len(set(positions))} positions', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mcp-url', required=True)
     parser.add_argument('--tab', required=True)
     parser.add_argument('--fixture-url', required=True)
+    parser.add_argument('--smooth', action='store_true',
+                        help='Check smooth wheel and arrow key scrolling with snap disabled')
     args = parser.parse_args()
     token = os.environ['SUMMIT_TEST_MCP_TOKEN']
 
@@ -68,6 +106,9 @@ def main():
         assert time.monotonic() < deadline, 'Fixture did not load'
         time.sleep(.1)
     print(f"Display scale: {evaluate('devicePixelRatio')}", flush=True)
+    if args.smooth:
+        check_smooth_scrolling(call, evaluate, reset)
+        return
 
     # At 175% the second card's snap position falls between device pixels.
     for axis in ['horizontal', 'vertical']:

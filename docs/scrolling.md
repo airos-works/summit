@@ -39,6 +39,20 @@ python3 tools/test-scroll-snap.py \
 The test checks forward/reverse notches, both snap axes, bursts with one and
 three events, unchanged page position, and rejected invalid coordinates/deltas.
 
+Add `--smooth` to check ordinary scrolling instead (#303). Keep the tab
+visible. This mode turns off vertical snap and sends a wheel notch and a
+Down Arrow tap to the page and then to its overflow box. Each should pass
+through at least one intermediate position on an animation frame while the
+other scroller stays put. Running the test without `--smooth` reloads the
+original snap fixture.
+
+The Haiku port defaults to smooth scrolling, but the package build also
+loads `engine/arm64/rpi4-gl/init-cache-rtc.cmake`. That preset used to force
+`ENABLE_SMOOTH_SCROLLING` off. Only x86_64 overrode it, so ARM64 could animate
+keyboard and scripted scrolling while jumping a full wheel notch in one
+frame. Keep the preset on for both architectures. `summit_engine_options`
+checks it in the host test suite.
+
 For a visual timing check, call `beginScrollRecording(true)` in the fixture
 through the inspector and send wheel bursts over the page outside the snap
 containers. Use 40 notches with 37, 50 and 53 ms spacing to vary input timing
