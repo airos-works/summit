@@ -657,3 +657,32 @@ costs about 0.1 µs more a call under protection (100,000 calls: 54-56 ms off,
 62-78 ms on, in one session each); Speedometer 3.1 on browserbench.org
 gave 12.1 ± 0.64 and 12.6 ± 0.66 with protection on, 12.6 ± 0.68 off: no
 measurable change.
+
+**Offline recheck of #531 through #539** (stock Haiku R1/beta6 x86_64
+in QEMU, 15 December 2026 UTC). The earlier scores above are from the
+public checker. This run used the repository's own pages.
+
+Run `python3 tests/privacy/serve-checker.py` and open the two loopback
+addresses in a fresh profile. Keep the two pages on separate ports so
+the service worker controls only the second one.
+
+- At `http://localhost:18540/`, compare the page, its three frames and
+  its dedicated and shared workers. The default and private windows
+  agreed on USB, HID and Bluetooth exposure in each scope. Blend in
+  hid all three and the Generic Sensor interfaces. The page and a new
+  frame both reported a 1121 × 501 screen with 24-bit colour and the
+  platform was `MacIntel`.
+- At `http://localhost:18541/`, evaluate `await probeAll()` in Web
+  Inspector. The page, two dedicated workers, three shared workers and
+  one service worker agreed on the pixel hash and text width in each
+  run (`allSame`). The same site repeated its result. Switching to
+  `http://127.0.0.1:18541/`, opening a private window and restarting
+  Summit with the same profile each gave a different pixel hash.
+
+Separate layout checks found that Arial, Helvetica and Helvetica Neue
+matched Liberation Sans, Times and Times New Roman matched Liberation
+Serif, and Courier and Courier New matched Liberation Mono. All six CSS
+system font keywords gave 12 px Noto Sans. Of 36 strings measured in a
+canvas at 14 px on both sites, 28 had different widths in one session
+and 32 in another. The ratios between sites had 16 and 20 distinct
+values respectively.

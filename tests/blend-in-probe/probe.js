@@ -4,6 +4,11 @@
 async function blendProbe() {
     const g = self, r = {};
     r.secure = g.isSecureContext;
+    r.platform = navigator.platform;
+    if (g.screen) {
+        const {width, height, availWidth, availHeight, colorDepth, pixelDepth} = g.screen;
+        r.screen = {width, height, availWidth, availHeight, colorDepth, pixelDepth};
+    }
     r.ua = navigator.userAgent.includes('Haiku') ? 'Haiku' : navigator.userAgent.includes('Macintosh') ? 'Mac' : 'other';
     for (const k of ['usb', 'hid', 'bluetooth'])
         r['navigator.' + k] = k in navigator;
