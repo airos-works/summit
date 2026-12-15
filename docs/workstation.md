@@ -597,13 +597,59 @@ Hiding the EGL vendor file still paints in software with the notice, correct
 pixels, scrolling and animation, and WebGL stays unavailable after inspector
 updates.
 
-These tests qualify the issue's forced-loss and missing-EGL acceptance cases.
-They do not simulate a real hardware reset or a permanently unavailable driver.
-Failed context recreation retries every 200 ms. Lost pixels of a static GPU
-canvas cannot be read back; the canvas fixture redraws each animation frame.
+These tests cover a single loss and missing EGL. The canvas fixture redraws
+each animation frame because the lost pixels of a static GPU canvas cannot
+be read back.
 No 2D canvas context-loss events are added. GL fences remain disabled in the
 tested configuration. Logs, failed trials, captures, source audit and binary
 manifest are under `.vm/issue100/live-recovery/`.
+
+### Repeated compositor loss on air/OS (#356)
+
+The compositor first tries to rebuild the retained scene in place. If the
+driver refuses a context or immediately loses the replacement, the next two
+attempts wait 250 ms and one second. Three seconds after sending a recovered
+frame the compositor can start a fresh set of attempts. A WebGL context
+losing its own work while the compositor keeps drawing leaves the page alone.
+
+If the third attempt also fails, the browser retires the spares that already
+opened an EGL display and stops the affected web process. A fresh process
+probes the driver again and can paint in software. Reloading loses unsaved
+page state. A page with a saved request body or a second failure within a
+minute goes to the normal process exit screen instead of reloading again.
+
+To test with the fixture above, keep `SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES`
+set and use one of these additional switches in the test browser.
+
+| Switch | Simulated driver behaviour |
+| --- | --- |
+| `SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse` | Replacement contexts cannot be created. |
+| `SUMMIT_TEST_CONTEXT_LOSS_MODE=repeat` | Each replacement is lost on its first frame. |
+
+Wait for the spare to start (`SUMMIT_GPU_DISPLAY_TRACE=1` logs its team).
+Use the browser's `set_environment` tool to clear
+`SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES` before the first loss. The running
+processes retain the fault. Check that the same tab resumes drawing in a
+team different from both the original and its spare. Leaving the variable
+set tests the reload limit. These switches affect the browser processes
+only and do not reset the device.
+
+On a ROCK 5 ITX (Mali-G610), a single loss sent the next frame in 63 ms
+with the same team, document UUID and edited text. Refusal took 1.25 s to
+reach the restart request and repeated loss took 1.32 s. Both new teams
+returned to 60 fps. With EGL hidden from the new team the tab painted in
+software. A second tab kept its process, a submitted form reached the
+server once and a persistent fault stopped after one automatic reload.
+A WebGL-only loss restored in place. These runs simulated the driver
+failures on ARM64. The M1 firmware crash itself was not reproduced.
+
+On x86_64 QEMU with llvmpipe and fences enabled, ANGLE could return no
+GL version while the context was lost. The old build aborted after its
+first recovered frame. With the version check, the fixture kept animating.
+The framebuffer contained all 3,600 marker pixels and 28,800 WebGL pixels
+with the canvas clear of other windows. WebGL reported two quick loss and
+restoration cycles during the single compositor loss. The document, text,
+worker and 2D canvas state survived.
 
 ### NVK canvas readback on bol.com (#349)
 
