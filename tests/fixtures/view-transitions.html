@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>View transitions in the software renderer</title>
+<style>
+  body { font: 18px system-ui; margin: 2em; }
+  #card { padding: 1em; background: #fcebc2; view-transition-name: card; }
+  #card.done { background: #c5efd1; }
+  ::view-transition-group(*) { animation-duration: 80ms; }
+</style>
+<p id="card">Waiting for the first frame</p>
+<pre id="result">RUNNING</pre>
+<script>
+// #302. A video page called startViewTransition from an animation callback.
+// The software renderer has no graphics layer factory to draw a transition.
+const expected = new URLSearchParams(location.search).has('composited') ? 'animated' : 'InvalidStateError';
+const card = document.getElementById('card');
+const output = document.getElementById('result');
+const results = [];
+let updates = 0;
+
+function finish(message) {
+    if (output.textContent !== 'RUNNING') return;
+    document.title = output.textContent = message;
+}
+const timeout = setTimeout(() => finish('FAIL timed out after ' + updates + ' updates'), 15000);
+
+async function run() {
+    for (let i = 1; i <= 2; ++i) {
+        const transition = await new Promise((resolve, reject) => requestAnimationFrame(() => {
+            try {
+                resolve(document.startViewTransition(() => {
+                    ++updates;
+                    card.textContent = 'Update ' + i;
+                    card.classList.toggle('done', i === 2);
+                }));
+            } catch (error) {
+                reject(error);
+            }
+        }));
+        const [ready] = await Promise.all([
+            transition.ready.then(() => 'animated', error => error.name),
+            transition.updateCallbackDone,
+            transition.finished
+        ]);
+        results.push(ready);
+        if (ready !== expected || updates !== i || card.textContent !== 'Update ' + i)
+            throw new Error('unexpected result ' + results.join(', ') + ' after ' + updates + ' updates');
+    }
+    await new Promise(requestAnimationFrame);
+    finish('PASS ' + updates + ' updates, ' + results.join(', '));
+}
+run().catch(error => finish('FAIL ' + error)).finally(() => clearTimeout(timeout));
+</script>

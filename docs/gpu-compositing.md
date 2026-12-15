@@ -224,6 +224,15 @@ shows its new state at once. Page overlays (the inspector's highlight) get no
 layer factory and their view layer is ignored instead of asserting; they do
 not draw there. Find in page draws no overlay on Haiku.
 
+To reproduce the YouTube transition path (#302), launch Summit with
+`SUMMIT_COORDINATED_COMPOSITING=0` on air/OS. Open
+[`tests/fixtures/view-transitions.html`](../tests/fixtures/view-transitions.html)
+in a visible tab. Both calls start in animation callbacks. A pass means
+both updates ran once, both `ready` promises rejected with
+`InvalidStateError`, the `finished` promises resolved and a later frame
+ran. The card should be green and show “Update 2”. On a composited page,
+append `?composited` to require both transitions to animate.
+
 Scrolling without compositing runs on the main thread (no scrolling tree):
 wheel notches, Page Up/Down, Space, Home/End and `scroll-behavior: smooth`
 animate there as they do composited (one notch: 100 px over 16 frames). Arrow
