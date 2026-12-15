@@ -59,6 +59,12 @@ target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" com
 add_executable(ContextBench "${root}/tools/windows/ContextBench.cpp")
 target_include_directories(ContextBench PRIVATE "${HEADERS}" "${ENGINE}/JavaScriptCore/Headers")
 target_link_libraries(ContextBench PRIVATE "${ENGINE}/lib/WebKit2.lib" "${ENGINE}/lib/JavaScriptCore.lib")
+add_executable(RunLoopTests "${root}/tests/windows/RunLoopTests.cpp")
+target_compile_options(RunLoopTests PRIVATE /std:c++latest)
+target_compile_definitions(RunLoopTests PRIVATE USE_SUMMIT=1)
+target_include_directories(RunLoopTests PRIVATE "${ENGINE}/WTF/Headers" "${ENGINE}/bmalloc/Headers"
+    "${ENGINE}/JavaScriptCore/Headers" "${ENGINE}" "${DEPS}/include")
+target_link_libraries(RunLoopTests PRIVATE "${ENGINE}/lib/JavaScriptCore.lib")
 set(media "${ENGINE}/../media/prefix")
 set(platform "${root}/engine/windows/platform")
 add_executable(AudioTempoTests "${root}/tests/windows/AudioTempoTests.cpp" "${platform}/SummitTempo.cpp")

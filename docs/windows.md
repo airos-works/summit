@@ -601,6 +601,12 @@ and reports the median of seven batches of twelve frames.
 These are sample timings on a shared build host. The normal CI test
 checks pixel equality without setting a timing threshold.
 
+**RunLoopTests.exe** checks the Windows event loop against the installed
+JavaScriptCore DLL. It moves a timer deadline after delivery has been
+queued, then reschedules it 20,000 times. It also fills the test thread's
+message queue and verifies that a task and timer submitted from another
+thread each run exactly once after the backlog drains.
+
 **UpdateTests.exe** and **SignatureTests.exe** exercise the shared release
 logic on Windows. **HistoryTests.exe** checks filtering and pagination
 with 122,000 visits. **ProfileTests.exe** checks Unicode paths, atomic file
