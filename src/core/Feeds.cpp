@@ -229,12 +229,17 @@ std::string HashHex(std::string_view text)
     std::snprintf(buffer, sizeof buffer, "%016llx", static_cast<unsigned long long>(hash));
     return buffer;
 }
+bool ValidYouTubeID(std::string_view id)
+{
+    return id.size() == 11 && id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == std::string_view::npos;
+}
+
 void FinishPost(FeedPost& post, const std::string& base)
 {
     post.title = Plain(post.title);
     if (!post.link.empty()) post.link = ResolveURL(base, post.link);
     if (!post.link.starts_with("http://") && !post.link.starts_with("https://")) post.link.clear();
-    if (post.youtube.empty()) post.youtube = YouTubeVideoID(post.link);
+    if (!ValidYouTubeID(post.youtube)) post.youtube = YouTubeVideoID(post.link);
     if (post.id.empty()) post.id = !post.link.empty() ? post.link : post.title + "#" + std::to_string(post.published);
     // Ids can be long URLs; the store keys posts by a short form.
     post.id = HashHex(post.id);
@@ -418,6 +423,7 @@ FeedPost PostFromJSON(const json& value)
     post.content = value.value("content", "");
     post.published = value.value("published", int64_t(0));
     post.youtube = value.value("youtube", "");
+    if (!ValidYouTubeID(post.youtube)) post.youtube = YouTubeVideoID(post.link);
     post.read = value.value("read", false);
     post.starred = value.value("starred", false);
     post.received = value.value("received", int64_t(0));
@@ -576,16 +582,11 @@ std::string FeedPlainText(std::string_view html)
 
 std::string YouTubeVideoID(const std::string& url)
 {
-    auto valid = [](const std::string& id) {
-        return id.size() == 11 && std::all_of(id.begin(), id.end(), [](char c) {
-            return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
-        });
-    };
     for (const char* prefix : {"https://www.youtube.com/watch?v=", "https://youtube.com/watch?v=", "https://m.youtube.com/watch?v=",
              "https://youtu.be/", "https://www.youtube.com/shorts/", "https://www.youtube.com/embed/"})
         if (url.starts_with(prefix)) {
             const auto id = url.substr(std::string_view(prefix).size(), 11);
-            if (valid(id)) return id;
+            if (ValidYouTubeID(id)) return id;
         }
     return {};
 }

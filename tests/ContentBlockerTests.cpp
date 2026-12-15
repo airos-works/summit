@@ -311,9 +311,24 @@ int main(int argc, char** argv)
         Expect(embeds.find("x.example") == std::string::npos, "no exception for an address with filter syntax");
         Expect(!EmbedAddressUsable("javascript:alert(1)") && !EmbedAddressUsable("https://a.example/#x") && EmbedAddressUsable("https://a.example/p?q=1"),
             "embed addresses");
-        Converted embedRules = Convert({ embeds }, Standard());
+        auto embedOptions = Standard();
+        // Match the URLs below directly, before host and token routing.
+        embedOptions.hostTable = embedOptions.tokenTable = false;
+        Converted embedRules = Convert({ embeds }, embedOptions);
         Expect(embedRules.network.size() == 1, "embed rules convert");
         const std::string& embedJson = embedRules.network.at(0).json;
+        unsigned readerExceptions = 0;
+        for (const auto& rule : json::parse(embedJson)) {
+            const auto& trigger = rule.at("trigger");
+            if (!trigger.contains("unless-top-url")) continue;
+            ++readerExceptions;
+            Expect(trigger["unless-top-url"] == json::array({ "^summit:feeds$", "^summit-page:///feeds\\.html$" })
+                && Matches(rule, "https://www.youtube-nocookie.com/embed/abcdefghijk")
+                && !Matches(rule, "https://www.youtube.com/embed/abcdefghijk"), "only Feeds handles its own Play button");
+        }
+        Expect(readerExceptions == 1, "one Feeds player rule");
+        Expect(!One("||youtube-nocookie.com/embed/$subdocument,third-party", Standard())["trigger"].contains("unless-top-url"),
+            "explicit custom rules still apply to Feeds");
         Expect(embedJson.find("if-domain\":[\"*news.example\"]") != std::string::npos && embedJson.find("*allowed.example") != std::string::npos,
             "embed exceptions: " + embedJson);
         const auto frameRule = One("@@|https://www.youtube-nocookie.com/embed/abc?start=5|$subdocument,domain=news.example", Standard());

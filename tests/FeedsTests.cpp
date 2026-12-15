@@ -66,6 +66,13 @@ Next</media:description></media:group></entry>
     Check(atom && atom->format == "atom" && atom->title == "A Channel", "Atom");
     Check(atom->link == "https://www.youtube.com/channel/UC1", "Atom alternate link, not self");
     Check(atom->posts.size() == 2 && atom->posts[0].youtube == "abcdefghijk", "YouTube video id");
+    const auto videos = ParseFeed(R"FEED(<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+        <entry><id>1</id><title>Valid</title><yt:videoId>AbcdEF_9-01</yt:videoId></entry>
+        <entry><id>2</id><title>Path</title><yt:videoId>../watch?v=</yt:videoId></entry>
+        <entry><id>3</id><title>Parameters</title><yt:videoId>abcdefghijk?start=30</yt:videoId></entry>
+        </feed>)FEED", "https://example.com/feed.xml");
+    Check(videos && videos->posts.size() == 3 && videos->posts[0].youtube == "AbcdEF_9-01"
+        && videos->posts[1].youtube.empty() && videos->posts[2].youtube.empty(), "only a video ID can enter the player URL");
     Check(atom->posts[0].author == "Chan" && atom->posts[0].published == 1796113800, "Atom author and RFC 3339 date");
     Check(Has(atom->posts[0].content, "<p>Line one Line two</p><p>Next</p>"), "media description as paragraphs");
     Check(atom->posts[1].title == "Ben & Jerry", "HTML title");
@@ -221,6 +228,8 @@ Next</media:description></media:group></entry>
         const auto data = page.substr(page.find("id=\"data\""));
         Check(data.find("</script>") == data.find("</script><script nonce"), "post text cannot close the data element");
         Check(Has(page, "script-src 'nonce-nab12'") && Has(page, "<script nonce=\"nab12\">"), "only the page's own script runs");
+        Check(Has(page, "frame-src https://www.youtube-nocookie.com/embed/;") && !Has(page, "<iframe")
+            && Has(page, "Watch on YouTube"), "reader allows click-to-play with a direct fallback");
         Check(Has(page, "data-count=\"feed:" + id + "\" data-n=\"2\""), "unread count");
         Check(Has(page, "summit-feeds:view?token=ab12&amp;view=folder%3ANews"), "folder link");
         Check(FeedsViewPosts(store, {"unread", ""}).size() == 2 && FeedsViewPosts(store, {"starred", ""}).empty(), "views");
@@ -228,6 +237,7 @@ Next</media:description></media:group></entry>
         const auto selected = RenderFeedsPage(store, {"feed:" + id, ""}, "ab12");
         Check(Has(selected, "action=\"summit-feeds:settings\"") && Has(selected, "value=\"News\""), "feed settings");
         const auto preview = RenderFeedPreview({.url = "https://example.com/feed.xml", .feed = *rss}, {"News"}, "ab12");
+        Check(!Has(preview, "frame-src") && Has(preview, "default-src 'none'"), "feed previews still disallow frames");
         Check(Has(preview, "action=\"summit-feeds:follow\"") && Has(preview, "<option value=\"News\">")
             && Has(preview, "<audio controls preload=\"none\" src=\"https://cdn.example.com/ep1.mp3\">"), "preview");
         Check(Has(RenderFeedPreview({.url = "https://x/", .error = "Timeout"}, {}, "ab12"), "Timeout"), "preview error");

@@ -57,10 +57,10 @@ Bookmarks › Show Feeds opens it. The page has three columns:
   form to rename it, move it to another folder, change how often it is
   fetched or its notifications, fetch it now, or unfollow it. Unfollowing
   asks first, in an alert that says how many posts go with it.
-- **Reader** (right): the post's title (a link to the original), feed, author
-  and date; Open Original, Mark as Read/Unread, Star and Save to Reading
-  List; the video's picture for a YouTube post; players or links for its
-  enclosures; then its text.
+- **Reader** (right) shows the title, feed, author and date. Use its buttons
+  to open the original, mark the post read or unread, star it or save it to
+  the Reading List. The YouTube player and any enclosures appear above the
+  post text.
 
 Opening a post marks it read. The newest post is shown when the page opens,
 without being marked read. Keys: `j` and `k` move to the next and previous
@@ -168,8 +168,9 @@ previews and feed buttons.
 
 ### The pages (`src/core/FeedPages.cpp`, `src/ui/BrowserWindowFeeds.cpp`)
 
-Like History and the Reading List, both pages are files in `Pages/`
-(`feeds.html`, `feed-ID.html`) shown under `summit:` addresses. Their actions
+The Feeds reader is served from memory at `summit-page:///feeds.html` on
+air/OS and `summit:feeds` on Linux. Older Haiku engines use a local file.
+Feed previews on air/OS use `Pages/feed-ID.html`. The pages' actions
 are `summit-feeds:` links and forms carrying a secret made for each run,
 honoured only from those pages in the tab showing them. The Feeds page
 embeds its list's posts as JSON (at most 6 MB of post text; past that, posts
@@ -179,16 +180,27 @@ page reloads itself each second until the answer is written.
 
 ### YouTube
 
-YouTube's player now refuses to play in pages that send no Referer (error 153
-"Video player configuration error"). That includes the nocookie embed, even
-opened on its own, and Summit's feed pages are files that send none. So the
-reader shows the video's picture with a play mark that opens the video on
-YouTube. Playing in place needs the pages to have a web origin, an engine
-change (follow-up).
+The reader loads the thumbnail from `i.ytimg.com` without a referrer. Choose
+**Play video in Feeds** to load the privacy-enhanced YouTube player. Your
+autoplay settings can require another click inside the player. Marking a
+post read or starred keeps playback going. Choosing another post stops it.
+**Watch on YouTube** opens the video directly if embedding is unavailable.
+Older file-based readers use that link for Play too.
+
+The reader accepts only 11-character video IDs. Its page policy permits
+frames only under `https://www.youtube-nocookie.com/embed/`. The built-in
+click-to-load rule defers to the reader's Play button on those two internal
+pages. Other filters still apply. The preview cannot create frames.
+
+To meet [YouTube's embedded player identification requirement](https://developers.google.com/youtube/terms/required-minimum-functionality#api-client-identity-and-credentials)
+and avoid error 153, WebKit sends the application ID as the initial frame's
+`Referer` (#355). This is `https://x-vnd.kunanyi-summit/` on air/OS and
+`https://works.airos.summit/` on Linux. It includes no feed address, local
+path or page token.
 
 ## Tests
 
-- `tests/FeedsTests.cpp` (host, 95 checks):
+- `tests/FeedsTests.cpp` (host, 98 checks):
   - every format, real-world shapes (YouTube's channel feed, a podcast,
     XHTML content), dates, malformed and deep documents;
   - the sanitiser (scripts, handlers, `javascript:` and `data:` links,
@@ -201,6 +213,18 @@ change (follow-up).
   - the pages (post text cannot close the data element, the nonce,
     counts, links, views, search, settings, preview, `summit:feeds` and
     preview addresses).
+
+### Checking a channel post
+
+1. With standard blocking enabled, open a YouTube channel post in Feeds.
+   Check that the thumbnail appears and no player frame has loaded.
+2. Focus the thumbnail and press Enter. The player should appear in the
+   reader. Use its Play button if needed. Confirm playback advances while
+   you star the post and toggle its read state.
+3. Choose a different post and confirm the player and audio stop. Return
+   to the video and follow **Watch on YouTube** to check the fallback.
+4. Open the same embed on an ordinary third-party page. Summit should
+   still offer its usual click-to-load prompt.
 
 ### On the X399 (2026-12-03, CI-tree engine)
 

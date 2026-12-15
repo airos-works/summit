@@ -564,8 +564,12 @@ bool ProceduralSelector(std::string_view selector)
     return false;
 }
 
+constexpr std::string_view kEmbedsHeader = "! Title: Summit – Click to load embeds (#469)\n! Feeds handles Play (#355)\n";
+constexpr std::string_view kYouTubePlayerRule = "||youtube-nocookie.com/embed/$subdocument,third-party";
+
 struct NetworkRule {
     bool exception = false;
+    bool exceptFeeds = false;
     bool important = false;
     bool matchCase = false;
     bool page = false;     // @@...$document: no blocking on these pages
@@ -815,6 +819,7 @@ private:
 
     Options fOptions;
     bool fTrusted = false;
+    bool fEmbedsList = false;
     std::unordered_set<std::string> fBadfilters;
     // The rules written so far, by hash: a list repeats rules of another.
     std::unordered_set<size_t> fSeen;
@@ -890,6 +895,7 @@ void Converter::CollectBadfilters(std::string_view text)
 void Converter::AddList(std::string_view text, bool trusted)
 {
     fTrusted = trusted;
+    fEmbedsList = text.starts_with(kEmbedsHeader);
     // !#if nesting: each level is whether its lines apply.
     std::vector<bool> active;
     auto applies = [&] {
@@ -918,6 +924,7 @@ void Converter::AddList(std::string_view text, bool trusted)
         AddLine(line);
     }
     fTrusted = false;
+    fEmbedsList = false;
 }
 
 void Converter::AddLine(std::string_view line)
@@ -1314,6 +1321,10 @@ std::string Converter::Trigger(const NetworkRule& rule, bool route) const
     } else if (!rule.domains.exclude.empty()) {
         out += ",\"unless-domain\":";
         AppendJSONList(out, rule.domains.exclude);
+    } else if (rule.exceptFeeds) {
+        // The reader already requires Play. Only this built-in rule
+        // defers to it. Custom filters still apply to the player.
+        out += R"(,"unless-top-url":["^summit:feeds$","^summit-page:///feeds\\.html$"])";
     }
     out += '}';
     return out;
@@ -1343,6 +1354,7 @@ void Converter::AddNetwork(std::string_view line)
         return;
     }
     NetworkRule rule;
+    rule.exceptFeeds = fEmbedsList && line == kYouTubePlayerRule;
     if (StartsWith(line, "@@")) {
         rule.exception = true;
         line.remove_prefix(2);
@@ -2709,7 +2721,7 @@ std::string EmbedRules(const std::vector<std::string>& allowedSites, const std::
     // Third-party frames and scripts only: each site's own pages stay.
     static constexpr std::string_view blocks[] = {
         "||youtube.com/embed/$subdocument,third-party",
-        "||youtube-nocookie.com/embed/$subdocument,third-party",
+        kYouTubePlayerRule,
         "||player.vimeo.com/video/$subdocument,third-party",
         "||platform.twitter.com/embed/$subdocument,third-party",
         "||platform.twitter.com/widgets.js$script,third-party",
@@ -2723,7 +2735,7 @@ std::string EmbedRules(const std::vector<std::string>& allowedSites, const std::
         "||tiktok.com/player/$subdocument,third-party",
         "||tiktok.com/embed.js$script,third-party",
     };
-    std::string text = "! Title: Summit – Click to load embeds (#469)\n";
+    std::string text(kEmbedsHeader);
     for (auto block : blocks)
         text.append(block).append("\n");
     // The placeholder's Load: that address, on that site.

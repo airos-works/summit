@@ -43053,7 +43053,7 @@ index aeee754f3027c98580fa4fc024886945de3c8299..a36c2696c931f2d8796c8ea1cff05441
 +
  } // namespace WebCore
 diff --git a/Source/WebCore/loader/SubframeLoader.cpp b/Source/WebCore/loader/SubframeLoader.cpp
-index fa644ddde3ec943e6d2450a473c5eb16253f6272..26e77558154ad46911b354bad2142a81ec430385 100644
+index fa644ddde3ec943e6d2450a473c5eb16253f6272..fd9c48eafb14e22dc4042add75c0604e0cf0e5e5 100644
 --- a/Source/WebCore/loader/SubframeLoader.cpp
 +++ b/Source/WebCore/loader/SubframeLoader.cpp
 @@ -157,6 +157,9 @@ bool FrameLoader::SubframeLoader::pluginIsLoadable(const URL& url, const HTMLPlu
@@ -43077,6 +43077,25 @@ index fa644ddde3ec943e6d2450a473c5eb16253f6272..26e77558154ad46911b354bad2142a81
          FrameLoader::reportBlockedLoadFailed(frame, url);
          return nullptr;
      }
+@@ -337,6 +344,18 @@ RefPtr<LocalFrame> FrameLoader::SubframeLoader::loadSubframe(HTMLFrameOwnerEleme
+     // not happen when creating and initializing a new Document object (in
+     // which case, Referrer Policy is applied).
+     auto referrerToUse = url.isAboutBlank() ? referrer.string() : SecurityPolicy::generateReferrerHeader(policy, url, referrer, OriginAccessPatternsForWebProcess::singleton());
++#if USE(SUMMIT)
++    // A click in the built-in Feeds reader creates a YouTube player (#355).
++    // Its parent has no HTTP origin. Identify the embedding application,
++    // never the feed, for this initial iframe request only.
++    if (referrerToUse.isEmpty() && policy == ReferrerPolicy::Origin && frame->isMainFrame() && is<HTMLIFrameElement>(ownerElement)
++        && url.string().startsWith("https://www.youtube-nocookie.com/embed/"_s) && url.path().length() == "/embed/"_s.length() + 11) {
++        if (document->url().string() == "summit:feeds"_s)
++            referrerToUse = "https://works.airos.summit/"_s;
++        else if (document->url().string() == "summit-page:///feeds.html"_s)
++            referrerToUse = "https://x-vnd.kunanyi-summit/"_s;
++    }
++#endif
+ 
+     frame->loader().loadURLIntoChildFrame(url, referrerToUse, *subFrame);
+ 
 diff --git a/Source/WebCore/loader/SubresourceLoader.cpp b/Source/WebCore/loader/SubresourceLoader.cpp
 index 59ad5e31873af0ccec7c3bcde8227ee1953dbef9..a9f646ad65002b050120c811503b9ddf875e3414 100644
 --- a/Source/WebCore/loader/SubresourceLoader.cpp
@@ -328251,7 +328270,7 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 5f2f817317ff2a0e0e9840e41605cea767217890..c4f01780a71f3619cb8ec7e335b66715fc32e493 100644
+index 5f2f817317ff2a0e0e9840e41605cea767217890..44b9251266a3a4475992709d5f3f9df74a0eb98f 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
 @@ -29,6 +29,53 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3

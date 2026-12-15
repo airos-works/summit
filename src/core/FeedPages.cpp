@@ -34,11 +34,12 @@ std::string ScriptJSON(const json& value)
     return out;
 }
 std::string Nonce(const std::string& token) { return "n" + token.substr(0, 24); }
-std::string Head(const std::string& title, const std::string& token)
+std::string Head(const std::string& title, const std::string& token, bool allowPlayer = false)
 {
+    const std::string frames = allowPlayer ? "frame-src https://www.youtube-nocookie.com/embed/; " : "";
     return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\">"
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src http: https: data:; "
-        "media-src http: https:; style-src 'unsafe-inline'; script-src 'nonce-" + Nonce(token) + "'\"><title>" + EscapeHTML(title) + "</title>";
+        "media-src http: https:; " + frames + "style-src 'unsafe-inline'; script-src 'nonce-" + Nonce(token) + "'\"><title>" + EscapeHTML(title) + "</title>";
 }
 const char* kStyle = R"(<style>
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -85,8 +86,10 @@ nav .folder{font-weight:600}nav .in{padding-left:22px}.problem{color:#b5552b}
 #reader{overflow:auto;padding:22px 34px 60px}
 #reader h2{font-size:24px;line-height:1.25;margin:0 0 6px}#reader h2 a{color:inherit;text-decoration:none}
 #reader .tools{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 18px}
-#reader .video{position:relative;display:block;margin-bottom:16px}
-#reader .video img{display:block;width:100%;border-radius:8px}
+#reader .video{position:relative;display:block;margin-bottom:16px;width:100%;aspect-ratio:16/9;min-height:200px;
+min-width:200px;border:0;padding:0;background:#111;border-radius:8px;overflow:hidden}
+#reader button.video{cursor:pointer}
+#reader .video img{display:block;width:100%;height:100%;object-fit:cover}
 #reader .video .play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:68px;height:48px;border-radius:12px;
 background:rgba(0,0,0,.75);color:white;font-size:24px;display:grid;place-items:center}
 #reader .video:hover .play{background:#e02020}
@@ -103,7 +106,7 @@ nav a:hover,.post:hover{background:#29312d}nav a.on,.post.current{background:#33
 const char* kFeedsScript = R"(
 const data = JSON.parse(document.getElementById('data').textContent);
 const list = document.getElementById('posts'), reader = document.getElementById('reader');
-let current = -1;
+let current = -1, readButton, starButton;
 // Actions are summit-feeds: navigations the window carries out; one at a
 // time so that none replaces another.
 const queue = [];
@@ -136,6 +139,7 @@ function setRead(index, read) {
   const change = read ? -1 : 1;
   for (const key of ['all', 'unread', 'feed:' + post.f, 'folder:' + post.d]) count(key, change);
   list.children[index].classList.toggle('read', read);
+  readButton.textContent = read ? 'Mark as Unread' : 'Mark as Read';
   act(read ? 'read' : 'unread', {feed: post.f, post: post.id});
 }
 function setStarred(index, starred) {
@@ -143,6 +147,7 @@ function setStarred(index, starred) {
   post.s = starred;
   count('starred', starred ? 1 : -1);
   list.children[index].querySelector('.star').textContent = starred ? '★' : '';
+  starButton.textContent = starred ? 'Unstar' : 'Star';
   act(starred ? 'star' : 'unstar', {feed: post.f, post: post.id});
 }
 function element(tag, properties, ...children) {
@@ -169,17 +174,32 @@ function show(index, opened = true) {
   title.append(post.l ? element('a', {href: post.l, textContent: post.t}) : post.t);
   reader.append(title, element('div', {className: 'meta', textContent: [post.ft, post.a, when(post.p)].filter(Boolean).join(' · ')}));
   const tools = element('div', {className: 'tools'});
-  if (post.l) tools.append(element('a', {className: 'button', href: post.l, textContent: 'Open Original'}));
-  tools.append(button(post.r ? 'Mark as Unread' : 'Mark as Read', () => { setRead(index, !data.posts[index].r); show(index); }),
-    button(post.s ? 'Unstar' : 'Star', () => { setStarred(index, !data.posts[index].s); show(index); }));
+  const watch = post.y && 'https://www.youtube.com/watch?v=' + post.y;
+  if (watch) tools.append(element('a', {className: 'button', href: watch, textContent: 'Watch on YouTube'}));
+  else if (post.l) tools.append(element('a', {className: 'button', href: post.l, textContent: 'Open Original'}));
+  // Changing flags must not detach a playing video or audio enclosure.
+  readButton = button(post.r ? 'Mark as Unread' : 'Mark as Read', () => setRead(index, !post.r));
+  starButton = button(post.s ? 'Unstar' : 'Star', () => setStarred(index, !post.s));
+  tools.append(readButton, starButton);
   if (post.l) tools.append(button('Save to Reading List', () => act('save', {feed: post.f, post: post.id})));
   reader.append(tools);
   if (post.y) {
-    // YouTube's player refuses pages without a web address (error 153), as
-    // this one is: the picture opens the video.
+    // Keep the player and its scripts out of the page until Play. On older
+    // file-based readers only the direct link can play the video.
+    const inline = location.href === 'summit:feeds' || location.href === 'summit-page:///feeds.html';
     const picture = element('img', {src: 'https://i.ytimg.com/vi/' + post.y + '/hqdefault.jpg', alt: '', referrerPolicy: 'no-referrer'});
-    reader.append(element('a', {className: 'video', href: post.l || 'https://www.youtube.com/watch?v=' + post.y,
-      title: 'Watch on YouTube'}, picture, element('span', {className: 'play', textContent: '\u25b6'})));
+    const label = inline ? 'Play video in Feeds' : 'Watch on YouTube';
+    const play = element('button', {type: 'button', className: 'video', title: label}, picture, element('span', {className: 'play', textContent: '\u25b6'}));
+    play.setAttribute('aria-label', label);
+    play.addEventListener('click', () => {
+      if (!inline) { location.href = watch; return; }
+      const player = element('iframe', {className: 'video', title: post.t || 'YouTube video', referrerPolicy: 'origin',
+        allow: 'autoplay; encrypted-media; picture-in-picture', allowFullscreen: true,
+        src: 'https://www.youtube-nocookie.com/embed/' + post.y + '?autoplay=1'});
+      play.replaceWith(player);
+      player.focus();
+    });
+    reader.append(play);
   }
   for (const enclosure of post.e || []) {
     const type = enclosure.t || '';
@@ -222,7 +242,7 @@ document.addEventListener('keydown', event => {
   if (event.key == 'j' || event.key == 'ArrowDown' && event.target == document.body) show(current + 1);
   else if (event.key == 'k') show(Math.max(0, current - 1));
   else if (event.key == 'o' && post && post.l) location.href = post.l;
-  else if (event.key == 's' && post) { setStarred(current, !post.s); show(current); }
+  else if (event.key == 's' && post) setStarred(current, !post.s);
   else if (event.key == 'm' && post) { setRead(current, !post.r); }
   else return;
   event.preventDefault();
@@ -384,7 +404,7 @@ std::string RenderFeedsPage(const FeedStore& store, const FeedsPageView& view, c
     if (view.view == "unread") title = "Unread";
     if (view.view == "search") title = "Search: " + view.query;
 
-    std::string html = Head("Feeds", token) + kStyle + kFeedsStyle + "</head><body><header><h1>Feeds</h1>";
+    std::string html = Head("Feeds", token, true) + kStyle + kFeedsStyle + "</head><body><header><h1>Feeds</h1>";
     html += "<form action=\"summit-feeds:view\" method=\"get\"><input type=\"hidden\" name=\"token\" value=\"" + EscapeHTML(token)
         + "\"><input type=\"hidden\" name=\"view\" value=\"search\"><input type=\"search\" name=\"q\" placeholder=\"Search posts\" value=\""
         + EscapeHTML(view.query) + "\"></form>";
