@@ -64110,7 +64110,7 @@ index d4763f18ecfcb1aaa2818603a9ed1b429e1a39c9..5d251d1b5ec76d27fe8eb16afbc28b19
  
  RefPtr<Icon> Icon::createIconForFiles(const Vector<String>&)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de88128ee0c55 100644
+index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a91569cfab59 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -64123,7 +64123,17 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
  #include "TrackPrivateBaseGStreamer.h"
  #include <optional>
  
-@@ -178,6 +181,9 @@ MediaPlayerPrivateGStreamer::MediaPlayerPrivateGStreamer(MediaPlayer& player)
+@@ -92,6 +95,9 @@
+ #include <limits>
+ #include <wtf/FileSystem.h>
+ #include <wtf/HexNumber.h>
++#if USE(SUMMIT_DIAGNOSTICS)
++#include <wtf/JSONValues.h>
++#endif
+ #include <wtf/glib/GLibExtras.h>
+ #include <wtf/glib/WTFGType.h>
+ #include <wtf/MathExtras.h>
+@@ -178,6 +184,9 @@ MediaPlayerPrivateGStreamer::MediaPlayerPrivateGStreamer(MediaPlayer& player)
      , m_maxTimeLoadedAtLastDidLoadingProgress(MediaTime::zeroTime())
      , m_drawTimer(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::DrawTimer"_s, this, &MediaPlayerPrivateGStreamer::repaint)
      , m_eosTimerHandler(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::EOSTimer"_s, this, &MediaPlayerPrivateGStreamer::eosTimerFired)
@@ -64133,7 +64143,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
  #if !RELEASE_LOG_DISABLED
      , m_logger(player.mediaPlayerLogger())
      , m_logIdentifier(player.mediaPlayerLogIdentifier())
-@@ -241,6 +247,10 @@ void MediaPlayerPrivateGStreamer::tearDown(bool clearMediaPlayer)
+@@ -241,6 +250,10 @@ void MediaPlayerPrivateGStreamer::tearDown(bool clearMediaPlayer)
      if (m_eosTimerHandler.isActive())
          m_eosTimerHandler.stop();
  
@@ -64144,7 +64154,67 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
      if (m_videoSink) {
          GRefPtr<GstPad> videoSinkPad = adoptGRef(gst_element_get_static_pad(m_videoSink.get(), "sink"));
          g_signal_handlers_disconnect_matched(videoSinkPad.get(), G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
-@@ -483,6 +493,14 @@ void MediaPlayerPrivateGStreamer::play()
+@@ -351,6 +364,59 @@ void MediaPlayerPrivateGStreamer::mediaPlayerWillBeDestroyed()
+ #endif
+ }
+ 
++#if USE(SUMMIT_DIAGNOSTICS)
++String MediaPlayerPrivateGStreamer::engineDescription() const
++{
++    auto description = JSON::Object::create();
++    description->setString("engine"_s, isMediaSource() ? "GStreamer (MSE)"_s : "GStreamer"_s);
++    if (!m_pipeline)
++        return description->toJSONString();
++    description->setString("pipelineState"_s, String::fromLatin1(gst_element_state_get_name(GST_STATE(m_pipeline.get()))));
++    auto decoders = JSON::Array::create();
++    auto sinks = JSON::Array::create();
++    GstIterator* iterator = gst_bin_iterate_recurse(GST_BIN(m_pipeline.get()));
++    GValue item = G_VALUE_INIT;
++    for (bool done = false; !done;) {
++        switch (gst_iterator_next(iterator, &item)) {
++        case GST_ITERATOR_OK: {
++            auto* element = GST_ELEMENT(g_value_get_object(&item));
++            if (auto* factory = gst_element_get_factory(element)) {
++                const char* klass = gst_element_factory_get_metadata(factory, GST_ELEMENT_METADATA_KLASS);
++                const bool decoder = klass && strstr(klass, "Decoder");
++                const bool sink = klass && strstr(klass, "Sink") && !GST_IS_BIN(element);
++                if (decoder || sink) {
++                    auto entry = JSON::Object::create();
++                    entry->setString("factory"_s, String::fromLatin1(GST_OBJECT_NAME(factory)));
++                    entry->setString("kind"_s, String::fromLatin1(klass && strstr(klass, "Video") ? "video" : klass && strstr(klass, "Audio") ? "audio" : "other"));
++                    if (decoder) {
++                        // VA-API, NVDEC and V4L2 decoders say so in their class.
++                        entry->setBoolean("hardware"_s, klass && strstr(klass, "Hardware"));
++                        decoders->pushObject(WTF::move(entry));
++                    } else
++                        sinks->pushObject(WTF::move(entry));
++                }
++            }
++            g_value_reset(&item);
++            break;
++        }
++        case GST_ITERATOR_RESYNC:
++            gst_iterator_resync(iterator);
++            decoders = JSON::Array::create();
++            sinks = JSON::Array::create();
++            break;
++        default:
++            done = true;
++            break;
++        }
++    }
++    g_value_unset(&item);
++    gst_iterator_free(iterator);
++    description->setArray("decoders"_s, WTF::move(decoders));
++    description->setArray("sinks"_s, WTF::move(sinks));
++    return description->toJSONString();
++}
++#endif
++
+ void MediaPlayerPrivateGStreamer::load(const String& urlString)
+ {
+     URL url { urlString };
+@@ -483,6 +549,14 @@ void MediaPlayerPrivateGStreamer::play()
      GST_DEBUG_OBJECT(pipeline(), "Processing playback request");
      if (isMediaStreamPlayer()) {
          m_pausedTime.reset();
@@ -64159,7 +64229,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
          if (m_startTime.isInvalid())
              m_startTime = MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value());
      }
-@@ -857,6 +875,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
+@@ -857,6 +931,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
      if (isMediaStreamPlayer()) {
          if (m_pausedTime)
              return *m_pausedTime;
@@ -64170,7 +64240,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
  
          return MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value()) - m_startTime;
      }
-@@ -1675,6 +1697,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
+@@ -1675,6 +1753,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
  #if ENABLE(WEB_AUDIO)
      GstElement* audioSinkBin = gst_bin_new("audio-sink");
      ensureAudioSourceProvider();
@@ -64180,7 +64250,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
      m_audioSourceProvider->configureAudioBin(audioSinkBin, audioSink);
      return audioSinkBin;
  #else
-@@ -2386,6 +2411,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2386,6 +2467,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          if (!messageSourceIsPlaybin || m_isDelayingLoad)
              break;
  
@@ -64193,7 +64263,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
          GST_DEBUG_OBJECT(pipeline(), "Changed state from %s to %s", gst_state_get_name(currentState), gst_state_get_name(newState));
  
          if (!m_isLegacyPlaybin && currentState == GST_STATE_PAUSED && newState == GST_STATE_PLAYING)
-@@ -2491,6 +2522,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2491,6 +2578,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          } else if (gst_structure_has_name(structure, "GstCacheDownloadComplete")) {
              GST_INFO_OBJECT(pipeline(), "Stream is fully downloaded, stopping monitoring downloading progress.");
              m_fillTimer.stop();
@@ -64203,7 +64273,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
              m_bufferingPercentage = 100;
              updateStates();
          } else if (gst_structure_has_name(structure, "webkit-web-src-has-eos")) {
-@@ -2585,6 +2619,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
+@@ -2585,6 +2675,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
      m_wasBuffering = m_isBuffering;
      m_previousBufferingPercentage = m_bufferingPercentage;
  
@@ -64222,7 +64292,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
  #ifndef GST_DISABLE_GST_DEBUG
      auto modeString = GMallocString::unsafeAdoptFromUTF8(g_enum_to_string(GST_TYPE_BUFFERING_MODE, mode));
      GST_DEBUG_OBJECT(pipeline(), "[Buffering] mode: %s, status: %f%%", modeString.utf8(), percentage);
-@@ -2814,6 +2860,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
+@@ -2814,6 +2916,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
          return TRUE;
      }), this);
  
@@ -64249,7 +64319,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
  #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
      if (CDMFactoryThunder::singleton().supportedKeySystems().isEmpty())
          return;
-@@ -3109,6 +3175,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3109,6 +3231,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
              } else if (m_didDownloadFinish || isLooping) {
                  m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
                  m_networkState = MediaPlayer::NetworkState::Loaded;
@@ -64267,7 +64337,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
              } else if (!isMediaStreamPlayer() && !m_isLegacyPlaybin && m_readyState < MediaPlayer::ReadyState::HaveFutureData) {
                  // playbin3 download buffering support is not as flexible as in playbin2, so we
                  // need to manually dispatch ready/network state changes sequentially here.
-@@ -3138,8 +3215,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3138,8 +3271,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
                  m_areVolumeAndMuteInitialized = true;
              }
  
@@ -64286,7 +64356,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
                  m_playbackRatePausedState = PlaybackRatePausedState::Playing;
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
                  changePipelineState(GST_STATE_PLAYING);
-@@ -3568,7 +3654,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3568,7 +3710,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
@@ -64305,7 +64375,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -3634,8 +3731,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
+@@ -3634,8 +3787,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
      hasNativeAudio &= additionalFlags;
  
      if (!m_isUsingFallbackVideoSink) {
@@ -64323,7 +64393,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
          hasSoftwareColorBalance = 0;
          hasDeinterlace = 0;
      }
-@@ -4348,6 +4454,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4348,6 +4510,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -64352,7 +64422,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4365,6 +4493,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4365,6 +4549,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -64362,7 +64432,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
      GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
  
      if (shouldBeSuspended && !isSuspended()) {
-@@ -4373,6 +4504,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4373,6 +4560,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          GstState actualState = pendingState != GST_STATE_VOID_PENDING ? pendingState : currentState;
          m_isSuspended = true;
          auto targetState = suspendTargetState();
@@ -64386,7 +64456,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
          // Suspending must never raise the state: an MSE pipeline still in GST_STATE_NULL has no URI yet,
          // so setting it to GST_STATE_PAUSED fails and breaks the later preroll.
          if (actualState <= targetState) {
-@@ -4390,6 +4538,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4390,6 +4594,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          m_isPipelinePlaying = false;
      } else if (!shouldBeSuspended && isSuspended()) {
          m_isSuspended = false;
@@ -64396,7 +64466,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
  
          if (m_stateToResume == GST_STATE_VOID_PENDING)
              return;
-@@ -4403,6 +4554,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4403,6 +4610,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
      }
  }
  
@@ -64425,7 +64495,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..52ed312e8ea49f7c06ffe371e33de881
  {
      m_size = size;
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-index 289315c6c4dadd44179c96d8b654006427dd028c..d4e7eecd10263771ede3b6b99a26eeb7b91f25fd 100644
+index 289315c6c4dadd44179c96d8b654006427dd028c..443c8cb68543898e7f6b2e454c8ba5eb3b26e399 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 @@ -160,6 +160,10 @@ public:
@@ -64450,7 +64520,21 @@ index 289315c6c4dadd44179c96d8b654006427dd028c..d4e7eecd10263771ede3b6b99a26eeb7
      bool m_didErrorOccur { false };
      mutable bool m_isEndReached { false };
      mutable std::optional<bool> m_isLiveStream;
-@@ -633,6 +641,13 @@ private:
+@@ -571,7 +579,13 @@ private:
+     void processTableOfContents(GstMessage*);
+     void processTableOfContentsEntry(GstTocEntry*);
+ 
++#if USE(SUMMIT_DIAGNOSTICS)
++    // Summit for Linux: the decoders and sinks in the pipeline, as JSON, for
++    // the browser's debugging tools (the MCP tool media).
++    String engineDescription() const override;
++#else
+     String engineDescription() const override { return "GStreamer"_s; }
++#endif
+     bool didPassCORSAccessCheck() const override;
+     bool canSaveMediaData() const override;
+ 
+@@ -633,6 +647,13 @@ private:
      Lock m_drawLock;
      RunLoop::Timer m_drawTimer WTF_GUARDED_BY_LOCK(m_drawLock);
      RunLoop::Timer m_eosTimerHandler;
@@ -64464,7 +64548,7 @@ index 289315c6c4dadd44179c96d8b654006427dd028c..d4e7eecd10263771ede3b6b99a26eeb7
  #if USE(COORDINATED_GRAPHICS)
      RefPtr<CoordinatedPlatformLayerBufferProxy> m_contentsBufferProxy;
  #endif
-@@ -658,6 +673,9 @@ private:
+@@ -658,6 +679,9 @@ private:
      bool m_isMuted { false };
  
      bool m_isVisibleInViewport { true };
@@ -64474,7 +64558,7 @@ index 289315c6c4dadd44179c96d8b654006427dd028c..d4e7eecd10263771ede3b6b99a26eeb7
  
      // Whether the page containing the HTMLMediaElement is visible, reflects: setPageIsVisible()
      bool m_pageIsVisible { false };
-@@ -716,6 +734,11 @@ private:
+@@ -716,6 +740,11 @@ private:
      // Specific to MediaStream playback.
      MediaTime m_startTime;
      std::optional<MediaTime> m_pausedTime;
@@ -141692,10 +141776,20 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..32354b59e697a4f369f2273b45aad65d
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bdb7d9d9a6 100644
+index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b04493abf4 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-@@ -100,6 +100,7 @@
+@@ -27,6 +27,9 @@
+ #include "config.h"
+ #include "NetworkProcess.h"
+ 
++#if USE(SUMMIT_DIAGNOSTICS)
++#include "ProcessDiagnosticsReceiver.h"
++#endif
+ #include "ArgumentCoders.h"
+ #include "Attachment.h"
+ #include "AuthenticationManager.h"
+@@ -100,6 +103,7 @@
  #include <WebCore/UserContentURLPattern.h>
  #include <algorithm>
  #include <wtf/Borrow.h>
@@ -141703,7 +141797,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  #include <wtf/CallbackAggregator.h>
  #include <wtf/CryptographicallyRandomNumber.h>
  #include <wtf/NeverDestroyed.h>
-@@ -136,12 +137,19 @@
+@@ -136,12 +140,19 @@
  #if USE(SOUP)
  #include "NetworkSessionSoup.h"
  #include <WebCore/SoupNetworkSession.h>
@@ -141723,7 +141817,19 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  #if HAVE(WEBCONTENTRESTRICTIONS)
  #include <WebCore/MockParentalControlsURLFilter.h>
  #include <WebCore/ParentalControlsURLFilter.h>
-@@ -945,6 +953,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
+@@ -524,6 +535,11 @@ void NetworkProcess::initializeConnection(IPC::Connection* connection)
+     // in case the main thread is unresponsive or didClose() takes too long.
+     connection->setDidCloseOnConnectionWorkQueueCallback(callExitSoon);
+ 
++#if USE(SUMMIT_DIAGNOSTICS)
++    // Summit for Linux: the browser's debugging tools ask about this process.
++    ProcessDiagnosticsReceiver::singleton().initializeConnection(*connection, "network");
++#endif
++
+     for (auto& supplement : m_supplements.values())
+         supplement->initializeConnection(connection);
+ 
+@@ -945,6 +961,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
  void NetworkProcess::destroySession(PAL::SessionID sessionID, CompletionHandler<void()>&& completionHandler)
  {
      RELEASE_ASSERT(RunLoop::isMain());
@@ -141734,7 +141840,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  
      if (auto session = m_networkSessions.take(sessionID)) {
          auto dataStoreIdentifier = session->dataStoreIdentifier();
-@@ -1011,6 +1023,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
+@@ -1011,6 +1031,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
          session->notificationManager().getAllPushSubscriptionOrigins(WTF::move(completionHandler));
          return;
      }
@@ -141746,7 +141852,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  #endif
      completionHandler({ });
  }
-@@ -1981,7 +1998,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
+@@ -1981,7 +2006,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
  
      LOG_WITH_STREAM(Network, stream << "(NetworkProcess) Preconnecting to URL "_s << url.string() << " (storedCredentialsPolicy "_s << (int)storedCredentialsPolicy << ")"_s);
  
@@ -141755,7 +141861,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  #if ENABLE(LEGACY_CUSTOM_PROTOCOL_MANAGER)
      if (RefPtr { supplement<LegacyCustomProtocolManager>() }->supportsScheme(url.protocol().toString()))
          return;
-@@ -2093,7 +2110,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
+@@ -2093,7 +2118,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
          }
      }
  
@@ -141764,7 +141870,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          callbackAggregator->m_websiteData.hostNamesWithHSTSCache = hostNamesWithHSTSCache(sessionID);
  #endif
-@@ -2161,6 +2178,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
+@@ -2161,6 +2186,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
  
  void NetworkProcess::deleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, WallTime modifiedSince, const HashSet<WebCore::ProcessIdentifier>& activeWebProcesses, CompletionHandler<void()>&& completionHandler)
  {
@@ -141775,7 +141881,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
      auto taskIdentifier = TaskIdentifier::generate();
      bool willWait = false;
      m_deleteWebsiteDataTasks.add(taskIdentifier, DeleteWebsiteDataTask { sessionID, websiteDataTypes, modifiedSince, WTF::move(completionHandler) });
-@@ -2215,7 +2236,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2215,7 +2244,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataImpl starts deleting data modified since %f for session %" PRIu64, modifiedSince.secondsSinceEpoch().value(), sessionID.toUInt64());
      CheckedPtr session = networkSession(sessionID);
  
@@ -141784,7 +141890,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          clearHSTSCache(sessionID, modifiedSince);
  #endif
-@@ -2223,6 +2244,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2223,6 +2252,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteAllCookiesModifiedSince(modifiedSince, [clearTasksHandler] { });
@@ -141798,7 +141904,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
      }
  
      if (websiteDataTypes.contains(WebsiteDataType::Credentials)) {
-@@ -2238,6 +2266,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2238,6 +2274,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
@@ -141808,7 +141914,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  #endif
      }
  
-@@ -2327,6 +2358,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+@@ -2327,6 +2366,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
  {
@@ -141819,7 +141925,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigin finished deleting data");
-@@ -2359,6 +2394,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
+@@ -2359,6 +2402,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
  
  void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
  {
@@ -141830,7 +141936,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigins finished deleting data");
-@@ -2371,9 +2410,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2371,9 +2418,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteCookiesForHostnames(borrowedCookieHostNames->span(), [clearTasksHandler] { });
@@ -141847,7 +141953,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
  #endif
-@@ -2401,6 +2446,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2401,6 +2454,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
@@ -141857,7 +141963,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  #endif
          }
      }
-@@ -2475,6 +2523,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2475,6 +2531,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -141868,7 +141974,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2584,6 +2636,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2584,6 +2644,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -141878,7 +141984,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  #endif
                  }
              }
-@@ -3021,6 +3076,11 @@ void NetworkProcess::systemDidWake()
+@@ -3021,6 +3084,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -141890,7 +141996,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3101,6 +3161,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3101,6 +3169,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -141959,7 +142065,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3329,6 +3451,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3329,6 +3459,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -141975,7 +142081,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  #endif
      callback();
  }
-@@ -3340,6 +3471,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3340,6 +3479,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -141987,7 +142093,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..ce4d21347e673b70791ead3e76b485bd
  #endif
      callback(0);
  }
-@@ -3832,6 +3968,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3832,6 +3976,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -161386,7 +161492,7 @@ index 0000000000000000000000000000000000000000..0065a109753a5717d6d68801cff7ce42
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index e8079f7ae7982427dca11003c126bf11871f0eb1..fac82c20b1c314710512d807be0582e46691b50c 100644
+index e8079f7ae7982427dca11003c126bf11871f0eb1..a75335103d7f32ef5021e1ebdabd50f110bf9f61 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -161401,7 +161507,7 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..fac82c20b1c314710512d807be0582e4
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -446,6 +451,118 @@ endif ()
+@@ -446,6 +451,127 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -161436,6 +161542,15 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..fac82c20b1c314710512d807be0582e4
 +        # A Web Inspector protocol frontend for the MCP page tools, as
 +        # BWebKitInspectorSession on air/OS.
 +        list(APPEND WebKit_SOURCES UIProcess/API/wpe/SummitInspectorSessionWPE.cpp)
++        # The MCP tools engine_report and media: air/OS's process diagnostics
++        # (topics, the main-thread wait) asked for over IPC instead of a port.
++        list(APPEND WebKit_SOURCES
++            Shared/haiku/ProcessDiagnosticsHaiku.cpp
++            Shared/wpe/ProcessDiagnosticsReceiver.cpp
++            UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
++            WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp
++        )
++        list(APPEND WebKit_MESSAGES_IN_FILES Shared/wpe/ProcessDiagnosticsReceiver)
 +    endif ()
 +    # Passkeys and USB security keys (#111) on Linux: air/OS's authenticator
 +    # (UIProcess/WebAuthentication/haiku) on the desktop's keyring and
@@ -169243,10 +169358,10 @@ index 0000000000000000000000000000000000000000..91eee9c9b6b28cbf66bf0ee5e0a61717
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f62091121c
+index 0000000000000000000000000000000000000000..2d23b4ad1f3b8a750c947b49ae34d1683a511016
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,481 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -169262,18 +169377,31 @@ index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f6
 +#include <string>
 +#include <unistd.h>
 +#include <vector>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/RunLoop.h>
++#if !PLATFORM(HAIKU)
++#include <fstream>
++#include <wtf/text/MakeString.h>
++#endif
 +
 +namespace WebKit {
 +namespace ProcessDiagnosticsHaiku {
 +
 +namespace {
 +
++#if PLATFORM(HAIKU)
 +constexpr const char* portName = "WebKit diagnostics";
 +constexpr int32 requestCode = 'wdrq';
 +constexpr int32 chunkCode = 'wdrc';
 +constexpr int32 endCode = 'wdre';
 +constexpr size_t chunkSize = 64 * 1024;
++#else
++bigtime_t system_time()
++{
++    return static_cast<bigtime_t>(MonotonicTime::now().secondsSinceEpoch().microseconds());
++}
++bigtime_t processStarted = 0;
++#endif
 +
 +struct Provider {
 +    std::string name;
@@ -169316,6 +169444,27 @@ index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f6
 +Ref<JSON::Object> processReport()
 +{
 +    auto report = JSON::Object::create();
++#if !PLATFORM(HAIKU)
++    // The browser knows the process by its pid outside the sandbox's
++    // namespace; this one is the sandbox's.
++    report->setInteger("pidInSandbox"_s, getpid());
++    report->setString("role"_s, String::fromUTF8(processRole.c_str()));
++    if (processStarted)
++        report->setDouble("uptimeSeconds"_s, (system_time() - processStarted) / 1e6);
++    std::ifstream status("/proc/self/status");
++    for (std::string line; std::getline(status, line);) {
++        auto value = [&](const char* key) -> long long {
++            return line.rfind(key, 0) ? -1 : atoll(line.c_str() + strlen(key));
++        };
++        if (long long threads = value("Threads:"); threads >= 0)
++            report->setInteger("threads"_s, static_cast<int>(threads));
++        else if (long long resident = value("VmRSS:"); resident >= 0)
++            report->setDouble("residentMiB"_s, resident / 1024.0);
++        else if (long long reserved = value("VmSize:"); reserved >= 0)
++            report->setDouble("reservedMiB"_s, reserved / 1024.0);
++    }
++    return report;
++#else
 +    report->setInteger("team"_s, getpid());
 +    report->setString("role"_s, String::fromUTF8(processRole.c_str()));
 +    team_info team;
@@ -169336,6 +169485,7 @@ index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f6
 +    report->setDouble("residentMiB"_s, resident / 1048576.0);
 +    report->setDouble("reservedMiB"_s, reserved / 1048576.0);
 +    return report;
++#endif
 +}
 +
 +std::vector<std::string> requestedTopics(const RefPtr<JSON::Object>& request)
@@ -169469,6 +169619,7 @@ index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f6
 +    return answer;
 +}
 +
++#if PLATFORM(HAIKU)
 +status_t serve(void*)
 +{
 +    const port_id port = create_port(8, portName);
@@ -169512,6 +169663,7 @@ index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f6
 +    }
 +    return B_OK;
 +}
++#endif
 +
 +// The compositors' counters.
 +struct FrameRecord {
@@ -169534,9 +169686,24 @@ index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f6
 +    if (started.exchange(true))
 +        return;
 +    processRole = role;
++#if PLATFORM(HAIKU)
 +    const thread_id thread = spawn_thread(serve, "WebKit diagnostics", B_NORMAL_PRIORITY, nullptr);
 +    if (thread >= 0)
 +        resume_thread(thread);
++#else
++    processStarted = system_time();
++#endif
++}
++
++String answer(const String& requestJSON)
++{
++    auto text = makeUTF8CString(requestJSON);
++    return String::fromUTF8(handle(std::string(text.legacyCStringPointer(), text.length())).c_str());
++}
++
++bigtime_t now()
++{
++    return system_time();
 +}
 +
 +void addTopic(const char* name, bool mainThread, Function<Ref<JSON::Object>()>&& function)
@@ -169551,6 +169718,7 @@ index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f6
 +    actions.push_back(std::make_unique<Provider>(Provider { name, true, WTF::move(function) }));
 +}
 +
++#if PLATFORM(HAIKU)
 +String request(team_id team, const String& requestJSON, Seconds timeout)
 +{
 +    port_id target = -1;
@@ -169599,6 +169767,7 @@ index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f6
 +        return { };
 +    return String::fromUTF8(answer.c_str());
 +}
++#endif
 +
 +void setGLStrings(const char* renderer, const char* vendor, const char* version)
 +{
@@ -169676,21 +169845,31 @@ index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.h b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f026541e427b8a2e3444783ec5428c67f0e23fb8
+index 0000000000000000000000000000000000000000..0e7ac194e5eb59df51cb06fd02535a68195957f8
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,62 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
++#if PLATFORM(HAIKU)
 +#include <OS.h>
++#else
++#include <cstdint>
++#endif
 +#include <wtf/Function.h>
 +#include <wtf/JSONValues.h>
 +#include <wtf/Seconds.h>
 +#include <wtf/text/WTFString.h>
 +
 +namespace WebKit {
++
++#if !PLATFORM(HAIKU)
++// Summit for Linux (USE(SUMMIT_DIAGNOSTICS)): the same reports, asked for
++// over WebKit's IPC (ProcessDiagnosticsReceiver), in microseconds.
++using bigtime_t = int64_t;
++#endif
 +
 +// What an engine process tells the browser's debugging tools about itself
 +// (BWebKitProcessDiagnostics, WebKitDiagnostics.h). A thread of the process
@@ -169710,8 +169889,16 @@ index 0000000000000000000000000000000000000000..f026541e427b8a2e3444783ec5428c67
 +void addTopic(const char* name, bool mainThread, Function<Ref<JSON::Object>()>&&);
 +// An action, run on the main run loop.
 +void addAction(const char* name, Function<Ref<JSON::Object>()>&&);
++#if PLATFORM(HAIKU)
 +// Asks the process team, waiting at most timeout. A null string: no answer.
 +String request(team_id, const String& requestJSON, Seconds timeout);
++#endif
++// Answers a request in this process (what the port's thread does on Haiku):
++// any thread but the main one, which it waits for, at most the request's
++// timeoutMs.
++String answer(const String& requestJSON);
++// The clock of frameRendered's times (system_time() on Haiku).
++bigtime_t now();
 +
 +// The compositors of this process (ThreadedCompositor.cpp reports to it).
 +// Any thread.
@@ -170410,6 +170597,121 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..55a796c4c2357e84a01f1d69c43b3df6
      // We may spawn subprocesses, like a crash handler, that keep the connection open beyond the life of our process.
      setCloseOnExec(m_parameters.connectionIdentifier.handle.value());
  
+diff --git a/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.cpp b/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5cc81b6ba1885d15575fe7454c7abfc60ea994cf
+--- /dev/null
++++ b/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.cpp
+@@ -0,0 +1,40 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "ProcessDiagnosticsReceiver.h"
++
++#if USE(SUMMIT_DIAGNOSTICS)
++
++#include "Connection.h"
++#include "haiku/ProcessDiagnosticsHaiku.h"
++#include "ProcessDiagnosticsReceiverMessages.h"
++#include <wtf/NeverDestroyed.h>
++
++namespace WebKit {
++
++ProcessDiagnosticsReceiver& ProcessDiagnosticsReceiver::singleton()
++{
++    // Lives as long as the process: the connection's queue refers to it.
++    static NeverDestroyed<Ref<ProcessDiagnosticsReceiver>> receiver(adoptRef(*new ProcessDiagnosticsReceiver));
++    return receiver.get();
++}
++
++ProcessDiagnosticsReceiver::ProcessDiagnosticsReceiver()
++    : m_queue(WorkQueue::create("WebKit diagnostics"_s))
++{
++}
++
++void ProcessDiagnosticsReceiver::initializeConnection(IPC::Connection& connection, const char* role)
++{
++    ProcessDiagnosticsHaiku::start(role);
++    connection.addWorkQueueMessageReceiver(Messages::ProcessDiagnosticsReceiver::messageReceiverName(), m_queue, *this);
++}
++
++void ProcessDiagnosticsReceiver::report(String&& request, CompletionHandler<void(String&&)>&& completionHandler)
++{
++    completionHandler(ProcessDiagnosticsHaiku::answer(request));
++}
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT_DIAGNOSTICS)
+diff --git a/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.h b/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..fd3ddd090c053c35518feb77ff8f15a868f74ccd
+--- /dev/null
++++ b/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.h
+@@ -0,0 +1,40 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT_DIAGNOSTICS)
++
++#include "WorkQueueMessageReceiver.h"
++#include <wtf/CompletionHandler.h>
++#include <wtf/WorkQueue.h>
++#include <wtf/text/WTFString.h>
++
++namespace IPC {
++class Connection;
++class Decoder;
++}
++
++namespace WebKit {
++
++// Summit for Linux: answers the browser's diagnostics requests in a web or
++// network process (ProcessDiagnosticsHaiku::answer) on a queue of its own,
++// so an answer comes back while the main thread hangs, saying so, as the
++// port's thread does on air/OS.
++class ProcessDiagnosticsReceiver final : public IPC::WorkQueueMessageReceiver<WTF::DestructionThread::Any> {
++public:
++    static ProcessDiagnosticsReceiver& singleton();
++    // role: "web" or "network".
++    void initializeConnection(IPC::Connection&, const char* role);
++
++private:
++    ProcessDiagnosticsReceiver();
++
++    void didReceiveMessage(IPC::Connection&, IPC::Decoder&) final;
++    void report(String&& request, CompletionHandler<void(String&&)>&&);
++
++    const Ref<WorkQueue> m_queue;
++};
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT_DIAGNOSTICS)
+diff --git a/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.messages.in b/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.messages.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..6eb0aae95f34ba12fc06ed914c56938b6da20f21
+--- /dev/null
++++ b/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.messages.in
+@@ -0,0 +1,17 @@
++# Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++
++# Summit for Linux: the browser's debugging tools ask an engine process about
++# itself (ProcessDiagnosticsHaiku.h), as air/OS does through a port.
++
++#if USE(SUMMIT_DIAGNOSTICS)
++
++[
++    ExceptionForDispatchedFrom,
++    ExceptionForDispatchedTo,
++    ExceptionForEnabledBy
++]
++messages -> ProcessDiagnosticsReceiver {
++    Report(String request) -> (String answer)
++}
++
++#endif
 diff --git a/Source/WebKit/Sources.txt b/Source/WebKit/Sources.txt
 index 1704f2bf080b79eb3b5924898cbe80100dbf638b..9f645a4cfb795beec011fa286984d1f784025baa 100644
 --- a/Source/WebKit/Sources.txt
@@ -181358,12 +181660,175 @@ index 79fdb7699f9cf3593d7865a50948a0bd3cc7b06b..2c61901be6a9407abed02a3e7f641c9d
  
      WebKitWebResourceLoadManager* webResourceLoadManager() override;
  
+diff --git a/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp b/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c268bf2befcb5f04e5f49a8b563fa66809e8c6c5
+--- /dev/null
++++ b/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
+@@ -0,0 +1,157 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// Summit for Linux: engine internals for the browser's debugging tools (its
++// MCP server), as BWebKitDiagnostics and BWebKitProcessDiagnostics are on
++// air/OS (UIProcess/API/haiku/WebKitDiagnostics.h). The engine's processes
++// answer on a queue of their own (ProcessDiagnosticsReceiver), so a hung main
++// thread is reported rather than waited for. Main thread only.
++
++#include "config.h"
++
++#if USE(SUMMIT_DIAGNOSTICS)
++
++#include "NetworkProcessProxy.h"
++#include "ProcessDiagnosticsReceiverMessages.h"
++#include "WebKitWebViewPrivate.h"
++#include "WebPageProxy.h"
++#include "WebProcessProxy.h"
++#include <glib.h>
++#include <wtf/JSONValues.h>
++#include <wtf/RunLoop.h>
++#include <wtf/text/CString.h>
++
++using namespace WebKit;
++
++typedef void (*WebKitSummitDiagnosticsFunc)(const char* json, gpointer userData);
++
++namespace {
++
++struct PendingReport {
++    WebKitSummitDiagnosticsFunc function;
++    gpointer userData;
++    bool answered { false };
++    guint timeoutSource { 0 };
++
++    void finish(const String& answer)
++    {
++        if (answered)
++            return;
++        answered = true;
++        if (timeoutSource)
++            g_source_remove(std::exchange(timeoutSource, 0));
++        // A process that went away answers with an empty string.
++        auto text = makeUTF8CString(answer);
++        function(answer.isEmpty() ? nullptr : text.legacyCStringPointer(), userData);
++    }
++};
++
++// The debugging tools never learn a private window's addresses (summit#488).
++String shownURL(WebPageProxy& page)
++{
++    if (page.sessionID().isEphemeral())
++        return "(private window)"_s;
++    return page.currentURL();
++}
++
++} // namespace
++
++extern "C" {
++
++// The pid of the process that shows a view's page (its main frame), as the
++// system knows it (outside the sandbox); 0 when it has none yet.
++WK_EXPORT int webkit_summit_web_view_get_web_process_id(WebKitWebView* webView)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), 0);
++    Ref process = webkitWebViewGetPage(webView).legacyMainFrameProcess();
++    if (process->isDummyProcessProxy())
++        return 0;
++    return process->processID();
++}
++
++// Asks one of the engine's processes (a web or network process, by pid)
++// about itself. request is air/OS's JSON object: {"topics": "pages,memory,
++// media,graphics,compositor" or "all", "timeoutMs": 2000} or {"action": "gc"
++// | "release-memory"}. function gets the JSON answer on the main thread, or
++// NULL when no engine process has that pid or none came within timeoutMs.
++WK_EXPORT void webkit_summit_process_diagnostics(int pid, const char* request, unsigned timeoutMs, WebKitSummitDiagnosticsFunc function, gpointer userData)
++{
++    g_return_if_fail(function);
++    auto pending = std::make_shared<PendingReport>(PendingReport { function, userData });
++    auto completion = [pending] {
++        return [pending](String&& answer) {
++            pending->finish(answer);
++        };
++    };
++    const String requestText = String::fromUTF8(request ? request : "{}");
++    bool sent = false;
++    for (Ref process : WebProcessProxy::allProcesses()) {
++        if (pid > 0 && process->processID() == pid && !process->isDummyProcessProxy()) {
++            sent = !!process->sendWithAsyncReply(Messages::ProcessDiagnosticsReceiver::Report(requestText), completion());
++            break;
++        }
++    }
++    if (!sent) {
++        for (Ref process : NetworkProcessProxy::allNetworkProcesses()) {
++            if (pid > 0 && process->processID() == pid) {
++                sent = !!process->sendWithAsyncReply(Messages::ProcessDiagnosticsReceiver::Report(requestText), completion());
++                break;
++            }
++        }
++    }
++    if (!sent) {
++        pending->finish(String());
++        return;
++    }
++    // The process's own queue answers within the request's time for its main
++    // thread; a process that is gone or stuck as a whole does not.
++    auto* waiting = new std::shared_ptr<PendingReport>(pending);
++    pending->timeoutSource = g_timeout_add_full(G_PRIORITY_DEFAULT, std::max(timeoutMs, 100u), [](gpointer data) -> gboolean {
++        auto& pending = *static_cast<std::shared_ptr<PendingReport>*>(data);
++        pending->timeoutSource = 0;
++        pending->finish(String());
++        return G_SOURCE_REMOVE;
++    }, waiting, [](gpointer data) {
++        delete static_cast<std::shared_ptr<PendingReport>*>(data);
++    });
++}
++
++// The browser's side of the engine (air/OS's BWebKitDiagnostics): its web
++// and network processes with their pids, pages and whether they answer.
++// A JSON object; free it with g_free().
++WK_EXPORT char* webkit_summit_engine_report(void)
++{
++    auto report = JSON::Object::create();
++    auto webProcesses = JSON::Array::create();
++    for (Ref process : WebProcessProxy::allProcesses()) {
++        if (process->isDummyProcessProxy())
++            continue;
++        auto entry = JSON::Object::create();
++        entry->setInteger("pid"_s, process->processID());
++        entry->setBoolean("responsive"_s, process->isResponsive());
++        entry->setBoolean("prewarmed"_s, process->isPrewarmed());
++        auto pages = JSON::Array::create();
++        for (Ref page : process->pages()) {
++            auto pageEntry = JSON::Object::create();
++            pageEntry->setDouble("webPageProxyIdentifier"_s, page->identifier().toUInt64());
++            pageEntry->setString("url"_s, shownURL(page));
++            pageEntry->setBoolean("private"_s, page->sessionID().isEphemeral());
++            pages->pushObject(WTF::move(pageEntry));
++        }
++        entry->setArray("pages"_s, WTF::move(pages));
++        webProcesses->pushObject(WTF::move(entry));
++    }
++    report->setArray("webProcesses"_s, WTF::move(webProcesses));
++    auto networkProcesses = JSON::Array::create();
++    for (Ref process : NetworkProcessProxy::allNetworkProcesses()) {
++        auto entry = JSON::Object::create();
++        entry->setInteger("pid"_s, process->processID());
++        networkProcesses->pushObject(WTF::move(entry));
++    }
++    report->setArray("networkProcesses"_s, WTF::move(networkProcesses));
++    auto text = makeUTF8CString(report->toJSONString());
++    return g_strndup(text.legacyCStringPointer(), text.length());
++}
++
++} // extern "C"
++
++#endif // USE(SUMMIT_DIAGNOSTICS)
 diff --git a/Source/WebKit/UIProcess/API/wpe/SummitInspectorSessionWPE.cpp b/Source/WebKit/UIProcess/API/wpe/SummitInspectorSessionWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..89608ed0f123e9cf07fdaacabe019b88c147f8b7
+index 0000000000000000000000000000000000000000..31008e05014af523ab1e2cf0f25bfc495c35b831
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/wpe/SummitInspectorSessionWPE.cpp
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,225 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// Summit for Linux: a Web Inspector protocol frontend for the application's
@@ -181378,9 +181843,11 @@ index 0000000000000000000000000000000000000000..89608ed0f123e9cf07fdaacabe019b88
 +#include "WebKitWebViewPrivate.h"
 +#include "WebPageInspectorController.h"
 +#include "WebPageProxy.h"
++#include "WebInspectorUIProxy.h"
 +#include "WebPreferences.h"
 +#include <JavaScriptCore/InspectorFrontendChannel.h>
 +#include <glib.h>
++#include <wpe/wpe-platform.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/HashSet.h>
 +#include <wtf/NeverDestroyed.h>
@@ -181392,6 +181859,26 @@ index 0000000000000000000000000000000000000000..89608ed0f123e9cf07fdaacabe019b88
 +using namespace WebKit;
 +
 +typedef void (*WebKitSummitInspectorMessageFunc)(const char* message, gsize length, gpointer userData);
++
++// The Web Inspector's own window (Develop › Web Inspector, Inspect Element):
++// the engine makes the inspector's view on the browser's display; the browser
++// puts it in a window of its own (event 0), brings that window to the front
++// (2) and closes it when the inspector closes (1). Closing the window is
++// wpe_view_closed() on the view.
++typedef void (*WebKitSummitInspectorWindowFunc)(WPEView* view, guint event, gpointer userData);
++static WebKitSummitInspectorWindowFunc s_inspectorWindowFunction;
++static gpointer s_inspectorWindowData;
++
++namespace WebKit {
++
++// WebInspectorUIProxyWPE.cpp.
++void summitInspectorWindowEvent(WPEView* view, unsigned event)
++{
++    if (s_inspectorWindowFunction && view)
++        s_inspectorWindowFunction(view, event, s_inspectorWindowData);
++}
++
++} // namespace WebKit
 +
 +namespace {
 +
@@ -181548,6 +182035,22 @@ index 0000000000000000000000000000000000000000..89608ed0f123e9cf07fdaacabe019b88
 +        return;
 +    }
 +    delete session;
++}
++
++// The function that puts the Web Inspector's view in a window. Main thread.
++WEBKIT_API void webkit_summit_inspector_set_window_handler(WebKitSummitInspectorWindowFunc function, gpointer userData)
++{
++    s_inspectorWindowFunction = function;
++    s_inspectorWindowData = userData;
++}
++
++// Opens the Web Inspector for the web view's page (or brings it to the
++// front). Main thread.
++WEBKIT_API void webkit_summit_web_view_show_inspector(WebKitWebView* webView)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    if (RefPtr inspector = webkitWebViewGetPage(webView).inspector())
++        inspector->show();
 +}
 +
 +} // extern "C"
@@ -230358,6 +230861,71 @@ index 1c87563495948c841bef1efc7039441ec781bb7b..966188ed58561c7700650669d74b04cc
  };
  
  } // namespace WebKit
+diff --git a/Source/WebKit/UIProcess/Inspector/wpe/WebInspectorUIProxyWPE.cpp b/Source/WebKit/UIProcess/Inspector/wpe/WebInspectorUIProxyWPE.cpp
+index c07c2dd14f66cdf3fd310ca2b6d817429788cbb9..96a86c7b5d6e8edda216fe48191702fd1197810a 100644
+--- a/Source/WebKit/UIProcess/Inspector/wpe/WebInspectorUIProxyWPE.cpp
++++ b/Source/WebKit/UIProcess/Inspector/wpe/WebInspectorUIProxyWPE.cpp
+@@ -53,6 +53,14 @@
+ 
+ namespace WebKit {
+ 
++#if USE(SUMMIT) && !OS(ANDROID)
++// Summit for Linux (UIProcess/API/wpe/SummitInspectorSessionWPE.cpp): the
++// browser shows the inspector's view in a window of its own (0), brings it to
++// the front (2) and closes it (1); its displays make a toplevel per view, which
++// follows the window the view's widget is in.
++void summitInspectorWindowEvent(WPEView*, unsigned event);
++#endif
++
+ class InspectorNavigationClient final : public API::NavigationClient {
+ public:
+     explicit InspectorNavigationClient(WebInspectorUIProxy& proxy)
+@@ -163,12 +171,19 @@ void WebInspectorUIProxy::platformCreateFrontendWindow()
+ {
+     wpe_toplevel_resize(m_inspectorWindow.get(), initialWindowWidth, initialWindowHeight);
+     wpe_view_set_toplevel(m_inspectorView->wpeView(), m_inspectorWindow.get());
++#if USE(SUMMIT) && !OS(ANDROID)
++    summitInspectorWindowEvent(m_inspectorView->wpeView(), 0);
++#endif
+ }
+ 
+ void WebInspectorUIProxy::platformCloseFrontendPageAndWindow()
+ {
+     if (m_inspectorView)
+         g_signal_handlers_disconnect_by_data(m_inspectorView->wpeView(), this);
++#if USE(SUMMIT) && !OS(ANDROID)
++    if (m_inspectorView)
++        summitInspectorWindowEvent(m_inspectorView->wpeView(), 1);
++#endif
+     m_inspectorView = nullptr;
+     m_inspectorWindow = nullptr;
+ }
+@@ -191,7 +206,12 @@ void WebInspectorUIProxy::platformResetState()
+ 
+ void WebInspectorUIProxy::platformBringToFront()
+ {
++#if USE(SUMMIT) && !OS(ANDROID)
++    if (m_inspectorView)
++        summitInspectorWindowEvent(m_inspectorView->wpeView(), 2);
++#else
+     notImplemented();
++#endif
+ }
+ 
+ void WebInspectorUIProxy::platformBringInspectedPageToFront()
+@@ -206,8 +226,12 @@ void WebInspectorUIProxy::platformHide()
+ 
+ bool WebInspectorUIProxy::platformIsFront()
+ {
++#if USE(SUMMIT) && !OS(ANDROID)
++    return m_inspectorWindow && (wpe_toplevel_get_state(m_inspectorWindow.get()) & WPE_TOPLEVEL_STATE_ACTIVE);
++#else
+     notImplemented();
+     return false;
++#endif
+ }
+ 
+ void WebInspectorUIProxy::platformSetForcedAppearance(WebCore::InspectorFrontendClient::Appearance)
 diff --git a/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h b/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h
 index ad27a3a825c89c5ad26127b06563360ec1348ef1..63bc6247ca6ecf227d4c933012d21531ef5cf685 100644
 --- a/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h
@@ -237805,7 +238373,7 @@ index 0000000000000000000000000000000000000000..b4901a95e9b6404d012a8690b7f4941f
 +} // namespace WebKit::HIDHaiku
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..48673bfc39cd7114f7e6cd0a88be5a92db3492f0
+index 0000000000000000000000000000000000000000..0c78db04e81a8c29937f4c88c57ed66439cb6448
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h
 @@ -0,0 +1,203 @@
@@ -237991,9 +238559,9 @@ index 0000000000000000000000000000000000000000..48673bfc39cd7114f7e6cd0a88be5a92
 +    // when the view has none.
 +    bool sendPasskeyRequest(const BMessage&);
 +    bool takesPasskeyRequests() const;
-+    // The browser verifies users (a fingerprint) before it confirms a
-+    // passkey. Not yet on Linux.
-+    bool verifiesPasskeyUsers() const { return false; }
++    // The browser verifies users (a fingerprint, fprintd) before it confirms
++    // a passkey: webkit_summit_passkeys_set_verifies_users().
++    bool verifiesPasskeyUsers() const;
 +    // A request no authenticator could answer ("unhandled", with "create").
 +    void notifyWebAuthnUnhandled(bool create);
 +
@@ -238014,10 +238582,10 @@ index 0000000000000000000000000000000000000000..48673bfc39cd7114f7e6cd0a88be5a92
 +#endif // ENABLE(WEB_AUTHN) && USE(SUMMIT_PASSKEYS)
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..aadb5085d13a49816745457c4b341294606410fd
+index 0000000000000000000000000000000000000000..4a1ddc3a2c0d7641c206bff88dc48aa2b34b1a25
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
-@@ -0,0 +1,459 @@
+@@ -0,0 +1,475 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// Summit for Linux: the browser's side of Summit's passkeys and security
@@ -238357,6 +238925,13 @@ index 0000000000000000000000000000000000000000..aadb5085d13a49816745457c4b341294
 +    return entry && entry->handler;
 +}
 +
++static bool s_verifiesUsersWPE = false;
++
++bool PasskeyViewWPE::verifiesPasskeyUsers() const
++{
++    return s_verifiesUsersWPE && takesPasskeyRequests();
++}
++
 +void PasskeyViewWPE::notifyWebAuthnUnhandled(bool create)
 +{
 +    auto* entry = entryWPE(pageIdentifier);
@@ -238439,6 +239014,15 @@ index 0000000000000000000000000000000000000000..aadb5085d13a49816745457c4b341294
 +WEBKIT_API void webkit_summit_passkey_answer(guint64 identifier, gint account, gboolean userVerified)
 +{
 +    answerPasskeyRequestHaiku(identifier, account, userVerified);
++}
++
++// Whether the browser verifies the user before it confirms a passkey (a
++// finger the system's reader knows): then pages see a user-verifying platform
++// authenticator, and requests that require verification may use Summit's
++// passkeys, answered with user_verified. Main thread.
++WEBKIT_API void webkit_summit_passkeys_set_verifies_users(gboolean verifies)
++{
++    s_verifiesUsersWPE = verifies;
 +}
 +
 +// The user's answer to a security key's question ("security_key_state" pin,
@@ -301324,22 +301908,26 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..293515db1b7113a70ac980e8b8e570ad
      const Ref<AcceleratedSurface> m_surface;
      std::unique_ptr<WebCore::GLContext> m_context;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98ffc3c30dd 100644
+index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..b8ea2add118418a824fc040619eb45449d0e5bd5 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-@@ -26,6 +26,11 @@
+@@ -26,6 +26,15 @@
  #include "config.h"
  #include "ThreadedCompositor.h"
  
 +#if PLATFORM(HAIKU)
 +#include "ProcessDiagnosticsHaiku.h"
 +#include "StartupTraceHaiku.h"
++#elif USE(SUMMIT_DIAGNOSTICS)
++// Summit for Linux: the compositor's counters for the browser's debugging
++// tools, as on air/OS.
++#include "haiku/ProcessDiagnosticsHaiku.h"
 +#endif
 +
  #if USE(COORDINATED_GRAPHICS)
  #include "AcceleratedSurface.h"
  #include "CoordinatedSceneState.h"
-@@ -33,6 +38,12 @@
+@@ -33,6 +42,12 @@
  #include "RenderProcessInfo.h"
  #include "WebPage.h"
  #include "WebProcess.h"
@@ -301352,7 +301940,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  #include <WebCore/CoordinatedPlatformLayer.h>
  #include <WebCore/Damage.h>
  #include <WebCore/FontCache.h>
-@@ -51,12 +62,26 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -51,12 +66,26 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <wtf/SetForScope.h>
  #include <wtf/SystemTracing.h>
  #include <wtf/TZoneMallocInlines.h>
@@ -301379,7 +301967,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  #if USE(LIBEPOXY)
  #include <epoxy/egl.h>
  #include <epoxy/gl.h>
-@@ -64,43 +89,170 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -64,43 +93,173 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <GLES2/gl2.h>
  #endif
  
@@ -301492,6 +302080,9 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  {
      ASSERT(RunLoop::isMain());
  
++#if USE(SUMMIT_DIAGNOSTICS)
++    ProcessDiagnosticsHaiku::compositorCreated();
++#endif
 +#if PLATFORM(HAIKU)
 +    ProcessDiagnosticsHaiku::compositorCreated();
 +    unsigned framesPerSecond = webPage.corePage()->displayNominalFramesPerSecond().value_or(60);
@@ -301551,7 +302142,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -115,14 +267,476 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -115,14 +274,479 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
              return;
          }
  
@@ -301561,6 +302152,9 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
 +            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &m_maxTextureSize);
 +#if PLATFORM(HAIKU)
 +        SUMMIT_STARTUP_TRACE("compositor GL context ready");
++        ProcessDiagnosticsHaiku::setGLStrings(reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
++            reinterpret_cast<const char*>(glGetString(GL_VENDOR)), reinterpret_cast<const char*>(glGetString(GL_VERSION)));
++#elif USE(SUMMIT_DIAGNOSTICS)
 +        ProcessDiagnosticsHaiku::setGLStrings(reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
 +            reinterpret_cast<const char*>(glGetString(GL_VENDOR)), reinterpret_cast<const char*>(glGetString(GL_VERSION)));
 +#endif
@@ -301798,7 +302392,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
 +            m_releasedWhileHiddenHaiku = false;
 +        }
 +        ready = true;
-     });
++    });
 +    if (!ready) {
 +        m_workQueue->dispatchAfter(200_ms, [this, protectedThis = Ref { *this }] {
 +            RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
@@ -301816,8 +302410,8 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
 +    ASSERT(RunLoop::isMain());
 +    Locker locker { m_state.lock };
 +    m_recoveringContextHaiku = false;
- }
- 
++}
++
 +// Mesa's zink keeps the GPU memory a process frees in caches of its screen:
 +// buffers go into one that destroys those unused for half a second only when
 +// another buffer goes in, and small allocations (tiles up to 1 MiB) live in
@@ -302014,11 +302608,11 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
 +    m_textureMapper->warmShaderProgramsHaiku();
 +    m_workQueue->dispatch([this, protectedThis = Ref { *this }, remaining, waitsForQuiet] {
 +        warmShaderProgramsHaiku(remaining - 1, waitsForQuiet);
-+    });
-+}
+     });
+ }
 +#endif
-+
-+#if PLATFORM(HAIKU)
+ 
++#if PLATFORM(HAIKU) || USE(SUMMIT_DIAGNOSTICS)
 +ThreadedCompositor::~ThreadedCompositor()
 +{
 +    ProcessDiagnosticsHaiku::compositorDestroyed();
@@ -302029,7 +302623,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -143,12 +757,33 @@ void ThreadedCompositor::invalidate()
+@@ -143,12 +767,33 @@ void ThreadedCompositor::invalidate()
  
      m_didCompositeRunLoopObserver->invalidate();
      m_workQueue->dispatchSync([this] {
@@ -302063,7 +302657,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
      });
      m_sceneState = nullptr;
      m_layerTreeHost = nullptr;
-@@ -156,6 +791,59 @@ void ThreadedCompositor::invalidate()
+@@ -156,6 +801,59 @@ void ThreadedCompositor::invalidate()
      m_surface = nullptr;
  }
  
@@ -302123,7 +302717,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  void ThreadedCompositor::startRenderTimer()
  {
      assertIsHeld(m_state.lock);
-@@ -188,8 +876,37 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +886,37 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -302163,7 +302757,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +973,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +983,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -302183,7 +302777,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -283,6 +1008,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1018,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -302191,7 +302785,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1024,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1034,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -302205,7 +302799,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1039,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1049,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -302213,7 +302807,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1059,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1069,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -302237,7 +302831,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1088,181 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1098,181 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -302419,7 +303013,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1292,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1302,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
@@ -302439,7 +303033,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1330,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1340,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -302459,7 +303053,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,6 +1368,57 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,6 +1378,57 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -302517,7 +303111,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  
      OptionSet<CompositionReason> reasons;
      std::optional<uint64_t> renderingUpdateID;
-@@ -465,7 +1449,41 @@ void ThreadedCompositor::renderLayerTree()
+@@ -465,7 +1459,43 @@ void ThreadedCompositor::renderLayerTree()
          m_state.state = State::InProgress;
  
          ASSERT(!reasons.contains(CompositionReason::RenderingUpdate) || !m_state.isWaitingForTiles);
@@ -302537,6 +303131,8 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
 +    const bigtime_t startedAt = traceTiming ? system_time() : 0;
 +    // Every frame's time, for the browser's debugging tools.
 +    const bigtime_t frameStartedHaiku = system_time();
++#elif USE(SUMMIT_DIAGNOSTICS)
++    const bigtime_t frameStartedSummit = ProcessDiagnosticsHaiku::now();
 +#endif
 +
 +#if USE(TEXTURE_MAPPER)
@@ -302559,7 +303155,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
  
      std::optional<CoordinatedSceneState::RenderingUpdate> renderingUpdate;
      if (renderingUpdateID) {
-@@ -499,29 +1517,234 @@ void ThreadedCompositor::renderLayerTree()
+@@ -499,29 +1529,237 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -302793,11 +303389,14 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
 +        requestComposition(CompositionReason::Animation);
 +    ProcessDiagnosticsHaiku::frameRendered(frameStartedHaiku, system_time() - frameStartedHaiku,
 +        reasons.contains(CompositionReason::AsyncScrolling));
++#elif USE(SUMMIT_DIAGNOSTICS)
++    ProcessDiagnosticsHaiku::frameRendered(frameStartedSummit, ProcessDiagnosticsHaiku::now() - frameStartedSummit,
++        reasons.contains(CompositionReason::AsyncScrolling));
 +#endif
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -539,13 +1762,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -539,13 +1777,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      m_state.didCompositeRenderingUpdateFunction = WTF::move(didCompositeFunction);
      if (m_sceneState->pendingTiles())
          m_state.isWaitingForTiles = true;
@@ -302830,7 +303429,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
      scheduleUpdateLocked();
  }
  
-@@ -569,6 +1811,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -569,6 +1826,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -302845,7 +303444,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -593,7 +1843,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -593,7 +1858,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -302863,7 +303462,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..e89498cb6346abb4d262d766d331e98f
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -616,6 +1876,112 @@ void ThreadedCompositor::frameComplete()
+@@ -616,6 +1891,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
@@ -308591,21 +309190,25 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +
 +#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb74007384a 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..359fc65b127104637709b9830c1256cdafdb7fe5 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
-@@ -26,6 +26,10 @@
+@@ -26,6 +26,14 @@
  #include "config.h"
  #include "WebProcess.h"
  
 +#if USE(SUMMIT)
 +#include "SummitBytecodeCache.h"
 +#endif
++#if USE(SUMMIT_DIAGNOSTICS)
++#include "ProcessDiagnosticsReceiver.h"
++#include "haiku/WebProcessDiagnosticsHaiku.h"
++#endif
 +
  #include "APIFrameHandle.h"
  #include "APIPageHandle.h"
  #include "AudioMediaStreamTrackRendererInternalUnitManager.h"
-@@ -58,6 +62,7 @@
+@@ -58,6 +66,7 @@
  #include "WebCacheStorageProvider.h"
  #include "WebChromeClient.h"
  #include "WebCookieJar.h"
@@ -308613,7 +309216,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  #include "WebExtensionMatchPattern.h"
  #include "WebFileSystemStorageConnection.h"
  #include "WebFrame.h"
-@@ -141,6 +146,9 @@
+@@ -141,6 +150,9 @@
  #include <WebCore/Notification.h>
  #include <WebCore/Page.h>
  #include <WebCore/PageGroup.h>
@@ -308623,7 +309226,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  #include <WebCore/PermissionController.h>
  #include <WebCore/PlatformKeyboardEvent.h>
  #include <WebCore/PlatformMediaEngineConfigurationFactory.h>
-@@ -171,6 +179,7 @@
+@@ -171,6 +183,7 @@
  #include <wtf/CallbackAggregator.h>
  #include <wtf/CoroutineUtilities.h>
  #include <wtf/DateMath.h>
@@ -308631,7 +309234,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  #include <wtf/Language.h>
  #include <wtf/ProcessPrivilege.h>
  #include <wtf/RunLoop.h>
-@@ -186,6 +195,9 @@
+@@ -186,6 +199,9 @@
  
  #if !OS(WINDOWS)
  #include <unistd.h>
@@ -308641,7 +309244,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  #endif
  
  #if ENABLE(MEDIA_STREAM)
-@@ -317,6 +329,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
+@@ -317,6 +333,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
  static const Seconds nonVisibleProcessMemoryCleanupDelay { 120_s };
  #endif
  
@@ -308692,7 +309295,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  namespace WebKit {
  using namespace WebCore;
  
-@@ -325,10 +381,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+@@ -325,10 +385,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
  #if !PLATFORM(GTK) && !PLATFORM(WPE)
  [[noreturn]] static void callExit(IPC::Connection*)
  {
@@ -308823,7 +309426,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  #if PLATFORM(GTK) || PLATFORM(WPE)
  static void crashAfter10Seconds(IPC::Connection*)
  {
-@@ -414,7 +590,7 @@ WebProcess::WebProcess()
+@@ -414,7 +594,7 @@ WebProcess::WebProcess()
      addSupplement<WebMediaKeyStorageManager>();
  #endif
  
@@ -308832,7 +309435,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
      addSupplementWithoutRefCountedCheck<UserMediaCaptureManager>();
  #endif
  
-@@ -470,6 +646,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
+@@ -470,6 +650,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
      Inspector::IdentifiersFactory::setIdentifierPrefix(String::number(parameters.processIdentifier->toUInt64()));
  }
  
@@ -308862,7 +309465,20 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  void WebProcess::initializeConnection(IPC::Connection* connection)
  {
      AuxiliaryProcess::initializeConnection(connection);
-@@ -512,6 +711,16 @@ static void scheduleLogMemoryStatistics(LogMemoryStatisticsReason reason)
+@@ -491,6 +694,12 @@ void WebProcess::initializeConnection(IPC::Connection* connection)
+ #endif
+ 
+     protect(eventDispatcher())->initializeConnection(*connection);
++#if USE(SUMMIT_DIAGNOSTICS)
++    // Summit for Linux: the browser's debugging tools ask about this
++    // process's pages, memory, media and compositors (air/OS's topics).
++    startWebProcessDiagnosticsHaiku();
++    ProcessDiagnosticsReceiver::singleton().initializeConnection(*connection, "web");
++#endif
+ #if ENABLE(UI_SIDE_COMPOSITING)
+     Ref { m_viewUpdateDispatcher }->initializeConnection(*connection);
+ #endif
+@@ -512,6 +721,16 @@ static void scheduleLogMemoryStatistics(LogMemoryStatisticsReason reason)
      });
  }
  
@@ -308879,7 +309495,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters, CompletionHandler<void(ProcessIdentity)>&& completionHandler)
  {
      TraceScope traceScope(InitializeWebProcessStart, InitializeWebProcessEnd);
-@@ -522,6 +731,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -522,6 +741,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
  
      m_isPrintProcess = parameters.isPrintProcess;
  
@@ -308890,7 +309506,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
      if (parameters.websiteDataStoreParameters)
          setWebsiteDataStoreParameters(WTF::move(*parameters.websiteDataStoreParameters));
  
-@@ -544,6 +757,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -544,6 +767,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      // Match the QoS of the UIProcess and the scrolling thread but use a slightly lower priority.
      WTF::Thread::setCurrentThreadIsUserInteractive(-1);
  
@@ -308903,7 +309519,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
      m_suppressMemoryPressureHandler = parameters.shouldSuppressMemoryPressureHandler;
      if (!m_suppressMemoryPressureHandler) {
          auto& memoryPressureHandler = MemoryPressureHandler::singleton();
-@@ -551,7 +770,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -551,7 +780,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
              // If this process contains only non-visible content (e.g. only contains background
              // tabs), then treat the memory warning as if it was a critical warning to maximize the
              // amount of memory released for foreground apps to use.
@@ -308916,7 +309532,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
                  critical = Critical::Yes;
  
              if (JSC::Options::dumpHeapOnLowMemory()) [[unlikely]]
-@@ -662,6 +886,9 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -662,6 +896,9 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      if (!parameters.timeZoneOverride.isEmpty())
          setTimeZoneOverride(parameters.timeZoneOverride);
  
@@ -308926,7 +309542,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
      if (!parameters.overrideLanguages.isEmpty()) {
          LOG_WITH_STREAM(Language, stream << "Web Process initialization is setting overrideLanguages: " << parameters.overrideLanguages);
          overrideUserPreferredLanguages(parameters.overrideLanguages);
-@@ -841,6 +1068,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
+@@ -841,6 +1078,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
  {
      ASSERT(!m_sessionID);
      m_sessionID = parameters.sessionID;
@@ -308937,7 +309553,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  
  #if ENABLE(VIDEO)
      if (!parameters.mediaCacheDirectory.isEmpty())
-@@ -1050,9 +1281,59 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
+@@ -1050,9 +1291,59 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
      WebCore::FontCascade::setDisableFontSubpixelAntialiasingForTesting(disable);
  }
  
@@ -308997,7 +309613,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
      overrideUserPreferredLanguages(languages);
  }
  
-@@ -1105,6 +1386,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -1105,6 +1396,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -309010,7 +309626,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1136,6 +1423,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1136,6 +1433,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
  
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -309023,7 +309639,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1169,6 +1462,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1169,6 +1472,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -309036,7 +309652,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..c77e00c82ad08b272fa625f34ea78fb7
  #endif
  }
  
-@@ -1939,8 +2238,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1939,8 +2248,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
          updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -309365,10 +309981,10 @@ index 0000000000000000000000000000000000000000..6549d7f5c9eac54d993817a051d3965d
 +resource app_flags B_MULTIPLE_LAUNCH | B_BACKGROUND_APP;
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c499416dcc1e799a94ea124f3e859e598510c1e4
+index 0000000000000000000000000000000000000000..ed49f93824bcb40023de70fb0251ee0806d6dec3
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,270 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// What a web process tells the browser's debugging tools about itself
@@ -309378,7 +309994,12 @@ index 0000000000000000000000000000000000000000..c499416dcc1e799a94ea124f3e859e59
 +#include "config.h"
 +#include "WebProcessDiagnosticsHaiku.h"
 +
++#if PLATFORM(HAIKU)
 +#include "ProcessDiagnosticsHaiku.h"
++#else
++// Summit for Linux (USE(SUMMIT_DIAGNOSTICS)).
++#include "haiku/ProcessDiagnosticsHaiku.h"
++#endif
 +#include "WebPage.h"
 +#include <JavaScriptCore/JSLock.h>
 +#include <JavaScriptCore/MemoryStatistics.h>
@@ -309386,6 +310007,7 @@ index 0000000000000000000000000000000000000000..c499416dcc1e799a94ea124f3e859e59
 +#include <WebCore/BackForwardCache.h>
 +#include <WebCore/CommonVM.h>
 +#include <WebCore/Document.h>
++#include <WebCore/DocumentPage.h>
 +#include <WebCore/FontCache.h>
 +#include <WebCore/GarbageCollectionController.h>
 +#include <WebCore/HTMLMediaElement.h>
@@ -326865,7 +327487,7 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 5f2f817317ff2a0e0e9840e41605cea767217890..b9c628fee474cdb76f5e81e3909db782427a7feb 100644
+index 5f2f817317ff2a0e0e9840e41605cea767217890..c4f01780a71f3619cb8ec7e335b66715fc32e493 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
 @@ -29,6 +29,53 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
@@ -326922,7 +327544,7 @@ index 5f2f817317ff2a0e0e9840e41605cea767217890..b9c628fee474cdb76f5e81e3909db782
  if (ANDROID)
      find_package(Android REQUIRED COMPONENTS Android Log)
      find_package(Intl REQUIRED)
-@@ -194,8 +241,43 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
+@@ -194,8 +241,49 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
  include(GStreamerDependencies)
  
@@ -326958,6 +327580,12 @@ index 5f2f817317ff2a0e0e9840e41605cea767217890..b9c628fee474cdb76f5e81e3909db782
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_PASSKEYS ON)
 +endif ()
 +
++# Summit for Linux: the engine's processes answer the browser's debugging
++# tools about themselves (Source/WebKit/PlatformWPE.cmake), as on air/OS.
++if (SUMMIT_LINUX)
++    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_DIAGNOSTICS ON)
++endif ()
++
 +if (SUMMIT_WPE AND ENABLE_WK_WEB_EXTENSIONS)
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +    add_definitions(-DENABLE_WK_WEB_EXTENSIONS_OFFSCREEN=1)
@@ -326966,7 +327594,7 @@ index 5f2f817317ff2a0e0e9840e41605cea767217890..b9c628fee474cdb76f5e81e3909db782
  find_package(GI)
  if (ENABLE_INTROSPECTION AND NOT GI_FOUND)
      message(FATAL_ERROR "GObjectIntrospection is needed for ENABLE_INTROSPECTION.")
-@@ -240,7 +322,13 @@ if (USE_ATK)
+@@ -240,7 +328,13 @@ if (USE_ATK)
  endif ()
  
  if (ENABLE_SPEECH_SYNTHESIS)
