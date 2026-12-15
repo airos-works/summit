@@ -77,6 +77,11 @@ other ports too. In particular, extension management,
 Tor integration, WebRTC calls, the WebCodecs API and protected video
 requiring a DRM module are unavailable in this preview.
 
+**Known playback issue.** Some YouTube videos can start and then stop
+after about 40 seconds. We reproduced this on Windows 10 and 11 with
+both software decoding and NVIDIA hardware decoding. The embedded
+player reported error 5. The cause is still under investigation.
+
 ## Building on Linux
 
 The [Actions workflow](../.github/workflows/windows.yml) builds and
