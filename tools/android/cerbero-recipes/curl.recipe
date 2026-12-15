@@ -1,0 +1,36 @@
+# libcurl handles Summit's own downloads. WebKit uses libsoup and nghttp2.
+class Recipe(recipe.Recipe):
+    name = 'curl'
+    version = '8.24.0'
+    stype = SourceType.TARBALL
+    btype = BuildType.CMAKE
+    cmake_generator = 'ninja'
+    url = 'https://curl.se/download/curl-%(version)s.tar.xz'
+    tarball_checksum = 'fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174'
+    licenses = [{License.CURL: ['COPYING']}]
+    deps = ['openssl', 'zlib']
+    library_type = LibraryType.BOTH
+    files_libs = ['libcurl']
+    files_devel = ['include/curl', '%(libdir)s/pkgconfig/libcurl.pc']
+
+    configure_options = [
+        '-DBUILD_CURL_EXE=OFF',
+        '-DBUILD_LIBCURL_DOCS=OFF',
+        '-DBUILD_MISC_DOCS=OFF',
+        '-DBUILD_TESTING=OFF',
+        '-DCURL_BROTLI=OFF',
+        '-DCURL_USE_OPENSSL=ON',
+        '-DCURL_ZLIB=ON',
+        '-DCURL_ZSTD=OFF',
+        '-DUSE_LIBIDN2=OFF',
+        '-DCURL_USE_LIBPSL=OFF',
+        '-DCURL_USE_LIBSSH2=OFF',
+        '-DUSE_NGHTTP2=OFF',
+    ]
+
+    def prepare(self):
+        self.configure_options.extend([
+            f'-DOPENSSL_ROOT_DIR={self.config.prefix}',
+            f'-DOPENSSL_INCLUDE_DIR={self.config.prefix}/include',
+            f'-DZLIB_ROOT={self.config.prefix}',
+        ])
