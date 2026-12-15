@@ -1091,9 +1091,35 @@ the Linux tools, 52 of them:
 
 Calls run on the main loop and give up after 10 to 30 s with "Summit's main
 thread did not answer", so a hung browser still answers `processes`, `cpu`,
-`threads` and `logs`. What air/OS has that Linux does not yet: the sampling
-profiler (`profile`), the engine's own diagnostics (`engine_report`,
-`media`, `frame_stats`, `page_frame`) and recordings.
+`threads` and `logs`.
+
+- `frame_stats` and `page_frame` (15 December 2026), as air/OS's: both
+  shells tell `linux/common/FrameStats.cpp` each frame the engine delivers to
+  a page view and when it reached the screen (GNOME after the frame clock's
+  paint, KDE when the framebuffer is swapped), and hand over the frame they
+  show (GNOME downloads its texture; KDE reads its framebuffer, cut to the
+  page). `frame_stats` gives fps, gaps and the longest wait for the screen;
+  `scroll=true` sends 60 wheel notches at 60 a second first. Linux has no
+  direct present, so `direct` is 0. Test `kit/ui/steps/frames.txt`: about
+  50 fps (GNOME) and 55 fps (KDE) in a scroll burst, no gap over 33 ms, and
+  the page's frame as a PNG.
+- `profile` (15 December 2026): each tick (default every 5 ms) the threads
+  the kernel shows running are stopped for a moment and unwound by elfutils'
+  libdw, which Summit loads when asked (GStreamer brings it; Linux builds
+  have no frame pointers to walk). Then air/OS's report: self, inclusive,
+  by library, and each busy thread with its CPU time and top functions.
+  Yama lets Summit trace the engine processes it started, through the
+  sandbox; its own process is sampled by `summit-gnome --mcp-profile`, a
+  helper it names as its tracer. Names come from the libraries' symbol
+  tables (exported names only when a package strips them), else
+  library+offset; JIT code shows as "(JIT or unknown)". Test
+  `kit/ui/steps/prof.txt`: a page busy in JavaScript and canvas showed
+  `Performance::now` and the requestAnimationFrame callback chain on the
+  web process's main thread; Summit itself showed the content blocker's
+  rule compiler on its ListStore queue.
+
+What air/OS has that Linux does not yet: the engine's own diagnostics
+(`engine_report`, `media`) and recordings.
 
 Checked in the test container on the NVIDIA Tesla P4: every tool answered.
 `dom` outlined a test page; `click` on `#b` twice gave "clicked 2" and a

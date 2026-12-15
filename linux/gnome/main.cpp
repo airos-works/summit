@@ -1,6 +1,7 @@
 // Summit for GNOME: the application (libadwaita). One process, a window per
 // browser window; launching Summit again opens a window in the running one
 // (GApplication's D-Bus uniqueness).
+#include "../common/Profiler.h"
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
 #include "BrowserWindow.h"
@@ -11,6 +12,7 @@
 #include "core/Address.h"
 #include "core/UserAgent.h"
 
+#include <cstring>
 #include <glib-unix.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -617,6 +619,9 @@ void ShowPreferences(GtkApplication* application)
 
 int main(int argc, char** argv)
 {
+    // The MCP profile tool's helper for Summit's own process (Profiler.h).
+    if (argc > 1 && !strcmp(argv[1], "--mcp-profile"))
+        return summit::desktop::profiler::HelperMain(argc, argv);
     // Everything Summit and its engine's processes make (the profile,
     // cookies, caches, downloads) is the user's alone (#431).
     umask(0077);

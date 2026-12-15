@@ -7,6 +7,7 @@
 #include "Extensions.h"
 #include "Feeds.h"
 #include "McpTools.h"
+#include "Profiler.h"
 #include "UpdateCheck.h"
 #include "core/Bookmarks.h"
 #include "core/FeedPages.h"
@@ -737,6 +738,44 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
             const int depth = int(mcp::IntegerArgument(arguments, "depth", 24, 1, 200));
             const std::string text = Stacks(pid, depth, mcp::StringArgument(arguments, "filter", ""));
             return ToolResult::Text(mcp::Truncate(text, size_t(mcp::IntegerArgument(arguments, "max_bytes", 120000, 1000, 16 << 20))));
+        }, false });
+
+    server.Add({ "profile",
+        "Samples where a process's threads run for some seconds (default 3) and says where the CPU goes: functions by "
+        "samples where they were running (self), functions anywhere on the sampled stacks (inclusive, with depth > 1), "
+        "libraries, and each busy thread with its top functions and CPU time. pid: one of Summit's processes (default "
+        "Summit itself; processes lists the web and network processes). Each tick the threads the kernel shows running "
+        "are stopped for a moment and unwound with elfutils' libdw; names come from the libraries' symbols (exported ones "
+        "in release builds), else library+offset; JavaScript and other JIT code shows as \"(JIT or unknown)\".",
+        Schema().Integer("pid", "Process id (default this browser)").String("tab", "A tab, for its web process (when Summit has one)")
+            .Number("seconds", "Sampling time (0.1-60, default 3)").Integer("interval_us", "Time between ticks (default 5000)")
+            .Integer("depth", "Return addresses per sample (1-64, default 12)").String("filter", "Glob on thread names (default all)"),
+        [b](const Json& arguments) {
+            profiler::Options options;
+            if (mcp::HasArgument(arguments, "tab") && !mcp::HasArgument(arguments, "pid"))
+                options.pid = TabWebProcess(*b, mcp::StringArgument(arguments, "tab"));
+            else
+                options.pid = ProcessArgument(arguments);
+            options.seconds = std::clamp(mcp::NumberArgument(arguments, "seconds", 3), 0.1, 60.0);
+            options.intervalMicros = int(mcp::IntegerArgument(arguments, "interval_us", 5000, 100, 1000000));
+            options.depth = int(mcp::IntegerArgument(arguments, "depth", 12, 1, 64));
+            std::string pattern = mcp::StringArgument(arguments, "filter", "");
+            if (!pattern.empty()) {
+                if (pattern.find('*') == std::string::npos)
+                    pattern = "*" + pattern + "*";
+                for (const auto& [tid, stat] : Threads(options.pid))
+                    if (mcp::Matches(pattern, stat.comm))
+                        options.threads.push_back(tid);
+                if (options.threads.empty())
+                    throw ToolError("no thread of process " + std::to_string(options.pid) + " matches " + pattern);
+            }
+            Json result = profiler::Profile(options);
+            if (result.contains("error"))
+                throw ToolError(result["error"].get<std::string>());
+            for (const auto& stat : SummitProcesses())
+                if (stat.pid == options.pid)
+                    result["role"] = Role(stat);
+            return ToolResult::Data(result);
         }, false });
 }
 
