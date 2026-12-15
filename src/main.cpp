@@ -1,6 +1,7 @@
 #include "ui/Containers.h"
 #include "ui/CaptureIndicator.h"
 #include "ui/SecretVault.h"
+#include "ui/SyncStores.h"
 #include "ui/AppNetwork.h"
 #include "ui/LinkPrivacyService.h"
 #include "core/SiteForgetting.h"
@@ -385,9 +386,18 @@ public:
             StartupError("Could not open the WebKit profile: " + std::string(std::strerror(fWebKitContext->InitCheck())));
             return;
         }
-        // Saved passwords, cards and passkeys are sealed (#420): the vault's
-        // state is read now, on a thread, and older clear records sealed.
-        summit::vault::Start();
+        // Set up encryption before any page can request a passkey.
+        summit::vault::InstallEngineSealer();
+        if (fAutomation.empty()) {
+            auto stores = summit::SyncStores(fShared->Forms(), summit::CurrentProfileID() == summit::BrowserProfiles::kDefaultID);
+            stores.wake = [target = BMessenger(this)] {
+                BMessage pulse(kSyncPulse);
+                target.SendMessage(&pulse, static_cast<BHandler*>(nullptr), 0);
+            };
+            auto helper = std::filesystem::path(executable.Path()).parent_path() / "summit-rclone";
+            if (!std::filesystem::exists(helper, error)) helper = resources / "summit-rclone";
+            fShared->StartSync(helper, std::move(stores));
+        }
         // Fraudulent and malicious website warnings (#150): the block lists
         // check navigations from the first page on.
         summit::SafeBrowsingService::Shared().Start(fProfile / "SafeBrowsing");
@@ -1607,8 +1617,12 @@ public:
             UnlockPrivateWindows(message->what == summit::kClosePrivateWindows);
             return;
         }
-        if (message->what == kForgettingPulse) {
-            ForgettingPulse();
+        if (message->what == kForgettingPulse || message->what == kSyncPulse) {
+            if (message->what == kForgettingPulse) ForgettingPulse();
+            if (!fQuitting && fShared && fShared->Sync()) {
+                if (auto url = fShared->Sync()->TakeAuthorizationURL(); !url.empty()) OpenInNormalWindow(url, true);
+                if (fShared->PulseSync() & summit::sync::Preferences) ApplySyncedPreferences();
+            }
             return;
         }
         if (message->what == summit::kBounceSeen) {
@@ -2065,6 +2079,10 @@ private:
             for (const auto& url : fURLs) OpenInNormalWindow(url);
         }
 #if SUMMIT_MODERN_WEBKIT
+        // The system may ask for access to saved sign-ins when Summit is
+        // first installed or updated. Showing a full-screen window over the
+        // keyring prompt leaves the user unable to see what sync awaits.
+        summit::vault::Start();
         // Browser profiles (#157): the default profile reopens the others
         // whose windows were open when Summit quit.
         if (restore && summit::CurrentProfileID() == summit::BrowserProfiles::kDefaultID) ReopenProfiles();
@@ -2130,11 +2148,12 @@ private:
         for (const auto& window : fWindows) if (!window.privateBrowsing && window.webApp.empty()) return window.messenger;
         return BMessenger();
     }
-    void OpenInNormalWindow(const std::string& url)
+    void OpenInNormalWindow(const std::string& url, bool syncAuthorization = false)
     {
         if (auto window = FrontNormalWindow(); window.IsValid()) {
             BMessage message(summit::kNewTab);
             message.AddString("url", url.c_str());
+            if (syncAuthorization) message.AddBool("sync_authorization", true);
             window.SendMessage(&message);
             return;
         }
@@ -2718,6 +2737,22 @@ private:
     }
     // ---- Link privacy, network settings and forgetting sites (#324-#329, #338) ----
     static constexpr uint32 kExtensionPrivacyChanged = 'epvc';
+    static constexpr uint32 kSyncPulse = 'cypl';
+    void ApplySyncedPreferences()
+    {
+        const auto autoplay = fShared->Read([](const summit::Profile& profile) {
+            summit::SetSearchEngine(profile.searchEngine, profile.searchEngineFallback);
+            return AutoplayValue(profile.autoplay);
+        });
+        for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
+            if (context) context->SetSitePermission("autoplay", "*", autoplay);
+        for (const auto& [token, visit] : fOffTheRecord) visit.context->SetSitePermission("autoplay", "*", autoplay);
+        ApplySpellChecking();
+        GiveExtensionPrivacyDefaults();
+        ApplyExtensionPrivacy();
+        GiveNetworkSettings();
+        CheckBlockerNotice();
+    }
     static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin';
     // The choices the navigation filter follows (#324, #326).
     void GiveLinkPrivacyChoices()

@@ -21,6 +21,7 @@ class BTextControl;
 class BTextView;
 
 namespace summit {
+class AutoFillPreferences;
 class FingerprintingPreferences;
 class ForgettingPreferences;
 class LinkPrivacyPreferences;
@@ -107,6 +108,8 @@ private:
     BCheckBox* fVpnLock = nullptr;
     BCheckBox* fShowPrivacyStats = nullptr;
     BColumnListView* fCookieSites = nullptr;
+    BrowsingPreferences* fBrowsing = nullptr;
+    AutoFillPreferences* fAutoFill = nullptr;
     FingerprintingPreferences* fFingerprinting = nullptr;
     LinkPrivacyPreferences* fLinkPrivacy = nullptr;
     TorPreferences* fTor = nullptr;

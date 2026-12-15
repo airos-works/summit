@@ -241,7 +241,8 @@ void BrowsingPreferences::AttachedToWindow()
     const std::string language = BWebKitSpellCheckingLanguage();
     fSpellingInfo->SetText(language.empty() ? "No dictionary is in use."
         : ("Dictionary: " + language + ". Words you add are kept in your settings folder.").c_str());
-    ShowAccounts();
+    fShow->SetEnabled(false);
+    fRemove->SetEnabled(false);
 }
 
 void BrowsingPreferences::ShowAccounts()

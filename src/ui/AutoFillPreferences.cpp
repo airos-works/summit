@@ -214,7 +214,8 @@ void AutoFillPreferences::AttachedToWindow()
     // Addresses saved from a browser window while this shows appear here.
     if (fProfile) fProfile->AddListener(BMessenger(this));
     ShowAddresses();
-    ShowCards();
+    fEditCard->SetEnabled(false);
+    fRemoveCard->SetEnabled(false);
     ShowFormHistoryCount();
 }
 

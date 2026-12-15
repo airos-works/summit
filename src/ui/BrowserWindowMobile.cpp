@@ -4,9 +4,9 @@
 // A phone-sized window (compact) has the address field in a metal bar above
 // the page and Back, Forward, Actions, Bookmarks and Tabs in a bar below it;
 // a wider one has everything in the bar above. The page area can give way to
-// three panels: the tab switcher (a grid of pictures of the open pages, and
+// the tab switcher (a grid of pictures of the open pages, and
 // the private ones), the Bookmarks, Reading List and History lists, and the
-// bookmark editor. The desktop's tabs, views and address field are the same
+// bookmark editor, Settings and Sync. The desktop's tabs, views and address field are the same
 // objects in both presentations.
 #include "BrowserWindow.h"
 #include "compat/MobileKit.h"
@@ -18,6 +18,7 @@
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include "SharedProfile.h"
+#include "SyncPreferences.h"
 #include "core/Bookmarks.h"
 #include "core/ReadingList.h"
 #include "core/Address.h"
@@ -147,7 +148,7 @@ constexpr uint32 kMobileSetting = 'mStg';       // a settings row ("key", "value
 constexpr uint32 kMobileSettingsBack = 'mSBk';
 constexpr uint32 kMobileClearDataReply = 'mCDr';
 
-enum Panel : int32 { kPagePanel, kTabsPanel, kListPanel, kEditorPanel, kSettingsPanel };
+enum Panel : int32 { kPagePanel, kTabsPanel, kListPanel, kEditorPanel, kSettingsPanel, kSyncPanel };
 enum Section : int32 { kBookmarksSection, kReadingListSection, kHistorySection };
 enum RowKind : int32 { kFolderRow, kBookmarkRow, kReadingRow, kHistoryRow };
 
@@ -363,11 +364,25 @@ void BrowserWindow::BuildMobileChrome()
     BLayoutBuilder::Group<>(static_cast<BGroupView*>(ui.settingsPanel))
         .Add(settingsTop).Add(Scroll("mobile-settings-scroll", ui.settings), 1);
 
+    auto* syncTop = new MetalBar("mobile-sync-top", B_MOBILE_TOP_BAR);
+    BLayoutBuilder::Group<>(syncTop->GroupLayout())
+        .Add(new MetalButton("mobile-sync-back", "Settings", Message(kMobileSettings), B_BACK_BUTTON))
+        .Add(new TitleView("mobile-sync-title", "Sync"), 1)
+        .Add(new MetalButton("mobile-sync-done", "Done", Message(kMobileDone)));
+    ui.syncPanel = new BGroupView("mobile-sync-panel", B_VERTICAL, 0);
+    // Until Sync opens this card has only its bar. BCardLayout uses
+    // every card's maximum size, including cards currently off screen.
+    ui.syncPanel->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
+    ui.syncPanel->GroupLayout()->AddView(syncTop);
+
     ui.panels = new BCardView("mobile-panels");
-    ui.panels->CardLayout()->AddView(ui.tabsPanel);
-    ui.panels->CardLayout()->AddView(ui.listPanel);
-    ui.panels->CardLayout()->AddView(ui.editPanel);
-    ui.panels->CardLayout()->AddView(ui.settingsPanel);
+    for (BView* card : std::initializer_list<BView*>{
+             ui.tabsPanel, ui.listPanel, ui.editPanel, ui.settingsPanel, ui.syncPanel}) {
+        // An off-screen editor's minimum width would push Done and the
+        // trailing controls out of reach on compact displays.
+        card->SetExplicitMinSize(BSize(TargetSize() * 6, B_SIZE_UNSET));
+        ui.panels->CardLayout()->AddView(card);
+    }
 
 #if SUMMIT_MODERN_WEBKIT
     BView* content = fTabSplit;
@@ -516,12 +531,22 @@ void BrowserWindow::ShowMobilePanel(int32 panel)
     }
     if (panel == kTabsPanel && ui.panel == kPagePanel)
         if (auto* tab = ActiveTab()) CaptureTabPicture(*tab);
+    // Password fields should not survive a switch back to the page or desktop.
+    if (ui.syncBody && panel != kSyncPanel) {
+        ui.syncBody->RemoveSelf();
+        delete ui.syncBody;
+        ui.syncBody = nullptr;
+    }
+    if (panel == kSyncPanel && !ui.syncBody) {
+        ui.syncBody = MakeMobileSyncPreferences(fShared);
+        ui.syncPanel->GroupLayout()->AddView(ui.syncBody, 1);
+    }
     ui.panel = panel;
     const bool page = panel == kPagePanel || !fMobile;
     if (!page) {
         HideSuggestions();
         BView* card = panel == kTabsPanel ? ui.tabsPanel : panel == kListPanel ? ui.listPanel
-            : panel == kSettingsPanel ? ui.settingsPanel : ui.editPanel;
+            : panel == kSettingsPanel ? ui.settingsPanel : panel == kSyncPanel ? ui.syncPanel : ui.editPanel;
         ui.panels->CardLayout()->SetVisibleItem(ui.panels->CardLayout()->IndexOfView(card));
     }
     ShowView(ui.panels, !page);
@@ -549,6 +574,9 @@ void BrowserWindow::ShowMobilePanel(int32 panel)
         case kSettingsPanel:
             RefreshMobileSettings();
             ui.settings->MakeFocus();
+            break;
+        case kSyncPanel:
+            ui.syncBody->MakeFocus();
             break;
         default:
             if (auto* tab = ActiveTab(); tab && fMobile) tab->view->MakeFocus();
@@ -887,6 +915,7 @@ void BrowserWindow::RefreshMobileSettings()
     std::string engineName = values.engine;
     for (const auto& engine : SearchEngines()) if (values.engine == engine.id) engineName = engine.name;
     header("General");
+    if (!fPrivate && !fTor) row("sync", "Sync", "Use your own cloud storage")->SetAccessory(B_ROW_CHEVRON);
     row("search_engine_page", "Search Engine", engineName)->SetAccessory(B_ROW_CHEVRON);
     row("home_url", "Home Page", values.home.empty() ? "Summit start page" : values.home);
     if (auto* tab = ActiveTab(); tab && (tab->url.starts_with("https://") || tab->url.starts_with("http://")))
@@ -1043,6 +1072,15 @@ bool BrowserWindow::MobileMessage(BMessage& message)
 {
     auto& ui = fMobileUI;
     switch (message.what) {
+        case kNewTab:
+            // The provider sign-in runs in a normal browser tab. Reveal it
+            // even if the Sync panel still has the page covered.
+            if (ui.syncBody && message.GetBool("sync_authorization", false)) ShowMobilePanel(kPagePanel);
+            return false;
+        case B_MOBILE_KEYBOARD_CHANGED:
+            if (!ui.syncBody) return false;
+            ui.syncBody->MessageReceived(&message);
+            return true;
         case B_MOBILE_VIEW_CHANGED:
             SetMobileView(message.GetBool("mobile", false));
             return true;
@@ -1262,6 +1300,9 @@ bool BrowserWindow::MobileMessage(BMessage& message)
                     "Sites you are signed in to will sign you out.", "Cancel", "Clear", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
                 alert->SetShortcut(0, B_ESCAPE);
                 alert->Go(new BInvoker(new BMessage(kMobileClearDataReply), this));
+            } else if (key == "sync" && !fPrivate && !fTor) {
+                ShowMobilePanel(kSyncPanel);
+                return true;
             } else if (key == "all_settings") be_app->PostMessage(kShowPreferences);
             else if (message.HasBool("value")) changed.AddBool(key.c_str(), message.GetBool("value", false));
             if (!changed.IsEmpty()) be_app->PostMessage(&changed);

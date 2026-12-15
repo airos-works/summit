@@ -84,6 +84,7 @@ public:
         // request is a create() (for the SecurityKey kinds).
         bool securityKey = false;
         bool create = false;
+        bool backup = false;
         // What the security key is doing ("Touch it", an error).
         std::string keyNote;
         // SecurityKeyPin: tries left (negative: not known) and whether the

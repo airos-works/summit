@@ -25,8 +25,10 @@ namespace summit {
 // Not covered: a program that reads Summit's memory while it is unlocked, or
 // one that watches the user type the primary password.
 namespace vault {
+// Register before WebKit can create a credential. No keyring access here.
+void InstallEngineSealer();
 // Reads the vault's state on a thread of its own (it may wait for the key
-// store); creates nothing. Call once at start-up.
+// store). Call once after showing the startup windows.
 void Start();
 // A primary password is set and has not been given in this session: secrets
 // cannot be read or saved until Unlock.

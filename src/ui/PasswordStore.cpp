@@ -146,13 +146,14 @@ std::vector<std::vector<std::string>> ParseCSV(const std::string& text)
 }
 
 namespace PasswordStore {
-std::vector<SavedAccount> Accounts(const std::string& origin)
+std::vector<SavedAccount> Accounts(const std::string& origin, bool* complete)
 {
     std::vector<SavedAccount> accounts;
     BKeyStore store;
     uint32 cookie = 0;
     BPasswordKey key;
-    while (store.GetNextKey(kKeyring, B_KEY_TYPE_PASSWORD, B_KEY_PURPOSE_WEB, cookie, key) == B_OK) {
+    status_t status;
+    while ((status = store.GetNextKey(kKeyring, B_KEY_TYPE_PASSWORD, B_KEY_PURPOSE_WEB, cookie, key)) == B_OK) {
         const char* identifier = key.Identifier();
         if (!identifier || (!origin.empty() && origin != identifier)) continue;
         SavedAccount account { identifier, key.SecondaryIdentifier() ? key.SecondaryIdentifier() : "",
@@ -166,6 +167,7 @@ std::vector<SavedAccount> Accounts(const std::string& origin)
         accounts.push_back(std::move(account));
         if (accounts.size() >= 10000) break;
     }
+    if (complete) *complete = status == B_ENTRY_NOT_FOUND || (status == B_BAD_VALUE && !cookie);
     return accounts;
 }
 

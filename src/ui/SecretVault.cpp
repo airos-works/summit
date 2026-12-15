@@ -287,11 +287,15 @@ bool EngineSealer(bool seal, const void* data, size_t size, const char* context,
 #endif
 }
 
-void Start()
+void InstallEngineSealer()
 {
 #ifdef B_WEBKIT_HAS_SECRET_SEALER
     BWebKitSetSecretSealer(EngineSealer);
 #endif
+}
+
+void Start()
+{
     std::thread([] {
         bool open = false;
         {

@@ -106,6 +106,7 @@ PasskeyPrompt::PasskeyPrompt(const Fields& fields, BMessenger target)
             heading = "Create a passkey for " + site + "?";
             explanation = "Summit keeps the passkey in this computer's key store and signs in to " + site
                 + (fFingerprint ? " with it, after checking your fingerprint each time." : " with it, after asking you each time.");
+            if (fields.backup) explanation += " Summit Sync will back it up to your encrypted vault.";
             if (fields.replaces) explanation += " It replaces the passkey saved for this account.";
             if (fields.privateWindow) explanation += " The passkey stays after this private window closes.";
             confirm = "Create";

@@ -7,6 +7,7 @@
 #include "LanguagePreferences.h"
 // Preferences › Profiles (#157).
 #include "Profiles.h"
+#include "SyncPreferences.h"
 #endif
 #include "Messages.h"
 #include "McpService.h"
@@ -433,10 +434,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
 #if SUMMIT_MODERN_WEBKIT
     // Preferences › Profiles (#157).
     AddSection("profiles", new ProfilesPreferences());
-    AddSection("browsing", new BrowsingPreferences(fOwner, state.autoplay, state.spellChecking, state.spellingLanguage, state.dictionaries,
+    AddSection("sync", MakeSyncPreferences(state.profile));
+    AddSection("browsing", fBrowsing = new BrowsingPreferences(fOwner, state.autoplay, state.spellChecking, state.spellingLanguage, state.dictionaries,
         state.savePasswords, state.webApps, state.aids));
     // Preferences › AutoFill (#149).
-    AddSection("autofill", new AutoFillPreferences(state.profile));
+    AddSection("autofill", fAutoFill = new AutoFillPreferences(state.profile));
     // Preferences › Languages (#334).
     AddSection("languages", new LanguagePreferences(state.profile));
     auto* compatibility = new BGroupView("Compatibility", B_VERTICAL, 10);
@@ -1220,7 +1222,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 ShowProtocolHandlers(entries);
             }
 #if SUMMIT_MODERN_WEBKIT
-            if (auto* browsing = dynamic_cast<BrowsingPreferences*>(FindView("Browsing"))) browsing->ShowState(*message);
+            if (fBrowsing) fBrowsing->ShowState(*message);
             // The sites with their own protection choices (#319).
             if (auto* blocker = dynamic_cast<ContentBlockerPreferences*>(FindView("content-blocker"))) blocker->ShowState(*message);
 #endif
@@ -1361,6 +1363,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             break;
 #endif
         case kShowPreferences:
+            Activate();
             if (const char* tab = nullptr; message->FindString("tab", &tab) == B_OK && tab) {
                 if (std::strcmp(tab, "tor") == 0) tab = "privacy";
                 int32 index = 0;
@@ -1372,8 +1375,14 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 }
                 fSections->ItemAt(index)->SetMarked(true);
                 fPages->SetVisibleItem(index);
+#if SUMMIT_MODERN_WEBKIT
+                // All sections attach before Preferences is shown. An early
+                // keyring prompt can end up behind the new window and block
+                // Sync. Load the selected list here, including recent imports.
+                if (fBrowsing && std::strcmp(tab, "browsing") == 0) fBrowsing->ShowAccounts();
+                if (fAutoFill && std::strcmp(tab, "autofill") == 0) fAutoFill->ShowCards();
+#endif
             }
-            Activate();
             break;
         case protocolSelected:
             fProtocolRemove->SetEnabled(fProtocols->CurrentSelection() != nullptr);

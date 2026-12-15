@@ -22,6 +22,7 @@ class SharedProfile;
 class AutoFillPreferences : public BGroupView {
 public:
     explicit AutoFillPreferences(std::shared_ptr<SharedProfile> profile);
+    void ShowCards();
     void AttachedToWindow() override;
     void DetachedFromWindow() override;
     // Forms sent in browser windows since add to the form history: its
@@ -31,7 +32,6 @@ public:
 
 private:
     void ShowAddresses();
-    void ShowCards();
     void ShowFormHistoryCount();
     // Opens the editor for an address or card (empty id: a new one).
     void EditAddress(const std::string& id);

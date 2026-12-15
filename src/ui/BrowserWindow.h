@@ -1641,6 +1641,8 @@ private:
         BMobileKit::TableView* editFolders = nullptr;
         // Settings: the common preferences as a touch table.
         BView* settingsPanel = nullptr;
+        BGroupView* syncPanel = nullptr;
+        BView* syncBody = nullptr;
         BMobileKit::MetalButton *settingsBack = nullptr, *settingsDone = nullptr;
         BMobileKit::TitleView* settingsTitle = nullptr;
         BMobileKit::TableView* settings = nullptr;

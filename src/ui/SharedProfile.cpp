@@ -64,6 +64,33 @@ SharedProfile::~SharedProfile()
     if (!Save(error)) std::fprintf(stderr, "Summit: could not save the profile: %s\n", error.c_str());
 }
 
+void SharedProfile::StartSync(const std::filesystem::path& helper, sync::Stores stores)
+{
+    if (fWritable && fLoadError.empty())
+        fSync = std::make_unique<sync::Service>(fPath.parent_path(), helper, std::move(stores));
+}
+
+uint32 SharedProfile::PulseSync()
+{
+    if (!fSync || !fSync->NeedsPulse()) return 0;
+    uint32 bits = 0;
+    Change([&](Profile& live) -> uint32 {
+        bits = fSync->Pulse(live);
+        if (!bits) return 0;
+        uint32 changed = 0;
+        if (bits & sync::Bookmarks) changed |= kBookmarksChanged;
+        if (bits & sync::History) changed |= kHistoryChanged;
+        if (bits & sync::ReadingList) changed |= kReadingListChanged;
+        if (bits & (sync::Preferences | sync::Forms | sync::kSaveOnly)) changed |= kSettingsChanged;
+        if (bits & sync::Preferences) changed |= kShieldsChanged;
+        // Change increments the revision before releasing the profile
+        // lock. Only the writer that actually saved it can acknowledge it.
+        if (changed) fSyncRevision = fRevision + 1;
+        return changed;
+    });
+    return bits;
+}
+
 void SharedProfile::SaveSoon()
 {
     {
@@ -93,11 +120,16 @@ void SharedProfile::SaveLoop()
             if (fStopping) return;
         }
         fSaveRequested = false;
+        const auto pending = fSyncRevision;
         lock.unlock();
         std::string error;
-        Save(error);
+        const bool ok = Save(error);
         lock.lock();
         fSaveError = error;
+        if (pending && pending == fSyncRevision) {
+            fSyncRevision = 0;
+            fSync->Saved(ok && fSavedRevision >= pending);
+        }
     }
 }
 

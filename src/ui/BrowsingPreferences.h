@@ -37,10 +37,10 @@ public:
     ~BrowsingPreferences() override;
     // The application's kPreferencesState: settings changed elsewhere (View menu).
     void ShowState(const BMessage& state);
+    void ShowAccounts();
     void AttachedToWindow() override;
     void MessageReceived(BMessage* message) override;
 private:
-    void ShowAccounts();
     void Send(const char* name, bool value);
     BMessenger fOwner;
     BMenuField* fAutoplay;

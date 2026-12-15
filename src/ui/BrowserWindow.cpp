@@ -7095,9 +7095,15 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // A new tab shows the home page; its address is selected, ready to type over.
             CreateTab(message->FindString("url", &url) == B_OK ? url : NewTabAddress(), true, nullptr, -1, 0, 0, 0,
                 message->GetUInt32("container", 0));
-            // On a phone a link opened from elsewhere is for reading, not
-            // for typing over: only a blank new tab brings the keyboard up.
-            if (!fMobile || !message->HasString("url")) {
+            // Bring the provider page in front of Preferences and let its
+            // redirects update the address without selecting the callback URL.
+            const bool signIn = message->GetBool("sync_authorization", false);
+            if (signIn) {
+                if (IsMinimized()) Minimize(false);
+                Activate(true);
+            }
+            // Only a blank new tab brings up the keyboard on a phone.
+            if (!signIn && (!fMobile || !message->HasString("url"))) {
                 fAddress->MakeFocus();
                 fAddress->TextView()->SelectAll();
             } else if (auto* opened = ActiveTab()) opened->view->MakeFocus();

@@ -1,5 +1,6 @@
 #pragma once
 #include "core/FormHistory.h"
+#include "core/CloudSync.h"
 #include "core/Profile.h"
 #include <Messenger.h>
 #include <algorithm>
@@ -138,6 +139,10 @@ public:
     std::set<std::string> HostsVisitedSince(int64_t since) const;
     // What was typed in forms (#149), in form-history.json beside the
     // profile; it has its own lock and is saved on its own.
+    void StartSync(const std::filesystem::path& helper, sync::Stores stores);
+    sync::Service* Sync() const { return fSync.get(); }
+    uint32 PulseSync();
+
     FormHistory& Forms() const { return *fForms; }
 
     // Each window publishes its tabs under its own key; windows are saved in
@@ -309,6 +314,8 @@ private:
     std::map<std::string, SiteShieldChoices> fPrivateShields;
     bool fWritable = true;
     std::unique_ptr<FormHistory> fForms;
+    std::unique_ptr<sync::Service> fSync;
+    uint64 fSyncRevision = 0;
     std::map<uint64, WindowSession> fSessions;
     std::vector<BMessenger> fListeners;
     uint64 fRevision = 1, fSavedRevision = 0;

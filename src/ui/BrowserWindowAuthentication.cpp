@@ -442,6 +442,7 @@ void BrowserWindow::ShowPasskeyPrompt()
     if (const auto scheme = topOrigin.find("://"); scheme != std::string::npos) fields.topHost = topOrigin.substr(scheme + 3);
     fields.privateWindow = Unrecorded(FindTabByID(found->tab));
     fields.create = request.GetBool("create", false);
+    fields.backup = fShared->Sync() && fShared->Sync()->GetStatus().BacksUpPasskeys();
     fields.securityKey = request.GetBool("security_key", false);
     // Only a security key may answer (the site asks for one).
     const bool platform = request.GetBool("platform", true);

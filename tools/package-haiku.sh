@@ -8,6 +8,12 @@ trap 'rm -rf -- "$SUMMIT_STAGE"' EXIT
 mkdir -p "$SUMMIT_STAGE/apps" "$SUMMIT_STAGE/data/Summit" \
     "$SUMMIT_STAGE/data/deskbar/menu/Applications" \
     "$SUMMIT_STAGE/documentation/packages/summit/vendor/nlohmann" "$SUMMIT_ROOT/artifacts"
+# The air/OS Go cross toolchain runs on Linux. Copy the two outputs of
+# tools/sync/build-rclone.sh haiku x86_64 build-modern-haiku/summit-rclone.
+sync_helper=${SUMMIT_SYNC_HELPER:-build-modern-haiku/summit-rclone}
+[[ -x $sync_helper ]] || { echo "Build the Haiku sync helper first (docs/sync.md)" >&2; exit 1; }
+cp "$sync_helper" "$SUMMIT_STAGE/data/Summit/summit-rclone"
+cp "$sync_helper.notices.txt" "$SUMMIT_STAGE/documentation/packages/summit/summit-rclone-notices.txt"
 cp build-modern-haiku/Summit "$SUMMIT_STAGE/apps/Summit"
 strip --strip-debug "$SUMMIT_STAGE/apps/Summit"
 xres -o "$SUMMIT_STAGE/apps/Summit" build-modern-haiku/Summit.rsrc

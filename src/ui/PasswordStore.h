@@ -17,7 +17,7 @@ struct SavedAccount {
 namespace PasswordStore {
 // Every saved account, or those of one origin ("https://host[:port]", or
 // "proxy://host:port" for a proxy's, #329).
-std::vector<SavedAccount> Accounts(const std::string& origin = {});
+std::vector<SavedAccount> Accounts(const std::string& origin = {}, bool* complete = nullptr);
 // Adds the account, or replaces its password. An error message, or empty.
 std::string Save(const std::string& origin, const std::string& username, const std::string& password);
 bool Remove(const std::string& origin, const std::string& username);

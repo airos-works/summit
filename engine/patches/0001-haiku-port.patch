@@ -236628,10 +236628,10 @@ index 0000000000000000000000000000000000000000..fe3842c8c78ad0a4850e15667dbe99ac
 +#endif // ENABLE(WEB_AUTHN) && (PLATFORM(HAIKU) || USE(SUMMIT_PASSKEYS))
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef11aae8bdd
+index 0000000000000000000000000000000000000000..c7f1fa05e424d5509a0fd4a7008a4c9870672d70
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
-@@ -0,0 +1,1996 @@
+@@ -0,0 +1,2034 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// The Web Authentication API on KunanyiOS. It is built because password
@@ -236655,8 +236655,8 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +// user's presence (UP); user verification (UV) is claimed only when the host
 +// verified the user for that answer (a fingerprint), and requests that
 +// require it go elsewhere (or fail) where the host cannot (BWebKitView::
-+// SetPasskeyRequests). Passkeys stay on this computer: backup eligibility and
-+// state are not set, and the signature counter is always zero. Each passkey
++// SetPasskeyRequests). Only new, explicitly opted-in software credentials
++// are backup eligible. The signature counter is always zero. Each passkey
 +// also has a PRF secret (the prf extension, as CTAP2's hmac-secret) and may
 +// hold a large blob (largeBlob); relying parties' signals hide, show, rename
 +// or remove the passkeys they no longer accept.
@@ -236858,6 +236858,12 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +    return Vector<uint8_t>(std::span<const uint8_t>(bytes.data(), bytes.size()));
 +}
 +
++#if USE(SUMMIT)
++// The browser opts in for this profile. WebAuthn fixes BE at registration.
++// BS is set only after the browser verifies an encrypted backup.
++std::atomic<bool> backupEnabledHaiku { false };
++#endif
++
 +// ---- The key store ------------------------------------------------------
 +// Runs on the passkey queue only: keystore_server may stop to ask the user
 +// whether Summit may use the keyring, which must not hold up the main thread.
@@ -236890,6 +236896,10 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +    // (signalAllAcceptedCredentials): it is not offered until the site lists
 +    // it again.
 +    bool hidden { false };
++#if USE(SUMMIT)
++    bool backupEligible { false };
++    bool backedUp { false };
++#endif
 +    // Filled only where a signature is made: ECPrivateKey DER (RFC 5915), the
 +    // PRF secret (32 bytes; passkeys made before PRF have none) and the
 +    // large blob.
@@ -237010,6 +237020,10 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +    passkey.userName = record.GetString("user_name", "");
 +    passkey.displayName = record.GetString("display_name", "");
 +    passkey.hidden = record.GetBool("hidden", false);
++#if USE(SUMMIT)
++    passkey.backupEligible = record.GetBool("backup_eligible", false);
++    passkey.backedUp = passkey.backupEligible && record.GetBool("backed_up", false);
++#endif
 +    if (withSecrets) {
 +        passkey.privateKey = dataFieldHaiku(record, "private_key");
 +        passkey.prfSecret = dataFieldHaiku(record, "prf_secret");
@@ -237134,6 +237148,10 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +    record.AddString("display_name", passkey.displayName.c_str());
 +    record.AddString("origin", origin.c_str());
 +    record.AddInt64("created", real_time_clock_usecs());
++#if USE(SUMMIT)
++    if (passkey.backupEligible)
++        record.AddBool("backup_eligible", true);
++#endif
 +    record.AddData("private_key", B_RAW_TYPE, passkey.privateKey.data(), passkey.privateKey.size());
 +    record.AddData("prf_secret", B_RAW_TYPE, passkey.prfSecret.data(), passkey.prfSecret.size());
 +    std::unique_ptr<BKey> key(keyForRecordHaiku(rpID, passkey.credentialID, record));
@@ -237619,6 +237637,9 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +    passkey.userHandle = request.userHandle;
 +    passkey.userName = request.userName;
 +    passkey.displayName = request.displayName;
++#if USE(SUMMIT)
++    passkey.backupEligible = backupEnabledHaiku.load();
++#endif
 +    passkeyQueueHaiku().dispatch([identifier, rpID = request.rpID, origin = request.origin, passkey = WTF::move(passkey), prfEval = request.prfEval]() mutable {
 +        passkey.credentialID.resize(16);
 +        passkey.prfSecret.resize(32);
@@ -237636,7 +237657,12 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +            OPENSSL_cleanse(passkey.privateKey.data(), passkey.privateKey.size());
 +            OPENSSL_cleanse(passkey.prfSecret.data(), passkey.prfSecret.size());
 +        }
-+        RunLoop::mainSingleton().dispatch([identifier, status, credentialID = WTF::move(passkey.credentialID), newKey = WTF::move(newKey), prfResults = WTF::move(prfResults)]() mutable {
++        uint8_t backupFlags = 0;
++#if USE(SUMMIT)
++        if (passkey.backupEligible)
++            backupFlags = 0x08;
++#endif
++        RunLoop::mainSingleton().dispatch([identifier, status, backupFlags, credentialID = WTF::move(passkey.credentialID), newKey = WTF::move(newKey), prfResults = WTF::move(prfResults)]() mutable {
 +            auto request = takePasskeyRequestHaiku(identifier);
 +            if (!request)
 +                return;
@@ -237652,7 +237678,7 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +            // A conditional create() had no gesture or confirmation for this
 +            // passkey (the host made it after a password sign-in): UP and UV
 +            // stay clear, as the spec has it for conditional creation.
-+            uint8_t flags = WebAuthn::attestedCredentialDataIncludedFlag;
++            uint8_t flags = WebAuthn::attestedCredentialDataIncludedFlag | backupFlags;
 +            if (!request->conditional)
 +                flags |= WebAuthn::userPresenceFlag | (request->userVerified ? WebAuthn::userVerifiedFlag : 0);
 +            auto authData = buildAuthData(String::fromUTF8(request->rpID.c_str()), flags, 0, buildAttestedCredentialData(aaguid, credential, coseKey));
@@ -237690,6 +237716,10 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +{
 +    const auto& passkey = request.candidates[choice];
 +    uint8_t flags = WebAuthn::userPresenceFlag | (request.userVerified ? WebAuthn::userVerifiedFlag : 0);
++#if USE(SUMMIT)
++    if (passkey.backupEligible)
++        flags |= 0x08 | (passkey.backedUp ? 0x10 : 0);
++#endif
 +    auto authData = buildAuthData(String::fromUTF8(request.rpID.c_str()), flags, 0, { });
 +    std::vector<uint8_t> signedData(authData.begin(), authData.end());
 +    signedData.insert(signedData.end(), request.clientDataHash.begin(), request.clientDataHash.end());
@@ -238617,6 +238647,14 @@ index 0000000000000000000000000000000000000000..15a163b068f7096555116d42ec936ef1
 +}
 +
 +} // namespace WebKit
++
++#if USE(SUMMIT)
++// Optional C entry point shared by the Haiku and WPE browser hosts.
++extern "C" __attribute__((visibility("default"))) void webkit_summit_passkeys_set_backup_enabled(int enabled)
++{
++    WebKit::backupEnabledHaiku.store(enabled);
++}
++#endif
 +
 +#if PLATFORM(HAIKU)
 +void BWebKitSetSecretSealer(BWebKitSecretSealer sealer)
@@ -328300,9 +328338,9 @@ index 5f2f817317ff2a0e0e9840e41605cea767217890..c4f01780a71f3619cb8ec7e335b66715
 +    SET_AND_EXPOSE_TO_BUILD(USE_XDG_SCREENCAST_PORTAL ON)
 +endif ()
 +
-+# Summit for Linux: passkeys and security keys are air/OS's authenticator
++# Summit on WPE: passkeys and security keys are air/OS's authenticator
 +# (Source/WebKit/PlatformWPE.cmake), with WebAuthn on in pages.
-+if (SUMMIT_LINUX AND ENABLE_WEB_AUTHN)
++if (SUMMIT_WPE AND ENABLE_WEB_AUTHN)
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_PASSKEYS ON)
 +endif ()
 +
