@@ -56,7 +56,7 @@ static bool comparePlanes(SummitMedia::VideoPicture& picture, AVPixelFormat layo
     std::vector<uint8_t> original(width * height * 4), scratch;
     if (!picture.copyBGRA(original))
         return false;
-    for (auto [w, h] : { std::pair { 128, 72 }, { 96, 54 }, { 66, 37 }, { 46, 23 }, { 2, 1 } }) {
+    for (auto [w, h] : { std::pair { 128, 72 }, { 127, 71 }, { 96, 54 }, { 95, 54 }, { 66, 37 }, { 46, 23 }, { 3, 2 }, { 2, 1 } }) {
         std::vector<uint8_t> expected(w * h * 4), actual(expected.size());
         if (!downsample(original, width, height, expected, w, h)
             || !picture.downsample(actual, w, h, scratch) || expected != actual
@@ -122,18 +122,24 @@ int main(int argc, char** argv)
     if (argc != 1 && !benchmark) return 2;
     SkGraphics::Init();
     std::vector<uint8_t> src(64), dst(32);
-    if (downsample(src, 4, 4, dst, 3, 2) || downsample(src, 4, 4, dst, 4, 2)
+    if (downsample(src, 4, 4, dst, 1, 2) || downsample(src, 4, 4, dst, 4, 2)
         || downsample(src, 4, 4, dst, 2, 4) || downsample(src, 5, 4, dst, 2, 2)
         || downsample(src, 4, 4, std::span(dst).first(15), 2, 2))
         return 1;
     if (libyuv::TestCpuFlag(libyuv::kCpuHasSSSE3)) {
         SummitMedia::VideoPicture picture;
+        // Here the final coordinate rounds to the last source pixel.
+        // A two-pixel load there would cross the row. Let Skia clamp it.
+        std::vector<uint8_t> edge(4096 * 7 * 4), narrow(4095 * 5 * 4);
+        if (downsample(edge, 4096, 7, narrow, 4095, 5))
+            return 1;
         for (auto layout : { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_P010LE, AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_YUVJ420P }) {
             if (!comparePlanes(picture, layout, 192, 108, false) || !comparePlanes(picture, layout, 193, 113, true))
                 return 1;
         }
         if (!compare(1920, 1080, 1280, 720, benchmark) || !compare(3840, 2160, 1920, 1080, benchmark)
             || !compare(1920, 1080, 532, 299) || !compare(1791, 959, 1262, 677)
+            || !compare(3840, 2160, 475, 267) || !compare(4104, 7, 4095, 5)
             || !compare(16384, 4, 4096, 2) || !compare(16, 16384, 6, 5555))
             return 1;
         // Both axes use the fixed ratio. Cover narrow and odd input
@@ -147,6 +153,8 @@ int main(int argc, char** argv)
         }
         for (int i = 3; i < 160; ++i) {
             if (!compare(i, 163 - i, (i - 1) / 2 * 2, 1 + i * 31 % (162 - i)))
+                return 1;
+            if (i >= 4 && !compare(i, 163 - i, (i - 2) / 2 * 2 + 1, 1 + i * 29 % (162 - i)))
                 return 1;
         }
     }

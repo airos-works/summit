@@ -138,7 +138,7 @@ int main(int argc, char** argv)
             return result.ec == std::errc() && result.ptr == end && n > 0 && n <= 4096 ? n : 0;
         };
         paint = { size(argv[argc - 2]), size(argv[argc - 1]), !std::strcmp(argv[argc - 3], "--eager") };
-        if (paint.width < 2 || paint.width % 2 || !paint.height || paint.width * paint.height > 2097152)
+        if (paint.width < 2 || !paint.height || paint.width * paint.height > 2097152)
             return 2;
         argc -= 3;
     }

@@ -381,8 +381,11 @@ These measurements exclude network, page layout and painting. For a
 meaningful comparison use the same clip and machine and repeat both tests.
 The browser itself can also be tested with the GPU detached.
 
-To include scaling, specify the display width and height. Use an even
-width and a size smaller than the frame in both dimensions. On an
+To include scaling, specify the display width and height. Use a width
+of at least two pixels and a size smaller than the frame in both dimensions.
+The worker also handles odd widths, such as a 475×267 video in a
+resized window. If a sample rounds to the last source pixel and needs
+edge clamping, the browser falls back to Skia. On an
 SSSE3 machine, compare full conversion followed by scaling (`--eager`)
 to the worker's reduced paint (`--paint`). The latter requires a
 supported 4:2:0 layout. The sampled RGB sums should match. Neither

@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <libyuv/cpu_id.h>
 #include <span>
@@ -53,7 +54,11 @@ __attribute__((target("ssse3"))) static inline bool reduce(Rows rows, int width,
             return false;
         auto* bottom = top + width * 4;
         auto v = _mm_set1_epi16(static_cast<short>(row ^ 0x8000));
-        for (int x = 0; x < w; x += 2) {
+        // On an odd row, finish with the last two pixels. Recomputing
+        // the penultimate pixel keeps both reads and the store in bounds
+        // and uses the same rounding as the rest of the row.
+        for (int i = 0; i < w; i += 2) {
+            int x = std::min(i, w - 2);
             auto a = offsets[x];
             auto b = offsets[x + 1];
             // Broadcast the two fractional parts to BGRA. Flip the high
@@ -128,7 +133,7 @@ template<typename Rows>
 inline bool downsampleRows(Rows rows, int width, int height, std::span<uint8_t> dst, int w, int h)
 {
     if (width > 16384 || height > 16384 || w < 2 || h < 1 || w >= width || h >= height
-        || w > 4096 || w % 2 || dst.size() < static_cast<size_t>(w) * h * 4
+        || w > 4096 || dst.size() < static_cast<size_t>(w) * h * 4
         || !libyuv::TestCpuFlag(libyuv::kCpuHasSSSE3))
         return false;
     if (!(w % 4) && width == 2 * w && height == 2 * h)
