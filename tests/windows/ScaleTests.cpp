@@ -76,6 +76,15 @@ int main(int argc, char** argv)
             || !compare(1920, 1080, 532, 299) || !compare(1791, 959, 1262, 677)
             || !compare(16384, 4, 4096, 2) || !compare(16, 16384, 6, 5555))
             return 1;
+        // Both axes use the fixed ratio. Cover narrow and odd input
+        // sizes, unaligned rows, wide frames and generic fallbacks.
+        for (int w : { 4, 8, 12, 28, 124, 132, 4096 }) {
+            for (int h : { 2, 6, 14, 32, 98 }) {
+                if (!compare(w * 2, h * 2, w, h) || !compare(w * 3 / 2, h * 3 / 2, w, h)
+                    || !compare(w * 3 / 2, h * 3 / 2 + 1, w, h))
+                    return 1;
+            }
+        }
         for (int i = 3; i < 160; ++i) {
             if (!compare(i, 163 - i, (i - 1) / 2 * 2, 1 + i * 31 % (162 - i)))
                 return 1;

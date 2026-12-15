@@ -179,8 +179,10 @@ Skia selects its CPU drawing routines at runtime so older processors can
 use the baseline code. Set `SUMMIT_SKIA_CPU_FEATURES=0` to measure that
 baseline on a newer CPU. During local software painting the decoder can
 also prepare a smaller copy at the display size, up to 2,097,152 pixels,
-while retaining the original frame for canvas. Use `SUMMIT_VIDEO_SCALE=0`
-to disable this optimization.
+while retaining the original frame for canvas. On CPUs with SSSE3, the
+worker uses fixed weights for exact half and two-thirds reductions,
+including 4K to 1080p and 1080p to 720p. Use `SUMMIT_VIDEO_SCALE=0` to
+disable the reduced copy.
 
 For repeated paints the browser can reuse a read-only view of the web
 process's shared buffer. It checks that the two handles refer to the
@@ -349,10 +351,10 @@ and reports the median of seven batches of twelve frames.
 
 | QEMU guest | Frame conversion | Skia | Video worker |
 | --- | --- | ---: | ---: |
-| Windows 11 | 1080p to 720p | 5.03 ms | 3.36 ms |
-| Windows 11 | 2160p to 1080p | 12.84 ms | 7.94 ms |
-| Windows 10, AVX2, FMA and BMI2 disabled | 1080p to 720p | 19.63 ms | 4.37 ms |
-| Windows 10, AVX2, FMA and BMI2 disabled | 2160p to 1080p | 39.16 ms | 10.07 ms |
+| Windows 11 | 1080p to 720p | 5.17 ms | 0.73 ms |
+| Windows 11 | 2160p to 1080p | 12.12 ms | 4.61 ms |
+| Windows 10, AVX2, FMA and BMI2 disabled | 1080p to 720p | 16.97 ms | 0.82 ms |
+| Windows 10, AVX2, FMA and BMI2 disabled | 2160p to 1080p | 39.27 ms | 4.85 ms |
 
 These are sample timings on a shared build host. The normal CI test
 checks pixel equality without setting a timing threshold.
