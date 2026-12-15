@@ -1,0 +1,28 @@
+# Skia links Expat directly to read Android's font configuration.
+from cerbero.tools.libtool import LibtoolLibrary
+
+
+class Recipe(recipe.Recipe):
+    name = 'expat'
+    version = '2.11.0'
+    licenses = [{License.MIT: ['COPYING']}]
+    stype = SourceType.TARBALL
+    btype = BuildType.CMAKE
+    url = 'https://github.com/libexpat/libexpat/releases/download/R_2_11_0/%(name)s-%(version)s.tar.xz'
+    tarball_checksum = '61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa'
+    cmake_generator = 'ninja'
+    library_type = LibraryType.STATIC
+    configure_options = [
+        '-DEXPAT_BUILD_TOOLS=OFF',
+        '-DEXPAT_BUILD_EXAMPLES=OFF',
+        '-DEXPAT_BUILD_TESTS=OFF',
+        '-DEXPAT_BUILD_DOCS=OFF',
+        '-DEXPAT_BUILD_PKGCONFIG=ON',
+    ]
+    files_libs = ['libexpat']
+    files_devel = ['include/expat.h', 'include/expat_external.h', '%(libdir)s/pkgconfig/expat.pc']
+
+    def post_install(self):
+        LibtoolLibrary('expat', None, None, None, self.config.libdir,
+                       self.config.target_platform).save()
+        super().post_install()
