@@ -17,6 +17,7 @@ the one being tested.
 | `fake-tor/` | the browser machine | a stand-in for Summit's tor (`SUMMIT_TOR_DIR`): its SOCKS port relays to the fixture |
 | `tools/privacy-proxy-probe.py` | anywhere | drives the probe pages in normal, private and Tor windows, Summit's own requests; lists leaks |
 | `tools/privacy-session-probe.py` | anywhere | set / check / clear / cleared / restarted phases, private sessions |
+| `vm_transport.py`, `vm_identity.py` | QEMU host | HTTPS upgrades, HSTS, Alt-Svc, HTTP/3, SOCKS5 with local lookup and hyperlink auditing in a disposable VM |
 
 For the [transport comparison](../../docs/isolation.md#network-identity-572)
 each origin event records the HTTP request version. On TLS connections
@@ -71,10 +72,45 @@ from a well-formed v3 onion name that the fixture answers.
 Results on the X399 (11 December 2026, main's engine): no leak with a manual
 HTTP proxy or SOCKS5 (proxy resolves names) in normal and private windows, nor
 in a Tor window; with a PAC proxy, Summit's own requests went straight out
-(fixed: they take the engine's PAC answer). Not exercised: `ping` (hyperlink
-auditing sent none), `preconnect` and DNS prefetch (none made under a proxy),
-SOCKS5 with local name
-lookups (`socks-local`, names are looked up on purpose there).
+(fixed: they take the engine's PAC answer). The browser made no preconnect
+or DNS prefetch under a proxy. The VM test below checks `socks-local` and
+requires a completed link navigation without its `ping`.
+
+## Disposable stock Haiku VM
+
+Use the image and key from `tools/haiku-vm/make-stock-vm.sh`. The package
+list is a text file with the paths to the x86_64 R1/beta6 Summit and
+summit_webkit packages, one per line. Run from the root of the checkout.
+
+    python3 tools/haiku-vm/test-extension-handshake.py VM_DIR PACKAGES.txt
+    python3 -m venv /tmp/summit-transport
+    /tmp/summit-transport/bin/pip install aioquic==1.9.3
+    /tmp/summit-transport/bin/python tools/haiku-vm/test-extension-handshake.py VM_DIR PACKAGES.txt --transport
+
+The first command is the release check. It runs the extension handshake
+and the built-in privacy tests with the standard library. The optional
+transport run boots a separate QEMU snapshot. All listeners bind to host
+loopback. The VM uses its own hosts file, a one-day root restricted to
+`.test` names and two temporary Certificate Transparency logs. It must
+accept both signed timestamps. The root and log keys stay on the host
+in memory. The extra trust and all test profiles disappear with the snapshot.
+
+The test serves HTTP, HTTPS and HTTP/3 on the same port. It checks the
+protocol used for each request and waits for the page to load a marker.
+HTTPS-First has its own profile. With it off, a third-party HSTS header
+must leave a load under another site and a top-level load on HTTP. A
+first-party header must upgrade the next navigation. An Alt-Svc offer must
+lead to a real HTTP/3 request only in the partition that received it.
+Private windows must start without the normal window's HSTS and Alt-Svc
+state. Clear History with site data and cache must remove both.
+
+The last profile uses the SOCKS5 proxy with local name resolution.
+Only the proxy can reach the responding fixture. Separate listeners
+record direct attempts to reach the advertised HTTP, STUN and QUIC ports.
+Normal and private windows must load the probe resources through the
+proxy. The frame must reach its destination without an audit ping. This
+check covers fixture traffic. Use the two-machine test for system DNS
+traffic and Summit's background requests.
 
 ## The clearing pages
 
@@ -85,5 +121,4 @@ HTTP cache (a max-age script), an ETag and the favicon, and hashes a canvas and 
 what it gave and saw per run, so phases can span a restart. Expected
 (docs/fingerprinting.md): the same fingerprint for one site in one run of
 Summit, clearing or not, and another one after a restart or in another private
-session. HSTS, Alt-Svc memory and HTTP/3 are not probed: they need a name with a
-certificate Summit trusts without an exception.
+session. The transport checks use the trusted names in the VM above.

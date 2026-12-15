@@ -143,7 +143,7 @@ def recv_exact(sock, count):
     return data
 
 
-def socks_client(client, peer):
+def socks_client(client, peer, destination=map_target):
     try:
         version, count = recv_exact(client, 2)
         methods = recv_exact(client, count)
@@ -178,7 +178,7 @@ def socks_client(client, peer):
             client.sendall(b'\x05\x07\x00\x01\0\0\0\0\0\0')
             return client.close()
         try:
-            upstream = socket.create_connection(map_target(host, port), 15)
+            upstream = socket.create_connection(destination(host, port), 15)
         except OSError:
             client.sendall(b'\x05\x04\x00\x01\0\0\0\0\0\0')
             return client.close()

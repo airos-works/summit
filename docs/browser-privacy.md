@@ -447,6 +447,11 @@ pass in the requested window. An incomplete run also stops publication.
 Host tests cover the browser's results (`tests/PrivacyTestTests.cpp`) and
 the CI checks (`tests/test_privacy_selftest.py`).
 
+The [optional VM run](../tests/privacy-proxy/README.md#disposable-stock-haiku-vm)
+checks HTTPS-First, HSTS, Alt-Svc and actual HTTP/3 requests with temporary
+trusted names. It also checks SOCKS5 with local name resolution and verifies
+that following a link sends no hyperlink auditing ping.
+
 What the page cannot test runs as a lab kit (`tests/privacy-proxy/README.md`,
 #473): `tools/privacy-proxy-probe.py` drives Summit over MCP through probe
 pages served behind a recording proxy on another machine (normal, private and

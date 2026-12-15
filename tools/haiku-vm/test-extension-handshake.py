@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the extension handshake and privacy defaults on the packages from this build."""
 import argparse
+from contextlib import contextmanager
 import functools
 import http.server
 import json
@@ -27,7 +28,8 @@ def loopback_port():
         return sock.getsockname()[1]
 
 
-def privacy(env, token):
+@contextmanager
+def mcp_forward(env):
     # The VM and the runner both listen only on loopback. Pass the disposable
     # token through stdin, including when starting Summit, so CI never logs it.
     port = loopback_port()
@@ -44,17 +46,22 @@ def privacy(env, token):
                     break
             except OSError:
                 time.sleep(0.2)
+        yield f'http://127.0.0.1:{port}/mcp'
+    finally:
+        tunnel.terminate()
+        tunnel.wait(timeout=10)
+
+
+def privacy(env, token):
+    with mcp_forward(env) as url:
         for kind in ('normal', 'private'):
             print(f'Testing privacy defaults in a {kind} window', flush=True)
             command = [sys.executable, HERE.parent / 'privacy-selftest.py', '--require-all',
-                       '--url', f'http://127.0.0.1:{port}/mcp', '--token', '-']
+                       '--url', url, '--token', '-']
             if kind == 'private':
                 command.append('--private')
             subprocess.run(command, input=token, env=dict(env, no_proxy='127.0.0.1'),
                            timeout=150, check=True)
-    finally:
-        tunnel.terminate()
-        tunnel.wait(timeout=10)
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -99,13 +106,12 @@ def check(data, origin):
     print('PASS: cloned event detail, object identity, page prototypes and isolation')
 
 
-def run(vm, work, packages, server):
+def run(vm, work, packages, server=None):
     for name in ('disk.raw', 'data.raw', 'id_ed25519'):
         (work / name).symlink_to((vm / name).resolve(strict=True))
     port = str(loopback_port())
     env = dict(os.environ, SUMMIT_HAIKU_VM=str(work), SUMMIT_HAIKU_VM_PORT=port,
                SUMMIT_VM_SNAPSHOT='1')
-    origin = f'http://10.0.2.2:{server.server_port}'
 
     def guest(command, **options):
         return subprocess.run([HERE / 'ssh.sh', command], env=env, timeout=180, **options)
@@ -124,6 +130,15 @@ def run(vm, work, packages, server):
         # Install in the disposable overlay so the loader and WebProcess both
         # use the build under test. The VM already has the package dependencies.
         guest('pkgman install -y -R /Data/summit_webkit.hpkg /Data/summit.hpkg', check=True)
+        if server is None:
+            # Optional lab. Only this disposable snapshot ever receives the
+            # .test root, the test CT list or the hosts file entries.
+            sys.path.insert(0, str(HERE.parents[1] / 'tests/privacy-proxy'))
+            from vm_transport import test_transport
+            with mcp_forward(env) as url:
+                test_transport(work, guest, url)
+            return
+        origin = f'http://10.0.2.2:{server.server_port}'
         guest(f'EXT106_ORIGIN={origin} sh -s /Data/test-profile',
               input=(FIXTURE / 'setup-profile.sh').read_bytes(), check=True)
         token = (secrets.token_hex(32) + '\n').encode()
@@ -149,6 +164,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('vm', type=Path)
     parser.add_argument('package_list', type=Path)
+    parser.add_argument('--transport', action='store_true',
+                        help='run the HTTPS, HSTS, HTTP/3 and local SOCKS lab instead (requires aioquic)')
     args = parser.parse_args()
     paths = [Path(line) for line in args.package_list.read_text().splitlines()]
     packages = {}
@@ -159,6 +176,9 @@ def main():
         packages[name] = matches[0]
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
+        if args.transport:
+            run(args.vm, work, packages)
+            return
         site = work / 'site'
         shutil.copytree(FIXTURE, site / 'ext106')
         manifest = site / 'ext106/ext/manifest.json'
