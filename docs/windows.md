@@ -246,6 +246,15 @@ playback times include startup. Click **audio** to exercise the audio device
 and **Full screen** to test the page's fullscreen API. In a new private
 session the previous storage value should be absent.
 
+For a tab visibility test open `?run=hidden&background=1`. When the
+page asks, press Ctrl+T, wait 15 seconds and press Ctrl+W. Leave the
+test visible for another two seconds. The checker compares animation
+callbacks and timer counts before, during and after the tab was hidden.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl hidden --background
+```
+
 For Media Source playback, try `?run=open&open=1&play=mp4,webm` and
 check the report with `open --play mp4,webm`. The page leaves each
 MediaSource open for 4.2 seconds after appending data. It checks

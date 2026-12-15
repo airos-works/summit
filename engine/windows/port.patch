@@ -1354,6 +1354,22 @@ index c81a46cc19..71755545fc 100644
 +
  class CoordinatedAnimatedBackingStoreClient;
  class TextureMapper;
+diff --git a/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp b/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp
+index c85a6d9661..c59aba8479 100644
+--- a/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp
++++ b/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp
+@@ -41,4 +41,11 @@ DisplayRefreshMonitorWin::DisplayRefreshMonitorWin(PlatformDisplayID displayID)
+     , m_currentUpdate({ 0, DefaultFramesPerSecond })
+ {
++#if USE(SUMMIT)
++    // A page switching to half speed may skip an odd tick. The monitor
++    // clears its scheduled bit before delivery, while the client stays
++    // scheduled until the next even tick. Give it that tick before
++    // stopping the timer, or a restored tab can wait forever for rAF.
++    setMaxUnscheduledFireCount(1);
++#endif
+ }
+ 
 diff --git a/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.cpp b/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.cpp
 index 4c496abed8..d90509af92 100644
 --- a/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.cpp

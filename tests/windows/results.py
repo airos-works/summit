@@ -9,7 +9,7 @@ CLIPS = {'file': (1920, 1080), 'mp4': (1280, 720), 'webm': (1280, 720),
 UHD = {'uhd': (3840, 2160), 'main10': (3840, 2160)}
 
 
-def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=False, stream=False):
+def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=False, stream=False, background=False):
     errors = []
 
     def check(name, predicate):
@@ -34,6 +34,14 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
     if bench:
         check('layout', lambda v: v['elements'] == 4000 and v['sum'] > 0)
         check('raf', lambda v: v['seconds'] > 0)
+    if background:
+        def active(sample):
+            return sample['ms'] >= 1000 and min(sample['ticks'], sample['frames']) > sample['ms'] / 100
+
+        def throttled(sample):
+            return sample['ms'] >= 10000 and sample['frames'] <= 2 and sample['ticks'] <= sample['ms'] / 500
+
+        check('background', lambda v: active(v['before']) and throttled(v['hidden']) and active(v['after']))
     for name, dimensions in clips.items():
         check(name + '-start', lambda v: (v['width'], v['height']) == dimensions)
         if seek:
@@ -73,6 +81,7 @@ def main():
     parser.add_argument('run')
     parser.add_argument('--seek', action='store_true')
     parser.add_argument('--stream', action='store_true')
+    parser.add_argument('--background', action='store_true')
     parser.add_argument('--bench', action='store_true')
     parser.add_argument('--uhd', action='store_true')
     parser.add_argument('--long', action='store_true')
@@ -96,12 +105,15 @@ def main():
         clips = clips | {'long': (1920, 1080)}
     if args.play:
         clips = {name: clips[name] for name in args.play.split(',')}
+    elif args.background:
+        clips = {}
     if args.seek and args.stream:
         parser.error('--stream and --seek are separate tests')
-    errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms, args.video_fullscreen, args.stream)
+    errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms,
+                      args.video_fullscreen, args.stream, args.background)
     if errors:
         raise SystemExit('Failed checks\n' + '\n'.join(errors))
-    print(f'{args.run} passed with {len(clips)} clips.')
+    print(f'{args.run} passed with {len(clips)} clips.' if clips else f'{args.run} passed.')
 
 
 if __name__ == '__main__':

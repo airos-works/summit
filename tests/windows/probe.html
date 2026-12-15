@@ -40,6 +40,43 @@ function once(target, event, limit = 10000) {
         target.addEventListener('error', () => done(Error('error waiting for ' + event)), options);
     });
 }
+// Compare timer and animation callbacks in one tab across a real visibility
+// transition. Synthetic events don't change the engine's scheduling policy.
+async function backgroundActivity() {
+    const heading = document.querySelector('h1');
+    let frames = 0, ticks = 0, raf, start = performance.now();
+    function animate() {
+        ++frames;
+        raf = requestAnimationFrame(animate);
+    }
+    function sample() {
+        const now = performance.now();
+        const result = {ms:Math.round(now - start), frames, ticks};
+        start = now;
+        frames = ticks = 0;
+        return result;
+    }
+    const timer = setInterval(() => ++ticks, 10);
+    raf = requestAnimationFrame(animate);
+    try {
+        heading.textContent = 'Measuring foreground activity…';
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        heading.textContent = 'Open a new tab and come back in 15 seconds';
+        await once(document, 'visibilitychange', 60000);
+        if (!document.hidden) throw Error('The tab was not hidden');
+        const before = sample();
+        await once(document, 'visibilitychange', 120000);
+        if (document.hidden) throw Error('The tab was not restored');
+        const hidden = sample();
+        heading.textContent = 'Measuring resumed activity…';
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        report('background', {before, hidden, after:sample()});
+    } finally {
+        clearInterval(timer);
+        cancelAnimationFrame(raf);
+        heading.textContent = 'Summit Windows';
+    }
+}
 async function capabilities() {
     report('page', {ua:navigator.userAgent, width:innerWidth, height:innerHeight,
         dpr:devicePixelRatio, ms:Math.round(performance.now())});
@@ -302,6 +339,9 @@ document.getElementById('tests').append(full);
     }
     const requested = query.get('play');
     if (requested) for (const name of requested === 'all' ? Object.keys(clips) : requested.split(',')) await play(name);
+    if (query.has('background')) {
+        try { await backgroundActivity(); } catch (e) { report('background-error', String(e)); }
+    }
     report('complete', true);
 })();
 </script>
