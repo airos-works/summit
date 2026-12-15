@@ -65,7 +65,7 @@ png() { cm libpng-1.6.59 -DPNG_STATIC=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF -DPNG_
 webp() { cm libwebp-1.4.0 -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF \
     -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF \
     -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF; }
-lcms2() { ac lcms2-2.16 --without-jpeg --without-tiff; }
+lcms2() { ac lcms2-2.20 --without-jpeg --without-tiff; }
 brotli() { cm brotli-1.1.0 -DBROTLI_DISABLE_TESTS=ON; }
 woff2() { cm woff2-1.0.2 -DCANONICAL_PREFIXES=ON -DNOISY_LOGGING=OFF; }
 libzip() { cm libzip-1.11.4 -DENABLE_COMMONCRYPTO=OFF -DENABLE_GNUTLS=OFF -DENABLE_MBEDTLS=OFF -DENABLE_OPENSSL=OFF \
@@ -127,7 +127,7 @@ INI
 
 step zlib zlib; step openssl openssl; step nghttp2 nghttp2; step libpsl libpsl; step curl-websockets curl
 step sqlite sqlite; step libxml2 libxml2; step libxslt libxslt; step jpeg jpeg; step png-1.6.59 png
-step webp webp; step lcms2 lcms2; step brotli brotli; step woff2 woff2; step libzip libzip
+step webp webp; step lcms2-2.20 lcms2; step brotli brotli; step woff2 woff2; step libzip libzip
 step icu icu; step execinfo execinfo
 step freetype freetype; step expat expat; step fontconfig fontconfig; step harfbuzz harfbuzz; step epoxy epoxy
 echo ALL DEPS DONE $(date +%T)
