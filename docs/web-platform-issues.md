@@ -54,7 +54,7 @@ images belong to their creating GrDirectContext. WebGL rendering itself stays
 accelerated; the handoff correction also eliminates the observed worker
 teardown crash in repeated testing.
 
-Image dependencies are private and checksum-pinned: libjxl 0.12.0, libheif
+Image dependencies are private and checksum-pinned: libjxl 0.13.0, libheif
 1.23.6, libde265 1.1.3 and Debian-patched jxrlib 1.2. Preparation and bundling
 retain manifests and licenses without replacing OS packages. HEIC decoding
 handles dimensions, crops/rotation, alpha and ICC conversion with bounded

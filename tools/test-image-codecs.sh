@@ -4,7 +4,7 @@
 set -euo pipefail
 SUMMIT_CODEC_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SUMMIT_CODEC_SOURCE=${SUMMIT_CODEC_SOURCE:-$SUMMIT_CODEC_ROOT/.cache/WebKit/Source/WebCore/platform/image-decoders/jpegxr}
-SUMMIT_CODEC_PREFIX=${SUMMIT_CODEC_PREFIX:-/boot/home/summit-deps/image-codecs-20261006}
+SUMMIT_CODEC_PREFIX=${SUMMIT_CODEC_PREFIX:-/boot/home/summit-deps/image-codecs-20261216}
 SUMMIT_CODEC_OUTPUT=${SUMMIT_CODEC_OUTPUT:-$SUMMIT_CODEC_ROOT/.vm/image-codec-tests}
 mkdir -p "$SUMMIT_CODEC_OUTPUT"
 c++ -std=c++23 -O2 -fPIC -DSUMMIT_CODEC_STANDALONE \
