@@ -138,7 +138,9 @@ try {
             Where-Object { $_.run -eq $run -and $_.test -eq 'launch' -and $_.value.index -eq $i }
         if (!$result) { throw "Missing page result for launch $i." }
         $expected = if ($i -eq 1) { 'file' } else { 'mse' }
-        if ($result.value.video -ne $expected) { throw "Video check failed ($expected) $($result.value.failure)" }
+        if ($result.value.video -ne $expected -or ($i -eq 1 -and $result.value.audio -ne 'flac')) {
+            throw "Media check failed ($expected) $($result.value.failure)"
+        }
         $summary += "| Launch $i to second animation frame | $($result.value.frames) ms |"
         "Launch $i rendered in $($result.value.frames) ms and played H.264 ($expected)."
         if ($i -eq 2) {

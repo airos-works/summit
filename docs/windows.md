@@ -227,13 +227,17 @@ Windows test account with Python 3 on the path. In PowerShell run
 substituting the build's actual path and version. The test leaves its user
 profile in place and refuses to replace an existing installation or profile.
 
-The installation test includes a one-second solid red clip with no
-audio. To regenerate it from the repository root, run
+The installation test includes a one-second solid red clip and a
+half-second FLAC tone. It checks the file's duration and decodes
+the tone with Web Audio without requiring speakers on the CI runner.
+To regenerate both files from the repository root, run
 
 ```sh
 ffmpeg -f lavfi -i color=red:size=160x90:rate=10 -t 1 -an -pix_fmt yuv420p \
   -c:v libx264 -threads 1 -g 5 -profile:v baseline -level 3.0 \
   -movflags +empty_moov+default_base_moof+frag_keyframe tests/windows/red.mp4
+ffmpeg -f lavfi -i sine=frequency=1000:sample_rate=24000 -t 0.5 -ac 1 \
+  -sample_fmt s16 -c:a flac -compression_level 8 -metadata_header_padding 0 tests/windows/tone.flac
 ```
 
 Generate short synthetic clips with an FFmpeg installation that includes

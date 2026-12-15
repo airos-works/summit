@@ -12,6 +12,30 @@ const title = 'Summit startup ' + run + ' ' + index;
 const smoke = query.has('smoke');
 if (!smoke) document.title = title;
 
+async function checkAudio() {
+    // Windows may map the suffix to audio/x-flac before the server
+    // supplies audio/flac. Exercise that path and the decoded samples.
+    const audio = new Audio();
+    for (const type of ['audio/x-flac', 'audio/flac']) {
+        if (!audio.canPlayType(type) || MediaSource.isTypeSupported(type))
+            throw Error('Wrong file or Media Source support for ' + type);
+    }
+    audio.preload = 'auto';
+    await new Promise((resolve, reject) => {
+        audio.onloadedmetadata = resolve;
+        audio.onerror = () => reject(Error('FLAC metadata failed'));
+        audio.src = 'tone.flac';
+    });
+    if (Math.abs(audio.duration - 0.5) > 0.001 || !Number.isFinite(audio.duration))
+        throw Error('Wrong FLAC duration');
+    const context = new OfflineAudioContext(1, 12000, 24000);
+    const buffer = await context.decodeAudioData(await (await fetch('tone.flac')).arrayBuffer());
+    const peak = Math.max(...buffer.getChannelData(0).subarray(0, 480));
+    if (buffer.length !== 12000 || !(peak > 0.11 && peak < 0.14))
+        throw Error('Unexpected FLAC samples');
+    return 'flac';
+}
+
 async function checkVideo(useMediaSource) {
     const video = document.createElement('video');
     video.muted = true;
@@ -57,8 +81,9 @@ requestAnimationFrame(() => requestAnimationFrame(async () => {
         document.title = title;
         if (index <= 2) {
             try {
-                value.video = await Promise.race([checkVideo(index === 2), new Promise((_, reject) =>
-                    setTimeout(() => reject(Error('Video timeout')), 15000))]);
+                const media = Promise.all([checkVideo(index === 2), index === 1 ? checkAudio() : null]);
+                [value.video, value.audio] = await Promise.race([media, new Promise((_, reject) =>
+                    setTimeout(() => reject(Error('Media timeout')), 15000))]);
             } catch (error) {
                 value.failure = String(error);
             }

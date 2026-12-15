@@ -632,7 +632,7 @@ index 412d1358ca..138cb5314b 100644
      }
  };
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
-index 32e9daf0b9..544aa6e3b9 100644
+index 32e9daf0b9..3909c38604 100644
 --- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 @@ -23,5 +23,11 @@
@@ -751,17 +751,32 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
              , "video/webm"_s, "audio/webm"_s
  #endif
-@@ -2128,4 +2171,9 @@ void MediaPlayerPrivateHaikuMSE::getSupportedTypes(HashSet<String>& types)
+@@ -2125,7 +2168,24 @@ static bool isHLSType(const String& container)
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// A URL can take its media type from the Windows registry before an
++// HTTP response arrives. For example, .flac maps to audio/x-flac even
++// when the server sends audio/flac. Keep these aliases out of MSE.
++static constexpr ASCIILiteral fileTypesWin[] = {
++    "audio/wav"_s, "audio/x-wav"_s, "audio/wave"_s, "audio/vnd.wave"_s,
++    "audio/flac"_s, "audio/x-flac"_s, "audio/x-aac"_s, "audio/vnd.dlna.adts"_s,
++    "audio/mp3"_s, "audio/m4a"_s, "audio/x-m4a"_s, "video/x-m4v"_s
++};
++#endif
++
+ void MediaPlayerPrivateHaikuMSE::getSupportedTypes(HashSet<String>& types)
  {
      types = mseTypes();
 +#if USE(SUMMIT) && PLATFORM(WIN)
-+    for (auto type : { "audio/ogg"_s, "audio/wav"_s, "audio/x-wav"_s, "audio/flac"_s, "audio/x-m4a"_s, "video/x-m4v"_s })
++    types.add("audio/ogg"_s);
++    for (auto type : fileTypesWin)
 +        types.add(type);
 +#endif
 +
      types.add("application/dash+xml"_s);
      if (nativeHLSInMSEPlayerHaiku()) {
-@@ -2164,6 +2212,10 @@ static bool declinesVideoCodecHaiku(StringView codec)
+@@ -2164,6 +2224,10 @@ static bool declinesVideoCodecHaiku(StringView codec)
      if (!declinesSoftwareOnlyVideoCodecsHaiku())
          return false;
 +#if PLATFORM(HAIKU)
@@ -772,7 +787,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      return true;
  }
-@@ -2214,5 +2266,9 @@ static double maxVideoFrameRateHaiku()
+@@ -2214,5 +2278,9 @@ static double maxVideoFrameRateHaiku()
          if (const char* value = getenv("SUMMIT_MEDIA_MAX_FRAMERATE"))
              return std::atof(value);
 +#if PLATFORM(HAIKU)
@@ -782,21 +797,22 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      }();
      return rate;
-@@ -2221,5 +2277,5 @@ static double maxVideoFrameRateHaiku()
+@@ -2221,5 +2289,5 @@ static double maxVideoFrameRateHaiku()
  MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEngineSupportParameters& parameters)
  {
 -    MSE_TRACE("supportsType %s\n", makeUTF8CString(parameters.type.raw()).data());
 +    MSE_TRACE("supportsType %s\n", reinterpret_cast<const char*>(makeUTF8CString(parameters.type.raw()).data()));
      auto container = parameters.type.containerType().convertToASCIILowercase();
      if (double maxRate = maxVideoFrameRateHaiku(); maxRate > 0 && container.startsWith("video/"_s)) {
-@@ -2234,4 +2290,20 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
+@@ -2234,4 +2302,21 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
          return parameters.type.codecs().isEmpty() ? MediaPlayer::SupportsType::MayBeSupported : MediaPlayer::SupportsType::IsSupported;
      }
 +#if USE(SUMMIT) && PLATFORM(WIN)
 +    if (parameters.platformType == PlatformMediaDecodingType::FileOrHLS) {
-+        if (container == "audio/wav"_s || container == "audio/x-wav"_s || container == "audio/flac"_s
-+            || container == "audio/x-m4a"_s || container == "video/x-m4v"_s)
-+            return MediaPlayer::SupportsType::IsSupported;
++        for (auto type : fileTypesWin) {
++            if (container == type)
++                return MediaPlayer::SupportsType::IsSupported;
++        }
 +        if (container == "audio/ogg"_s) {
 +            for (auto& codec : parameters.type.codecs()) {
 +                if (codec != "opus"_s && codec != "vorbis"_s && codec != "flac"_s)
@@ -810,21 +826,21 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      if (parameters.platformType != PlatformMediaDecodingType::MediaSource)
          return MediaPlayer::SupportsType::IsNotSupported;
-@@ -2265,5 +2337,5 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
+@@ -2265,5 +2350,5 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
          return MediaPlayer::SupportsType::IsSupported;
      }
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
      if (container == "video/webm"_s || container == "audio/webm"_s) {
          for (auto& codec : codecs) {
-@@ -2424,5 +2496,5 @@ private:
+@@ -2424,5 +2509,5 @@ private:
      SummitMPEGTS::Parser m_parser;
  };
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
  class WebMSegmentParserHaiku final : public SummitDASH::SegmentParser {
  public:
-@@ -2458,9 +2530,24 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
+@@ -2458,9 +2543,24 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
          RefPtr self = weakThis.get();
          if (!self || !self->m_dash) return;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -850,14 +866,14 @@ index 32e9daf0b9..544aa6e3b9 100644
 +    };
      hooks.cancel = [this](uint64_t id) { if (m_dashLoader) m_dashLoader->cancel(id); };
      hooks.supports = [](const SummitDASH::Representation& representation) {
-@@ -2482,5 +2569,5 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
+@@ -2482,5 +2582,5 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
          if (container == SummitDASH::Container::MPEG2TS && SummitMPEGTS::Parser::available())
              return std::make_unique<TSSegmentParserHaiku>();
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
          if (container == SummitDASH::Container::WebM)
              return std::make_unique<WebMSegmentParserHaiku>();
-@@ -2489,4 +2576,8 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
+@@ -2489,4 +2589,8 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
      };
      hooks.canEnqueue = [this](unsigned track) {
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -866,7 +882,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
          bool notifyWhenReady = m_paused || !rate();
          return track ? audioRenderer().isReadyForMore(notifyWhenReady) : videoRenderer().isReadyForMore(notifyWhenReady);
-@@ -2507,5 +2598,16 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
+@@ -2507,5 +2611,16 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
          dashChanged();
      };
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -883,7 +899,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      setNetworkState(MediaPlayer::NetworkState::Loading);
      m_dash->start(makeUTF8CString(source).legacyCStringPointer(), WallTime::now().secondsSinceEpoch().value(), MonotonicTime::now().secondsSinceEpoch().value());
-@@ -2533,4 +2635,8 @@ void MediaPlayerPrivateHaikuMSE::enqueueDashSample(unsigned track, const SummitM
+@@ -2533,4 +2648,8 @@ void MediaPlayerPrivateHaikuMSE::enqueueDashSample(unsigned track, const SummitM
      if (!configuration || !sameDecoding(configuration->info, info)) {
          configuration = HaikuTrackConfiguration::create(info);
 +#if USE(SUMMIT)
@@ -892,7 +908,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
          MSE_TRACE("DASH configuration %s %ux%u %u Hz\n", info.codec.c_str(), info.width, info.height, info.sampleRate);
      }
-@@ -2560,5 +2666,14 @@ void MediaPlayerPrivateHaikuMSE::dashChanged()
+@@ -2560,5 +2679,14 @@ void MediaPlayerPrivateHaikuMSE::dashChanged()
      if (m_dash->hasMetadata() && !m_dash->isStopped()) {
          ready = MediaPlayer::ReadyState::HaveMetadata;
 -        if (m_dash->hasCurrentData() && (!hasVideo() || (m_videoRenderer && m_videoRenderer->hasFrameSinceFlush()))) {
@@ -908,7 +924,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +        if (m_dash->hasCurrentData() && (!hasVideo() || haveFrame)) {
              auto available = m_dash->bufferedEnd() - currentTime().toDouble();
              ready = m_dash->hasEnded() || available >= 3 ? MediaPlayer::ReadyState::HaveEnoughData
-@@ -2578,10 +2693,39 @@ void MediaPlayerPrivateHaikuMSE::dashChanged()
+@@ -2578,10 +2706,39 @@ void MediaPlayerPrivateHaikuMSE::dashChanged()
      }
      if (m_dash->hasEnded()) setNetworkState(MediaPlayer::NetworkState::Loaded);
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -949,7 +965,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      if (m_dash) { cancelLoad(); m_dash = nullptr; m_dashLoader = nullptr; }
      if (RefPtr mediaSourcePrivate = dynamicDowncast<MediaSourcePrivateHaiku>(client.mediaSourcePrivate())) {
-@@ -2613,4 +2757,8 @@ void MediaPlayerPrivateHaikuMSE::play()
+@@ -2613,4 +2770,8 @@ void MediaPlayerPrivateHaikuMSE::play()
      MSE_TRACE("play at %.3f\n", currentTime().toDouble());
      m_paused = false;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -958,7 +974,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      updatePlaybackState();
  }
-@@ -2643,4 +2791,17 @@ FloatSize MediaPlayerPrivateHaikuMSE::naturalSize() const
+@@ -2643,4 +2804,17 @@ FloatSize MediaPlayerPrivateHaikuMSE::naturalSize() const
  }
  
 +#if USE(SUMMIT)
@@ -976,7 +992,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +
  bool MediaPlayerPrivateHaikuMSE::hasVideo() const
  {
-@@ -2680,4 +2841,12 @@ Ref<MediaTimePromise> MediaPlayerPrivateHaikuMSE::seekToTarget(const SeekTarget&
+@@ -2680,4 +2854,12 @@ Ref<MediaTimePromise> MediaPlayerPrivateHaikuMSE::seekToTarget(const SeekTarget&
          previous->reject(PlatformMediaError::Cancelled);
      m_pendingSeek = target;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -989,7 +1005,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      ++m_seekGeneration;
      m_seekPromise.emplace(PlatformMediaError::Cancelled);
-@@ -2763,4 +2932,32 @@ void MediaPlayerPrivateHaikuMSE::setPageIsVisible(bool visible)
+@@ -2763,4 +2945,32 @@ void MediaPlayerPrivateHaikuMSE::setPageIsVisible(bool visible)
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1022,7 +1038,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +
  void MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku()
  {
-@@ -2770,4 +2967,11 @@ void MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku()
+@@ -2770,4 +2980,11 @@ void MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku()
      }
      auto now = MonotonicTime::now();
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1034,7 +1050,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      if (m_dash || !m_mediaSourcePrivate || m_paused || !hasVideo() || !hasAudio()
          || now - m_hiddenSinceHaiku < 5_s || now - m_lastFrameRequestHaiku < 3_s)
-@@ -2781,8 +2985,18 @@ void MediaPlayerPrivateHaikuMSE::resumeHiddenVideoHaiku()
+@@ -2781,8 +2998,18 @@ void MediaPlayerPrivateHaikuMSE::resumeHiddenVideoHaiku()
      if (!m_videoRenderer || !m_videoRenderer->isSuspendedHaiku())
          return;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1053,7 +1069,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      if (RefPtr mediaSource = m_mediaSourcePrivate) {
          for (auto& buffer : mediaSource->sourceBuffers()) {
-@@ -2826,5 +3040,13 @@ void MediaPlayerPrivateHaikuMSE::setMuted(bool muted)
+@@ -2826,5 +3053,13 @@ void MediaPlayerPrivateHaikuMSE::setMuted(bool muted)
  MediaPlayer::ReadyState MediaPlayerPrivateHaikuMSE::readyState() const
  {
 -    return m_dash ? m_dashReadyState : m_mediaSourcePrivate ? m_mediaSourcePrivate->mediaPlayerReadyState() : MediaPlayer::ReadyState::HaveNothing;
@@ -1068,7 +1084,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +    return state;
  }
  
-@@ -2962,4 +3184,8 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
+@@ -2962,4 +3197,8 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
          }
      }
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1077,7 +1093,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      if (m_audioRenderer)
          m_audioRenderer->setPlaying(run);
-@@ -2997,4 +3223,11 @@ void MediaPlayerPrivateHaikuMSE::playbackTimerFired()
+@@ -2997,4 +3236,11 @@ void MediaPlayerPrivateHaikuMSE::playbackTimerFired()
  void MediaPlayerPrivateHaikuMSE::dashRendererReady()
  {
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1089,7 +1105,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +
      if (m_dash)
          updatePlaybackState();
-@@ -3033,4 +3266,8 @@ void MediaPlayerPrivateHaikuMSE::videoFrameAvailable()
+@@ -3033,4 +3279,8 @@ void MediaPlayerPrivateHaikuMSE::videoFrameAvailable()
          MSE_TRACE("first video frame %dx%d at %.3f\n", size.width(), size.height(), currentTime().toDouble());
          player->firstVideoFrameAvailable();
 +#if USE(SUMMIT)
@@ -1098,7 +1114,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      }
  #if defined(HAIKU_MSE_COMPOSITED_VIDEO)
-@@ -3059,5 +3296,9 @@ void MediaPlayerPrivateHaikuMSE::paint(GraphicsContext& context, const FloatRect
+@@ -3059,5 +3309,9 @@ void MediaPlayerPrivateHaikuMSE::paint(GraphicsContext& context, const FloatRect
          return;
  #if USE(SKIA)
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1108,7 +1124,7 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      if (!image)
          return;
-@@ -3084,4 +3325,9 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
+@@ -3084,4 +3338,9 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
      if (image->uniqueID() == m_readerSourceID && m_readerImage)
          return m_readerImage;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1118,13 +1134,13 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#else
      // With its alpha bytes set: decoders leave them undefined in B_RGB32,
      // and texImage2D copies them into the texture.
-@@ -3097,4 +3343,5 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
+@@ -3097,4 +3356,5 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
      m_readerSourceID = image->uniqueID();
      m_readerImage = NativeImage::create(SkImages::RasterFromData(info, WTF::move(pixels), source.rowBytes()));
 +#endif
      return m_readerImage;
  }
-@@ -3128,5 +3375,9 @@ String MediaPlayerPrivateHaikuMSE::engineDescription() const
+@@ -3128,5 +3388,9 @@ String MediaPlayerPrivateHaikuMSE::engineDescription() const
      // JSON for the browser's debugging tools (WebProcessDiagnosticsHaiku.cpp).
      auto object = JSON::Object::create();
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1134,28 +1150,28 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      auto size = naturalSize();
      object->setInteger("naturalWidth"_s, static_cast<int>(size.width()));
-@@ -3278,5 +3529,5 @@ void SourceBufferPrivateHaiku::configureParser(const ContentType& type)
+@@ -3278,5 +3542,5 @@ void SourceBufferPrivateHaiku::configureParser(const ContentType& type)
      } else
          m_mpegAudioParser = nullptr;
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
      if (container == "video/webm"_s || container == "audio/webm"_s) {
          m_webmParser = std::make_unique<SummitWebM::Parser>();
-@@ -3313,5 +3564,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
+@@ -3313,5 +3577,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
              } else if (m_mpegAudioParser)
                  ok = m_mpegAudioParser->append(segment.data(), segment.size());
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
              else if (m_webmParser)
                  ok = m_webmParser->append(segment.data(), segment.size());
-@@ -3321,5 +3572,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
+@@ -3321,5 +3585,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
          }
      });
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
      if (ok && m_webmParser)
          m_webmParser->flushPendingSamples();
-@@ -3330,4 +3581,8 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
+@@ -3330,4 +3594,8 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
          return MediaPromise::createAndReject(PlatformMediaError::ParsingError);
      }
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1164,14 +1180,14 @@ index 32e9daf0b9..544aa6e3b9 100644
 +#endif
      return MediaPromise::createAndResolve();
  }
-@@ -3362,5 +3617,5 @@ void SourceBufferPrivateHaiku::resetParserStateInternal()
+@@ -3362,5 +3630,5 @@ void SourceBufferPrivateHaiku::resetParserStateInternal()
          if (m_mpegAudioParser)
              m_mpegAudioParser->reset();
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
          if (m_webmParser)
              m_webmParser->reset();
-@@ -3399,4 +3654,8 @@ void SourceBufferPrivateHaiku::didParseInitializationSegment(SummitMP4::InitSegm
+@@ -3399,4 +3667,8 @@ void SourceBufferPrivateHaiku::didParseInitializationSegment(SummitMP4::InitSegm
              track.width, track.height, track.sampleRate, track.channels, track.codecConfig.size());
          if (track.kind == SummitMP4::TrackInfo::Kind::Video) {
 +#if USE(SUMMIT)
