@@ -248,6 +248,16 @@ playback times include startup. Click **audio** to exercise the audio device
 and **Full screen** to test the page's fullscreen API. In a new private
 session the previous storage value should be absent.
 
+For a sustained 4K test, generate the fixtures with both `SUMMIT_LONG=1`
+and `SUMMIT_UHD=1`. Open `?run=uhd&uhd=long&play=uhd,main10&timing=1`.
+Each 12-second clip repeats the same three seconds four times. The
+maximum gap includes the time from the last callback to the end of
+playback so a frozen picture still fails the check.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl uhd --uhd --play uhd,main10 --max-gap-ms 500 --max-drop-percent 10
+```
+
 For a tab visibility test open `?run=hidden&background=1`. When the
 page asks, press Ctrl+T, wait 15 seconds and press Ctrl+W. Leave the
 test visible for another two seconds. The checker compares animation
@@ -352,6 +362,20 @@ in TCC mode, driver 582.99). Both decoders returned the same sampled RGB sum.
 Here, NVDEC saved about 81% of the CPU time over both passes. Starting
 the device cost about 300 ms on the first frame. Use the playback tests
 above to measure what reaches the screen under a given workload.
+
+For software H.264 and HEVC at 1920×1080 pixels or more, Summit can use
+four frame threads on a four-core PC. Smaller frames keep the lower
+thread count to limit the extra frame buffers. On the four-vCPU Windows
+10 guest with AVX2, FMA and BMI2 disabled, we measured the following
+medians over four runs of each three-second fixture in DecoderBench.
+The sampled RGB sums matched with both thread counts.
+
+| 4K fixture | Threads | Frames/s | Process CPU seconds | Private working set |
+| --- | ---: | ---: | ---: | ---: |
+| H.264 | 2 | 48.7 | 7.08 | 155 MiB |
+| H.264 | 4 | 107.3 | 6.05 | 217 MiB |
+| 10-bit HEVC | 2 | 31.2 | 5.51 | 253 MiB |
+| 10-bit HEVC | 4 | 67.9 | 4.91 | 336 MiB |
 
 **ScaleTests.exe** checks the video worker's output against the bundled
 Skia implementation, byte for byte. It also checks fallback for CPUs

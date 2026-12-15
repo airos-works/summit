@@ -79,8 +79,16 @@ int Decoder::open(const AVCodecParameters& parameters, AVRational timeBase, Vide
     m_codec->max_pixels = maxPixels;
     m_codec->thread_count = 1;
     if (codec->type == AVMEDIA_TYPE_VIDEO) {
-        unsigned threads = std::thread::hardware_concurrency();
-        m_codec->thread_count = std::clamp(threads / 2, 1u, parameters.height >= 1440 ? 8u : 4u);
+        unsigned processors = std::thread::hardware_concurrency();
+        unsigned workers = std::clamp(processors / 2, 1u, parameters.height >= 1440 ? 8u : 4u);
+        // Two frame threads on a four-core CPU can fall behind at 4K.
+        // Allow up to four on smaller machines for HD H.264 and HEVC.
+        // Keep the smaller pool for low resolutions to save frame buffers.
+        // Attaching a hardware device below sets its own surface budget.
+        if ((parameters.codec_id == AV_CODEC_ID_H264 || parameters.codec_id == AV_CODEC_ID_HEVC)
+            && int64_t(parameters.width) * parameters.height >= 1920 * 1080)
+            workers = std::max(workers, std::min(processors, 4u));
+        m_codec->thread_count = workers;
         auto* setting = std::getenv("SUMMIT_VIDEO_DECODER");
         std::string_view mode = setting ? setting : "auto";
         if (hardware && mode != "software") {

@@ -29,6 +29,12 @@ if [[ ${SUMMIT_UHD:-0} == 1 ]]; then
     "$ffmpeg" -hide_banner -loglevel error -nostdin -y -f lavfi -i testsrc2=size=3840x2160:rate=30 \
         -t 3 -c:v libx265 -pix_fmt yuv420p10le -threads 6 -x265-params pools=4:log-level=error \
         -g 30 -preset ultrafast -crf 28 -tag:v hvc1 -movflags +faststart main10-4k.mp4
+    if [[ ${SUMMIT_LONG:-0} == 1 ]]; then
+        for clip in high-4k main10-4k; do
+            "$ffmpeg" -hide_banner -loglevel error -nostdin -y -stream_loop 3 -i "$clip.mp4" \
+                -c copy -movflags +faststart "$clip-long.mp4"
+        done
+    fi
 fi
 
 # Exercise the 30-second memory monitor while hardware decoding is active.

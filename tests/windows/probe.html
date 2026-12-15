@@ -161,8 +161,9 @@ const clips = {
 };
 if (query.has('long')) clips.long = ['sustained.mp4'];
 if (query.has('uhd')) {
-    clips.uhd = ['high-4k.mp4'];
-    clips.main10 = ['main10-4k.mp4'];
+    const suffix = query.get('uhd') === 'long' ? '-long.mp4' : '.mp4';
+    clips.uhd = ['high-4k' + suffix];
+    clips.main10 = ['main10-4k' + suffix];
 }
 async function benchmark() {
     // Short local tasks, useful for comparing two builds on the same guest.
@@ -199,6 +200,7 @@ function quality() {
 }
 // Sampling is opt-in. Running script on every frame can affect playback.
 function measureIntervals(name) {
+    const start = performance.now();
     const animation = [], media = [];
     let raf, frame;
     function tick(t) {
@@ -212,17 +214,21 @@ function measureIntervals(name) {
         media.push(t);
         frame = video.requestVideoFrameCallback(presented);
     }
-    function summary(stamps) {
+    function summary(stamps, end) {
+        if (!stamps.length) return {count:0};
         const gaps = stamps.slice(1).map((time, i) => time - stamps[i]).sort((a, b) => a - b);
         const at = q => gaps[Math.floor(gaps.length * q)];
-        return {count:stamps.length, medianMs:at(.5), p95Ms:at(.95), maxMs:gaps.at(-1)};
+        // Include a freeze before the first or after the last callback.
+        const maxMs = Math.max(gaps.at(-1) ?? 0, stamps[0] - start, end - stamps.at(-1));
+        return {count:stamps.length, medianMs:at(.5), p95Ms:at(.95), maxMs};
     }
     raf = requestAnimationFrame(tick);
     frame = video.requestVideoFrameCallback?.(presented);
     return () => {
+        const end = performance.now();
         cancelAnimationFrame(raf);
         if (frame !== undefined) video.cancelVideoFrameCallback(frame);
-        report(name + '-intervals', {animation:summary(animation), video:summary(media), fullscreen:dimensions});
+        report(name + '-intervals', {animation:summary(animation,end), video:summary(media,end), fullscreen:dimensions});
     };
 }
 // Fetch successive segments during playback instead of giving the
@@ -323,6 +329,8 @@ async function play(name) {
             }
         });
         await Promise.all([started, ended, fullscreenVideo ? video.requestFullscreen() : null]);
+        stopMeasurement?.();
+        stopMeasurement = null;
         const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
         ctx.drawImage(video,0,0,32,18);
         const pixels = ctx.getImageData(0,0,32,18).data;
