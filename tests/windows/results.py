@@ -9,7 +9,7 @@ CLIPS = {'file': (1920, 1080), 'mp4': (1280, 720), 'webm': (1280, 720),
 UHD = {'uhd': (3840, 2160), 'main10': (3840, 2160)}
 
 
-def validate(data, clips, seek, bench, drop_limit, gap_limit=None):
+def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=False):
     errors = []
 
     def check(name, predicate):
@@ -43,7 +43,10 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None):
               and abs(v['duration'] - v['time']) < 0.25 and v['frames'] > v['dropped'] >= 0)
         if name == 'long':
             check(name, lambda v: v['duration'] > 40)
-        if gap_limit is not None or name == 'long':
+        if fullscreen:
+            check(name, lambda v: v['fullscreen'] is True)
+            check(name + '-intervals', lambda v: v['fullscreen'] == list(dimensions))
+        if gap_limit is not None or name == 'long' or fullscreen:
             samples = data.get(name + '-intervals', {})
             for kind in ('animation', 'video'):
                 timing = samples.get(kind) or {}
@@ -70,6 +73,7 @@ def main():
     parser.add_argument('--bench', action='store_true')
     parser.add_argument('--uhd', action='store_true')
     parser.add_argument('--long', action='store_true')
+    parser.add_argument('--video-fullscreen', action='store_true')
     parser.add_argument('--max-gap-ms', type=float, help='Optional maximum animation and video frame interval')
     parser.add_argument('--play', help='Comma-separated clip names, as in the URL')
     parser.add_argument('--max-drop-percent', type=float, default=100, help='Optional limit per clip')
@@ -89,7 +93,7 @@ def main():
         clips = clips | {'long': (1920, 1080)}
     if args.play:
         clips = {name: clips[name] for name in args.play.split(',')}
-    errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms)
+    errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms, args.video_fullscreen)
     if errors:
         raise SystemExit('Failed checks\n' + '\n'.join(errors))
     print(f'{args.run} passed with {len(clips)} clips.')

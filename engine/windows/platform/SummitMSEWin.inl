@@ -223,6 +223,8 @@ public:
     {
         Locker lock { m_lock };
         m_ready = false;
+        m_paintImage = nullptr;
+        m_paintSize = { };
         SummitTrack::flush();
     }
     void clockChanged() { m_queue.wake(); }
@@ -238,6 +240,18 @@ public:
     {
         Locker lock { m_lock };
         m_lastRequested = m_presented.count;
+        return m_image;
+    }
+    // Only the on-screen software paint may use a reduced copy. Canvas,
+    // snapshots and frame callbacks always see the original video dimensions.
+    sk_sp<SkImage> frameForPainting(GraphicsContext& context, const FloatRect& rect)
+    {
+        auto size = softwarePaintSize(context, rect);
+        Locker lock { m_lock };
+        m_lastRequested = m_presented.count;
+        m_paintSize = size;
+        if (m_paintImage && m_paintImage->width() == size.width() && m_paintImage->height() == size.height())
+            return m_paintImage;
         return m_image;
     }
     PresentedFrame lastPresentedFrame()
@@ -258,7 +272,11 @@ public:
         m_info.name.clear();
     }
 
-    void releasePixels() { m_pixels = { }; }
+    void releasePixels()
+    {
+        m_pixels = { };
+        m_paintPixels = { };
+    }
 
     bool present(SummitMedia::Decoder& decoder, int64_t pts, unsigned generation, int64_t, int64_t)
     {
@@ -286,6 +304,7 @@ public:
         auto picture = SkImages::RasterFromData(format, pixels, stride);
         if (!picture)
             return false;
+        auto paintImage = downsample(SkPixmap(format, pixels->data(), stride));
         while (current(generation) && m_ready) {
             double rate = m_clock.rate();
             if (!m_clock.isRunning() || rate <= 0) {
@@ -311,6 +330,7 @@ public:
                 ++m_coalesced;
             m_info.size = IntSize(frame.width, frame.height);
             m_image = WTF::move(picture);
+            m_paintImage = WTF::move(paintImage);
             m_presented = { m_presented.count + 1, pts, m_info.size };
             m_ready = true;
         }
@@ -322,12 +342,64 @@ public:
     }
 
 private:
+    static IntSize softwarePaintSize(GraphicsContext& context, const FloatRect& rect)
+    {
+        static const bool enabled = [] {
+            const char* value = std::getenv("SUMMIT_VIDEO_SCALE");
+            return !value || std::strcmp(value, "0");
+        }();
+        if (!enabled || !context.hasPlatformContext() || context.renderingMode() != RenderingMode::Unaccelerated
+            || context.renderingMethod() != RenderingMethod::Local
+            || context.imageInterpolationQuality() == InterpolationQuality::DoNotInterpolate
+            || context.imageInterpolationQuality() == InterpolationQuality::High)
+            return { };
+        auto transform = context.getCTM();
+        if (transform.isRotateOrShear() || transform.a() <= 0 || transform.d() <= 0)
+            return { };
+        auto bounds = transform.mapRect(rect);
+        // Leave subpixel sampling to Skia. Keep each intermediate under 8 MiB.
+        if (!(bounds.width() >= 1 && bounds.height() >= 1 && bounds.area() <= 2 * 1024 * 1024)
+            || !bounds.isExpressibleAsIntRect() || FloatRect(roundedIntRect(bounds)) != bounds)
+            return { };
+        return IntSize(static_cast<int>(bounds.width()), static_cast<int>(bounds.height()));
+    }
+
+    // On the decoder thread, use the time before presentation to prepare
+    // the next frame at the most recent device-pixel size. The first paint
+    // and changes of size fall back to drawing the original immediately.
+    sk_sp<SkImage> downsample(const SkPixmap& input)
+    {
+        IntSize size;
+        {
+            Locker lock { m_lock };
+            size = m_paintSize;
+        }
+        if (size.isEmpty() || size.width() >= input.width() || size.height() >= input.height()) {
+            m_paintPixels = { };
+            return nullptr;
+        }
+        int stride = size.width() * 4;
+        size_t bytes = static_cast<size_t>(stride) * size.height();
+        auto& pixels = m_paintPixels[m_nextPixelBuffer];
+        if (!pixels || pixels->size() != bytes || !pixels->unique())
+            pixels = SkData::MakeUninitialized(bytes);
+        // Match the raster painter. A second scaler with different rounding
+        // can visibly change even flat colours when playback or a resize starts.
+        auto format = input.info().makeWH(size.width(), size.height());
+        if (!pixels || !input.scalePixels(SkPixmap(format, pixels->writable_data(), stride), SkSamplingOptions(SkFilterMode::kLinear)))
+            return nullptr;
+        return SkImages::RasterFromData(format, pixels, stride);
+    }
+
     Lock m_lock;
     PresentedFrame m_presented WTF_GUARDED_BY_LOCK(m_lock);
     unsigned m_lastRequested WTF_GUARDED_BY_LOCK(m_lock) { 0 };
     DecoderInfo m_info WTF_GUARDED_BY_LOCK(m_lock);
     sk_sp<SkImage> m_image WTF_GUARDED_BY_LOCK(m_lock);
+    sk_sp<SkImage> m_paintImage WTF_GUARDED_BY_LOCK(m_lock);
+    IntSize m_paintSize WTF_GUARDED_BY_LOCK(m_lock);
     std::array<sk_sp<SkData>, 2> m_pixels;
+    std::array<sk_sp<SkData>, 2> m_paintPixels;
     unsigned m_nextPixelBuffer { 0 };
     std::atomic<bool> m_suspended { false };
     std::atomic<bool> m_ready { false };

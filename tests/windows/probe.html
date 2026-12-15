@@ -5,6 +5,7 @@
 body{font:16px/1.45 "Segoe UI",sans-serif;margin:24px;color:#203346;background:#eef2f5}
 main{display:grid;grid-template-columns:minmax(19em,1fr) 1fr;gap:20px}
 video{width:100%;aspect-ratio:16/9;background:#152132}button{padding:8px 14px;margin:4px}
+video:fullscreen{width:100vw;height:100vh;background:black}
 pre{font:14px/1.5 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <h1>Summit Windows</h1>
@@ -13,6 +14,7 @@ pre{font:14px/1.5 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere
 'use strict';
 const video = document.querySelector('video'), log = document.querySelector('pre');
 const query = new URLSearchParams(location.search);
+const fullscreenVideo = query.get('fullscreen') === 'video';
 const run = query.get('run') || String(Date.now());
 function report(test, value) {
     log.textContent += test + ' ' + JSON.stringify(value) + '\n';
@@ -158,7 +160,10 @@ function measureIntervals(name) {
         animation.push(t);
         raf = requestAnimationFrame(tick);
     }
-    function presented(t) {
+    let dimensions;
+    function presented(t, metadata) {
+        if (!dimensions && document.fullscreenElement === video)
+            dimensions = [metadata.width, metadata.height];
         media.push(t);
         frame = video.requestVideoFrameCallback(presented);
     }
@@ -172,7 +177,7 @@ function measureIntervals(name) {
     return () => {
         cancelAnimationFrame(raf);
         if (frame !== undefined) video.cancelVideoFrameCallback(frame);
-        report(name + '-intervals', {animation:summary(animation), video:summary(media)});
+        report(name + '-intervals', {animation:summary(animation), video:summary(media), fullscreen:dimensions});
     };
 }
 async function play(name) {
@@ -192,11 +197,19 @@ async function play(name) {
             await once(source,'updateend');
             media.endOfStream();
         } else video.src = file;
+        if (fullscreenVideo) {
+            if (video.readyState < 2) await once(video, 'loadeddata', 20000);
+            full.disabled = false;
+            full.focus();
+            report(name + '-ready', true);
+            await once(full, 'click', 90000);
+            full.disabled = true;
+        }
         const ended = once(video, 'ended', name === 'long' ? 62000 : 17000);
         const now = performance.now();
         const started = video.play().then(async () => {
             report(name + '-start', {...quality(), ms:performance.now()-now});
-            if (query.has('timing') || name === 'long') stopMeasurement = measureIntervals(name);
+            if (query.has('timing') || name === 'long' || fullscreenVideo) stopMeasurement = measureIntervals(name);
             if (query.has('seek') && video.duration > 2) {
                 await once(video, 'timeupdate');
                 const target = video.duration * 0.6;
@@ -207,22 +220,25 @@ async function play(name) {
                 report(name + '-seek', {...quality(), target, ms:performance.now()-before});
             }
         });
-        await Promise.all([started, ended]);
+        await Promise.all([started, ended, fullscreenVideo ? video.requestFullscreen() : null]);
         const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
         ctx.drawImage(video,0,0,32,18);
         const pixels = ctx.getImageData(0,0,32,18).data;
-        report(name, {...quality(), color:pixels.some((v,i) => i%4 < 3 && v > 60), ms:performance.now()-now});
+        report(name, {...quality(), color:pixels.some((v,i) => i%4 < 3 && v > 60),
+            fullscreen:document.fullscreenElement === video, ms:performance.now()-now});
     } catch (e) {
         report(name, {...quality(), failure:String(e)});
     } finally {
         stopMeasurement?.();
+        if (fullscreenVideo && document.fullscreenElement) await document.exitFullscreen();
         video.pause(); video.removeAttribute('src'); video.load();
         if (url) URL.revokeObjectURL(url);
     }
 }
 const full = document.createElement('button');
-full.textContent = 'Full screen';
-full.onclick = async () => {
+full.textContent = fullscreenVideo ? 'Play video in full screen' : 'Full screen';
+full.disabled = fullscreenVideo;
+if (!fullscreenVideo) full.onclick = async () => {
     try {
         if (document.fullscreenElement) await document.exitFullscreen();
         else await document.documentElement.requestFullscreen();

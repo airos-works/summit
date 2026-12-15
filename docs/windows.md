@@ -154,7 +154,13 @@ in the web process to avoid copying full-size frames to another process.
 WebGL and video decoding remain independent. A compute-only NVIDIA adapter
 can still accelerate video. To compare rendering paths on the same machine,
 set `SUMMIT_GRAPHICS_MODE` to `local` or `accelerated` before launching.
-Quit all Summit windows before changing either override.
+Skia selects its CPU drawing routines at runtime so older processors can
+use the baseline code. Set `SUMMIT_SKIA_CPU_FEATURES=0` to measure that
+baseline on a newer CPU. During local software painting the decoder can
+also prepare a smaller copy at the display size, up to 2,097,152 pixels,
+while retaining the original frame for canvas. Use `SUMMIT_VIDEO_SCALE=0`
+to disable this optimization. Quit all Summit windows before changing
+overrides.
 
 ## Reproducing the Windows tests
 
@@ -203,6 +209,16 @@ after the report path. To include 4K H.264 at 60 fps and 10-bit HEVC at
 playback times include startup. Click **audio** to exercise the audio device
 and **Full screen** to test the page's fullscreen API. In a new private
 session the previous storage value should be absent.
+
+For a full-screen video measurement, visit
+`?run=screen&long=1&play=long&fullscreen=video` and press Space when
+**Play video in full screen** becomes available. Let the clip finish.
+The checker verifies the dimensions reported to video frame callbacks,
+the playback statistics and that the video stayed full screen until the end.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl screen --long --play long --video-fullscreen
+```
 
 For startup timing, close Summit and run [Startup.ps1](../tests/windows/Startup.ps1)
 in an interactive Windows test account while the same server is running.

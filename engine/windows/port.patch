@@ -377,6 +377,30 @@ index 9724597c1d..e70c43dd5d 100644
 +    WEBCORE_EXPORT static PlatformDisplay* sharedDisplayIfExists();
  #endif
      virtual ~PlatformDisplay();
+diff --git a/Source/WebCore/platform/graphics/adwaita/ButtonControlAdwaita.cpp b/Source/WebCore/platform/graphics/adwaita/ButtonControlAdwaita.cpp
+index a4f6aff2ec..ec0c637221 100644
+--- a/Source/WebCore/platform/graphics/adwaita/ButtonControlAdwaita.cpp
++++ b/Source/WebCore/platform/graphics/adwaita/ButtonControlAdwaita.cpp
+@@ -76,6 +76,18 @@ void ButtonControlAdwaita::drawButton(GraphicsContext& graphicsContext, const Fl
+     }
+ 
+-    if (!style.states.contains(ControlStyle::State::Enabled))
++    if (!style.states.contains(ControlStyle::State::Enabled)) {
++#if USE(SUMMIT) && USE(SKIA)
++        // Skia allocates and blends the current clip for a transparency
++        // layer. A disabled button can otherwise blend the entire window
++        // on every video frame. Leave room for antialiasing at the border.
++        if (!graphicsContext.hasDropShadow() && graphicsContext.compositeOperation() == CompositeOperator::SourceOver
++            && graphicsContext.getCTM().isIdentityOrTranslation()) {
++            auto bounds = borderRect.rect();
++            bounds.inflate(2);
++            graphicsContext.clip(bounds);
++        }
++#endif
+         graphicsContext.beginTransparencyLayer(disabledOpacity);
++    }
+ 
+     FloatRect fieldRect = borderRect.rect();
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexturePool.h b/Source/WebCore/platform/graphics/egl/BitmapTexturePool.h
 index 86c0ec6683..1a983860bc 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexturePool.h
@@ -593,7 +617,7 @@ index 412d1358ca..138cb5314b 100644
      }
  };
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
-index 32e9daf0b9..c43c04e2f3 100644
+index 32e9daf0b9..2082ab7345 100644
 --- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 @@ -23,5 +23,10 @@
@@ -888,7 +912,17 @@ index 32e9daf0b9..c43c04e2f3 100644
 +#endif
      }
  #if defined(HAIKU_MSE_COMPOSITED_VIDEO)
-@@ -3084,4 +3209,9 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
+@@ -3059,5 +3184,9 @@ void MediaPlayerPrivateHaikuMSE::paint(GraphicsContext& context, const FloatRect
+         return;
+ #if USE(SKIA)
++#if USE(SUMMIT) && PLATFORM(WIN)
++    auto image = m_videoRenderer->frameForPainting(context, rect);
++#else
+     auto image = m_videoRenderer->currentFrame();
++#endif
+     if (!image)
+         return;
+@@ -3084,4 +3213,9 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
      if (image->uniqueID() == m_readerSourceID && m_readerImage)
          return m_readerImage;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -898,13 +932,13 @@ index 32e9daf0b9..c43c04e2f3 100644
 +#else
      // With its alpha bytes set: decoders leave them undefined in B_RGB32,
      // and texImage2D copies them into the texture.
-@@ -3097,4 +3227,5 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
+@@ -3097,4 +3231,5 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
      m_readerSourceID = image->uniqueID();
      m_readerImage = NativeImage::create(SkImages::RasterFromData(info, WTF::move(pixels), source.rowBytes()));
 +#endif
      return m_readerImage;
  }
-@@ -3128,5 +3259,9 @@ String MediaPlayerPrivateHaikuMSE::engineDescription() const
+@@ -3128,5 +3263,9 @@ String MediaPlayerPrivateHaikuMSE::engineDescription() const
      // JSON for the browser's debugging tools (WebProcessDiagnosticsHaiku.cpp).
      auto object = JSON::Object::create();
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -914,35 +948,35 @@ index 32e9daf0b9..c43c04e2f3 100644
 +#endif
      auto size = naturalSize();
      object->setInteger("naturalWidth"_s, static_cast<int>(size.width()));
-@@ -3278,5 +3413,5 @@ void SourceBufferPrivateHaiku::configureParser(const ContentType& type)
+@@ -3278,5 +3417,5 @@ void SourceBufferPrivateHaiku::configureParser(const ContentType& type)
      } else
          m_mpegAudioParser = nullptr;
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
      if (container == "video/webm"_s || container == "audio/webm"_s) {
          m_webmParser = std::make_unique<SummitWebM::Parser>();
-@@ -3313,5 +3448,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
+@@ -3313,5 +3452,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
              } else if (m_mpegAudioParser)
                  ok = m_mpegAudioParser->append(segment.data(), segment.size());
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
              else if (m_webmParser)
                  ok = m_webmParser->append(segment.data(), segment.size());
-@@ -3321,5 +3456,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
+@@ -3321,5 +3460,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
          }
      });
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
      if (ok && m_webmParser)
          m_webmParser->flushPendingSamples();
-@@ -3362,5 +3497,5 @@ void SourceBufferPrivateHaiku::resetParserStateInternal()
+@@ -3362,5 +3501,5 @@ void SourceBufferPrivateHaiku::resetParserStateInternal()
          if (m_mpegAudioParser)
              m_mpegAudioParser->reset();
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
          if (m_webmParser)
              m_webmParser->reset();
-@@ -3399,4 +3534,8 @@ void SourceBufferPrivateHaiku::didParseInitializationSegment(SummitMP4::InitSegm
+@@ -3399,4 +3538,8 @@ void SourceBufferPrivateHaiku::didParseInitializationSegment(SummitMP4::InitSegm
              track.width, track.height, track.sampleRate, track.channels, track.codecConfig.size());
          if (track.kind == SummitMP4::TrackInfo::Kind::Video) {
 +#if USE(SUMMIT)
@@ -1510,6 +1544,36 @@ index 9135f7b80b..879c77e543 100644
 +        target_link_options(WebKit PRIVATE "/DELAYLOAD:${dll}.dll")
 +    endforeach ()
 +endif ()
+diff --git a/Source/WebKit/Shared/WebKit2Initialize.cpp b/Source/WebKit/Shared/WebKit2Initialize.cpp
+index 922ad01eaa..ad6383e302 100644
+--- a/Source/WebKit/Shared/WebKit2Initialize.cpp
++++ b/Source/WebKit/Shared/WebKit2Initialize.cpp
+@@ -37,4 +37,12 @@
+ #include <wtf/Threading.h>
+ 
++#if USE(SUMMIT) && PLATFORM(WIN) && USE(SKIA)
++#include <cstdlib>
++#include <cstring>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkGraphics.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++#endif
++
+ namespace WebKit {
+ 
+@@ -43,4 +51,12 @@ namespace WebKit {
+ void InitializeWebKit2()
+ {
++#if USE(SUMMIT) && PLATFORM(WIN) && USE(SKIA)
++    // Both the Web and GPU processes paint. Let Skia select its raster
++    // pipeline from this CPU's features before either starts drawing.
++    // Keep the same baseline override as Summit on air/OS.
++    const char* skiaCPUFeatures = std::getenv("SUMMIT_SKIA_CPU_FEATURES");
++    if (!skiaCPUFeatures || std::strcmp(skiaCPUFeatures, "0"))
++        SkGraphics::Init();
++#endif
+ #if PLATFORM(HAIKU)
+     // The main thread is WTF's first thread (initializeMainThread asserts
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 index 981e83eb62..7911c764ec 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
