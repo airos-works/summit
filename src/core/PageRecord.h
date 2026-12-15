@@ -36,6 +36,7 @@ struct PageRecord {
     bool visitCountKnown = false;
     // Session identifier for a tab within a closed window.
     uint64_t closedWindowTabID = 0;
+    bool operator==(const PageRecord&) const = default;
 };
 constexpr size_t kMaxEarlierVisits = 60;
 }

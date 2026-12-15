@@ -29,6 +29,7 @@ struct FormHistoryEntry {
     std::string host;
     // First and last use, in seconds since the epoch, and how often.
     int64_t first = 0, last = 0, uses = 0;
+    bool operator==(const FormHistoryEntry&) const = default;
 };
 
 // Kept in a file of its own in the profile directory (form-history.json), so
@@ -62,6 +63,11 @@ public:
     size_t ForgetSites(const std::vector<std::string>& sites);
     size_t Count() const;
 
+    // A failed read is never interpreted as the user clearing every form.
+    // Applying a merge fails if a newer local edit arrived in the meantime.
+    bool Snapshot(std::vector<FormHistoryEntry>&) const;
+    bool Replace(const std::vector<FormHistoryEntry>& expected, const std::vector<FormHistoryEntry>& entries);
+
     // The key a field's name is kept under: trimmed, lower case; empty when
     // there is none or it is too long.
     static std::string FieldKey(const std::string& name);
@@ -69,7 +75,7 @@ public:
     static std::string KeptValue(const std::string& value);
     static std::string Encode(const std::vector<FormHistoryEntry>& entries);
     // Unusable entries are left out; an unreadable text gives none.
-    static std::vector<FormHistoryEntry> Decode(const std::string& text);
+    static std::vector<FormHistoryEntry> Decode(const std::string& text, bool* complete = nullptr);
 
 private:
     void Load() const;
@@ -79,7 +85,8 @@ private:
     const std::filesystem::path fPath;
     const bool fWritable;
     mutable std::mutex fMutex;
-    mutable bool fLoaded = false;
+    std::mutex fWriteMutex;
+    mutable bool fLoaded = false, fReadError = false;
     mutable std::vector<FormHistoryEntry> fEntries;
     uint64_t fRevision = 0, fSavedRevision = 0;
     std::thread fSaver;

@@ -17,6 +17,8 @@
 #include <vector>
 
 namespace summit {
+// Short-lived cloud authorization links must never be restored or synced.
+bool SyncAuthorizationURL(std::string_view url);
 // One browser window of a saved session.
 struct WindowSession {
     std::vector<PageRecord> tabs;
@@ -211,6 +213,9 @@ struct ClosedSession {
     size_t index = 0;
 };
 
+// Flush an owner-only temporary file before replacing an existing file.
+void WriteProfileFile(const std::filesystem::path&, const std::string& bytes);
+
 struct ProfileLoad;
 struct Profile {
     // Open windows, front to back as they were created. Older builds only
@@ -227,6 +232,9 @@ struct Profile {
     // the folders in "bookmarkTree" and every bookmark in "bookmarks" too, the
     // flat list older builds read (they ignore the folders).
     Bookmarks bookmarks;
+    // Opaque, device-local receipt for a profile write. This is never sent
+    // to a provider or used as an account or device identifier.
+    std::string syncReceipt;
     std::vector<PageRecord> history;
     // Reading List (#156): pages to read later, newest first ("readingList"
     // beside the bookmarks in profile.json; offline copies in ReadingList/).
@@ -483,6 +491,10 @@ struct Profile {
     int64_t lastUpdateCheck = 0;
     bool SetProtocolHandler(const std::string& scheme, const ProtocolHandler&);
     bool RemoveProtocolHandler(const std::string& scheme);
+    // In-memory variants use the same validation and size limits as disk
+    // profiles. Sync supplies a document containing only portable fields.
+    static Profile FromJSON(const nlohmann::json& document, std::string& error);
+    std::string Serialize() const;
     static Profile Load(const std::filesystem::path& path, std::string& error);
     // Load(), and when the file is damaged, the newest of its copies that
     // can be read (Backups()), so that a power cut that zero-filled the

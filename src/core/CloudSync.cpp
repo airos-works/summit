@@ -1,0 +1,632 @@
+#include "CloudSync.h"
+#include "Favicon.h"
+#include "LinkPrivacy.h"
+#include <utility>
+#include "SyncRecords.h"
+#include "ProfileWriter.h"
+#include "SyncTransport.h"
+#include "SyncVault.h"
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <ctime>
+#include <fstream>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+namespace summit::sync {
+namespace {
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+constexpr auto kLocalError = "Couldn’t read the encrypted sync account on this device.";
+constexpr auto kLost = "The vault is missing or has been replaced. Check the drive and restore the original vault.";
+constexpr auto kChanged = "Browser data changed during sync. Sync again to merge the latest edits.";
+constexpr auto kLocked = "Unlock your device’s password store before syncing sign-ins.";
+constexpr auto kLimit = 32 * 1024 * 1024;
+
+Json Parse(std::string bytes)
+{
+    // Cap nesting before the JSON library constructs a recursive tree.
+    auto document = Json::parse(bytes, [](int depth, Json::parse_event_t, Json&) {
+        if (depth > 40) throw Error("The sync data is too deeply nested.");
+        return true;
+    }, false);
+    Erase(bytes);
+    if (!document.is_object()) throw Error("The encrypted sync data is damaged.");
+    return document;
+}
+
+bool Known(const std::string& id)
+{
+    return std::any_of(std::begin(kProviders), std::end(kProviders), [&](const auto& p) { return id == p.id; });
+}
+
+struct Account {
+    std::string username, vault, provider, device, localSalt, header;
+    uint32_t categories = 0;
+    bool automatic = true, paused = false;
+    int64_t lastSync = 0;
+    Transport::Session session;
+    VaultKey local, cloud;
+    Checkpoint checkpoint;
+    // The profile and encrypted account are two atomic files. If a crash
+    // separates their commits, only the profile with this receipt can
+    // promote the proposed baseline and imported bookmark IDs.
+    std::string receipt;
+    std::optional<Checkpoint> applying;
+
+    ~Account()
+    {
+        for (auto& entry : session) Erase(entry.second);
+    }
+
+    void Save(const std::filesystem::path& path) const
+    {
+        Json document{{"version", 1}, {"device", device}, {"provider", provider}, {"session", session},
+            {"categories", categories}, {"automatic", automatic}, {"paused", paused},
+            {"lastSync", lastSync}, {"header", Base64(header)}, {"checkpoint", checkpoint}};
+        if (applying) {
+            document["receipt"] = receipt;
+            document["applying"] = *applying;
+        }
+        auto clear = document.dump();
+        if (clear.size() > kLimit - 64) throw Error("Sync needs more space for its local records.");
+        auto encrypted = local.Seal("account", clear);
+        Erase(clear);
+        try {
+            std::filesystem::create_directories(path.parent_path());
+            WriteProfileFile(path, "SSP1" + localSalt + encrypted);
+        } catch (...) {
+            throw Error("Couldn’t save sync settings. Check the profile folder and available space.");
+        }
+    }
+
+    void Load(const std::filesystem::path& path, const std::string& passphrase)
+    {
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const auto length = file.tellg();
+        if (!file || length <= 20 || length > kLimit) throw Error(kLocalError);
+        std::string bytes(static_cast<size_t>(length), '\0');
+        if (!file.seekg(0).read(bytes.data(), length) || !bytes.starts_with("SSP1")) throw Error(kLocalError);
+        localSalt = bytes.substr(4, VaultKey::kSaltSize);
+        local.Derive(passphrase, vault, localSalt, true);
+        auto doc = Parse(local.Open("account", std::string_view(bytes).substr(4 + VaultKey::kSaltSize)));
+        if (doc.at("version") != 1) throw Error("Update Summit to read these sync settings.");
+        doc.at("device").get_to(device);
+        doc.at("provider").get_to(provider);
+        doc.at("categories").get_to(categories);
+        doc.at("automatic").get_to(automatic);
+        doc.at("paused").get_to(paused);
+        doc.at("session").get_to(session);
+        doc.at("lastSync").get_to(lastSync);
+        doc.at("checkpoint").get_to(checkpoint);
+        if (doc.contains("applying")) {
+            doc.at("receipt").get_to(receipt);
+            if (!IsHex(receipt, 32)) throw Error(kLocalError);
+            applying.emplace(doc.at("applying").get<Checkpoint>());
+        }
+        const auto decoded = linkprivacy::Base64Decode(doc.at("header").get_ref<const std::string&>());
+        if (!decoded || !IsHex(device, 32) || !Known(provider) || session.empty()) throw Error(kLocalError);
+        Header(*decoded, passphrase);
+    }
+
+    void Header(const std::string& bytes, const std::string& passphrase)
+    {
+        if (!bytes.starts_with("SSV1") || bytes.size() <= 20 || bytes.size() > 128) throw Error(kLost);
+        cloud.Derive(passphrase, vault, bytes.substr(4, VaultKey::kSaltSize), false);
+        if (cloud.Open("vault", std::string_view(bytes).substr(4 + VaultKey::kSaltSize)) != "Summit Sync 1")
+            throw Error(kLost);
+        header = bytes;
+    }
+
+    void Pair(Transport& remote, const Setup& setup)
+    {
+        const auto files = remote.List();
+        if (setup.create) {
+            if (!files.empty()) throw Error("A vault already exists for this username. Choose Join instead.");
+            const auto salt = RandomBytes(VaultKey::kSaltSize);
+            cloud.Derive(setup.passphrase, vault, salt, false);
+            header = "SSV1" + salt + cloud.Seal("vault", "Summit Sync 1");
+            remote.Write("vault", header);
+        } else {
+            if (!files.contains("vault")) throw Error("No vault found. Check the drive, sync username and OAuth client.");
+            Header(remote.Read("vault"), setup.passphrase);
+        }
+    }
+};
+}
+
+void Connection::Clear()
+{
+    for (auto* value : {&password, &code, &mailbox, &clientSecret, &account, &clientID, &url}) Erase(*value);
+}
+
+void Setup::Clear()
+{
+    storage.Clear();
+    Erase(passphrase);
+    Erase(confirmation);
+    Erase(username);
+}
+
+struct Service::Impl {
+    enum class Action { Connect, Unlock, Reauthorize, Configure, Sync, KeepLocal, KeepOther, Pause, Resume, Lock, Disconnect };
+    enum class Step { Idle, Snapshot, Apply, Saving };
+    const std::filesystem::path path, helper;
+    const Stores stores;
+    const uint32_t available;
+    mutable std::mutex mutex;
+    std::condition_variable changed;
+    std::atomic<bool> cancelled {false};
+    Status status;
+    std::string pendingPassword;
+    PasswordChoices choices;
+    std::string authorization;
+    std::unique_ptr<Account> account;
+    std::thread thread;
+    Clock::time_point due = Clock::time_point::max();
+    Step step = Step::Idle;
+    Snapshot* input = nullptr;
+    MergeResult* output = nullptr;
+    bool saved = false, raced = false;
+
+    Impl(std::filesystem::path dir, std::filesystem::path executable, Stores storage)
+        : path(std::move(dir) / "sync-account.bin"), helper(std::move(executable)), stores(std::move(storage))
+        , available((kProfileData & (stores.forms ? kAllData : ~uint32_t(Forms)))
+            | (stores.read && stores.save ? stores.available & (Logins | Passkeys) : 0))
+    {
+        std::error_code error;
+        status.connected = status.locked = std::filesystem::exists(path, error) || error;
+        if (status.locked) status.message = "Unlock to resume sync.";
+    }
+
+    ~Impl()
+    {
+        Cancel();
+        if (thread.joinable()) thread.join();
+        if (stores.enablePasskeyBackup) stores.enablePasskeyBackup(false);
+    }
+
+    void Cancel()
+    {
+        std::lock_guard lock(mutex);
+        cancelled = true;
+        authorization.clear();
+        changed.notify_one();
+    }
+
+    void Report(const std::string& message)
+    {
+        std::lock_guard lock(mutex);
+        status.message = message;
+    }
+
+    void Check() const
+    {
+        if (cancelled) throw Error("Sync cancelled.");
+    }
+
+    void Validate(uint32_t bits) const
+    {
+        if (!bits) throw Error("Choose at least one type of browser data.");
+        if (bits & ~available) throw Error("A selected store is unavailable on this device.");
+    }
+
+    void Start(Action action, Setup setup = {})
+    {
+        std::lock_guard lock(mutex);
+        if (status.busy || ((action == Action::Connect) && status.connected)
+            || (action == Action::Unlock && !status.locked)
+            || (action != Action::Connect && action != Action::Unlock && action != Action::Disconnect && !account)) {
+            setup.Clear();
+            return;
+        }
+        if (thread.joinable()) thread.join();
+        if (action == Action::KeepLocal || action == Action::KeepOther) {
+            if (pendingPassword.empty() || (action == Action::KeepOther && !status.hasSingleAlternative)) return;
+            choices[pendingPassword] = action == Action::KeepLocal;
+        } else choices.clear();
+        pendingPassword.clear();
+        status.passwordConflict.clear();
+        cancelled = false;
+        status.busy = true;
+        status.failed = false;
+        status.message = "Preparing sync…";
+        try {
+            thread = std::thread([this, action, options = std::move(setup)]() mutable {
+                std::string message;
+                PasswordConflict conflict;
+                bool failed = false, signIn = false;
+                try {
+                    message = Run(action, options);
+                } catch (const PasswordConflict& e) {
+                    failed = true;
+                    conflict = e;
+                    message = "Different passwords were saved for the same account.";
+                } catch (const SignInNeeded& e) {
+                    failed = signIn = true;
+                    message = e.what();
+                } catch (const Error& e) {
+                    failed = true;
+                    message = e.what();
+                } catch (...) {
+                    failed = true;
+                    message = "Couldn’t process the sync data. Check the vault and try again.";
+                }
+                options.Clear();
+                if (stores.enablePasskeyBackup)
+                    stores.enablePasskeyBackup(account && !account->paused && (account->categories & Passkeys));
+                std::lock_guard finish(mutex);
+                step = Step::Idle;
+                input = nullptr;
+                output = nullptr;
+                authorization.clear();
+                status = {};
+                std::error_code error;
+                status.connected = account || std::filesystem::exists(path, error) || error;
+                status.locked = status.connected && !account;
+                status.message = cancelled ? "Sync cancelled." : message;
+                status.failed = failed && !cancelled;
+                status.signIn = signIn;
+                if (!cancelled && !conflict.fingerprint.empty()) {
+                    pendingPassword = std::move(conflict.fingerprint);
+                    status.passwordConflict = std::move(conflict.label);
+                    status.hasSingleAlternative = conflict.hasSingleAlternative;
+                } else choices.clear();
+                due = Clock::time_point::max();
+                if (account) {
+                    status.username = account->username;
+                    status.provider = account->provider;
+                    status.categories = account->categories;
+                    status.automatic = account->automatic;
+                    status.paused = account->paused;
+                    status.lastSync = account->lastSync;
+                    if (account->automatic && !account->paused && !signIn && pendingPassword.empty())
+                        due = Clock::now() + (failed ? 60min : 15min);
+                }
+            });
+        } catch (...) {
+            status.busy = false;
+            status.failed = true;
+            status.message = "Couldn’t start the sync worker.";
+        }
+    }
+
+    void Exchange(Snapshot& snapshot, MergeResult* result)
+    {
+        std::unique_lock lock(mutex);
+        Check();
+        input = &snapshot;
+        output = result;
+        saved = raced = false;
+        step = result ? Step::Apply : Step::Snapshot;
+        if (stores.wake) stores.wake();
+        changed.wait(lock, [&] { return step == Step::Idle || cancelled; });
+        step = Step::Idle;
+        input = nullptr;
+        output = nullptr;
+        Check();
+        if (raced) throw Error(kChanged);
+        if (result && !saved) throw Error("Couldn’t save the updated profile. Check available space before syncing again.");
+    }
+
+    std::string Run(Action action, Setup& setup);
+    std::string Sync(Transport& remote);
+};
+
+std::string Service::Impl::Run(Action action, Setup& setup)
+{
+    if (action == Action::Lock) {
+        account.reset();
+        return "Sync locked. Unlock to resume.";
+    }
+    if (action == Action::Disconnect) {
+        std::error_code error;
+        std::filesystem::remove(path, error);
+        if (error) throw Error("Couldn’t remove the encrypted account file.");
+        account.reset();
+        return "Disconnected. Your browser data and the vault on your drive were kept.";
+    }
+    if (action == Action::Pause || action == Action::Resume || action == Action::Configure) {
+        const auto categories = account->categories;
+        const auto automatic = account->automatic;
+        if (action == Action::Configure) {
+            Validate(setup.categories);
+            account->categories = setup.categories;
+            account->automatic = setup.automatic;
+        } else account->paused = action == Action::Pause;
+        try {
+            account->Save(path);
+        } catch (...) {
+            // Never enable a new store or resume a transfer if consent
+            // could not be saved. The previous settings remain on disk.
+            account->categories = categories;
+            account->automatic = automatic;
+            account->paused = true;
+            throw Error("Couldn’t save the changes. Sync is paused for this session. Check available space and try again.");
+        }
+        if (account->paused)
+            return action == Action::Pause ? "Sync paused on this device." : "Changes saved. Sync is paused.";
+    }
+    std::unique_ptr<Account> joining;
+    if (action == Action::Connect || action == Action::Unlock) {
+        joining = std::make_unique<Account>();
+        joining->username = setup.username;
+        joining->vault = VaultID(setup.username);
+        Report("Unlocking…");
+        if (action == Action::Unlock) {
+            joining->Load(path, setup.passphrase);
+            Validate(joining->categories);
+            account = std::move(joining);
+            setup.Clear();
+            if (account->paused) return "Unlocked. Sync is paused.";
+        } else {
+            Validate(setup.categories);
+            if (std::filesystem::exists(path)) throw Error("Disconnect this profile first.");
+            if (setup.create && setup.confirmation != setup.passphrase) throw Error("The two sync passwords do not match.");
+            if (!Known(setup.storage.provider)) throw Error("Choose a storage provider.");
+            if (setup.passphrase == setup.storage.password || setup.passphrase == setup.storage.mailbox)
+                throw Error("Choose a sync password different from your storage password.");
+            joining->categories = setup.categories;
+            joining->automatic = setup.automatic;
+            joining->provider = setup.storage.provider;
+            joining->device = Hex(RandomBytes(16));
+            joining->localSalt = RandomBytes(VaultKey::kSaltSize);
+            joining->local.Derive(setup.passphrase, joining->vault, joining->localSalt, true);
+        }
+    }
+    Check();
+    auto& active = joining ? *joining : *account;
+    const bool authorize = joining || action == Action::Reauthorize;
+    if (authorize && active.provider != setup.storage.provider) throw Error("Sign in to the same provider.");
+    if (!authorize) setup.storage.provider = active.provider;
+    Report(authorize ? "Signing in to storage…" : "Connecting to storage…");
+    bool ready = !authorize;
+    Transport::Session session;
+    Transport remote(helper, cancelled, [this](std::string address) {
+        std::lock_guard lock(mutex);
+        Check();
+        status.message = "Finish signing in on the Google tab.";
+        authorization = std::move(address);
+        if (stores.wake) stores.wake();
+    }, [&](Transport::Session updated) {
+        // A Proton refresh token is single-use. Persist a successful
+        // renewal even when a later transfer fails.
+        if (!ready) session = std::move(updated);
+        else if (active.session != updated && !updated.empty()) {
+            active.session = std::move(updated);
+            active.Save(path);
+        }
+    });
+    remote.Open(active.vault, setup.storage, authorize ? Transport::Session() : active.session);
+    setup.storage.Clear();
+    Check();
+    if (authorize) {
+        Report("Checking the vault…");
+        if (joining) active.Pair(remote, setup);
+        else if (active.header != remote.Read("vault")) throw Error(kLost);
+        if (session.empty()) throw Error("The provider didn’t return a session.");
+        active.session = std::move(session);
+        active.Save(path);
+        if (joining) account = std::move(joining);
+        ready = true;
+    }
+    setup.Clear();
+    if (active.paused) return "Signed in. Sync is paused.";
+    return Sync(remote);
+}
+
+std::string Service::Impl::Sync(Transport& remote)
+{
+    Check();
+    Report("Checking for changes…");
+    auto files = remote.List();
+    if (!files.erase("vault") || remote.Read("vault") != account->header) throw Error(kLost);
+    Archive archive;
+    size_t bytes = 0;
+    for (const auto& file : files) {
+        Check();
+        auto data = remote.Read(file);
+        bytes += data.size();
+        if (bytes > 96 * 1024 * 1024) throw Error("Too many outstanding sync changes. Check for duplicate files on your drive.");
+        archive.Include(Parse(account->cloud.Open(file, data)), file);
+    }
+    archive.CheckContinuity(account->checkpoint);
+    const uint32_t groups = account->categories;
+    const uint32_t secrets = groups & (Logins | Passkeys);
+    Snapshot before;
+    if ((groups & Forms) && !stores.forms->Snapshot(before.forms))
+        throw Error("Couldn’t read saved form details. Check the form history file.");
+    if (secrets) {
+        Report("Reading saved sign-ins… Check for a system password store prompt.");
+        if (!stores.read(secrets, before.secrets)) throw Error(kLocked);
+        Check();
+    }
+    Report("Merging browser data…");
+    Exchange(before, nullptr);
+    if (account->applying) {
+        if (before.profile.syncReceipt == account->receipt) {
+            archive.CheckContinuity(*account->applying);
+            // A failed profile write can leave the applied version in RAM.
+            // Flush it before treating this version as the new baseline.
+            MergeResult retry;
+            retry.changed = kSaveOnly;
+            Exchange(before, &retry);
+            account->checkpoint = std::move(*account->applying);
+        }
+        account->applying.reset();
+        account->receipt.clear();
+        account->Save(path);
+    }
+    const auto previous = archive.clock;
+    auto result = Merge(archive, account->checkpoint, before, groups, account->device, choices);
+    Check();
+    const bool publishing = previous != archive.clock;
+    if (publishing) {
+        Report("Saving encrypted changes…");
+        if ((groups & Bookmarks) && result.outgoingIDs != account->checkpoint.bookmarkIDs) {
+            // A lost upload reply must not create a second copy on retry.
+            account->checkpoint.bookmarkIDs = std::move(result.outgoingIDs);
+            account->Save(path);
+        }
+        const auto name = archive.Name(account->device);
+        auto clear = archive.Encode().dump();
+        auto sealed = account->cloud.Seal(name, clear);
+        Erase(clear);
+        remote.Write(name, sealed);
+    }
+    Check();
+    if (secrets) {
+        Report("Updating saved sign-ins… Check for a system password store prompt.");
+        if (!stores.save(secrets, before.secrets, result.snapshot.secrets))
+            throw Error("Couldn’t update saved sign-ins. Unlock the password store and sync again.");
+        Check();
+    }
+    Report("Updating this device…");
+    if ((groups & Forms) && !stores.forms->Replace(before.forms, result.snapshot.forms)) throw Error(kChanged);
+    if (result.changed) {
+        result.snapshot.profile.syncReceipt = account->receipt = Hex(RandomBytes(16));
+        account->applying = result.next;
+        account->Save(path);
+        Exchange(before, &result);
+    }
+    Check();
+    account->checkpoint = std::move(result.next);
+    account->applying.reset();
+    account->receipt.clear();
+    account->lastSync = std::time(nullptr);
+    account->Save(path);
+
+    // Only snapshots actually read, authenticated and included in the
+    // verified replacement can be retired. Concurrent writes remain.
+    if (publishing) {
+        for (const auto& name : files) {
+            Check();
+            try { remote.Retire(name); }
+            catch (const Error&) { return "Synced. An older encrypted copy will be cleaned up on the next sync."; }
+        }
+    }
+    if (result.conflicts) return "Synced. Concurrent edits to the same item used this device’s version.";
+    if (!result.sent && !result.received) return "Up to date.";
+    auto count = [](size_t n) { return std::to_string(n) + (n == 1 ? " change" : " changes"); };
+    if (!result.received) return "Sent " + count(result.sent) + " to the drive.";
+    if (!result.sent) return "Received " + count(result.received) + " from the drive.";
+    return "Sent " + count(result.sent) + " and received " + count(result.received) + ".";
+}
+
+Service::Service(std::filesystem::path directory, std::filesystem::path helper, Stores stores)
+    : fImpl(std::make_unique<Impl>(std::move(directory), std::move(helper), std::move(stores))) { }
+Service::~Service() = default;
+
+Status Service::GetStatus() const
+{
+    std::lock_guard lock(fImpl->mutex);
+    return fImpl->status;
+}
+
+uint32_t Service::Available() const { return fImpl->available; }
+void Service::Connect(Setup setup) { fImpl->Start(Impl::Action::Connect, std::move(setup)); }
+
+void Service::Unlock(std::string username, std::string passphrase)
+{
+    Setup options;
+    options.username = std::move(username);
+    options.passphrase = std::move(passphrase);
+    fImpl->Start(Impl::Action::Unlock, std::move(options));
+}
+
+void Service::Reauthorize(Connection storage)
+{
+    Setup options;
+    options.storage = std::move(storage);
+    fImpl->Start(Impl::Action::Reauthorize, std::move(options));
+}
+
+void Service::Configure(uint32_t categories, bool automatic)
+{
+    Setup options;
+    options.categories = categories;
+    options.automatic = automatic;
+    fImpl->Start(Impl::Action::Configure, std::move(options));
+}
+
+void Service::SyncNow() { fImpl->Start(Impl::Action::Sync); }
+void Service::ResolvePassword(bool keepLocal)
+{
+    fImpl->Start(keepLocal ? Impl::Action::KeepLocal : Impl::Action::KeepOther);
+}
+void Service::Pause(bool pause) { fImpl->Start(pause ? Impl::Action::Pause : Impl::Action::Resume); }
+void Service::Cancel() { fImpl->Cancel(); }
+void Service::Lock() { fImpl->Start(Impl::Action::Lock); }
+void Service::Disconnect() { fImpl->Start(Impl::Action::Disconnect); }
+
+bool Service::NeedsPulse() const
+{
+    std::lock_guard lock(fImpl->mutex);
+    return fImpl->step == Impl::Step::Snapshot || fImpl->step == Impl::Step::Apply
+        || (!fImpl->status.busy && fImpl->due <= Clock::now());
+}
+
+uint32_t Service::Pulse(Profile& live)
+{
+    std::unique_lock lock(fImpl->mutex);
+    if (!fImpl->status.busy && fImpl->due <= Clock::now()) {
+        lock.unlock();
+        SyncNow();
+        return 0;
+    }
+    if (fImpl->cancelled) return 0;
+    if (fImpl->step == Impl::Step::Snapshot) {
+        fImpl->input->profile = live;
+    } else if (fImpl->step == Impl::Step::Apply) {
+        auto& result = *fImpl->output;
+        if (Apply(live, fImpl->input->profile, result.snapshot.profile, result.changed)) {
+            fImpl->step = Impl::Step::Saving;
+            return result.changed;
+        }
+        fImpl->raced = true;
+    } else return 0;
+    fImpl->step = Impl::Step::Idle;
+    fImpl->changed.notify_one();
+    return 0;
+}
+
+uint32_t Service::Process(Profile& live, ProfileWriter& writer, const std::filesystem::path& profilePath)
+{
+    if (fPendingSave) {
+        bool success = false;
+        if (writer.Completed(fPendingSave, success)) {
+            fPendingSave = 0;
+            Saved(success);
+        }
+    }
+    if (!NeedsPulse()) return 0;
+    auto bits = Pulse(live);
+    if (bits) {
+        try {
+            fPendingSave = writer.Schedule(live, profilePath);
+        } catch (...) {
+            fPendingSave = 0;
+            Saved(false);
+        }
+    }
+    return bits;
+}
+
+void Service::Saved(bool success)
+{
+    std::lock_guard lock(fImpl->mutex);
+    if (fImpl->step != Impl::Step::Saving) return;
+    fImpl->saved = success;
+    fImpl->step = Impl::Step::Idle;
+    fImpl->changed.notify_one();
+}
+
+std::string Service::TakeAuthorizationURL()
+{
+    std::lock_guard lock(fImpl->mutex);
+    return std::exchange(fImpl->authorization, {});
+}
+} // namespace summit::sync

@@ -15,8 +15,9 @@ ProfileWriter::~ProfileWriter()
     fThread.join();
 }
 
-void ProfileWriter::Schedule(const Profile& profile, const std::filesystem::path& path)
+uint64_t ProfileWriter::Schedule(const Profile& profile, const std::filesystem::path& path)
 {
+    uint64_t revision;
     auto next = std::make_unique<Snapshot>(profile, path);
     {
         std::lock_guard lock(fMutex);
@@ -24,8 +25,18 @@ void ProfileWriter::Schedule(const Profile& profile, const std::filesystem::path
         // A single writer always finishes the older revision first. Only an
         // unstarted write can be superseded, and only by a full snapshot.
         fPending.swap(next);
+        revision = ++fIssued;
     }
     fChanged.notify_one();
+    return revision;
+}
+
+bool ProfileWriter::Completed(uint64_t revision, bool& success)
+{
+    std::lock_guard lock(fMutex);
+    if (fCompleted < revision) return false;
+    success = fError.empty();
+    return true;
 }
 
 std::string ProfileWriter::Flush()
@@ -49,6 +60,7 @@ void ProfileWriter::Run()
         // Coalesce a burst without extending the deadline on each edit.
         fChanged.wait_for(lock, std::chrono::milliseconds(200), [&] { return fFlush; });
         auto snapshot = std::move(fPending);
+        const auto revision = fIssued;
         fWriting = true;
         lock.unlock();
         std::string error;
@@ -57,6 +69,7 @@ void ProfileWriter::Run()
         snapshot.reset();
         lock.lock();
         fError = std::move(error);
+        fCompleted = revision;
         fWriting = false;
         fChanged.notify_all();
     }

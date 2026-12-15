@@ -251,7 +251,8 @@ window.__summitPasswords = true;
 const handlers = window.webkit && window.webkit.messageHandlers;
 const handler = handlers && handlers.summitPasswords;
 if (!handler) return;
-const post = (message) => handler.postMessage(JSON.stringify(message));
+const separateChooser = typeof summitTopFrameChooser === 'function';
+const post = (message) => separateChooser ? summitTopFrameChooser(handler, message) : handler.postMessage(JSON.stringify(message));
 const textTypes = ['text', 'email', 'tel', ''];
 const isPassword = (input) => input instanceof HTMLInputElement && input.type === 'password';
 const shown = (input) => !!(input && !input.disabled && (input.offsetWidth || input.offsetHeight || input.getClientRects().length));
@@ -276,12 +277,19 @@ const usernameFor = (password, filled) => {
   }
   return null;
 };
+const edited = new WeakSet();
+if (separateChooser) document.addEventListener('input', event => {
+  if (!event.target) return;
+  if (event.isTrusted) edited.add(event.target);
+  else edited.delete(event.target);
+}, true);
 let lastSent = '';
 const capture = (root) => {
   const passwords = inputsOf(root).filter((input) => isPassword(input) && input.value);
   if (!passwords.length) return;
   const fresh = passwords.find((input) => (input.autocomplete || '').includes('new-password'));
   const chosen = fresh || passwords[0];
+  if (separateChooser && !edited.has(chosen)) return;
   const username = usernameFor(passwords[0], true);
   const key = (username ? username.value : '') + '\n' + chosen.value;
   if (key === lastSent) return;
@@ -351,7 +359,7 @@ let offered = null, offers = 0;
 const leave = () => {
   if (!offered) return;
   offered = null;
-  if (document.hasFocus()) ++offers;
+  if (!separateChooser && document.hasFocus()) ++offers;
   post({ type: 'leave' }).catch(() => {});
 };
 document.addEventListener('focusout', (event) => {
@@ -359,7 +367,7 @@ document.addEventListener('focusout', (event) => {
   if (event.target === offered) leave();
 }, true);
 document.addEventListener('scroll', closeMenu, true);
-window.addEventListener('resize', leave, { passive: true });
+if (!separateChooser) window.addEventListener('resize', leave, { passive: true });
 window.addEventListener('pagehide', leave);
 // The saved accounts are offered when the user starts on a sign-in form,
 // never when the page loads, and in the top document only.
@@ -370,18 +378,20 @@ const offer = (field) => {
     const characters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_!@#';
     const bytes = crypto.getRandomValues(new Uint8Array(20));
     const generated = Array.from(bytes, (byte) => characters[byte % characters.length]).join('');
-    showMenu(field, [{ label: 'Use a strong password', detail: generated, choose: () => fresh.forEach((input) => setValue(input, generated)) }]);
+    showMenu(field, [{ label: 'Use a strong password', detail: generated, choose: () => fresh.forEach((input) => { setValue(input, generated); edited.add(input); }) }]);
     return;
   }
   const password = passwords.find((input) => !fresh.includes(input));
   if (!password || window !== window.top || field === offered) return;
+  if (separateChooser && !summitBeginOffer(field)) return;
   const serial = ++offers;
   offered = field;
   const rect = field.getBoundingClientRect();
   post({ type: 'field', left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: window.innerWidth,
     text: isPassword(field) ? '' : String(field.value || '').slice(0, 200) }).then((reply) => {
-    if (!reply || serial !== offers) return;
-    offered = null;
+    if (serial !== offers) return;
+    if (reply || separateChooser) offered = null;
+    if (!reply || (separateChooser && document.activeElement !== field)) return;
     let account = null;
     try { account = JSON.parse(reply); } catch (error) { return; }
     if (!account || typeof account.password !== 'string' || !visible(password)) return;
@@ -390,13 +400,22 @@ const offer = (field) => {
     setValue(password, account.password);
   }).catch(() => {});
 };
-document.addEventListener('focusin', (event) => {
-  const field = event.target;
+const offerSignIn = (field) => {
   if (!(field instanceof HTMLInputElement)) return;
   if (isPassword(field) || ((textTypes.includes((field.getAttribute('type') || '').toLowerCase()))
       && inputsOf(field.form || document).some(isPassword)))
     offer(field);
-}, true);
+};
+document.addEventListener('focusin', (event) => offerSignIn(event.target), true);
+if (separateChooser) {
+  document.addEventListener('mousedown', (event) => {
+    if (event.isTrusted && event.target === document.activeElement) offerSignIn(event.target);
+  }, true);
+  document.addEventListener('keydown', (event) => {
+    if (event.isTrusted && event.key === 'ArrowDown' && !event.altKey && !event.ctrlKey)
+      offerSignIn(event.target);
+  }, true);
+}
 // Typing in the user name narrows the list.
 document.addEventListener('input', (event) => {
   if (event.isTrusted && event.target === offered && !isPassword(offered))
@@ -536,7 +555,11 @@ window.__summitAutoFill = true;
 const handlers = window.webkit && window.webkit.messageHandlers;
 const handler = handlers && handlers.summitAutoFill;
 if (!handler) return;
-const post = (message) => handler.postMessage(JSON.stringify(message));
+const separateChooser = typeof summitTopFrameChooser === 'function';
+// WPE's script handler gets no separate frame metadata. Include it from
+// the isolated world on every message, including submissions from frames.
+const post = (message) => separateChooser ? summitTopFrameChooser(handler, message) :
+  handler.postMessage(JSON.stringify({ ...message, frameOrigin: self.origin, topFrame: window === window.top }));
 // autocomplete's field names (its last token) to the browser's keys.
 const tokens = {
   'name': 'name', 'given-name': 'givenName', 'family-name': 'familyName', 'organization': 'organization',
@@ -823,7 +846,7 @@ let offered = null, offers = 0, offeredAt = 0;
 const leave = () => {
   if (!offered) return;
   offered = null;
-  if (document.hasFocus()) ++offers;
+  if (!separateChooser && document.hasFocus()) ++offers;
   post({ type: 'leave' }).catch(() => {});
 };
 const offer = (field) => {
@@ -831,6 +854,7 @@ const offer = (field) => {
   if (!(eligible(field) || (field instanceof HTMLInputElement && historyTypes.includes(field.type)))) return;
   if (field.disabled || field.readOnly || !shown(field)) return;
   const scope = scopeOf(field);
+  if (separateChooser && hasPassword(scope)) return;
   // An address or card form's field offers its entries; any other text
   // field (and one of those, when nothing saved fits) its form history.
   let kind = null, mine = null, group = [], keys = [], card = false;
@@ -847,6 +871,7 @@ const offer = (field) => {
   }
   const history = card ? null : historyName(field, null);
   if (!kind && !history) return;
+  if (separateChooser && !summitBeginOffer(field)) return;
   const serial = ++offers;
   offered = field;
   offeredAt = Date.now();
@@ -858,10 +883,11 @@ const offer = (field) => {
       left: rect.left + place.x, top: rect.top + place.y, right: rect.right + place.x, bottom: rect.bottom + place.y,
       width: place.width });
   }).then((reply) => {
-    if (!reply || serial !== offers) return;
+    if (serial !== offers) return;
+    if (reply || separateChooser) offered = null;
+    if (!reply || (separateChooser && document.activeElement !== field)) return;
     let values = null;
     try { values = JSON.parse(reply); } catch (error) { return; }
-    offered = null;
     if (!values || typeof values !== 'object') return;
     // A remembered value: this field only.
     if (typeof values.historyValue === 'string') {
@@ -892,7 +918,7 @@ document.addEventListener('input', (event) => {
 }, true);
 // A field the page scrolls into view as it gets the focus keeps its list.
 window.addEventListener('scroll', () => { if (Date.now() - offeredAt > 400) leave(); }, { capture: true, passive: true });
-window.addEventListener('resize', leave, { passive: true });
+if (!separateChooser) window.addEventListener('resize', leave, { passive: true });
 window.addEventListener('pagehide', leave);
 window.addEventListener('blur', (event) => { if (event.target === window) leave(); });
 // A submitted form with an address or a card the browser may offer to save.
@@ -1097,4 +1123,35 @@ handler.postMessage(JSON.stringify({ type: 'state' })).then((reply) => {
 }).catch(() => {});
 })();)js";
 
+// The mobile and Win32 choosers live outside the page. The keyboard can
+// resize the viewport while an offer is pending. Only the anchored popups
+// in the other ports need to close on resize.
+std::string SavedDetailsScript(bool passwords)
+{
+    std::string script = R"js((() => {
+if (window !== window.top || !window.isSecureContext || self.origin === 'null') return;
+// Returning from a native dialog focuses the field again. Consume the
+// gesture once, so neither Fill nor Cancel opens another dialog or
+// supersedes an outstanding answer. A fresh click or ArrowDown retries.
+let offerUntil = 0, tabbing = false;
+const armOffer = (event) => {
+  if (!event.isTrusted) return;
+  tabbing = event.type === 'keydown' && event.key === 'Tab';
+  if (event.type === 'keydown' && !tabbing && event.key !== 'ArrowDown') return;
+  offerUntil = performance.now() + 1000;
+};
+for (const type of ['pointerdown', 'mousedown', 'keydown']) document.addEventListener(type, armOffer, true);
+const summitBeginOffer = (field) => {
+  if (!offerUntil || performance.now() > offerUntil) return false;
+  offerUntil = 0;
+  return !tabbing || !field.value;
+};
+const summitTopFrameChooser = (handler, message) => {
+  delete message.card;
+  return handler.postMessage(JSON.stringify({ ...message, frameOrigin: self.origin, topFrame: true }));
+};
+)js";
+    script += passwords ? kPasswordScript : kAutoFillScript;
+    return script + "\n})();";
+}
 }

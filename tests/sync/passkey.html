@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Summit Sync test</title>
+<style>body { font: 20px sans-serif; padding: 1em } button { padding: 1em; font: inherit }</style>
+<button onclick="run(true)">Register</button>
+<button onclick="run(false)">Sign in</button>
+<p id="result">Use disposable test profiles.</p>
+<script>
+const unbase = s => Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0))
+const base = data => btoa(String.fromCharCode(...new Uint8Array(data)))
+const show = s => document.title = document.getElementById("result").textContent = s
+async function run(create) {
+    try {
+        const info = await (await fetch("/challenge")).json()
+        const challenge = unbase(info.challenge)
+        const credential = create ?
+            await navigator.credentials.create({publicKey: {
+                challenge, rp: {name: "Summit Sync test"},
+                user: {id: crypto.getRandomValues(new Uint8Array(16)), name: "sync-fixture", displayName: "Sync fixture"},
+                pubKeyCredParams: [{type: "public-key", alg: -7}],
+                authenticatorSelection: {residentKey: "required", authenticatorAttachment: "platform", userVerification: "preferred"}
+            }}) :
+            await navigator.credentials.get({publicKey: {
+                challenge, userVerification: "preferred",
+                allowCredentials: [{type: "public-key", id: unbase(info.id), transports: ["internal"]}]
+            }})
+        const r = credential.response
+        const data = {id: base(credential.rawId), client: base(r.clientDataJSON)}
+        if (create) Object.assign(data, {auth: base(r.getAuthenticatorData()), key: base(r.getPublicKey())})
+        else Object.assign(data, {auth: base(r.authenticatorData), signature: base(r.signature)})
+        const verification = await fetch(create ? "/create" : "/sign", {method: "POST", body: JSON.stringify(data)})
+        show((await verification.json()).result)
+    } catch (error) { show(error.name + " " + error.message) }
+}
+</script>

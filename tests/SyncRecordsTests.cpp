@@ -1,0 +1,402 @@
+#include "core/SyncRecords.h"
+#include "core/SyncVault.h"
+#include "core/HistoryVisits.h"
+#include "core/LocalSignIns.h"
+#include <algorithm>
+#include <array>
+#include <fstream>
+#include <openssl/evp.h>
+#include <cstdlib>
+#include <iostream>
+
+using namespace summit::sync;
+
+#define CHECK(c) do { if (!(c)) { std::cerr << "Failed on line " << __LINE__ << ": " #c "\n"; std::exit(1); } } while (0)
+static void Refused(auto op)
+{
+    try { op(); } catch (const Error&) { return; }
+    CHECK(false);
+}
+
+static Passkey NewPasskey()
+{
+    auto* key = EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "prime256v1");
+    CHECK(key);
+    const int size = i2d_PrivateKey(key, nullptr);
+    CHECK(size > 0);
+    std::string der(size, '\0');
+    auto* data = reinterpret_cast<unsigned char*>(der.data());
+    CHECK(i2d_PrivateKey(key, &data) == size);
+    EVP_PKEY_free(key);
+    return {"example.org", RandomBytes(16), "handle", "person", "Test user", der, RandomBytes(32), "blob", 123, false};
+}
+
+struct Client {
+    std::string id = Hex(RandomBytes(16));
+    Snapshot data;
+    Checkpoint checkpoint;
+    uint32_t groups = kAllData;
+    MergeResult run(Archive& archive)
+    {
+        const auto previous = archive.clock;
+        auto merged = Merge(archive, checkpoint, data, groups, id);
+        if (archive.clock != previous) {
+            Archive copy;
+            copy.Include(Json::parse(archive.Encode().dump()), archive.Name(id));
+            archive = std::move(copy);
+        }
+        checkpoint = Json::parse(Json(merged.next).dump()).get<Checkpoint>();
+        auto item = merged.snapshot.profile;
+        CHECK(Apply(data.profile, data.profile, item, merged.changed));
+        if (groups & Forms) data.forms = merged.snapshot.forms;
+        if (groups & Logins) data.secrets.logins = merged.snapshot.secrets.logins;
+        if (groups & Passkeys) data.secrets.passkeys = merged.snapshot.secrets.passkeys;
+        return merged;
+    }
+};
+
+static void PhoneAndWindowsStore()
+{
+    const auto path = std::filesystem::temp_directory_path() / ("sign-ins-" + Hex(RandomBytes(16)));
+    VaultKey local;
+    local.Derive("synthetic-test-key", VaultID("local-test"), RandomBytes(16), true);
+    bool locked = false;
+    LocalSignIns store(path, [&](bool seal, std::string_view input, std::string& out) {
+        if (locked) return false;
+        out = seal ? local.Seal("sign-ins", input) : local.Open("sign-ins", input);
+        return true;
+    });
+    const auto fixed = NewPasskey(), portable = NewPasskey();
+    const Login login {"https://example.org", "sample", "fixture-password"};
+    CHECK(store.Put({fixed, false, false}) && store.Put({portable, true, false}));
+    CHECK(store.Save(login));
+    Secrets existing;
+    CHECK(store.Read(Logins | Passkeys, existing));
+    CHECK(existing.logins.size() == 1 && existing.logins.front() == login);
+    CHECK(existing.passkeys.size() == 1 && existing.passkeys.front() == portable);
+    std::ifstream file(path, std::ios::binary);
+    const std::string cipher {std::istreambuf_iterator<char>(file), {}};
+    file.close();
+    CHECK(cipher.find(portable.key) == cipher.npos && cipher.find(login.password) == cipher.npos);
+    CHECK(store.Replace(Logins | Passkeys, existing, existing));
+    std::vector<LocalPasskey> listed;
+    CHECK(store.List(listed) && listed.size() == 2);
+    CHECK(!listed[0].eligible && !listed[0].backedUp && listed[1].eligible && listed[1].backedUp);
+    std::vector<SignInSummary> entries;
+    CHECK(store.Summaries(entries) && entries.size() == 3 && entries[0].id.empty());
+    CHECK(!entries[1].eligible && entries[2].backedUp && entries[2].id == Hex(portable.id));
+    CHECK(entries[2].created == portable.created);
+    auto collision = existing;
+    collision.passkeys.push_back(fixed);
+    CHECK(!store.Replace(Logins | Passkeys, existing, collision));
+    CHECK(store.Save({login.origin, login.user, "local-edit"}));
+    CHECK(!store.Replace(Logins | Passkeys, existing, {}));
+    CHECK(store.Read(Passkeys, existing) && existing.logins.empty());
+    CHECK(store.Replace(Passkeys, existing, {}));
+    CHECK(store.List(listed) && listed.size() == 1 && listed.front().data == fixed);
+    std::vector<Login> found;
+    CHECK(store.LoginsFor("https://sub.example.org", found) && found.empty());
+    CHECK(store.LoginsFor(login.origin, found) && found.size() == 1 && found.front().password == "local-edit");
+    locked = true;
+    CHECK(!store.Read(Logins, existing) && !store.Save(login));
+    locked = false;
+    CHECK(!store.Forget(entries[2]) && store.Forget(entries[1]));
+    CHECK(store.Summaries(entries) && entries.size() == 1 && entries[0].user == login.user);
+    CHECK(store.Forget(login.origin, login.user));
+    CHECK(store.Read(Logins, existing) && existing.logins.empty());
+    std::ofstream(path, std::ios::binary) << "corrupt";
+    CHECK(!store.Read(Logins | Passkeys, existing) && !store.Save(login));
+    std::filesystem::remove(path);
+    CHECK(!store.Read(Logins | Passkeys, existing));
+}
+
+static void IndependentSites()
+{
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    auto& pa = a.data.profile;
+    auto& pb = b.data.profile;
+    pa.siteZoom["first.test"] = 1.25;
+    pb.siteZoom["second.test"] = 1.5;
+    pa.siteShields["first.test"].scriptsOff = true;
+    pb.siteShields["second.test"].httpsOnly = true;
+    pa.crossSiteCookieSites.insert("first.test");
+    pb.crossSiteCookieSites.insert("second.test");
+    pa.passwordNever.insert("https://first.test");
+    pb.passwordNever.insert("https://second.test");
+    pa.fingerprintingOff.insert("first.test");
+    pb.contentBlockingOff.insert("second.test");
+    pa.translation.neverSites.insert("first.test");
+    pb.translation.neverSites.insert("second.test");
+    Archive drive;
+    a.run(drive);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa.siteZoom == pb.siteZoom && pa.siteZoom.size() == 2);
+    CHECK(pa.siteShields == pb.siteShields && pa.siteShields.size() == 2);
+    CHECK(pa.crossSiteCookieSites == pb.crossSiteCookieSites && pa.crossSiteCookieSites.size() == 2);
+    CHECK(pa.passwordNever == pb.passwordNever && pa.passwordNever.size() == 2);
+    CHECK(pa.contentBlockingOff.contains("second.test") && pb.fingerprintingOff.contains("first.test"));
+    CHECK(pa.translation.neverSites == pb.translation.neverSites && pa.translation.neverSites.size() == 2);
+    auto offline = drive;
+    pa.siteZoom.erase("first.test");
+    pa.passwordNever.erase("https://first.test");
+    pa.translation.neverSites.erase("first.test");
+    pb.siteZoom["second.test"] = 2;
+    pb.passwordNever.insert("https://third.test");
+    pb.translation.neverSites.insert("third.test");
+    a.run(drive);
+    b.run(offline);
+    drive.Include(offline.Encode(), offline.Name(b.id));
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa.siteZoom == pb.siteZoom && pa.siteZoom.size() == 1 && pa.siteZoom.at("second.test") == 2);
+    CHECK(pa.passwordNever == pb.passwordNever && pa.passwordNever.size() == 2);
+    CHECK(!pa.passwordNever.contains("https://first.test") && pa.passwordNever.contains("https://third.test"));
+    CHECK(pa.translation.neverSites == pb.translation.neverSites && pa.translation.neverSites.size() == 2);
+    CHECK(!pa.translation.neverSites.contains("first.test") && pa.translation.neverSites.contains("third.test"));
+    CHECK(!a.run(drive).sent && !b.run(drive).sent);
+}
+
+static void MultipleHeads()
+{
+    Client a, b, c, d;
+    a.id.assign(32, '1');
+    b.id.assign(32, '2');
+    c.id.assign(32, '3');
+    d.id.assign(32, '4');
+    a.groups = b.groups = c.groups = d.groups = History;
+    Archive first, second;
+    a.data.profile.VisitWithTransitionAt({"https://shared.test/", "A"}, 1, 10000000);
+    b.data.profile.VisitWithTransitionAt({"https://shared.test/", "B"}, 1, 20000000);
+    a.run(first);
+    b.run(second);
+    // A writer that retained B's exact visit, and another changing B's
+    // version. An older head might outlive its merge after a failed DELETE.
+    auto third = second;
+    c.data.profile.VisitWithTransitionAt({"https://other.test/", "C"}, 2, 15000000);
+    c.run(third);
+    auto fourth = second;
+    d.run(fourth);
+    d.data.profile.VisitWithTransitionAt({"https://shared.test/", "D"}, 1, 30000000);
+    d.run(fourth);
+
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        if (scenario == 2) {
+            d.data.profile.history.clear();
+            d.run(fourth);
+        }
+        const std::array<std::pair<Json, std::string>, 4> snapshots {{
+            {first.Encode(), first.Name(a.id)}, {second.Encode(), second.Name(b.id)},
+            {third.Encode(), third.Name(c.id)}, {fourth.Encode(), fourth.Name(d.id)}
+        }};
+        std::array<unsigned, 4> order {0, 1, 2, 3};
+        auto end = order.end() - (scenario == 0);
+        Json expected;
+        do {
+            Archive all;
+            for (auto it = order.begin(); it != end; ++it) {
+                const auto& [data, name] = snapshots[*it];
+                all.Include(data, name);
+            }
+            Client resolver;
+            resolver.groups = History;
+            resolver.id.assign(32, '5');
+            resolver.run(all);
+            if (expected.is_null()) expected = all.Encode();
+            else CHECK(all.Encode() == expected);
+            auto& history = resolver.data.profile.history;
+            if (scenario == 2) CHECK(history.size() == 1 && history.front().url == "https://other.test/");
+            else CHECK(history.size() == 2 && history.front().visitTimes.size() == (scenario == 0 ? 2 : 3));
+            CHECK(resolver.run(all).sent == 0);
+        } while (std::next_permutation(order.begin(), end));
+    }
+    auto changed = second.Encode();
+    changed["rows"].begin().value()[2]["title"] = "same revision with different content";
+    Refused([&] { second.Include(changed, second.Name(b.id)); });
+}
+
+static void CompetingPasswords()
+{
+    Client first, second, bookmarksOnly;
+    first.groups = second.groups = Logins;
+    bookmarksOnly.groups = Bookmarks;
+    first.data.secrets.logins.push_back({"https://example.org", "fixture", "first"});
+    second.data.secrets.logins.push_back({"https://example.org", "fixture", "second"});
+    Archive a, b;
+    first.run(a);
+    second.run(b);
+    a.Include(b.Encode(), b.Name(second.id));
+    // A third device must not erase either password while compacting
+    // these snapshots. No sign-in should appear in its local store.
+    bookmarksOnly.run(a);
+    CHECK(bookmarksOnly.data.secrets.logins.empty());
+    CHECK(a.rows.begin()->second.value.at("alternatives").size() == 1);
+    auto select = [&](const PasswordChoices& choices) {
+        return Merge(a, first.checkpoint, first.data, Logins, first.id, choices);
+    };
+    try {
+        select({});
+        CHECK(false);
+    } catch (const PasswordConflict& conflict) {
+        CHECK(conflict.label.find("https://example.org") != std::string::npos && conflict.hasSingleAlternative);
+        auto chosen = select({{conflict.fingerprint, false}});
+        CHECK(chosen.snapshot.secrets == second.data.secrets);
+        CHECK(!a.rows.begin()->second.value.contains("alternatives"));
+    }
+}
+
+int main()
+{
+    MultipleHeads();
+    CompetingPasswords();
+    PhoneAndWindowsStore();
+    IndependentSites();
+    // Refuse to publish a version the next device would reject.
+    Archive full;
+    for (int i = 0; i <= 1024; ++i) full.seen[Hash(std::to_string(i)).substr(0, 32)] = 1;
+    Refused([&] { full.Encode(); });
+    full.seen.clear();
+    full.clock = uint64_t(1) << 60;
+    Refused([&] { full.Encode(); });
+    summit::Profile oauth;
+    for (const auto& url : {"http://127.0.0.1:53682/auth?state=one-time", "http://127.0.0.1:53682/?code=one-time",
+        "https://accounts.google.com/o/oauth2/v2/auth?state=one-time",
+        "https://accounts.google.com/signin?continue=127.0.0.1%3A53682%2Fone-time"}) {
+        CHECK(!oauth.Visit({url, "one-time"}));
+        oauth.windows.emplace_back().tabs.push_back({url, "one-time"});
+        oauth.RecordClosedSession({{url, "one-time"}}, false, 0);
+    }
+    CHECK(oauth.Serialize().find("one-time") == std::string::npos);
+    CHECK(oauth.Visit({"https://accounts.google.com/", "Account"}));
+    Archive archive;
+    Client a, b;
+    auto& pa = a.data.profile;
+    auto& pb = b.data.profile;
+    pa.homeURL = "https://home.example.org/";
+    pa.verticalTabs = true;
+    pa.verticalTabsCollapsed = true;
+    pa.network.gpc = false;
+    pa.network.proxy.http = "private-proxy";
+    pa.mcpToken = "private-mcp";
+    pa.mcpEnabled = true;
+    pa.trustedCertificates.push_back({"private-certificate", "", "", 0});
+    pa.windows.push_back({});
+    pa.windows.back().tabs.push_back({"https://private-window.test/", "private"});
+    pa.translation.autoBlendIn = true;
+    pa.translation.target = "en";
+    pa.translation.history.push_back({"fr", "en", "private-translation", "", 0});
+    pa.sitePermissions["camera"]["https://private-grant.test"] = true;
+    pa.siteZoom["example.org"] = 1.5;
+    pa.siteShields["example.org"].scriptsOff = true;
+    pa.autoFillAddresses.push_back({"a123", "User", "Example", "", "One Street", "City", "State", "1000", "NZ", "", "", 10});
+    pa.VisitWithTransitionAt({"https://example.org/", "History"}, 1, 10000000);
+    summit::AddToReadingList(pa.readingList, "https://example.org/list", "Reading", 1);
+    pa.readingList[0].archived = 99;
+    a.data.forms = {{"email", "person@example.org", "example.org", 1, 2, 3}};
+    a.data.secrets.logins = {{"https://example.org", "person", "test-only"}};
+    a.data.secrets.passkeys = {NewPasskey()};
+    CHECK(ValidPasskey(a.data.secrets.passkeys.front()));
+    auto bad = a.data.secrets.passkeys.front();
+    bad.key += "extra";
+    CHECK(!ValidPasskey(bad));
+    CHECK(!WebsiteOrigin("proxy://example.org:42"));
+    CHECK(!WebsiteOrigin("https://person@site.test"));
+    const auto folder = pa.bookmarks.AddFolder(1, "My folder");
+    const auto bookmark = pa.bookmarks.Add({"https://example.org/book", "Example"}, folder);
+    CHECK(pa.bookmarks.SetMetadata(bookmark, {"Description", {"tag"}, {{"ex", "", ""}}}));
+    pa.bookmarks.AddSeparator(folder);
+    const auto other = pb.bookmarks.Add({"https://elsewhere.example/", "Independent"}, 2);
+    CHECK(folder == other);
+    pb.mcpToken = "local";
+    const auto first = a.run(archive);
+    CHECK(first.sent > 8 && first.received == 0);
+    const auto bytes = archive.Encode().dump();
+    CHECK(bytes.find("private-") == bytes.npos && bytes.find("archived") == bytes.npos);
+    CHECK(a.run(archive).sent == 0);
+    const auto joined = b.run(archive);
+    CHECK(joined.sent == 1 && joined.received > 8);
+    CHECK(pb.mcpToken == "local" && !pb.mcpEnabled && pb.windows.empty() && pb.translation.history.empty());
+    CHECK(pb.translation.autoBlendIn && pb.translation.target == "en");
+    CHECK(pb.verticalTabs && pb.verticalTabsCollapsed);
+    CHECK(pb.homeURL == pa.homeURL && !pb.network.gpc && pb.network.proxy.http.empty());
+    CHECK(pb.sitePermissions.empty() && pb.trustedCertificates.empty());
+    CHECK(pb.siteZoom == pa.siteZoom && pb.siteShields == pa.siteShields);
+    CHECK(pb.autoFillAddresses == pa.autoFillAddresses && b.data.forms == a.data.forms);
+    CHECK(b.data.secrets == a.data.secrets);
+    CHECK(pb.readingList.size() == 1 && !pb.readingList[0].archived);
+    CHECK(pb.bookmarks.Find(other)->title == "Independent");
+    CHECK(pb.bookmarks.FindURL("https://example.org/book")->metadata.tags.at(0) == "tag");
+    CHECK(pb.bookmarks.SeparatorCount() == 1 && pb.bookmarks.FolderCount() == 1);
+    CHECK(pa.readingList[0].archived == 99);
+    CHECK(a.run(archive).sent == 0 && pa.bookmarks.Find(bookmark)->title == "Example");
+    CHECK(pa.bookmarks.Count() == 2 && pa.bookmarks.Find(folder)->children.size() == 2);
+    CHECK(a.run(archive).changed == 0);
+    CHECK(b.run(archive).sent == 0);
+
+    // Offline edits and selective sync. An unselected group is never a
+    // mass deletion, and local changes are picked up when enabled again.
+    b.groups = Bookmarks | Preferences;
+    b.data.forms.clear();
+    pb.history.clear();
+    pb.verticalTabs = false;
+    pb.verticalTabsCollapsed = false;
+    pa.bookmarks.Edit(bookmark, "Edited", "https://example.org/new");
+    pa.bookmarks.Move(bookmark, 2, 0);
+    pa.searchEngine = "google";
+    a.run(archive);
+    b.run(archive);
+    CHECK(pb.bookmarks.Contains("https://example.org/new") && pb.searchEngine == "google");
+    a.run(archive);
+    CHECK(!pa.verticalTabs && !pa.verticalTabsCollapsed && !pa.history.empty() && !a.data.forms.empty());
+    CHECK(pa.bookmarks.Find(bookmark)->title == "Edited");
+    b.groups = kAllData;
+    b.run(archive);
+    a.run(archive);
+    CHECK(pa.history.empty() && a.data.forms.empty());
+    CHECK(pa.bookmarks.Remove(folder));
+    a.data.secrets.logins.clear();
+    a.data.secrets.passkeys.clear();
+    a.run(archive);
+    b.run(archive);
+    CHECK(b.data.secrets == Secrets() && pb.bookmarks.FolderCount() == 0);
+    CHECK(archive.Encode().dump().find("test-only") == std::string::npos);
+    Client later;
+    later.run(archive);
+    CHECK(later.data.profile.history.empty() && later.data.secrets == Secrets());
+    Refused([&] { Archive empty; a.run(empty); });
+
+    // Independent devices publishing concurrently. Either listing order
+    // gives the same tree and history, including individual visits.
+    auto fork = archive;
+    pa.VisitWithTransitionAt({"https://both.org/", "A"}, 1, 20000000);
+    pb.VisitWithTransitionAt({"https://both.org/", "B"}, 2, 30000000);
+    pa.bookmarks.Add({"https://a.test/", "A"}, 1);
+    pb.bookmarks.Add({"https://b.test/", "B"}, 1);
+    a.run(archive);
+    b.run(fork);
+    auto original = archive;
+    archive.Include(fork.Encode(), fork.Name(b.id));
+    fork.Include(original.Encode(), original.Name(a.id));
+    auto reverse = a;
+    reverse.run(fork);
+    a.run(archive);
+    CHECK(archive.Encode() == fork.Encode());
+    b.run(archive);
+    for (auto* profile : {&pa, &pb}) {
+        CHECK(profile->bookmarks.Contains("https://a.test/") && profile->bookmarks.Contains("https://b.test/"));
+        CHECK(profile->history.size() == 1 && profile->history.front().visitTimes.size() == 2);
+    }
+    CHECK(a.run(archive).sent == 0);
+    auto live = pa, next = pa;
+    live.homeURL = "https://changed.org/";
+    next.homeURL = "https://remote.org/";
+    CHECK(!Apply(live, pa, next, Preferences));
+    CHECK(live.homeURL == "https://changed.org/");
+    CHECK(Apply(live, pa, next, History) && live.homeURL == "https://changed.org/");
+    auto malformed = archive.Encode();
+    malformed["version"] = 3;
+    Refused([&] { Archive bad; bad.Include(malformed, archive.Name(a.id)); });
+    Refused([&] { Archive bad; bad.Include(archive.Encode(), std::string(49, '0')); });
+    std::cout << "Sync record tests passed\n";
+}

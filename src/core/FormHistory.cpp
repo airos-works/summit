@@ -1,4 +1,5 @@
 #include "FormHistory.h"
+#include "Profile.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
@@ -7,11 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <fstream>
 #include <map>
 #include <sstream>
-#include <unistd.h>
 
 namespace summit {
 using nlohmann::json;
@@ -113,8 +112,9 @@ std::string FormHistory::Encode(const std::vector<FormHistoryEntry>& entries)
     return json({{"version", 1}, {"entries", std::move(items)}}).dump();
 }
 
-std::vector<FormHistoryEntry> FormHistory::Decode(const std::string& text)
+std::vector<FormHistoryEntry> FormHistory::Decode(const std::string& text, bool* complete)
 {
+    if (complete) *complete = false;
     std::vector<FormHistoryEntry> entries;
     const json document = json::parse(text, nullptr, false);
     if (!document.is_object()) return entries;
@@ -145,6 +145,7 @@ std::vector<FormHistoryEntry> FormHistory::Decode(const std::string& text)
     for (const auto& [field, count] : perField)
         if (count > kPerField) Evict(entries, field);
     if (entries.size() > kTotal) Evict(entries, std::string());
+    if (complete) *complete = document.contains("version") && document["version"] == 1 && entries.size() == items->size();
     return entries;
 }
 
@@ -153,10 +154,16 @@ void FormHistory::Load() const
     if (fLoaded) return;
     fLoaded = true;
     std::ifstream file(fPath, std::ios::binary);
-    if (!file) return;
+    if (!file) {
+        std::error_code error;
+        fReadError = std::filesystem::exists(fPath, error) || error;
+        return;
+    }
     std::stringstream text;
     text << file.rdbuf();
-    fEntries = Decode(text.str());
+    bool complete = false;
+    fEntries = Decode(text.str(), &complete);
+    fReadError = file.bad() || !complete;
 }
 
 void FormHistory::Remember(const std::string& host, const std::vector<std::pair<std::string, std::string>>& values, int64_t now)
@@ -261,6 +268,31 @@ size_t FormHistory::Count() const
     return fEntries.size();
 }
 
+bool FormHistory::Snapshot(std::vector<FormHistoryEntry>& entries) const
+{
+    std::lock_guard lock(fMutex);
+    Load();
+    if (!fWritable || fReadError) return false;
+    entries = fEntries;
+    return true;
+}
+
+bool FormHistory::Replace(const std::vector<FormHistoryEntry>& expected, const std::vector<FormHistoryEntry>& entries)
+{
+    {
+        std::lock_guard lock(fMutex);
+        Load();
+        if (!fWritable || fReadError || fEntries != expected) return false;
+        if (entries != expected) {
+            fEntries = entries;
+            ++fRevision;
+        }
+    }
+    Save();
+    std::lock_guard lock(fMutex);
+    return fSavedRevision == fRevision;
+}
+
 void FormHistory::SaveSoon()
 {
     {
@@ -291,6 +323,7 @@ void FormHistory::SaveLoop()
 
 void FormHistory::Save()
 {
+    std::lock_guard writer(fWriteMutex);
     std::string data;
     uint64_t revision;
     {
@@ -299,26 +332,10 @@ void FormHistory::Save()
         data = Encode(fEntries);
         revision = fRevision;
     }
-    // A new file beside it, on the disk before it replaces the old one.
-    std::string temporary = fPath.string() + ".XXXXXX";
-    const int fd = mkstemp(temporary.data());
-    if (fd < 0) {
-        std::fprintf(stderr, "Summit: could not save the form history: %s\n", std::strerror(errno));
-        return;
-    }
-    size_t written = 0;
-    bool failed = false;
-    while (written < data.size()) {
-        const ssize_t count = write(fd, data.data() + written, data.size() - written);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) { failed = true; break; }
-        written += count;
-    }
-    failed = fsync(fd) != 0 || failed;
-    failed = close(fd) != 0 || failed;
-    if (failed || std::rename(temporary.c_str(), fPath.c_str()) != 0) {
-        std::fprintf(stderr, "Summit: could not save the form history: %s\n", std::strerror(errno));
-        unlink(temporary.c_str());
+    try {
+        WriteProfileFile(fPath, data);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Summit: could not save the form history: %s\n", e.what());
         return;
     }
     std::lock_guard lock(fMutex);

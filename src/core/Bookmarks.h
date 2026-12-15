@@ -75,6 +75,7 @@ struct BookmarkNode {
     BookmarkOrigin origin = {};
     // Last modification, in microseconds since the epoch (0 when unknown).
     int64_t modified = 0;
+    bool operator==(const BookmarkNode&) const = default;
 };
 // The two folders every profile has, which cannot be moved, renamed or deleted.
 constexpr int64_t kBookmarksBarFolder = 1;

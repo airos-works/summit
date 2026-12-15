@@ -1,0 +1,440 @@
+// End-to-end transfer through the actual browser worker and packaged
+// rclone helper. All inputs are synthetic and local to run.py's fixture.
+#include "core/CloudSync.h"
+#include "core/FormHistory.h"
+#include "core/Profile.h"
+#include "core/ProfileWriter.h"
+#include "core/SyncVault.h"
+#include "core/SyncPanel.h"
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <thread>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
+namespace fs = std::filesystem;
+using namespace summit::sync;
+using namespace std::chrono_literals;
+#define CHECK(c) do { if (!(c)) { std::cerr << "Failed on line " << __LINE__ << ": " #c "\n"; std::exit(1); } } while (0)
+
+static std::string Read(const fs::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    CHECK(file);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+static void Confidential(const fs::path& path)
+{
+    auto data = Read(path);
+    for (const auto& marker : {"alice", "fixture", "test-only", "cloud phrase", "personal", "login-value",
+             "example.org", "bookmark", "profile.json", "session", "127.0.0.1", "mcpToken"})
+        CHECK(data.find(marker) == data.npos);
+}
+
+static Setup Options(const std::string& url, std::string user, bool create)
+{
+    Setup setup;
+    setup.storage.provider = "webdav";
+    setup.storage.url = url;
+    setup.storage.account = "fixture";
+    setup.storage.password = "test-only";
+    setup.username = user;
+    setup.passphrase = setup.confirmation = "cloud phrase " + user;
+    setup.create = create;
+    setup.categories = kProfileData | Logins;
+    return setup;
+}
+
+struct Browser {
+    fs::path root, helper;
+    summit::Profile profile;
+    summit::FormHistory forms;
+    Secrets secrets;
+    bool locked = false;
+    unsigned reads = 0;
+    summit::ProfileWriter writer;
+    std::unique_ptr<Service> service;
+    enum Write { Normal, Failed, LostAcknowledgement };
+
+    Browser(fs::path directory, fs::path executable)
+        : root(std::move(directory)), helper(std::move(executable)), forms(root / "form-history.json", true)
+    {
+        fs::create_directories(root);
+        std::string error;
+        profile = summit::Profile::Load(root / "profile.json", error);
+        CHECK(error.empty());
+        Stores stores;
+        stores.forms = &forms;
+        stores.available = Logins;
+        stores.read = [this](uint32_t groups, Secrets& out) {
+            CHECK(groups == Logins);
+            ++reads;
+            if (locked) return false;
+            out = secrets;
+            return true;
+        };
+        stores.save = [this](uint32_t groups, const Secrets& expected, const Secrets& after) {
+            CHECK(groups == Logins);
+            if (locked || secrets != expected) return false;
+            secrets = after;
+            return true;
+        };
+        service = std::make_unique<Service>(root, helper, std::move(stores));
+    }
+    Status Wait(bool success = true, Write output = Normal)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + 40s;
+        for (;;) {
+            const auto status = service->GetStatus();
+            if (!status.busy) {
+                if (status.failed == success) std::cerr << status.message << "\n";
+                CHECK(status.failed != success);
+                return status;
+            }
+            CHECK(std::chrono::steady_clock::now() < deadline);
+            if (output == Normal) service->Process(profile, writer, root / "profile.json");
+            else if (service->NeedsPulse() && service->Pulse(profile)) {
+                std::string error;
+                if (output == LostAcknowledgement) CHECK(profile.Save(root / "profile.json", error));
+                service->Saved(false);
+            }
+            std::this_thread::sleep_for(10ms);
+        }
+    }
+};
+
+static void Nextcloud(const fs::path& helper, const fs::path& root, const fs::path& drive, const std::string& url)
+{
+    // Use the real Nextcloud vendor configuration and its Files URL layout.
+    // The loopback server handles the ordinary WebDAV operations used for
+    // small snapshots, without a Nextcloud installation or a live account.
+    const std::string folder = "remote.php/dav/files/fixture/";
+    fs::create_directories(drive / folder);
+    auto setup = Options(url + folder, "nc-test", true);
+    setup.storage.provider = "nextcloud";
+    setup.categories = Bookmarks;
+    Browser a(root / "source", helper), b(root / "destination", helper);
+    a.profile.bookmarks.Add({"https://example.org/a", "personal bookmark"}, 1);
+    a.service->Connect(setup);
+    CHECK(a.Wait().provider == "nextcloud");
+    const auto vault = drive / folder / "Summit Sync" / "v1" / VaultID(setup.username);
+    CHECK(fs::exists(vault / "vault"));
+    for (const auto& item : fs::directory_iterator(vault)) Confidential(item.path());
+    setup.create = false;
+    b.service->Connect(setup);
+    CHECK(b.Wait().connected && b.profile.bookmarks.Count() == 1);
+    b.profile.bookmarks.Add({"https://example.org/b", "second bookmark"}, 2);
+    b.service->SyncNow();
+    b.Wait();
+    a.service->SyncNow();
+    CHECK(a.Wait().connected && a.profile.bookmarks.Count() == 2);
+}
+
+static void Interrupted(const fs::path& helper, const fs::path& root, const std::string& url, Browser::Write failure)
+{
+    auto setup = Options(url, failure == Browser::Failed ? "failed" : "lost", true);
+    setup.categories = Bookmarks;
+    Browser a(root / "source", helper);
+    a.profile.bookmarks.Add({"https://one.example.org/", "first"}, 1);
+    a.service->Connect(setup);
+    a.Wait();
+    {
+        Browser b(root / "destination", helper);
+        setup.create = false;
+        b.service->Connect(setup);
+        b.Wait();
+        CHECK(b.profile.bookmarks.Count() == 1);
+        a.profile.bookmarks.Add({"https://two.example.org/", "incoming"}, 2);
+        a.service->SyncNow();
+        a.Wait();
+        CHECK(b.profile.bookmarks.Add({"https://three.example.org/", "outgoing"}, 1));
+        std::string error;
+        CHECK(b.profile.Save(b.root / "profile.json", error));
+        b.service->SyncNow();
+        CHECK(b.Wait(false, failure).message.find("save") != std::string::npos);
+        CHECK(b.profile.bookmarks.Count() == 3);
+    }
+    Browser restarted(root / "destination", helper);
+    CHECK(restarted.profile.bookmarks.Count() == (failure == Browser::Failed ? 2 : 3));
+    // This might get the same numeric ID that the failed import reserved.
+    CHECK(restarted.profile.bookmarks.Add({"https://four.example.org/", "after restart"}, 1));
+    restarted.service->Unlock(setup.username, setup.passphrase);
+    restarted.Wait();
+    a.service->SyncNow();
+    a.Wait();
+    for (auto* profile : {&restarted.profile, &a.profile}) {
+        CHECK(profile->bookmarks.Count() == 4);
+        for (const auto* name : {"one", "two", "three", "four"})
+            CHECK(profile->bookmarks.Contains(std::string("https://") + name + ".example.org/"));
+    }
+}
+
+static void ConcurrentWriters(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "parallel", true);
+    setup.categories = Bookmarks | Logins;
+    Browser a(root / "a", helper), b(root / "b", helper), c(root / "c", helper);
+    a.secrets.logins.push_back({"https://example.org", "personal", "initial"});
+    a.service->Connect(setup);
+    a.Wait();
+    setup.create = false;
+    b.service->Connect(setup);
+    b.Wait();
+    CHECK(a.secrets == b.secrets);
+
+    // Hold both workers at the browser snapshot, after reading the same
+    // drive revision. The first writer will retire it before the second
+    // can publish, so both encrypted successors have to survive.
+    a.secrets.logins[0].password = "apple";
+    b.secrets.logins[0].password = "orange";
+    a.profile.bookmarks.Add({"https://a.example.org/", "A"}, 1);
+    b.profile.bookmarks.Add({"https://b.example.org/", "B"}, 1);
+    a.service->SyncNow();
+    b.service->SyncNow();
+    const auto limit = std::chrono::steady_clock::now() + 40s;
+    while (!a.service->NeedsPulse() || !b.service->NeedsPulse()) {
+        CHECK(a.service->GetStatus().busy && b.service->GetStatus().busy);
+        CHECK(std::chrono::steady_clock::now() < limit);
+        std::this_thread::sleep_for(10ms);
+    }
+    a.Wait();
+    b.Wait();
+    setup.categories = Bookmarks;
+    c.service->Connect(setup);
+    c.Wait();
+    CHECK(!c.reads && c.secrets.logins.empty() && c.profile.bookmarks.Count() == 2);
+    a.service->SyncNow();
+    CHECK(a.Wait(false).hasSingleAlternative && a.secrets.logins[0].password == "apple");
+    a.service->ResolvePassword(true);
+    a.Wait();
+    b.service->SyncNow();
+    b.Wait();
+    CHECK(a.secrets == b.secrets && b.secrets.logins[0].password == "apple");
+    for (const auto* profile : {&a.profile, &b.profile, &c.profile}) {
+        CHECK(profile->bookmarks.Count() == 2 && profile->bookmarks.Contains("https://a.example.org/"));
+        CHECK(profile->bookmarks.Contains("https://b.example.org/"));
+    }
+}
+
+static void Conflicts(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "competing", true);
+    setup.categories = Logins;
+    Browser a(root / "a", helper), b(root / "b", helper);
+    a.secrets.logins.push_back({"https://example.org", "personal", "alpha"});
+    b.secrets.logins.push_back({"https://example.org", "personal", "bravo"});
+    a.service->Connect(setup);
+    a.Wait();
+    setup.create = false;
+    b.service->Connect(setup);
+    auto conflict = b.Wait(false);
+    CHECK(conflict.connected && !conflict.passwordConflict.empty() && conflict.hasSingleAlternative);
+    CHECK(b.secrets.logins[0].password == "bravo");
+    Panel panel(b.service.get());
+    auto empty = [](const auto&) { return std::string(); };
+    CHECK(panel.Refresh() && panel.NeedsVerification("keep-local", empty));
+    for (auto& row : panel.Rows()) {
+        CHECK(row.label.find("alpha") == row.label.npos && row.label.find("bravo") == row.label.npos);
+        CHECK(row.value.find("alpha") == row.value.npos && row.value.find("bravo") == row.value.npos);
+    }
+    // A previously approved resolution cannot overwrite a newer edit.
+    a.secrets.logins[0].password = "charlie";
+    a.service->SyncNow();
+    a.Wait();
+    panel.Press("keep-local", empty);
+    CHECK(!b.Wait(false).passwordConflict.empty() && b.secrets.logins[0].password == "bravo");
+    panel.Refresh();
+    panel.Press("keep-other", empty);
+    CHECK(b.Wait().passwordConflict.empty() && b.secrets == a.secrets);
+    a.secrets.logins[0].password = "delta";
+    b.secrets.logins[0].password = "echo";
+    a.service->SyncNow();
+    a.Wait();
+    b.service->SyncNow();
+    CHECK(!b.Wait(false).passwordConflict.empty());
+    b.service->ResolvePassword(true);
+    CHECK(b.Wait().passwordConflict.empty() && b.secrets.logins[0].password == "echo");
+    a.service->SyncNow();
+    a.Wait();
+    CHECK(a.secrets == b.secrets);
+}
+
+int main(int argc, char** argv)
+{
+    CHECK(argc == 5);
+    const fs::path helper = fs::absolute(argv[1]), root = argv[2], drive = argv[3];
+    const std::string url = argv[4];
+    CHECK(url.starts_with("http://127.0.0.1:"));
+    Browser a(root / "a", helper), b(root / "b", helper), c(root / "c", helper);
+    a.profile.homeURL = "https://personal.example.org/";
+    a.profile.bookmarks.Add({"https://example.org/a", "personal bookmark"}, 1);
+    a.profile.Visit({"https://example.org/news", "personal history"}, 10);
+    a.forms.Remember("example.org", {{"name", "personal"}}, 100);
+    a.secrets.logins.push_back({"https://example.org", "personal", "login-value"});
+    auto wrong = Options(url, "alice", true);
+    wrong.confirmation = "different password";
+    a.service->Connect(wrong);
+    CHECK(!a.Wait(false).connected && fs::is_empty(drive));
+    wrong = Options(url, "alice", true);
+    wrong.storage.password = "wrong password";
+    a.service->Connect(wrong);
+    CHECK(!a.Wait(false).connected && fs::is_empty(drive));
+    for (const auto& [provider, hint] : std::map<std::string, std::string>{
+        {"drive", "Google OAuth client ID"}, {"protondrive", "Proton username"}, {"webdav", "HTTPS WebDAV"}}) {
+        auto incomplete = Options(url, "alice", true);
+        incomplete.storage = {};
+        incomplete.storage.provider = provider;
+        if (provider == "drive") incomplete.storage.clientID = "example.apps.googleusercontent.com";
+        a.service->Connect(incomplete);
+        auto result = a.Wait(false);
+        CHECK(!result.connected && result.message.find(hint) != result.message.npos && fs::is_empty(drive));
+    }
+    a.service->Connect(Options(url, "alice", true));
+    auto status = a.Wait();
+    CHECK(status.connected && status.lastSync > 0 && !status.locked);
+    const auto account = a.root / "sync-account.bin";
+    Confidential(account);
+#ifndef _WIN32
+    struct stat info {};
+    CHECK(stat(account.c_str(), &info) == 0 && !(info.st_mode & 077));
+#endif
+    const auto vault = drive / "Summit Sync" / "v1" / VaultID("alice");
+    CHECK(fs::exists(vault / "vault"));
+    auto file = [&] {
+        fs::path found;
+        for (const auto& item : fs::directory_iterator(vault)) {
+            Confidential(item.path());
+            if (item.path().filename() != "vault") {
+                CHECK(found.empty());
+                found = item.path();
+            }
+        }
+        CHECK(!found.empty());
+        return found;
+    };
+    const auto first = file();
+    const auto bytes = Read(first);
+    wrong = Options(url, "alice", false);
+    wrong.passphrase = "incorrect password";
+    b.service->Connect(wrong);
+    CHECK(!b.Wait(false).connected && b.profile.bookmarks.Empty());
+    b.service->Connect(Options(url, "alice", true));
+    CHECK(!b.Wait(false).connected && Read(file()) == bytes);
+    b.service->Connect(Options(url, "not-alice", false));
+    CHECK(!b.Wait(false).connected && !fs::exists(drive / "Summit Sync" / "v1" / VaultID("not-alice")));
+    b.profile.bookmarks.Add({"https://example.org/b", "B"}, 2);
+    b.service->Connect(Options(url, "alice", false));
+    CHECK(b.Wait().connected);
+    CHECK(b.profile.bookmarks.Count() == 2 && b.profile.homeURL == a.profile.homeURL);
+    CHECK(b.profile.history.size() == 1 && b.forms.Count() == 1 && b.secrets == a.secrets);
+    CHECK(!fs::exists(first));
+    const auto second = file();
+    a.service->SyncNow();
+    a.Wait();
+    CHECK(a.profile.bookmarks.Count() == 2 && file() == second);
+    c.profile.bookmarks.Add({"https://example.org/c", "C"}, 1);
+    c.service->Connect(Options(url, "bob", true));
+    CHECK(c.Wait().connected && c.profile.bookmarks.Count() == 1 && c.profile.history.empty());
+    CHECK(c.secrets.logins.empty() && !c.forms.Count());
+    c.service->Disconnect();
+    CHECK(!c.Wait().connected && fs::exists(drive / "Summit Sync" / "v1" / VaultID("bob") / "vault"));
+
+    b.service->Pause(true);
+    CHECK(b.Wait().paused);
+    b.service->Lock();
+    CHECK(b.Wait().locked);
+    b.service->Unlock("alice", "wrong password");
+    CHECK(b.Wait(false).locked);
+    b.service->Unlock("alice", "cloud phrase alice");
+    CHECK(b.Wait().paused);
+    b.service->Pause(false);
+    CHECK(!b.Wait().paused && file() == second);
+    b.locked = true;
+    b.service->SyncNow();
+    CHECK(b.Wait(false).connected && file() == second);
+    const auto count = b.reads;
+    b.service->Configure(Bookmarks, false);
+    CHECK(!b.Wait().automatic && b.reads == count);
+    // A failed settings write cannot opt the user into password sync or
+    // resume automatic updates. Simulate the account path being unwritable.
+    const auto config = b.root / "sync-account.bin";
+    fs::rename(config, b.root / "backup");
+    CHECK(fs::create_directory(config));
+    b.service->Configure(Bookmarks | Logins, true);
+    const auto failed = b.Wait(false);
+    CHECK(failed.paused && !failed.automatic && failed.categories == Bookmarks && b.reads == count);
+    b.service->Pause(false);
+    CHECK(b.Wait(false).paused && b.reads == count);
+    CHECK(fs::remove(config));
+    fs::rename(b.root / "backup", config);
+    b.service->Pause(false);
+    CHECK(!b.Wait().paused && b.reads == count);
+    b.profile.bookmarks.RemoveURL("https://example.org/a");
+    b.profile.history.clear();
+    b.service->SyncNow();
+    b.Wait();
+    CHECK(b.reads == count);
+    a.service->SyncNow();
+    a.Wait();
+    CHECK(!a.profile.bookmarks.Contains("https://example.org/a") && !a.profile.history.empty());
+    CHECK(!a.secrets.logins.empty());
+
+    auto newest = file();
+    auto valid = Read(newest);
+    std::string corrupt = valid;
+    corrupt.back() ^= 1;
+    summit::WriteProfileFile(newest, corrupt);
+    a.service->SyncNow();
+    a.Wait(false);
+    CHECK(Read(newest) == corrupt && !a.profile.history.empty());
+    fs::remove(newest);
+    summit::WriteProfileFile(first, bytes);
+    a.service->SyncNow();
+    a.Wait(false);
+    CHECK(file() == first);
+    fs::remove(first);
+    summit::WriteProfileFile(newest, valid);
+
+    a.service->Lock();
+    CHECK(a.Wait().locked);
+    Browser reopened(a.root, helper);
+    CHECK(reopened.service->GetStatus().locked);
+    reopened.secrets = a.secrets;
+    reopened.service->Unlock("alice", "cloud phrase alice");
+    CHECK(!reopened.Wait().locked && file() == newest);
+    reopened.service->Disconnect();
+    CHECK(!reopened.Wait().connected && !fs::exists(account) && file() == newest);
+    CHECK(reopened.profile.bookmarks.Count() == 1);
+
+    // Cancellation during browser sign-in tears the child down and does
+    // not leave a partially configured account on disk.
+    Setup google = Options(url, "new", true);
+    google.storage = {};
+    google.storage.provider = "drive";
+    google.storage.clientID = "test.apps.googleusercontent.com";
+    google.storage.clientSecret = "fixture";
+    c.service->Connect(google);
+    const auto limit = std::chrono::steady_clock::now() + 15s;
+    std::string link;
+    while (c.service->GetStatus().busy && std::chrono::steady_clock::now() < limit) {
+        if (!(link = c.service->TakeAuthorizationURL()).empty()) break;
+        std::this_thread::sleep_for(10ms);
+    }
+    CHECK(link.starts_with("http://127.0.0.1:53682/auth?state="));
+    reopened.service->Connect(google);
+    const auto busy = reopened.Wait(false);
+    CHECK(!busy.connected && busy.message.find("sign-in port") != busy.message.npos);
+    c.service->Cancel();
+    CHECK(!c.Wait().connected && !fs::exists(c.root / "sync-account.bin"));
+    Conflicts(helper, root / "conflicts", url);
+    ConcurrentWriters(helper, root / "parallel", url);
+    Nextcloud(helper, root / "nextcloud", drive, url);
+    Interrupted(helper, root / "failed", url, Browser::Failed);
+    Interrupted(helper, root / "lost", url, Browser::LostAcknowledgement);
+    std::cout << "Cloud Sync integration passed\n";
+}

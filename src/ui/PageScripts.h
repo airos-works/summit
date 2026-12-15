@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 namespace summit {
 // Scripts every web tab gets at document start, in every frame
@@ -49,6 +50,10 @@ extern const char* const kInsecureFormScript;
 //   {type: "leave"} when the field is left, typed in or scrolled away.
 //   {type: "submit", address, card} when a form with any is sent.
 extern const char* const kAutoFillScript;
+// For hosts without frame metadata on isolated-world messages. Only a
+// top-frame, trustworthy site may offer synced details. Require direct
+// edits to save passwords alongside an OS autofill service.
+std::string SavedDetailsScript(bool passwords);
 // Click to load (#469), in the top document, in the browser's world, through
 // summitEmbeds: {type: "state"} answers "on" when the blocker stops this
 // page's embedded players and posts (contentblocker::EmbedRules); the script

@@ -1,0 +1,144 @@
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace summit {
+class FormHistory;
+class ProfileWriter;
+struct Profile;
+}
+
+namespace summit::sync {
+// Stable bits stored in the local encrypted account, also used by Android.
+enum Category : uint32_t {
+    Preferences = 1, Bookmarks = 2, History = 4, Forms = 8, Logins = 16, Passkeys = 32, ReadingList = 64
+};
+// A profile write with no data changes, used when recovering an interrupted save.
+constexpr uint32_t kSaveOnly = 128;
+constexpr uint32_t kProfileData = Preferences | Bookmarks | History | ReadingList | Forms;
+constexpr uint32_t kAllData = kProfileData | Logins | Passkeys;
+constexpr uint32_t kDefaultData = Preferences | Bookmarks | ReadingList;
+
+struct Provider {
+    const char* id;
+    const char* name;
+    const char* help;
+};
+inline constexpr Provider kProviders[] = {
+    {"drive", "Google Drive", "Continue to Google. Use the same OAuth client on every device. The shared client is being retired."},
+    {"protondrive", "Proton Drive", "Use your Proton account. Open drive.proton.me once before connecting."},
+    {"webdav", "WebDAV", "Enter the HTTPS address of your WebDAV folder."},
+    {"nextcloud", "Nextcloud", "Use the WebDAV address from Files settings and an app password."}
+};
+struct CategoryChoice {
+    Category bit;
+    const char* label;
+};
+inline constexpr CategoryChoice kCategories[] = {
+    {Preferences, "Preferences and site settings"}, {Bookmarks, "Bookmarks"}, {ReadingList, "Reading List"},
+    {History, "Browsing history"}, {Forms, "Addresses and form history"},
+    {Logins, "Saved website passwords"}, {Passkeys, "Eligible Summit passkeys"}
+};
+inline constexpr const char* kVaultHelp = "Use a separate sync password on all your devices. Anyone with both sync details and access to the drive can read this vault. Lost passwords can’t be recovered.";
+
+struct Connection {
+    std::string provider, url, account, password, code, mailbox, clientID, clientSecret;
+    void Clear();
+};
+struct Setup {
+    Connection storage;
+    std::string username, passphrase, confirmation;
+    bool create = false;
+    uint32_t categories = kDefaultData;
+    bool automatic = true;
+    void Clear();
+};
+
+struct Login {
+    std::string origin, user, password;
+    bool operator==(const Login&) const = default;
+};
+// Only Summit's own multi-device ES256 credentials. Binary strings are
+// unencoded here. Backup state belongs to the local authenticator.
+struct Passkey {
+    std::string site, id, handle, user, display, key, prf, blob;
+    int64_t created = 0;
+    bool hidden = false;
+    bool operator==(const Passkey&) const = default;
+};
+struct Secrets {
+    std::vector<Login> logins;
+    std::vector<Passkey> passkeys;
+    bool operator==(const Secrets&) const = default;
+};
+
+// Both hooks run only on the worker and only for explicitly selected
+// categories. A store that cannot enumerate or unlock must fail the read.
+// Save must check for intervening changes and seal on the receiving device.
+struct Stores {
+    FormHistory* forms = nullptr;
+    uint32_t available = 0;
+    // Enqueue a non-blocking pulse on the profile thread (optional).
+    std::function<void()> wake;
+    // Controls eligibility only for future software registrations.
+    std::function<void(bool)> enablePasskeyBackup;
+    std::function<bool(uint32_t categories, Secrets&)> read;
+    std::function<bool(uint32_t categories, const Secrets& expected, const Secrets& replacement)> save;
+};
+
+struct Status {
+    bool connected = false, locked = false, busy = false, paused = false, automatic = true;
+    bool failed = false, signIn = false;
+    uint32_t categories = kDefaultData;
+    int64_t lastSync = 0;
+    std::string provider, username, message;
+    std::string passwordConflict;
+    bool hasSingleAlternative = false;
+    bool BacksUpPasskeys() const { return connected && !locked && !paused && (categories & Passkeys); }
+};
+
+// Per regular profile. The owner services Pulse on its normal profile
+// thread. Everything involving storage, keyrings, crypto or the network
+// runs on the worker. Methods other than Pulse never access the profile.
+class Service final {
+public:
+    Service(std::filesystem::path directory, std::filesystem::path helper, Stores stores = {});
+    ~Service();
+    Service(const Service&) = delete;
+    Service& operator=(const Service&) = delete;
+
+    Status GetStatus() const;
+    uint32_t Available() const;
+    void Connect(Setup);
+    void Unlock(std::string username, std::string passphrase);
+    void Reauthorize(Connection);
+    void Configure(uint32_t categories, bool automatic);
+    void SyncNow();
+    void ResolvePassword(bool keepLocal);
+    void Pause(bool pause);
+    void Cancel();
+    void Lock();
+    void Disconnect();
+
+    // True when the worker needs the profile, or an automatic sync is due.
+    bool NeedsPulse() const;
+    // Returns changed profile categories. Save the profile as for local
+    // edits, then call Saved(success) to commit the sync checkpoint.
+    uint32_t Pulse(Profile&);
+    void Saved(bool success);
+    // For front ends using the shared asynchronous writer. Call on the
+    // profile thread at each tick. It queues saves and polls completion.
+    uint32_t Process(Profile&, ProfileWriter&, const std::filesystem::path& profilePath);
+    // Only an initiating regular browser window may take the one-use link.
+    std::string TakeAuthorizationURL();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> fImpl;
+    uint64_t fPendingSave = 0;
+};
+}

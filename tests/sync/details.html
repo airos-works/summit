@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<title>Saved details test</title>
+<style>
+body { font: 18px sans-serif; margin: 12px }
+input, button { display: block; padding: .55em; margin: .3em; font: inherit; width: 250px }
+</style>
+<form id="login">
+  <input placeholder="Test account" name="username" autocomplete="username">
+  <input placeholder="Test password" name="password" autocomplete="current-password" type="password">
+  <button>Test sign-in</button>
+</form>
+<form id="details">
+  <input placeholder="Test name" name="fullname" autocomplete="name">
+  <input placeholder="Test email" name="email" type="email" autocomplete="email">
+  <input placeholder="Test city" name="city" autocomplete="address-level2">
+  <button>Test address</button>
+</form>
+<form id="history">
+  <input placeholder="Test search" name="q">
+  <button>Test search</button>
+</form>
+<output id="status">Use synthetic test profiles only.</output>
+<script>
+for (const form of document.forms) form.addEventListener("submit", event => {
+    event.preventDefault()
+    const data = new FormData(form)
+    const valid = form.id === "login" ? data.get("username") === "sample" && data.get("password") === "test-alpine"
+        : form.id === "history" ? data.get("q") === "mountains"
+        : data.get("fullname") === "Sam Sample" && data.get("email") === "demo@example.org"
+    document.title = document.getElementById("status").textContent = form.id + (valid ? " OK" : " incomplete")
+})
+</script>

@@ -1,0 +1,768 @@
+#include "SyncRecords.h"
+#include "Address.h"
+#include "Favicon.h"
+#include "HistoryVisits.h"
+#include "LinkPrivacy.h"
+#include "SyncVault.h"
+
+#include <openssl/evp.h>
+#include <algorithm>
+#include <limits>
+#include <set>
+
+namespace summit::sync {
+namespace {
+using Rows = std::map<std::string, Json>;
+constexpr auto kInvalid = "The vault contains an invalid record. No changes were applied.";
+constexpr auto kFull = "The merged data exceeds Summit’s profile limits. No changes were applied.";
+constexpr size_t kMaxRows = 120000;
+constexpr size_t kMaxDevices = 1024;
+constexpr uint64_t kMaxClock = (uint64_t(1) << 60);
+
+void Require(bool valid)
+{
+    if (!valid) throw Error(kInvalid);
+}
+
+uint32_t Group(const std::string& id)
+{
+    Require(id.size() >= 3 && id.size() <= 128 && id[1] == '/');
+    switch (id[0]) {
+        case 's': return Preferences;
+        case 'b': return Bookmarks;
+        case 'r': return ReadingList;
+        case 'h': return History;
+        case 'a': case 'f': return Forms;
+        case 'l': return Logins;
+        case 'k': return Passkeys;
+    }
+    throw Error("This vault uses a newer version of Summit Sync.");
+}
+
+// The same allowlist governs exporting, applying and detecting intervening
+// edits. Adding a field to Profile never makes it a sync preference.
+template<class A, class B, class Visitor>
+void VisitPreferences(A& from, B& to, Visitor visit)
+{
+#define FIELD(member) visit(#member, from.member, to.member)
+    FIELD(homeURL);
+    FIELD(showBookmarksBar);
+    FIELD(verticalTabs);
+    FIELD(verticalTabsCollapsed);
+    FIELD(showVpnButton);
+    FIELD(zoomTextOnly);
+    FIELD(caretBrowsing);
+    FIELD(reduceMotion);
+    FIELD(increaseContrast);
+    FIELD(minimumFontSize);
+    FIELD(overrideColors);
+    FIELD(spellingLanguage);
+    FIELD(restoreSession);
+    FIELD(recentTabOrder);
+    FIELD(interfaceStyle);
+    FIELD(searchEngine);
+    FIELD(searchEngineFallback);
+    FIELD(userAgent);
+    FIELD(siteZoom);
+    FIELD(autoplay);
+    FIELD(savePasswords);
+    FIELD(passwordNever);
+    FIELD(autoFill);
+    FIELD(formHistory);
+    FIELD(spellChecking);
+    FIELD(preventCrossSiteTracking);
+    FIELD(crossSiteCookieSites);
+    FIELD(httpsFirst);
+    FIELD(httpsOnly);
+    FIELD(hardenedEverywhere);
+    FIELD(preloadPages);
+    FIELD(webrtcIPPolicy);
+    FIELD(contentBlocking);
+    FIELD(contentBlockingOff);
+    FIELD(siteShields);
+    FIELD(fingerprintingProtection);
+    FIELD(fingerprintingBlendIn);
+    FIELD(fingerprintingOff);
+    FIELD(showPrivacyStats);
+    FIELD(removeTrackingParameters);
+    FIELD(skipTrackingRedirects);
+    FIELD(skipAMP);
+    FIELD(forgetBounceTrackers);
+#undef FIELD
+}
+
+bool PortableHome(const std::string& url)
+{
+    return url.empty() || url == "about:blank" || !ProtocolOrigin(url).empty();
+}
+
+// A list of exceptions is not a single choice. Give every site its own
+// revision so two devices can edit different sites or forget just one.
+enum class Setting { Single, Sites, Values };
+
+Setting SettingKind(std::string_view field)
+{
+    if (field == "siteShields" || field == "siteZoom") return Setting::Values;
+    if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
+        || field == "fingerprintingOff" || field == "translationSites") return Setting::Sites;
+    return Setting::Single;
+}
+
+void CollectSetting(Rows& rows, const std::string& field, const Json& value)
+{
+    const auto prefix = "s/" + field;
+    switch (SettingKind(field)) {
+        case Setting::Single:
+            rows[prefix] = value;
+            break;
+        case Setting::Sites:
+            for (const auto& site : value)
+                rows[prefix + "/" + Hash(site.get_ref<const std::string&>())] = site;
+            break;
+        case Setting::Values:
+            for (const auto& [site, setting] : value.items())
+                rows[prefix + "/" + Hash(site)] = Json::array({site, setting});
+            break;
+    }
+}
+
+void RestoreSetting(Json& doc, const std::set<std::string>& names, const std::string& key, const Json& value)
+{
+    const auto slash = key.find('/');
+    const auto field = key.substr(0, slash);
+    Require(names.contains(field));
+    const auto kind = SettingKind(field);
+    if (kind == Setting::Single) {
+        Require(slash == key.npos);
+        if (field == "gpc" || field == "partition") Require(value.is_boolean());
+        else doc[field] = value;
+        return;
+    }
+    Require(slash != key.npos);
+    const bool map = kind == Setting::Values;
+    if (map) Require(value.is_array() && value.size() == 2);
+    const auto& site = (map ? value.at(0) : value).get_ref<const std::string&>();
+    Require(!site.empty() && Hash(site) == key.substr(slash + 1));
+    auto& collection = field == "translationSites" ? doc["translation"]["neverSites"] : doc[field];
+    if (map) collection[site] = value.at(1);
+    else collection.push_back(site);
+    if (collection.size() > (field == "siteZoom" ? 5000u : 10000u)) throw Error(kFull);
+}
+
+void CopyPreferences(const Profile& from, Profile& to)
+{
+    auto history = std::move(to.translation.history);
+    to.translation = from.translation;
+    to.translation.history = std::move(history);
+    to.network.partition = from.network.partition;
+    to.network.gpc = from.network.gpc;
+    VisitPreferences(from, to, [](const char*, auto& src, auto& dst) { dst = src; });
+}
+
+bool EqualPreferences(const Profile& a, const Profile& b)
+{
+    bool equal = a.translation == b.translation && a.network.gpc == b.network.gpc && a.network.partition == b.network.partition;
+    VisitPreferences(a, b, [&](const char*, auto& lhs, auto& rhs) { equal &= lhs == rhs; });
+    return equal;
+}
+
+Json ProfileData(const Profile& source, uint32_t categories)
+{
+    Profile selected;
+    if (categories & Preferences) {
+        CopyPreferences(source, selected);
+        if (!PortableHome(selected.homeURL)) selected.homeURL.clear();
+    }
+    if (categories & Bookmarks) selected.bookmarks = source.bookmarks;
+    if (categories & ReadingList) selected.readingList = source.readingList;
+    if (categories & History) selected.history = source.history;
+    if (categories & Forms) selected.autoFillAddresses = source.autoFillAddresses;
+    return Json::parse(selected.Serialize());
+}
+
+void AddBookmarks(Rows& rows, const Json& list, const std::string& parent, Checkpoint& state)
+{
+    size_t position = 0;
+    std::map<std::string, size_t> copies;
+    for (const auto& entry : list) {
+        auto item = entry;
+        const auto local = item.at("id").get<int64_t>();
+        item.erase("id");
+        const bool folder = entry.contains("children");
+        if (folder) {
+            item.erase("children");
+            item["folder"] = true;
+        }
+        auto& id = state.bookmarkIDs[local];
+        if (id.empty()) {
+            // Collapse the same pre-existing tree on first pairing. Later
+            // additions need fresh IDs even if an earlier item was deleted.
+            if (!(state.initialized & Bookmarks)) {
+                const auto identity = folder ? "folder:" + item.at("title").get<std::string>()
+                    : item.contains("url") ? "url:" + item.at("url").get<std::string>() : "separator";
+                id = Hash(Json::array({parent, identity, copies[identity]++}).dump()).substr(0, 32);
+            } else id = Hex(RandomBytes(16));
+        }
+        item["parent"] = parent;
+        item["position"] = position++;
+        Require(rows.emplace("b/" + id, std::move(item)).second);
+        if (folder) AddBookmarks(rows, entry.at("children"), id, state);
+    }
+}
+
+std::string Binary(const Json& value)
+{
+    const auto& text = value.get_ref<const std::string&>();
+    auto bytes = linkprivacy::Base64Decode(text);
+    Require(bytes && Base64(*bytes) == text);
+    return std::move(*bytes);
+}
+
+std::string PairKey(const std::string& a, const std::string& b)
+{
+    return Hash(Json::array({a, b}).dump());
+}
+
+void CollectPasswords(const std::string& id, const Json& value, std::set<std::string>& out)
+{
+    const auto& origin = value.at("origin").get_ref<const std::string&>();
+    const auto& user = value.at("user").get_ref<const std::string&>();
+    Require(WebsiteOrigin(origin) && user.size() <= 4096 && user.find('\0') == user.npos
+        && id == "l/" + PairKey(origin, user));
+    auto add = [&](const std::string& password) {
+        Require(!password.empty() && password.size() <= 65536 && password.find('\0') == password.npos);
+        out.insert(password);
+        Require(out.size() <= 512);
+    };
+    add(value.at("password").get_ref<const std::string&>());
+    if (value.contains("alternatives")) {
+        const auto& others = value.at("alternatives");
+        Require(others.is_array() && !others.empty() && others.size() <= 511);
+        for (const auto& other : others) add(other.get_ref<const std::string&>());
+    }
+}
+
+Json ChoosePassword(const std::string& id, const Json& local, const Json& remote, const PasswordChoices& choices)
+{
+    std::set<std::string> versions;
+    CollectPasswords(id, remote, versions);
+    CollectPasswords(id, local, versions);
+    versions.erase(local.at("password").get_ref<const std::string&>());
+    if (versions.empty()) return local;
+    const auto key = Hash(Json::array({id, local, versions}).dump());
+    auto chosen = choices.find(key);
+    if (chosen == choices.end()) {
+        const auto& origin = local.at("origin").get_ref<const std::string&>();
+        const auto& user = local.at("user").get_ref<const std::string&>();
+        auto label = origin + (user.empty() ? "" : " · " + DisplayText(user, 120));
+        throw PasswordConflict {key, std::move(label), versions.size() == 1};
+    }
+    if (chosen->second) return local;
+    Require(versions.size() == 1);
+    auto other = local;
+    other["password"] = *versions.begin();
+    return other;
+}
+
+Rows Collect(const Snapshot& source, uint32_t categories, Checkpoint& state)
+{
+    Rows rows;
+    const auto& profile = source.profile;
+    const auto data = ProfileData(profile, categories);
+    if (categories & Preferences) {
+        VisitPreferences(profile, profile, [&](const char* name, auto&, auto&) {
+            CollectSetting(rows, name, data.at(name));
+        });
+        auto translation = data.at("translation");
+        CollectSetting(rows, "translationSites", translation.at("neverSites"));
+        translation.erase("neverSites");
+        rows["s/translation"] = std::move(translation);
+        rows["s/gpc"] = profile.network.gpc;
+        rows["s/partition"] = profile.network.partition;
+    }
+    if (categories & Bookmarks) {
+        for (const auto* root : {"bar", "other"})
+            AddBookmarks(rows, data.at("bookmarkTree").at(root), root, state);
+    }
+    if (categories & ReadingList) {
+        for (auto item : data.at("readingList")) {
+            item.erase("archived");
+            rows["r/" + item.at("id").get<std::string>()] = item;
+        }
+    }
+    if (categories & History) {
+        for (const auto& page : data.at("history")) {
+            const auto& url = page.at("url").get_ref<const std::string&>();
+            if (!ProtocolOrigin(url).empty() && !SyncAuthorizationURL(url))
+                rows["h/" + Hash(url)] = page;
+        }
+    }
+    if (categories & Forms) {
+        for (const auto& address : data.at("autoFillAddresses"))
+            rows["a/" + address.at("id").get<std::string>()] = address;
+        for (const auto& entry : source.forms)
+            rows["f/" + PairKey(entry.field, entry.value)] = {{"field", entry.field}, {"value", entry.value},
+                {"host", entry.host}, {"first", entry.first}, {"last", entry.last}, {"uses", entry.uses}};
+    }
+    if (categories & Logins) {
+        for (const auto& login : source.secrets.logins) {
+            Require(WebsiteOrigin(login.origin) && !login.password.empty());
+            const auto id = "l/" + PairKey(login.origin, login.user);
+            Require(rows.emplace(id, Json{{"origin", login.origin}, {"user", login.user}, {"password", login.password}}).second);
+        }
+    }
+    if (categories & Passkeys) {
+        for (const auto& key : source.secrets.passkeys) {
+            Require(ValidPasskey(key));
+            const auto id = "k/" + PairKey(key.site, Hex(key.id));
+            Require(rows.emplace(id, Json{{"site", key.site}, {"id", Base64(key.id)}, {"handle", Base64(key.handle)},
+                {"user", key.user}, {"display", key.display}, {"created", key.created}, {"hidden", key.hidden},
+                {"key", Base64(key.key)}, {"prf", Base64(key.prf)}, {"blob", Base64(key.blob)}, {"eligible", true}}).second);
+        }
+    }
+    return rows;
+}
+
+Profile Decode(const Json& document)
+{
+    std::string error;
+    auto profile = Profile::FromJSON(document, error);
+    Require(error.empty());
+    return profile;
+}
+
+Json EmptyProfile()
+{
+    return {{"version", 1}, {"windows", Json::array()}, {"bookmarks", Json::array()}, {"history", Json::array()}};
+}
+
+Json VisitUnion(const Json& a, const Json& b)
+{
+    auto doc = EmptyProfile();
+    doc["history"] = Json::array({a, b});
+    auto pages = Decode(doc).history;
+    Require(pages.size() == 2);
+    if (pages[0].visited < pages[1].visited) std::swap(pages[0], pages[1]);
+    auto& page = pages[0];
+    const auto& other = pages[1];
+    Require(page.url == other.url);
+    auto times = HistoryVisitTimes(page);
+    auto earlier = HistoryVisitTimes(other);
+    times.insert(times.end(), earlier.begin(), earlier.end());
+    page.visitTransitions.insert(page.visitTransitions.end(), other.visitTransitions.begin(), other.visitTransitions.end());
+    page.visitReferrers.insert(page.visitReferrers.end(), other.visitReferrers.begin(), other.visitReferrers.end());
+    SetHistoryVisitTimes(page, std::move(times));
+    auto& refs = page.visitReferrers;
+    std::sort(refs.begin(), refs.end(), std::greater<>());
+    refs.erase(std::unique(refs.begin(), refs.end()), refs.end());
+    if (refs.size() > kMaxHistoryVisitTimes) refs.resize(kMaxHistoryVisitTimes);
+    page.visits = std::max({HistoryVisitCount(page), HistoryVisitCount(other), static_cast<int>(page.visitTimes.size())});
+    Profile result;
+    result.history.push_back(std::move(page));
+    return Json::parse(result.Serialize()).at("history").at(0);
+}
+
+void BuildTree(Json& doc, const Rows& rows, const Profile& profile, Checkpoint& state)
+{
+    std::map<std::string, int64_t> local;
+    for (const auto& [id, uuid] : state.bookmarkIDs) local[uuid] = id;
+    state.bookmarkIDs.clear();
+    auto next = profile.bookmarks.NextID();
+    std::map<std::string, std::vector<std::pair<uint32_t, std::string>>> children;
+    size_t count = 0;
+    for (const auto& [key, item] : rows) {
+        if (key[0] != 'b') continue;
+        const auto uuid = key.substr(2);
+        Require(IsHex(uuid, 32));
+        auto parent = item.at("parent").get<std::string>();
+        // Preserve a concurrent addition to a folder another device removed.
+        if (parent != "bar" && parent != "other") {
+            auto folder = rows.find("b/" + parent);
+            if (folder == rows.end() || !folder->second.value("folder", false)) parent = "other";
+        }
+        children[parent].emplace_back(item.at("position").get<uint32_t>(), uuid);
+        if (!local.contains(uuid)) local[uuid] = next++;
+        state.bookmarkIDs[local[uuid]] = uuid;
+        ++count;
+    }
+    auto build = [&](auto&& self, const std::string& parent, size_t depth) -> Json {
+        if (depth > kMaxBookmarkDepth) throw Error(kFull);
+        Json array = Json::array();
+        auto& list = children[parent];
+        std::sort(list.begin(), list.end());
+        for (const auto& pair : list) {
+            const auto& uuid = pair.second;
+            auto item = rows.at("b/" + uuid);
+            Require(!item.contains("children") && !item.contains("id"));
+            item["id"] = local.at(uuid);
+            if (item.value("folder", false)) item["children"] = self(self, uuid, depth + 1);
+            --count;
+            array.push_back(std::move(item));
+        }
+        return array;
+    };
+    doc["bookmarkTree"] = {{"bar", build(build, "bar", 0)}, {"other", build(build, "other", 0)}, {"nextId", next},
+        {"barModified", profile.bookmarks.Bar().modified}, {"otherModified", profile.bookmarks.Other().modified}};
+    if (count) throw Error("Two folder moves would make a loop. Move one folder back and sync again.");
+}
+
+uint32_t Difference(const Profile& a, const Profile& b, uint32_t groups)
+{
+    uint32_t changed = 0;
+    if ((groups & Preferences) && !EqualPreferences(a, b)) changed |= Preferences;
+    if ((groups & Bookmarks) && (a.bookmarks.Bar() != b.bookmarks.Bar() || a.bookmarks.Other() != b.bookmarks.Other()))
+        changed |= Bookmarks;
+    if ((groups & History) && a.history != b.history) changed |= History;
+    if ((groups & ReadingList) && a.readingList != b.readingList) changed |= ReadingList;
+    if ((groups & Forms) && a.autoFillAddresses != b.autoFillAddresses) changed |= Forms;
+    return changed;
+}
+
+void Materialize(MergeResult& result, const Snapshot& input, const Rows& rows, uint32_t groups)
+{
+    auto doc = EmptyProfile();
+    auto& out = result.snapshot;
+    auto forms = Json::array();
+    std::set<std::string> names{"translation", "translationSites", "partition", "gpc"};
+    VisitPreferences(input.profile, input.profile, [&](const char* name, auto&, auto&) { names.insert(name); });
+    for (const auto& [id, value] : rows) {
+        const auto key = id.substr(2);
+        switch (id[0]) {
+            case 's':
+                RestoreSetting(doc, names, key, value);
+                break;
+            case 'b':
+                break;
+            case 'r':
+                Require(key == value.at("id").get<std::string>() && !value.contains("archived"));
+                doc["readingList"].push_back(value);
+                break;
+            case 'h': {
+                const auto& url = value.at("url").get_ref<const std::string&>();
+                Require(!ProtocolOrigin(url).empty() && Hash(url) == key && !SyncAuthorizationURL(url));
+                doc["history"].push_back(value);
+                break;
+            }
+            case 'a':
+                Require(key == value.at("id").get<std::string>());
+                doc["autoFillAddresses"].push_back(value);
+                break;
+            case 'f':
+                Require(key == PairKey(value.at("field"), value.at("value")));
+                forms.push_back(value);
+                break;
+            case 'l': {
+                Login login { value.at("origin"), value.at("user"), value.at("password") };
+                Require(WebsiteOrigin(login.origin) && key == PairKey(login.origin, login.user) && !login.password.empty()
+                    && login.user.size() <= 4096 && login.password.size() <= 65536
+                    && login.user.find('\0') == login.user.npos && login.password.find('\0') == login.password.npos);
+                out.secrets.logins.push_back(std::move(login));
+                break;
+            }
+            case 'k': {
+                Require(value.at("eligible") == true);
+                Passkey credential { value.at("site"), Binary(value.at("id")), Binary(value.at("handle")),
+                    value.at("user"), value.at("display"), Binary(value.at("key")), Binary(value.at("prf")),
+                    Binary(value.at("blob")), value.at("created"), value.at("hidden") };
+                Require(ValidPasskey(credential) && key == PairKey(credential.site, Hex(credential.id)));
+                out.secrets.passkeys.push_back(std::move(credential));
+                break;
+            }
+        }
+    }
+    if (groups & Bookmarks) BuildTree(doc, rows, input.profile, result.next);
+    if (groups & History) {
+        auto& history = doc.at("history");
+        for (const auto& item : history) Require(item.is_object());
+        std::sort(history.begin(), history.end(), [](const Json& a, const Json& b) {
+            return a.value("visited", int64_t(0)) > b.value("visited", int64_t(0));
+        });
+        if (history.size() > 2000) history.erase(history.begin() + 2000, history.end());
+    }
+    if (doc.contains("autoFillAddresses") && doc.at("autoFillAddresses").size() > 1000) throw Error(kFull);
+    if (doc.contains("readingList") && doc.at("readingList").size() > kMaxReadingListItems) throw Error(kFull);
+    auto profile = Decode(doc);
+    if (groups & Preferences) {
+        if (rows.contains("s/partition")) profile.network.partition = rows.at("s/partition");
+        if (rows.contains("s/gpc")) profile.network.gpc = rows.at("s/gpc");
+        Require(PortableHome(profile.homeURL));
+        if (!PortableHome(input.profile.homeURL)) profile.homeURL = input.profile.homeURL;
+        profile.translation.history = input.profile.translation.history;
+    }
+    if ((groups & Bookmarks) && profile.bookmarks.Count() + profile.bookmarks.FolderCount() + profile.bookmarks.SeparatorCount()
+            != result.next.bookmarkIDs.size())
+        throw Error(kFull);
+    if (groups & ReadingList) {
+        Require(profile.readingList.size() == doc["readingList"].size());
+        std::sort(profile.readingList.begin(), profile.readingList.end(), [](const auto& a, const auto& b) { return a.added > b.added; });
+        for (auto& item : profile.readingList) {
+            const auto* local = FindReadingListURL(input.profile.readingList, item.url);
+            if (local && local->id == item.id) item.archived = local->archived;
+        }
+    }
+    if (groups & Forms) {
+        Require(profile.autoFillAddresses.size() == doc["autoFillAddresses"].size());
+        std::sort(profile.autoFillAddresses.begin(), profile.autoFillAddresses.end(),
+            [](const auto& a, const auto& b) { return a.added > b.added; });
+        const Json fields{{"version", 1}, {"entries", std::move(forms)}};
+        out.forms = FormHistory::Decode(fields.dump());
+        for (const auto& entry : out.forms) Require(entry.uses < INT64_MAX);
+    }
+    if (groups & History) {
+        // Preserve non-web legacy entries locally. Drop old OAuth callbacks.
+        for (const auto& page : input.profile.history)
+            if (profile.history.size() < 2000 && ProtocolOrigin(page.url).empty())
+                profile.history.push_back(page);
+    }
+
+    result.changed = Difference(input.profile, profile, groups);
+    out.profile = std::move(profile);
+    // Check the size of the complete replacement before publishing it.
+    if (result.changed) {
+        Profile test = input.profile, replacement = out.profile;
+        Apply(test, input.profile, replacement, result.changed);
+        try { test.Serialize(); } catch (...) { throw Error(kFull); }
+    }
+}
+
+std::string Revision(const std::string& device, uint64_t clock)
+{
+    std::string name = device + "-" + std::string(16, '0');
+    for (size_t i = 0; i < 16; ++i, clock >>= 4)
+        name[name.size() - 1 - i] = "0123456789abcdef"[clock & 15];
+    return name;
+}
+} // namespace
+
+bool WebsiteOrigin(const std::string& origin)
+{
+    return !origin.empty() && origin.size() <= 300 && ProtocolOrigin(origin) == origin;
+}
+
+bool ValidPasskey(const Passkey& p)
+{
+    if (p.site.empty() || p.site.size() > 253 || p.site.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-.") != p.site.npos
+        || !WebsiteOrigin("https://" + p.site) || p.id.size() != 16 || p.handle.empty() || p.handle.size() > 64
+        || p.key.empty() || p.key.size() > 1024 || p.prf.size() != 32 || p.blob.size() > 16384 || p.created < 0
+        || p.user.size() > 4096 || p.display.size() > 4096 || p.user.find('\0') != p.user.npos || p.display.find('\0') != p.display.npos)
+        return false;
+    const auto* cursor = reinterpret_cast<const unsigned char*>(p.key.data());
+    const auto* end = cursor + p.key.size();
+    auto* key = d2i_AutoPrivateKey(nullptr, &cursor, static_cast<long>(p.key.size()));
+    if (!key) return false;
+    char group[80] {};
+    auto* ctx = EVP_PKEY_CTX_new(key, nullptr);
+    const bool ok = cursor == end && EVP_PKEY_is_a(key, "EC") && EVP_PKEY_get_group_name(key, group, sizeof(group), nullptr) == 1
+        && std::string_view(group) == "prime256v1" && ctx && EVP_PKEY_pairwise_check(ctx) == 1;
+    EVP_PKEY_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return ok;
+}
+
+bool Apply(Profile& live, const Profile& expected, Profile& replacement, uint32_t changed)
+{
+    if (Difference(live, expected, changed)) return false;
+    if (!replacement.syncReceipt.empty()) live.syncReceipt = replacement.syncReceipt;
+    if (changed & Preferences) CopyPreferences(replacement, live);
+    if (changed & Bookmarks) live.bookmarks = std::move(replacement.bookmarks);
+    if (changed & History) live.history = std::move(replacement.history);
+    if (changed & Forms) live.autoFillAddresses = std::move(replacement.autoFillAddresses);
+    if (changed & ReadingList) live.readingList = std::move(replacement.readingList);
+    return true;
+}
+
+void Archive::Include(const Json& doc, const std::string& name)
+{
+    if (doc.at("version") != 1) throw Error("Update Summit to read this version of the vault.");
+    const auto authors = doc.at("seen").get<decltype(seen)>();
+    Require(!authors.empty() && authors.size() <= kMaxDevices && name.size() == 49);
+    const auto writer = name.substr(0, 32);
+    uint64_t latest = 0;
+    for (const auto& [device, stamp] : authors) {
+        Require(IsHex(device, 32) && stamp > 0 && stamp < kMaxClock);
+        latest = std::max(latest, stamp);
+    }
+    Require(authors.contains(writer) && authors.at(writer) == latest && name == Revision(writer, latest));
+    const auto& entries = doc.at("rows");
+    Require(entries.is_object() && entries.size() <= kMaxRows);
+    for (const auto& [id, data] : entries.items()) {
+        Group(id);
+        Require(data.is_array() && data.size() == 3 && data[0].is_number_unsigned() && data[1].is_string());
+        Record incoming {data[0], data[1], data[2]};
+        Require(authors.contains(incoming.device) && incoming.clock && incoming.clock <= authors.at(incoming.device));
+        auto [at, inserted] = rows.try_emplace(id, std::move(incoming));
+        if (inserted) continue;
+        auto& old = at->second;
+        auto covers = [](const auto& revisions, const Record& row) {
+            auto it = revisions.find(row.device);
+            return it != revisions.end() && it->second >= row.clock;
+        };
+        auto sameVersion = [&](const Record& row) {
+            if (row.device != incoming.device || row.clock != incoming.clock) return false;
+            Require(row.value == incoming.value);
+            return true;
+        };
+        auto other = concurrent.find(id);
+        bool same = sameVersion(old);
+        if (same && other == concurrent.end()) continue;
+        if (covers(seen, incoming) && !same
+            && (other == concurrent.end() || std::none_of(other->second.begin(), other->second.end(), sameVersion)))
+            continue; // Already superseded, even if this listing placed its old snapshot last.
+        if (other != concurrent.end()) {
+            std::erase_if(other->second, [&](const Record& row) { return covers(authors, row); });
+            if (other->second.empty()) concurrent.erase(other);
+        }
+        if (!covers(authors, old)) concurrent[id].push_back(std::move(old));
+        old = std::move(incoming);
+    }
+    for (const auto& [device, stamp] : authors) seen[device] = std::max(seen[device], stamp);
+    clock = std::max(clock, latest);
+    ++heads;
+    Require(rows.size() <= kMaxRows && seen.size() <= kMaxDevices);
+}
+
+void Archive::CheckContinuity(const Checkpoint& checkpoint) const
+{
+    for (const auto& [device, stamp] : checkpoint.seen)
+        if (!seen.contains(device) || seen.at(device) < stamp)
+            throw Error("A previous sync is missing from the drive. Restore the latest files before trying again.");
+}
+
+std::string Archive::Name(const std::string& device) const
+{
+    return Revision(device, seen.at(device));
+}
+
+Json Archive::Encode() const
+{
+    Require(concurrent.empty());
+    // Local additions must never turn the last readable version into
+    // one that Include will refuse, including by adding a new writer.
+    if (rows.size() > kMaxRows || seen.size() > kMaxDevices || clock >= kMaxClock)
+        throw Error("The vault has reached its sync limit. Start a new vault to keep syncing.");
+    Json entries = Json::object();
+    for (const auto& [id, row] : rows)
+        entries[id] = Json::array({row.clock, row.device, row.value});
+    return {{"version", 1}, {"seen", seen}, {"rows", std::move(entries)}};
+}
+
+MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot& input, uint32_t categories,
+    const std::string& device, const PasswordChoices& choices)
+{
+    Require(IsHex(device, 32) && categories && !(categories & ~kAllData));
+    archive.CheckContinuity(checkpoint);
+    MergeResult result;
+    result.next = checkpoint;
+    auto local = Collect(input, categories, result.next);
+    if (categories & Bookmarks) result.outgoingIDs = result.next.bookmarkIDs;
+    Rows desired;
+    const uint64_t stamp = archive.clock + 1;
+    auto publish = [&](const std::string& id, const Json& value) {
+        archive.rows[id] = {stamp, device, value};
+        ++result.sent;
+    };
+    // Resolve only after reading *all* files. A third device can carry
+    // one of the original revisions, or a successor to it. Do not let
+    // listing order drop visits, revive a deletion or change the winner.
+    for (auto& [id, versions] : archive.concurrent) {
+        versions.push_back(std::move(archive.rows.at(id)));
+        std::sort(versions.begin(), versions.end(), [](const Record& a, const Record& b) {
+            return std::tie(a.clock, a.device) > std::tie(b.clock, b.device);
+        });
+        if (std::any_of(versions.begin(), versions.end(), [](const Record& row) { return row.value.is_null(); })) {
+            publish(id, nullptr);
+            continue;
+        }
+        const auto group = Group(id);
+        auto merged = versions.front().value;
+        // A client that is not syncing passwords still has to compact
+        // the drive. Keep every competing password within the encrypted
+        // record until its owner chooses on one of the affected devices.
+        if (group == Logins) {
+            std::set<std::string> alternatives;
+            for (const auto& version : versions) CollectPasswords(id, version.value, alternatives);
+            alternatives.erase(merged.at("password").get_ref<const std::string&>());
+            if (alternatives.empty()) merged.erase("alternatives");
+            else merged["alternatives"] = alternatives;
+        }
+        for (size_t i = 1; i < versions.size(); ++i) {
+            const auto& value = versions[i].value;
+            if (value == merged) continue;
+            if (group == History) merged = VisitUnion(merged, value);
+            else if (id[0] == 'f' && value.at("last") > merged.at("last")) merged = value;
+            else if (group == Passkeys && (value.at("key") != merged.at("key") || value.at("prf") != merged.at("prf")
+                || value.at("handle") != merged.at("handle")))
+                throw Error("Conflicting passkeys have the same identifier. No changes were applied.");
+        }
+        publish(id, merged);
+    }
+    archive.concurrent.clear();
+
+    for (const auto& [id, digest] : checkpoint.baseline) {
+        if (!(Group(id) & categories)) continue;
+        result.next.baseline.erase(id);
+        if (!local.contains(id) && archive.rows.contains(id) && !archive.rows.at(id).value.is_null())
+            publish(id, nullptr);
+    }
+    for (const auto& [id, value] : local) {
+        const auto group = Group(id);
+        const auto before = checkpoint.baseline.find(id);
+        const auto found = archive.rows.find(id);
+        if (found == archive.rows.end()) {
+            publish(id, value);
+            continue;
+        }
+        const Json& cloud = found->second.value;
+        if (cloud == value) continue;
+        const bool first = !(checkpoint.initialized & group);
+        const bool changed = before == checkpoint.baseline.end() || before->second != Hash(value.dump());
+        const bool both = before == checkpoint.baseline.end() || before->second != Hash(cloud.dump());
+        if (group == Logins && !cloud.is_null() && (cloud.contains("alternatives") || (both && changed))) {
+            const auto keep = ChoosePassword(id, value, cloud, choices);
+            if (keep != cloud) publish(id, keep);
+            continue;
+        }
+        if (!changed) continue;
+        // The first join adopts existing preferences and matches duplicate
+        // records. An offline, unchanged item never revives a deletion.
+        if (both && group == History && !cloud.is_null()) {
+            const auto combined = VisitUnion(cloud, value);
+            if (combined != cloud) publish(id, combined);
+        } else if (both && id[0] == 'f' && !cloud.is_null()) {
+            if (value.at("last") > cloud.at("last")) publish(id, value);
+        } else if (both && group == Passkeys && !cloud.is_null()) {
+            if (value.at("key") != cloud.at("key") || value.at("prf") != cloud.at("prf") || value.at("handle") != cloud.at("handle"))
+                throw Error("Conflicting passkeys have the same identifier. No changes were applied.");
+            if (!first) publish(id, value);
+        } else if (!first && !(both && cloud.is_null() && before != checkpoint.baseline.end())) {
+            if (both) ++result.conflicts;
+            publish(id, value);
+        }
+    }
+    for (const auto& [id, row] : archive.rows) {
+        if (!(Group(id) & categories)) continue;
+        if (row.value.is_null()) {
+            if (local.contains(id)) ++result.received;
+            continue;
+        }
+        if (Group(id) == Logins && row.value.contains("alternatives"))
+            throw Error("Different passwords were saved at the same time. Open Sync on a device with that sign-in to choose one, or turn off password sync here.");
+        desired[id] = row.value;
+        if (!local.contains(id) || local.at(id) != row.value) ++result.received;
+    }
+    Materialize(result, input, desired, categories);
+
+    // Hash exactly what the platform will retain, including normalization
+    // of imported history dates. A device limit is not a user deletion.
+    result.next.initialized |= categories;
+    const auto retained = Collect(result.snapshot, categories, result.next);
+    for (const auto& [id, value] : retained)
+        result.next.baseline[id] = Hash(value.dump());
+    if (result.sent || archive.seen.empty() || archive.heads > 1) {
+        archive.clock = stamp;
+        archive.seen[device] = stamp;
+    }
+    result.next.seen = archive.seen;
+    return result;
+}
+} // namespace summit::sync

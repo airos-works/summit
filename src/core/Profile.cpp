@@ -90,8 +90,18 @@ TranslationOffer DecideTranslation(const TranslationPreferences& preferences, co
 
 // A newer Summit's profile, which this one leaves as it is.
 static constexpr const char* kUnknownVersion = "Unknown profile version";
+bool SyncAuthorizationURL(std::string_view url)
+{
+    if (url.starts_with("http://127.0.0.1:53682/")) return true;
+    // OAuth consent and sign-in redirects carry state, a challenge or a
+    // nested return URL. The loopback port also survives URL escaping.
+    return url.starts_with("https://accounts.google.com/") && (url.find("53682") != url.npos
+        || url.starts_with("https://accounts.google.com/o/oauth2/"));
+}
+
 static json EncodePage(const PageRecord& page)
 {
+    if (SyncAuthorizationURL(page.url)) return {{"url", "about:blank"}, {"title", ""}};
     json item = {{"url", page.url}, {"title", page.title}};
     if (page.visited) item["visited"] = page.visited;
     if (page.visits > 1 || page.visitCountKnown) item["visits"] = page.visits;
@@ -258,8 +268,21 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         if (!std::filesystem::exists(path)) return profile;
         if (std::filesystem::file_size(path) > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
         std::ifstream stream(path);
-        auto j = json::parse(stream);
+        return FromJSON(json::parse(stream), error);
+    } catch (const std::exception& e) { error = e.what(); return {}; }
+}
+
+Profile Profile::FromJSON(const json& j, std::string& error)
+{
+    error.clear();
+    Profile profile;
+    try {
         if (j.at("version") != 1) throw std::runtime_error(kUnknownVersion);
+        if (auto receipt = j.find("syncReceipt"); receipt != j.end() && receipt->is_string()) {
+            const auto& text = receipt->get_ref<const std::string&>();
+            if (text.size() == 32 && text.find_first_not_of("0123456789abcdef") == text.npos)
+                profile.syncReceipt = text;
+        }
         profile.lastClosedSessionID = j.value("lastClosedSessionID", uint64_t { 0 });
         if (auto closed = j.find("closedSessions"); closed != j.end()) {
             if (!closed->is_array() || closed->size() > 25) throw std::runtime_error("Invalid closed session list");
@@ -1151,6 +1174,11 @@ static std::optional<int64_t> ModificationTime(const std::filesystem::path& path
     return status.st_mtime;
 }
 
+void WriteProfileFile(const std::filesystem::path& path, const std::string& bytes)
+{
+    WriteFileAtomically(path, bytes);
+}
+
 std::vector<std::filesystem::path> Profile::Backups(const std::filesystem::path& path)
 {
     std::vector<std::filesystem::path> result;
@@ -1238,18 +1266,16 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
     }
     return result;
 }
-bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_t now, bool copies) const
+std::string Profile::Serialize() const
 {
-    error.clear();
     std::string data;
-    try {
-        std::filesystem::create_directories(path.parent_path());
+    {
         json sessions = json::array();
         for (const auto& window : windows) {
             json item = {{"tabs", Encode(window.tabs)}, {"selected", window.selected}};
             if (window.pinned) item["pinned"] = window.pinned;
             for (size_t i = 0; i < std::min(window.pinned, window.pinTargets.size()); ++i)
-                item["pinTargets"].push_back(WebActionURL(window.pinTargets[i]));
+                item["pinTargets"].push_back(SyncAuthorizationURL(window.pinTargets[i]) ? "" : WebActionURL(window.pinTargets[i]));
             if (std::any_of(window.containers.begin(), window.containers.end(), [](uint32_t container) { return container != 0; }))
                 item["containers"] = window.containers;
             if (!window.groups.empty()) {
@@ -1393,17 +1419,29 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             // Without indentation: a third smaller (history is most of it),
             // written in full on every save (#218).
             {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump();
-        // Keep just one history row in the JSON tree at a time. The rest
-        // of the object is already encoded, including its closing brace.
-        data.pop_back();
-        data += R"(,"history":[)";
-        for (const auto& page : history) {
-            if (&page != &history.front()) data += ',';
-            data += EncodePage(page).dump();
-            if (data.size() > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
-        }
-        data += "]}";
+    }
+    // Keep just one history row in the JSON tree at a time. The rest
+    // of the object is already encoded, including its closing brace.
+    data.pop_back();
+    if (!syncReceipt.empty()) data += R"(,"syncReceipt":)" + json(syncReceipt).dump();
+    data += R"(,"history":[)";
+    for (const auto& page : history) {
+        if (&page != &history.front()) data += ',';
+        data += EncodePage(page).dump();
         if (data.size() > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
+    }
+    data += "]}";
+    if (data.size() > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
+    return data;
+}
+
+bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_t now, bool copies) const
+{
+    error.clear();
+    std::string data;
+    try {
+        std::filesystem::create_directories(path.parent_path());
+        data = Serialize();
         // The file this one replaces stays as the newest copy (#93).
         if (!copies) {
             WriteFileAtomically(path, data);
@@ -1436,6 +1474,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
 }
 static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros, bool download = false, uint32_t transition = 0, int64_t referrer = 0)
 {
+    if (SyncAuthorizationURL(page.url)) return false;
     if (download) transition = 7;
     const bool counts = transition != 4 && transition != 7 && transition != 8 && transition != 9;
     if (page.url.rfind("https://", 0) != 0 && page.url.rfind("http://", 0) != 0) return false;

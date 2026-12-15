@@ -8,7 +8,8 @@ find_package(Threads REQUIRED)
 file(STRINGS ${CMAKE_SOURCE_DIR}/vendor/cld2/sources.list SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
-add_library(summit_core src/core/Address.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
+add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/core/SyncVault.cpp src/core/SyncRecords.cpp src/core/SyncTransport.cpp src/core/SyncPanel.cpp src/core/CloudSync.cpp
+    src/core/Address.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionUpdateCheck.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
@@ -20,6 +21,31 @@ target_link_libraries(summit_core PRIVATE summit_cld2)
 target_include_directories(summit_core PUBLIC src vendor)
 target_compile_options(summit_core PRIVATE -Wall -Wextra -Wpedantic)
 enable_testing()
+add_executable(summit_sync_vault_tests tests/SyncVaultTests.cpp)
+target_link_libraries(summit_sync_vault_tests PRIVATE summit_core)
+add_test(NAME summit_sync_vault COMMAND summit_sync_vault_tests)
+add_executable(summit_sync_record_tests tests/SyncRecordsTests.cpp)
+target_link_libraries(summit_sync_record_tests PRIVATE summit_core)
+add_test(NAME summit_sync_records COMMAND summit_sync_record_tests)
+add_executable(summit_sync_panel_tests tests/SyncPanelTests.cpp)
+target_link_libraries(summit_sync_panel_tests PRIVATE summit_core)
+add_test(NAME summit_sync_panel COMMAND summit_sync_panel_tests)
+add_executable(summit_saved_detail_tests tests/SavedDetailsTests.cpp src/ui/PageScripts.cpp)
+target_link_libraries(summit_saved_detail_tests PRIVATE summit_core)
+add_test(NAME summit_saved_details COMMAND summit_saved_detail_tests)
+find_program(SUMMIT_NODE node)
+if(SUMMIT_NODE)
+    add_test(NAME summit_saved_details_focus COMMAND ${SUMMIT_NODE}
+        ${CMAKE_SOURCE_DIR}/tests/sync/focus.js $<TARGET_FILE:summit_saved_detail_tests>)
+endif()
+add_executable(summit_sync_service_tests tests/SyncServiceTests.cpp)
+target_link_libraries(summit_sync_service_tests PRIVATE summit_core)
+set(SUMMIT_SYNC_BIN "" CACHE PATH "Directory containing the test builds of summit-rclone and sync-webdav")
+if(SUMMIT_SYNC_BIN)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME summit_sync_service COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/sync/run.py
+        $<TARGET_FILE:summit_sync_service_tests> ${SUMMIT_SYNC_BIN}/summit-rclone ${SUMMIT_SYNC_BIN}/sync-webdav)
+endif()
 add_executable(summit_tests tests/CoreTests.cpp)
 target_link_libraries(summit_tests PRIVATE summit_core)
 add_test(NAME summit_core COMMAND summit_tests)
