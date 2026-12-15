@@ -383,10 +383,15 @@ private:
         auto& pixels = m_paintPixels[m_nextPixelBuffer];
         if (!pixels || pixels->size() != bytes || !pixels->unique())
             pixels = SkData::MakeUninitialized(bytes);
-        // Match the raster painter. A second scaler with different rounding
-        // can visibly change even flat colours when playback or a resize starts.
+        if (!pixels)
+            return nullptr;
+        // Both paths must agree with Skia so colours stay stable on the
+        // first frame, across resizes and when switching to a canvas.
         auto format = input.info().makeWH(size.width(), size.height());
-        if (!pixels || !input.scalePixels(SkPixmap(format, pixels->writable_data(), stride), SkSamplingOptions(SkFilterMode::kLinear)))
+        auto* dst = static_cast<uint8_t*>(pixels->writable_data());
+        if (!SummitMedia::Scale::downsample({ static_cast<const uint8_t*>(input.addr()), input.computeByteSize() },
+            input.width(), input.height(), { dst, bytes }, size.width(), size.height())
+            && !input.scalePixels(SkPixmap(format, dst, stride), SkSamplingOptions(SkFilterMode::kLinear)))
             return nullptr;
         return SkImages::RasterFromData(format, pixels, stride);
     }

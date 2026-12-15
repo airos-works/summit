@@ -295,6 +295,23 @@ Here, NVDEC saved about 81% of the CPU time over both passes. Starting
 the device cost about 300 ms on the first frame. Use the playback tests
 above to measure what reaches the screen under a given workload.
 
+**ScaleTests.exe** checks the video worker's output against the bundled
+Skia implementation, byte for byte. It also checks fallback for CPUs
+without SSSE3, unsupported sizes and short buffers. Run
+`ScaleTests.exe --bench` to time the scaling step separately from
+decoding and drawing. The test alternates the order of the two paths
+and reports the median of seven batches of twelve frames.
+
+| QEMU guest | Frame conversion | Skia | Video worker |
+| --- | --- | ---: | ---: |
+| Windows 11 | 1080p to 720p | 5.03 ms | 3.36 ms |
+| Windows 11 | 2160p to 1080p | 12.84 ms | 7.94 ms |
+| Windows 10, AVX2, FMA and BMI2 disabled | 1080p to 720p | 19.63 ms | 4.37 ms |
+| Windows 10, AVX2, FMA and BMI2 disabled | 2160p to 1080p | 39.16 ms | 10.07 ms |
+
+These are sample timings on a shared build host. The normal CI test
+checks pixel equality without setting a timing threshold.
+
 **UpdateTests.exe** and **SignatureTests.exe** exercise the shared release
 logic on Windows. **HistoryTests.exe** checks filtering and pagination
 with 122,000 visits. **ProfileTests.exe** checks Unicode paths, atomic file

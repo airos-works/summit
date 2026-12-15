@@ -55,6 +55,14 @@ target_include_directories(ContextBench PRIVATE "${HEADERS}" "${ENGINE}/JavaScri
 target_link_libraries(ContextBench PRIVATE "${ENGINE}/lib/WebKit2.lib" "${ENGINE}/lib/JavaScriptCore.lib")
 set(media "${ENGINE}/../media/prefix")
 set(platform "${root}/engine/windows/platform")
+# Guard the video worker's SIMD output against rounding changes when Skia moves.
+add_executable(ScaleTests "${root}/tests/windows/ScaleTests.cpp")
+target_include_directories(ScaleTests PRIVATE "${platform}" "${DEPS}/include" "${ENGINE}/Skia/Headers/top"
+    "${ENGINE}/Skia/Headers/mod" "${ENGINE}/../webkit/Source/ThirdParty/skia")
+target_compile_definitions(ScaleTests PRIVATE SK_R32_SHIFT=16 SK_RELEASE "SK_TRIVIAL_ABI=[[clang::trivial_abi]]")
+target_link_directories(ScaleTests PRIVATE "${DEPS}/lib")
+target_link_libraries(ScaleTests PRIVATE "${ENGINE}/lib/Skia.lib" libyuv dwrite d3d11 dxgi opengl32 usp10
+    icuuc harfbuzz libpng16 jpeg libwebp libwebpdemux zlib)
 add_library(summit_trust STATIC "${platform}/WindowsTrust.cpp")
 target_include_directories(summit_trust PUBLIC "${platform}" "${DEPS}/include")
 target_link_libraries(summit_trust PUBLIC crypt32 "${DEPS}/lib/libcrypto.lib" "${DEPS}/lib/libssl.lib" "${DEPS}/lib/libcurl.lib")

@@ -62,7 +62,7 @@ mv "$work/$installer" "$work/SHA256SUMS" "$destination/"
 # Test these against the installed DLLs on the Windows job. Only the
 # installer and source archives go to the release.
 mkdir -p "$destination/Tests"
-cp "$root/app/"{Profile,History,Update,Signature,CompactHeap}Tests.exe "$destination/Tests/"
+cp "$root/app/"{Profile,History,Update,Signature,CompactHeap,Scale}Tests.exe "$destination/Tests/"
 # Unmodified upstream tarballs and the configure command accompany the DLLs.
 cp "$root/media/ffmpeg.tar.xz" "$destination/ffmpeg-9.1.tar.xz"
 cp "$root/media/nv.tar.gz" "$destination/nv-codec-headers-13.0.19.1.tar.gz"
