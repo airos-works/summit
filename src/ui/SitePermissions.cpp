@@ -675,7 +675,7 @@ void SitePermissionService::ShowNotification(const BMessage& message)
     notification.SetContent((title.empty() ? body : body.empty() ? title : title + "\n" + body).c_str());
     // A notification with the tag of an earlier one replaces it.
     notification.SetMessageID((tag.empty() ? "summit:" + std::to_string(identifier) : "summit:" + origin + "#" + tag).c_str());
-    if (const BBitmap* icon = fFavicons->Icon(origin + "/")) notification.SetIcon(icon);
+    if (auto icon = fFavicons->Icon(origin + "/")) notification.SetIcon(icon.get());
     // A click starts this executable with the identifier; as Summit is
     // running, the system hands the arguments to it (ArgvReceived).
     app_info info;

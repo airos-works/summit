@@ -89,7 +89,7 @@ ChromeColors ChromeColorsFor(bool privateBrowsing, bool tor)
 }
 rgb_color ThemeColorFor(const BView* view, const char* key, rgb_color fallback)
 {
-#if SUMMIT_MODERN_WEBKIT
+#if SUMMIT_MODERN_WEBKIT && !defined(SUMMIT_BOOKMARK_TESTS)
     if (auto* window = view ? dynamic_cast<BrowserWindow*>(view->Window()) : nullptr)
         return window->ExtensionColor(key, fallback);
 #endif
@@ -1441,7 +1441,7 @@ void TabStrip::DrawHaiku(BRect update)
         if (fTabs[i].loading && !fTabs[i].icon) {
             SetHighColor(Mix(text, base, 0.35f));
             FillEllipse(icon + BPoint(7.5f, 7.5f), 2.5f, 2.5f);
-        } else DrawSiteIcon(this, fTabs[i].icon, icon);
+        } else DrawSiteIcon(this, fTabs[i].icon.get(), icon);
         if (fTabs[i].loading && fTabs[i].icon) {
             SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
             FillEllipse(icon + BPoint(15, 15), 2.5f, 2.5f);
@@ -1531,7 +1531,7 @@ void TabStrip::DrawSafari(BRect)
         TruncateString(&text, B_TRUNCATE_END, std::max(0.0f, rect.right - (CloseShown(i) ? 30 : 8) - textLeft));
         const BPoint icon(rect.left + 9, rect.top + std::floor((rect.Height() - 15) / 2));
         if (fTabs[i].loading && !fTabs[i].icon) FillEllipse(icon + BPoint(7.5f, 7.5f), 2.5f, 2.5f);
-        else DrawSiteIcon(this, fTabs[i].icon, icon);
+        else DrawSiteIcon(this, fTabs[i].icon.get(), icon);
         if (fTabs[i].loading && fTabs[i].icon) {
             // A loading page keeps its icon, with a dot on its corner.
             SetHighColor(44, 125, 104);
@@ -2092,7 +2092,7 @@ void AddBookmarkItems(BMenu* menu, std::shared_ptr<const BookmarkButton> root, c
             open->AddInt64("query_parent", child.queryParent);
             open->AddUInt32("query_section", child.querySection);
         }
-        auto* item = NewPageMenuItem(BookmarkLabel(child).c_str(), open, child.menuIcon);
+        auto* item = NewPageMenuItem(BookmarkLabel(child).c_str(), open, child.icon);
         item->SetTarget(target);
         menu->AddItem(item);
         bookmarks = bookmarks || (!IsBookmarkletURL(child.url) && !IsBookmarkQueryURL(child.url));
@@ -2234,7 +2234,7 @@ void BookmarksBar::Draw(BRect update)
         }
         const BPoint iconAt(rect.left + 8, std::floor(rect.top + (rect.Height() - 15) / 2));
         if (items[i].folder) DrawFolderIcon(this, iconAt, ink, haiku);
-        else DrawSiteIcon(this, items[i].icon, iconAt);
+        else DrawSiteIcon(this, items[i].icon.get(), iconAt);
         if (items[i].title.empty()) continue;
         BString title(items[i].title.c_str());
         TruncateString(&title, B_TRUNCATE_END, 150);

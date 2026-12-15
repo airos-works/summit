@@ -901,9 +901,8 @@ private:
     // Tells the window's observers (the Deskbar watches it with
     // BHandler::StartWatching) when that icon changes.
     void NoteWindowIcon();
-    const BBitmap* fNotedWindowIcon = nullptr;
-    // Site icons were stored or forgotten: a new icon can sit at a freed
-    // icon's address.
+    std::shared_ptr<const BBitmap> fNotedWindowIcon;
+    // Site icons were stored or forgotten since the last notice.
     bool fWindowIconStale = true;
     void AnnouncePointer();
 #if SUMMIT_MODERN_WEBKIT

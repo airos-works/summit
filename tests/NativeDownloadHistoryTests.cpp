@@ -3,10 +3,16 @@
 #include "core/Profile.h"
 #include "core/HistoryVisits.h"
 #include <Application.h>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <unistd.h>
+#if defined(SUMMIT_BOOKMARK_TESTS)
+// The standalone bookmark suite links no engine. Its history listeners
+// have no context and must never try to answer a save panel.
+void BWebKitContext::SetDownloadDestination(uint64, const char*) { std::abort(); }
+#endif
 using namespace summit;
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __LINE__ << ": " #x "\n"; } } while (0)

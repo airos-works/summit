@@ -2,11 +2,11 @@
 #include "core/Favicon.h"
 #include <Bitmap.h>
 #include <DataIO.h>
+#include <File.h>
 #include <TranslationUtils.h>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 #include <unistd.h>
 
 namespace summit {
@@ -89,29 +89,95 @@ std::unique_ptr<BBitmap> FaviconCache::DecodeIcon(const void* data, size_t size,
 
 FaviconCache::FaviconCache(std::filesystem::path directory, bool persistent)
     : fDirectory(std::move(directory)), fPersistent(persistent) { }
-FaviconCache::~FaviconCache() = default;
 
-FaviconCache::Entry* FaviconCache::Load(const std::string& key)
+size_t FaviconCache::Entry::Bytes() const
 {
-    if (key.empty()) return nullptr;
-    auto [found, inserted] = fEntries.try_emplace(key);
-    if (!inserted) return found->second.get();
-    std::ifstream file(fDirectory / (key + ".png"), std::ios::binary);
-    if (!file) return nullptr;
-    std::string png((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    if (png.empty() || png.size() > 256 * 1024) return nullptr;
-    auto bitmap = ToBitmap(Translate(png.data(), png.size()));
-    if (!bitmap) return nullptr;
-    found->second = std::make_unique<Entry>(Entry{std::move(bitmap), std::move(png)});
-    return found->second.get();
+    return png.capacity() + dataURL.capacity() + (bitmap ? bitmap->BitsLength() : 0);
 }
 
-FaviconCache::Entry* FaviconCache::Find(const std::string& pageURL)
+void FaviconCache::Erase(const std::string& key)
+{
+    auto it = fEntries.find(key);
+    if (it == fEntries.end()) return;
+    const auto& entry = it->second;
+    if (entry.png.empty()) fMissing.erase(entry.position);
+    else {
+        fBytes -= entry.Bytes();
+        fRecent.erase(entry.position);
+    }
+    fEntries.erase(it);
+}
+
+void FaviconCache::Trim(size_t bytes, size_t misses)
+{
+    while (fMissing.size() > misses) Erase(fMissing.back());
+    while (fRecent.size() > kIcons || fBytes > bytes) Erase(fRecent.back());
+}
+
+void FaviconCache::TrimForLowMemory()
+{
+    // Leave room for the current tabs and buttons. The views own the icons
+    // they draw, even when those icons no longer fit here.
+    Trim(256 * 1024, 0);
+}
+
+FaviconCache::Entry* FaviconCache::Remember(const std::string& key, std::string png, std::shared_ptr<const BBitmap> bitmap)
+{
+    Erase(key);
+    auto& order = png.empty() ? fMissing : fRecent;
+    order.push_front(key);
+    auto& entry = fEntries.emplace(key, Entry{order.begin(), std::move(bitmap), std::move(png), {}}).first->second;
+    const bool missing = entry.png.empty();
+    if (!missing) fBytes += entry.Bytes();
+    Trim(kBytes, kMisses);
+    return missing ? nullptr : &entry;
+}
+
+static std::string ReadIcon(const std::filesystem::path& path)
+{
+    // These are the small PNGs written by Store(). Check their size before
+    // reading, and let built-in pages use them without a trip through the
+    // Translation Kit or the app_server.
+    BFile file(path.c_str(), B_READ_ONLY);
+    off_t size;
+    if (file.InitCheck() != B_OK || file.GetSize(&size) != B_OK || size < 45 || size > 256 * 1024) return {};
+    std::string png(static_cast<size_t>(size), '\0');
+    if (file.Read(png.data(), png.size()) != size || png.compare(0, 8, "\x89PNG\r\n\x1a\n") != 0
+        || png.compare(12, 4, "IHDR") != 0 || png.compare(png.size() - 8, 4, "IEND") != 0) return {};
+    return png;
+}
+
+FaviconCache::Entry* FaviconCache::Load(const std::string& key, bool decode)
+{
+    if (key.empty()) return nullptr;
+    Entry* entry;
+    if (auto it = fEntries.find(key); it != fEntries.end()) {
+        entry = &it->second;
+        auto& order = entry->png.empty() ? fMissing : fRecent;
+        order.splice(order.begin(), order, entry->position);
+        if (entry->png.empty()) return nullptr;
+    } else {
+        entry = Remember(key, ReadIcon(fDirectory / (key + ".png")));
+        if (!entry) return nullptr;
+    }
+    if (decode && !entry->bitmap) {
+        auto image = Translate(entry->png.data(), entry->png.size());
+        if (image.width > 32 || image.height > 32) image = ScaleImage(image, 32);
+        entry->bitmap = ToBitmap(image);
+        if (!entry->bitmap) return Remember(key, {});
+        fBytes += entry->bitmap->BitsLength();
+        Trim(kBytes, kMisses);
+    }
+    return entry;
+}
+
+FaviconCache::Entry* FaviconCache::Find(const std::string& pageURL, bool decode)
 {
     const auto key = FaviconKey(pageURL);
-    if (auto* entry = Load(key)) return entry;
+    if (key.empty()) return nullptr;
+    if (auto* entry = Load(key, decode)) return entry;
     // www.example.com and example.com are nearly always the same site.
-    return Load(key.rfind("www.", 0) == 0 ? key.substr(4) : key.empty() ? key : "www." + key);
+    return Load(key.rfind("www.", 0) == 0 ? key.substr(4) : "www." + key, decode);
 }
 
 bool FaviconCache::Store(const std::string& pageURL, const void* data, size_t size, bool persist)
@@ -126,7 +192,7 @@ bool FaviconCache::Store(const std::string& pageURL, const void* data, size_t si
     if (auto* existing = Load(key); existing && existing->png == png) return false;
     ++fChanges;
     if (!fPersistent || !persist) {
-        fEntries[key] = std::make_unique<Entry>(Entry{std::move(bitmap), std::move(png)});
+        Remember(key, std::move(png), std::move(bitmap));
         return true;
     }
     std::error_code error;
@@ -139,22 +205,29 @@ bool FaviconCache::Store(const std::string& pageURL, const void* data, size_t si
         if (!file.flush()) error = std::make_error_code(std::errc::io_error);
     }
     if (error || std::rename(temporary.c_str(), path.c_str()) != 0) unlink(temporary.c_str());
-    fEntries[key] = std::make_unique<Entry>(Entry{std::move(bitmap), std::move(png)});
+    Remember(key, std::move(png), std::move(bitmap));
     return true;
 }
 
-const BBitmap* FaviconCache::Icon(const std::string& pageURL)
+std::shared_ptr<const BBitmap> FaviconCache::Icon(const std::string& pageURL)
 {
-    auto* entry = Find(pageURL);
-    return entry ? entry->bitmap.get() : nullptr;
+    auto* entry = Find(pageURL, true);
+    return entry ? entry->bitmap : nullptr;
 }
 
 std::string FaviconCache::DataURL(const std::string& pageURL)
 {
-    auto* entry = Find(pageURL);
+    auto* entry = Find(pageURL, false);
     if (!entry) return {};
-    if (entry->dataURL.empty())
-        entry->dataURL = "data:image/png;base64," + Base64(entry->png);
+    if (entry->dataURL.empty()) {
+        const auto previous = entry->Bytes();
+        constexpr std::string_view prefix = "data:image/png;base64,";
+        entry->dataURL.reserve(prefix.size() + (entry->png.size() + 2) / 3 * 4);
+        entry->dataURL = prefix;
+        entry->dataURL += Base64(entry->png);
+        fBytes += entry->Bytes() - previous;
+        Trim(kBytes, kMisses);
+    }
     return entry->dataURL;
 }
 
@@ -163,7 +236,7 @@ void FaviconCache::Forget(const std::string& pageURL)
     const auto key = FaviconKey(pageURL);
     if (key.empty()) return;
     ++fChanges;
-    fEntries.erase(key);
-    fEntries.erase(key.rfind("www.", 0) == 0 ? key.substr(4) : "www." + key);
+    Erase(key);
+    Erase(key.rfind("www.", 0) == 0 ? key.substr(4) : "www." + key);
 }
 }

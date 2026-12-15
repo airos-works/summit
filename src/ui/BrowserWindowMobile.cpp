@@ -637,7 +637,7 @@ void BrowserWindow::RefreshMobileChrome()
         for (const auto& tab : fTabs) {
             std::string title = tab.ShownTitle();
             if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New Tab" : HostOf(tab.url);
-            ui.tabBar->AddTab(tab.id, title.c_str(), tab.errorView ? nullptr : fFavicons->Icon(tab.url));
+            ui.tabBar->AddTab(tab.id, title.c_str(), tab.errorView ? nullptr : fFavicons->Icon(tab.url).get());
         }
         ui.tabBar->SetSelected(fSelected);
     }
@@ -694,7 +694,7 @@ void BrowserWindow::RefreshMobileTabs()
         for (size_t i = 0; i < cards.size(); ++i) {
             const auto& card = cards[i];
             ui.grid->AddCard(card.id, card.title.c_str(), card.picture ? fTabs[i].picture.get() : nullptr,
-                card.error ? nullptr : fFavicons->Icon(card.url));
+                card.error ? nullptr : fFavicons->Icon(card.url).get());
         }
         ui.cards = std::move(cards);
         ui.iconChanges = fFavicons->Changes();
@@ -774,7 +774,7 @@ void BrowserWindow::RefreshMobileList()
                     if (entry.id == kBookmarksBarFolder) item->SetDeleteMessage(nullptr);
                 } else {
                     auto* item = row(kBookmarkRow, entry.title.empty() ? entry.url : entry.title, HostOf(entry.url), entry.id, entry.url);
-                    if (const BBitmap* icon = fFavicons->Icon(entry.url)) item->SetIcon(icon);
+                    if (auto icon = fFavicons->Icon(entry.url)) item->SetIcon(icon.get());
                     else item->SetGlyph(B_GLYPH_GLOBE);
                 }
             }
@@ -795,7 +795,7 @@ void BrowserWindow::RefreshMobileList()
                     auto* entry = row(kReadingRow, item.title.empty() ? item.url : item.title, HostOf(item.url), 0, item.url);
                     entry->Message()->AddString("item", item.id.c_str());
                     entry->DeleteMessage()->AddString("item", item.id.c_str());
-                    if (const BBitmap* icon = fFavicons->Icon(item.url)) entry->SetIcon(icon);
+                    if (auto icon = fFavicons->Icon(item.url)) entry->SetIcon(icon.get());
                     else entry->SetGlyph(B_GLYPH_GLASSES);
                 }
             }
@@ -815,7 +815,7 @@ void BrowserWindow::RefreshMobileList()
                     day = heading;
                 }
                 auto* item = row(kHistoryRow, page.title.empty() ? page.url : page.title, HostOf(page.url), 0, page.url);
-                if (const BBitmap* icon = fFavicons->Icon(page.url)) item->SetIcon(icon);
+                if (auto icon = fFavicons->Icon(page.url)) item->SetIcon(icon.get());
                 else item->SetGlyph(B_GLYPH_CLOCK);
             }
             break;

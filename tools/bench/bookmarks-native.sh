@@ -14,13 +14,13 @@ read -r -a SUMMIT_BOOKMARK_COMPILER <<< "${CXX:-g++}"
 read -r -a SUMMIT_BOOKMARK_CPPFLAGS <<< "${CPPFLAGS:-}"
 read -r -a SUMMIT_BOOKMARK_LDFLAGS <<< "${LDFLAGS:-}"
 SUMMIT_BOOKMARK_FLAGS=(-std=c++23 -O1 -g -ffunction-sections -fdata-sections -fvisibility=hidden
-    -Wno-multichar -DSUMMIT_MODERN_WEBKIT=1 -DBUILDING_HAIKU__=1 -Isrc -Ivendor
+    -Wno-multichar -DSUMMIT_MODERN_WEBKIT=1 -DSUMMIT_BOOKMARK_TESTS=1 -DBUILDING_HAIKU__=1 -Isrc -Ivendor
     "-I${WEBKIT_INCLUDE_DIR:-/boot/system/develop/headers}")
 SUMMIT_BOOKMARK_SOURCES=()
-for SUMMIT_BOOKMARK_UNIT in Bookmarks BookmarkIO BookmarkKeywords BookmarkQueries HistoryVisits Profile Address Favicon Zoom Protocol UserAgent Spelling TranslationModels PageLanguage InternalPages DownloadHistory DownloadText; do
+for SUMMIT_BOOKMARK_UNIT in Bookmarks BookmarkIO BookmarkKeywords BookmarkQueries HistoryVisits Profile Address Favicon Zoom Protocol UserAgent Spelling TranslationModels PageLanguage InternalPages DownloadHistory DownloadText FormHistory NetworkSettings ReadingList; do
     SUMMIT_BOOKMARK_SOURCES+=("src/core/$SUMMIT_BOOKMARK_UNIT.cpp")
 done
-for SUMMIT_BOOKMARK_UNIT in Chrome BookmarkImport BookmarkEditor SharedProfile DownloadList; do
+for SUMMIT_BOOKMARK_UNIT in Chrome BookmarkImport BookmarkEditor SharedProfile DownloadList FaviconCache; do
     SUMMIT_BOOKMARK_SOURCES+=("src/ui/$SUMMIT_BOOKMARK_UNIT.cpp")
 done
 SUMMIT_BOOKMARK_OBJECTS=()

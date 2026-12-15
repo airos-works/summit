@@ -189,7 +189,7 @@ private:
 // url: the page's address, for dropping the tab on the bookmarks bar.
 enum class TabAudio { None, Playing, Muted };
 struct TabLabel {
-    int64 id; std::string title; bool loading; const BBitmap* icon = nullptr; bool capturing = false;
+    int64 id; std::string title; bool loading; std::shared_ptr<const BBitmap> icon; bool capturing = false;
     bool pinned = false; TabAudio audio = TabAudio::None; std::string url; bool dialog = false;
     // A tab of a container (Containers.h): a line of its colour under it.
     bool container = false; rgb_color containerColor = {0, 0, 0, 255}; std::string containerName;
@@ -351,12 +351,10 @@ private:
 struct BookmarkButton {
     int64 id = 0;
     std::string url, title;
-    // The bar's own buttons only; owned by the window's icon cache.
-    const BBitmap* icon = nullptr;
+    // Keep the displayed icon even if it leaves the window's cache.
+    std::shared_ptr<const BBitmap> icon;
     bool folder = false;
     std::vector<BookmarkButton> children;
-    // For the menus: a copy, as menus outlive a change of the cache.
-    std::shared_ptr<const BBitmap> menuIcon;
     bool separator = false;
     // Query results are evaluated only when their menu opens, against an
     // immutable copy of the current profile. No derived nodes are saved.

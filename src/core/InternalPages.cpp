@@ -135,7 +135,14 @@ public:
         page += title;
         page += "</title>\n";
         page += kStyle;
-        if (!fIconStyles.empty()) page += "<style>\n" + fIconStyles + "</style>\n";
+        if (!fIconStyles.empty()) {
+            // Thousands of distinct icons can make the stylesheet several
+            // MiB. Append it once, leaving space for the rows and policy.
+            page.reserve(page.size() + fIconStyles.size() + fBody.size() + 2048);
+            page += "<style>\n";
+            page += fIconStyles;
+            page += "</style>\n";
+        }
         page += "<main>\n<header><h1>";
         page += title;
         page += "</h1>";
@@ -156,10 +163,17 @@ public:
     {
         std::string image = fIcons ? fIcons(url) : std::string();
         // Only data: images are emitted, so a page cannot be made to load anything.
-        if (image.rfind("data:image/", 0) == 0 && image.find_first_of("\"'()\\<>") == std::string::npos) {
-            auto [found, inserted] = fIconClasses.try_emplace(image, fIconClasses.size());
-            if (inserted)
-                fIconStyles += ".i" + std::to_string(found->second) + "{background-image:url(" + image + ")}\n";
+        // Data URLs are often several KiB. Scan for each of these few
+        // delimiters with memchr instead of searching the set per byte.
+        constexpr std::string_view delimiters = "\"'()\\<>";
+        if (image.rfind("data:image/", 0) == 0 && std::none_of(delimiters.begin(), delimiters.end(),
+            [&](char c) { return image.find(c) != std::string::npos; })) {
+            auto [found, inserted] = fIconClasses.try_emplace(std::move(image), fIconClasses.size());
+            if (inserted) {
+                fIconStyles += ".i" + std::to_string(found->second) + "{background-image:url(";
+                fIconStyles += found->first;
+                fIconStyles += ")}\n";
+            }
             return "<span class=\"icon i" + std::to_string(found->second) + "\"></span>";
         }
         auto host = FaviconKey(url);

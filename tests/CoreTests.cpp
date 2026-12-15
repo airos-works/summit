@@ -413,6 +413,11 @@ int main()
     CHECK(html.find("href=\"https://b.example/\"") != std::string::npos && html.find(">14:59<") != std::string::npos);
     CHECK(html.find(".i0{background-image:url(data:image/png;base64,QUJD)}") != std::string::npos);
     CHECK(html.find("icon letter\">B<") != std::string::npos);
+    for (char delimiter : std::string("\"'()\\<>")) {
+        const auto invalid = "data:image/png;base64," + std::string(5600, 'A') + delimiter;
+        const auto page = RenderHistoryPage(visits, now, [&](const std::string&) { return invalid; });
+        CHECK(page.find("background-image:url(") == std::string::npos);
+    }
     CHECK(RenderHistoryPage({}, now, nullptr).find("Pages you visit") != std::string::npos);
     // A page visited on three days is under each of them, and a time range
     // can be forgotten.

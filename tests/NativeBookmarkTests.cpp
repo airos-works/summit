@@ -1,11 +1,13 @@
 #include "core/Bookmarks.h"
 #include "core/BookmarkQueries.h"
+#include "core/Favicon.h"
 #include "core/Profile.h"
 #include "core/HistoryVisits.h"
 #include <dlfcn.h>
 #include "ui/BookmarkImport.h"
 #include "ui/BookmarkEditor.h"
 #include "ui/Chrome.h"
+#include "ui/FaviconCache.h"
 #include "ui/Messages.h"
 #include "ui/SharedProfile.h"
 #include <Application.h>
@@ -61,6 +63,55 @@ std::shared_ptr<BookmarkButton> Snapshot()
     page.url = "https://example.com/";
     root->children = {separator, page, separator};
     return root;
+}
+
+void TestIcons(const std::filesystem::path& directory, BookmarkButton& button)
+{
+    FaviconCache first(directory), second(directory), privateWindow(directory, false);
+    const std::string page = "https://example.com/";
+    const std::string www = "https://www.example.com/";
+    Image image{32, 32, std::vector<uint8_t>(32 * 32 * 4, 255)};
+    const auto white = EncodePNG(image);
+    for (size_t i = 0; i < image.rgba.size(); i += 4) image.rgba[i] = image.rgba[i + 1] = 0;
+    const auto blue = EncodePNG(image);
+    auto store = [&](FaviconCache& cache, const std::string& url, const std::string& png, bool persist = true) {
+        return cache.Store(url, png.data(), png.size(), persist);
+    };
+    Check(second.DataURL(www).empty(), "empty disk caches the host and www miss");
+    Check(store(first, page, blue) && !store(first, page, blue), "only changed icons are stored");
+    Check(second.DataURL(www).empty(), "a cached miss avoids a second disk read");
+    second.Forget(page);
+    const auto data = "data:image/png;base64," + Base64(blue);
+    Check(second.DataURL(www) == data && second.DataURL(page) == data, "forget invalidates both names for built-in pages");
+    button.icon = second.Icon(www);
+    TabLabel tab{1, "Example", false, second.Icon(page)};
+    Check(button.icon && tab.icon == button.icon, "tab and button share the decoded icon");
+    Check(privateWindow.DataURL(page) == data && store(privateWindow, page, white)
+        && store(first, page, white, false) && FaviconCache(directory).DataURL(page) == data,
+        "private and off-the-record changes leave the saved icon alone");
+    FaviconCache otherWindow(directory);
+    Check(store(otherWindow, page, white), "other window saves a replacement");
+    second.Forget(www);
+    Check(second.DataURL(page) != data && second.Icon(page) != button.icon,
+        "both representations reload when the www variant changes");
+    std::weak_ptr<const BBitmap> old = second.Icon(page);
+    bool complete = true;
+    for (int i = 0; i < 520; ++i) {
+        const auto key = "site" + std::to_string(i) + ".test";
+        std::ofstream(directory / (key + ".png"), std::ios::binary) << blue;
+        if (second.DataURL("https://" + key) != data) complete = false;
+    }
+    Check(complete && old.expired(), "a full cache evicts old icons and keeps serving new hosts");
+    Check(!second.Icon("https://missing.test"), "fresh host missed");
+    std::ofstream(directory / "missing.test.png", std::ios::binary) << blue;
+    for (int i = 0; i < 160; ++i) second.DataURL("https://missing" + std::to_string(i) + ".test");
+    Check(second.DataURL("https://missing.test") == data, "negative entries also age out");
+    old = second.Icon(page);
+    for (int i = 0; i < 60; ++i) second.DataURL("https://site" + std::to_string(i) + ".test");
+    Check(!old.expired(), "recent native icon stays cached");
+    second.TrimForLowMemory();
+    Check(old.expired() && tab.icon && tab.icon->InitCheck() == B_OK && tab.icon->BitsLength() == 4096,
+        "low memory drops old entries without invalidating a displayed bitmap");
 }
 class TestWindow final : public BWindow {
 public:
@@ -187,6 +238,7 @@ public:
         editor->Run();
 
         auto snapshot = Snapshot();
+        TestIcons(fDirectory / "Favicons", snapshot->children[1]);
         BMenu menu("Bookmarks");
         AddBookmarkItems(&menu, snapshot, *snapshot, BMessenger(this));
         Check(menu.CountItems() == 5, "menu includes ordered separators, bookmark and Open All");
@@ -555,6 +607,10 @@ public:
         const int32 stride = bitmap.BytesPerRow() / 4;
         Check(pixels[10 * stride + 11] != pixels[10 * stride + 8], "toolbar separator draws a vertical line");
         Check(pixels[4 * stride + 11] == pixels[4 * stride + 8], "toolbar separator leaves space above the line");
+        // The 32-pixel icon is filtered down to 16 pixels by the app_server.
+        const auto blue = pixels[13 * stride + 35];
+        Check((blue & 0xff) >= 248 && ((blue >> 8) & 0xff) <= 7 && ((blue >> 16) & 0xff) <= 7,
+            "toolbar still paints the blue icon after cache destruction");
         bitmap.Unlock();
         fWindow = BMessenger(new TestWindow);
         fStarted = system_time();

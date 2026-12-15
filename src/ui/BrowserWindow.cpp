@@ -2679,8 +2679,6 @@ BrowserWindow::Tab* BrowserWindow::LeastRecentlyUsedTab()
 
 void BrowserWindow::UnloadTabsIfMemoryIsLow()
 {
-    // Preferences › Browsing can turn this off.
-    if (!fShared->Read([](const Profile& profile) { return profile.unloadWhenMemoryIsLow; })) return;
     // Low: less than a tenth of the memory, and at least 512 MiB, is left.
     // SUMMIT_UNLOAD_BELOW_MIB and SUMMIT_UNLOAD_AFTER_S change the limit and
     // how long a tab must have been behind (default five minutes); 0 for
@@ -2700,7 +2698,9 @@ void BrowserWindow::UnloadTabsIfMemoryIsLow()
     const int64 available = static_cast<int64>(info.max_pages - std::min(info.used_pages, info.max_pages)) * B_PAGE_SIZE;
     const int64 below = setting("SUMMIT_UNLOAD_BELOW_MIB", std::max<int64>(512, total / 10 / (1024 * 1024))) * 1024 * 1024;
     const int64 after = setting("SUMMIT_UNLOAD_AFTER_S", 300) * 1000000;
-    if (below <= 0 || after <= 0) return;
+    // Reclaim cached icons even if Preferences disables unloading tabs.
+    if (available < below) fFavicons->TrimForLowMemory();
+    if (below <= 0 || after <= 0 || !fShared->Read([](const Profile& profile) { return profile.unloadWhenMemoryIsLow; })) return;
     if (available >= below) {
         // This one reads every candidate process's areas: every 30 s will do.
         if (system_time() - fLastBloatedTabCheck >= 30000000) {
@@ -3642,7 +3642,7 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
             row.title = "Switch to " + page.label + " · " + row.title;
             row.url.clear(); // Selection uses the tab ID. Never preconnect.
         }
-        if (const BBitmap* icon = fFavicons->Icon(page.url)) row.icon = std::make_shared<BBitmap>(icon);
+        row.icon = fFavicons->Icon(page.url);
         rows.push_back(std::move(row));
     }
     if (!keyword && !fTor && address.search) {
@@ -6127,9 +6127,9 @@ void BrowserWindow::RebuildDynamicMenus()
             if (icons >= 600) return;
             if (child.separator) continue;
             if (child.folder) addIcons(child);
-            else if (const BBitmap* icon = fFavicons->Icon(child.url)) {
-                child.menuIcon = std::make_shared<const BBitmap>(icon);
-                ++icons;
+            else {
+                child.icon = fFavicons->Icon(child.url);
+                if (child.icon) ++icons;
             }
         }
     };
@@ -6677,7 +6677,7 @@ status_t BrowserWindow::GetSupportedSuites(BMessage* data)
 void BrowserWindow::AddWindowIcon(BMessage& message)
 {
     auto* tab = ActiveTab();
-    const BBitmap* icon = tab ? fFavicons->Icon(tab->url) : nullptr;
+    auto icon = tab ? fFavicons->Icon(tab->url) : nullptr;
     BMessage archive;
     if (icon && icon->Archive(&archive) == B_OK)
         message.AddMessage("result", &archive);
@@ -6686,7 +6686,7 @@ void BrowserWindow::AddWindowIcon(BMessage& message)
 void BrowserWindow::NoteWindowIcon()
 {
     auto* tab = ActiveTab();
-    const BBitmap* icon = tab ? fFavicons->Icon(tab->url) : nullptr;
+    auto icon = tab ? fFavicons->Icon(tab->url) : nullptr;
     if (icon == fNotedWindowIcon && !fWindowIconStale)
         return;
     fNotedWindowIcon = icon;

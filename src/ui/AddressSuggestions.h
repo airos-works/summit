@@ -21,8 +21,8 @@ struct SuggestionRow {
     std::string url;
     // What the address field shows while the row is selected with the arrow keys.
     std::string fill;
-    // The site's icon (copied), or null.
-    std::shared_ptr<BBitmap> icon;
+    // The site's icon, or null.
+    std::shared_ptr<const BBitmap> icon;
     // An extension's suggestion (Kind::Extension, omnibox): the title in
     // styled runs (OmniboxMarkup), the text onInputEntered gets, and whether
     // Shift+Delete removes it (onDeleteSuggestion).
