@@ -1709,8 +1709,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         respond("B_OK", if (created != 0L) listOf(created) else emptyList())
       }
       BrowserCodes.BROWSER_CLOSE_TABS -> {
-        pageTabs.forEach { browser.close(it, clearHighlightsOnActiveClose = fields.bool("clear_highlights_on_active_close")) }
-        syncTabs()
+        browser.closeTabs(pageTabs, clearHighlightsOnActiveClose = fields.bool("clear_highlights_on_active_close"))
         respond("B_OK")
       }
       BrowserCodes.BROWSER_ACTIVATE_TAB -> {
@@ -1789,8 +1788,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         val windowTabs = browser.tabs.filter { window != WINDOW && it.windowTarget == window && accessible(it) }
         if (windowTabs.isEmpty()) respond("B_NOT_ALLOWED", error = "Extensions cannot close the last browser window.")
         else {
-          windowTabs.forEach { browser.close(it) }
-          syncTabs()
+          browser.closeTabs(windowTabs)
           respond("B_OK")
         }
       }

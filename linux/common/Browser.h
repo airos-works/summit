@@ -510,6 +510,7 @@ public:
     void selectAfterRemoval(Tab& fallback);
     void select(Tab&, const std::set<Tab*>& highlighted = {});
     void close(Tab&, bool clearHighlightsOnActiveClose = false);
+    void closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnActiveClose = false);
     void move(Tab&, size_t index);
     // Goes where the address field's text says: an address, a bookmark keyword or a search.
     void go(const std::string& text, Tab* tab = nullptr);

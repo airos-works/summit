@@ -400,95 +400,112 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
 
 void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
 {
-    auto index = indexOf(tab);
-    if (!index || fRemoving == &tab)
-        return;
-    // A tab the person or an extension closed (not its window's last tabs
-    // as the window goes): sessions.getRecentlyClosed.
-    if (!tab.unrecorded() && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty())
-        fBrowser->recordClosed({ summit::PageRecord { tab.restorableURL(), tab.fTitle } }, false, *index);
-    bool wasSelected = fSelected == &tab;
-    // A closed tile's neighbour is focused (#336).
-    Tab* neighbour = tilingOf(tab) ? dropTile(tab) : nullptr;
-    if (fDelegate) {
-        fRemoving = &tab;
-        fDelegate->tabRemoving(tab);
-        fRemoving = nullptr;
-    }
-    if (fBrowser->fFeeds)
-        fBrowser->fFeeds->tabRemoved(tab);
-    if (fBrowser->fTranslation)
-        fBrowser->fTranslation->tabRemoved(tab);
-    if (fBrowser->fElementPicker)
-        fBrowser->fElementPicker->tabRemoved(tab);
-    if (fBrowser->fPictureInPicture)
-        fBrowser->fPictureInPicture->tabRemoved(tab);
-    fBrowser->destroyPage(tab, false);
-    auto owned = std::move(fTabs[*index]);
-    fTabs.erase(fTabs.begin() + *index);
-    if (wasSelected) {
-        fSelected = nullptr;
-        if (!fTabs.empty()) {
-            // The tab to the right, as other browsers do, or else the last.
-            // A tab its opener made goes back to the opener.
-            // An extension's successor (Firefox's successorTabId) first.
-            Tab* next = neighbour;
-            if (!next && owned->fSuccessor)
-                next = find(owned->fSuccessor);
-            if (!next && owned->fOpenerId)
-                next = find(owned->fOpenerId);
-            if (!next)
-                next = fTabs[std::min(*index, fTabs.size() - 1)].get();
-            if (clearHighlightsOnActiveClose)
-                select(*next);
-            else
-                selectAfterRemoval(*next);
+    closeTabs({ tab.id() }, clearHighlightsOnActiveClose);
+}
+
+void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnActiveClose)
+{
+    // Keep IDs, not page pointers: the neighbour, successor or opener can
+    // itself be in this batch. Choose once all the removals are finished.
+    bool removed = false, grouped = false, tiled = false;
+    std::optional<size_t> selectedIndex;
+    uint64_t neighbour = 0, successor = 0, opener = 0;
+    for (uint64_t id : ids) {
+        auto position = std::find_if(fTabs.rbegin(), fTabs.rend(), [id](const auto& tab) { return tab->id() == id; });
+        if (position == fTabs.rend() || position->get() == fRemoving)
+            continue;
+        size_t index = std::distance(fTabs.begin(), position.base()) - 1;
+        Tab& tab = **position;
+        // A whole closing window already has a single sessions record.
+        if (!tab.unrecorded() && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty())
+            fBrowser->recordClosed({ summit::PageRecord { tab.restorableURL(), tab.fTitle } }, false, index);
+        Tab* tile = dropTile(tab);
+        tiled |= tile != nullptr;
+        grouped |= tab.fGroup != 0;
+        if (fDelegate) {
+            fRemoving = &tab;
+            fDelegate->tabRemoving(tab);
+            fRemoving = nullptr;
         }
+        if (fBrowser->fFeeds)
+            fBrowser->fFeeds->tabRemoved(tab);
+        if (fBrowser->fTranslation)
+            fBrowser->fTranslation->tabRemoved(tab);
+        if (fBrowser->fElementPicker)
+            fBrowser->fElementPicker->tabRemoved(tab);
+        if (fBrowser->fPictureInPicture)
+            fBrowser->fPictureInPicture->tabRemoved(tab);
+        fBrowser->destroyPage(tab, false);
+        if (fSelected == &tab) {
+            fSelected = nullptr;
+            selectedIndex = index;
+            neighbour = tile ? tile->id() : 0;
+            successor = tab.fSuccessor;
+            opener = tab.fOpenerId;
+        } else if (selectedIndex && index < *selectedIndex)
+            --*selectedIndex;
+        fTabs.erase(fTabs.begin() + index);
+        removed = true;
     }
-    const bool grouped = owned->fGroup;
-    owned.reset();
+    if (!removed)
+        return;
+    if (selectedIndex && !fTabs.empty()) {
+        Tab* next = neighbour ? find(neighbour) : nullptr;
+        if (!next && successor)
+            next = find(successor);
+        if (!next && opener)
+            next = find(opener);
+        if (!next)
+            next = fTabs[std::min(*selectedIndex, fTabs.size() - 1)].get();
+        if (clearHighlightsOnActiveClose)
+            select(*next);
+        else
+            selectAfterRemoval(*next);
+    }
     if (grouped)
         normalizeGroups();
-    if (neighbour && fDelegate)
+    if (tiled && fDelegate)
         fDelegate->tilingChanged();
-    fBrowser->tabsChanged();
-    if (fTabs.empty() && !fClosing && fDelegate)
+    if (!fClosing) {
+        fBrowser->tabsChanged();
+        fBrowser->saveSoon();
+    }
+    if (fTabs.empty() && fDelegate)
         fDelegate->requestClose();
-    fBrowser->saveSoon();
 }
 
 void Window::closeAll()
 {
+    std::vector<uint64_t> closing;
+    closing.reserve(fTabs.size());
+    for (auto it = fTabs.rbegin(); it != fTabs.rend(); ++it)
+        closing.push_back((*it)->id());
     fClosing = true;
-    while (!fTabs.empty())
-        close(*fTabs.back());
+    closeTabs(closing);
     fClosing = false;
 }
 
 void Window::closeOtherTabs(Tab& keep)
 {
-    std::vector<Tab*> others;
+    std::vector<uint64_t> others;
     for (const auto& tab : fTabs) {
         if (tab.get() != &keep)
-            others.push_back(tab.get());
+            others.push_back(tab->id());
     }
-    select(keep);
-    for (auto* tab : others)
-        close(*tab);
+    closeTabs(others, true);
 }
 
 void Window::closeTabsToRight(Tab& tab)
 {
-    std::vector<Tab*> right;
+    std::vector<uint64_t> right;
     bool after = false;
     for (const auto& candidate : fTabs) {
         if (after)
-            right.push_back(candidate.get());
+            right.push_back(candidate->id());
         if (candidate.get() == &tab)
             after = true;
     }
-    for (auto* closing : right)
-        close(*closing);
+    closeTabs(right);
 }
 
 void Window::setType(const std::string& type)
@@ -756,9 +773,7 @@ void Window::closeGroup(int64_t id)
     for (auto& tab : fTabs)
         if (tab->fGroup == id)
             closing.push_back(tab->id());
-    for (uint64_t tab : closing)
-        if (Tab* found = find(tab))
-            close(*found);
+    closeTabs(closing);
 }
 
 Tab* Window::newTabInGroup(int64_t id)
@@ -1875,13 +1890,12 @@ void Browser::containersChanged(const std::string& event, uint32_t container)
     if (event == "removed") {
         // Firefox closes a removed container's tabs; its data went with it.
         for (auto& window : windows()) {
-            std::vector<Tab*> closing;
+            std::vector<uint64_t> closing;
             for (auto& tab : window->tabs()) {
                 if (tab->fContainer == container && !tab->fPrivate)
-                    closing.push_back(tab.get());
+                    closing.push_back(tab->id());
             }
-            for (Tab* tab : closing)
-                window->close(*tab);
+            window->closeTabs(closing);
         }
         if (auto found = fContainerSessions.find(container); found != fContainerSessions.end()) {
             webkit_summit_extensions_attach_container_session(found->second, FALSE);
@@ -2374,6 +2388,8 @@ void Browser::closeWindow(Window& window)
         endPrivateBrowsing();
     if (std::none_of(fWindows.begin(), fWindows.end(), [](auto& w) { return w->isTor(); }))
         endTorBrowsing();
+    if (!fWindows.empty() && !fQuitting)
+        tabsChanged();
     if (!lastNormal && !fQuitting)
         saveSoon();
 }

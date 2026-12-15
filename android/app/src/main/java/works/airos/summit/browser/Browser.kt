@@ -446,13 +446,17 @@ class Browser private constructor(private val appContext: Context) {
     return tabs.filter { it.private == tab.private && it.tor == tab.tor && it.extensionWindow == tab.extensionWindow }
   }
 
-  fun select(tab: Tab, highlighted: Set<Tab> = emptySet(), focusWindow: Boolean = true) {
+  private fun markActive(tab: Tab, highlighted: Set<Tab>) {
     for (candidate in tabs) {
       if (candidate.private == tab.private && candidate.extensionWindow == tab.extensionWindow) {
         candidate.activeInWindow = candidate === tab
         candidate.highlighted = candidate !== tab && candidate in highlighted
       }
     }
+  }
+
+  fun select(tab: Tab, highlighted: Set<Tab> = emptySet(), focusWindow: Boolean = true) {
+    markActive(tab, highlighted)
     if (!focusWindow && selected?.let { it.private != tab.private || it.extensionWindow != tab.extensionWindow } == true) return
     showToolbars()
     val previous = selected
@@ -465,43 +469,49 @@ class Browser private constructor(private val appContext: Context) {
     show(tab)
   }
 
-  fun close(tab: Tab, save: Boolean = true, clearHighlightsOnActiveClose: Boolean = false) {
-    val index = tabs.indexOf(tab)
-    if (index < 0) return
-    // chrome.sessions' recently closed tabs.
-    if (!tab.private) extensions.tabClosed(tab, tabs.filter { !it.private }.indexOf(tab))
-    if (view?.page === tab.page && tab.page != null) view?.setPage(null)
-    destroyPage(tab, keepState = false)
-    tabs.removeAt(index)
-    notifications.closeFor(tab.id)
-    Uploads.release(appContext, tab.id)
-    if (selected === tab || tab.activeInWindow) {
-      val wasVisible = selected === tab
-      if (wasVisible) selected = null
-      // The neighbour of the same kind, as Chrome does.
-      val sameKind = tabs.filter { it.private == tab.private && it.tor == tab.tor }
-      // An extension's successor (Firefox's successorTabId) first.
-      val sameWindow = sameKind.filter { it.extensionWindow == tab.extensionWindow }
-      val highlighted = if (clearHighlightsOnActiveClose) emptyList() else sameWindow.filter { it.highlighted }
-      val next = highlighted.firstOrNull() ?: sameWindow.firstOrNull { tab.successorId != 0L && it.id == tab.successorId }
-        ?: sameWindow.firstOrNull { tabs.indexOf(it) >= index } ?: sameWindow.lastOrNull()
-      if (next != null) select(next, highlighted.toSet(), focusWindow = wasVisible)
-      else if (wasVisible) {
-        val previous = sameKind.firstOrNull { it.activeInWindow } ?: sameKind.lastOrNull() ?: tabs.lastOrNull()
-        if (previous == null) newTab(homeUrl())
-        else select(previous, tabs.filter { it.highlighted }.toSet())
+  fun close(tab: Tab) = closeTabs(listOf(tab))
+
+  fun closeAll(private: Boolean) = closeTabs(tabs.filter { it.private == private })
+
+  fun closeTabs(requested: List<Tab>, clearHighlightsOnActiveClose: Boolean = false) {
+    val before = tabs.toList()
+    val visible = selected
+    val closing = requested.toSet()
+    var save = false
+    for (tab in closing) {
+      val index = tabs.indexOf(tab)
+      if (index < 0) continue
+      // Keep the order and the index at the time of each removal for chrome.sessions.
+      if (!tab.private) {
+        extensions.tabClosed(tab, tabs.subList(0, index).count { !it.private })
+        save = true
       }
+      if (view?.page === tab.page && tab.live) view?.setPage(null)
+      destroyPage(tab, keepState = false)
+      tabs.removeAt(index)
+      if (tab === visible) selected = null
+      notifications.closeFor(tab.id)
+      Uploads.release(appContext, tab.id)
+    }
+    if (tabs.size == before.size) return
+
+    // Background windows get an active tab without showing it or loading its page.
+    val highlighted = if (clearHighlightsOnActiveClose) emptySet() else tabs.filter { it.highlighted }.toSet()
+    for (tab in closing) {
+      if (tab !== visible && tab.activeInWindow)
+        successorAfterClose(before, closing, tab, false, clearHighlightsOnActiveClose)?.let { markActive(it, highlighted) }
+    }
+    if (visible != null && visible in closing) {
+      val next = successorAfterClose(before, closing, visible, true, clearHighlightsOnActiveClose)
+      if (next != null) select(next, highlighted) else newTab(homeUrl())
     }
     if (tabs.none { it.private }) privateLocked = false
     if (tabs.none { it.private && !it.tor }) endPrivateBrowsing()
     if (tabs.none { it.tor }) endTorBrowsing()
+    // A selection posts a sync. Publish the final state here, before answering an extension.
+    handler.removeCallbacks(syncTabState)
     extensions.syncTabs()
-    if (save && !tab.private) saveSession()
-  }
-
-  fun closeAll(private: Boolean) {
-    for (tab in tabs.filter { it.private == private }.toList()) close(tab, save = false)
-    if (!private) saveSession()
+    if (save) saveSession()
   }
 
   /** Back when the page cannot go back: a tab a page opened closes and shows its opener. */
@@ -600,7 +610,7 @@ class Browser private constructor(private val appContext: Context) {
     val page = tab.page ?: createPage(tab)
     if (v.page !== page) v.setPage(page)
     giveCover(page)
-    handler.post { extensions.syncTabs() }
+    scheduleTabSync()
   }
 
   private fun createPage(tab: Tab): WebPage {
@@ -1094,7 +1104,7 @@ class Browser private constructor(private val appContext: Context) {
   private val budgetCheck = object : Runnable {
     override fun run() {
       val next = enforcePageBudget(tabs.filter { it.live }, selected, maxLivePages, SystemClock.uptimeMillis(),
-        ::scheduleDiscardSync, ::discard)
+        ::scheduleTabSync, ::discard)
       if (next != null) handler.postAtTime(this, next)
     }
   }
@@ -1104,14 +1114,14 @@ class Browser private constructor(private val appContext: Context) {
     handler.post(budgetCheck)
   }
 
-  private val syncDiscarded = Runnable { extensions.syncTabs() }
+  private val syncTabState = Runnable { extensions.syncTabs() }
 
-  private fun scheduleDiscardSync() {
-    if (!handler.hasCallbacks(syncDiscarded)) handler.post(syncDiscarded)
+  private fun scheduleTabSync() {
+    if (!handler.hasCallbacks(syncTabState)) handler.post(syncTabState)
   }
 
   private fun discardPages(keepSelected: Boolean) {
-    discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleDiscardSync, discard = ::discard)
+    discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleTabSync, discard = ::discard)
   }
 
   /** Release a silent page, keeping its history, title and picture. The caller publishes the change. */

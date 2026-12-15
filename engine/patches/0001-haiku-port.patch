@@ -213446,10 +213446,10 @@ index 0000000000000000000000000000000000000000..e6e61af5214a58e0970f88fa8d01a6dc
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..509e27e96773c8854bfad1fbaed279885075273d
+index 0000000000000000000000000000000000000000..ce815ae41768bc1ef014be082760f26e2c7a2f14
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
-@@ -0,0 +1,1566 @@
+@@ -0,0 +1,1582 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -214705,7 +214705,7 @@ index 0000000000000000000000000000000000000000..509e27e96773c8854bfad1fbaed27988
 +        && message.AddUInt64("window_identifier", state->identifier) == B_OK;
 +}
 +
-+void WebExtensionContext::nativeBrowserTabsWillChange(const Vector<NativeBrowserTabState>&, const Vector<NativeBrowserTabState>& after)
++void WebExtensionContext::nativeBrowserTabsWillChange(const Vector<NativeBrowserTabState>& before, const Vector<NativeBrowserTabState>& after)
 +{
 +    if (!isLoaded())
 +        return;
@@ -214736,6 +214736,22 @@ index 0000000000000000000000000000000000000000..509e27e96773c8854bfad1fbaed27988
 +        if (!remainingPages.contains(entry.key))
 +            removedPages.append(entry.key);
 +    }
++#if USE(SUMMIT)
++    // A single publication can close several tabs. Deliver onRemoved in
++    // their previous window and tab order, before the next activation.
++    if (removedPages.size() > 1) {
++        HashSet<WebPageProxyIdentifier> pending;
++        for (auto page : removedPages)
++            pending.add(page);
++        removedPages.shrink(0);
++        for (auto& state : before) {
++            if (pending.remove(state.page))
++                removedPages.append(state.page);
++        }
++        // A cached identity can outlive the page in the previous snapshot.
++        removedPages.appendRange(pending);
++    }
++#endif
 +    auto registry = controller->nativeBrowserTabs();
 +    for (auto page : removedPages) {
 +        auto cached = m_nativeTabEventIdentifiers.find(page);

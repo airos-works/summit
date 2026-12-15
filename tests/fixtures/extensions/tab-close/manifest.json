@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Summit bulk tab close fixture",
+  "version": "1.0",
+  "description": "Check removal order and activation during tabs.remove (#591).",
+  "permissions": ["tabs"],
+  "background": {"service_worker": "background.js"}
+}

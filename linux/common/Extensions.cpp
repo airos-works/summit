@@ -2732,12 +2732,16 @@ void Extensions::browserCommand(const json& fields)
         respond("B_OK", page ? std::vector<uint64_t> { page } : std::vector<uint64_t> { });
         return;
     }
-    case command::CloseTabs:
-        for (Tab* closing : pageTabs)
-            closing->window().close(*closing, Bool(fields, "clear_highlights_on_active_close"));
+    case command::CloseTabs: {
+        std::map<Window*, std::vector<uint64_t>> closing;
+        for (Tab* tab : pageTabs)
+            closing[&tab->window()].push_back(tab->id());
+        for (auto& [window, ids] : closing)
+            window->closeTabs(ids, Bool(fields, "clear_highlights_on_active_close"));
         syncTabs();
         respond("B_OK");
         return;
+    }
     case command::ActivateTab: {
         auto pages = Strings(fields, "highlighted_page_identifier");
         auto members = tabsNamed(fields, "highlighted_page_identifier");
