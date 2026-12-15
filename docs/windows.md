@@ -226,6 +226,12 @@ playback times include startup. Click **audio** to exercise the audio device
 and **Full screen** to test the page's fullscreen API. In a new private
 session the previous storage value should be absent.
 
+For Media Source playback, try `?run=open&open=1&play=mp4,webm` and
+check the report with `open --play mp4,webm`. The page leaves each
+MediaSource open for 4.2 seconds after appending data. It checks
+that the browser does not report a network stall while the page
+controls when to append the next segment.
+
 To check GPU power and Back navigation, start Summit with just one
 playing tab at `http://10.0.2.2:18993/resume.html?run=resume`. It
 pauses, navigates away for 15 seconds and returns via Back. A

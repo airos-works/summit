@@ -195,6 +195,16 @@ async function play(name) {
             const bytes = await (await fetch(file)).arrayBuffer();
             source.appendBuffer(bytes);
             await once(source,'updateend');
+            if (query.has('open')) {
+                // The application controls when more data will be appended.
+                // There is no network request stalled on the video element.
+                let stalled = false;
+                const onStall = () => { stalled = true; };
+                video.addEventListener('stalled', onStall);
+                await new Promise(resolve => setTimeout(resolve, 4200));
+                video.removeEventListener('stalled', onStall);
+                if (stalled) throw Error('False network stall on open MediaSource');
+            }
             media.endOfStream();
         } else video.src = file;
         if (fullscreenVideo) {
