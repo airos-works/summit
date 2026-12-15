@@ -4816,7 +4816,16 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     }
     auto* view = tab.fView;
     std::vector<std::string> permissions;
-    if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request))
+    auto* network = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-permission"));
+    auto* networkOrigin = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-origin"));
+    if (network) {
+        if (tab.isTor() || !networkOrigin || !*networkOrigin || PageOrigin(view) != networkOrigin
+            || (strcmp(network, "local-network") && strcmp(network, "loopback-network"))) {
+            webkit_permission_request_deny(request);
+            return;
+        }
+        permissions.emplace_back(network);
+    } else if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request))
         permissions.push_back("geolocation");
     else if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request))
         permissions.push_back("notifications");
@@ -4877,7 +4886,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         if (saved && !*saved)
             anyDenied = true;
     }
-    if (!tab.fPrivate && allAllowed) {
+    if (!tab.unrecorded() && allAllowed) {
         webkit_permission_request_allow(request);
         return;
     }
@@ -4908,6 +4917,12 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
             return;
         auto owned = std::move(*it);
         fPrompts.erase(it);
+        if (g_object_get_data(G_OBJECT(owned->request), "summit-network-permission")
+            && PageOrigin(owned->tab->fView) != owned->origin) {
+            // The page left while its question was up. Don't save an answer.
+            allow = false;
+            remember = false;
+        }
         if (remember && owned->rememberable) {
             for (auto& permission : owned->permissions)
                 fProfile.SetSitePermission(permission, owned->origin, allow);

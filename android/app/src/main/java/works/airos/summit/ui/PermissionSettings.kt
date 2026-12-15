@@ -35,6 +35,8 @@ private val permissionWords = mapOf(
   "camera" to "use your camera",
   "microphone" to "use your microphone",
   "geolocation" to "know your location",
+  "local-network" to "connect to devices on your local network",
+  "loopback-network" to "connect to servers on this device",
   "notifications" to "show notifications",
   "display" to "see your screen",
   "storage-access" to "use its cookies and data on this site",
@@ -62,7 +64,7 @@ fun PermissionPromptDialog(browser: Browser, prompt: Browser.PermissionPrompt) {
   // As air/OS's Tor windows: what is shared can show who you are.
   val torWarning = if (prompt.tab.tor) "Sharing this can identify you, which Tor otherwise hides." else null
   AlertDialog(
-    onDismissRequest = { browser.answerPermission(allow = false, duration = null) },
+    onDismissRequest = { browser.answerPermission(prompt, allow = false, duration = null) },
     title = { Text("${prompt.site} wants to $what") },
     text = {
       Column {
@@ -84,8 +86,8 @@ fun PermissionPromptDialog(browser: Browser, prompt: Browser.PermissionPrompt) {
         } else Text("Asked each time", color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     },
-    confirmButton = { TextButton(onClick = { browser.answerPermission(true, duration) }) { Text("Allow") } },
-    dismissButton = { TextButton(onClick = { browser.answerPermission(false, duration) }) { Text("Block") } },
+    confirmButton = { TextButton(onClick = { browser.answerPermission(prompt, true, duration) }) { Text("Allow") } },
+    dismissButton = { TextButton(onClick = { browser.answerPermission(prompt, false, duration) }) { Text("Block") } },
   )
 }
 

@@ -54,7 +54,7 @@ SYSTEM_LIBS+='|lib(glib|gobject|gio|gmodule|gthread)-2\.0'
 SYSTEM_LIBS+='|lib(gtk-4|adwaita-1|pango-1\.0|pangocairo-1\.0|pangoft2-1\.0|cairo|cairo-gobject|gdk_pixbuf-2\.0|graphene-1\.0|harfbuzz|harfbuzz-icu|harfbuzz-subset|fontconfig|freetype|fribidi|pixman-1|epoxy)'
 SYSTEM_LIBS+='|libQt6[A-Za-z]*|libgst[a-z0-9]*-1\.0'
 SYSTEM_LIBS+='|lib(pulse|pulse-simple|asound|pipewire-0\.3|dbus-1|systemd|udev|seccomp|cap|z|expat|ffi|pcre2-8|mount|blkid|selinux|uuid|lzma|zstd|brotlicommon|brotlidec|brotlienc)'
-SYSTEM_LIBS+='|lib(png16|webp|webpdemux|webpmux|sharpyuv|sqlite3|lcms2|tasn1|gnutls|nettle|hogweed|gmp|p11-kit|idn2|unistring|psl|nghttp2|soup-3\.0|secret-1|gcrypt|gpg-error)'
+SYSTEM_LIBS+='|lib(png16|webp|webpdemux|webpmux|sharpyuv|sqlite3|lcms2|tasn1|gnutls|nettle|hogweed|gmp|p11-kit|idn2|unistring|psl|nghttp2|secret-1|gcrypt|gpg-error)'
 SYSTEM_LIBS+='|lib(avif|dav1d|aom|hyphen|manette-0\.2|evdev|gudev-1\.0|enchant-2|woff2dec|woff2common|atspi|orc-0\.4|opus|ogg|vorbis|inih|INIReader)'
 SYSTEM_LIBS+=')\.so(\.[0-9]+)*$'
 
@@ -75,7 +75,7 @@ RPM_REQUIRES="bubblewrap xdg-dbus-proxy glib-networking ca-certificates gstreame
 RPM_RECOMMENDS="gstreamer1-plugin-libav gstreamer1-plugin-openh264 openh264 mesa-va-drivers libva-intel-media-driver xdg-desktop-portal google-noto-color-emoji-fonts espeak-ng"
 # Minimum versions: what the build container links (Dockerfile).
 declare -A DEB_MIN=([libgtk-4-1]=4.14 [libadwaita-1-0]=1.5 [libgstreamer1.0-0]=1.24 [libglib2.0-0t64]=2.80
-    [libstdc++6]=14 [libsoup-3.0-0]=3.4)
+    [libstdc++6]=14)
 
 STAGE="$SUMMIT_STAGE"
 WORK="$SUMMIT_LINUX_ROOT/build/package-$SUMMIT_ARCH"
@@ -133,6 +133,7 @@ elves() { # ROOT...: the ELF files under them
 # ---------------------------------------------------------------- libraries
 
 echo "== libraries"
+[ -e "$SUMMIT_DEPS/lib/libsoup-3.0.so.0" ] || { echo "Rebuild deps for local network access" >&2; exit 1; }
 SEARCH=("$SUMMIT_DEPS/lib" "$SUMMIT_SYSROOT/usr/lib/$SUMMIT_TRIPLE" "$SUMMIT_SYSROOT/usr/lib")
 declare -A SEEN
 FROM_SYSTEM=()

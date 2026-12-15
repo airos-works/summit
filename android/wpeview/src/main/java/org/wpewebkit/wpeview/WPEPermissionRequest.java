@@ -67,6 +67,12 @@ public abstract class WPEPermissionRequest {
      */
     public static final String RESOURCE_NOTIFICATIONS = "org.wpewebkit.resource.NOTIFICATIONS";
 
+    /** This site's permission to reach the LAN, independent of Android's app-wide permission. */
+    public static final String RESOURCE_LOCAL_NETWORK = "org.wpewebkit.resource.LOCAL_NETWORK";
+
+    /** This site's permission to connect to servers on the device itself. */
+    public static final String RESOURCE_LOOPBACK = "org.wpewebkit.resource.LOOPBACK";
+
     // Only WPEView makes requests.
     WPEPermissionRequest() {}
 

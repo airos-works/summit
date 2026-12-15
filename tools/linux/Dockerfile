@@ -20,7 +20,7 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
 # Tools that run on the build machine.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential g++-14 cmake ninja-build ccache pkgconf perl python3 ruby \
+    build-essential g++-14 cmake meson ninja-build ccache pkgconf perl python3 ruby \
     gperf unifdef bison flex gettext git curl wget ca-certificates xz-utils \
     bzip2 file patchelf rpm dpkg-dev fakeroot gnupg lsb-release \
     libglib2.0-dev-bin wayland-protocols libwayland-bin \
@@ -38,7 +38,7 @@ RUN curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /us
 
 # What the engine and the two interfaces link, for both architectures.
 ARG LIBS="libc6-dev libstdc++-14-dev libgcc-14-dev \
-    libglib2.0-dev libsoup-3.0-dev glib-networking \
+    libglib2.0-dev libsoup-3.0-dev libnghttp2-dev libpsl-dev glib-networking \
     libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
     libharfbuzz-dev libfreetype-dev libfontconfig-dev libxml2-dev libxslt1-dev \
     libsqlite3-dev libpng-dev libjpeg-dev libwebp-dev libavif-dev libjxl-dev \

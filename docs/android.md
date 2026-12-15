@@ -568,7 +568,7 @@ profile format matches the compiler's.
   *Secure DNS is unavailable*. Tor tabs never use it.
 - **Site permissions** (#344, #485, as air/OS's and Linux's): the question
   has a *Remember* menu: This visit, For 24 hours, For a week, Always.
-  Camera, microphone and location start on *This visit* (nothing is kept
+  Camera, microphone, location and local connections start on *This visit* (nothing is kept
   unless chosen), the rest on *Always*; dismissing the question answers that
   request only. *This visit* stays in the app (`browser/Permissions.kt`) and
   ends once no tab of the kind (normal, private, Tor) shows the site (its
@@ -625,7 +625,10 @@ profile format matches the compiler's.
   or leaves the site, including through *End Off-the-Record Visit*.
   See [Off-the-record visits](off-the-record.md) for the network limits,
   test fixture and cost (#546).
-- Local-network prompts (#340) need the engine (#544).
+- **Local network access** (#544). A public site needs separate permission
+  for HTTP requests to devices on the local network and to servers on this
+  device. Site Permissions lists both. Android's app-wide network permission
+  still applies. See [Local network access](link-and-network-privacy.md).
 - **Updates** (#481): side-loaded release builds look at the
   `latest-android` release once a day (Settings › Security › *Check for
   updates*) and offer a newer build in the page menu, which opens the

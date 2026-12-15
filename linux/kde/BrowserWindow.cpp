@@ -254,6 +254,8 @@ QString permissionQuestion(const PermissionPrompt& prompt)
             : permission == "screen" ? QStringLiteral("share your screen")
             : permission == "clipboard" ? QStringLiteral("read your clipboard")
             : permission == "storage-access" ? QStringLiteral("use its cookies here")
+            : permission == "local-network" ? QStringLiteral("connect to devices on your local network")
+            : permission == "loopback-network" ? QStringLiteral("connect to servers on this computer")
             : qt(permission));
     }
     QString list = what.size() > 1 ? what.mid(0, what.size() - 1).join(QStringLiteral(", ")) + QStringLiteral(" and ") + what.last() : what.value(0);

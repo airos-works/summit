@@ -669,10 +669,17 @@ static const JNIWebKitWebViewCache& getJNIWebKitWebViewCache()
 // The PERMISSION_* flags of WebKitWebView.java, for the kinds of permission that WPEView passes to the app.
 static constexpr jint permissionLocation = 1;
 static constexpr jint permissionNotifications = 1 << 1;
+static constexpr jint permissionLocalNetwork = 1 << 2;
+static constexpr jint permissionLoopback = 1 << 3;
 
 // What a permission request asks for, or 0 for the kinds that WPEView does not pass to the app yet.
 static jint permissionResources(WebKitPermissionRequest* request)
 {
+    auto* network = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-permission"));
+    if (!g_strcmp0(network, "local-network"))
+        return permissionLocalNetwork;
+    if (!g_strcmp0(network, "loopback-network"))
+        return permissionLoopback;
     if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request))
         return permissionLocation;
     if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request))
@@ -1867,7 +1874,9 @@ gboolean JNIWebKitWebViewCache::onPermissionRequest(
     jint resources = permissionResources(request);
     if (!resources)
         return FALSE;
-    if (bridge->m_documentOrigin.empty()) {
+    auto* origin = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-origin"));
+    if (bridge->m_documentOrigin.empty() || ((resources & (permissionLocalNetwork | permissionLoopback))
+        && bridge->m_documentOrigin != permissionOrigin(origin))) {
         webkit_permission_request_deny(request);
         return TRUE;
     }

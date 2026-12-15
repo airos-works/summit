@@ -780,7 +780,15 @@ From the privacy audit of 5 December 2026 (#406).
   local, asked about, and sent again if allowed; WebSockets ask before the
   handshake, and WebTransport asks for local address literals and drops
   local addresses that a name resolves to. `SUMMIT_LOCAL_NETWORK_ACCESS=0`
-  turns it off.
+  turns it off on air/OS.
+- **Android and Linux** (#544) apply the connected-address check to HTTP
+  loads in WebKit's network process. A LAN page also needs permission to
+  request loopback. DNS, TCP and TLS setup can take place before the prompt.
+  The patched libsoup stops before sending HTTP headers or a body, including
+  on a reused HTTP/2 connection. For a proxy the browser can check literal
+  addresses and localhost, but the proxy resolves other names. Tor tabs
+  refuse local connection prompts. The app keeps track of the answer's
+  lifetime so expiring or removing a grant takes effect on the next load.
 - **Service workers and shared workers** are judged as their own context,
   for their loads (#551) and their WebSockets (#555): the network process
   checks that the worker runs in the process that sent the load or opened the

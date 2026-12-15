@@ -567,6 +567,11 @@ they carry the run's random token and come from the page itself.
   scripts made of it) in a new tab, `summit:source?id=<random id>`, with line
   numbers and Wrap Lines. A page not in UTF-8 is read as Windows-1252. The
   last 20 sources (64 MB at most) are kept in memory only.
+- **Local network access** (#544). Both interfaces ask separately before a
+  public site sends an HTTP request to the local network or this computer.
+  Site Permissions lists saved answers. The packages ship the same patched
+  libsoup as Android. Rebuild dependencies with `tools/linux/build-deps.sh`
+  when updating an existing build. See [Network privacy](link-and-network-privacy.md).
 - **Camera, microphone and screen in use** (#439): a toolbar button shows
   while the page captures them (red while any of it runs, plain when all of
   it is paused); its menu pauses, resumes or stops each, and, when the site

@@ -38,7 +38,8 @@ CERBERO_DIST = {"arm64": "android_arm64", "x86_64": "android_x86_64"}
 
 # Libraries the wpeview native code links against at build time; they stay in
 # cpp/imported (the Gradle CMake build packages them from there).
-BUILD_LIBS = ["libgio-2.0.so", "libglib-2.0.so", "libgmodule-2.0.so", "libgobject-2.0.so", "libWPEWebKit-2.0.so"]
+BUILD_LIBS = ["libgio-2.0.so", "libglib-2.0.so", "libgmodule-2.0.so", "libgobject-2.0.so",
+              "libsoup-3.0.so", "libWPEWebKit-2.0.so"]
 BUILD_INCLUDES = [
     ("glib-2.0", "glib-2.0"),
     ("gstreamer-1.0", "gstreamer-1.0"),

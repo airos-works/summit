@@ -103,6 +103,8 @@ std::string PermissionQuestion(const PermissionPrompt& prompt)
             : permission == "screen" ? "share your screen"
             : permission == "clipboard" ? "read your clipboard"
             : permission == "storage-access" ? "use its cookies here"
+            : permission == "local-network" ? "connect to devices on your local network"
+            : permission == "loopback-network" ? "connect to servers on this computer"
             : permission;
         if (i)
             what += i + 1 == prompt.permissions.size() ? " and " : ", ";

@@ -61,6 +61,8 @@ public final class WebKitWebView {
     // What a permission request asks for, as a set of these flags, which the native side maps WebKit's requests to.
     public static final int PERMISSION_LOCATION = 1;
     public static final int PERMISSION_NOTIFICATIONS = 1 << 1;
+    public static final int PERMISSION_LOCAL_NETWORK = 1 << 2;
+    public static final int PERMISSION_LOOPBACK = 1 << 3;
 
     // Mirrors WebKitPermissionState.
     public static final int PERMISSION_STATE_GRANTED = 0;

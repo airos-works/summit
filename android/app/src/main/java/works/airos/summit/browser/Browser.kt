@@ -842,7 +842,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onPermissionRequestCanceled(page: WebPage, request: WPEPermissionRequest) {
-        if (permissionPrompt?.request === request) permissionPrompt = null
+        permissionPrompts.removeAll { it.request === request }
       }
 
       override fun onShowFileChooser(page: WebPage, fileChooserParams: FileChooserParams,
@@ -1207,6 +1207,7 @@ class Browser private constructor(private val appContext: Context) {
     pictures.invalidate(tab, keepPicture = keepState)
     if (!keepState) tab.placeholder?.let { tab.placeholder = null; it.destroy() }
     val page = tab.page ?: return
+    permissionPrompts.removeAll { it.tab === tab }
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
     tab.stoppedRequests = 0
     if (keepState) tab.state = runCatching { page.saveState() }.getOrNull()
@@ -1348,8 +1349,9 @@ class Browser private constructor(private val appContext: Context) {
     val site: String get() = SummitCore.shortAddress(origin)
   }
 
-  var permissionPrompt by mutableStateOf<PermissionPrompt?>(null)
-    private set
+  // LAN and loopback can ask concurrently. Never overwrite an unanswered request.
+  private val permissionPrompts = mutableStateListOf<PermissionPrompt>()
+  val permissionPrompt: PermissionPrompt? get() = permissionPrompts.firstOrNull()
 
   /** Grants Android runtime permissions (location, notifications) for page permissions. */
   fun interface SystemPermissions {
@@ -1363,21 +1365,27 @@ class Browser private constructor(private val appContext: Context) {
       when (it) {
         WPEPermissionRequest.RESOURCE_LOCATION -> "geolocation"
         WPEPermissionRequest.RESOURCE_NOTIFICATIONS -> "notifications"
+        WPEPermissionRequest.RESOURCE_LOCAL_NETWORK -> "local-network"
+        WPEPermissionRequest.RESOURCE_LOOPBACK -> "loopback-network"
         else -> it
       }
+    }
+    if (tab.tor && permissions.any { it == "local-network" || it == "loopback-network" }) {
+      request.deny()
+      return
     }
     // Saved, timed and this visit's answers (#344, Permissions.kt).
     when (Permissions.get(this).answer(tab, origin, permissions)) {
       "allow" -> grantSystem(permissions) { granted -> if (granted) request.grant() else request.deny() }
       "deny" -> request.deny()
-      else -> permissionPrompt = PermissionPrompt(tab, request, origin, permissions)
+      else -> permissionPrompts += PermissionPrompt(tab, request, origin, permissions)
     }
   }
 
   /** The interface answered [permissionPrompt], for how long (null: this request only). */
-  fun answerPermission(allow: Boolean, duration: Permissions.Duration?) {
-    val prompt = permissionPrompt ?: return
-    permissionPrompt = null
+  fun answerPermission(prompt: PermissionPrompt, allow: Boolean, duration: Permissions.Duration?) {
+    if (prompt !== permissionPrompt) return
+    permissionPrompts.removeAt(0)
     fun save(answer: Boolean) = Permissions.get(this).remember(prompt.tab, prompt.origin, prompt.permissions, answer, duration)
     if (!allow) {
       save(false)

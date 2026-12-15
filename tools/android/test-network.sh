@@ -4,6 +4,7 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 summit_android_arch x86_64
+SUMMIT_DIST=${SUMMIT_TEST_DIST:-$SUMMIT_DIST}
 [[ $(adb shell getprop ro.product.cpu.abi) == x86_64 ]] || { echo "Need an x86_64 emulator" >&2; exit 1; }
 work=$(mktemp -d)
 remote=/data/local/tmp/summit-network-$$
@@ -70,7 +71,10 @@ const server = require('node:http2').createSecureServer({
 });
 let id = 0;
 server.on('session', session => session.id = ++id);
-server.on('stream', stream => stream.end(String(stream.session.id)));
+server.on('stream', (stream, headers) => {
+    if (headers[':path'] === '/blocked') fs.writeFileSync('unexpected-request', 'blocked request sent');
+    stream.end(String(stream.session.id));
+});
 server.listen(18925, '127.0.0.1');
 NODE
 servers+=("$!")
@@ -81,3 +85,4 @@ done
 for pid in "${servers[@]}"; do kill -0 "$pid"; done
 timeout 90 adb shell "cd $remote && LD_LIBRARY_PATH=\$PWD GIO_EXTRA_MODULES=\$PWD/gio \
     GIO_USE_TLS=openssl GSETTINGS_BACKEND=memory ./test-network"
+if [[ -e unexpected-request ]]; then echo "cancelled request reached the server" >&2; exit 1; fi

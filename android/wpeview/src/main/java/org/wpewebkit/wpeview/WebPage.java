@@ -1517,6 +1517,10 @@ public final class WebPage {
             names.add(WPEPermissionRequest.RESOURCE_LOCATION);
         if ((resources & WebKitWebView.PERMISSION_NOTIFICATIONS) != 0)
             names.add(WPEPermissionRequest.RESOURCE_NOTIFICATIONS);
+        if ((resources & WebKitWebView.PERMISSION_LOCAL_NETWORK) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_LOCAL_NETWORK);
+        if ((resources & WebKitWebView.PERMISSION_LOOPBACK) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_LOOPBACK);
         return names.toArray(new String[0]);
     }
 

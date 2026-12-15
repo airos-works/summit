@@ -21,8 +21,8 @@ object PermissionsNative {
  * Safari's): this visit, 24 hours, a week or always in normal tabs; this visit or until private (Tor) tabs close in
  * private and Tor tabs, where nothing reaches the profile. Timed and lasting answers are the shared profile's
  * (sitePermissions with an "until"), and go when their time is up; this visit's stay here and end once no tab of the
- * kind shows the site (its registrable domain) and the answer is more than 10 seconds old. Camera, microphone and
- * location start on This visit, so nothing is kept unless chosen (#485); the rest on Always. One per process.
+ * kind shows the site (its registrable domain) and the answer is more than 10 seconds old. Camera, microphone,
+ * location and local connections start on This visit (#485, #544). One per process.
  */
 class Permissions private constructor(private val browser: Browser) {
   companion object {
@@ -36,7 +36,8 @@ class Permissions private constructor(private val browser: Browser) {
 
     /** The shortest answer for what lets a site see, hear or locate the person, as Brave and Firefox (air/OS). */
     fun defaultDuration(permissions: List<String>, kept: Boolean): Duration =
-      if (!kept || permissions.any { it == "camera" || it == "microphone" || it == "geolocation" }) Duration.VISIT
+      if (!kept || permissions.any { it == "camera" || it == "microphone" || it == "geolocation"
+          || it == "local-network" || it == "loopback-network" }) Duration.VISIT
       else Duration.ALWAYS
   }
 

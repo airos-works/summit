@@ -104,6 +104,36 @@ static int request(SoupSession* session, GMainContext* context)
     return atoi(id);
 }
 
+// NetworkDataTaskSoup stops a less-public connection at SoupMessage::starting.
+// Check a reused HTTP/2 connection too. The server independently checks that
+// the cancelled stream never arrives.
+static void stopBeforeHeaders(SoupMessage* message, GCancellable* cancellable)
+{
+    g_assert_nonnull(soup_message_get_remote_address(message));
+    g_cancellable_cancel(cancellable);
+}
+
+static void stopped(GObject* session, GAsyncResult* result, gpointer data)
+{
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GBytes) bytes = soup_session_send_and_read_finish(SOUP_SESSION(session), result, &error);
+    g_assert_null(bytes);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+    *(gboolean*)data = TRUE;
+}
+
+static void checkBeforeSend(SoupSession* session, GMainContext* context)
+{
+    gboolean done = FALSE;
+    g_autoptr(GCancellable) cancel = g_cancellable_new();
+    g_autoptr(SoupMessage) msg = soup_message_new("GET", "https://localhost:18925/blocked");
+    g_signal_connect(msg, "starting", G_CALLBACK(stopBeforeHeaders), cancel);
+    soup_session_send_and_read_async(session, msg, G_PRIORITY_DEFAULT, cancel, stopped, &done);
+    while (!done)
+        g_main_context_iteration(context, TRUE);
+    g_assert_true(g_cancellable_is_cancelled(cancel));
+}
+
 static void http2(GMainContext* context)
 {
     g_main_context_push_thread_default(context);
@@ -133,6 +163,7 @@ static void http2(GMainContext* context)
     g_assert_nonnull(socket);
     int next = request(session, context);
     g_assert_cmpint(first, ==, next);
+    checkBeforeSend(session, context);
     // Let the session finish releasing the message, then drive the loop
     // until the idle connection actually closes, even on a busy emulator.
     gint64 until = g_get_monotonic_time() + 10 * G_USEC_PER_SEC;
