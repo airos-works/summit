@@ -1,0 +1,29 @@
+# Use the upstream CMake configuration for Android. Cerbero's patches
+# adjust Windows library names and pkg-config generation.
+from cerbero.tools.libtool import LibtoolLibrary
+
+
+class Recipe(recipe.Recipe):
+    name = 'libpng'
+    version = '1.6.59'
+    stype = SourceType.TARBALL
+    btype = BuildType.CMAKE
+    library_type = LibraryType.BOTH
+    cmake_generator = 'ninja'
+    url = 'sf://'
+    tarball_checksum = 'd80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389'
+    licenses = [{License.LibPNG: ['LICENSE']}]
+    deps = ['zlib']
+    configure_options = ['-DPNG_TESTS=OFF', '-DPNG_TOOLS=OFF']
+    files_libs = ['libpng16']
+    files_devel = ['include/libpng16', 'bin/libpng16-config',
+                   '%(libdir)s/pkgconfig/libpng16.pc', '%(libdir)s/pkgconfig/libpng.pc',
+                   'include/png.h', 'include/pngconf.h', 'include/pnglibconf.h']
+
+    def prepare(self):
+        self.configure_options.append(f'-DZLIB_ROOT={self.config.prefix}')
+
+    def post_install(self):
+        LibtoolLibrary('libpng16', None, None, None, self.config.libdir,
+                       self.config.target_platform, deps=['z']).save()
+        super().post_install()
