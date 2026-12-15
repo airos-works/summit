@@ -12,7 +12,7 @@ vulnerabilities affect the pinned upstream tag (the "GIT" ecosystem, which
 OSV fills from CVE records with git ranges and from OSS-Fuzz) and finds the
 newest upstream release with `git ls-remote --tags`.
 
-  library-watch.py --airos-ci DIR [--cerbero DIR] [--json FILE] [--issues REPO]
+  library-watch.py --airos-ci DIR [--cerbero DIR] [--json FILE] [--offline | --issues REPO]
 
 Prints a Markdown report. With --issues (GH_TOKEN set, gh installed) it opens
 or updates one issue per library with known vulnerabilities (label
@@ -124,7 +124,7 @@ def collect(airos_ci, cerbero):
             add(name, match.group(1), f"airos-ci fork {name} ({used[:60]})")
             continue
         repo = entry.get("upstream") or (f"https://github.com/{component['github']}" if component.get("github") else None)
-        version = re.sub(r"^(v|VER-|R_|release-|openssl-|curl-|version-|lcms|n)", "", base).replace("_", ".")
+        version = re.sub(r"^(version-|v|VER-|R_|release-|openssl-|curl-|lcms|n)", "", base).replace("_", ".")
         if name == "freetype":
             version = version.replace("-", ".")
         add(name, version, f"airos-ci fork {name} ({used[:60]})", tag=base, repo=repo)
@@ -133,7 +133,10 @@ def collect(airos_ci, cerbero):
         if os.path.exists(path):
             match = re.search(r"^VERSION=(\S+)", open(path).read(), re.M)
             if match:
-                add(recipe, match.group(1), f"airos-ci deps/recipes/{recipe}.sh (the image's library; Summit builds its own curl, nghttp3 and ngtcp2 at this version)")
+                location = f"airos-ci deps/recipes/{recipe}.sh (image)"
+                if recipe in ("curl", "nghttp3", "ngtcp2"):
+                    location += " and Summit's private build"
+                add(recipe, match.group(1), location)
     # Summit's own OpenSSL 4 (ECH, #353): summit/build-deps.sh's OPENSSL4_URL.
     path = os.path.join(airos_ci, "summit/build-deps.sh")
     if os.path.exists(path):
@@ -221,7 +224,9 @@ def report(libraries):
     lines = ["| Library | Pinned | Newest upstream | Known vulnerabilities | Where |", "|---|---|---|---|---|"]
     for item in libraries:
         found = item.get("osv") or {}
-        if "error" in found:
+        if "osv" not in item:
+            vulns = "not checked (offline)"
+        elif "error" in found:
             vulns = "OSV error"
         elif found.get("vulns"):
             vulns = f"**{len(found['vulns'])}**: " + ", ".join(vuln["id"] for vuln in found["vulns"][:6]) + (
@@ -286,8 +291,9 @@ def main():
     parser.add_argument("--airos-ci", required=True)
     parser.add_argument("--cerbero")
     parser.add_argument("--json")
-    parser.add_argument("--issues", metavar="OWNER/REPO")
-    parser.add_argument("--offline", action="store_true", help="only list the pinned versions")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--issues", metavar="OWNER/REPO")
+    mode.add_argument("--offline", action="store_true", help="only list the pinned versions")
     options = parser.parse_args()
     libraries = collect(options.airos_ci, options.cerbero)
     if not options.offline:

@@ -323,10 +323,13 @@ nobody watches keeps its holes after upstream fixed them.
   the Android recipes), asks [OSV.dev](https://osv.dev) for known
   vulnerabilities of that upstream release (the "GIT" ecosystem, by
   repository and tag) and looks up the newest release tag (`git ls-remote`).
-  It prints a table; `--json FILE` writes it; `--issues REPO` opens or updates
-  one issue per vulnerable library (label `bundled-library`) and one summary
-  issue, "Bundled libraries: versions, known vulnerabilities and newer
-  releases", and closes the issue of a library that no longer has any.
+  It prints a table and can write the records to `--json FILE`. With
+  `--issues REPO`, the job updates the [version summary](https://github.com/airos-works/summit/issues/509)
+  even when it is closed. Each library with outstanding findings gets
+  its own issue under the `bundled-library` label.
+- To review local pins, run `python3 tools/security/library-watch.py --offline
+  --airos-ci ../airos-ci --cerbero ../cerbero`. This mode skips network
+  checks and cannot publish results or close issues.
 - `.github/workflows/library-watch.yml` runs it every night at 04:41 UTC and
   on demand (Actions › Library watch › Run workflow), on a GitHub-hosted
   runner, with only `issues: write`.
