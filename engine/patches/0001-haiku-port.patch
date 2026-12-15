@@ -128623,6 +128623,34 @@ index 0000000000000000000000000000000000000000..69b54e60d6ab5063bba15c0845dc7afb
 +} // namespace WebCore
 +
 +#endif // ResourceResponse_h
+diff --git a/Source/WebCore/platform/network/soup/CookieSoup.cpp b/Source/WebCore/platform/network/soup/CookieSoup.cpp
+index 0263b61a654998ddd0fd8ab081acf29a713f24f9..c9af86fec4fc04e8fbb32adb124cf2b9235c294b 100644
+--- a/Source/WebCore/platform/network/soup/CookieSoup.cpp
++++ b/Source/WebCore/platform/network/soup/CookieSoup.cpp
+@@ -67,6 +67,11 @@ Cookie::Cookie(SoupCookie* cookie)
+     , value(String::fromUTF8(soup_cookie_get_value(cookie)))
+     , domain(String::fromUTF8(soup_cookie_get_domain(cookie)))
+     , path(String::fromUTF8(soup_cookie_get_path(cookie)))
++#if USE(SUMMIT)
++    // Preserve the date of this version of the cookie over IPC for
++    // filtered clearing in the UI process. Cookie dates are in ms.
++    , created(soup_cookie_get_last_modified(cookie) / 1000.0)
++#endif
+     , expires(soup_cookie_get_expires(cookie) ? std::make_optional(static_cast<double>(g_date_time_to_unix(soup_cookie_get_expires(cookie))) * 1000) : std::nullopt)
+     , httpOnly(soup_cookie_get_http_only(cookie))
+     , secure(soup_cookie_get_secure(cookie))
+@@ -86,6 +91,11 @@ SoupCookie* Cookie::toSoupCookie() const
+     soup_cookie_set_http_only(soupCookie, httpOnly);
+     soup_cookie_set_secure(soupCookie, secure);
+     soup_cookie_set_same_site_policy(soupCookie, soupSameSitePolicy(sameSite));
++#if USE(SUMMIT)
++    // Insertion into a jar always assigns a fresh time.
++    if (created > 0)
++        soup_cookie_set_last_modified(soupCookie, clampTo<int64_t>(created * 1000));
++#endif
+ 
+     if (!session && expires) {
+         GRefPtr<GDateTime> date = adoptGRef(g_date_time_new_from_unix_utc(*expires / 1000.));
 diff --git a/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp b/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
 index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..f16ee551fbeb9444333a49c67b35fef2bf3a7ff7 100644
 --- a/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
@@ -150636,7 +150664,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..dcd7d929c5602df594bd3ac460516f4c
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
-index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c78ff0421 100644
+index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca300809528 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
 @@ -44,6 +44,7 @@
@@ -150738,7 +150766,38 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
      }
  
  #if HAVE(COOKIE_CHANGE_LISTENER_API)
-@@ -612,7 +663,7 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> ho
+@@ -590,6 +641,22 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+ 
+ void NetworkStorageSession::deleteAllCookiesModifiedSince(WallTime timestamp, CompletionHandler<void()>&& completionHandler)
+ {
++#if USE(SUMMIT)
++    if (timestamp <= WallTime::fromRawSeconds(0))
++        return deleteAllCookies(WTF::move(completionHandler));
++
++    auto since = timestamp.secondsSinceEpoch().microsecondsAs<int64_t>();
++    auto* jar = cookieStorage();
++    CookieList cookies(soup_cookie_jar_all_cookies(jar));
++    for (auto* item = cookies.get(); item; item = g_slist_next(item)) {
++        auto* cookie = static_cast<SoupCookie*>(item->data);
++        // Jars from older versions have no dates. Keep undated cookies
++        // for an explicit all-time clear, even on a recently visited site.
++        if (auto modified = soup_cookie_get_last_modified(cookie); modified && modified >= since)
++            deleteCookieExplicitlySummit(jar, cookie);
++    }
++    completionHandler();
++#else
+     // FIXME: Add support for deleting cookies modified since the given timestamp. It should probably be added to libsoup.
+     if (timestamp == WallTime::fromRawSeconds(0))
+         deleteAllCookies(WTF::move(completionHandler));
+@@ -597,6 +664,7 @@ void NetworkStorageSession::deleteAllCookiesModifiedSince(WallTime timestamp, Co
+         g_warning("Deleting cookies modified since a given time span is not supported yet");
+         completionHandler();
+     }
++#endif
+ }
+ 
+ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> hostnames, IncludeHttpOnlyCookies includeHttpOnlyCookies, ScriptWrittenCookiesOnly, ExemptAllowlistedCookies, CompletionHandler<void()>&& completionHandler)
+@@ -612,7 +680,7 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> ho
                  continue;
  
              if (soup_cookie_domain_matches(cookie, hostNameString.legacyCStringPointer()))

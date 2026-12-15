@@ -336,11 +336,11 @@ certificate exceptions and bounce tracking protection.
 - **Clear History and Website Data** (Preferences › Privacy, Ctrl+Shift+Delete)
   clears the browsing history, cookies and website data, the cache
   and the downloads list of a time range or of all time, in normal windows;
-  Preferences can also clear them when Summit quits. WebKit's soup cookie
-  store does not record when a cookie was set and clears cookies for all
-  time only, so for a range Summit removes all cookies of the sites visited
-  in it (from the history, read before it is cleared), except sites kept
-  signed in; cookies of other sites stay (#530). What is cleared from the
+  Preferences can also clear them when Summit quits. A time range removes
+  cookies set or replaced during that period, including third-party cookies,
+  except on sites kept signed in (#530, #541). Undated cookies from older
+  versions survive a range clear. Clearing all time removes those too and
+  signs out even sites kept signed in. What is cleared from the
   history, Forget This Site and a removed certificate exception also leave
   the profile's backup copies (`profile.json.1` and the daily
   `profile-backup-*.json` ones), and its damaged copies are deleted: the
@@ -373,11 +373,12 @@ certificate exceptions and bounce tracking protection.
     persistent `WebKitNetworkSession` for each container on first use, in
     `<data>/containers/<id>` (cache in `<cache>/containers/<id>`). The list
     is `<data>/containers/containers.json`, in air/OS's format.
-    `profileSessions()` (the normal session and each container's) is what
+    `profileSessions()` (the normal session and each open container's) is what
     settings, the content blocker's and fingerprinting's site table
     (Protections), hardened mode, cross-site cookie sites, the proxy,
-    Secure DNS, clearing data (Preferences, a time range, clearing on quit,
-    cookies of visited sites #530) and Forget This Site go through.
+    and Secure DNS go through. Clearing data, clearing on quit and Forget
+    This Site also open containers that have data from a previous run
+    (`sessionsForClearing()`).
     Extensions' `browsingData` without a store clears every container's
     data, as Firefox's does. The engine attaches a container's session to
     the extensions

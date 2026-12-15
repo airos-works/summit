@@ -1505,7 +1505,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
       return respond("B_NOT_SUPPORTED", emptyList(), "excludeOrigins is not supported in Summit for Android.", "")
     val sinceMillis = arguments.optDouble("since", 0.0).takeIf { !it.isNaN() && it > 0 } ?: 0.0
     val since = (sinceMillis / 1000).toLong()
-    // Storage keeps no times: what changed since then is that of the sites visited since, read before the history goes.
+    if (sinceMillis >= System.currentTimeMillis()) return done()
+    // Cookies carry their own write dates (#541). The fallback for storage
+    // without timestamps still needs the history before it goes.
+    val timedCookies = sinceMillis > 0 && !filtered && types.remove(WebsiteDataType.Cookies)
     val visited = if (since > 0 && types.isNotEmpty() && !filtered) hostsVisitedSince(since) else emptyList()
     if (history) {
       val range = JSONObject()
@@ -1518,26 +1521,32 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
     }
     if (downloads) browser.downloads.clearFinished()
-    if (types.isEmpty()) return done()
+    if (types.isEmpty() && !timedCookies) return done()
     val webContext = browser.normalWebContext()
+    var pending = 1
+    fun finished() { if (--pending == 0) done() }
+    if (timedCookies) {
+      pending++
+      webContext.clearWebsiteData(setOf(WebsiteDataType.Cookies), sinceMillis.toLong().coerceAtLeast(1)) { finished() }
+    }
+    if (types.isEmpty()) return finished()
     val sites = when {
       hosts.isNotEmpty() -> hosts
       since > 0 -> visited
       else -> null
     }
     if (sites == null) {
-      webContext.clearWebsiteData(types) { done() }
+      webContext.clearWebsiteData(types) { finished() }
       return
     }
     // A site (registrable domain) once, whichever of its hosts were named.
     val urls = sites.map { "https://$it/" }.filter { org.wpewebkit.wpeview.WebContext.getWebsiteDataSite(it).isNotEmpty() }
       .distinctBy { org.wpewebkit.wpeview.WebContext.getWebsiteDataSite(it) }
-    if (urls.isEmpty()) return done()
-    var left = urls.size
     for (url in urls) {
-      val cleared = runCatching { webContext.clearWebsiteDataForSite(url, types) { if (--left == 0) done() } }
-      if (cleared.isFailure && --left == 0) done()
+      pending++
+      runCatching { webContext.clearWebsiteDataForSite(url, types) { finished() } }.onFailure { finished() }
     }
+    finished()
   }
 
   /** The hosts of the pages visited since (seconds since the epoch), from the history. */

@@ -16,7 +16,8 @@ class Recipe(recipe.Recipe):
                'libsoup/0002-http2-through-proxy-tunnels.patch',
                'libsoup/0003-host-only-cookies.patch',
                'libsoup/0004-http2-socket-source.patch',
-               'libsoup/0005-cancel-before-send.patch']
+               'libsoup/0005-cancel-before-send.patch',
+               'libsoup/0006-cookie-write-time.patch']
     deps = ['glib', 'glib-networking', 'libpsl', 'nghttp2']
 
     # sqlite ships with the system on macOS and iOS. Android also ships with

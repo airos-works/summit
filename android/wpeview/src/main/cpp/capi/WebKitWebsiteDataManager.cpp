@@ -20,6 +20,7 @@
 #include "JNIMappings.h"
 #include "Logging.h"
 
+#include <algorithm>
 #include <memory>
 #include <set>
 #include <string>
@@ -82,14 +83,14 @@ private:
             commitResult(*holder, clearResult);
     }
 
-    // timeSpanSeconds: the data that changed in that many seconds up to now; 0 for all of it.
-    static void nativeClear(JNIEnv* env, jobject, jlong nativePtr, jint typesToClear, jlong timeSpanSeconds,
+    // timeSpanMillis: the data that changed in that many milliseconds up to now; 0 for all of it.
+    static void nativeClear(JNIEnv* env, jobject, jlong nativePtr, jint typesToClear, jlong timeSpanMillis,
         JNIWebKitWebsiteDataManagerCallbackHolder callbackHolder)
     {
         auto* holder = callbackHolder
             ? new JNI::GlobalRef<JNIWebKitWebsiteDataManagerCallbackHolder>(env, callbackHolder)
             : nullptr;
-        const GTimeSpan timeSpan = timeSpanSeconds > 0 ? static_cast<GTimeSpan>(timeSpanSeconds) * G_TIME_SPAN_SECOND : 0;
+        const GTimeSpan timeSpan = timeSpanMillis > 0 ? std::min<gint64>(timeSpanMillis, G_MAXINT64 / 1000) * 1000 : 0;
         webkit_website_data_manager_clear(JNI::from_jlong<WebKitWebsiteDataManager>(nativePtr),
             static_cast<WebKitWebsiteDataTypes>(typesToClear), timeSpan, nullptr, onClearReady, holder);
     }

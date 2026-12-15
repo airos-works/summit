@@ -82,6 +82,63 @@ static void cookies(void)
     g_print("cookie scope and persistence OK\n");
 }
 
+// A time-range clear distinguishes cookies of the same name on different
+// paths, including after replacing one of them and restarting (#541).
+static void cookieDates(void)
+{
+    g_remove("dates.sqlite");
+    SoupCookieJar* jar = soup_cookie_jar_db_new("dates.sqlite", FALSE);
+    soup_cookie_jar_add_cookie(jar, soup_cookie_new("id", "same", "example.org", "/", 86400));
+    soup_cookie_jar_add_cookie(jar, soup_cookie_new("id", "same", "example.org", "/other", 86400));
+    GSList* cookies = soup_cookie_jar_all_cookies(jar);
+    g_assert_cmpuint(g_slist_length(cookies), ==, 2);
+    gint64 first = 0;
+    for (GSList* item = cookies; item; item = item->next) {
+        if (g_str_equal(soup_cookie_get_path(item->data), "/"))
+            first = soup_cookie_get_last_modified(item->data);
+    }
+    soup_cookies_free(cookies);
+    g_assert_cmpint(first, >, 0);
+    g_usleep(2000);
+    gint64 since = g_get_real_time();
+    soup_cookie_jar_add_cookie(jar, soup_cookie_new("id", "same", "example.org", "/other", 86400));
+    soup_cookie_jar_add_cookie(jar, soup_cookie_new("session", "1", "example.org", "/", -1));
+    cookies = soup_cookie_jar_all_cookies(jar);
+    g_assert_cmpuint(g_slist_length(cookies), ==, 3);
+    gint64 replaced = 0;
+    for (GSList* item = cookies; item; item = item->next) {
+        if (g_str_equal(soup_cookie_get_name(item->data), "session"))
+            g_assert_cmpint(soup_cookie_get_last_modified(item->data), >=, since);
+        else if (g_str_equal(soup_cookie_get_path(item->data), "/other"))
+            replaced = soup_cookie_get_last_modified(item->data);
+    }
+    g_assert_cmpint(replaced, >=, since);
+    soup_cookies_free(cookies);
+    g_object_unref(jar);
+
+    jar = soup_cookie_jar_db_new("dates.sqlite", FALSE);
+    cookies = soup_cookie_jar_all_cookies(jar);
+    g_assert_cmpuint(g_slist_length(cookies), ==, 2);
+    for (GSList* item = cookies; item; item = item->next) {
+        gint64 modified = soup_cookie_get_last_modified(item->data);
+        if (modified >= since) {
+            g_assert_cmpint(modified, ==, replaced);
+            soup_cookie_jar_delete_cookie(jar, item->data);
+        }
+    }
+    soup_cookies_free(cookies);
+    g_object_unref(jar);
+    jar = soup_cookie_jar_db_new("dates.sqlite", FALSE);
+    cookies = soup_cookie_jar_all_cookies(jar);
+    g_assert_cmpuint(g_slist_length(cookies), ==, 1);
+    g_assert_cmpstr(soup_cookie_get_path(cookies->data), ==, "/");
+    g_assert_cmpint(soup_cookie_get_last_modified(cookies->data), ==, first);
+    soup_cookies_free(cookies);
+    g_object_unref(jar);
+    g_remove("dates.sqlite");
+    g_print("cookie write dates and per-path deletion OK\n");
+}
+
 static void finished(GObject* session, GAsyncResult* result, gpointer data)
 {
     g_autoptr(GError) error = NULL;
@@ -189,6 +246,7 @@ int main(void)
     g_tls_backend_set_default_database(g_tls_backend_get_default(), db);
 
     cookies();
+    cookieDates();
     http2(g_main_context_default());
     g_autoptr(GMainContext) context = g_main_context_new();
     http2(context);

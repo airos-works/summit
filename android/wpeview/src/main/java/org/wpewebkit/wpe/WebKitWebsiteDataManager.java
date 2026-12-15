@@ -64,9 +64,15 @@ public final class WebKitWebsiteDataManager {
      */
     public void clear(@NonNull EnumSet<WebsiteDataType> websiteDataTypes, long timeSpanSeconds,
                       @Nullable Callback callback) {
+        clearForMillis(websiteDataTypes, java.util.concurrent.TimeUnit.SECONDS.toMillis(timeSpanSeconds), callback);
+    }
+
+    /** Like clear, preserving sub-second cutoffs for cookie writes. */
+    public void clearForMillis(@NonNull EnumSet<WebsiteDataType> websiteDataTypes, long timeSpanMillis,
+                               @Nullable Callback callback) {
         int flags = flagsOf(websiteDataTypes);
         if (!answeredAtOnce(flags, callback))
-            nativeClear(mNativePtr, flags, Math.max(0, timeSpanSeconds),
+            nativeClear(mNativePtr, flags, Math.max(0, timeSpanMillis),
                         callback != null ? new CallbackHolder(callback) : null);
     }
 
@@ -146,7 +152,7 @@ public final class WebKitWebsiteDataManager {
 
     private native void nativeRemoveForSite(long nativePtr, int typesToRemove, @NonNull String site,
                                             @Nullable CallbackHolder callbackHolder);
-    private native void nativeClear(long nativePtr, int typesToClear, long timeSpanSeconds,
+    private native void nativeClear(long nativePtr, int typesToClear, long timeSpanMillis,
                                     @Nullable CallbackHolder callbackHolder);
     private native void nativeClearExcept(long nativePtr, int typesToRemove, @NonNull String keptSites,
                                           @Nullable CallbackHolder callbackHolder);

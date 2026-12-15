@@ -267,8 +267,8 @@ public class WebContext {
         checkUsable();
         clearBytecodeCache(types);
         long now = System.currentTimeMillis();
-        long timeSpanSeconds = modifiedSince > 0 && modifiedSince < now ? (now - modifiedSince + 999) / 1000 : 0;
-        websiteDataManager.clear(WebsiteDataType.toWebKit(types), timeSpanSeconds, whileAlive(callback));
+        long timeSpanMillis = modifiedSince > 0 && modifiedSince < now ? now - modifiedSince : 0;
+        websiteDataManager.clearForMillis(WebsiteDataType.toWebKit(types), timeSpanMillis, whileAlive(callback));
     }
 
     /**

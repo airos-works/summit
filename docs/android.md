@@ -128,6 +128,9 @@ behaviour in the same shared libraries the APK packages.
 
 - Host-only cookies on a public suffix such as httpbin.org survive a cookie
   database reopen and stay confined to that host (#574).
+- Replacing a cookie records a new write time. Reopening the database
+  preserves those times, and removing a cookie leaves the same name on a
+  different path alone (#541).
 - An asynchronous HTTP/2 connection on its owning context shares one GLib
   source between socket reads and the idle deadline (#573). The test uses a
   two-second timeout for the reuse and expiry checks. Summit keeps 115 seconds.
@@ -466,10 +469,13 @@ profile format matches the compiler's.
   *Clear Browsing Data…* (also History's *Clear*) clears the last hour, 24
   hours, 7 days, 4 weeks or all of history, cookies and site data, the cache
   and the downloads list. The profile's backup copies are scrubbed after it
-  is saved (`Profile::ScrubBackups`). libsoup cannot remove cookies by time
-  (`deleteAllCookiesModifiedSince` works only for all of them), so a time
-  range removes the cookies of the sites visited in that range, as their
-  history says; other data goes by time. The shield's *Forget This Site…*
+  is saved (`Profile::ScrubBackups`). A time range removes cookies set or
+  replaced in that period, including third-party cookies (#541). Reading a
+  cookie leaves its date alone. Older profiles have undated cookies, which
+  a time range keeps and clearing all time removes. Rebuild the dependencies
+  for libsoup patch 0006 before rebuilding the engine. It stores the last
+  write in the previously unused `moz_cookies.lastAccessed` column in Unix
+  microseconds. The shield's *Forget This Site…*
   removes the registrable domain's cookies, data and cache, history,
   downloads, saved choices of each of its hosts, permissions and http
   allowance, and loads its normal tabs again (as Linux: the pages would
@@ -751,8 +757,9 @@ How it fits together on WPE:
     across restarts). `tabs.discard` unloads a tab into its placeholder; the
     shown tab and one playing sound are refused.
   - `browsingData.remove` and `settings`: the normal tabs' website data
-    (`WebContext.clearWebsiteData`, by site for `hosts` and for `since`, the
-    sites visited since then), history (with `history.onVisitRemoved`) and
+    (`WebContext.clearWebsiteData`, by site for `hosts`). With `since` alone,
+    cookies use their own write times and other storage uses sites visited
+    since then. Also covers history (with `history.onVisitRemoved`) and
     the finished downloads. `excludeOrigins` is refused: WebKit on Android
     cannot list the sites that have data. Passwords are refused, as on
     air/OS.

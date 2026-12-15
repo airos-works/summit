@@ -818,9 +818,10 @@ public:
     WebKitNetworkSession* session(bool isPrivate, bool tor = false, uint32_t container = 0);
     WebKitNetworkSession* session(const Tab& tab) { return tab.fOtr ? tab.fOtr->session : session(tab.fPrivate, tab.isTor(), tab.fContainer); }
     // The profile's own sessions made so far: the normal one and each
-    // container's (#528). Settings, site choices, clearing and Forget This
-    // Site go to all of them.
+    // container's (#528). Settings and site choices go to all of them.
     std::vector<WebKitNetworkSession*> profileSessions() const;
+    // Clearing also reaches containers with data from previous runs.
+    std::vector<WebKitNetworkSession*> sessionsForClearing();
     // The sessions of the off-the-record visits there are now (#345):
     // settings that private sessions get reach them too.
     std::vector<WebKitNetworkSession*> offTheRecordSessions() const;
@@ -862,9 +863,8 @@ public:
     // Preferences › Privacy › Clear History and Website Data (#483): what was
     // recorded since (seconds since the epoch; 0: everything) in the normal
     // session. done(error) on the main loop ("" when it went).
-    // For a range, cookies go for the sites visited in it (all of theirs;
-    // WebKit's soup backend clears cookies for all time only), except sites
-    // kept signed in. History goes from the profile's backup copies too.
+    // Ranges use cookie write dates, except on sites kept signed in.
+    // History goes from the profile's backup copies too.
     struct ClearChoices {
         bool history = true, cookies = true, cache = true, downloads = false;
     };

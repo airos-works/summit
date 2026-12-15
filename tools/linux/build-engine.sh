@@ -48,7 +48,9 @@ FLAGS_STAMP="$SUMMIT_ENGINE_BUILD/.summit-flags"
 # OPTIONS_VERSION: raised when an option below changes that a build
 # directory's cache would otherwise keep (CMake keeps a cached value over a
 # new default): 2, Web Authentication on (passkeys, #111).
-OPTIONS_VERSION=2
+# 3: use Summit's libsoup for cookie write dates even on builders that
+# previously found a system copy (#541).
+OPTIONS_VERSION=3
 [ "$(cat "$FLAGS_STAMP" 2>/dev/null)" = "$CFLAGS_ | $LDFLAGS_ | $OPTIONS_VERSION" ] || RECONFIGURE=1
 
 if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
@@ -70,6 +72,8 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -DCMAKE_INSTALL_LIBEXECDIR=libexec
         # Libraries built from source (ICU, OpenSSL, ngtcp2, nghttp3, libzip) first.
         -DCMAKE_PREFIX_PATH="$SUMMIT_DEPS_PREFIX"
+        -DSoup3_INCLUDE_DIR="$SUMMIT_DEPS/include/libsoup-3.0"
+        -DSoup3_LIBRARY="$SUMMIT_DEPS/lib/libsoup-3.0.so"
         -DICU_ROOT="$SUMMIT_DEPS_PREFIX"
         -DOPENSSL_ROOT_DIR="$SUMMIT_DEPS_PREFIX"
         -DOPENSSL_USE_STATIC_LIBS=TRUE

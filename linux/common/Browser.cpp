@@ -23,6 +23,7 @@
 #include "core/Zoom.h"
 
 #include <glib/gi18n.h>
+#include <libsoup/soup.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -1801,6 +1802,22 @@ std::vector<WebKitNetworkSession*> Browser::profileSessions() const
     for (const auto& [id, session] : fContainerSessions)
         sessions.push_back(session);
     return sessions;
+}
+
+std::vector<WebKitNetworkSession*> Browser::sessionsForClearing()
+{
+    session(false);
+    for (const auto& container : fContainers) {
+        if (fContainerSessions.contains(container.id))
+            continue;
+        // A container need not have had a tab open in this run. Leave
+        // unused containers alone so clearing does not create their stores.
+        const auto folder = std::filesystem::path("containers") / std::to_string(container.id);
+        std::error_code error;
+        if (std::filesystem::exists(fDataDir / folder, error) || std::filesystem::exists(fCacheDir / folder, error))
+            session(false, false, container.id);
+    }
+    return profileSessions();
 }
 
 const Browser::Container* Browser::findContainer(uint32_t id) const
@@ -5529,24 +5546,14 @@ void Browser::configurePage(Tab& tab)
 
 void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std::function<void(const std::string&)> done)
 {
-    // WebKit's soup cookie store does not know when a cookie was set: it
-    // clears cookies for all time only. For a range, the cookies of the
-    // sites visited in it go instead (read before the history goes), all of
-    // them, except those of sites kept signed in (as clearing on quit).
-    std::vector<std::string> visitedSites;
+    // Ranged clears keep cookies of sites the user chose to stay signed
+    // in to (#530). An explicit all-time clear still removes everything.
+    std::set<std::string> kept;
     if (choices.cookies && since > 0) {
-        std::set<std::string> sites;
-        for (const auto& page : fProfile.history) {
-            if (page.visited >= since) {
-                if (auto site = webSite(page.url); !site.empty())
-                    sites.insert(std::move(site));
-            }
-        }
         for (const auto& [site, shields] : fProfile.siteShields) {
             if (shields.keepSignedIn)
-                sites.erase(site);
+                kept.insert(summit::RegistrableDomain(site));
         }
-        visitedSites.assign(sites.begin(), sites.end());
     }
     if (choices.history) {
         auto removal = historyRemoval(since);
@@ -5557,7 +5564,9 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     }
     if (choices.downloads)
         fDownloads->clear();
-    const unsigned types = DataTypes(choices.cookies, choices.cache);
+    unsigned types = DataTypes(choices.cookies, choices.cache);
+    if (!kept.empty())
+        types &= ~WEBKIT_WEBSITE_DATA_COOKIES;
     // done once the engine finished every part, with the first error.
     struct Pending {
         int count = 1;
@@ -5573,18 +5582,49 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     };
     auto pending = std::make_shared<Pending>();
     pending->done = std::move(done);
-    if (!visitedSites.empty()) {
-        ++pending->count;
-        clearWebsiteData(WEBKIT_WEBSITE_DATA_COOKIES, { }, std::move(visitedSites), [pending] { pending->finished(); });
-    }
     // The profile's session and every container's (#528, as Firefox).
-    session(false);
-    for (auto* each : types ? profileSessions() : std::vector<WebKitNetworkSession*>()) {
+    for (auto* each : types ? sessionsForClearing() : std::vector<WebKitNetworkSession*>()) {
+        // WebKit's time-based clear handles cookies in the network
+        // process unless we also need the shield's site exceptions.
+        if (!kept.empty()) {
+            struct Filter {
+                std::shared_ptr<Pending> pending;
+                int64_t since;
+                std::set<std::string> kept;
+            };
+            ++pending->count;
+            webkit_cookie_manager_get_all_cookies(webkit_network_session_get_cookie_manager(each), nullptr,
+                [](GObject* object, GAsyncResult* result, gpointer data) {
+                    std::unique_ptr<Filter> filter(static_cast<Filter*>(data));
+                    auto* manager = WEBKIT_COOKIE_MANAGER(object);
+                    GError* error = nullptr;
+                    GList* cookies = webkit_cookie_manager_get_all_cookies_finish(manager, result, &error);
+                    for (GList* item = cookies; item; item = item->next) {
+                        auto* cookie = static_cast<SoupCookie*>(item->data);
+                        if (soup_cookie_get_last_modified(cookie) < filter->since)
+                            continue;
+                        const char* domain = soup_cookie_get_domain(cookie);
+                        if (!domain || filter->kept.contains(summit::RegistrableDomain(domain + (*domain == '.'))))
+                            continue;
+                        ++filter->pending->count;
+                        webkit_cookie_manager_delete_cookie(manager, cookie, nullptr,
+                            [](GObject* object, GAsyncResult* result, gpointer data) {
+                                std::unique_ptr<std::shared_ptr<Pending>> pending(static_cast<std::shared_ptr<Pending>*>(data));
+                                GError* error = nullptr;
+                                webkit_cookie_manager_delete_cookie_finish(WEBKIT_COOKIE_MANAGER(object), result, &error);
+                                (*pending)->finished(error ? error->message : "");
+                                g_clear_error(&error);
+                            }, new std::shared_ptr<Pending>(filter->pending));
+                    }
+                    g_list_free_full(cookies, reinterpret_cast<GDestroyNotify>(soup_cookie_free));
+                    filter->pending->finished(error ? error->message : "");
+                    g_clear_error(&error);
+                }, new Filter { pending, since * G_TIME_SPAN_SECOND, kept });
+        }
         ++pending->count;
         auto* manager = webkit_network_session_get_website_data_manager(each);
-        // WebKit removes what changed in the span up to now.
-        const int64_t now = NowSeconds();
-        GTimeSpan span = since > 0 && since < now ? static_cast<GTimeSpan>(now - since) * G_TIME_SPAN_SECOND : 0;
+        // Only zero means all time. Do not round a short span down to it.
+        GTimeSpan span = since > 0 ? std::max<gint64>(1, g_get_real_time() - since * G_TIME_SPAN_SECOND) : 0;
         webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), span, nullptr,
             [](GObject* object, GAsyncResult* result, gpointer data) {
                 std::unique_ptr<std::shared_ptr<Pending>> pending(static_cast<std::shared_ptr<Pending>*>(data));
@@ -5753,10 +5793,8 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
 
 void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done)
 {
-    // The profile's session and every container's (#528: Forget This Site,
-    // cookies of visited sites, clearing on quit), done once all are.
-    session(false);
-    const auto sessions = profileSessions();
+    // Forget This Site and clearing on quit wait for every store (#528).
+    const auto sessions = sessionsForClearing();
     auto remaining = std::make_shared<size_t>(sessions.size());
     auto shared = std::make_shared<std::function<void()>>(std::move(done));
     for (auto* each : sessions) {

@@ -233,6 +233,30 @@ public class WebContextWebsiteDataTest {
     }
 
     @Test
+    public void clearingRecentCookiesKeepsOlderOnesOnTheSameSite() throws InterruptedException {
+        for (boolean ephemeral : new boolean[] {true, false}) {
+            WebContext context = newSession(ephemeral);
+            WebView webView = newWebView(context);
+            serveScript(1);
+            loadAndWait(webView, page(SITE, true));
+            assertTrue(hasCookie(webView));
+            evaluate(webView, "document.cookie = 'replace" + token + "=1; Path=/'");
+            Thread.sleep(100);
+            long since = System.currentTimeMillis();
+            Thread.sleep(50);
+            evaluate(webView, "document.cookie = 'replace" + token + "=2; Path=/'; document.cookie = 'new" + token + "=1; Path=/'");
+            assertTrue(evaluate(webView, "document.cookie").contains("replace" + token + "=2"));
+            Boolean cleared = await("clearing recent cookies", done ->
+                context.clearWebsiteData(EnumSet.of(WebsiteDataType.Cookies), since, done::accept));
+            assertTrue(cleared);
+            String cookies = evaluate(webView, "document.cookie");
+            assertFalse(cookies.contains("replace" + token + "="));
+            assertFalse(cookies.contains("new" + token + "="));
+            assertTrue(hasCookie(webView));
+        }
+    }
+
+    @Test
     public void clearingTheDataOfASiteKeepsThoseOfOthers() throws InterruptedException {
         for (boolean ephemeral : new boolean[] {true, false}) {
             WebContext context = newSession(ephemeral);

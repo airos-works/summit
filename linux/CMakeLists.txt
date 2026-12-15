@@ -19,7 +19,7 @@ set(SUMMIT_PREFIX "/opt/summit" CACHE PATH "Where Summit is installed")
 
 find_package(PkgConfig REQUIRED)
 # The engine (in /opt/summit) and the GLib stack it is built on.
-pkg_check_modules(SUMMIT_ENGINE REQUIRED IMPORTED_TARGET wpe-webkit-2.0 wpe-platform-2.0)
+pkg_check_modules(SUMMIT_ENGINE REQUIRED IMPORTED_TARGET wpe-webkit-2.0 wpe-platform-2.0 libsoup-3.0)
 pkg_check_modules(SUMMIT_GLIB REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0 gio-unix-2.0 epoxy xkbcommon)
 # The libraries built from source (tools/linux/build-deps.sh): OpenSSL's
 # libssl, libcrypto and libcurl, all static (libcurl needs both).

@@ -3409,7 +3409,7 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
     }
     if (downloads)
         fBrowser.downloads().clear();
-    if (!types) {
+    if (!types || since >= now) {
         respond("B_OK", "null", { });
         return;
     }
@@ -3434,8 +3434,7 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         WebKitWebsiteDataTypes types;
         std::vector<std::string> hosts, excluded;
     };
-    fBrowser.session(false);
-    const auto sessions = fBrowser.profileSessions();
+    const auto sessions = fBrowser.sessionsForClearing();
     auto answer = std::make_shared<Answer>(Answer { fAlive, std::move(respond), sessions.size(), { } });
     auto finished = [](GObject* object, GAsyncResult* result, gpointer data) {
         std::unique_ptr<Removal> removal(static_cast<Removal*>(data));
@@ -3451,7 +3450,7 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         auto* removal = new Removal { answer, static_cast<WebKitWebsiteDataTypes>(types), hosts, excluded };
         if (!filtered) {
             // Since a time: WebKit removes what changed in that span.
-            GTimeSpan span = since > 0 ? static_cast<GTimeSpan>(std::max(0.0, now - since) * 1000) : 0;
+            GTimeSpan span = since > 0 ? std::max<GTimeSpan>(1, static_cast<GTimeSpan>((now - since) * 1000)) : 0;
             webkit_website_data_manager_clear(manager, removal->types, span, nullptr, finished, removal);
             continue;
         }

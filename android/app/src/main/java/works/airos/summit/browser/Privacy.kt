@@ -48,7 +48,6 @@ object PrivacyNative {
   @JvmStatic external fun scriptsOff(url: String): Boolean
   @JvmStatic external fun describeHttpsOnly(url: String): String
   @JvmStatic external fun siteChoices(url: String): String
-  @JvmStatic external fun historySitesSince(since: Long): String
 }
 
 /**
@@ -153,10 +152,8 @@ class Privacy private constructor(private val appContext: Context, private val b
    * thread once the engine finished.
    */
   fun clearBrowsingData(seconds: Long, choices: Choices, done: () -> Unit = {}) {
-    val since = if (seconds > 0) System.currentTimeMillis() / 1000 - seconds else 0
-    // WebKit's soup backend clears cookies for all time only: for a range, those of the sites visited in it (read
-    // before the history goes), as other browsers clear the cookies set in it.
-    val visitedSites = if (choices.cookies && since > 0) JSONArray(PrivacyNative.historySitesSince(since)) else JSONArray()
+    val sinceMillis = if (seconds > 0) System.currentTimeMillis() - seconds * 1000 else 0
+    val since = sinceMillis / 1000
     if (choices.history) {
       PrivacyNative.forgetHistorySince(since)
       // The privacy statistics go with the history, for the days the range touches (#342).
@@ -172,14 +169,10 @@ class Privacy private constructor(private val appContext: Context, private val b
       pending.incrementAndGet()
       context.clearTrackingPreventionData { finished() }
     }
-    for (i in 0 until visitedSites.length()) {
-      pending.incrementAndGet()
-      context.clearWebsiteDataForSite("https://${visitedSites.getString(i)}/", EnumSet.of(WebsiteDataType.Cookies)) { finished() }
-    }
     val types = dataTypes(choices.cookies, choices.cache)
     if (types.isNotEmpty()) {
       pending.incrementAndGet()
-      context.clearWebsiteData(types, since * 1000) { cleared ->
+      context.clearWebsiteData(types, sinceMillis) { cleared ->
         if (!cleared) Log.w(TAG, "clearing website data did not finish")
         finished()
       }

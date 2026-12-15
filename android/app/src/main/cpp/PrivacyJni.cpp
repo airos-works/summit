@@ -657,21 +657,3 @@ SUMMIT_PRIVACY_JNI(jstring, siteChoices)(JNIEnv* env, jclass, jstring url)
         { "httpsOnly", shields.httpsOnly || (gProfile.httpsOnly && !shields.httpsOnlyOff) }, { "httpsOnlyEverywhere", gProfile.httpsOnly },
         { "httpAllowed", httpAllowed }, { "linkTrackingKept", shields.linkTrackingKept }, { "keepSignedIn", shields.keepSignedIn } }).dump());
 }
-
-// The sites of the pages visited from since on (seconds since 1970), a JSON
-// array: Clear Browsing Data for a time range removes their cookies, as the
-// engine's soup backend cannot clear cookies by the time they were set.
-SUMMIT_PRIVACY_JNI(jstring, historySitesSince)(JNIEnv* env, jclass, jlong since)
-{
-    std::set<std::string> sites;
-    {
-        std::lock_guard lock(gLock);
-        for (const auto& page : gProfile.history) {
-            if (page.visited < since)
-                continue;
-            if (auto site = WebSite(page.url); !site.empty())
-                sites.insert(std::move(site));
-        }
-    }
-    return ToJava(env, json(sites).dump());
-}
