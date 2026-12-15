@@ -1,4 +1,5 @@
 /* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
+#include "SummitDecoder.h"
 #include "SummitScale.h"
 #include <skia/core/SkColorSpace.h>
 #include <skia/core/SkGraphics.h>
@@ -9,10 +10,64 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <string_view>
 #include <vector>
 
 using SummitMedia::Scale::downsample;
+
+// Exercise the same software layouts as dav1d, FFmpeg and GPU readback.
+// The picture must survive a decoder recycling its frame and produce the
+// same full image before and after the reduced paint.
+static bool comparePlanes(SummitMedia::VideoPicture& picture, AVPixelFormat layout, int width, int height, bool flipped)
+{
+    auto release = [](AVFrame* f) { av_frame_free(&f); };
+    std::unique_ptr<AVFrame, decltype(release)> frame(av_frame_alloc(), release);
+    if (!frame)
+        return false;
+    frame->format = layout;
+    frame->width = width;
+    frame->height = height;
+    frame->colorspace = flipped ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709;
+    frame->color_range = flipped ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+    if (av_frame_get_buffer(frame.get(), 64) < 0)
+        return false;
+    uint32_t seed = 42;
+    for (int plane = 0; plane < 3 && frame->data[plane]; ++plane) {
+        int rows = plane ? (height + 1) / 2 : height;
+        int stride = frame->linesize[plane];
+        for (int i = 0; i < rows * stride; ++i) {
+            seed = seed * 214013 + 2531011;
+            uint8_t byte = seed >> 24;
+            if (layout == AV_PIX_FMT_YUV420P10LE && i % 2)
+                byte &= 3;
+            if (layout == AV_PIX_FMT_P010LE && !(i % 2))
+                byte &= 0xc0;
+            frame->data[plane][i] = byte;
+        }
+        if (flipped) {
+            frame->data[plane] += (rows - 1) * stride;
+            frame->linesize[plane] = -stride;
+        }
+    }
+    if (!picture.read(*frame))
+        return false;
+    frame.reset();
+    std::vector<uint8_t> original(width * height * 4), scratch;
+    if (!picture.copyBGRA(original))
+        return false;
+    for (auto [w, h] : { std::pair { 128, 72 }, { 96, 54 }, { 66, 37 }, { 46, 23 }, { 2, 1 } }) {
+        std::vector<uint8_t> expected(w * h * 4), actual(expected.size());
+        if (!downsample(original, width, height, expected, w, h)
+            || !picture.downsample(actual, w, h, scratch) || expected != actual
+            || picture.downsample(std::span(actual).first(actual.size() - 1), w, h, scratch)) {
+            std::fprintf(stderr, "Plane mismatch %d %dx%d to %dx%d flipped %d\n", layout, width, height, w, h, flipped);
+            return false;
+        }
+    }
+    std::vector<uint8_t> copy(original.size());
+    return picture.copyBGRA(copy) && copy == original;
+}
 
 static bool compare(int width, int height, int w, int h, bool benchmark = false)
 {
@@ -72,6 +127,11 @@ int main(int argc, char** argv)
         || downsample(src, 4, 4, std::span(dst).first(15), 2, 2))
         return 1;
     if (libyuv::TestCpuFlag(libyuv::kCpuHasSSSE3)) {
+        SummitMedia::VideoPicture picture;
+        for (auto layout : { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_P010LE, AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_YUVJ420P }) {
+            if (!comparePlanes(picture, layout, 192, 108, false) || !comparePlanes(picture, layout, 193, 113, true))
+                return 1;
+        }
         if (!compare(1920, 1080, 1280, 720, benchmark) || !compare(3840, 2160, 1920, 1080, benchmark)
             || !compare(1920, 1080, 532, 299) || !compare(1791, 959, 1262, 677)
             || !compare(16384, 4, 4096, 2) || !compare(16, 16384, 6, 5555))

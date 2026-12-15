@@ -35,6 +35,27 @@ private:
     bool m_noCUDA { false };
 };
 
+// A CPU picture, either a reference to software planes or a transfer
+// from GPU memory. Never keep a reference to a hardware surface.
+class VideoPicture {
+public:
+    VideoPicture() = default;
+    VideoPicture(const VideoPicture&) = delete;
+    VideoPicture& operator=(const VideoPicture&) = delete;
+    ~VideoPicture();
+    bool read(const AVFrame&);
+    bool copyBGRA(std::span<uint8_t>);
+    bool downsample(std::span<uint8_t>, int width, int height, std::vector<uint8_t>&);
+
+private:
+    bool rows(uint8_t*, int first, int count) const;
+    AVFrame* m_pixels { nullptr };
+    SwsContext* m_scale { nullptr };
+    bool m_readback { false };
+    int m_matrix { 0 };
+    bool m_full { false };
+};
+
 // One decoder per track, confined to its worker thread. A packet can yield
 // zero or many frames, and draining is required for reordered pictures.
 class Decoder {
@@ -48,7 +69,6 @@ public:
     int send(const AVPacket* packet) { return avcodec_send_packet(m_codec, packet); }
     int receive();
     AVFrame& frame() { return *m_frame; }
-    bool copyBGRA(std::span<uint8_t> output);
     const char* backend() const;
     const char* codecName() const { return m_codec->codec->name; }
     static constexpr int64_t maxPixels = 8192LL * 4320;
@@ -56,8 +76,6 @@ public:
 private:
     AVCodecContext* m_codec { nullptr };
     AVFrame* m_frame { nullptr };
-    AVFrame* m_transfer { nullptr };
-    SwsContext* m_scale { nullptr };
 };
 
 // Convert arbitrary PCM to interleaved float samples at the mixer's rate.

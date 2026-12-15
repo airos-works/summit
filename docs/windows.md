@@ -181,8 +181,11 @@ baseline on a newer CPU. During local software painting the decoder can
 also prepare a smaller copy at the display size, up to 2,097,152 pixels,
 while retaining the original frame for canvas. On CPUs with SSSE3, the
 worker uses fixed weights for exact half and two-thirds reductions,
-including 4K to 1080p and 1080p to 720p. Use `SUMMIT_VIDEO_SCALE=0` to
-disable the reduced copy.
+including 4K to 1080p and 1080p to 720p. For 4:2:0 video, it can
+convert rows in small blocks as it scales them. It keeps the original
+CPU planes for resizes and snapshots. If a canvas requests frames
+repeatedly, the worker returns to preparing full-size images ahead of
+time. Use `SUMMIT_VIDEO_SCALE=0` to disable the reduced copy.
 
 For repeated paints the browser can reuse a read-only view of the web
 process's shared buffer. It checks that the two handles refer to the
@@ -256,6 +259,15 @@ playback so a frozen picture still fails the check.
 
 ```sh
 python3 tests/windows/results.py /tmp/summit-results.jsonl uhd --uhd --play uhd,main10 --max-gap-ms 500 --max-drop-percent 10
+```
+
+For full-resolution canvas checks, set `SUMMIT_CAPTURE=1` when generating
+the clips and open `?run=canvas&capture=1`. The test compares 48 captures
+of the same detailed 1728×972 picture across size changes, a pause,
+a seek, repeated frame callbacks and a mirrored view.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl canvas --capture
 ```
 
 For a tab visibility test open `?run=hidden&background=1`. When the
@@ -343,6 +355,18 @@ These measurements exclude network, page layout and painting. For a
 meaningful comparison use the same clip and machine and repeat both tests.
 The browser itself can also be tested with the GPU detached.
 
+To include scaling, specify the display width and height. Use an even
+width and a size smaller than the frame in both dimensions. On an
+SSSE3 machine, compare full conversion followed by scaling (`--eager`)
+to the worker's reduced paint (`--paint`). The latter requires a
+supported 4:2:0 layout. The sampled RGB sums should match. Neither
+measurement includes the window compositor.
+
+```powershell
+.\DecoderBench.exe high-4k.mp4 NVDEC --eager 1920 1080 --repeat
+.\DecoderBench.exe high-4k.mp4 NVDEC --paint 1920 1080 --repeat
+```
+
 Each run times the same private working set query that WebKit uses for
 periodic memory pressure checks. This is a separate measurement with the
 device still open. On the Tesla P4, scanning committed pages in a Windows
@@ -378,7 +402,9 @@ The sampled RGB sums matched with both thread counts.
 | 10-bit HEVC | 4 | 67.9 | 4.91 | 336 MiB |
 
 **ScaleTests.exe** checks the video worker's output against the bundled
-Skia implementation, byte for byte. It also checks fallback for CPUs
+Skia implementation, byte for byte. It compares the reduced paint with
+a full conversion for five 4:2:0 layouts, including odd dimensions and
+negative strides. It also checks fallback for CPUs
 without SSSE3, unsupported sizes and short buffers. Run
 `ScaleTests.exe --bench` to time the scaling step separately from
 decoding and drawing. The test alternates the order of the two paths

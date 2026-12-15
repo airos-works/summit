@@ -248,6 +248,69 @@ async function streamSegments(media, source, file) {
     }
     throw Error('Stream did not reach 105 seconds');
 }
+// A reduced paint must never replace the full image returned to canvas.
+async function captureFrames() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1728;
+    canvas.height = 972;
+    const ctx = canvas.getContext('2d', {willReadFrequently:true});
+    let reference, count = 0;
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    function compare() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(video, 0, 0);
+        const pixels = new Uint32Array(ctx.getImageData(0,0,canvas.width,canvas.height).data.buffer);
+        if (reference) {
+            const mismatch = pixels.findIndex((value, i) => value !== reference[i]);
+            if (mismatch >= 0) throw Error('Frame ' + count + ' differs at pixel ' + mismatch);
+        } else {
+            if ((pixels[pixels.length - 1] >>> 24) !== 255 || new Set(pixels.slice(5781,10000)).size < 50)
+                throw Error('Missing or empty reference image');
+            reference = pixels;
+        }
+        ++count;
+    }
+    try {
+        video.src = 'grid.mp4';
+        video.loop = true;
+        await video.play();
+        await wait(450);
+        compare();
+        for (const width of [864,512,863,432,768,288,576]) {
+            video.style.width = width + 'px';
+            await wait(640);
+            compare();
+        }
+        video.pause();
+        compare();
+        const sought = once(video, 'seeked');
+        video.currentTime = 3.08;
+        await sought;
+        compare();
+        await video.play();
+        for (let i = 0; i < 36; ++i) {
+            await new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(Error('Frame callback timeout')), 5000);
+                video.requestVideoFrameCallback(() => { clearTimeout(timer); resolve(); });
+            });
+            compare();
+        }
+        for (const transform of ['scaleX(-1)', 'none']) {
+            video.style.transform = transform;
+            await wait(850);
+            compare();
+        }
+        report('capture', {count, pixels:count * reference.length});
+    } catch (e) {
+        report('capture', {count, failure:String(e)});
+    } finally {
+        video.pause();
+        video.loop = false;
+        video.removeAttribute('style');
+        video.removeAttribute('src');
+        video.load();
+    }
+}
 async function networkActivity(mode) {
     const start = performance.now();
     const stalls = [];
@@ -373,6 +436,7 @@ document.getElementById('tests').append(full);
     if (query.has('network')) {
         for (const mode of ['wait', 'slow', 'hls', 'dash']) await networkActivity(mode);
     }
+    if (query.has('capture')) await captureFrames();
     const requested = query.get('play');
     if (requested) for (const name of requested === 'all' ? Object.keys(clips) : requested.split(',')) await play(name);
     if (query.has('background')) {

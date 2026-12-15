@@ -2,8 +2,10 @@
 // Run with a short local clip. A requested hardware backend must actually
 // deliver GPU frames, even though the browser normally falls back quietly.
 #include "SummitDecoder.h"
+#include "SummitScale.h"
 #include <windows.h>
 
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -27,7 +29,12 @@ static double cpuTime()
     return (ticks(kernel) + ticks(user)) / 1e7;
 }
 
-static int measure(std::vector<uint8_t>& bytes, std::string_view required, VideoDevice& device)
+struct Paint {
+    int width = 0, height = 0;
+    bool eager = false;
+};
+
+static int measure(std::vector<uint8_t>& bytes, std::string_view required, VideoDevice& device, Paint paint)
 {
     MemoryInput reader;
     auto* format = reader.open(bytes);
@@ -44,7 +51,8 @@ static int measure(std::vector<uint8_t>& bytes, std::string_view required, Video
         return 5;
     auto release = [](AVPacket* p) { av_packet_free(&p); };
     std::unique_ptr<AVPacket, decltype(release)> packet(av_packet_alloc(), release);
-    std::vector<uint8_t> output;
+    VideoPicture pictures[2];
+    std::vector<uint8_t> output, scratch, full[2];
     unsigned count = 0;
     uint64_t checksum = 0;
     const char* backend = "";
@@ -71,10 +79,23 @@ static int measure(std::vector<uint8_t>& bytes, std::string_view required, Video
             auto& frame = decoder.frame();
             if (frame.width <= 0 || frame.height <= 0 || int64_t(frame.width) * frame.height > Decoder::maxPixels)
                 return 9;
-            output.resize(4ull * frame.width * frame.height);
+            auto fullBytes = 4ull * frame.width * frame.height;
+            output.resize(paint.width ? 4ull * paint.width * paint.height : fullBytes);
             auto before = Clock::now();
-            if (!decoder.copyBGRA(output))
+            // Keep the displayed frame alive while preparing the next one.
+            auto& picture = pictures[paint.width && !paint.eager ? count % 2 : 0];
+            if (!picture.read(frame))
                 return 10;
+            if (!paint.width) {
+                if (!picture.copyBGRA(output))
+                    return 10;
+            } else if (paint.eager) {
+                auto& bgra = full[count % 2];
+                bgra.resize(fullBytes);
+                if (!picture.copyBGRA(bgra) || !Scale::downsample(bgra, frame.width, frame.height, output, paint.width, paint.height))
+                    return 13;
+            } else if (!picture.downsample(output, paint.width, paint.height, scratch))
+                return 13;
             conversion += Clock::now() - before;
             if (!count)
                 firstMs = std::chrono::duration<double, std::milli>(Clock::now() - opening).count();
@@ -108,8 +129,21 @@ int main(int argc, char** argv)
     bool repeat = argc > 2 && !std::strcmp(argv[argc - 1], "--repeat");
     if (repeat)
         --argc;
+    Paint paint;
+    if (argc >= 5 && (!std::strcmp(argv[argc - 3], "--paint") || !std::strcmp(argv[argc - 3], "--eager"))) {
+        auto size = [](std::string_view text) {
+            int n;
+            auto end = text.data() + text.size();
+            auto result = std::from_chars(text.data(), end, n);
+            return result.ec == std::errc() && result.ptr == end && n > 0 && n <= 4096 ? n : 0;
+        };
+        paint = { size(argv[argc - 2]), size(argv[argc - 1]), !std::strcmp(argv[argc - 3], "--eager") };
+        if (paint.width < 2 || paint.width % 2 || !paint.height || paint.width * paint.height > 2097152)
+            return 2;
+        argc -= 3;
+    }
     if (argc < 2 || argc > 3) {
-        std::fprintf(stderr, "Usage: DecoderBench.exe clip [NVDEC|D3D11VA|software] [--repeat]\n");
+        std::fprintf(stderr, "Usage: DecoderBench.exe clip [NVDEC|D3D11VA|software] [--paint W H|--eager W H] [--repeat]\n");
         return 2;
     }
     std::string_view required = argc == 3 ? argv[2] : "";
@@ -127,8 +161,8 @@ int main(int argc, char** argv)
     if (!input.seekg(0).read(reinterpret_cast<char*>(bytes.data()), size))
         return 2;
     VideoDevice device;
-    int result = measure(bytes, required, device);
+    int result = measure(bytes, required, device, paint);
     if (repeat && !result)
-        result = measure(bytes, required, device);
+        result = measure(bytes, required, device, paint);
     return result;
 }

@@ -10,7 +10,7 @@ UHD = {'uhd': (3840, 2160), 'main10': (3840, 2160)}
 
 
 def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=False, stream=False,
-             background=False, network=False):
+             background=False, network=False, capture=False):
     errors = []
 
     def check(name, predicate):
@@ -35,6 +35,8 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
     if bench:
         check('layout', lambda v: v['elements'] == 4000 and v['sum'] > 0)
         check('raf', lambda v: v['seconds'] > 0)
+    if capture:
+        check('capture', lambda v: v.get('count') == 48 and v.get('pixels') == 48 * 1728 * 972 and not v.get('failure'))
     if background:
         def active(sample):
             return sample['ms'] >= 1000 and min(sample['ticks'], sample['frames']) > sample['ms'] / 100
@@ -97,6 +99,7 @@ def main():
     parser.add_argument('--stream', action='store_true')
     parser.add_argument('--background', action='store_true')
     parser.add_argument('--network', action='store_true')
+    parser.add_argument('--capture', action='store_true')
     parser.add_argument('--bench', action='store_true')
     parser.add_argument('--uhd', action='store_true')
     parser.add_argument('--long', action='store_true')
@@ -120,12 +123,12 @@ def main():
         clips = clips | {'long': (1920, 1080)}
     if args.play:
         clips = {name: clips[name] for name in args.play.split(',')}
-    elif args.background or args.network:
+    elif args.background or args.network or args.capture:
         clips = {}
     if args.seek and args.stream:
         parser.error('--stream and --seek are separate tests')
     errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms,
-                      args.video_fullscreen, args.stream, args.background, args.network)
+                      args.video_fullscreen, args.stream, args.background, args.network, args.capture)
     if errors:
         raise SystemExit('Failed checks\n' + '\n'.join(errors))
     print(f'{args.run} passed with {len(clips)} clips.' if clips else f'{args.run} passed.')

@@ -61,13 +61,21 @@ target_include_directories(ContextBench PRIVATE "${HEADERS}" "${ENGINE}/JavaScri
 target_link_libraries(ContextBench PRIVATE "${ENGINE}/lib/WebKit2.lib" "${ENGINE}/lib/JavaScriptCore.lib")
 set(media "${ENGINE}/../media/prefix")
 set(platform "${root}/engine/windows/platform")
+add_library(summit_decoder STATIC "${platform}/SummitDecoder.cpp")
+target_include_directories(summit_decoder PUBLIC "${platform}" "${media}/include" "${DEPS}/include")
+target_link_libraries(summit_decoder PUBLIC "${DEPS}/lib/libyuv.lib")
+foreach(library avcodec avformat avutil swscale swresample)
+    target_link_libraries(summit_decoder PUBLIC "${media}/lib/${library}.lib")
+endforeach()
+add_executable(DecoderBench "${root}/tools/windows/DecoderBench.cpp")
+target_link_libraries(DecoderBench PRIVATE summit_decoder "${ENGINE}/lib/JavaScriptCore.lib")
 # Guard the video worker's SIMD output against rounding changes when Skia moves.
 add_executable(ScaleTests "${root}/tests/windows/ScaleTests.cpp")
-target_include_directories(ScaleTests PRIVATE "${platform}" "${DEPS}/include" "${ENGINE}/Skia/Headers/top"
+target_include_directories(ScaleTests PRIVATE "${ENGINE}/Skia/Headers/top"
     "${ENGINE}/Skia/Headers/mod" "${ENGINE}/../webkit/Source/ThirdParty/skia")
 target_compile_definitions(ScaleTests PRIVATE SK_R32_SHIFT=16 SK_RELEASE "SK_TRIVIAL_ABI=[[clang::trivial_abi]]")
 target_link_directories(ScaleTests PRIVATE "${DEPS}/lib")
-target_link_libraries(ScaleTests PRIVATE "${ENGINE}/lib/Skia.lib" libyuv dwrite d3d11 dxgi opengl32 usp10
+target_link_libraries(ScaleTests PRIVATE "${ENGINE}/lib/Skia.lib" summit_decoder dwrite d3d11 dxgi opengl32 usp10
     icuuc harfbuzz libpng16 jpeg libwebp libwebpdemux zlib)
 add_library(summit_trust STATIC "${platform}/WindowsTrust.cpp")
 target_include_directories(summit_trust PUBLIC "${platform}" "${DEPS}/include")
@@ -75,9 +83,3 @@ target_link_libraries(summit_trust PUBLIC crypt32 "${DEPS}/lib/libcrypto.lib" "$
 target_link_libraries(Summit PRIVATE summit_trust)
 add_executable(TrustTests "${root}/tests/windows/TrustTests.cpp")
 target_link_libraries(TrustTests PRIVATE summit_trust)
-add_executable(DecoderBench "${root}/tools/windows/DecoderBench.cpp" "${platform}/SummitDecoder.cpp")
-target_include_directories(DecoderBench PRIVATE "${platform}" "${media}/include" "${DEPS}/include")
-target_link_libraries(DecoderBench PRIVATE "${DEPS}/lib/libyuv.lib" "${ENGINE}/lib/JavaScriptCore.lib")
-foreach(library avcodec avformat avutil swscale swresample)
-    target_link_libraries(DecoderBench PRIVATE "${media}/lib/${library}.lib")
-endforeach()

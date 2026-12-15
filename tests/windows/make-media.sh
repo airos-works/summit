@@ -42,3 +42,13 @@ if [[ ${SUMMIT_LONG:-0} == 1 ]]; then
     "$ffmpeg" -hide_banner -loglevel error -nostdin -y -stream_loop 6 -i h264.mp4 \
         -c copy -movflags +faststart sustained.mp4
 fi
+
+# The same high-detail picture at every timestamp, including after seeks.
+if [[ ${SUMMIT_CAPTURE:-0} == 1 ]]; then
+    "$ffmpeg" -hide_banner -loglevel error -nostdin -y -f lavfi \
+        -i 'testsrc2=size=1728x972:rate=24,drawgrid=w=29:h=37:t=1:c=white' -frames:v 1 \
+        -c:v libx264 -preset medium -profile:v high -crf 18 -pix_fmt yuv420p -threads 1 \
+        -bf 0 -g 1 -x264-params keyint=1:scenecut=0 -movflags +faststart grid-first.mp4
+    "$ffmpeg" -hide_banner -loglevel error -nostdin -y -stream_loop 191 -i grid-first.mp4 \
+        -c copy -movflags +faststart grid.mp4
+fi

@@ -1,5 +1,6 @@
 /* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 #include "SummitDecoder.h"
+#include "SummitScale.h"
 #include <libyuv/convert_argb.h>
 
 #include <algorithm>
@@ -103,8 +104,6 @@ int Decoder::open(const AVCodecParameters& parameters, AVRational timeBase, Vide
 
 Decoder::~Decoder()
 {
-    sws_freeContext(m_scale);
-    av_frame_free(&m_transfer);
     av_frame_free(&m_frame);
     avcodec_free_context(&m_codec);
 }
@@ -129,61 +128,116 @@ const char* Decoder::backend() const
     }
 }
 
-bool Decoder::copyBGRA(std::span<uint8_t> output)
+VideoPicture::~VideoPicture()
 {
-    auto* frame = m_frame;
-    if (frame->width <= 0 || frame->height <= 0 || frame->width > 16384 || frame->height > 16384
-        || int64_t(frame->width) * frame->height > maxPixels
-        || output.size() < static_cast<size_t>(frame->width) * frame->height * 4)
+    sws_freeContext(m_scale);
+    av_frame_free(&m_pixels);
+}
+
+bool VideoPicture::read(const AVFrame& input)
+{
+    if (input.width <= 0 || input.height <= 0 || input.width > 16384 || input.height > 16384
+        || int64_t(input.width) * input.height > Decoder::maxPixels)
         return false;
-    if (frame->hw_frames_ctx) {
-        if (!m_transfer)
-            m_transfer = av_frame_alloc();
-        if (!m_transfer)
+    if (!m_pixels)
+        m_pixels = av_frame_alloc();
+    if (!m_pixels)
+        return false;
+    if (input.hw_frames_ctx) {
+        if (!m_readback || m_pixels->width != input.width || m_pixels->height != input.height
+            || m_pixels->format != reinterpret_cast<AVHWFramesContext*>(input.hw_frames_ctx->data)->sw_format)
+            av_frame_unref(m_pixels);
+        m_readback = av_hwframe_transfer_data(m_pixels, &input, 0) >= 0;
+        if (!m_readback)
             return false;
-        // Reuse the transfer buffer unless a resolution change needs a new one.
-        if (m_transfer->width != frame->width || m_transfer->height != frame->height
-            || m_transfer->format != reinterpret_cast<AVHWFramesContext*>(frame->hw_frames_ctx->data)->sw_format)
-            av_frame_unref(m_transfer);
-        if (av_hwframe_transfer_data(m_transfer, frame, 0) < 0)
+    } else {
+        m_readback = false;
+        av_frame_unref(m_pixels);
+        if (av_frame_ref(m_pixels, &input) < 0)
             return false;
-        frame = m_transfer;
     }
-    int matrix = m_frame->colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709
-        : m_frame->colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020
-        : m_frame->colorspace == AVCOL_SPC_UNSPECIFIED && frame->height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+    m_matrix = input.colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709
+        : input.colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020
+        : input.colorspace == AVCOL_SPC_UNSPECIFIED && input.height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+    m_full = input.color_range == AVCOL_RANGE_JPEG || m_pixels->format == AV_PIX_FMT_YUVJ420P;
+    return true;
+}
+
+static bool is420(int format)
+{
+    return format == AV_PIX_FMT_NV12 || format == AV_PIX_FMT_P010LE
+        || format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUV420P10LE;
+}
+
+bool VideoPicture::rows(uint8_t* output, int first, int count) const
+{
+    auto* frame = m_pixels;
+    auto plane = [&](int i) {
+        return frame->data[i] + static_cast<ptrdiff_t>(i ? first / 2 : first) * frame->linesize[i];
+    };
     // Convert the common layouts directly into Skia's output allocation.
     // ARGB is packed as BGRA bytes on little-endian Windows. libyuv selects
     // SIMD kernels for the CPU at runtime and is already used by libavif.
-    bool full = m_frame->color_range == AVCOL_RANGE_JPEG || frame->format == AV_PIX_FMT_YUVJ420P;
-    if (frame->format == AV_PIX_FMT_NV12 || frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUVJ420P
-        || frame->format == AV_PIX_FMT_P010LE || frame->format == AV_PIX_FMT_YUV420P10LE) {
-        const auto& constants = matrix == SWS_CS_ITU709 ? (full ? libyuv::kYuvF709Constants : libyuv::kYuvH709Constants)
-            : matrix == SWS_CS_BT2020 ? (full ? libyuv::kYuvV2020Constants : libyuv::kYuv2020Constants)
-            : (full ? libyuv::kYuvJPEGConstants : libyuv::kYuvI601Constants);
-        // P010 stores the significant bits high, planar 10-bit stores them
-        // low. These libyuv paths take strides in samples for 16-bit inputs.
-        if (frame->format == AV_PIX_FMT_P010LE)
-            return !libyuv::P010ToARGBMatrix(reinterpret_cast<const uint16_t*>(frame->data[0]), frame->linesize[0] / 2,
-                reinterpret_cast<const uint16_t*>(frame->data[1]), frame->linesize[1] / 2,
-                output.data(), frame->width * 4, &constants, frame->width, frame->height);
-        if (frame->format == AV_PIX_FMT_YUV420P10LE)
-            return !libyuv::I010ToARGBMatrix(reinterpret_cast<const uint16_t*>(frame->data[0]), frame->linesize[0] / 2,
-                reinterpret_cast<const uint16_t*>(frame->data[1]), frame->linesize[1] / 2,
-                reinterpret_cast<const uint16_t*>(frame->data[2]), frame->linesize[2] / 2,
-                output.data(), frame->width * 4, &constants, frame->width, frame->height);
-        if (frame->format == AV_PIX_FMT_NV12)
-            return !libyuv::NV12ToARGBMatrix(frame->data[0], frame->linesize[0], frame->data[1], frame->linesize[1],
-                output.data(), frame->width * 4, &constants, frame->width, frame->height);
-        return !libyuv::I420ToARGBMatrix(frame->data[0], frame->linesize[0], frame->data[1], frame->linesize[1],
-            frame->data[2], frame->linesize[2], output.data(), frame->width * 4, &constants, frame->width, frame->height);
-    }
+    const auto& constants = m_matrix == SWS_CS_ITU709 ? (m_full ? libyuv::kYuvF709Constants : libyuv::kYuvH709Constants)
+        : m_matrix == SWS_CS_BT2020 ? (m_full ? libyuv::kYuvV2020Constants : libyuv::kYuv2020Constants)
+        : (m_full ? libyuv::kYuvJPEGConstants : libyuv::kYuvI601Constants);
+    // P010 stores the significant bits high, planar 10-bit stores them
+    // low. These libyuv paths take strides in samples for 16-bit inputs.
+    if (frame->format == AV_PIX_FMT_P010LE)
+        return !libyuv::P010ToARGBMatrix(reinterpret_cast<const uint16_t*>(plane(0)), frame->linesize[0] / 2,
+            reinterpret_cast<const uint16_t*>(plane(1)), frame->linesize[1] / 2,
+            output, frame->width * 4, &constants, frame->width, count);
+    if (frame->format == AV_PIX_FMT_YUV420P10LE)
+        return !libyuv::I010ToARGBMatrix(reinterpret_cast<const uint16_t*>(plane(0)), frame->linesize[0] / 2,
+            reinterpret_cast<const uint16_t*>(plane(1)), frame->linesize[1] / 2,
+            reinterpret_cast<const uint16_t*>(plane(2)), frame->linesize[2] / 2,
+            output, frame->width * 4, &constants, frame->width, count);
+    if (frame->format == AV_PIX_FMT_NV12)
+        return !libyuv::NV12ToARGBMatrix(plane(0), frame->linesize[0], plane(1), frame->linesize[1],
+            output, frame->width * 4, &constants, frame->width, count);
+    return !libyuv::I420ToARGBMatrix(plane(0), frame->linesize[0], plane(1), frame->linesize[1],
+        plane(2), frame->linesize[2], output, frame->width * 4, &constants, frame->width, count);
+}
+
+bool VideoPicture::downsample(std::span<uint8_t> output, int w, int h, std::vector<uint8_t>& scratch)
+{
+    if (!m_pixels || !is420(m_pixels->format))
+        return false;
+    int width = m_pixels->width;
+    int height = m_pixels->height;
+    int stride = width * 4;
+    // For common 1/2 and 2/3 reductions, a block of twelve input rows
+    // contains only whole groups of samples. Reuse overlapping rows and
+    // keep the converted block hot for the scaler. At smaller sizes the
+    // skipped rows can dominate, so only convert the requested pairs.
+    bool blocks = h >= height / 2;
+    scratch.resize(stride * (blocks ? 12 : 3));
+    int first = 0, end = 0;
+    return Scale::downsampleRows([&](int y) -> const uint8_t* {
+        if (y < first || y + 1 >= end) {
+            // Start on a chroma boundary, including on odd heights.
+            first = y & ~1;
+            end = blocks ? std::min(first + 12, height) : y + 2;
+            if (!rows(scratch.data(), first, end - first))
+                return nullptr;
+        }
+        return scratch.data() + (y - first) * stride;
+    }, width, height, output, w, h);
+}
+
+bool VideoPicture::copyBGRA(std::span<uint8_t> output)
+{
+    auto* frame = m_pixels;
+    if (!frame || output.size() < static_cast<size_t>(frame->width) * frame->height * 4)
+        return false;
+    if (is420(frame->format))
+        return rows(output.data(), 0, frame->height);
     m_scale = sws_getCachedContext(m_scale, frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),
         frame->width, frame->height, AV_PIX_FMT_BGRA, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!m_scale)
         return false;
-    auto* coefficients = sws_getCoefficients(matrix);
-    sws_setColorspaceDetails(m_scale, coefficients, full,
+    auto* coefficients = sws_getCoefficients(m_matrix);
+    sws_setColorspaceDetails(m_scale, coefficients, m_full,
         coefficients, 1, 0, 1 << 16, 1 << 16);
     uint8_t* pixels[] = { output.data(), nullptr, nullptr, nullptr };
     int stride[] = { frame->width * 4, 0, 0, 0 };

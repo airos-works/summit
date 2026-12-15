@@ -30,7 +30,8 @@ static inline uint32_t samplePoint(int pixel, float inverse)
     return static_cast<uint32_t>((pixel + 0.5f) * inverse * 65536.0f + 0.5f) - 32768;
 }
 
-__attribute__((target("ssse3"))) static inline bool reduce(const uint8_t* src, int width, int height, uint8_t* dst, int w, int h)
+template<typename Rows>
+__attribute__((target("ssse3"))) static inline bool reduce(Rows rows, int width, int height, uint8_t* dst, int w, int h)
 {
     // Reproduce SkMatrix's reciprocal of the forward scale. Computing
     // width / w directly can change rounding at pixel boundaries.
@@ -47,7 +48,9 @@ __attribute__((target("ssse3"))) static inline bool reduce(const uint8_t* src, i
         offsets[x] = samplePoint(x, dx);
     for (int y = 0; y < h; ++y) {
         uint32_t row = samplePoint(y, dy);
-        auto* top = src + (row >> 16) * width * 4;
+        auto* top = rows(row >> 16);
+        if (!top)
+            return false;
         auto* bottom = top + width * 4;
         auto v = _mm_set1_epi16(static_cast<short>(row ^ 0x8000));
         for (int x = 0; x < w; x += 2) {
@@ -78,8 +81,8 @@ __attribute__((target("ssse3"))) static inline __m128i mixPairs(const uint8_t* s
 // At 1/2 and 2/3 scale the pixel centres always land on halves or
 // quarters. Combine both axes in one weighted sum, with no intermediate
 // rounding. For 2/3 each group A B C becomes (3A+B)/4 and (B+3C)/4.
-template<int inputPixels>
-__attribute__((target("ssse3"))) static inline void fixedRatio(const uint8_t* src, int width, uint8_t* dst, int w, int h)
+template<int inputPixels, typename Rows>
+__attribute__((target("ssse3"))) static inline bool fixedRatio(Rows rows, int width, uint8_t* dst, int w, int h)
 {
     static_assert(inputPixels == 3 || inputPixels == 4);
     constexpr bool half = inputPixels == 4;
@@ -97,7 +100,9 @@ __attribute__((target("ssse3"))) static inline void fixedRatio(const uint8_t* sr
     auto minor = _mm_set1_epi16(half ? 0x0101 : 0x0103);
     auto rounding = _mm_set1_epi16(half ? 2 : 8);
     for (int y = 0; y < h; ++y) {
-        auto* a = src + y * inputPixels / 2 * width * 4;
+        auto* a = rows(y * inputPixels / 2);
+        if (!a)
+            return false;
         auto* b = a + width * 4;
         if (!half && (y & 1))
             std::swap(a, b);
@@ -114,25 +119,30 @@ __attribute__((target("ssse3"))) static inline void fixedRatio(const uint8_t* sr
         }
         dst += w * 4;
     }
+    return true;
 }
 
-// Tight, opaque BGRA buffers only. The caller falls back to Skia on
-// earlier processors, odd widths or any unrepresentable sample footprint.
-inline bool downsample(std::span<const uint8_t> src, int width, int height, std::span<uint8_t> dst, int w, int h)
+// Supply pairs of consecutive opaque BGRA rows. Decoders can produce the
+// rows actually sampled without writing a full image on every frame.
+template<typename Rows>
+inline bool downsampleRows(Rows rows, int width, int height, std::span<uint8_t> dst, int w, int h)
 {
     if (width > 16384 || height > 16384 || w < 2 || h < 1 || w >= width || h >= height
-        || w > 4096 || w % 2 || src.size() < static_cast<size_t>(width) * height * 4
-        || dst.size() < static_cast<size_t>(w) * h * 4 || !libyuv::TestCpuFlag(libyuv::kCpuHasSSSE3))
+        || w > 4096 || w % 2 || dst.size() < static_cast<size_t>(w) * h * 4
+        || !libyuv::TestCpuFlag(libyuv::kCpuHasSSSE3))
         return false;
-    if (!(w % 4) && width == 2 * w && height == 2 * h) {
-        fixedRatio<4>(src.data(), width, dst.data(), w, h);
-        return true;
-    }
-    if (!(w % 4) && 2 * width == 3 * w && 2 * height == 3 * h) {
-        fixedRatio<3>(src.data(), width, dst.data(), w, h);
-        return true;
-    }
-    return reduce(src.data(), width, height, dst.data(), w, h);
+    if (!(w % 4) && width == 2 * w && height == 2 * h)
+        return fixedRatio<4>(rows, width, dst.data(), w, h);
+    if (!(w % 4) && 2 * width == 3 * w && 2 * height == 3 * h)
+        return fixedRatio<3>(rows, width, dst.data(), w, h);
+    return reduce(rows, width, height, dst.data(), w, h);
+}
+
+inline bool downsample(std::span<const uint8_t> src, int width, int height, std::span<uint8_t> dst, int w, int h)
+{
+    if (width <= 0 || height <= 0 || src.size() < static_cast<size_t>(width) * height * 4)
+        return false;
+    return downsampleRows([&](int y) { return src.data() + y * width * 4; }, width, height, dst, w, h);
 }
 
 } // namespace SummitMedia::Scale

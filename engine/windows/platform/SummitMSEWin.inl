@@ -1,7 +1,8 @@
 /* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 // Included inside WebCore after Summit's platform-independent sample queue.
 // Keep compressed sample ownership, seeks, buffered ranges and back-pressure
-// in that queue. No Windows or FFmpeg objects cross its thread boundary.
+// in that queue. Hardware frames stay on the worker. Software pictures are
+// only read by the UI under the frame lock.
 
 static AVCodecID summitCodec(const SummitMP4::TrackInfo& info)
 {
@@ -242,7 +243,8 @@ public:
         Locker lock { m_lock };
         m_lastRequested = m_presented.count;
         m_frameRequested.notifyOne();
-        return m_image;
+        m_lastFullRequest = m_presented.count;
+        return fullImage();
     }
     // Only the on-screen software paint may use a reduced copy. Canvas,
     // snapshots and frame callbacks always see the original video dimensions.
@@ -255,7 +257,8 @@ public:
         m_paintSize = size;
         if (m_paintImage && m_paintImage->width() == size.width() && m_paintImage->height() == size.height())
             return m_paintImage;
-        return m_image;
+        m_lastFullRequest = m_presented.count;
+        return fullImage();
     }
     PresentedFrame lastPresentedFrame()
     {
@@ -279,6 +282,13 @@ public:
     {
         m_pixels = { };
         m_paintPixels = { };
+        m_converting.reset();
+        std::vector<uint8_t>().swap(m_scratch);
+        // Preserve the last picture on pause, drain and seek without
+        // keeping a software decoder's buffer pool alive.
+        Locker lock { m_lock };
+        if (m_original && fullImage())
+            m_original.reset();
     }
 
     bool present(SummitMedia::Decoder& decoder, int64_t pts, unsigned generation, int64_t, int64_t)
@@ -293,21 +303,11 @@ public:
             ++m_dropped;
             return true;
         }
-        size_t stride = static_cast<size_t>(frame.width) * 4;
-        // Reuse alternating buffers on the decoder thread. A canvas or
-        // the compositor can keep an immutable image past the next frame.
-        // Never overwrite a buffer while another object still references it.
-        auto& pixels = m_pixels[m_nextPixelBuffer];
-        m_nextPixelBuffer ^= 1;
-        if (!pixels || pixels->size() != stride * frame.height || !pixels->unique())
-            pixels = SkData::MakeUninitialized(stride * frame.height);
-        if (!pixels || !decoder.copyBGRA({ static_cast<uint8_t*>(pixels->writable_data()), pixels->size() }))
+        if (!m_converting)
+            m_converting = std::make_unique<SummitMedia::VideoPicture>();
+        sk_sp<SkImage> picture, paintImage;
+        if (!m_converting->read(frame) || !prepareImages({ frame.width, frame.height }, picture, paintImage))
             return false;
-        auto format = SkImageInfo::Make(frame.width, frame.height, kBGRA_8888_SkColorType, kOpaque_SkAlphaType, SkColorSpace::MakeSRGB());
-        auto picture = SkImages::RasterFromData(format, pixels, stride);
-        if (!picture)
-            return false;
-        auto paintImage = downsample(SkPixmap(format, pixels->data(), stride));
         while (current(generation) && m_ready) {
             double rate = m_clock.rate();
             if (!m_clock.isRunning() || rate <= 0) {
@@ -343,6 +343,10 @@ public:
             if (m_ready && m_lastRequested != m_presented.count)
                 ++m_coalesced;
             m_info.size = IntSize(frame.width, frame.height);
+            if (picture)
+                m_original.reset();
+            else
+                m_original.swap(m_converting);
             m_image = WTF::move(picture);
             m_paintImage = WTF::move(paintImage);
             m_presented = { m_presented.count + 1, pts, m_info.size };
@@ -378,46 +382,92 @@ private:
         return IntSize(static_cast<int>(bounds.width()), static_cast<int>(bounds.height()));
     }
 
-    // On the decoder thread, use the time before presentation to prepare
-    // the next frame at the most recent device-pixel size. The first paint
-    // and changes of size fall back to drawing the original immediately.
-    sk_sp<SkImage> downsample(const SkPixmap& input)
+    static std::span<uint8_t> buffer(sk_sp<SkData>& pixels, size_t bytes)
     {
-        IntSize size;
-        {
-            Locker lock { m_lock };
-            size = m_paintSize;
-        }
-        if (size.isEmpty() || size.width() >= input.width() || size.height() >= input.height()) {
-            m_paintPixels = { };
-            return nullptr;
-        }
-        int stride = size.width() * 4;
-        size_t bytes = static_cast<size_t>(stride) * size.height();
-        auto& pixels = m_paintPixels[m_nextPixelBuffer];
+        // A canvas or compositor may still hold a reference to an old
+        // immutable image. Never overwrite a buffer while it is shared.
         if (!pixels || pixels->size() != bytes || !pixels->unique())
             pixels = SkData::MakeUninitialized(bytes);
         if (!pixels)
+            return { };
+        return { static_cast<uint8_t*>(pixels->writable_data()), bytes };
+    }
+
+    static SkImageInfo imageInfo(IntSize size)
+    {
+        return SkImageInfo::Make(size.width(), size.height(), kBGRA_8888_SkColorType, kOpaque_SkAlphaType, SkColorSpace::MakeSRGB());
+    }
+
+    static sk_sp<SkImage> convert(SummitMedia::VideoPicture& source, IntSize size, sk_sp<SkData>& pixels)
+    {
+        auto format = imageInfo(size);
+        auto dst = buffer(pixels, format.computeMinByteSize());
+        if (dst.empty() || !source.copyBGRA(dst))
             return nullptr;
-        // Both paths must agree with Skia so colours stay stable on the
-        // first frame, across resizes and when switching to a canvas.
-        auto format = input.info().makeWH(size.width(), size.height());
-        auto* dst = static_cast<uint8_t*>(pixels->writable_data());
-        if (!SummitMedia::Scale::downsample({ static_cast<const uint8_t*>(input.addr()), input.computeByteSize() },
-            input.width(), input.height(), { dst, bytes }, size.width(), size.height())
-            && !input.scalePixels(SkPixmap(format, dst, stride), SkSamplingOptions(SkFilterMode::kLinear)))
-            return nullptr;
-        return SkImages::RasterFromData(format, pixels, stride);
+        return SkImages::RasterFromData(format, pixels, format.minRowBytes());
+    }
+
+    // A resize, snapshot or canvas read can need the original dimensions.
+    // Convert once and share the result for all reads of this frame.
+    sk_sp<SkImage> fullImage() WTF_REQUIRES_LOCK(m_lock)
+    {
+        if (!m_image && m_original) {
+            sk_sp<SkData> pixels;
+            m_image = convert(*m_original, m_presented.size, pixels);
+        }
+        return m_image;
+    }
+
+    bool prepareImages(IntSize input, sk_sp<SkImage>& full, sk_sp<SkImage>& paint)
+    {
+        IntSize size;
+        bool defer;
+        {
+            Locker lock { m_lock };
+            size = m_paintSize;
+            // For a canvas reading every frame keep conversion off the UI.
+            defer = m_presented.count - m_lastFullRequest > 2;
+        }
+        unsigned slot = m_nextPixelBuffer;
+        m_nextPixelBuffer ^= 1;
+        std::span<uint8_t> dst;
+        if (!size.isEmpty() && size.width() < input.width() && size.height() < input.height())
+            dst = buffer(m_paintPixels[slot], imageInfo(size).computeMinByteSize());
+        else
+            m_paintPixels = { };
+
+        // For stable reductions convert just the rows needed for display.
+        // Publish the CPU planes alongside them for full-resolution reads.
+        if (!dst.empty() && defer && m_converting->downsample(dst, size.width(), size.height(), m_scratch)) {
+            paint = SkImages::RasterFromData(imageInfo(size), m_paintPixels[slot], size.width() * 4);
+            if (paint) {
+                m_pixels = { };
+                return true;
+            }
+        }
+        full = convert(*m_converting, input, m_pixels[slot]);
+        if (!full || dst.empty())
+            return !!full;
+        SkPixmap original(imageInfo(input), m_pixels[slot]->data(), input.width() * 4);
+        auto src = std::span(static_cast<const uint8_t*>(original.addr()), original.computeByteSize());
+        if (SummitMedia::Scale::downsample(src, input.width(), input.height(), dst, size.width(), size.height())
+            || original.scalePixels(SkPixmap(imageInfo(size), dst.data(), size.width() * 4), SkSamplingOptions(SkFilterMode::kLinear)))
+            paint = SkImages::RasterFromData(imageInfo(size), m_paintPixels[slot], size.width() * 4);
+        return true;
     }
 
     Lock m_lock;
     Condition m_frameRequested;
     PresentedFrame m_presented WTF_GUARDED_BY_LOCK(m_lock);
     unsigned m_lastRequested WTF_GUARDED_BY_LOCK(m_lock) { 0 };
+    unsigned m_lastFullRequest WTF_GUARDED_BY_LOCK(m_lock) { 0 };
     DecoderInfo m_info WTF_GUARDED_BY_LOCK(m_lock);
     sk_sp<SkImage> m_image WTF_GUARDED_BY_LOCK(m_lock);
     sk_sp<SkImage> m_paintImage WTF_GUARDED_BY_LOCK(m_lock);
     IntSize m_paintSize WTF_GUARDED_BY_LOCK(m_lock);
+    std::unique_ptr<SummitMedia::VideoPicture> m_original WTF_GUARDED_BY_LOCK(m_lock);
+    std::unique_ptr<SummitMedia::VideoPicture> m_converting;
+    std::vector<uint8_t> m_scratch;
     std::array<sk_sp<SkData>, 2> m_pixels;
     std::array<sk_sp<SkData>, 2> m_paintPixels;
     unsigned m_nextPixelBuffer { 0 };
