@@ -37,7 +37,7 @@ const SELECTORS = {
     '.chat-bubble': [ '!a.chat-bubble', '!a.chat-bubble > iframe' ],
 };
 
-function page(body, native = false) {
+function page(body, native = false, excluded = []) {
     const dom = new JSDOM(`<!DOCTYPE html><html><head></head><body>${body}</body></html>`, {
         url: 'https://www.example.com/article', runScripts: 'outside-only', pretendToBeVisual: true,
     });
@@ -55,12 +55,15 @@ function page(body, native = false) {
         for (const token of tokens) {
             for (const key of [ '.' + token, '#' + token ]) out.push(...(SELECTORS[key] || []));
         }
-        return out;
+        return out.filter(selector => !excluded.includes(selector));
     };
     const hooks = {};
     const handed = [];
     const fn = dom.window.eval(source);
     fn(lookup, 'example.com', selectors => handed.push(selectors), hooks);
+    // jsdom dispatches this asynchronously. Run the script's one-shot
+    // initial pass before any synchronous assertions or candidate delivery.
+    dom.window.document.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
     return { dom, doc: dom.window.document, asked, hooks, handed, deliver(element) {
         candidates.push(element);
         dom.window.summitScheduleGenericPass();
@@ -105,6 +108,56 @@ await test('unmatched elements are untouched, tokens asked once', async () => {
     hooks.pass();
     assert.equal(asked.filter(t => t === 'content').length, 1);
 });
+
+await test('site exceptions and long misses survive rechecks without retaining large keys', () => {
+    const { doc, hooks, asked, handed } = page('', true, ['.ad-slot', '!c.cookie-banner']);
+    const longID = 'x'.repeat(4096);
+    doc.body.innerHTML = `<div class="ad-slot cookie-banner" id="${longID}">Ad</div>`;
+    hooks.pass(true);
+    hooks.pass(true);
+    assert.equal(asked.filter(t => t === longID).length, 2);
+    assert.equal(hooks.tokenCount(), 2);
+    assert.ok(!hidden(doc.body.firstChild));
+    assert.equal(handed.length, 0);
+});
+
+for (const native of [true, false]) {
+    await test(`bounded misses on a scrolling feed (${native ? 'native' : 'fallback'})`, async () => {
+        const { dom, doc, asked, hooks, handed, deliver } = page('', native);
+        // Drive each pass directly, after the fallback observer has run.
+        dom.window.requestAnimationFrame = () => {};
+        const row = doc.createElement('div');
+        row.className = 'ad-slot common-miss cookie-banner';
+        row.textContent = 'This is the first party text of a long story.';
+        for (let batch = 0; batch < 100; ++batch) {
+            const rows = [];
+            for (let i = 0; i < 100; ++i) {
+                const item = row.cloneNode(true);
+                item.id = 'row-' + (batch * 100 + i);
+                rows.push(item);
+                if (native) deliver(item);
+            }
+            doc.body.replaceChildren(...rows);
+            await Promise.resolve();
+            hooks.pass();
+            assert.ok(!hidden(rows[0]));
+            assert.ok(hooks.tokenCount() <= 258, 'two rule tokens and at most 256 misses');
+        }
+        for (const token of ['ad-slot', 'common-miss', 'cookie-banner'])
+            assert.equal(asked.filter(t => t === token).length, 1, token);
+        assert.equal(handed.length, 1);
+        // An evicted miss is checked again. A later match must still hide.
+        row.id = 'row-0';
+        row.textContent = 'Ad';
+        doc.body.replaceChildren(row);
+        if (native) deliver(row);
+        await Promise.resolve();
+        hooks.pass();
+        assert.equal(asked.filter(t => t === 'row-0').length, 2);
+        assert.ok(hidden(row));
+        dom.window.close();
+    });
+}
 
 await test('added elements are looked at', async () => {
     const { doc } = page('<div id="root"></div>');

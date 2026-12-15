@@ -39,6 +39,8 @@
 
     const MAX_URLS = 64;        // URL-bearing elements looked at in one candidate
     const MAX_FIGHTS = 16;      // times a style is put back on one element
+    const MAX_MISSES = 256;     // recent unrelated classes and ids (#587)
+    const MAX_MISS_LENGTH = 128;
     const URL_ATTRIBUTES = [ 'src', 'href', 'data', 'poster', 'action' ];
     const URL_SELECTOR = '[src],[href],[data],[poster],[action]';
 
@@ -48,6 +50,8 @@
     site = String(site || '').toLowerCase();
 
     const byToken = new Map();
+    const misses = new Set();
+    const noSelectors = [];
     const askedAlways = new Set();
     const pendingAlways = [];
     const decided = new WeakMap();
@@ -151,12 +155,25 @@
         }
     }
 
-    // Each leading class or id is looked up once. Keep complex selectors with
-    // their candidate so later changes can be checked inside the affected tree.
+    // Hits are bounded by the list's index. A feed can supply an unlimited
+    // number of other ids alongside a hit. Keep only recent short misses,
+    // refreshing common classes as the feed scrolls.
     function selectorsFor(token) {
         if (byToken.has(token)) return byToken.get(token);
+        if (misses.delete(token)) {
+            misses.add(token);
+            return noSelectors;
+        }
+        const found = lookup([token]);
+        if (!found || !found.length) {
+            if (token.length <= MAX_MISS_LENGTH) {
+                if (misses.size === MAX_MISSES) misses.delete(misses.values().next().value);
+                misses.add(token);
+            }
+            return noSelectors;
+        }
         const selectors = [];
-        for (const selector of lookup([token]) || []) {
+        for (const selector of found) {
             if (typeof selector !== 'string') continue;
             if (selector[0] === '!') {
                 if (!askedAlways.has(selector)) {
@@ -253,7 +270,10 @@
         pass(true);
     }
 
-    if (testHooks) testHooks.pass = pass;
+    if (testHooks) {
+        testHooks.pass = pass;
+        testHooks.tokenCount = () => byToken.size + misses.size;
+    }
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
     else start();
 })
