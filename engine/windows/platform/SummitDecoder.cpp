@@ -82,17 +82,26 @@ int Decoder::open(const AVCodecParameters& parameters, AVRational timeBase, Vide
     if (codec->type == AVMEDIA_TYPE_VIDEO) {
         unsigned processors = std::thread::hardware_concurrency();
         unsigned workers = std::clamp(processors / 2, 1u, parameters.height >= 1440 ? 8u : 4u);
+        auto pixels = int64_t(parameters.width) * parameters.height;
+        // A single worker can play small H.264 previews without a pool
+        // of frame buffers. Opening a GPU just for these pictures costs
+        // more than decoding many of them. An adaptive stream may have
+        // an active device already, or no dimensions until decoding.
+        bool smallAVC = parameters.codec_id == AV_CODEC_ID_H264 && pixels && pixels <= 640 * 360;
+        if (smallAVC)
+            workers = 1;
         // Two frame threads on a four-core CPU can fall behind at 4K.
         // Allow up to four on smaller machines for HD H.264 and HEVC.
         // Keep the smaller pool for low resolutions to save frame buffers.
         // Attaching a hardware device below sets its own surface budget.
         if ((parameters.codec_id == AV_CODEC_ID_H264 || parameters.codec_id == AV_CODEC_ID_HEVC)
-            && int64_t(parameters.width) * parameters.height >= 1920 * 1080)
+            && pixels >= 1920 * 1080)
             workers = std::max(workers, std::min(processors, 4u));
         m_codec->thread_count = workers;
         auto* setting = std::getenv("SUMMIT_VIDEO_DECODER");
         std::string_view mode = setting ? setting : "auto";
-        if (hardware && mode != "software") {
+        if (hardware && mode != "software"
+            && (!smallAVC || hardware->active() || mode == "d3d11va" || mode == "nvdec")) {
             if (mode == "nvdec")
                 hardware->attach(*m_codec, AV_HWDEVICE_TYPE_CUDA);
             else if (!hardware->attach(*m_codec, AV_HWDEVICE_TYPE_D3D11VA) && mode != "d3d11va")

@@ -77,10 +77,11 @@ other ports too. In particular, extension management,
 Tor integration, WebRTC calls, the WebCodecs API and protected video
 requiring a DRM module are unavailable in this preview.
 
-**Known playback issue.** Some YouTube videos can start and then stop
-after about 40 seconds. We reproduced this on Windows 10 and 11 with
-both software decoding and NVIDIA hardware decoding. The embedded
-player reported error 5. The cause is still under investigation.
+**Known playback issue.** Some YouTube videos started and then stopped
+after about 40 seconds in our Windows 10 and 11 tests with both
+software and NVIDIA decoding. The embedded player reported error 5.
+Microsoft Edge reproduced the same error on both test videos in the
+Windows 11 VM. We have yet to isolate the cause.
 
 ## Building on Linux
 
@@ -193,6 +194,12 @@ AV1 uses dav1d. XAudio2 provides audio output. For diagnosis set the
 `SUMMIT_VIDEO_DECODER` environment variable to `d3d11va`, `nvdec` or
 `software` before starting the browser. The browser can fall back to
 software on unsupported hardware.
+
+For H.264 at up to 230,400 pixels per frame (640×360), automatic
+selection uses one software decoding thread when the track has no
+active GPU device. This keeps small previews from starting a GPU.
+A track that changes resolution can keep using its active device.
+Forcing a backend overrides this size preference.
 
 During a seek or a loop, the video worker reuses its device. Three
 seconds after the decoder drains or is flushed, it gives up the idle
@@ -415,6 +422,21 @@ Time to first frame also includes decoder and device initialization.
 These measurements exclude network, page layout and painting. For a
 meaningful comparison use the same clip and machine and repeat both tests.
 The browser itself can also be tested with the GPU detached.
+
+To compare automatic selection with a forced device for a small clip,
+generate a six-second preview and run each command in a new process.
+
+```powershell
+ffmpeg -f lavfi -i testsrc2=size=320x240:rate=30 -t 6 -an -pix_fmt yuv420p -threads 4 -g 30 -c:v libx264 -preset veryfast -crf 20 -movflags +faststart preview.mp4
+.\DecoderBench.exe preview.mp4 --repeat
+.\DecoderBench.exe preview.mp4 NVDEC --repeat
+```
+
+On the Windows 11 guest with the Tesla P4, automatic selection reached
+the first frame in 3.5 ms with a private working set of 4,360 KiB.
+NVDEC took 333 ms and 119,144 KiB on its first pass. Both decoded all
+180 frames with the same sampled RGB sum. The cost of opening a
+device varies with the GPU and driver.
 
 To include scaling, specify the display width and height. Use a width
 of at least two pixels and a size smaller than the frame in both dimensions.
