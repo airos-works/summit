@@ -161,14 +161,16 @@ and attempt. Each build performs these steps.
    artifact and run the native tests against the installed DLLs. Exercise
    the installed sync helper on a disposable loopback WebDAV server. Launch
    Summit twice on a loopback page that checks layout, canvas, WebAssembly,
-   locale data and persistence across restarts with software graphics.
+   locale data, timer scheduling and persistence across restarts with
+   software graphics.
    Play the same H.264 clip as a file and via Media Source and sample
    the decoded colour with canvas. Pass a third link through the launcher
    to the open browser and check that it sees the existing tab's storage.
    Uninstall and check that the profile is unchanged.
    Each successful Windows test job reports download and installation
    sizes, Setup duration, both launch times to the second animation
-   frame, the time to open a link in the running browser, and scaling
+   frame, the median delay of a 1 ms timer scheduled by a microtask,
+   the time to open a link in the running browser, and scaling
    timings on CPUs with SSSE3. It also records the
    memory used to create isolated WebKit and JavaScript contexts and
    times a JavaScript workload with a known checksum. The job checks
@@ -605,7 +607,22 @@ checks pixel equality without setting a timing threshold.
 JavaScriptCore DLL. It moves a timer deadline after delivery has been
 queued, then reschedules it 20,000 times. It also fills the test thread's
 message queue and verifies that a task and timer submitted from another
-thread each run exactly once after the backlog drains.
+thread each run exactly once after the backlog drains. A final check
+wakes a sleeping event loop with a new, earlier deadline.
+
+The WebKit main thread uses the same event loop for page timers. For
+waits under 15 ms the loop can sleep on a reusable high-resolution timer
+or wake on Windows messages. If Windows cannot provide that timer, it
+waits for messages with a timeout of at least 1 ms. The browser keeps
+the existing 300 ms grace period for releasing the 1 ms timer resolution
+used by short waits.
+
+On both launches, `startup.html` schedules timers inside other timer
+callbacks until the browser applies its nesting delay. It then requests
+two 1 ms timers per callback, first directly and then from a microtask.
+The microtask starts a fresh chain. At least once in 12 attempts its
+timer must run first. CI records the median delay without requiring
+the host to meet a fixed latency target.
 
 **UpdateTests.exe** and **SignatureTests.exe** exercise the shared release
 logic on Windows. **HistoryTests.exe** checks filtering and pagination
