@@ -158,10 +158,14 @@ private:
             ? (info.codecConfig[4] & 3) + 1 : 0;
         RefPtr<MediaSampleHaiku> sample;
         while (m_queue.take(&config, generation, sample) == HaikuMSESampleQueue::TakeResult::Sample) {
+            int64_t pts = toMicroseconds(sample->codedPresentationTime());
             if (nalLengthSize && sample->isNonDisplaying() && skipDisposableBeforeTarget()
                 && isDisposableH264({ sample->bytes(), sample->size() }, nalLengthSize))
                 continue;
-            int64_t pts = toMicroseconds(sample->codedPresentationTime());
+            if constexpr (requires { output.skipLateAVC(*sample, pts, nalLengthSize); }) {
+                if (nalLengthSize && output.skipLateAVC(*sample, pts, nalLengthSize))
+                    continue;
+            }
             if (!sample->preroll().empty() && info.timescale) {
                 MediaTime remaining = MediaTime::zeroTime();
                 for (auto& warmup : sample->preroll())
@@ -291,6 +295,21 @@ public:
             m_original.reset();
     }
 
+    // Frame threading and B-picture reordering can put input several frames
+    // ahead of the last decoded output. If that output is late, make room
+    // for reference pictures before the whole pipeline falls behind. Never
+    // skip random access points, startup, preroll or a reference slice.
+    bool skipLateAVC(const MediaSampleHaiku& sample, int64_t pts, unsigned nalLengthSize)
+    {
+        if (!m_ready || sample.isSync() || sample.isNonDisplaying() || !sample.preroll().empty()
+            || !m_clock.isRunning() || static_cast<double>(pts) - m_clock.now() >= (m_behind ? 120000 : 0)
+            || !skipDisposableBeforeTarget()
+            || !isDisposableH264({ sample.bytes(), sample.size() }, nalLengthSize))
+            return false;
+        ++m_dropped;
+        return true;
+    }
+
     bool present(SummitMedia::Decoder& decoder, int64_t pts, unsigned generation, int64_t, int64_t)
     {
         auto& frame = decoder.frame();
@@ -299,7 +318,9 @@ public:
             return false;
         // Drop late output before readback or colour conversion. Always keep
         // the first frame after a seek, even while the clock is stopped.
-        if (m_ready && m_clock.isRunning() && pts < m_clock.now() - 80000) {
+        double lateness = m_ready && m_clock.isRunning() ? static_cast<double>(m_clock.now()) - pts : 0;
+        m_behind = lateness > 30000;
+        if (lateness > 80000) {
             ++m_dropped;
             return true;
         }
@@ -471,6 +492,7 @@ private:
     std::array<sk_sp<SkData>, 2> m_pixels;
     std::array<sk_sp<SkData>, 2> m_paintPixels;
     unsigned m_nextPixelBuffer { 0 };
+    bool m_behind { false }; // Decoder thread only.
     std::atomic<bool> m_suspended { false };
     std::atomic<bool> m_ready { false };
     std::atomic<unsigned> m_dropped { 0 };

@@ -261,6 +261,17 @@ playback so a frozen picture still fails the check.
 python3 tests/windows/results.py /tmp/summit-results.jsonl uhd --uhd --play uhd,main10 --max-gap-ms 500 --max-drop-percent 10
 ```
 
+To stress the decoder at double speed, open
+`?run=fast&uhd=long&play=uhd&rate=2`. A 60 Hz display cannot show every
+frame at 120 fps. Check that the clip finishes in about six seconds
+and that frames keep arriving throughout playback. To compare the same
+stream with all H.264 pictures decoded, launch Summit with
+`SUMMIT_MSE_SKIP_DISPOSABLE=0`.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl fast --uhd --play uhd --rate 2 --max-gap-ms 500
+```
+
 For full-resolution canvas checks, set `SUMMIT_CAPTURE=1` when generating
 the clips and open `?run=canvas&capture=1`. The test compares 48 captures
 of the same detailed 1728×972 picture across size changes, a pause,
@@ -366,6 +377,13 @@ measurement includes the window compositor.
 .\DecoderBench.exe high-4k.mp4 NVDEC --eager 1920 1080 --repeat
 .\DecoderBench.exe high-4k.mp4 NVDEC --paint 1920 1080 --repeat
 ```
+
+On the Windows 11 guest with the Tesla P4, the two commands produced
+the same sampled RGB sum. Across four passes each, including device
+reuse, the full conversion averaged 60.7 frames/s and 2.75 seconds
+of process CPU time per clip. The reduced paint averaged 100.8 frames/s
+and 1.53 CPU seconds. Private working set fell from 280 to 229 MiB.
+This measures the decoder and conversion in isolation on a shared host.
 
 Each run times the same private working set query that WebKit uses for
 periodic memory pressure checks. This is a separate measurement with the

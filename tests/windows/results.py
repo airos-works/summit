@@ -10,7 +10,7 @@ UHD = {'uhd': (3840, 2160), 'main10': (3840, 2160)}
 
 
 def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=False, stream=False,
-             background=False, network=False, capture=False):
+             background=False, network=False, capture=False, rate=None):
     errors = []
 
     def check(name, predicate):
@@ -60,6 +60,10 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
             check('network-' + name, valid)
     for name, dimensions in clips.items():
         check(name + '-start', lambda v: (v['width'], v['height']) == dimensions)
+        if rate is not None:
+            check(name + '-start', lambda v: v['rate'] == rate)
+            if not seek:
+                check(name, lambda v: abs(v['ms'] - data[name + '-start']['ms'] - v['duration'] * 1000 / rate) < 1500)
         if seek:
             check(name + '-seek', lambda v: abs(v['time'] - v['target']) < 0.5)
         check(name, lambda v: not v.get('failure') and not v.get('error') and v['color']
@@ -72,13 +76,20 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
         if fullscreen:
             check(name, lambda v: v['fullscreen'] is True)
             check(name + '-intervals', lambda v: v['fullscreen'] == list(dimensions))
-        if gap_limit is not None or name == 'long' or fullscreen:
+        if gap_limit is not None or name == 'long' or fullscreen or rate is not None:
             samples = data.get(name + '-intervals', {})
             for kind in ('animation', 'video'):
                 timing = samples.get(kind) or {}
                 gap = timing.get('maxMs')
-                if not isinstance(gap, (int, float)) or timing.get('count', 0) < 2:
+                count = timing.get('count')
+                if not isinstance(count, int):
                     errors.append(f'{name} needs {kind} intervals. Add &timing=1 to the URL.')
+                    continue
+                if count < 2:
+                    errors.append(f'{name} received fewer than two {kind} callbacks ({count})')
+                    continue
+                if not isinstance(gap, (int, float)):
+                    errors.append(f'{name} is missing the maximum gap between {kind} frames')
                     continue
                 print(f"  {kind:9} p95 {timing.get('p95Ms')} ms, max {gap} ms")
                 if gap_limit is not None and gap > gap_limit:
@@ -104,10 +115,13 @@ def main():
     parser.add_argument('--uhd', action='store_true')
     parser.add_argument('--long', action='store_true')
     parser.add_argument('--video-fullscreen', action='store_true')
+    parser.add_argument('--rate', type=float, help='Expected accelerated playback rate')
     parser.add_argument('--max-gap-ms', type=float, help='Optional maximum animation and video frame interval')
     parser.add_argument('--play', help='Comma-separated clip names, as in the URL')
     parser.add_argument('--max-drop-percent', type=float, default=100, help='Optional limit per clip')
     args = parser.parse_args()
+    if args.rate is not None and not 1 <= args.rate <= 16:
+        parser.error('--rate should be between 1 and 16')
     data = {}
     with args.reports.open(encoding='utf-8') as reports:
         for line in reports:
@@ -128,7 +142,7 @@ def main():
     if args.seek and args.stream:
         parser.error('--stream and --seek are separate tests')
     errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms,
-                      args.video_fullscreen, args.stream, args.background, args.network, args.capture)
+                      args.video_fullscreen, args.stream, args.background, args.network, args.capture, args.rate)
     if errors:
         raise SystemExit('Failed checks\n' + '\n'.join(errors))
     print(f'{args.run} passed with {len(clips)} clips.' if clips else f'{args.run} passed.')
