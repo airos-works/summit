@@ -2,6 +2,7 @@
 
 #include "AutoFill.h"
 #include "Browser.h"
+#include "Fingerprint.h"
 #include "Secrets.h"
 #include "core/AutoFill.h"
 #include "core/NetworkSettings.h"
@@ -16,6 +17,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <thread>
 
@@ -34,6 +36,7 @@ typedef void (*WebKitSummitPasskeyFetcher)(WebKitWebView*, const char* url, cons
 void webkit_summit_passkeys_set_store(const WebKitSummitPasskeyStore*, gpointer userData);
 void webkit_summit_web_view_set_passkey_handler(WebKitWebView*, WebKitSummitPasskeyHandler, gpointer userData, GDestroyNotify);
 void webkit_summit_passkey_answer(guint64 identifier, gint account, gboolean userVerified);
+void webkit_summit_passkeys_set_verifies_users(gboolean verifies);
 void webkit_summit_passkey_answer_security_key(guint64 identifier, const char* pin, gint account);
 void webkit_summit_passkeys_set_fetcher(WebKitSummitPasskeyFetcher, gpointer userData);
 void webkit_summit_passkeys_fetched(guint64 token, guint status, const char* mimeType, GBytes* body, const char* error);
@@ -329,6 +332,20 @@ void Passkeys::install()
     static const WebKitSummitPasskeyStore store { StoreList, StoreAdd, StoreRemove };
     webkit_summit_passkeys_set_store(&store, nullptr);
     webkit_summit_passkeys_set_fetcher(Fetch, &fBrowser);
+    // A finger the system's reader knows verifies the user (as air/OS's
+    // fingerprint_server): pages then see a user-verifying authenticator.
+    const char* fingerprint = std::getenv("SUMMIT_PASSKEY_FINGERPRINT");
+    if (!fingerprint || strcmp(fingerprint, "0")) {
+        Fingerprint::shared().refresh([](bool available) {
+            g_message("Summit: passkeys %s", available ? "confirmed with a finger (fprintd knows one)" : "confirmed with a button (no fingerprint reader with a finger)");
+            webkit_summit_passkeys_set_verifies_users(available);
+        });
+    }
+}
+
+bool Passkeys::fingerprintConfirms()
+{
+    return Fingerprint::shared().confirms();
 }
 
 void Passkeys::pageCreated(Tab& tab)
@@ -425,6 +442,8 @@ void Passkeys::requested(Tab& tab, GVariant* message)
     }
     g_message("Summit: %s asks %s a passkey for %s (request %llu)", logged(request.origin).c_str(), request.create ? "to create" : "for",
         logged(request.site).c_str(), static_cast<unsigned long long>(request.identifier));
+    if (request.platform && fingerprintConfirms() && !(request.create && request.exists) && (request.create || !request.accounts.empty()))
+        request.fingerprint = "waiting";
     fRequests.push_back(std::move(request));
     show(tab.window());
 }
@@ -493,6 +512,7 @@ void Passkeys::withdrawn(uint64_t identifier, GVariant* message)
                 window->delegate()->notice("The security key could not be used for " + Shown(request->site) + ": " + Shown(error, 160));
         }
     }
+    stopFinger(identifier);
     std::erase_if(fRequests, [&](const Request& request) { return request.identifier == identifier; });
     std::erase_if(fConditional, [&](const Conditional& conditional) {
         if (conditional.identifier != identifier)
@@ -604,8 +624,13 @@ void Passkeys::fieldEntered(Tab& tab, double left, double top, double right, dou
         });
         if (conditional == fConditional.end())
             return;
-        fConditional.erase(conditional);
         g_message("Summit: passkey %zu chosen in the sign-in field (request %llu)", account, static_cast<unsigned long long>(identifier));
+        if (fingerprintConfirms()) {
+            // The finger confirms it; the page waits on meanwhile.
+            verifyConditional(identifier, tabId, account);
+            return;
+        }
+        fConditional.erase(conditional);
         webkit_summit_passkey_answer(identifier, static_cast<gint>(account), FALSE);
     });
 }
@@ -719,6 +744,23 @@ PasskeyPromptFields Passkeys::fields(const Request& request) const
         fields.lines.push_back(fields.kind == Kind::SignIn ? "Or sign in with a security key: insert it and touch it."
                                                            : "Or create the passkey on a security key: insert it and touch it.");
     fields.note = request.keyNote;
+    // A finger confirms: the glyph and what to do, no button while the reader
+    // waits (Try Again once it gave up); the button again when it failed.
+    if (fields.kind == Kind::Create || fields.kind == Kind::SignIn) {
+        const std::string what = fields.kind == Kind::Create ? "to create the passkey" : "to sign in";
+        if (request.fingerprint == "waiting" || request.fingerprint == "gave-up") {
+            fields.fingerprint = true;
+            if (request.fingerprint == "waiting") {
+                fields.lines.insert(fields.lines.begin(), "Touch the fingerprint reader " + what + ".");
+                fields.confirm.clear();
+            } else {
+                fields.confirm = "Try Again";
+                fields.problem = "The fingerprint reader did not recognize a finger. Try Again, then touch it "
+                    + what + ".";
+            }
+        } else if (request.fingerprint == "failed")
+            fields.problem = "The fingerprint reader cannot be used: confirm with the button.";
+    }
     return fields;
 }
 
@@ -736,6 +778,8 @@ void Passkeys::show(Window& window)
     fBrowser.autoFill().withdrawPasskeys(selected->id());
     fShown.emplace_back(&window, found->identifier);
     window.delegate()->showPasskeyPrompt(fields(*found));
+    if (found->fingerprint == "waiting")
+        verifyFinger(found->identifier);
 }
 
 void Passkeys::tabSelected(Window& window)
@@ -748,10 +792,32 @@ void Passkeys::confirm(uint64_t identifier, int account)
     Request* request = find(identifier);
     if (!request)
         return;
+    // Where a finger confirms, the button only asks the reader again (Try
+    // Again); a scripted confirm while it waits does nothing.
+    if (request->fingerprint == "gave-up") {
+        request->fingerprint = "waiting";
+        request->keyNote.clear();
+        reshow(identifier);
+        verifyFinger(identifier);
+        return;
+    }
+    if (request->fingerprint == "waiting") {
+        reshow(identifier);
+        return;
+    }
+    answer(identifier, account, false);
+}
+
+void Passkeys::answer(uint64_t identifier, int account, bool verified)
+{
+    Request* request = find(identifier);
+    if (!request)
+        return;
+    stopFinger(identifier);
     const uint64_t tab = request->tab;
-    g_message("Summit: passkey request %llu confirmed", static_cast<unsigned long long>(identifier));
+    g_message("Summit: passkey request %llu confirmed%s", static_cast<unsigned long long>(identifier), verified ? " with a finger" : "");
     std::erase_if(fRequests, [&](const Request& candidate) { return candidate.identifier == identifier; });
-    webkit_summit_passkey_answer(identifier, std::max(0, account), FALSE);
+    webkit_summit_passkey_answer(identifier, std::max(0, account), verified);
     std::erase_if(fShown, [&](auto& entry) { return entry.second == identifier; });
     if (Window* window = windowOf(tab)) {
         if (window->delegate())
@@ -765,6 +831,7 @@ void Passkeys::decline(uint64_t identifier)
     Request* request = find(identifier);
     if (!request)
         return;
+    stopFinger(identifier);
     const uint64_t tab = request->tab;
     g_message("Summit: passkey request %llu declined", static_cast<unsigned long long>(identifier));
     std::erase_if(fRequests, [&](const Request& candidate) { return candidate.identifier == identifier; });
@@ -829,6 +896,7 @@ void Passkeys::pageDestroying(Tab& tab)
     std::erase_if(fConditional, [&](const Conditional& conditional) { return conditional.tab == tabId; });
     fBrowser.autoFill().withdrawPasskeys(tabId);
     for (uint64_t identifier : identifiers) {
+        stopFinger(identifier);
         webkit_summit_passkey_answer(identifier, -1, FALSE);
         auto shown = std::find_if(fShown.begin(), fShown.end(), [&](auto& entry) { return entry.second == identifier; });
         if (shown == fShown.end())
@@ -838,6 +906,105 @@ void Passkeys::pageDestroying(Tab& tab)
         if (window->delegate())
             window->delegate()->closePasskeyPrompt(identifier);
     }
+}
+
+// Shows the request's prompt again with its fields as they are now.
+void Passkeys::reshow(uint64_t identifier)
+{
+    Request* request = find(identifier);
+    if (!request)
+        return;
+    for (auto& [window, shown] : fShown) {
+        if (shown == identifier && window->delegate())
+            window->delegate()->showPasskeyPrompt(fields(*request));
+    }
+}
+
+void Passkeys::stopFinger(uint64_t identifier)
+{
+    if (fVerifying != identifier || !identifier)
+        return;
+    fVerifying = 0;
+    Fingerprint::shared().stop();
+}
+
+// The reader waits for a finger for the prompt's request: a known one
+// confirms it with the account chosen in the prompt (user verified).
+void Passkeys::verifyFinger(uint64_t identifier)
+{
+    fVerifying = identifier;
+    Fingerprint::shared().verify([this, identifier](Fingerprint::Event event, int triesLeft) {
+        Request* request = find(identifier);
+        if (!request)
+            return;
+        auto setNote = [&](const std::string& note) {
+            request->keyNote = note;
+            for (auto& [window, shown] : fShown) {
+                if (shown == identifier && window->delegate())
+                    window->delegate()->passkeyNoteChanged(identifier, note);
+            }
+        };
+        switch (event) {
+        case Fingerprint::Event::Match: {
+            fVerifying = 0;
+            int account = 0;
+            if (Window* window = windowOf(request->tab); window && window->delegate())
+                account = window->delegate()->passkeyPromptAccount(identifier);
+            answer(identifier, account, true);
+            return;
+        }
+        case Fingerprint::Event::NoMatch:
+            setNote(std::string("Not recognized. Try again.")
+                + (triesLeft <= 2 ? " " + std::to_string(triesLeft) + (triesLeft == 1 ? " try left." : " tries left.") : ""));
+            return;
+        case Fingerprint::Event::Retry:
+            setNote("Lift your finger, then touch the reader again.");
+            return;
+        case Fingerprint::Event::GaveUp:
+            fVerifying = 0;
+            request->fingerprint = "gave-up";
+            request->keyNote.clear();
+            reshow(identifier);
+            return;
+        case Fingerprint::Event::Failed:
+            fVerifying = 0;
+            request->fingerprint = "failed";
+            request->keyNote.clear();
+            reshow(identifier);
+            return;
+        }
+    });
+}
+
+// A passkey chosen in a sign-in field's AutoFill list: the reader waits for a
+// finger for two minutes, the page meanwhile; without one, the passkey can
+// be chosen again.
+void Passkeys::verifyConditional(uint64_t identifier, uint64_t tabId, size_t account)
+{
+    auto notice = [this, tabId](const std::string& text) {
+        if (Window* window = windowOf(tabId); window && window->delegate())
+            window->delegate()->notice(text);
+    };
+    auto found = std::find_if(fConditional.begin(), fConditional.end(), [&](const Conditional& entry) { return entry.identifier == identifier; });
+    if (found == fConditional.end())
+        return;
+    notice("Touch the fingerprint reader to sign in to " + Shown(found->site) + " with the passkey.");
+    fVerifying = identifier;
+    Fingerprint::shared().verify([this, identifier, account, notice](Fingerprint::Event event, int) {
+        if (event == Fingerprint::Event::NoMatch || event == Fingerprint::Event::Retry)
+            return;
+        fVerifying = 0;
+        auto conditional = std::find_if(fConditional.begin(), fConditional.end(), [&](const Conditional& entry) { return entry.identifier == identifier; });
+        if (conditional == fConditional.end())
+            return;
+        if (event != Fingerprint::Event::Match) {
+            notice("The fingerprint reader did not confirm the passkey, so it was not used.");
+            return;
+        }
+        fConditional.erase(conditional);
+        g_message("Summit: passkey %zu confirmed with a finger (request %llu)", account, static_cast<unsigned long long>(identifier));
+        webkit_summit_passkey_answer(identifier, static_cast<gint>(account), TRUE);
+    }, 120);
 }
 
 void Passkeys::notePasswordSignIn(const std::string& origin, const std::string& user)

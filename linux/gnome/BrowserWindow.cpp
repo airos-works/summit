@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "Preferences.h"
 #include "core/BookmarkQueries.h"
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
@@ -1872,23 +1873,18 @@ void BrowserWindow::installActions()
         }, "s" },
         { "context-item", [](BrowserWindow* self, GVariant* parameter) {
             // An item of the engine's own context menu (Inspect Element, spelling guesses, ...).
-            auto* menu = static_cast<WebKitContextMenu*>(g_object_get_data(G_OBJECT(self->fWindow), "summit-context-menu"));
-            if (!menu)
+            auto* items = static_cast<GPtrArray*>(g_object_get_data(G_OBJECT(self->fWindow), "summit-context-items"));
+            const int index = g_variant_get_int32(parameter);
+            if (!items || index < 0 || static_cast<guint>(index) >= items->len)
                 return;
-            auto* item = webkit_context_menu_get_item_at_position(menu, g_variant_get_int32(parameter));
+            auto* item = WEBKIT_CONTEXT_MENU_ITEM(g_ptr_array_index(items, index));
             if (auto* action = item ? webkit_context_menu_item_get_gaction(item) : nullptr)
                 g_action_activate(action, webkit_context_menu_item_get_gaction_target(item));
         }, "i" },
         { "inspector", [](BrowserWindow* self, GVariant*) {
-            // The engine's inspector server lists the pages to inspect.
-            auto& address = browser().inspectorAddress();
-            if (!address.empty()) {
-                self->fModel->newTab(address, true, self->selectedTab());
-                return;
-            }
-            auto* toast = adw_toast_new("Start Summit with SUMMIT_INSPECTOR=1 to inspect pages");
-            adw_toast_set_timeout(toast, 6);
-            adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(self->fWindow), "summit-toasts")), toast);
+            // The Web Inspector's own window (main.cpp, InspectorWindow).
+            if (auto* tab = self->selectedTab())
+                browser().showInspector(*tab);
         } },
         { "print", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
@@ -3654,6 +3650,13 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
     fPasskeyFields = fields;
     auto* dialog = adw_alert_dialog_new(fields.heading.c_str(), nullptr);
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    if (fields.fingerprint) {
+        // A finger confirms: the glyph above what to do.
+        auto* glyph = gtk_image_new_from_icon_name("auth-fingerprint-symbolic");
+        gtk_image_set_pixel_size(GTK_IMAGE(glyph), 48);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(glyph), GTK_ACCESSIBLE_PROPERTY_LABEL, "Fingerprint reader", -1);
+        gtk_box_append(GTK_BOX(box), glyph);
+    }
     for (const auto& line : fields.lines) {
         auto* label = gtk_label_new(line.c_str());
         gtk_label_set_wrap(GTK_LABEL(label), TRUE);
@@ -3661,6 +3664,7 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
         gtk_label_set_justify(GTK_LABEL(label), GTK_JUSTIFY_CENTER);
         gtk_box_append(GTK_BOX(box), label);
     }
+    GtkWidget* glyph = fields.fingerprint ? gtk_widget_get_first_child(box) : nullptr;
     GtkWidget* accounts = nullptr;
     if (fields.accounts.size() > 1) {
         std::vector<const char*> names;
@@ -3756,6 +3760,11 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
     if (pin)
         gtk_widget_grab_focus(pin);
+    else if (glyph && fields.confirm.empty()) {
+        // While the reader waits, Return must not reach Cancel.
+        gtk_widget_set_focusable(glyph, TRUE);
+        gtk_widget_grab_focus(glyph);
+    }
 }
 
 void BrowserWindow::passkeyNoteChanged(uint64_t identifier, const std::string& note)
@@ -3765,6 +3774,14 @@ void BrowserWindow::passkeyNoteChanged(uint64_t identifier, const std::string& n
     fPasskeyFields.note = note;
     gtk_label_set_text(GTK_LABEL(fPasskeyNote), note.c_str());
     gtk_widget_set_visible(fPasskeyNote, !note.empty());
+}
+
+int BrowserWindow::passkeyPromptAccount(uint64_t identifier)
+{
+    if (!fPasskeyDialog || fPasskeyFields.identifier != identifier)
+        return 0;
+    auto* accounts = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(fPasskeyDialog), "summit-passkey-accounts"));
+    return accounts ? static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(accounts))) : 0;
 }
 
 void BrowserWindow::closePasskeyPrompt(uint64_t identifier)
@@ -3909,10 +3926,13 @@ bool BrowserWindow::autoFillKey(guint keyval)
 
 void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& offer)
 {
-    auto* dialog = adw_alert_dialog_new("Save this address for AutoFill?",
-        (offer.summary + "\n\nSummit fills it into forms when you choose it in the list under a field. "
-                         "Preferences › Privacy › AutoFill lists what is saved.").c_str());
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "not-now", "_Not Now", "save", "_Save", nullptr);
+    const std::string explanation = offer.explanation.empty()
+        ? "Summit fills it into forms when you choose it in the list under a field. Preferences › Privacy › AutoFill lists what is saved."
+        : offer.explanation;
+    auto* dialog = adw_alert_dialog_new(offer.heading.empty() ? "Save this address for AutoFill?" : offer.heading.c_str(),
+        (offer.summary + (offer.summary.empty() ? "" : "\n\n") + explanation).c_str());
+    const std::string save = "_" + (offer.save.empty() ? std::string("Save") : offer.save);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "not-now", "_Not Now", "save", save.c_str(), nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "not-now");
@@ -3926,6 +3946,11 @@ void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& 
         }
     }), callback, [](gpointer data, GClosure*) { delete static_cast<std::function<void(bool)>*>(data); }, GConnectFlags(0));
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+void BrowserWindow::confirmUser(const std::string& what, std::function<void(bool)> done)
+{
+    RunWhenAllowed(fWindow, what, std::move(done));
 }
 
 void BrowserWindow::permissionPromptCancelled(PermissionPrompt& prompt)
@@ -4258,6 +4283,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     // Inspect Element, ...).
     if (info.menu) {
         auto* part = section();
+        // The items themselves: the engine empties its menu once the signal
+        // has been handled (WebKitWebView.cpp), and an emptied menu's items
+        // could not be chosen.
+        auto* chosen = g_ptr_array_new_with_free_func(g_object_unref);
         for (guint i = 0; i < webkit_context_menu_get_n_items(info.menu); ++i) {
             auto* item = webkit_context_menu_get_item_at_position(info.menu, i);
             auto action = webkit_context_menu_item_get_stock_action(item);
@@ -4273,11 +4302,12 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? "Add to Dictionary"
                 : title && *title ? title : "Spelling Suggestion";
             GMenuItem* entry = g_menu_item_new(label, nullptr);
-            g_menu_item_set_action_and_target_value(entry, "win.context-item", g_variant_new_int32(i));
+            g_menu_item_set_action_and_target_value(entry, "win.context-item", g_variant_new_int32(chosen->len));
             g_menu_append_item(part, entry);
             g_object_unref(entry);
+            g_ptr_array_add(chosen, g_object_ref(item));
         }
-        g_object_set_data_full(G_OBJECT(fWindow), "summit-context-menu", g_object_ref(info.menu), g_object_unref);
+        g_object_set_data_full(G_OBJECT(fWindow), "summit-context-items", chosen, reinterpret_cast<GDestroyNotify>(g_ptr_array_unref));
     }
     if (!info.extensionMenus.empty())
         AppendExtensionMenus(section(), info.extensionMenus);

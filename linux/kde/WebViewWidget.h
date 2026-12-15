@@ -36,6 +36,9 @@ class WebViewWidget final : public QOpenGLWidget, protected QOpenGLFunctions {
 public:
     // The widget showing web_view, which must have been made on wpeDisplayQt().
     explicit WebViewWidget(WebKitWebView*, QWidget* parent = nullptr);
+    // A widget for a view no web view has (the Web Inspector's), whose window
+    // takes the view's title; it keeps a reference to the view.
+    explicit WebViewWidget(WPEView*, QWidget* parent = nullptr);
     ~WebViewWidget() override;
 
     WebKitWebView* webView() const { return m_webView; }
@@ -95,7 +98,9 @@ private:
     QPointF pagePoint(QPointF point) const { return point - QPointF(pageRect().topLeft()); }
     void resizePage();
 
-    WebKitWebView* m_webView = nullptr;
+    WebKitWebView* m_webView = nullptr; // null for a widget made from a view
+    bool m_holdsView = false; // a reference to m_view (no web view keeps it)
+    void setUp();
     WPEView* m_view = nullptr;
     QOpenGLTextureBlitter m_blitter;
     // The frame shown, the one to show next, and the one shown before

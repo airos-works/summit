@@ -48,8 +48,13 @@ struct PasskeyPromptFields {
     int pinFields = 0;
     int minimumPinLength = 4;
     std::string problem;
-    // What a security key is doing; changes in place (passkeyNoteChanged).
+    // What a security key or the fingerprint reader is doing; changes in
+    // place (passkeyNoteChanged).
     std::string note;
+    // A finger the reader knows confirms (Fingerprint.h): the interface shows
+    // the fingerprint glyph; confirm is empty while the reader waits, or Try
+    // Again once it gave up.
+    bool fingerprint = false;
 };
 
 class Passkeys {
@@ -70,6 +75,9 @@ public:
     // The prompt's answers. account: the passkey chosen in a SignIn prompt
     // (its index in accounts), else 0.
     void confirm(uint64_t identifier, int account);
+    // Whether a finger is the confirmation on this computer (a reader that
+    // knows one, and SUMMIT_PASSKEY_FINGERPRINT is not 0).
+    static bool fingerprintConfirms();
     void decline(uint64_t identifier);
     // A security key's PIN (SecurityKeyPin, SecurityKeyNewPin): the problem
     // to show, or empty when it went to the key.
@@ -111,6 +119,9 @@ private:
         int keyRetries = -1, keyMinLength = 4;
         bool keyWrongPin = false;
         std::vector<Account> keyAccounts;
+        // The fingerprint reader's part: "" (the button confirms), "waiting"
+        // for a finger, "gave-up" (Try Again), "failed" (the button again).
+        std::string fingerprint;
     };
     struct Conditional {
         uint64_t identifier = 0, tab = 0;
@@ -136,6 +147,11 @@ private:
     Window* windowOf(uint64_t tab) const;
     Tab* tabOf(uint64_t tab) const;
     bool takePasswordSignIn(const std::string& site, const std::string& origin, const std::string& user);
+    void answer(uint64_t identifier, int account, bool verified);
+    void verifyFinger(uint64_t identifier);
+    void verifyConditional(uint64_t identifier, uint64_t tab, size_t account);
+    void stopFinger(uint64_t identifier);
+    void reshow(uint64_t identifier);
 
     Browser& fBrowser;
     std::deque<Request> fRequests;
@@ -143,6 +159,8 @@ private:
     std::vector<SignIn> fSignIns;
     // The prompt each window shows, by its request.
     std::vector<std::pair<Window*, uint64_t>> fShown;
+    // The request the fingerprint reader verifies for, if any.
+    uint64_t fVerifying = 0;
 };
 
 } // namespace summit::desktop

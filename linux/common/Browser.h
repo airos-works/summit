@@ -350,9 +350,16 @@ public:
     virtual void showPasskeyPrompt(const PasskeyPromptFields&) { }
     virtual void passkeyNoteChanged(uint64_t identifier, const std::string& note) { }
     virtual void closePasskeyPrompt(uint64_t identifier) { }
+    // The account chosen in the prompt's menu (0 without one), for a finger
+    // that confirms it.
+    virtual int passkeyPromptAccount(uint64_t identifier) { return 0; }
     virtual void hideAutoFill() { }
     // A sent form had a new address: ask whether to save it; answer once.
     virtual void offerToSaveAddress(const AddressSaveOffer&) { }
+    // air/OS's vault::RunWhenAllowed (#421), before a card is filled in: a
+    // finger where fprintd knows one ("Touch the fingerprint reader to
+    // WHAT."), then done(allowed).
+    virtual void confirmUser(const std::string& what, std::function<void(bool allowed)> done) { done(true); }
     // The address field should take the keyboard (a new empty tab).
     virtual void focusAddressField() = 0;
     virtual bool windowIsActive() const = 0;
@@ -758,6 +765,11 @@ public:
     void lockPrivateWindows();
     void unlockPrivateWindows(bool close);
     bool privateWindowsLocked() const { return fPrivateLocked; }
+    // Unlocking needs a finger the reader knows where fprintd has one, as
+    // air/OS's fingerprint reader: the lock dialog says so and starts
+    // verifyPrivateUnlock, whose status it shows (a known finger unlocks).
+    bool privateUnlockNeedsFinger() const;
+    void verifyPrivateUnlock(std::function<void(const std::string& status)>);
     void noteInput();
     std::function<void(bool shown)> privateLockShown;
 
@@ -1190,10 +1202,17 @@ public:
     const std::filesystem::path& dataDirectory() const { return fDataDir; }
     const std::filesystem::path& cacheDirectory() const { return fCacheDir; }
     std::string downloadDirectory() const;
-    // The address of the engine's Web Inspector server ("" when off). WPE has
-    // no inspector window: with SUMMIT_INSPECTOR=1 in the environment the engine
-    // serves the inspector over HTTP on a local port, which a tab shows.
+    // The address of the engine's Web Inspector server ("" when off): with
+    // SUMMIT_INSPECTOR=1 in the environment the engine also serves the
+    // inspector over HTTP on a local port (for another browser or computer).
     const std::string& inspectorAddress() const { return fInspectorAddress; }
+    // The Web Inspector in a window of its own (Develop › Web Inspector,
+    // Inspect Element): showInspector() opens it for the tab's page; the
+    // interface's inspectorWindow puts the engine's view for it in a window
+    // (event 0), closes that window (1) or brings it to the front (2).
+    // Closing the window is wpe_view_closed() on the view.
+    void showInspector(Tab&);
+    std::function<void(WPEView*, unsigned event)> inspectorWindow;
 
     // The downloads, running and earlier ones.
     Downloads& downloads() { return *fDownloads; }

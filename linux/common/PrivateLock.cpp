@@ -2,10 +2,11 @@
 // LockPrivateWindows, ui/PrivateWindowLock.cpp): private and Tor windows
 // hidden and their media paused until unlocked, locked by the menu, after
 // minutes without input and when the screen saver starts, and closed after
-// the longer time without input. air/OS asks for the fingerprint reader or
-// the primary password where there is one; Linux has neither, so Unlock
-// shows them again, as air/OS does without them.
+// the longer time without input. As on air/OS, a finger the fingerprint
+// reader knows (fprintd, Fingerprint.h) unlocks them where there is one;
+// without one Unlock shows them again (Linux has no primary password).
 #include "Browser.h"
+#include "Fingerprint.h"
 
 #include <gio/gio.h>
 
@@ -49,6 +50,38 @@ void Browser::lockPrivateWindows()
         privateLockShown(true);
 }
 
+bool Browser::privateUnlockNeedsFinger() const
+{
+    return Passkeys::fingerprintConfirms();
+}
+
+void Browser::verifyPrivateUnlock(std::function<void(const std::string&)> status)
+{
+    Fingerprint::shared().verify([this, status](Fingerprint::Event event, int triesLeft) {
+        if (!fPrivateLocked)
+            return;
+        switch (event) {
+        case Fingerprint::Event::Match:
+            g_message("Summit: private windows unlocked with a finger");
+            unlockPrivateWindows(false);
+            return;
+        case Fingerprint::Event::NoMatch:
+            status(std::string("Not recognized. Try again.")
+                + (triesLeft <= 2 ? " " + std::to_string(triesLeft) + (triesLeft == 1 ? " try left." : " tries left.") : ""));
+            return;
+        case Fingerprint::Event::Retry:
+            status("Lift your finger, then touch the reader again.");
+            return;
+        case Fingerprint::Event::GaveUp:
+            status("The fingerprint reader did not recognize a finger. Try Again asks it again.");
+            return;
+        case Fingerprint::Event::Failed:
+            status("The fingerprint reader cannot be used now. Try Again asks it again.");
+            return;
+        }
+    }, 60);
+}
+
 void Browser::unlockPrivateWindows(bool close)
 {
     // Closing ends the windows (their last tab asks the interface to close
@@ -59,6 +92,8 @@ void Browser::unlockPrivateWindows(bool close)
             ids.push_back(window->id());
     const bool wasLocked = fPrivateLocked;
     fPrivateLocked = false;
+    if (wasLocked && privateUnlockNeedsFinger())
+        Fingerprint::shared().stop();
     for (uint64_t id : ids) {
         auto found = std::find_if(fWindows.begin(), fWindows.end(), [id](const auto& window) { return window->id() == id; });
         if (found == fWindows.end())

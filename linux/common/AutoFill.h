@@ -7,12 +7,15 @@
 // Summit's own interface, which a page cannot read or click; the chosen entry
 // goes to the frame that asked, which fills its form. A form sent with a new
 // address offers to save it, and its text fields add to the form history;
-// private windows fill but never save. Payment cards are air/OS's only for
-// now: card fields get no list.
+// private windows fill but never save. Payment cards (as air/OS's) are kept
+// in the keyring (Secrets.h, without the security code), listed under card
+// fields of secure pages, filled after the user confirms (a finger where
+// fprintd knows one), and offered to be saved when a form sends a new one.
 #pragma once
 
 #include "core/AutoFill.h"
 #include "core/FormHistory.h"
+#include "core/PaymentCards.h"
 
 #include <wpe/webkit.h>
 
@@ -40,10 +43,13 @@ struct AutoFillList {
     bool history = false; // remembered values, not addresses
 };
 
-// A sent form had an address AutoFill does not have: "Save this address?".
+// A sent form had an address AutoFill does not have: "Save this address?";
+// or a card (heading and explanation set: "Save the card Visa •••• 4242 for
+// AutoFill?", with save "Update" for a saved card's new expiry or name).
 struct AddressSaveOffer {
     std::string site, summary;
     std::function<void(bool save)> answer;
+    std::string heading, explanation, save;
 };
 
 class AutoFill {
@@ -84,6 +90,9 @@ private:
         double left = 0, top = 0, right = 0, bottom = 0;
         // A passkey list's: the row picked (no page reply).
         std::function<void(size_t)> chosen;
+        std::string site;
+        // A card was chosen: the user is asked, then its number read.
+        bool confirming = false;
     };
 
     static gboolean message(WebKitUserContentManager*, JSCValue*, WebKitScriptMessageReply*, gpointer);
@@ -92,6 +101,9 @@ private:
     void show();
     void close(bool tellWindow);
     static void answer(WebKitScriptMessageReply*, JSCValue*, const std::string& text);
+    void offerCards(uint64_t serial, const std::string& focused);
+    void fillCard(uint64_t serial, const std::string& values);
+    void offerToSaveCard(Tab&, summit::AutoFillCard);
 
     Browser& fBrowser;
     std::unique_ptr<summit::FormHistory> fForms;

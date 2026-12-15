@@ -43,6 +43,8 @@
 #include <sstream>
 
 // The engine's hardened mode (#456, Platform/summit/SummitFingerprintingWPE.cpp).
+extern "C" void webkit_summit_inspector_set_window_handler(void (*)(WPEView*, guint event, gpointer), gpointer);
+extern "C" void webkit_summit_web_view_show_inspector(WebKitWebView*);
 extern "C" void webkit_summit_hardened_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // A session's network settings, its secure DNS (#484, NetworkProcess/soup/SummitSecureDNSSoup.cpp).
 extern "C" void webkit_summit_network_session_set_network_settings(WebKitNetworkSession*, const char* settingsJSON);
@@ -1444,6 +1446,11 @@ std::string Browser::open(WPEDisplay* display)
             close(listener);
     }
 
+    webkit_summit_inspector_set_window_handler([](WPEView* view, guint event, gpointer) {
+        if (shared().inspectorWindow)
+            shared().inspectorWindow(view, event);
+    }, nullptr);
+
     // The network process's sandbox (#486, the engine's BubblewrapLauncher):
     // it may write only to these folders. SUMMIT_NETWORK_SANDBOX=0 leaves it
     // unconfined; WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS turns it off with
@@ -2756,6 +2763,12 @@ void Browser::ensurePlaceholder(Tab& tab)
     if (fExtensions)
         fExtensions->preparePage(std::string());
     tab.fPlaceholder = makeView(tab.fPrivate, false, tab.fContainer, nullptr, true);
+}
+
+void Browser::showInspector(Tab& tab)
+{
+    if (tab.view() && !tab.crashed())
+        webkit_summit_web_view_show_inspector(tab.view());
 }
 
 // ---------------------------------------------------------------- pages

@@ -2,6 +2,7 @@
 // (#483), saved site permissions (#485), the proxy (#484), update checks
 // (#481) and Clear History and Website Data.
 #include "BrowserWindow.h"
+#include "common/Fingerprint.h"
 #include "common/Passkeys.h"
 #include "common/Passwords.h"
 #include "common/Secrets.h"
@@ -94,6 +95,67 @@ void fillCertificates(QTreeWidget* tree)
         item->setData(0, Qt::UserRole, qt(certificate.sha256));
         item->setToolTip(2, QStringLiteral("SHA-256 ") + qt(certificate.sha256));
     }
+}
+
+// air/OS's vault::RunWhenAllowed (#421): where the fingerprint reader knows a
+// finger, a dialog waits for one ("Touch the fingerprint reader to WHAT.")
+// before done(true); without one, or within five minutes of the last, at
+// once. Cancel, or a reader that did not confirm: done(false).
+void ConfirmUser(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> then)
+{
+    auto& reader = summit::desktop::Fingerprint::shared();
+    if (!reader.confirmationNeeded()) {
+        then(true);
+        return;
+    }
+    auto* dialog = new QDialog(anchor->window());
+    dialog->setWindowTitle(QStringLiteral("Confirm with Your Finger"));
+    dialog->setObjectName(QStringLiteral("fingerprintConfirm"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* row = new QHBoxLayout;
+    auto* glyph = new QLabel(dialog);
+    glyph->setPixmap(QIcon::fromTheme(QStringLiteral("fingerprint"), QIcon::fromTheme(QStringLiteral("auth-fingerprint-symbolic"))).pixmap(48, 48));
+    row->addWidget(glyph);
+    auto* text = new QLabel(QString::fromStdString("Touch the fingerprint reader to " + what + "."), dialog);
+    text->setWordWrap(true);
+    row->addWidget(text, 1);
+    layout->addLayout(row);
+    auto* status = new QLabel(dialog);
+    status->setWordWrap(true);
+    status->setEnabled(false);
+    layout->addWidget(status);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
+    buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    auto finished = std::make_shared<bool>(false);
+    auto shared = std::make_shared<std::function<void(bool)>>(std::move(then));
+    QObject::connect(dialog, &QDialog::finished, dialog, [finished, shared] {
+        if (*finished)
+            return;
+        *finished = true;
+        summit::desktop::Fingerprint::shared().stop();
+        (*shared)(false);
+    });
+    QPointer<QDialog> guarded = dialog;
+    QPointer<QLabel> statusGuard = status;
+    QPointer<QWidget> anchorGuard = anchor;
+    dialog->open();
+    reader.confirmUser([statusGuard](const std::string& line) {
+        if (statusGuard)
+            statusGuard->setText(QString::fromStdString(line));
+    }, [finished, guarded, anchorGuard, shared](bool confirmed) {
+        if (*finished)
+            return;
+        *finished = true;
+        if (guarded)
+            guarded->close();
+        if (!confirmed && anchorGuard)
+            QMessageBox::information(anchorGuard->window(), QStringLiteral("Fingerprint"),
+                QStringLiteral("The fingerprint reader did not confirm it."));
+        (*shared)(confirmed);
+    });
 }
 
 } // namespace
@@ -687,6 +749,9 @@ QGroupBox* passwordsGroup(QWidget* parent)
         const std::string origin = item->data(0, Qt::UserRole).toString().toStdString();
         const std::string user = item->data(1, Qt::UserRole).toString().toStdString();
         QPointer<QGroupBox> guard(group);
+        ConfirmUser(group, "show the password", [guard, origin, user](bool allowed) {
+        if (!allowed)
+            return;
         summit::desktop::LookUpFormLogins(origin, [guard, origin, user](std::vector<summit::desktop::FormLogin> logins, bool) {
             for (auto& login : logins) {
                 if (guard && login.user == user) {
@@ -699,6 +764,7 @@ QGroupBox* passwordsGroup(QWidget* parent)
                 }
                 std::fill(login.password.begin(), login.password.end(), '\0');
             }
+        });
         });
     });
     QObject::connect(remove, &QPushButton::clicked, group, [tree, remove, fill] {
@@ -762,10 +828,15 @@ QGroupBox* passwordsGroup(QWidget* parent)
             QMessageBox::Cancel | QMessageBox::Save, QMessageBox::Cancel);
         if (answer != QMessageBox::Save)
             return;
-        const QString path = QFileDialog::getSaveFileName(group->window(), QStringLiteral("Export Passwords"),
-            QDir::home().filePath(QStringLiteral("Summit passwords.csv")), QStringLiteral("CSV files (*.csv)"));
-        if (!path.isEmpty())
-            summit::desktop::ExportPasswords(path.toStdString(), tell(QPointer<QGroupBox>(group), "Passwords"));
+        QPointer<QGroupBox> guard(group);
+        ConfirmUser(group, "export the passwords", [guard, tell](bool allowed) {
+            if (!guard || !allowed)
+                return;
+            const QString path = QFileDialog::getSaveFileName(guard->window(), QStringLiteral("Export Passwords"),
+                QDir::home().filePath(QStringLiteral("Summit passwords.csv")), QStringLiteral("CSV files (*.csv)"));
+            if (!path.isEmpty())
+                summit::desktop::ExportPasswords(path.toStdString(), tell(guard, "Passwords"));
+        });
     });
     QObject::connect(check, &QPushButton::clicked, group, [group, tell] {
         QMessageBox box(QMessageBox::Question, QStringLiteral("Check Passwords"),
@@ -845,6 +916,101 @@ QGroupBox* autoFillGroup(QWidget* parent)
     buttons->addStretch();
     buttons->addWidget(remove);
     layout->addLayout(buttons);
+
+    // Payment cards (#149, as air/OS's): in the keyring, by brand and last
+    // four digits with the name and expiry; Add Card… (never the security
+    // code) and Remove.
+    auto* cardsText = new QLabel(QStringLiteral("Saved cards: filled in on secure pages after you confirm (with your finger where the "
+                                                "fingerprint reader knows one)."),
+        group);
+    cardsText->setWordWrap(true);
+    layout->addWidget(cardsText);
+    auto* cards = new QListWidget(group);
+    cards->setObjectName(QStringLiteral("savedCards"));
+    cards->setMaximumHeight(110);
+    auto fillCards = std::make_shared<std::function<void()>>();
+    *fillCards = [guarded = QPointer<QListWidget>(cards)] {
+        if (!guarded)
+            return;
+        QPointer<QListWidget> guard = guarded;
+        summit::desktop::ListCardsLater([guard](std::vector<summit::AutoFillCard> saved, bool available) {
+            if (!guard)
+                return;
+            guard->clear();
+            for (const auto& card : saved) {
+                std::string detail = card.name;
+                if (const auto expiry = summit::CardExpiry(card); !expiry.empty())
+                    detail += (detail.empty() ? "expires " : ", expires ") + expiry;
+                auto* item = new QListWidgetItem(qt(summit::MaskedCard(card) + (detail.empty() ? "" : " — " + detail)), guard);
+                item->setData(Qt::UserRole, qt(card.id));
+            }
+            if (!guard->count())
+                guard->addItem(available ? QStringLiteral("No card is saved: sending a form with a new card on a secure page offers to save it.")
+                                         : QStringLiteral("No keyring: Summit could not reach the Secret Service."));
+        });
+    };
+    (*fillCards)();
+    layout->addWidget(cards);
+    auto* cardButtons = new QHBoxLayout;
+    auto* addCard = new QPushButton(QStringLiteral("Add Card…"), group);
+    auto* removeCard = new QPushButton(QStringLiteral("Remove Card"), group);
+    QObject::connect(addCard, &QPushButton::clicked, group, [group, fillCards] {
+        QDialog dialog(group->window());
+        dialog.setWindowTitle(QStringLiteral("Add a Card"));
+        auto* form = new QFormLayout(&dialog);
+        form->addRow(new QLabel(QStringLiteral("Summit keeps it in your keyring, without the security code."), &dialog));
+        auto* name = new QLineEdit(&dialog);
+        auto* number = new QLineEdit(&dialog);
+        auto* month = new QSpinBox(&dialog);
+        month->setRange(0, 12);
+        month->setSpecialValueText(QStringLiteral("None"));
+        auto* year = new QSpinBox(&dialog);
+        const int thisYear = QDate::currentDate().year();
+        year->setRange(0, thisYear + 20);
+        year->setSpecialValueText(QStringLiteral("None"));
+        year->setValue(thisYear + 2);
+        form->addRow(QStringLiteral("Name on card:"), name);
+        form->addRow(QStringLiteral("Card number:"), number);
+        form->addRow(QStringLiteral("Expiry month:"), month);
+        form->addRow(QStringLiteral("Expiry year:"), year);
+        auto* box = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+        box->addButton(QStringLiteral("Add"), QDialogButtonBox::AcceptRole);
+        QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        form->addRow(box);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        summit::AutoFillCard card;
+        card.name = name->text().toStdString();
+        card.number = summit::CardNumberDigits(number->text().toStdString());
+        card.month = month->value();
+        card.year = year->value();
+        number->clear();
+        if (card.number.empty()) {
+            QMessageBox::warning(group->window(), QStringLiteral("Add a Card"),
+                QStringLiteral("That is not a card number: 12 to 19 digits that pass the card number check."));
+            return;
+        }
+        QPointer<QGroupBox> guard(group);
+        summit::desktop::SaveCardLater(std::move(card), [guard, fillCards](bool saved) {
+            if (!guard)
+                return;
+            if (!saved)
+                QMessageBox::warning(guard->window(), QStringLiteral("Add a Card"), QStringLiteral("The keyring did not take the card."));
+            (*fillCards)();
+        });
+    });
+    QObject::connect(removeCard, &QPushButton::clicked, group, [cards, fillCards] {
+        for (auto* item : cards->selectedItems()) {
+            const auto id = item->data(Qt::UserRole).toString().toStdString();
+            if (!id.empty())
+                summit::desktop::RemoveCardLater(id, [fillCards] { (*fillCards)(); });
+        }
+    });
+    cardButtons->addWidget(addCard);
+    cardButtons->addStretch();
+    cardButtons->addWidget(removeCard);
+    layout->addLayout(cardButtons);
     return group;
 }
 
@@ -1114,6 +1280,11 @@ void showClearDataDialog(QWidget* parent)
         dialog->accept();
     });
     dialog->open();
+}
+
+void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> done)
+{
+    ConfirmUser(anchor, what, std::move(done));
 }
 
 } // namespace summit::kde

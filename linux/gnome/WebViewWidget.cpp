@@ -76,6 +76,11 @@ struct _SummitWPEToplevelGtk {
     GdkSurface* surface; // weak
     gulong windowSignals[4];
     gulong surfaceScaleId;
+    // The page's title (wpe_toplevel_set_title), the window's own only for a
+    // view in a window of its own (the Web Inspector's): tabs' windows have
+    // the browser's titles.
+    char* title;
+    bool titlesWindow;
 };
 
 struct _SummitWPEScreenGtk {
@@ -96,8 +101,9 @@ struct _SummitWPEIMContextGtk {
 
 struct _SummitWebViewWidget {
     GtkWidget parent;
-    WebKitWebView* webView;
+    WebKitWebView* webView; // null for a view without one (the Web Inspector's)
     WPEView* view;
+    bool holdsView; // a reference to view (no web view keeps it)
     GtkWidget* offload; // GtkGraphicsOffload around picture
     GtkWidget* picture;
     GdkTexture* texture; // what picture shows (owned by picture)
@@ -778,6 +784,8 @@ static void toplevelGtkBind(SummitWPEToplevelGtk* toplevel, GtkWindow* window)
         return;
     toplevel->window = window;
     g_object_add_weak_pointer(G_OBJECT(window), reinterpret_cast<gpointer*>(&toplevel->window));
+    if (toplevel->titlesWindow && toplevel->title)
+        gtk_window_set_title(window, toplevel->title);
     toplevel->windowSignals[0] = g_signal_connect(window, "notify::fullscreened", G_CALLBACK(toplevelGtkWindowStateChanged), toplevel);
     toplevel->windowSignals[1] = g_signal_connect(window, "notify::maximized", G_CALLBACK(toplevelGtkWindowStateChanged), toplevel);
     toplevel->windowSignals[2] = g_signal_connect(window, "notify::is-active", G_CALLBACK(toplevelGtkWindowStateChanged), toplevel);
@@ -849,6 +857,21 @@ static gboolean toplevelGtkResize(WPEToplevel* wpeToplevel, int width, int heigh
     return TRUE;
 }
 
+static void toplevelGtkSetTitle(WPEToplevel* wpeToplevel, const char* title)
+{
+    auto* toplevel = SUMMIT_WPE_TOPLEVEL_GTK(wpeToplevel);
+    g_free(toplevel->title);
+    toplevel->title = g_strdup(title);
+    if (toplevel->titlesWindow && toplevel->window)
+        gtk_window_set_title(toplevel->window, title);
+}
+
+static void toplevelGtkFinalize(GObject* object)
+{
+    g_free(SUMMIT_WPE_TOPLEVEL_GTK(object)->title);
+    G_OBJECT_CLASS(summit_wpe_toplevel_gtk_parent_class)->finalize(object);
+}
+
 static void toplevelGtkDispose(GObject* object)
 {
     toplevelGtkUnbind(SUMMIT_WPE_TOPLEVEL_GTK(object));
@@ -858,7 +881,9 @@ static void toplevelGtkDispose(GObject* object)
 static void summit_wpe_toplevel_gtk_class_init(SummitWPEToplevelGtkClass* klass)
 {
     G_OBJECT_CLASS(klass)->dispose = toplevelGtkDispose;
+    G_OBJECT_CLASS(klass)->finalize = toplevelGtkFinalize;
     auto* toplevelClass = WPE_TOPLEVEL_CLASS(klass);
+    toplevelClass->set_title = toplevelGtkSetTitle;
     toplevelClass->get_screen = toplevelGtkGetScreen;
     toplevelClass->set_fullscreen = toplevelGtkSetFullscreen;
     toplevelClass->set_maximized = toplevelGtkSetMaximized;
@@ -1458,6 +1483,8 @@ static void widgetDispose(GObject* object)
     if (widget->view) {
         if (widgetOwnsView(widget))
             SUMMIT_WPE_VIEW_GTK(widget->view)->widget = nullptr;
+        if (widget->holdsView)
+            g_object_unref(widget->view);
         widget->view = nullptr;
     }
     g_clear_object(&widget->webView);
@@ -1564,6 +1591,20 @@ GtkWidget* summit_web_view_widget_new(WebKitWebView* webView)
         g_warning("Summit: the web view was not created on the GTK display");
         widget->view = nullptr;
     }
+    return GTK_WIDGET(widget);
+}
+
+GtkWidget* summit_web_view_widget_new_for_view(WPEView* wpeView)
+{
+    g_return_val_if_fail(SUMMIT_IS_WPE_VIEW_GTK(wpeView), nullptr);
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(g_object_new(SUMMIT_TYPE_WEB_VIEW_WIDGET, nullptr));
+    widget->view = WPE_VIEW(g_object_ref(wpeView));
+    widget->holdsView = true;
+    auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
+    g_clear_object(&view->lastFrame);
+    view->widget = widget;
+    if (auto* toplevel = wpe_view_get_toplevel(wpeView); toplevel && SUMMIT_IS_WPE_TOPLEVEL_GTK(toplevel))
+        SUMMIT_WPE_TOPLEVEL_GTK(toplevel)->titlesWindow = true;
     return GTK_WIDGET(widget);
 }
 

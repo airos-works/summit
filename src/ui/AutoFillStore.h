@@ -1,4 +1,5 @@
 #pragma once
+#include "core/PaymentCards.h"
 #include "core/Profile.h"
 #include <cstdint>
 #include <string>
@@ -14,15 +15,6 @@ namespace summit {
 // never stored. Like
 // PasswordStore, every CardStore call may wait for the user (to allow Summit
 // or unlock the keyring): never call them on a window's thread.
-struct AutoFillCard {
-    std::string id; // letters and digits
-    std::string name, number; // number: digits only
-    int month = 0, year = 0;  // 1-12 and four digits; 0 when not known
-    // Read back: what the list shows; locked: number is "" (the vault is locked).
-    std::string last4, brand;
-    bool locked = false;
-    bool operator==(const AutoFillCard&) const = default;
-};
 namespace CardStore {
 std::vector<AutoFillCard> Cards();
 // Adds the card, or replaces the one with its identifier (one is made when
@@ -32,14 +24,4 @@ bool Remove(const std::string& id);
 // Seals card numbers older versions kept in the clear; how many.
 size_t SealLegacy();
 }
-
-// Digits only; empty unless they make a card number (12-19 digits that pass
-// the Luhn check).
-std::string CardNumberDigits(const std::string& text);
-// "Visa", "Mastercard"... from the number's first digits, or "Card".
-std::string CardBrand(const std::string& number);
-// "Visa •••• 4242": the number as the browser shows it.
-std::string MaskedCard(const AutoFillCard& card);
-// "04/2028", or empty.
-std::string CardExpiry(const AutoFillCard& card);
 }

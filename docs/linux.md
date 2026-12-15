@@ -422,7 +422,11 @@ certificate exceptions and bounce tracking protection.
   Been Pwned's range API: 5 characters of each SHA-1 leave the computer;
   `src/core/PasswordHealth.cpp`). Listing needs libsecret 0.19 or later.
   The keyring is the protection at rest: Linux has no primary password of
-  Summit's own. Passkeys and security keys are air/OS's (next item). Tests:
+  Summit's own. As on air/OS (#421), Show Password and Export ask for a
+  finger first where fprintd knows one ("Touch the fingerprint reader to
+  show the password"); a confirmation lasts five minutes
+  (`Fingerprint::confirmationNeeded`). Tests `pw-finger.txt`,
+  `pw-finger-kde.txt`. Passkeys and security keys are air/OS's (next item). Tests:
   `kit/ui/steps/pw1.txt`, `pw2.txt`, `pw-kde.txt` (image
   `summit-uitest:keyring`, with gnome-keyring and secret-tool).
 - **Passkeys and security keys** (#111, 15 December 2026, as air/OS's; see
@@ -442,9 +446,10 @@ certificate exceptions and bounce tracking protection.
   (conditional mediation), a passkey without a prompt right after a sign-in
   with a saved password (conditional create), and the notices when a site
   changes its passkeys or nobody answered. Preferences › Privacy ›
-  Passwords lists them ("Passkey: *account*") with Remove. Not yet: the
-  fingerprint as the confirmation (air/OS's, 3 December; on Linux it would
-  be fprintd): the prompt's button confirms, as on air/OS without a reader.
+  Passwords lists them ("Passkey: *account*") with Remove. Where fprintd
+  knows a finger of the user, the finger confirms, as air/OS's fingerprint
+  reader does (15 December; `linux/common/Fingerprint.cpp`, user
+  verification for the site; docs/webauthn-passkeys.md, On Linux).
   A security key needs the desktop's udev rule that gives the session's
   user its hidraw node (systemd's `60-fido-id.rules`, present on current
   distributions). Tests: `kit/ui/steps/passkey.txt` (`www/passkey.html`;
@@ -825,9 +830,14 @@ sessions end). Preferences › Privacy › History and Data locks them after
 1-60 minutes without input in Summit's windows, and also when the desktop's
 screen saver starts (the `org.gnome.ScreenSaver` or
 `org.freedesktop.ScreenSaver` `ActiveChanged` signal). It closes them after
-1-24 hours without input. air/OS asks for the fingerprint reader or the
-primary password before unlocking; Linux has neither, so Unlock is like
-air/OS's without them. `linux/common/PrivateLock.cpp`; tests
+1-24 hours without input. As on air/OS, where fprintd knows a finger of the
+user only a finger unlocks them (15 December 2026): the dialog shows the
+fingerprint glyph, "Touch the fingerprint reader to show them again",
+what the reader says ("Not recognized. Try again."), Try Again and Close
+Them; Escape does not unlock. Without a reader Unlock shows them again
+(Linux has no primary password; the keyring guards the saved data). Tests
+`kit/ui/steps/lock-finger.txt` and `lock-finger-kde.txt` (stand-in
+fprintd). `linux/common/PrivateLock.cpp`; tests
 `kit/ui/steps/lock.txt` (menu, Unlock), `lock2.txt` (one minute, Close Them)
 and `lock-kde.txt`. These need `PROFILE_JSON` with `"lockPrivateWindows": 1`
 and a valid profile (`tabs`, `bookmarks`, `history`).
@@ -909,7 +919,24 @@ windows fill but never save, and their forms add nothing to the history.
 Preferences › Privacy › AutoFill turns each part on or off, lists the saved
 addresses (each removable) and clears the form history. The helpers shared
 with air/OS are in `src/core/AutoFill` (#552 moves air/OS onto them).
-Payment cards are air/OS's only for now: card fields get no list.
+Payment cards (15 December 2026), as air/OS's: a form sent on a secure
+page (https, the computer itself, or a file; `SUMMIT_AUTOFILL_INSECURE_CARDS=1`
+for tests) with a new card number asks "Save the card Visa •••• 4242 for
+AutoFill?" (Update for a saved card's new expiry or name). Cards are kept in
+the keyring (`works.airos.Summit.Card`: brand and last four digits as
+attributes, the name, number and expiry as the secret; never the security
+code; `linux/common/Secrets.cpp`). Card fields of secure pages list them
+("Visa •••• 4242", the name and expiry); choosing one asks for a finger
+first where fprintd knows one ("Touch the fingerprint reader to fill in a
+payment card on *site*", five minutes per confirmation), then reads the
+number and fills the form. Insecure pages get "Summit fills in payment
+cards only on secure (https) pages." Preferences › Privacy › AutoFill ›
+Saved Cards lists them with Remove and Add Card…. The card checks shared
+with air/OS (`CardNumberDigits`, `CardBrand`, `MaskedCard`, `CardExpiry`)
+moved to `src/core/PaymentCards`. Test `kit/ui/steps/card.txt` and
+`card-kde.txt` (`www/card.html`, typed for real: the script takes trusted
+input only): saved, listed, a finger, the form filled without the security
+code, and the next fill without a second question.
 
 Checked in the test container (GNOME and KDE), with the MCP `click` tool
 for the trusted input the script waits for and wtype for the keys: the list
@@ -1118,8 +1145,27 @@ thread did not answer", so a hung browser still answers `processes`, `cpu`,
   web process's main thread; Summit itself showed the content blocker's
   rule compiler on its ListStore queue.
 
-What air/OS has that Linux does not yet: the engine's own diagnostics
-(`engine_report`, `media`) and recordings.
+- `engine_report` and `media` (15 December 2026), as air/OS's: the engine's
+  processes answer air/OS's process diagnostics
+  (`Shared/haiku/ProcessDiagnosticsHaiku.cpp`, `WebProcess/haiku/
+  WebProcessDiagnosticsHaiku.cpp`, built on Linux with `USE_SUMMIT_DIAGNOSTICS`)
+  over the engine's own IPC instead of a port (`Shared/wpe/
+  ProcessDiagnosticsReceiver`, a work queue, so a busy main thread still
+  answers "did not run the request within N ms"). `engine_report` with no
+  process gives the browser's pid and the engine's web, network and
+  prewarmed processes with their pages; with `pid` or `tab` the topics
+  (`pages`, `graphics`, `compositor`, `memory`, `media`, ...), `action`
+  `gc` or `release-memory`. `media` asks each web process for its media
+  elements: state, frames, and the GStreamer pipeline's decoders and sinks
+  (whether each is hardware). The C side is `UIProcess/API/wpe/
+  SummitDiagnosticsWPE.cpp` (`webkit_summit_web_view_get_web_process_id`,
+  `webkit_summit_process_diagnostics`, `webkit_summit_engine_report`). Test
+  `kit/ui/steps/diag.txt`: a playing video's `vp8dec`/`vorbisdec` pipeline
+  and frames, the compositor on the Tesla P4 at 30 fps, a collection, a
+  1 s profile, an 8 s busy loop answered within the 1 s timeout, and the
+  network process's report.
+
+The MCP tools now match air/OS's (Linux adds `containers` and `site_shield`).
 
 Checked in the test container on the NVIDIA Tesla P4: every tool answered.
 `dom` outlined a test page; `click` on `#b` twice gave "clicked 2" and a
@@ -1221,6 +1267,35 @@ own, restores and saves no session and runs no content blocker; the
 session's windows and tabs (`create-web-view::window` and `::tab`) are the
 driver's, and the pages they open are too. `linux/common/Automation.cpp`;
 test `kit/ui/steps/wd.txt` (`wd.py`).
+
+## Web Inspector
+
+As air/OS's developer tools, in a window of their own (15 December 2026):
+Web Inspector in the window menu (KDE: Tools), Ctrl+Shift+I or F12
+open WebKit's Web Inspector for the selected tab, and the page's Inspect
+Element opens it on the element. WPE has no inspector window of its own:
+the engine makes the inspector's view on Summit's display
+(`UIProcess/Inspector/wpe/WebInspectorUIProxyWPE.cpp`) and tells Summit
+through `webkit_summit_inspector_set_window_handler`
+(`UIProcess/API/wpe/SummitInspectorSessionWPE.cpp`, Linux only) to put it in
+a window (event 0), bring it to the front (2) or close it (1);
+`webkit_summit_web_view_show_inspector` opens it. The window takes the
+inspector's title ("Web Inspector — localhost — card.html", the toplevel's
+`set_title`); closing it closes the inspector, and closing the inspected tab
+closes the window. The page widgets show a view without a web view
+(`summit_web_view_widget_new_for_view`, `WebViewWidget(WPEView*)`). The
+inspector's pages run in a web process of its own. `SUMMIT_INSPECTOR=1` still
+serves the inspector over HTTP on a local port, for another browser.
+
+Inspect Element and the spelling items of the page's menu work since the same
+day: the engine empties its context menu once the signal is handled, so
+Summit keeps the items it shows (KDE read freed items before). Tests
+`kit/ui/steps/inspector.txt` and `inspector-kde.txt`: F12, the Console
+(`document.title + ':' + location.pathname` gave "Card test:/card.html"), the
+window's close button, F12 again, the inspected tab closed, Inspect Element on
+the card number field (the inspector opened on `input#number`). The harness's
+wtype sends Shift+i as a lower-case i with Shift, which GTK does not match to
+Ctrl+Shift+I, so the tests use F12.
 
 ## Responsive Design Mode
 

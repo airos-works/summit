@@ -49,6 +49,15 @@ public:
     explicit ToplevelWatcher(SummitWPEToplevelQt* toplevel) : m_toplevel(toplevel) { }
     void bind(QWidget* window);
     QWidget* window() const { return m_window; }
+    // The page's title (wpe_toplevel_set_title), the window's own only for a
+    // view in a window of its own (the Web Inspector's).
+    void setTitle(const char* title)
+    {
+        m_title = QString::fromUtf8(title ? title : "");
+        if (m_titlesWindow && m_window)
+            m_window->setWindowTitle(m_title);
+    }
+    void setTitlesWindow() { m_titlesWindow = true; }
 
 protected:
     bool eventFilter(QObject*, QEvent*) override;
@@ -59,6 +68,8 @@ private:
     SummitWPEToplevelQt* m_toplevel;
     QWidget* m_window = nullptr;
     QMetaObject::Connection m_screenConnection;
+    QString m_title;
+    bool m_titlesWindow = false;
 };
 
 } // namespace
@@ -347,6 +358,13 @@ WebViewWidget* attachedWidget(WPEView* view)
     return view && SUMMIT_IS_WPE_VIEW_QT(view) ? SUMMIT_WPE_VIEW_QT(view)->widget : nullptr;
 }
 
+void toplevelTitlesWindow(WPEView* view)
+{
+    auto* toplevel = wpe_view_get_toplevel(view);
+    if (toplevel && SUMMIT_IS_WPE_TOPLEVEL_QT(toplevel))
+        SUMMIT_WPE_TOPLEVEL_QT(toplevel)->watcher->setTitlesWindow();
+}
+
 void bindToplevel(WPEView* view, QWidget* window)
 {
     auto* toplevel = wpe_view_get_toplevel(view);
@@ -446,6 +464,8 @@ void ToplevelWatcher::bind(QWidget* window)
     m_window = window;
     if (!window)
         return;
+    if (m_titlesWindow && !m_title.isEmpty())
+        window->setWindowTitle(m_title);
     window->installEventFilter(this);
     if (auto* handle = window->windowHandle()) {
         m_screenConnection = QObject::connect(handle, &QWindow::screenChanged, this, [this](QScreen*) {
@@ -546,6 +566,9 @@ static void summit_wpe_toplevel_qt_class_init(SummitWPEToplevelQtClass* klass)
             return FALSE;
         window->showMinimized();
         return TRUE;
+    };
+    toplevelClass->set_title = [](WPEToplevel* toplevel, const char* title) {
+        SUMMIT_WPE_TOPLEVEL_QT(toplevel)->watcher->setTitle(title);
     };
     toplevelClass->resize = [](WPEToplevel* toplevel, int width, int height) -> gboolean {
         auto* window = SUMMIT_WPE_TOPLEVEL_QT(toplevel)->watcher->window();

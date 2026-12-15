@@ -4,6 +4,9 @@
 
 #include <adwaita.h>
 
+#include <functional>
+#include <string>
+
 namespace summit::gnome {
 
 // Protections and History and Data groups, on the Privacy page.
@@ -28,5 +31,8 @@ void AddSitePermissionsPage(AdwPreferencesDialog*);
 void AddNetworkPage(AdwPreferencesDialog*);
 void AddUpdateCheckRow(AdwPreferencesGroup*);
 void ShowClearDataDialog(GtkWidget* parent);
+// air/OS's vault::RunWhenAllowed (#421): a finger first where fprintd knows
+// one ("Touch the fingerprint reader to WHAT."), then done(allowed).
+void RunWhenAllowed(GtkWidget* anchor, const std::string& what, std::function<void(bool allowed)> done);
 
 } // namespace summit::gnome

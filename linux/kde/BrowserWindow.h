@@ -4,6 +4,7 @@
 
 #include "common/Browser.h"
 
+#include <QComboBox>
 #include <QMainWindow>
 #include <QPointer>
 
@@ -33,6 +34,9 @@ class ThemeTabBar;
 // The profile's settings (main.cpp), and their privacy, site permission,
 // network and update parts (Preferences.cpp).
 void showPreferences(QWidget* parent);
+// air/OS's vault::RunWhenAllowed (#421): a finger first where fprintd knows
+// one ("Touch the fingerprint reader to WHAT."), then done(allowed).
+void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> done);
 QWidget* protectionPreferences(QWidget* parent);
 QWidget* sitePermissionsPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
@@ -150,6 +154,8 @@ public:
     void showPasskeyPrompt(const summit::desktop::PasskeyPromptFields&) override;
     void passkeyNoteChanged(uint64_t identifier, const std::string& note) override;
     void closePasskeyPrompt(uint64_t identifier) override;
+    void confirmUser(const std::string& what, std::function<void(bool)> done) override;
+    int passkeyPromptAccount(uint64_t identifier) override;
     void vpnChanged(const summit::desktop::VpnState&) override;
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
@@ -288,6 +294,7 @@ private:
     // The passkey prompt, its request and what it shows.
     QPointer<class QDialog> m_passkeyDialog;
     QPointer<QLabel> m_passkeyNote;
+    QPointer<QComboBox> m_passkeyAccounts;
     summit::desktop::PasskeyPromptFields m_passkeyFields;
     QWidget* m_tabActions = nullptr;
     QWidget* m_bookmarkActions = nullptr;

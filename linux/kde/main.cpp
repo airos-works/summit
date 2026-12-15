@@ -14,6 +14,7 @@
 
 #include <sys/stat.h>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
@@ -399,6 +400,65 @@ void showPreferences(QWidget* parent)
 
 } // namespace summit::kde
 
+namespace {
+
+// The Web Inspector's window (Browser::inspectorWindow): the engine's view for
+// it in a window of its own, titled by the inspector ("Web Inspector — the
+// page's address"). Closing the window closes the inspector.
+class InspectorWindow final : public QWidget {
+public:
+    static constexpr const char* kKey = "summit-inspector-window";
+
+    explicit InspectorWindow(WPEView* view)
+        : m_view(view)
+    {
+        setAttribute(Qt::WA_DeleteOnClose);
+        setWindowTitle(QStringLiteral("Web Inspector"));
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* widget = new summit::kde::WebViewWidget(view, this);
+        layout->addWidget(widget);
+        setFocusProxy(widget);
+        resize(1100, 720);
+        g_object_set_data(G_OBJECT(view), kKey, this);
+    }
+
+    static void event(WPEView* view, unsigned event)
+    {
+        auto* window = static_cast<InspectorWindow*>(g_object_get_data(G_OBJECT(view), kKey));
+        if (event == 1) {
+            // The engine closed the inspector.
+            if (window) {
+                g_object_set_data(G_OBJECT(view), kKey, nullptr);
+                window->close();
+            }
+            return;
+        }
+        if (!window)
+            window = new InspectorWindow(view);
+        window->show();
+        window->raise();
+        window->activateWindow();
+        window->setFocus();
+    }
+
+protected:
+    void closeEvent(QCloseEvent* event) override
+    {
+        // The engine closes the inspector (its event 1 then finds no window).
+        if (g_object_get_data(G_OBJECT(m_view), kKey) == this) {
+            g_object_set_data(G_OBJECT(m_view), kKey, nullptr);
+            wpe_view_closed(m_view);
+        }
+        QWidget::closeEvent(event);
+    }
+
+private:
+    WPEView* m_view; // the widget keeps a reference
+};
+
+} // namespace
+
 int main(int argc, char** argv)
 {
     // The MCP profile tool's helper for Summit's own process (Profiler.h).
@@ -495,6 +555,7 @@ int main(int argc, char** argv)
     // Picture in Picture's window.
     Browser::shared().pictureInPicture().viewFactory = summit::kde::CreatePictureInPictureWindow;
     Browser::shared().preferencesOpener = [] { summit::kde::showPreferences(activeWindow()); };
+    Browser::shared().inspectorWindow = InspectorWindow::event;
     // Extensions' windows.create.
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
         auto* window = new BrowserWindow(isPrivate);
@@ -540,21 +601,45 @@ int main(int argc, char** argv)
         }
         if (sBox)
             return;
+        // Where the fingerprint reader knows a finger, only a finger unlocks
+        // (air/OS's): the box waits for one, and Try Again asks again.
+        const bool finger = Browser::shared().privateUnlockNeedsFinger();
+        const QString text = finger ? QStringLiteral("Touch the fingerprint reader to show them again; closing them ends their sessions.")
+                                    : QStringLiteral("Unlock shows them again; closing them ends their sessions.");
         auto* box = new QMessageBox(QMessageBox::Information, QStringLiteral("Private windows locked — Summit"),
             QStringLiteral("Private and Tor windows are locked."), QMessageBox::NoButton);
-        box->setInformativeText(QStringLiteral("Unlock shows them again; closing them ends their sessions."));
+        box->setInformativeText(text);
+        if (finger)
+            box->setIconPixmap(QIcon::fromTheme(QStringLiteral("fingerprint"), QIcon::fromTheme(QStringLiteral("auth-fingerprint-symbolic"))).pixmap(48, 48));
         auto* close = box->addButton(QStringLiteral("Close Them"), QMessageBox::DestructiveRole);
-        auto* unlock = box->addButton(QStringLiteral("Unlock"), QMessageBox::AcceptRole);
+        auto* unlock = box->addButton(finger ? QStringLiteral("Try Again") : QStringLiteral("Unlock"), QMessageBox::AcceptRole);
         box->setDefaultButton(unlock);
         box->setEscapeButton(unlock);
         box->setAttribute(Qt::WA_DeleteOnClose);
         QObject::connect(box, &QMessageBox::buttonClicked, box, [box, close](QAbstractButton* button) {
             sBox = nullptr;
-            Browser::shared().unlockPrivateWindows(button == close);
+            auto& browser = Browser::shared();
+            if (browser.privateWindowsLocked() && button != close && browser.privateUnlockNeedsFinger()) {
+                // Try Again: the box and the reader once more.
+                box->close();
+                QMetaObject::invokeMethod(qApp, [] {
+                    if (Browser::shared().privateWindowsLocked() && Browser::shared().privateLockShown)
+                        Browser::shared().privateLockShown(true);
+                }, Qt::QueuedConnection);
+                return;
+            }
+            browser.unlockPrivateWindows(button == close);
             box->close();
         });
         sBox = box;
         box->show();
+        if (finger) {
+            QPointer<QMessageBox> guarded = box;
+            Browser::shared().verifyPrivateUnlock([guarded, text](const std::string& status) {
+                if (guarded)
+                    guarded->setInformativeText(text + QStringLiteral("\n\n") + QString::fromStdString(status));
+            });
+        }
     };
     // downloads.getFileIcon: the icon theme's icon for the file's type, as PNG.
     Browser::shared().fileIcon = [](const std::string& path, int size) -> std::string {

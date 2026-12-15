@@ -23,6 +23,38 @@ using summit::gnome::BrowserWindow;
 
 namespace {
 
+// The Web Inspector's window (Browser::inspectorWindow): the engine's view
+// for it in a window of its own, titled by the inspector ("Web Inspector —
+// the page's address"). Closing the window closes the inspector.
+void InspectorWindow(WPEView* view, unsigned event)
+{
+    auto* window = static_cast<GtkWindow*>(g_object_get_data(G_OBJECT(view), "summit-inspector-window"));
+    g_debug("Summit: Web Inspector window event %u (window %p)", event, static_cast<void*>(window));
+    if (event == 1) {
+        if (window) {
+            g_object_set_data(G_OBJECT(view), "summit-inspector-window", nullptr);
+            gtk_window_destroy(window);
+        }
+        return;
+    }
+    if (!window) {
+        window = GTK_WINDOW(gtk_window_new());
+        gtk_window_set_title(window, "Web Inspector");
+        gtk_window_set_default_size(window, 1100, 720);
+        auto* widget = summit_web_view_widget_new_for_view(view);
+        gtk_window_set_child(window, widget);
+        gtk_window_set_focus(window, widget);
+        g_object_set_data(G_OBJECT(view), "summit-inspector-window", window);
+        g_signal_connect(window, "close-request", G_CALLBACK(+[](GtkWindow*, WPEView* view) -> gboolean {
+            // The engine closes the inspector (its event 1 then finds no window).
+            g_object_set_data(G_OBJECT(view), "summit-inspector-window", nullptr);
+            wpe_view_closed(view);
+            return FALSE;
+        }), view);
+    }
+    gtk_window_present(window);
+}
+
 BrowserWindow* ActiveWindow(GtkApplication* application)
 {
     GtkWindow* window = gtk_application_get_active_window(application);
@@ -98,6 +130,7 @@ void Startup(GApplication* application, gpointer)
     if (!error.empty())
         g_warning("Summit: %s", error.c_str());
     Browser::shared().preferencesOpener = [application] { ShowPreferences(GTK_APPLICATION(application)); };
+    Browser::shared().inspectorWindow = InspectorWindow;
     // Extensions' windows.create.
     Browser::shared().windowFactory = [application](bool isPrivate) -> summit::desktop::Window* {
         auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate);
@@ -124,18 +157,61 @@ void Startup(GApplication* application, gpointer)
         }
         if (sDialog)
             return;
+        // Where the fingerprint reader knows a finger, only a finger unlocks
+        // (air/OS's): the dialog waits for one, and Try Again asks again.
+        const bool finger = Browser::shared().privateUnlockNeedsFinger();
         auto* dialog = adw_alert_dialog_new("Private and Tor windows are locked",
-            "Unlock shows them again; closing them ends their sessions.");
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "close", "_Close Them", "unlock", "_Unlock", nullptr);
+            finger ? "Touch the fingerprint reader to show them again; closing them ends their sessions."
+                   : "Unlock shows them again; closing them ends their sessions.");
+        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "close", "_Close Them", "unlock", finger ? "_Try Again" : "_Unlock", nullptr);
         adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "close", ADW_RESPONSE_DESTRUCTIVE);
         adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "unlock", ADW_RESPONSE_SUGGESTED);
         adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "unlock");
         adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "unlock");
+        GtkWidget* status = nullptr;
+        if (finger) {
+            adw_dialog_set_can_close(ADW_DIALOG(dialog), FALSE);
+            auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+            auto* glyph = gtk_image_new_from_icon_name("auth-fingerprint-symbolic");
+            gtk_image_set_pixel_size(GTK_IMAGE(glyph), 48);
+            gtk_box_append(GTK_BOX(box), glyph);
+            status = gtk_label_new("");
+            gtk_label_set_wrap(GTK_LABEL(status), TRUE);
+            gtk_widget_add_css_class(status, "dim-label");
+            gtk_box_append(GTK_BOX(box), status);
+            adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+        }
         sDialog = ADW_DIALOG(dialog);
         g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer) {
             sDialog = nullptr;
-            Browser::shared().unlockPrivateWindows(!g_strcmp0(response, "close"));
+            auto& browser = Browser::shared();
+            // Taken away because they were unlocked or closed elsewhere.
+            if (!browser.privateWindowsLocked())
+                return;
+            const bool close = !g_strcmp0(response, "close");
+            if (!close && browser.privateUnlockNeedsFinger()) {
+                // Try Again: the dialog and the reader once more.
+                g_idle_add_once([](gpointer) {
+                    if (Browser::shared().privateWindowsLocked() && Browser::shared().privateLockShown)
+                        Browser::shared().privateLockShown(true);
+                }, nullptr);
+                return;
+            }
+            browser.unlockPrivateWindows(close);
         }), nullptr);
+        if (status) {
+            std::shared_ptr<GWeakRef> weak(new GWeakRef, [](GWeakRef* ref) {
+                g_weak_ref_clear(ref);
+                delete ref;
+            });
+            g_weak_ref_init(weak.get(), status);
+            Browser::shared().verifyPrivateUnlock([weak](const std::string& text) {
+                if (auto* label = static_cast<GtkWidget*>(g_weak_ref_get(weak.get()))) {
+                    gtk_label_set_text(GTK_LABEL(label), text.c_str());
+                    g_object_unref(label);
+                }
+            });
+        }
         // Over a window that stays shown, else on its own.
         GtkWidget* parent = nullptr;
         for (GList* windows = gtk_application_get_windows(GTK_APPLICATION(g_application_get_default())); windows; windows = windows->next)

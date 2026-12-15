@@ -125,6 +125,20 @@ WebViewWidget::WebViewWidget(WebKitWebView* webView, QWidget* parent)
     , m_webView(WEBKIT_WEB_VIEW(g_object_ref(webView)))
     , m_view(webkit_web_view_get_wpe_view(webView))
 {
+    setUp();
+}
+
+WebViewWidget::WebViewWidget(WPEView* view, QWidget* parent)
+    : QOpenGLWidget(parent)
+    , m_holdsView(true)
+    , m_view(WPE_VIEW(g_object_ref(view)))
+{
+    toplevelTitlesWindow(m_view);
+    setUp();
+}
+
+void WebViewWidget::setUp()
+{
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAttribute(Qt::WA_AcceptTouchEvents);
@@ -181,7 +195,10 @@ WebViewWidget::~WebViewWidget()
     releaseBuffer(m_view, m_pending);
     releaseBuffer(m_view, m_current);
     g_clear_object(&m_imContext);
-    g_object_unref(m_webView);
+    if (m_webView)
+        g_object_unref(m_webView);
+    if (m_holdsView)
+        g_object_unref(m_view);
 }
 
 void WebViewWidget::setInputMethodContext(WPEInputMethodContext* context)

@@ -25,6 +25,10 @@ WPEDisplay* summit_wpe_display_gtk_get(void);
 // A widget showing web_view, which must have been created on the GTK display.
 // The widget holds a reference to it.
 GtkWidget* summit_web_view_widget_new(WebKitWebView* web_view);
+// A widget for a view no web view has (the Web Inspector's); its window
+// takes the view's title. It keeps a reference to the view.
+GtkWidget* summit_web_view_widget_new_for_view(WPEView* view);
+// The widget's web view (null for one made from a view).
 WebKitWebView* summit_web_view_widget_get_web_view(SummitWebViewWidget* widget);
 // Where the pointer was last over the widget (for menus the page opens).
 void summit_web_view_widget_get_pointer(SummitWebViewWidget* widget, double* x, double* y);

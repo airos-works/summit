@@ -549,8 +549,28 @@ GLib coordinators. What differs is underneath:
   `CtapHidDriver`. Opening the node needs the desktop's udev rule for FIDO
   keys (systemd's `60-fido-id.rules` gives the session's user access).
   `SUMMIT_WEBAUTHN_SOFT_KEY=1` works as on air/OS.
-- **Not on Linux yet:** the fingerprint as the confirmation (fprintd); the
-  prompt's button confirms, as on air/OS without a reader.
+- **Fingerprint** (15 December 2026): where fprintd's default reader knows
+  a finger of the user (`ListEnrolledFingers`), the finger confirms, as on
+  air/OS: `linux/common/Fingerprint.cpp` claims the reader over the system
+  bus and verifies "any" finger. The engine is told
+  (`webkit_summit_passkeys_set_verifies_users`), so
+  `isUserVerifyingPlatformAuthenticatorAvailable()` is true and a request
+  that requires user verification may use Summit's passkeys, answered with
+  UV. The create and sign-in prompts show the fingerprint glyph and "Touch
+  the fingerprint reader to create the passkey" (or "to sign in") with
+  Cancel only; Return does nothing there. "Not recognized. Try again." (with
+  the tries left once two or fewer are) and "Lift your finger, then touch
+  the reader again." appear under it; after five unknown fingers or ten
+  minutes the prompt offers Try Again; when the reader cannot be used the
+  button comes back ("The fingerprint reader cannot be used: confirm with
+  the button."). A passkey chosen in a sign-in field's AutoFill list shows
+  "Touch the fingerprint reader to sign in to *site* with the passkey." and
+  waits two minutes; without a known finger: "The fingerprint reader did not
+  confirm the passkey, so it was not used.", and the passkey can be chosen
+  again. Without fprintd, without an enrolled finger, or with
+  `SUMMIT_PASSKEY_FINGERPRINT=0`, the button confirms as before. Test:
+  `kit/ui/steps/pk-finger.txt` with a stand-in fprintd on the session bus
+  (`kit/fakefprint`, `FAKE_FPRINT=1`, `SUMMIT_FPRINT_SESSION_BUS=1`).
 
 Preferences › Privacy › Passwords lists the passkeys with the saved
 passwords ("Passkey: *account*", Remove).

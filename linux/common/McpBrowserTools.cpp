@@ -27,6 +27,14 @@
 #include <thread>
 #include <unistd.h>
 
+// The engine's diagnostics (UIProcess/API/wpe/SummitDiagnosticsWPE.cpp in
+// the engine), declared here as the engine's other Summit additions are.
+extern "C" {
+int webkit_summit_web_view_get_web_process_id(WebKitWebView*);
+void webkit_summit_process_diagnostics(int pid, const char* request, unsigned timeoutMs, void (*function)(const char* json, gpointer userData), gpointer userData);
+char* webkit_summit_engine_report(void);
+}
+
 namespace summit::desktop::mcp_tools {
 
 namespace {
@@ -128,20 +136,56 @@ std::string LastLines(const std::string& text, std::string pattern, size_t count
 // process, found among Summit's web processes) or a pid of Summit's.
 int TabWebProcess(Browser& browser, const std::string& tab)
 {
-    // WPE does not say which web process a view has; a page's own
-    // performance timeline does not either. The tab's process is found by
-    // asking it for its pid through the page (not possible from scripts),
-    // so a tab maps to its process only when Summit has one web process.
-    (void)browser;
-    (void)tab;
-    std::vector<int> web;
-    for (const auto& stat : SummitProcesses())
-        if (Role(stat) == "web")
-            web.push_back(stat.pid);
-    if (web.size() == 1)
-        return web.front();
-    throw ToolError("Summit has " + std::to_string(web.size())
-        + " web processes and WPE does not say which is a tab's: give pid (processes lists them with their roles).");
+    // The engine names the process that shows the tab's page.
+    const Json pid = Sync([&browser, tab] {
+        Tab& found = ResolveTab(browser, tab);
+        if (!found.view())
+            throw ToolError("The tab has no page (not shown since Summit started, or discarded): select it first.");
+        return Json(webkit_summit_web_view_get_web_process_id(found.view()));
+    });
+    if (pid.get<int>() <= 0)
+        throw ToolError("the engine has not started the tab's web process yet");
+    return pid.get<int>();
+}
+
+// Asks an engine process about itself (air/OS's BWebKitProcessDiagnostics):
+// its answer, or a tool error when none came.
+Json ProcessReport(int pid, const Json& request, int timeoutMs)
+{
+    struct Waiting {
+        std::function<void(Json)> reply;
+        std::function<void(std::string)> fail;
+        int pid;
+    };
+    const std::string text = request.dump();
+    Json report = OnMain([pid, text, timeoutMs](auto reply, auto fail) {
+        webkit_summit_process_diagnostics(pid, text.c_str(), static_cast<unsigned>(timeoutMs) + 3000, [](const char* json, gpointer data) {
+            std::unique_ptr<Waiting> waiting(static_cast<Waiting*>(data));
+            if (!json) {
+                waiting->fail("process " + std::to_string(waiting->pid) + " gave no answer (not an engine process, or it is stuck as a whole)");
+                return;
+            }
+            Json parsed = Json::parse(json, nullptr, false);
+            if (parsed.is_discarded())
+                waiting->fail("the engine's answer is not JSON");
+            else
+                waiting->reply(parsed);
+        }, new Waiting { reply, fail, pid });
+    }, timeoutMs + 6000);
+    return report;
+}
+
+// The engine's own processes, as it lists them.
+Json EngineReport()
+{
+    return Sync([] {
+        char* text = webkit_summit_engine_report();
+        Json report = Json::parse(text ? text : "{}", nullptr, false);
+        g_free(text);
+        if (report.is_discarded())
+            report = Json::object();
+        return report;
+    });
 }
 
 // Stack traces with gdb (when it is installed and the system lets it
@@ -738,6 +782,78 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
             const int depth = int(mcp::IntegerArgument(arguments, "depth", 24, 1, 200));
             const std::string text = Stacks(pid, depth, mcp::StringArgument(arguments, "filter", ""));
             return ToolResult::Text(mcp::Truncate(text, size_t(mcp::IntegerArgument(arguments, "max_bytes", 120000, 1000, 16 << 20))));
+        }, false });
+
+    server.Add({ "engine_report",
+        "Asks one of the engine's processes about itself; it answers from a queue of its own, so it comes back while "
+        "that process's main thread hangs (mainThread.responsive false then, with what other threads can read). Topics: "
+        "pages (addresses, identifiers, visibility, rendering updates, frames), memory (JavaScript heap size and objects, "
+        "JIT, memory cache by type, back/forward cache, fonts, memory pressure), media (every media element with its "
+        "player: GStreamer's decoders, hardware or not, frames presented and dropped), graphics and compositor (GL "
+        "renderer, frames rendered and their times). Actions: gc, release-memory. With no pid or tab: the engine's own "
+        "view (web and network processes, their pages and whether they answer).",
+        Schema().Integer("pid", "An engine process (see processes)").String("tab", "A tab, for its web process")
+            .StringArray("topics", "Topics (default all)").String("action", "gc or release-memory instead of topics")
+            .Integer("timeout_ms", "Time given to its main thread (default 2000)"),
+        [b](const Json& arguments) {
+            const int timeoutMs = int(mcp::IntegerArgument(arguments, "timeout_ms", 2000, 50, 120000));
+            int pid = -1;
+            if (mcp::HasArgument(arguments, "pid"))
+                pid = int(mcp::IntegerArgument(arguments, "pid", 0, 1, INT32_MAX));
+            else if (mcp::HasArgument(arguments, "tab"))
+                pid = TabWebProcess(*b, mcp::StringArgument(arguments, "tab"));
+            if (pid < 0 || pid == getpid()) {
+                Json report = EngineReport();
+                report["browser"] = { { "pid", getpid() } };
+                return ToolResult::Data(report);
+            }
+            Json request = { { "timeoutMs", timeoutMs } };
+            const std::string action = mcp::StringArgument(arguments, "action", "");
+            if (!action.empty())
+                request["action"] = action;
+            else {
+                std::string topics;
+                if (arguments.contains("topics") && arguments["topics"].is_array())
+                    for (const auto& topic : arguments["topics"])
+                        if (topic.is_string())
+                            topics += (topics.empty() ? "" : ",") + topic.get<std::string>();
+                request["topics"] = topics.empty() ? "all" : topics;
+            }
+            Json report = ProcessReport(pid, request, action.empty() ? timeoutMs : std::max(timeoutMs, 30000));
+            report["pid"] = pid;
+            for (const auto& stat : SummitProcesses())
+                if (stat.pid == pid)
+                    report["role"] = Role(stat);
+            return ToolResult::Data(report);
+        }, false });
+
+    server.Add({ "media",
+        "The engine's media players: for a tab's web process (or every web process), each media element with its player "
+        "as the engine sees it: GStreamer (or GStreamer MSE), the pipeline's decoders (factory, video or audio, hardware: "
+        "VA-API, NVDEC, V4L2) and sinks, natural size, frames presented and dropped, ready and network state, buffered. "
+        "What the page sees is in page_media.",
+        Schema().String("tab", "A tab, for its web process (default every web process)"),
+        [b](const Json& arguments) {
+            std::vector<int> pids;
+            if (mcp::HasArgument(arguments, "tab"))
+                pids.push_back(TabWebProcess(*b, mcp::StringArgument(arguments, "tab")));
+            else
+                for (const auto& process : EngineReport().value("webProcesses", Json::array()))
+                    if (!process.value("prewarmed", false))
+                        pids.push_back(process.value("pid", 0));
+            Json processes = Json::array();
+            for (int pid : pids) {
+                if (pid <= 0)
+                    continue;
+                try {
+                    Json report = ProcessReport(pid, { { "topics", "media" }, { "timeoutMs", 2000 } }, 2000);
+                    report["pid"] = pid;
+                    processes.push_back(report);
+                } catch (const ToolError& error) {
+                    processes.push_back({ { "pid", pid }, { "error", error.what() } });
+                }
+            }
+            return ToolResult::Data({ { "processes", processes } });
         }, false });
 
     server.Add({ "profile",

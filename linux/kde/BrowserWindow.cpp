@@ -1640,14 +1640,9 @@ void BrowserWindow::buildMenus()
     add(tools, QStringLiteral("&Privacy Report"), {}, [this] { m_model->newTab(summit::desktop::Browser::kPrivacyReportURL, true, selectedTab()); },
         "security-high");
     add(tools, QStringLiteral("Web &Inspector"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I), QKeySequence(Qt::Key_F12) }, [this] {
-        // The engine's inspector server lists the pages to inspect.
-        auto& address = browser().inspectorAddress();
-        if (!address.empty())
-            m_model->newTab(address, true, selectedTab());
-        else
-            QMessageBox::information(this, QStringLiteral("Web Inspector"),
-                QStringLiteral("Start Summit with SUMMIT_INSPECTOR=1 to inspect pages. The inspector is then served on a port of "
-                               "this computer, which any of its programs can connect to."));
+        // The Web Inspector's own window (main.cpp, InspectorWindow).
+        if (auto* tab = selectedTab())
+            browser().showInspector(*tab);
     }, "tools-report-bug");
     // Responsive Design Mode (#155): Firefox's and Chrome's keys, and
     // air/OS's Shift+Alt+M.
@@ -1914,11 +1909,13 @@ void BrowserWindow::hideAutoFill()
 
 void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& offer)
 {
-    auto* box = new QMessageBox(QMessageBox::Question, QStringLiteral("Save Address"), QStringLiteral("Save this address for AutoFill?"),
-        QMessageBox::NoButton, this);
-    box->setInformativeText(qt(offer.summary) + QStringLiteral("\n\nSummit fills it into forms when you choose it in the list under a field."));
+    const bool card = !offer.heading.empty();
+    auto* box = new QMessageBox(QMessageBox::Question, card ? QStringLiteral("Save Card") : QStringLiteral("Save Address"),
+        card ? qt(offer.heading) : QStringLiteral("Save this address for AutoFill?"), QMessageBox::NoButton, this);
+    box->setInformativeText(qt(offer.summary) + (offer.summary.empty() ? QString() : QStringLiteral("\n\n"))
+        + (offer.explanation.empty() ? QStringLiteral("Summit fills it into forms when you choose it in the list under a field.") : qt(offer.explanation)));
     box->setAttribute(Qt::WA_DeleteOnClose);
-    auto* save = box->addButton(QStringLiteral("Save"), QMessageBox::AcceptRole);
+    auto* save = box->addButton(offer.save.empty() ? QStringLiteral("Save") : qt(offer.save), QMessageBox::AcceptRole);
     box->addButton(QStringLiteral("Not Now"), QMessageBox::RejectRole);
     box->setDefaultButton(save);
     auto answer = std::make_shared<std::function<void(bool)>>(offer.answer);
@@ -1930,6 +1927,11 @@ void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& 
         }
     });
     box->open();
+}
+
+void BrowserWindow::confirmUser(const std::string& what, std::function<void(bool)> done)
+{
+    RunWhenAllowed(this, what, std::move(done));
 }
 
 void BrowserWindow::tilingChanged()
@@ -3167,7 +3169,17 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
     bold.setPointSizeF(bold.pointSizeF() * 1.15);
     heading->setFont(bold);
     heading->setWordWrap(true);
-    layout->addWidget(heading);
+    if (fields.fingerprint) {
+        // A finger confirms: the glyph beside the heading.
+        auto* row = new QHBoxLayout;
+        auto* glyph = new QLabel(dialog);
+        glyph->setPixmap(QIcon::fromTheme(QStringLiteral("fingerprint"), QIcon::fromTheme(QStringLiteral("auth-fingerprint-symbolic"))).pixmap(48, 48));
+        glyph->setAccessibleName(QStringLiteral("Fingerprint reader"));
+        row->addWidget(glyph);
+        row->addWidget(heading, 1);
+        layout->addLayout(row);
+    } else
+        layout->addWidget(heading);
     for (const auto& line : fields.lines) {
         auto* label = new QLabel(qt(line), dialog);
         label->setWordWrap(true);
@@ -3184,6 +3196,7 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
         row->addWidget(accounts, 1);
         layout->addLayout(row);
     }
+    m_passkeyAccounts = accounts;
     QLineEdit* pin = nullptr;
     QLineEdit* again = nullptr;
     if (fields.pinFields > 0) {
@@ -3213,10 +3226,11 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
     layout->addWidget(m_passkeyNote);
     auto* buttons = new QDialogButtonBox(dialog);
     QPushButton* confirm = fields.confirm.empty() ? nullptr : buttons->addButton(qt(fields.confirm), QDialogButtonBox::AcceptRole);
-    if (!fields.cancel.empty())
-        buttons->addButton(qt(fields.cancel), QDialogButtonBox::RejectRole);
+    QPushButton* cancel = fields.cancel.empty() ? nullptr : buttons->addButton(qt(fields.cancel), QDialogButtonBox::RejectRole);
     if (confirm)
         confirm->setDefault(true);
+    else if (cancel && fields.fingerprint)
+        cancel->setAutoDefault(false); // While the reader waits, Return must not reach Cancel.
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
@@ -3262,6 +3276,13 @@ void BrowserWindow::passkeyNoteChanged(uint64_t identifier, const std::string& n
     m_passkeyFields.note = note;
     m_passkeyNote->setText(qt(note));
     m_passkeyNote->setVisible(!note.empty());
+}
+
+int BrowserWindow::passkeyPromptAccount(uint64_t identifier)
+{
+    if (!m_passkeyDialog || m_passkeyFields.identifier != identifier || !m_passkeyAccounts)
+        return 0;
+    return std::max(0, m_passkeyAccounts->currentIndex());
 }
 
 void BrowserWindow::closePasskeyPrompt(uint64_t identifier)
@@ -3643,10 +3664,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         menu->addSeparator();
     }
     // The engine's items without a match above (Inspect Element, spelling).
+    // The items themselves are kept: the engine empties its menu (and lets go
+    // of its items) once the signal has been handled (WebKitWebView.cpp).
     if (info.menu) {
-        g_object_ref(info.menu);
         WebKitContextMenu* engineMenu = info.menu;
-        connect(menu, &QObject::destroyed, [engineMenu] { g_object_unref(engineMenu); });
         for (guint i = 0; i < webkit_context_menu_get_n_items(engineMenu); ++i) {
             auto* item = webkit_context_menu_get_item_at_position(engineMenu, i);
             auto action = webkit_context_menu_item_get_stock_action(item);
@@ -3660,6 +3681,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 : action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING ? QStringLiteral("Ignore Spelling")
                 : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? QStringLiteral("Add to Dictionary")
                 : title && *title ? QString::fromUtf8(title).replace(QLatin1Char('&'), QStringLiteral("&&")) : QStringLiteral("Spelling Suggestion");
+            g_object_ref(item);
+            connect(menu, &QObject::destroyed, [item] { g_object_unref(item); });
             menu->addAction(label, this, [item] {
                 if (GAction* gaction = webkit_context_menu_item_get_gaction(item))
                     g_action_activate(gaction, webkit_context_menu_item_get_gaction_target(item));

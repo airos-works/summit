@@ -43,6 +43,8 @@ public:
     void showPasskeyPrompt(const summit::desktop::PasskeyPromptFields&) override;
     void passkeyNoteChanged(uint64_t identifier, const std::string& note) override;
     void closePasskeyPrompt(uint64_t identifier) override;
+    void confirmUser(const std::string& what, std::function<void(bool)> done) override;
+    int passkeyPromptAccount(uint64_t identifier) override;
     void vpnChanged(const summit::desktop::VpnState&) override;
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;

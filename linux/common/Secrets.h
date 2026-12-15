@@ -4,6 +4,8 @@
 // it the sign-in dialogs offer no "Remember".
 #pragma once
 
+#include "core/PaymentCards.h"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -68,5 +70,22 @@ struct PasskeyRecord {
 bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>&);
 bool AddPasskeyRecord(const std::string& keyring, const PasskeyRecord&);
 bool RemovePasskeyRecord(const std::string& keyring, const std::string& site, const std::string& credential);
+
+// Payment cards for AutoFill (#149, as air/OS's "Summit cards" keyring): one
+// keyring item each, by identifier, with its brand and last four digits
+// beside it (what lists show); the secret is {"name", "number", "month",
+// "year"}. The security code is never stored. Blocking: any thread but the
+// main one. ListCards returns false when the keyring could not be read.
+bool ListCards(std::vector<summit::AutoFillCard>&);
+// Adds the card, or replaces the one with its identifier (one is made when
+// it has none).
+bool SaveCard(summit::AutoFillCard&);
+bool RemoveCard(const std::string& id);
+// The same for Preferences, answered on the main loop: the cards without
+// their numbers (brand and last four digits kept), available false without a
+// keyring; a card saved (false when the keyring refused it); one removed.
+void ListCardsLater(std::function<void(std::vector<summit::AutoFillCard>, bool available)>);
+void SaveCardLater(summit::AutoFillCard, std::function<void(bool saved)>);
+void RemoveCardLater(const std::string& id, std::function<void()>);
 
 } // namespace summit::desktop

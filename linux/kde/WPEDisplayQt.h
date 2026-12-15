@@ -20,6 +20,9 @@ void attachWidget(WPEView*, WebViewWidget*);
 WebViewWidget* attachedWidget(WPEView*);
 // The view's toplevel follows window (the widget's window).
 void bindToplevel(WPEView*, QWidget* window);
+// The page's title becomes the title of the view's window (a view in a window
+// of its own: the Web Inspector's).
+void toplevelTitlesWindow(WPEView*);
 // What Qt's input method did (QInputMethodEvent), for the page.
 void inputMethodCommit(WPEInputMethodContext*, const QString& commit, const QString& preedit, int cursor);
 QVariant inputMethodQuery(WPEInputMethodContext*, Qt::InputMethodQuery);

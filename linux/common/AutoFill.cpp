@@ -2,14 +2,22 @@
 #include "AutoFill.h"
 
 #include "Browser.h"
+#include "Secrets.h"
+#include "core/Address.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/PaymentCards.h"
 #include "ui/PageScripts.h"
+
+#include <openssl/crypto.h>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <thread>
 
 namespace summit::desktop {
 
@@ -59,6 +67,42 @@ std::string OriginOf(const std::string& url)
     std::string origin = url.substr(0, url.find_first_of("/?#", scheme + 3));
     std::transform(origin.begin(), origin.end(), origin.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return origin;
+}
+
+// Cards are filled only into pages whose connection is private: https, the
+// computer itself, or a file (as air/OS). SUMMIT_AUTOFILL_INSECURE_CARDS=1
+// allows any page, for tests over plain http.
+bool SecureForCards(const std::string& origin)
+{
+    static const bool any = [] {
+        const char* value = std::getenv("SUMMIT_AUTOFILL_INSECURE_CARDS");
+        return value && *value == '1';
+    }();
+    return any || summit::SecureOrigin(origin);
+}
+
+// work() on a thread of its own, then done(its result) on the main loop.
+template<typename T>
+void OffMain(std::function<T()> work, std::function<void(T)> done)
+{
+    struct Job {
+        std::function<void(T)> done;
+        T result;
+    };
+    auto* job = new Job { std::move(done), T() };
+    std::thread([work = std::move(work), job] {
+        job->result = work();
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<Job> job(static_cast<Job*>(data));
+            job->done(std::move(job->result));
+        }, job);
+    }).detach();
+}
+
+void Wipe(std::string& text)
+{
+    if (!text.empty())
+        OPENSSL_cleanse(text.data(), text.size());
 }
 
 } // namespace
@@ -146,7 +190,9 @@ void AutoFill::handle(Tab& tab, const std::string& text, JSCValue* value, WebKit
 
     if (type == "leave") {
         answer(reply, value, "");
-        if (fOffer && fOffer->tab == tab.id())
+        // The confirmation's dialog took the focus: the chosen card is
+        // filled once the user is confirmed.
+        if (fOffer && fOffer->tab == tab.id() && !fOffer->confirming)
             close(true);
         return;
     }
@@ -181,14 +227,44 @@ void AutoFill::handle(Tab& tab, const std::string& text, JSCValue* value, WebKit
         // nor receive what is chosen there. And only the tab that shows.
         const bool sameSite = topFrame || (!origin.empty() && origin == OriginOf(tab.url()));
         const double left = Number(body, "left"), top = Number(body, "top"), right = Number(body, "right"), bottom = Number(body, "bottom");
-        if (!sameSite || window.selected() != &tab || right <= left || bottom <= top || kind == "card") {
+        if (!sameSite || window.selected() != &tab || right <= left || bottom <= top) {
             answer(reply, value, "");
+            return;
+        }
+        if (kind == "card" && (!summit::AutoFillInForce(profile, isPrivate) || !SecretsAvailable())) {
+            answer(reply, value, "");
+            return;
+        }
+        if (kind == "card" && (!SecureForCards(origin) || !SecureForCards(OriginOf(tab.url())))) {
+            answer(reply, value, "");
+            if (window.delegate())
+                window.delegate()->notice("Summit fills in payment cards only on secure (https) pages.");
             return;
         }
         Offer offer;
         if (kind == "address" && summit::AutoFillInForce(profile, isPrivate))
             offer.entries = autofill::AddressEntries(profile.autoFillAddresses, keys, focused);
         offer.kind = kind;
+        offer.site = autofill::HostOf(origin);
+        if (kind == "card") {
+            // The keyring may wait for the user: the list comes when the
+            // cards are read.
+            offer.serial = ++fSerial;
+            offer.tab = tab.id();
+            offer.reply = webkit_script_message_reply_ref(reply);
+            offer.value = JSC_VALUE(g_object_ref(value));
+            offer.keys = std::move(keys);
+            offer.text = Text(body, "text", 200);
+            const double zoom = std::max(0.1, tab.zoom());
+            offer.left = left * zoom;
+            offer.top = top * zoom;
+            offer.right = right * zoom;
+            offer.bottom = bottom * zoom;
+            const uint64_t serial = offer.serial;
+            fOffer = std::move(offer);
+            offerCards(serial, focused);
+            return;
+        }
         // What was typed into fields of this name before: for any other
         // text field, and for an address field no saved address has
         // anything for. Private windows offer them too; they only never add.
@@ -238,6 +314,15 @@ void AutoFill::handle(Tab& tab, const std::string& text, JSCValue* value, WebKit
     }
     if (!summit::AutoFillInForce(profile, false))
         return;
+    if (auto card = body.find("card"); card != body.end() && card->is_object() && SecureForCards(origin) && SecretsAvailable()) {
+        summit::AutoFillCard sent { { }, Text(*card, "name", 200), summit::CardNumberDigits(Text(*card, "number", 64)), 0, 0, { }, { }, false };
+        if (auto month = card->find("month"); month != card->end() && month->is_number_integer())
+            sent.month = std::clamp(month->get<int>(), 0, 12);
+        if (auto year = card->find("year"); year != card->end() && year->is_number_integer())
+            sent.year = std::clamp(year->get<int>(), 0, 2100);
+        if (!sent.number.empty())
+            offerToSaveCard(tab, std::move(sent));
+    }
     auto found = body.find("address");
     if (found == body.end() || !found->is_object())
         return;
@@ -326,6 +411,33 @@ void AutoFill::choose(uint64_t serial, size_t row)
         return;
     }
     const auto& entry = fOffer->entries[fOffer->shown[row]];
+    if (fOffer->kind == "card") {
+        // A card number: the user confirms first (#421), then it is read
+        // from the keyring.
+        if (fOffer->confirming)
+            return;
+        fOffer->confirming = true;
+        const uint64_t serial = fOffer->serial, tabId = fOffer->tab;
+        const std::string values = entry.values;
+        g_message("Summit: AutoFill card entry %zu chosen", row);
+        for (auto& window : fBrowser.windows()) {
+            if (!window->find(tabId) || !window->delegate())
+                continue;
+            window->delegate()->hideAutoFill();
+            window->delegate()->confirmUser("fill in a payment card on " + fOffer->site, [this, serial, values](bool allowed) {
+                if (!fOffer || fOffer->serial != serial)
+                    return;
+                if (!allowed) {
+                    close(true);
+                    return;
+                }
+                fillCard(serial, values);
+            });
+            return;
+        }
+        close(true);
+        return;
+    }
     const std::string values = autofill::ValuesForKeys(entry.values, fOffer->kind, fOffer->keys);
     answer(fOffer->reply, fOffer->value, values);
     webkit_script_message_reply_unref(fOffer->reply);
@@ -370,6 +482,144 @@ void AutoFill::pageChanged(Tab& tab)
 {
     if (fOffer && fOffer->tab == tab.id())
         close(true);
+}
+
+void AutoFill::offerCards(uint64_t serial, const std::string& focused)
+{
+    OffMain<std::vector<autofill::Entry>>([focused] {
+        std::vector<summit::AutoFillCard> cards;
+        ListCards(cards);
+        std::vector<autofill::Entry> entries;
+        for (auto& card : cards) {
+            autofill::Entry entry;
+            entry.label = summit::MaskedCard(card);
+            // Typing a name or number filters by it; other fields (the
+            // expiry) show the cards only while empty.
+            entry.match = focused == "ccNumber" ? card.number : focused == "ccName" ? card.name : "";
+            entry.detail = card.name;
+            if (const auto expiry = summit::CardExpiry(card); !expiry.empty())
+                entry.detail += (entry.detail.empty() ? "Expires " : ", expires ") + expiry;
+            char month[8];
+            std::snprintf(month, sizeof(month), "%02d", card.month);
+            // The number is read again once the user confirms (#421).
+            entry.values = json { { "cardId", card.id }, { "ccName", card.name }, { "ccMonth", card.month ? month : "" },
+                { "ccYear", card.year ? std::to_string(card.year) : "" } }.dump();
+            Wipe(card.number);
+            entries.push_back(std::move(entry));
+        }
+        return entries;
+    }, [this, serial](std::vector<autofill::Entry> entries) {
+        if (!fOffer || fOffer->serial != serial)
+            return;
+        if (entries.empty()) {
+            close(true);
+            return;
+        }
+        fOffer->entries = std::move(entries);
+        show();
+    });
+}
+
+void AutoFill::fillCard(uint64_t serial, const std::string& chosen)
+{
+    json values = json::parse(chosen, nullptr, false);
+    if (!values.is_object()) {
+        close(true);
+        return;
+    }
+    const std::string id = values.value("cardId", "");
+    OffMain<std::string>([id, values]() mutable {
+        std::vector<summit::AutoFillCard> cards;
+        ListCards(cards);
+        std::string filled;
+        for (auto& card : cards) {
+            if (card.id == id && !card.number.empty()) {
+                values.erase("cardId");
+                values["ccNumber"] = card.number;
+                filled = values.dump();
+                values["ccNumber"] = "";
+            }
+            Wipe(card.number);
+        }
+        return filled;
+    }, [this, serial](std::string filled) {
+        if (!fOffer || fOffer->serial != serial || !fOffer->reply) {
+            Wipe(filled);
+            return;
+        }
+        std::string values = filled.empty() ? std::string() : autofill::ValuesForKeys(filled, "card", fOffer->keys);
+        Wipe(filled);
+        answer(fOffer->reply, fOffer->value, values);
+        Wipe(values);
+        webkit_script_message_reply_unref(fOffer->reply);
+        fOffer->reply = nullptr;
+        close(true);
+    });
+}
+
+void AutoFill::offerToSaveCard(Tab& tab, summit::AutoFillCard card)
+{
+    const uint64_t tabId = tab.id();
+    // Is it saved already? The keyring answers on a thread of its own.
+    struct Checked {
+        summit::AutoFillCard card;
+        bool known = false, update = false;
+    };
+    OffMain<std::shared_ptr<Checked>>([card]() mutable {
+        auto checked = std::make_shared<Checked>();
+        std::vector<summit::AutoFillCard> saved;
+        ListCards(saved);
+        for (auto& existing : saved) {
+            if (existing.number == card.number && !checked->known) {
+                if (existing.name == card.name && (!card.month || existing.month == card.month) && (!card.year || existing.year == card.year))
+                    checked->known = true;
+                else {
+                    // The same card with a new expiry or name: it replaces the old one.
+                    checked->update = true;
+                    card.id = existing.id;
+                    if (card.name.empty())
+                        card.name = existing.name;
+                    if (!card.month)
+                        card.month = existing.month;
+                    if (!card.year)
+                        card.year = existing.year;
+                }
+            }
+            Wipe(existing.number);
+        }
+        checked->card = std::move(card);
+        return checked;
+    }, [this, tabId](std::shared_ptr<Checked> checked) {
+        Tab* tab = nullptr;
+        for (auto& window : fBrowser.windows())
+            if ((tab = window->find(tabId)))
+                break;
+        if (checked->known || !tab || tab->window().isPrivate() || !tab->window().delegate()) {
+            Wipe(checked->card.number);
+            return;
+        }
+        AddressSaveOffer offer;
+        offer.site = autofill::HostOf(OriginOf(tab->url()));
+        offer.heading = (checked->update ? "Update the saved card " : "Save the card ") + summit::MaskedCard(checked->card) + " for AutoFill?";
+        offer.summary = checked->card.name;
+        if (const auto expiry = summit::CardExpiry(checked->card); !expiry.empty())
+            offer.summary += (offer.summary.empty() ? "Expires " : ", expires ") + expiry;
+        offer.explanation = "Summit keeps cards in your keyring, without the security code, and fills them in after you confirm.";
+        offer.save = checked->update ? "Update" : "Save";
+        auto card = std::make_shared<summit::AutoFillCard>(std::move(checked->card));
+        offer.answer = [card](bool save) {
+            if (!save) {
+                Wipe(card->number);
+                return;
+            }
+            std::thread([card] {
+                const bool saved = SaveCard(*card);
+                g_message("Summit: AutoFill card %s", saved ? "saved" : "not saved (keyring)");
+                Wipe(card->number);
+            }).detach();
+        };
+        tab->window().delegate()->offerToSaveAddress(offer);
+    });
 }
 
 } // namespace summit::desktop

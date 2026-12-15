@@ -6,6 +6,7 @@
 #include "core/AutoFill.h"
 
 #include "common/Browser.h"
+#include "common/Fingerprint.h"
 #include "common/Passkeys.h"
 #include "common/Passwords.h"
 #include "common/Secrets.h"
@@ -584,6 +585,7 @@ void FillAddresses(AdwPreferencesGroup* group)
         rows->push_back(row);
     }
 }
+
 namespace {
 
 // Preferences › Privacy › Passwords, as air/OS's (Preferences › Browsing ›
@@ -619,11 +621,81 @@ std::function<void(std::string)> LaterFor(GtkWidget* widget, void (*done)(GtkWid
 
 void FillPasswords(AdwPreferencesGroup* group);
 
+// air/OS's vault::RunWhenAllowed (#421): where the fingerprint reader knows a
+// finger, a dialog waits for one ("Touch the fingerprint reader to WHAT.")
+// before done(true); without one, or within five minutes of the last, at
+// once. Cancel, or a reader that did not confirm: done(false).
+void ConfirmUser(GtkWidget* anchor, const std::string& what, std::function<void(bool allowed)> then)
+{
+    auto& reader = summit::desktop::Fingerprint::shared();
+    if (!reader.confirmationNeeded()) {
+        then(true);
+        return;
+    }
+    struct Waiting {
+        std::function<void(bool)> then;
+        std::function<void(const std::string&)> later;
+        AdwDialog* dialog = nullptr;
+        bool finished = false;
+        ~Waiting() { g_clear_object(&dialog); }
+    };
+    auto waiting = std::make_shared<Waiting>();
+    waiting->then = std::move(then);
+    waiting->later = LaterFor(anchor, [](GtkWidget* anchor, const std::string& text) { Tell(anchor, "Fingerprint", text); });
+    const std::string body = "Touch the fingerprint reader to " + what + ".";
+    auto* dialog = adw_alert_dialog_new("Confirm with Your Finger", body.c_str());
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    auto* glyph = gtk_image_new_from_icon_name("auth-fingerprint-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(glyph), 48);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(glyph), GTK_ACCESSIBLE_PROPERTY_LABEL, "Fingerprint reader", -1);
+    gtk_box_append(GTK_BOX(box), glyph);
+    auto* status = gtk_label_new("");
+    gtk_label_set_wrap(GTK_LABEL(status), TRUE);
+    gtk_widget_add_css_class(status, "dim-label");
+    gtk_box_append(GTK_BOX(box), status);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", nullptr);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    waiting->dialog = ADW_DIALOG(g_object_ref(dialog));
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char*, gpointer data) {
+        auto& waiting = *static_cast<std::shared_ptr<Waiting>*>(data);
+        if (waiting->finished)
+            return;
+        waiting->finished = true;
+        summit::desktop::Fingerprint::shared().stop();
+        waiting->then(false);
+    }), new std::shared_ptr<Waiting>(waiting), [](gpointer data, GClosure*) { delete static_cast<std::shared_ptr<Waiting>*>(data); },
+        GConnectFlags(0));
+    std::shared_ptr<GWeakRef> label(new GWeakRef, [](GWeakRef* ref) {
+        g_weak_ref_clear(ref);
+        delete ref;
+    });
+    g_weak_ref_init(label.get(), status);
+    adw_dialog_present(ADW_DIALOG(dialog), anchor);
+    reader.confirmUser([label](const std::string& text) {
+        if (auto* widget = static_cast<GtkWidget*>(g_weak_ref_get(label.get()))) {
+            gtk_label_set_text(GTK_LABEL(widget), text.c_str());
+            g_object_unref(widget);
+        }
+    }, [waiting](bool confirmed) {
+        if (waiting->finished)
+            return;
+        waiting->finished = true;
+        adw_dialog_force_close(waiting->dialog);
+        if (!confirmed)
+            waiting->later("The fingerprint reader did not confirm it.");
+        waiting->then(confirmed);
+    });
+}
+
 void ShowPasswordOf(GtkWidget* button)
 {
     const std::string origin = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-origin"));
     const std::string user = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-user"));
     auto later = LaterFor(button, [](GtkWidget* button, const std::string& text) { Tell(button, "Saved Password", text); });
+    ConfirmUser(button, "show the password", [origin, user, later](bool allowed) {
+    if (!allowed)
+        return;
     summit::desktop::LookUpFormLogins(origin, [origin, user, later](std::vector<summit::desktop::FormLogin> logins, bool) {
         for (auto& login : logins) {
             if (login.user == user) {
@@ -633,6 +705,7 @@ void ShowPasswordOf(GtkWidget* button)
             }
             std::fill(login.password.begin(), login.password.end(), '\0');
         }
+    });
     });
 }
 
@@ -836,8 +909,13 @@ void ExportClicked(GtkButton* button, gpointer)
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "export", ADW_RESPONSE_DESTRUCTIVE);
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, GtkWidget* button) {
-        if (!g_strcmp0(response, "export"))
-            ChoosePasswordsFile(button, true);
+        if (g_strcmp0(response, "export"))
+            return;
+        std::shared_ptr<GtkWidget> held(GTK_WIDGET(g_object_ref(button)), [](GtkWidget* widget) { g_object_unref(widget); });
+        ConfirmUser(button, "export the passwords", [held](bool allowed) {
+            if (allowed)
+                ChoosePasswordsFile(held.get(), true);
+        });
     }), button);
     adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
 }
@@ -892,6 +970,122 @@ void AddPasswordsGroup(AdwPreferencesPage* page)
     FillPasswords(ADW_PREFERENCES_GROUP(list));
 }
 
+// Payment cards (#149, as air/OS's): in the keyring, listed by brand and last
+// four digits with the name and expiry; Remove; Add Card… asks for the name,
+// number and expiry (never the security code).
+void FillCards(AdwPreferencesGroup* group)
+{
+    std::shared_ptr<GWeakRef> ref(new GWeakRef, [](GWeakRef* weak) {
+        g_weak_ref_clear(weak);
+        delete weak;
+    });
+    g_weak_ref_init(ref.get(), group);
+    summit::desktop::ListCardsLater([ref](std::vector<summit::AutoFillCard> cards, bool available) {
+        auto* object = g_weak_ref_get(ref.get());
+        if (!object)
+            return;
+        auto* group = ADW_PREFERENCES_GROUP(object);
+        RemoveRows(group);
+        auto* rows = static_cast<std::vector<GtkWidget*>*>(g_object_get_data(G_OBJECT(group), "summit-rows"));
+        if (cards.empty()) {
+            auto* row = adw_action_row_new();
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), available ? "No card is saved" : "No keyring");
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row), available
+                    ? "Sending a form with a new card on a secure page offers to save it."
+                    : "Summit keeps cards in the desktop's Secret Service (GNOME Keyring or KWallet), which it could not reach.");
+            adw_preferences_group_add(group, row);
+            rows->push_back(row);
+        }
+        for (const auto& card : cards) {
+            auto* row = adw_action_row_new();
+            g_autofree char* title = g_markup_escape_text(summit::MaskedCard(card).c_str(), -1);
+            std::string detail = card.name;
+            if (const auto expiry = summit::CardExpiry(card); !expiry.empty())
+                detail += (detail.empty() ? "Expires " : ", expires ") + expiry;
+            g_autofree char* subtitle = g_markup_escape_text(detail.c_str(), -1);
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
+            auto* remove = gtk_button_new_from_icon_name("user-trash-symbolic");
+            gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+            gtk_widget_set_tooltip_text(remove, "Remove");
+            gtk_accessible_update_property(GTK_ACCESSIBLE(remove), GTK_ACCESSIBLE_PROPERTY_LABEL, "Remove", -1);
+            gtk_widget_add_css_class(remove, "flat");
+            g_object_set_data_full(G_OBJECT(remove), "summit-card", g_strdup(card.id.c_str()), g_free);
+            g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
+                gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+                g_object_ref(group);
+                summit::desktop::RemoveCardLater(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-card")), [group] {
+                    FillCards(group);
+                    g_object_unref(group);
+                });
+            }), group);
+            adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
+            adw_preferences_group_add(group, row);
+            rows->push_back(row);
+        }
+        g_object_unref(object);
+    });
+}
+
+void AddCardClicked(GtkButton* button, AdwPreferencesGroup* group)
+{
+    auto* dialog = adw_alert_dialog_new("Add a Card", "Summit keeps it in your keyring, without the security code.");
+    auto* list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
+    gtk_widget_add_css_class(list, "boxed-list");
+    auto entry = [&](const char* title) {
+        auto* row = adw_entry_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        gtk_list_box_append(GTK_LIST_BOX(list), row);
+        return row;
+    };
+    auto* name = entry("Name on card");
+    auto* number = entry("Card number");
+    auto* month = adw_spin_row_new_with_range(0, 12, 1);
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(month), "Expiry month (0: none)");
+    gtk_list_box_append(GTK_LIST_BOX(list), month);
+    GDateTime* now = g_date_time_new_now_local();
+    const int year = g_date_time_get_year(now);
+    g_date_time_unref(now);
+    auto* years = adw_spin_row_new_with_range(0, year + 20, 1);
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(years), "Expiry year (0: none)");
+    adw_spin_row_set_value(ADW_SPIN_ROW(years), year + 2);
+    gtk_list_box_append(GTK_LIST_BOX(list), years);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), list);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "add", "_Add", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "add", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_object_set_data(G_OBJECT(dialog), "summit-name", name);
+    g_object_set_data(G_OBJECT(dialog), "summit-number", number);
+    g_object_set_data(G_OBJECT(dialog), "summit-month", month);
+    g_object_set_data(G_OBJECT(dialog), "summit-year", years);
+    g_object_set_data(G_OBJECT(dialog), "summit-button", button);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, AdwPreferencesGroup* group) {
+        if (g_strcmp0(response, "add"))
+            return;
+        auto get = [&](const char* key) { return static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), key)); };
+        summit::AutoFillCard card;
+        card.name = gtk_editable_get_text(GTK_EDITABLE(get("summit-name")));
+        card.number = summit::CardNumberDigits(gtk_editable_get_text(GTK_EDITABLE(get("summit-number"))));
+        card.month = static_cast<int>(adw_spin_row_get_value(ADW_SPIN_ROW(get("summit-month"))));
+        card.year = static_cast<int>(adw_spin_row_get_value(ADW_SPIN_ROW(get("summit-year"))));
+        gtk_editable_set_text(GTK_EDITABLE(get("summit-number")), "");
+        auto* button = get("summit-button");
+        if (card.number.empty()) {
+            Tell(button, "Add a Card", "That is not a card number: 12 to 19 digits that pass the card number check.");
+            return;
+        }
+        g_object_ref(group);
+        summit::desktop::SaveCardLater(std::move(card), [group](bool saved) {
+            if (!saved)
+                Tell(GTK_WIDGET(group), "Add a Card", "The keyring did not take the card.");
+            FillCards(group);
+            g_object_unref(group);
+        });
+    }), group);
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+}
+
 void AddAutoFillGroup(AdwPreferencesPage* page)
 {
     auto* group = adw_preferences_group_new();
@@ -941,6 +1135,20 @@ void AddAutoFillGroup(AdwPreferencesPage* page)
     });
     FillAddresses(ADW_PREFERENCES_GROUP(saved));
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(saved));
+
+    auto* cards = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(cards), "Saved Cards");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(cards),
+        "Filled in on secure pages after you confirm (with your finger where the fingerprint reader knows one).");
+    g_object_set_data_full(G_OBJECT(cards), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
+        delete static_cast<std::vector<GtkWidget*>*>(data);
+    });
+    auto* add = gtk_button_new_with_label("Add Card…");
+    gtk_widget_set_valign(add, GTK_ALIGN_CENTER);
+    g_signal_connect(add, "clicked", G_CALLBACK(AddCardClicked), cards);
+    adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(cards), add);
+    FillCards(ADW_PREFERENCES_GROUP(cards));
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(cards));
 }
 
 // Browser profiles (#157): each opens, and each but this window's and the
@@ -1503,6 +1711,11 @@ void ShowClearDataDialog(GtkWidget* parent)
         });
     }), nullptr);
     adw_dialog_present(ADW_DIALOG(dialog), parent);
+}
+
+void RunWhenAllowed(GtkWidget* anchor, const std::string& what, std::function<void(bool allowed)> done)
+{
+    ConfirmUser(anchor, what, std::move(done));
 }
 
 } // namespace summit::gnome

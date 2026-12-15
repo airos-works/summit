@@ -40,6 +40,9 @@ const SecretSchema kFormSchema = { "works.airos.Summit.FormPassword", 0,
 const SecretSchema kPasskeySchema = { "works.airos.Summit.Passkey", 0,
     { { "keyring", 0 }, { "site", 0 }, { "credential", 0 }, { nullptr, 0 } }, 0, { } };
 
+const SecretSchema kCardSchema = { "works.airos.Summit.Card", 0,
+    { { "id", 0 }, { "brand", 0 }, { "last4", 0 }, { nullptr, 0 } }, 0, { } };
+
 // Form saves read the origin's list and write it back: one at a time.
 std::mutex gFormMutex;
 
@@ -467,6 +470,145 @@ bool RemovePasskeyRecord(const std::string& keyring, const std::string& site, co
         g_message("Summit: the keyring (passkeys): %s", error->message);
     g_clear_error(&error);
     return removed;
+}
+
+namespace {
+
+std::mutex gCardMutex;
+
+GHashTable* CardAttributes(const std::string& id)
+{
+    GHashTable* table = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
+    g_hash_table_insert(table, const_cast<char*>("id"), g_strdup(id.c_str()));
+    return table;
+}
+
+} // namespace
+
+bool ListCards(std::vector<summit::AutoFillCard>& cards)
+{
+    if (!SecretsAvailable() || !library().search || !library().attributesOf)
+        return false;
+    std::lock_guard lock(gCardMutex);
+    GHashTable* none = g_hash_table_new(g_str_hash, g_str_equal);
+    GError* error = nullptr;
+    // SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK.
+    GList* items = library().search(&kCardSchema, none, (1 << 1) | (1 << 2), nullptr, &error);
+    g_hash_table_unref(none);
+    if (error) {
+        g_message("Summit: the keyring (cards): %s", error->message);
+        g_clear_error(&error);
+        g_list_free_full(items, g_object_unref);
+        return false;
+    }
+    std::vector<std::string> ids;
+    for (GList* item = items; item; item = item->next) {
+        if (GHashTable* found = library().attributesOf(item->data)) {
+            if (auto* id = static_cast<const char*>(g_hash_table_lookup(found, "id")); id && *id)
+                ids.emplace_back(id);
+            g_hash_table_unref(found);
+        }
+    }
+    g_list_free_full(items, g_object_unref);
+    for (const auto& id : ids) {
+        GHashTable* attributes = CardAttributes(id);
+        char* secret = library().lookup(&kCardSchema, attributes, nullptr, &error);
+        g_hash_table_unref(attributes);
+        if (error) {
+            g_clear_error(&error);
+            continue;
+        }
+        if (!secret)
+            continue;
+        const auto record = nlohmann::json::parse(secret, nullptr, false);
+        OPENSSL_cleanse(secret, strlen(secret));
+        library().free(secret);
+        if (!record.is_object())
+            continue;
+        summit::AutoFillCard card;
+        card.id = id;
+        card.name = record.value("name", "");
+        card.number = record.value("number", "");
+        card.month = record.value("month", 0);
+        card.year = record.value("year", 0);
+        card.brand = summit::CardBrand(card.number);
+        card.last4 = card.number.size() >= 4 ? card.number.substr(card.number.size() - 4) : card.number;
+        cards.push_back(std::move(card));
+    }
+    return true;
+}
+
+bool SaveCard(summit::AutoFillCard& card)
+{
+    if (!SecretsAvailable() || card.number.empty())
+        return false;
+    std::lock_guard lock(gCardMutex);
+    if (card.id.empty()) {
+        static const char* digits = "0123456789abcdef";
+        for (int i = 0; i < 16; ++i)
+            card.id += digits[g_random_int_range(0, 16)];
+    }
+    GHashTable* attributes = CardAttributes(card.id);
+    const std::string brand = summit::CardBrand(card.number), last4 = card.number.size() >= 4 ? card.number.substr(card.number.size() - 4) : card.number;
+    g_hash_table_insert(attributes, const_cast<char*>("brand"), g_strdup(brand.c_str()));
+    g_hash_table_insert(attributes, const_cast<char*>("last4"), g_strdup(last4.c_str()));
+    GError* error = nullptr;
+    GHashTable* byId = CardAttributes(card.id);
+    library().clear(&kCardSchema, byId, nullptr, &error);
+    g_hash_table_unref(byId);
+    g_clear_error(&error);
+    std::string secret = nlohmann::json { { "name", card.name }, { "number", card.number }, { "month", card.month }, { "year", card.year } }.dump();
+    const std::string label = "Summit: " + summit::MaskedCard(card);
+    const bool stored = library().store(&kCardSchema, attributes, nullptr, label.c_str(), secret.c_str(), nullptr, &error);
+    OPENSSL_cleanse(secret.data(), secret.size());
+    g_hash_table_unref(attributes);
+    if (error) {
+        g_message("Summit: the keyring (cards): %s", error->message);
+        g_clear_error(&error);
+    }
+    return stored;
+}
+
+bool RemoveCard(const std::string& id)
+{
+    if (!SecretsAvailable() || id.empty())
+        return false;
+    std::lock_guard lock(gCardMutex);
+    GHashTable* attributes = CardAttributes(id);
+    GError* error = nullptr;
+    const bool removed = library().clear(&kCardSchema, attributes, nullptr, &error);
+    g_hash_table_unref(attributes);
+    g_clear_error(&error);
+    return removed;
+}
+
+void ListCardsLater(std::function<void(std::vector<summit::AutoFillCard>, bool)> answer)
+{
+    RunInBackground<std::pair<std::vector<summit::AutoFillCard>, bool>>([] {
+        std::pair<std::vector<summit::AutoFillCard>, bool> result;
+        result.second = ListCards(result.first);
+        for (auto& card : result.first) {
+            OPENSSL_cleanse(card.number.data(), card.number.size());
+            card.number.clear();
+        }
+        return result;
+    }, [answer = std::move(answer)](std::pair<std::vector<summit::AutoFillCard>, bool> result) {
+        answer(std::move(result.first), result.second);
+    });
+}
+
+void SaveCardLater(summit::AutoFillCard card, std::function<void(bool)> done)
+{
+    RunInBackground<bool>([card]() mutable {
+        const bool saved = SaveCard(card);
+        OPENSSL_cleanse(card.number.data(), card.number.size());
+        return saved;
+    }, std::move(done));
+}
+
+void RemoveCardLater(const std::string& id, std::function<void()> done)
+{
+    RunInBackground<bool>([id] { return RemoveCard(id); }, [done = std::move(done)](bool) { done(); });
 }
 
 } // namespace summit::desktop
