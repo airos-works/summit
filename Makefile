@@ -17,6 +17,7 @@ CXXFLAGS ?= -O2 -g
 ifeq ($(SUMMIT_MODERN_WEBKIT),1)
 WEBKIT_INCLUDE_DIR ?= $(WEBKIT_PREFIX)/develop/headers
 CPPFLAGS += -I$(WEBKIT_INCLUDE_DIR) -DBUILDING_HAIKU__=1
+CPPFLAGS += -I/boot/system/develop/headers/private/app
 # The developer tools: Scintilla and Lexilla show their text, as in Kiri.
 CPPFLAGS += -I/boot/system/develop/headers/private -I/boot/system/develop/headers/scintilla -I/boot/system/develop/headers/lexilla
 CXXFLAGS += -std=c++23 -Wall -Wextra -Wno-multichar

@@ -437,6 +437,62 @@ SSH hostname:
 ssh "$target" 'for n in $(seq 1 60); do date; listport; sleep 3; done' > ports.log
 ```
 
+### Reply ports left after exit (#347, 16 December)
+
+On the X399, two copies with separate profiles painted animated canvases
+directly into different parts of the screen. Each reported 882×546 frames.
+We recorded `sysinfo` and `listport` every three seconds, started the
+second copy 30 seconds after the first, and watched both together for
+about 178 seconds. We set the test to stop above 690 ports or if usage
+rose more than 32 above the settled count. The system limit was 4,096.
+
+| Exit path | Used with both copies | Ports held by app_server | Extra cached reply ports held by keystore_server after both exits |
+| --- | --- | --- | --- |
+| Previous | 534–537 | 18 | 2 |
+| With cleanup | 536–539 | 18 | 0 |
+| With cleanup and `SUMMIT_DIRECT_PRESENT_BACK=0` | 536–539 | 18 | 0 |
+
+The last run exercised presentation without app_server's copy, as
+happens after a failed import. The X399 did not reproduce the AMD
+driver's `-4` result or the loss of the direct daemon. Both runs with
+cleanup started and finished with 409 ports in use.
+
+The application keyring access window was already open. Each launch
+added one `tmp_rport0` to the key store's team. A synchronous
+`BMessenger::SendMessage` lends the receiver a reply port while waiting.
+If the sender uses `_Exit`, libbe skips normal cleanup and the kernel
+still sees the receiver as the owner. Summit now calls libbe's cached
+reply port cleanup immediately before `_Exit`. This leaves the global
+handler table alone while worker threads finish. Each new port ID
+disappeared when its sender quit. The key store retained its original
+161 cached port IDs. The pending requests and the decision about the
+prompt still belong to the server and user.
+
+To check the exit path without the key store, run this on Haiku from
+the repository root. A child sends a synchronous message to a silent
+test receiver. The test checks that the reply port changes hands and
+compares Summit's exit with a raw `_Exit`.
+
+```sh
+private=/boot/system/develop/headers/private
+g++ -std=c++23 -Wno-multichar -Isrc -I"$private" -I"$private/app" \
+  tests/NativeReplyPortTests.cpp -lbe -o /tmp/NativeReplyPortTests
+/tmp/NativeReplyPortTests
+```
+
+The measured leak depends on unanswered requests at exit. It does not
+explain the Framework Desktop exhausting its ports while the test copy
+was still running. The owner of those ports remains unknown. For a
+repeat test, record the team IDs of both copies and their helpers.
+Start the capture before either launch and stop the test copies if
+usage keeps climbing. To save counts without command lines or port
+names, run this on the observing machine.
+
+```sh
+ssh "$target" 'for n in $(seq 1 100); do listport; sleep 3; done' \
+  | awk -f tools/bench/haiku-ports.awk > ports.tsv
+```
+
 ## On public sites, and a blank first side panel (2 Dec 2026, later)
 
 Checked in the same VM with CI's packages of 6d0c0697 (20261202.0817), the

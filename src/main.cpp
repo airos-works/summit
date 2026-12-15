@@ -10,6 +10,7 @@
 #include "ui/BrowserWindow.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ui/DevToolsWindow.h"
+#include "ui/HaikuExit.h"
 #endif
 #include "ui/PreferencesWindow.h"
 #include "ui/DefaultBrowser.h"
@@ -5519,8 +5520,7 @@ int main(int argc, char** argv)
     // finishing, so do not race them with libbe's global handler-token table
     // destruction. This matches the Haiku WebKit helper-process exit path.
     SUMMIT_QUIT_TRACE("exiting");
-    std::fflush(nullptr);
-    std::_Exit(status);
+    summit::ExitAfterApplication(status);
 #else
     return status;
 #endif

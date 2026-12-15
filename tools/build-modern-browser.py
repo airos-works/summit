@@ -432,7 +432,7 @@ def main():
                   '-I' + str(ROOT / 'vendor'), '-I/boot/system/develop/headers/private/netservices',
                   # app/AppMisc.h, for the view token a synthesized mouse wheel
                   # message needs to reach the page (see BrowserWindow::SimulateScroll).
-                  '-I/boot/system/develop/headers/private',
+                  '-I/boot/system/develop/headers/private', '-I/boot/system/develop/headers/private/app',
                   # The developer tools show text with Scintilla and Lexilla, as Kiri does.
                   '-I/boot/system/develop/headers/scintilla', '-I/boot/system/develop/headers/lexilla']
         sources = ['src/main.cpp', 'src/core/Address.cpp', 'src/core/AutoFill.cpp', 'src/core/PaymentCards.cpp', 'src/core/SyncPanel.cpp', 'src/core/CloudSync.cpp', 'src/core/SyncRecords.cpp', 'src/core/SyncVault.cpp', 'src/core/SyncTransport.cpp', 'src/core/UserAgent.cpp', 'src/core/Protocol.cpp', 'src/core/HistoryVisits.cpp', 'src/core/Profile.cpp', 'src/core/ProfileWriter.cpp', 'src/core/Bookmarks.cpp', 'src/core/BookmarkIO.cpp', 'src/core/BookmarkKeywords.cpp', 'src/core/BookmarkQueries.cpp', 'src/core/ExtensionBrowserData.cpp', 'src/core/ExtensionPrivacy.cpp', 'src/core/ExtensionCatalog.cpp', 'src/core/ExtensionIdentity.cpp', 'src/core/ExtensionStore.cpp',
