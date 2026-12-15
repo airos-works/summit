@@ -192,6 +192,8 @@ private:
     friend class Protections;
     Tab(Window& window, uint64_t id, bool isPrivate) : fWindow(&window), fId(id), fPrivate(isPrivate) { }
 
+    bool canDiscard() const;
+
     Window* fWindow;
     uint64_t fId;
     bool fPrivate;
@@ -1238,7 +1240,8 @@ private:
     void destroyPage(Tab&, bool keepState);
     void configurePage(Tab&);
     void removeTab(Window&, Tab&);
-    void enforceBudget(Tab& keep);
+    void scheduleBudgetCheck(int64_t deadline = 0);
+    void enforceBudget();
     void showLoadError(Tab&, const char* uri, GError*);
     // Safe Browsing (#483): whether a navigation of the tab's page (its main
     // frame or a frame) to url is stopped as dangerous; a page's shows the
@@ -1401,6 +1404,8 @@ private:
     // An "open in another application" question is showing (one at a time).
     bool fExternalPrompt = false;
     size_t fMaxLivePages = 8;
+    guint fBudgetSource = 0;
+    int64_t fBudgetDeadline = 0;
     std::string fInspectorAddress;
     uint64_t fNextWindowId = 1000;
     Window* fFocused = nullptr;

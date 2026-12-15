@@ -375,22 +375,7 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         if (fDelegate && (before || shownTiling()))
             fDelegate->tilingChanged();
         fBrowser->tabsChanged();
-        // Later: this may run inside an engine callback (a page opening a
-        // window) whose own page must not be destroyed under it.
-        auto* browser = fBrowser;
-        auto* window = this;
-        uint64_t id = tab.id();
-        struct Pending { Browser* browser; Window* window; uint64_t id; };
-        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
-            auto* pending = static_cast<Pending*>(data);
-            for (auto& w : pending->browser->windows()) {
-                if (w.get() != pending->window)
-                    continue;
-                if (Tab* tab = w->find(pending->id); tab && w->selected() == tab)
-                    pending->browser->enforceBudget(*tab);
-            }
-            return G_SOURCE_REMOVE;
-        }, new Pending { browser, window, id }, [](gpointer data) { delete static_cast<Pending*>(data); });
+        fBrowser->scheduleBudgetCheck();
     } else {
         fBrowser->ensurePage(tab);
         if (changed)
@@ -909,6 +894,7 @@ Tab* Window::dropTile(Tab& tab)
 
 void Window::tilingsChanged()
 {
+    fBrowser->scheduleBudgetCheck();
     for (auto& tiling : fTilings)
         summit::NormalizeTiling(tiling);
     fBrowser->updateFollowers();
@@ -1624,6 +1610,9 @@ std::string Browser::open(WPEDisplay* display)
 
 Browser::~Browser()
 {
+    fQuitting = true;
+    if (fBudgetSource)
+        g_source_remove(fBudgetSource);
     if (fSaveSource)
         g_source_remove(fSaveSource);
     if (fPrivateLockPulse)
@@ -2321,6 +2310,8 @@ void Browser::quit()
     }
     saveSession();
     fQuitting = true;
+    if (fBudgetSource)
+        g_source_remove(std::exchange(fBudgetSource, 0));
     clearOnQuit();
     fWriter.Flush();
     fProtections->saveStatistics();
@@ -3159,6 +3150,8 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         }
     }
     tab.fView = view;
+    tab.fPageCreated = NowMs();
+    scheduleBudgetCheck();
     tab.fCrashed = false;
     configurePage(tab);
     if (auto* delegate = tab.window().delegate())
@@ -3192,7 +3185,6 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         tab.fBrowserNavigation = tab.fUrl;
         webkit_web_view_load_uri(view, tab.fUrl.c_str());
     }
-    tab.fPageCreated = NowMs();
     tabsChanged();
 }
 
@@ -3241,10 +3233,15 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     g_object_unref(view);
 }
 
-void Browser::discard(Tab& tab)
+bool Tab::canDiscard() const
 {
     // Never a page that plays sound or uses the camera, microphone or screen.
-    if (!tab.fView || (tab.fPlayingAudio && !tab.fMuted) || tab.capturing())
+    return fView && !(fPlayingAudio && !fMuted) && !capturing();
+}
+
+void Browser::discard(Tab& tab)
+{
+    if (!tab.canDiscard())
         return;
     destroyPage(tab, true);
     // No address (#429): the journal keeps it.
@@ -3323,6 +3320,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
         target.normalizeGroups();
     if (source.fTabs.empty() && source.fDelegate)
         source.fDelegate->requestClose();
+    scheduleBudgetCheck();
     tabsChanged();
     saveSoon();
     return true;
@@ -3376,42 +3374,65 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
     return { &tab };
 }
 
-void Browser::enforceBudget(Tab& keep)
+void Browser::scheduleBudgetCheck(int64_t deadline)
 {
-    // A page made in the last half minute (a tab a page opened in the
-    // background) is not discarded yet; neither are the windows' shown tabs.
-    int64_t now = NowMs();
-    std::vector<Tab*> live;
+    // One check for all windows. Never destroy a page inside the engine
+    // callback that opened a tab or changed its eligibility.
+    if (fQuitting || (fBudgetSource && fBudgetDeadline <= deadline))
+        return;
+    if (fBudgetSource)
+        g_source_remove(fBudgetSource);
+    fBudgetDeadline = deadline;
+    auto delay = static_cast<guint>(std::max<int64_t>(0, deadline - NowMs()));
+    fBudgetSource = g_timeout_add_full(G_PRIORITY_DEFAULT_IDLE, delay, [](gpointer data) -> gboolean {
+        auto* browser = static_cast<Browser*>(data);
+        browser->fBudgetSource = 0;
+        browser->enforceBudget();
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
+void Browser::enforceBudget()
+{
+    // Every live page costs memory, including young and protected pages.
+    size_t live = 0;
+    for (auto& window : fWindows)
+        for (auto& tab : window->tabs())
+            if (tab->fView)
+                ++live;
+    if (live <= fMaxLivePages)
+        return;
+
+    const int64_t now = NowMs();
+    int64_t next = 0;
+    std::vector<Tab*> candidates;
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
-            // tabs.update({autoDiscardable: false}) keeps a tab's page too.
-            if (tab->fView && tab.get() != &keep && !window->onScreen(*tab) && now - tab->fPageCreated >= kNewPageGraceMs
-                && tab->fAutoDiscardable)
-                live.push_back(tab.get());
+            if (!tab->fAutoDiscardable || !tab->canDiscard() || window->onScreen(*tab))
+                continue;
+            const int64_t eligible = tab->fPageCreated + kNewPageGraceMs;
+            if (now >= eligible)
+                candidates.push_back(tab.get());
+            else if (!next || eligible < next)
+                next = eligible;
         }
     }
-    size_t shown = 0;
-    for (auto& window : fWindows) {
-        if (const auto* tiling = window->shownTiling())
-            shown += tiling->Count();
-        else
-            shown += window->selected() ? 1 : 0;
-    }
-    if (live.size() + shown <= fMaxLivePages)
-        return;
-    std::sort(live.begin(), live.end(), [](Tab* a, Tab* b) { return a->fLastShown < b->fLastShown; });
-    size_t excess = live.size() + shown - fMaxLivePages;
-    for (Tab* tab : live) {
-        if (!excess)
-            break;
+    std::stable_sort(candidates.begin(), candidates.end(), [](Tab* a, Tab* b) { return a->fLastShown < b->fLastShown; });
+    for (Tab* tab : candidates) {
         discard(*tab);
-        if (!tab->fView)
-            --excess;
+        if (!tab->fView && --live <= fMaxLivePages)
+            return;
     }
+    // Protected pages wake us when their state changes. Only the grace
+    // period needs a timer when the user stays on the same tab.
+    if (next)
+        scheduleBudgetCheck(next);
 }
 
 void Browser::changed(Tab& tab, unsigned changes)
 {
+    if (changes & (AudioChanged | CaptureChanged))
+        scheduleBudgetCheck();
     if (auto* delegate = tab.window().delegate())
         delegate->tabChanged(tab, changes);
 }

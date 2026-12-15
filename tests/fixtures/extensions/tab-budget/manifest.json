@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Summit live page budget fixture",
+  "version": "1.0",
+  "description": "Check automatic discards in a fresh Linux VM with less than 3 GiB of RAM (#589).",
+  "permissions": ["tabs"],
+  "background": {"service_worker": "background.js"}
+}

@@ -3892,6 +3892,7 @@ void Extensions::tabsCommand(const json& fields, Respond respond)
     if (method == "autoDiscardable") {
         for (Tab* tab : views)
             tab->fAutoDiscardable = arguments.value("value", true);
+        fBrowser.scheduleBudgetCheck();
         respond("B_OK", "null", { });
         return;
     }
