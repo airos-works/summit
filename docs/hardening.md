@@ -124,12 +124,26 @@ The Summit package declares the `summitweb` user and group in
 `resources/Summit.WebUser`. The matching air/OS recipe in airos-ci sets
 `SUMMIT_WEB_USER` and installs read-only fonts under
 `/boot/system/data/Summit/Fonts`. Package installation assigns the IDs.
-The browser requires a private profile directory and requests the account
-before starting WebKit. The web process clears supplementary groups,
-drops group and user privileges and checks the real, effective and saved
-IDs. Failure stops that process. Stock Haiku builds skip this step.
+The browser requires a private profile directory. Before starting WebKit
+it checks the system key store directory (0700) and database (0600), starting
+the system server to upgrade older stores when necessary. Use an air/OS image
+with the fixes through `61b3fb58f0` before enabling this package. Older live
+images can show the right mode bits while allowing cross-user reads.
+
+The web process first connects its native BApplication to the browser's
+desktop. The app server selects a desktop by UID. Connecting after the
+switch would request another desktop. Before WebKit initialization or page
+IPC the process clears supplementary groups, drops group and user privileges,
+checks the real, effective and saved IDs and verifies the OS denies traversal
+of the profile. A missing account or failed check stops that process.
+Stock Haiku builds skip the account switch.
 
 This limits filesystem access. It leaves IPC and device access in place.
+The air/OS guest tests `keystore_permissions_test` and
+`write_overlay_permissions_test` cover the filesystem prerequisites.
+Further isolation needs capture in the UI process (#525), GPU, media and
+font access through trusted processes (#475, #524), and kernel restrictions
+on filesystem, network, process creation, ports, areas and debugging (#523).
 Before deploying, check the packaged browser on air/OS with WebGL, video,
 a WebRTC call, extensions, downloads and printing. Check the renderer IDs,
 profile access and system key store permissions on the installed image.

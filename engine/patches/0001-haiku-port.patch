@@ -309303,10 +309303,10 @@ index 0000000000000000000000000000000000000000..3d58a8cf50a2262cfcf737eef350d3f3
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ddd25335a71e109ae6888788d16cd8754e240293
+index 0000000000000000000000000000000000000000..9f7f68347e574dc29066e71e55cd313e6c51b452
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,181 @@
 +/*
 + * Copyright 2014,2019 Haiku, Inc.
 + *
@@ -309348,6 +309348,8 @@ index 0000000000000000000000000000000000000000..ddd25335a71e109ae6888788d16cd875
 +#include <cstring>
 +#include <netdb.h>
 +#if USE(SUMMIT)
++#include <OS.h>
++#include <cerrno>
 +#include <grp.h>
 +#include <pwd.h>
 +#include <unistd.h>
@@ -309361,11 +309363,75 @@ index 0000000000000000000000000000000000000000..ddd25335a71e109ae6888788d16cd875
 +namespace WebKit {
 +using namespace WebCore;
 +
++#if USE(SUMMIT)
++// Only the air/OS browser package requests this account. The engine is
++// also used by other applications and on stock Haiku.
++static bool enterWebAccount()
++{
++    const char* profile = std::getenv("SUMMIT_REQUIRE_WEB_USER");
++    if (!profile)
++        return true;
++    // At first boot the desktop may be ready a little before package_daemon
++    // has processed every package. Never continue as the browser user.
++    auto* account = getpwnam("summitweb");
++    for (unsigned retry = 0; !account && retry < 50; ++retry) {
++        snooze(100000);
++        account = getpwnam("summitweb");
++    }
++    if (!account)
++        return false;
++    const uid_t uid = account->pw_uid;
++    const gid_t gid = account->pw_gid;
++    auto* group = getgrnam("summitweb");
++    if (!uid || !gid || !group || group->gr_gid != gid)
++        return false;
++    if (setgroups(0, nullptr) || setgid(gid) || setuid(uid))
++        return false;
++    // Older live images reported private modes but ignored access checks.
++    // Require a real permission denial before accepting web content.
++    if (!access(profile, X_OK) || (errno != EACCES && errno != EPERM))
++        return false;
++    uid_t realUser, effectiveUser, savedUser;
++    // Haiku returns the effective GID as the sole group after setgroups(0).
++    // A one-element buffer also fails if any additional groups remain.
++    gid_t realGroup, effectiveGroup, savedGroup, onlyGroup;
++    return !getresuid(&realUser, &effectiveUser, &savedUser)
++        && !getresgid(&realGroup, &effectiveGroup, &savedGroup)
++        && realUser == uid && effectiveUser == uid && savedUser == uid
++        && realGroup == gid && effectiveGroup == gid && savedGroup == gid
++        && getgroups(1, &onlyGroup) == 1 && onlyGroup == gid;
++}
++#endif
++
 +class WebProcessMainHaiku final : public AuxiliaryProcessMainBase<WebProcess> {
 +public:
 +    bool platformInitialize() override
 +    {
 +        SUMMIT_STARTUP_TRACE("web process main");
++        // The app_server selects a desktop by UID. Connect to the browser's
++        // desktop before changing users, then drop privileges before WebKit
++        // initialization, command-line parsing or serving any page.
++        // The one-argument constructor exits with status zero on failure,
++        // preventing the auxiliary process entry point from reporting it.
++        status_t status;
++        m_application = std::make_unique<BApplication>("application/x-vnd.haiku-webkit.webprocess", &status);
++        if (status != B_OK) {
++            std::fprintf(stderr, "WebProcess: cannot initialize native application: %s (%ld)\n", std::strerror(status), static_cast<long>(status));
++            return false;
++        }
++        // The web process never uses the system clipboard: Pasteboard asks
++        // the UI process (WebPasteboardProxyHaiku.cpp, summit#453). Without
++        // the BClipboard BApplication made, nothing in this process can
++        // reach the clipboard by mistake.
++        delete be_clipboard;
++        be_clipboard = nullptr;
++#if USE(SUMMIT)
++        if (!enterWebAccount()) {
++            std::fputs("Summit: cannot isolate the web process. Check the air/OS version and Summit installation.\n", stderr);
++            return false;
++        }
++#endif
++
 +        // Scripts, style and layout run on this thread.
 +        PerformanceCoresHaiku::prefer();
 +        // The media loaders of this process fetch with libcurl, whose
@@ -309396,20 +309462,6 @@ index 0000000000000000000000000000000000000000..ddd25335a71e109ae6888788d16cd875
 +        // variable; one set in the environment wins (=false turns it off).
 +        setenv("mesa_glthread", "main", 0);
 +
-+        // The one-argument constructor exits with status zero on failure,
-+        // preventing the auxiliary process entry point from reporting it.
-+        status_t status;
-+        m_application = std::make_unique<BApplication>("application/x-vnd.haiku-webkit.webprocess", &status);
-+        if (status != B_OK) {
-+            std::fprintf(stderr, "WebProcess: cannot initialize native application: %s (%ld)\n", std::strerror(status), static_cast<long>(status));
-+            return false;
-+        }
-+        // The web process never uses the system clipboard: Pasteboard asks
-+        // the UI process (WebPasteboardProxyHaiku.cpp, summit#453). Without
-+        // the BClipboard BApplication made, nothing in this process can
-+        // reach the clipboard by mistake.
-+        delete be_clipboard;
-+        be_clipboard = nullptr;
 +        return true;
 +    }
 +
@@ -309425,41 +309477,8 @@ index 0000000000000000000000000000000000000000..ddd25335a71e109ae6888788d16cd875
 +    std::unique_ptr<BApplication> m_application;
 +};
 +
-+#if USE(SUMMIT)
-+// Only the air/OS browser package requests this account. The engine is
-+// also used by other applications and on stock Haiku.
-+static bool enterWebAccount()
-+{
-+    if (!std::getenv("SUMMIT_REQUIRE_WEB_USER"))
-+        return true;
-+    auto* account = getpwnam("summitweb");
-+    if (!account)
-+        return false;
-+    const uid_t uid = account->pw_uid;
-+    const gid_t gid = account->pw_gid;
-+    auto* group = getgrnam("summitweb");
-+    if (!uid || !gid || !group || group->gr_gid != gid)
-+        return false;
-+    if (setgroups(0, nullptr) || setgid(gid) || setuid(uid))
-+        return false;
-+    uid_t realUser, effectiveUser, savedUser;
-+    gid_t realGroup, effectiveGroup, savedGroup;
-+    return !getresuid(&realUser, &effectiveUser, &savedUser)
-+        && !getresgid(&realGroup, &effectiveGroup, &savedGroup)
-+        && realUser == uid && effectiveUser == uid && savedUser == uid
-+        && realGroup == gid && effectiveGroup == gid && savedGroup == gid
-+        && !getgroups(0, nullptr);
-+}
-+#endif
-+
 +int WebProcessMain(int argc, char** argv)
 +{
-+#if USE(SUMMIT)
-+    if (!enterWebAccount()) {
-+        std::fputs("Summit: cannot start the web process as summitweb. Check the Summit package installation.\n", stderr);
-+        return EXIT_FAILURE;
-+    }
-+#endif
 +    // Haiku's exit() also destroys main-thread pthread data. WebCore keeps
 +    // process-wide timers and caches alive until process termination; their
 +    // TLS teardown can recreate ThreadGlobalData during font destruction.

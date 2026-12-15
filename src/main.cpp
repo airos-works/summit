@@ -76,6 +76,9 @@
 #include <Invoker.h>
 #include <MessageRunner.h>
 #include <FindDirectory.h>
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+#include <KeyStore.h>
+#endif
 #include <Path.h>
 #include <Roster.h>
 #include <strings.h>
@@ -150,6 +153,40 @@ static void SelectIntelGraphics(const std::filesystem::path& resources)
     // bundled copy via libEGL's rpath. Our manifest names the system library
     // by absolute path. GLVND can still try the bundled vendor if it fails.
     setenv("__EGL_VENDOR_LIBRARY_FILENAMES", (native.string() + ":" + bundled).c_str(), 0);
+}
+#endif
+
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+// The key store runs on demand. On the first launch after an air/OS
+// upgrade, let the server secure the existing store before a renderer
+// starts. Listing a keyring neither unlocks it nor reads any keys.
+static bool PrivateKeyStore()
+{
+    BPath path;
+    if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK
+        || path.Append("system/keystore") != B_OK)
+        return false;
+    const std::filesystem::path directory(path.Path());
+    auto ready = [&] {
+        struct stat info;
+        return !lstat(directory.c_str(), &info) && S_ISDIR(info.st_mode)
+            && info.st_uid == geteuid() && (info.st_mode & 0777) == 0700
+            && !lstat((directory / "keystore_database").c_str(), &info) && S_ISREG(info.st_mode)
+            && info.st_uid == geteuid() && (info.st_mode & 0777) == 0600 && info.st_nlink == 1;
+    };
+    if (ready()) return true;
+    // On first boot the app signature may not be in the MIME database
+    // yet. Launch the installed system server by its trusted path.
+    entry_ref server;
+    if (find_directory(B_SYSTEM_SERVERS_DIRECTORY, &path) != B_OK
+        || path.Append("keystore_server") != B_OK || get_ref_for_path(path.Path(), &server) != B_OK)
+        return false;
+    const status_t launch = be_roster->Launch(&server);
+    if (launch != B_OK && launch != B_ALREADY_RUNNING)
+        return false;
+    uint32 cookie = 0;
+    BString name;
+    return BKeyStore().GetNextKeyring(cookie, name) == B_OK && ready();
 }
 #endif
 
@@ -361,7 +398,11 @@ public:
             StartupError("Summit needs a private profile folder owned by the current user (mode 0700).");
             return;
         }
-        if (setenv("SUMMIT_REQUIRE_WEB_USER", "1", 1)) {
+        if (!PrivateKeyStore()) {
+            StartupError("Summit could not verify the privacy of the system key store. Update air/OS and restart.");
+            return;
+        }
+        if (setenv("SUMMIT_REQUIRE_WEB_USER", fProfile.c_str(), 1)) {
             StartupError("Could not request the Summit web process account.");
             return;
         }
