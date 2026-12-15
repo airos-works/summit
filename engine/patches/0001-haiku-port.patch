@@ -119031,7 +119031,7 @@ index 0000000000000000000000000000000000000000..90da2ec9320e827bcf0740c7125e0d6e
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
-index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..d43f21754d9e064fb4f921230463d4882721c332 100644
+index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c81218b12cd3 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
 @@ -27,6 +27,24 @@
@@ -119256,10 +119256,37 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..d43f21754d9e064fb4f921230463d488
      if (!m_sslVerifier)
          lazyInitialize(m_sslVerifier, makeUnique<CurlSSLVerifier>(sslCtx));
  
-@@ -495,15 +684,118 @@ void CurlHandle::enableProxyRequestHeaders()
-     curl_easy_setopt(m_handle, CURLOPT_PROXYHEADER, headers);
+@@ -457,6 +646,24 @@ void CurlHandle::removeRequestHeader(const String& name)
+     appendRequestHeader(WTF::move(header));
  }
  
++#if USE(SUMMIT)
++void CurlHandle::appendRequestHeader(const String& header)
++{
++    auto& headers = startsWithLettersIgnoringASCIICase(header, "proxy-"_s) ? m_proxyRequestHeaders : m_requestHeaders;
++    headers.append(makeUTF8CString(header));
++}
++
++bool CurlHandle::applyRequestHeaders()
++{
++    // Since 8.24 curl copies the lists at setopt time. Set each once, after
++    // all additions, including the overrides for POST and PUT (#473).
++    if (!m_requestHeaders.isEmpty() && curl_easy_setopt(m_handle, CURLOPT_HTTPHEADER, m_requestHeaders.head()) != CURLE_OK)
++        return false;
++    if (!m_proxyRequestHeaders.isEmpty() && curl_easy_setopt(m_handle, CURLOPT_PROXYHEADER, m_proxyRequestHeaders.head()) != CURLE_OK)
++        return false;
++    return true;
++}
++#else
+ void CurlHandle::appendRequestHeader(const String& header)
+ {
+     if (startsWithLettersIgnoringASCIICase(header, "proxy-"_s)) {
+@@ -494,16 +701,120 @@ void CurlHandle::enableProxyRequestHeaders()
+     const struct curl_slist* headers = m_proxyRequestHeaders.head();
+     curl_easy_setopt(m_handle, CURLOPT_PROXYHEADER, headers);
+ }
++#endif
++
 +#if PLATFORM(HAIKU)
 +// libcurl keeps Alt-Svc in a file each transfer reads when it starts and
 +// writes when it ends, so of transfers that overlap the last one to end wins
@@ -119341,7 +119368,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..d43f21754d9e064fb4f921230463d488
 +    return true;
 +}
 +#endif
-+
+ 
  void CurlHandle::enableHttp()
  {
      auto isHttp2Enabled = CurlContext::singleton().isHttp2Enabled();
@@ -119375,7 +119402,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..d43f21754d9e064fb4f921230463d488
  #if LIBCURL_VERSION_NUM <= 0x075500
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_ALPN, 1L);
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_NPN, 0L);
-@@ -563,6 +855,25 @@ void CurlHandle::enableAltSvc()
+@@ -563,6 +874,25 @@ void CurlHandle::enableAltSvc()
      if (CurlContext::singleton().alternativeServicesStorageFile().isEmpty())
          return;
  
@@ -119401,7 +119428,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..d43f21754d9e064fb4f921230463d488
      long altSvcCtrl = CURLALTSVC_H1;
      altSvcCtrl |= CurlContext::singleton().isHttp2Enabled() ? CURLALTSVC_H2 : 0;
      altSvcCtrl |= CurlContext::singleton().isHttp3Enabled() ? CURLALTSVC_H3 : 0;
-@@ -648,6 +959,53 @@ static CURLoption safeTimeValue(double time)
+@@ -648,6 +978,53 @@ static CURLoption safeTimeValue(double time)
      return static_cast<CURLoption>(value);
  }
  
@@ -119455,7 +119482,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..d43f21754d9e064fb4f921230463d488
  void CurlHandle::setDnsCacheTimeout(Seconds timeout)
  {
      curl_easy_setopt(m_handle, CURLOPT_DNS_CACHE_TIMEOUT, safeTimeValue(timeout.seconds()));
-@@ -688,6 +1046,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
+@@ -688,6 +1065,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
      curl_easy_setopt(m_handle, CURLOPT_READDATA, userData);
  }
  
@@ -119468,7 +119495,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..d43f21754d9e064fb4f921230463d488
  void CurlHandle::setSslCtxCallbackFunction(curl_ssl_ctx_callback callbackFunc, void* userData)
  {
      curl_easy_setopt(m_handle, CURLOPT_SSL_CTX_DATA, userData);
-@@ -709,6 +1073,10 @@ void CurlHandle::enableConnectionOnly()
+@@ -709,6 +1092,10 @@ void CurlHandle::enableConnectionOnly()
  
  std::optional<String> CurlHandle::getProxyUrl()
  {
@@ -119480,7 +119507,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..d43f21754d9e064fb4f921230463d488
      if (proxy.mode() == CurlProxySettings::Mode::Default)
          return std::nullopt;
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore/platform/network/curl/CurlContext.h
-index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..90437cc672b2b959486a8aad67d29fddfc9e6d2c 100644
+index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c92703a7db 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.h
 +++ b/Source/WebCore/platform/network/curl/CurlContext.h
 @@ -30,9 +30,11 @@
@@ -119558,7 +119585,17 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..90437cc672b2b959486a8aad67d29fdd
  class CurlSSLVerifier;
  class HTTPHeaderMap;
  class NetworkLoadMetrics;
-@@ -277,6 +312,15 @@ public:
+@@ -260,6 +295,9 @@ public:
+     void appendRequestHeader(const String& name, const String& value);
+     void appendRequestHeader(const String& name);
+     void removeRequestHeader(const String& name);
++#if USE(SUMMIT)
++    bool applyRequestHeaders();
++#endif
+ 
+     void enableHttp();
+     void enableHttpGetRequest();
+@@ -277,6 +315,15 @@ public:
      void setHttpAuthUserPass(const String&, const String&, long authType = CURLAUTH_ANY);
  
      void disableServerTrustEvaluation();
@@ -119574,7 +119611,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..90437cc672b2b959486a8aad67d29fdd
      void setCACertPath(UTF8CStringView);
      void setCACertBlob(void*, size_t);
      void setSslVerifyPeer(VerifyPeer);
-@@ -285,6 +329,21 @@ public:
+@@ -285,6 +332,21 @@ public:
      void setSslECCurves(const char*);
  
      void enableProxyIfExists();
@@ -119596,7 +119633,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..90437cc672b2b959486a8aad67d29fdd
  
      void setDnsCacheTimeout(Seconds);
      void setConnectTimeout(Seconds);
-@@ -294,6 +353,7 @@ public:
+@@ -294,6 +356,7 @@ public:
      void setHeaderCallbackFunction(curl_write_callback, void*);
      void setWriteCallbackFunction(curl_write_callback, void*);
      void setReadCallbackFunction(curl_read_callback, void*);
@@ -119604,7 +119641,18 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..90437cc672b2b959486a8aad67d29fdd
      void setSslCtxCallbackFunction(curl_ssl_ctx_callback, void*);
      void setDebugCallbackFunction(curl_debug_callback, void*);
  
-@@ -344,8 +404,21 @@ private:
+@@ -327,8 +390,10 @@ private:
+         String cipher;
+     };
+ 
++#if !USE(SUMMIT)
+     void enableRequestHeaders();
+     void enableProxyRequestHeaders();
++#endif
+ 
+     static CURLcode willSetupSslCtxCallback(CURL*, void* sslCtx, void* userData);
+     CURLcode willSetupSslCtx(void* sslCtx);
+@@ -344,8 +409,21 @@ private:
      CurlSList m_proxyRequestHeaders;
  
      const std::unique_ptr<CurlSSLVerifier> m_sslVerifier;
@@ -122023,7 +122071,7 @@ index 0000000000000000000000000000000000000000..25440214ccb2489d434a896d0aaf6a37
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d8cdd796f 100644
+index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..13a5369615da78c6298cb18062912bb6e78b6d9f 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,479 @@
@@ -122809,11 +122857,16 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -209,18 +875,90 @@ CURL* CurlRequest::setupTransfer()
+@@ -209,18 +875,95 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
 -    if (!m_user.isEmpty() || !m_password.isEmpty())
++#if USE(SUMMIT)
++    if (!m_curlHandle->applyRequestHeaders())
++        return nullptr;
++#endif
++
 +    if (!m_user.isEmpty() || !m_password.isEmpty()) {
          m_curlHandle->setHttpAuthUserPass(m_user, m_password, m_authType);
 +    }
@@ -122901,7 +122954,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -262,6 +1000,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -262,6 +1005,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -122912,7 +122965,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -270,6 +1012,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -270,6 +1017,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -122940,7 +122993,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -294,12 +1057,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -294,12 +1062,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -122965,7 +123018,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -333,6 +1108,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -333,6 +1113,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
      if (auto version = m_curlHandle->getHttpVersion())
          m_response.httpVersion = *version;
  
@@ -122978,7 +123031,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
      if (m_response.availableProxyAuth)
          CurlContext::singleton().setProxyAuthMethod(m_response.availableProxyAuth);
  
-@@ -343,6 +1124,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -343,6 +1129,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -123019,7 +123072,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -368,15 +1183,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -368,15 +1188,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -123053,7 +123106,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -393,7 +1226,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -393,7 +1231,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -123062,7 +123115,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -446,6 +1279,69 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -446,6 +1284,69 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
@@ -123132,7 +123185,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
      // Newer versions of curl/OpenSSL report CURLE_RECV_ERROR or CURLE_PARTIAL_FILE
      // when a server closes the connection to signal end-of-body on responses with
      // no Content-Length and no chunked encoding. This is valid HTTP/1.1 behavior,
-@@ -475,6 +1371,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -475,6 +1376,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -123152,7 +123205,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -484,8 +1393,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -484,8 +1398,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -123188,7 +123241,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -503,13 +1439,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -503,13 +1444,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -123320,7 +123373,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -553,10 +1607,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -553,10 +1612,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -123335,7 +123388,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -564,10 +1621,11 @@ void CurlRequest::setupPUT()
+@@ -564,10 +1626,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -123348,7 +123401,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -632,6 +1690,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -632,6 +1695,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -123437,7 +123490,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -653,6 +1793,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -653,6 +1798,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -123495,7 +123548,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..65f2c8a31ef38fa487e111b6c3dacd9d
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -668,6 +1859,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -668,6 +1864,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
