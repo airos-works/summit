@@ -235,6 +235,9 @@ private:
     GtkWidget* fTabBar = nullptr;
     GtkWidget* fTabColumn = nullptr;
     GtkWidget* fTabList = nullptr;
+    GtkWidget* fTabPanes = nullptr;
+    GtkWidget* fCollapseTabs = nullptr;
+    int fExpandedTabWidth = 230;
     GtkWidget* fBack = nullptr;
     GtkWidget* fForward = nullptr;
     GtkWidget* fReload = nullptr;

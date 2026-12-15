@@ -506,7 +506,8 @@ public:
 
     // A tab showing url (empty: the start page) after `after` (null: at the end).
     // container: the new tab's (Tab::container); none in a private window.
-    Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr, uint64_t openerCommand = 0, uint32_t container = 0);
+    Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr, uint64_t openerCommand = 0,
+        uint32_t container = 0, const std::string& savedTitle = {});
     void selectAfterRemoval(Tab& fallback);
     void select(Tab&, const std::set<Tab*>& highlighted = {});
     void close(Tab&, bool clearHighlightsOnActiveClose = false);
@@ -1057,6 +1058,7 @@ public:
     // the toolbar, shown unless the profile says not (View › Bookmarks Bar,
     // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
     void setVerticalTabs(bool);
+    void setVerticalTabsCollapsed(bool);
     bool bookmarksBarShown() const { return fProfile.showBookmarksBar; }
     void setBookmarksBarShown(bool);
     // Bookmarks › Add to Bookmarks Bar: the tab's page at the bar's end

@@ -235,6 +235,7 @@ struct Profile {
     std::string homeURL;
     bool showBookmarksBar = true;
     bool verticalTabs = false;
+    bool verticalTabsCollapsed = false;
     // The toolbar's VPN button (#333): shown unless the user hid it.
     bool showVpnButton = true;
     TranslationPreferences translation;

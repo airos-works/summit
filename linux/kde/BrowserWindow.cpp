@@ -91,6 +91,16 @@ class ThemeTabBar final : public QTabBar {
 public:
     using QTabBar::QTabBar;
     bool vertical() const { return shape() == RoundedWest; }
+    bool compact() const { return vertical() && m_compact; }
+    void setCompact(bool compact)
+    {
+        if (m_compact == compact)
+            return;
+        m_compact = compact;
+        // Recalculate QTabBar's cached row widths as well as the size hint.
+        setIconSize(compact ? QSize(20, 20) : QSize(16, 16));
+        updateGeometry();
+    }
     // A tab pulled up or down out of the strip (onto the page, to tile it):
     // the strip's own move ends and this starts the drag. shown: the tab
     // selected before the press (which selected index).
@@ -118,16 +128,17 @@ protected:
             option->shape = RoundedNorth;
             option->position = QStyleOptionTab::OnlyOneTab;
             option->selectedPosition = QStyleOptionTab::NotAdjacent;
-            const int space = option->rect.width() - 36 - option->rightButtonSize.width()
+            const int space = option->rect.width() - 28 - option->rightButtonSize.width() - option->leftButtonSize.width()
                 - (option->icon.isNull() ? 0 : iconSize().width() + 4);
-            option->text = fontMetrics().elidedText(tabText(index), Qt::ElideRight, std::max(0, space));
+            option->text = compact() ? QString() : fontMetrics().elidedText(tabText(index), Qt::ElideRight, std::max(0, space));
         }
     }
     QSize tabSizeHint(int index) const override
     {
         if (!vertical())
             return QTabBar::tabSizeHint(index);
-        return QSize(std::clamp(fontMetrics().horizontalAdvance('M') * 19, 180, 300),
+        const int compactWidth = iconSize().width() + 2 * style()->pixelMetric(QStyle::PM_TabCloseIndicatorWidth) + 36;
+        return QSize(compact() ? compactWidth : std::clamp(fontMetrics().horizontalAdvance('M') * 19, 180, 300),
             std::max(34, fontMetrics().height() + 16));
     }
     QSize minimumTabSizeHint(int index) const override
@@ -145,7 +156,16 @@ protected:
             // pass clips neighbours of the selected tab along the wrong axis.
             QPainter painter(this);
             for (int i = 0; i < count(); ++i) {
-                if (!event->rect().intersects(tabRect(i)))
+                const QRect row = tabRect(i);
+                // Qt normally positions side buttons for rotated labels. Use
+                // the same scrolled, horizontal row for paint and hit testing.
+                for (auto side : { LeftSide, RightSide }) {
+                    if (auto* button = tabButton(i, side)) {
+                        int x = side == LeftSide ? row.left() + 4 : row.right() - button->width() - 4;
+                        button->move(x, row.center().y() - button->height() / 2);
+                    }
+                }
+                if (!event->rect().intersects(row))
                     continue;
                 QStyleOptionTab option;
                 initStyleOption(&option, i);
@@ -193,6 +213,7 @@ protected:
     }
 private:
     QPixmap m_frame;
+    bool m_compact = false;
     int m_pressed = -1, m_shown = -1;
 };
 
@@ -620,6 +641,12 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_tabRow = new QWidget(central);
     auto* tabRow = new QHBoxLayout(m_tabRow);
     tabRow->setContentsMargins(0, 0, 0, 0);
+    m_collapseButton = new QToolButton(m_tabRow);
+    m_collapseButton->setAutoRaise(true);
+    m_collapseButton->setFocusPolicy(Qt::StrongFocus);
+    m_collapseButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_collapseButton->hide();
+    tabRow->addWidget(m_collapseButton);
     tabRow->addWidget(m_tabBar, 1);
     auto* newTab = new QToolButton(central);
     newTab->setIcon(QIcon::fromTheme(QStringLiteral("tab-new")));
@@ -1471,6 +1498,14 @@ void BrowserWindow::buildMenus()
     });
     m_bookmarksBarToggle->setCheckable(true);
     m_bookmarksBarToggle->setChecked(browser().bookmarksBarShown());
+    m_verticalTabs = add(view, QStringLiteral("Vertical Tabs"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V) }, [] {
+        browser().setVerticalTabs(!browser().profile().verticalTabs);
+    });
+    m_verticalTabs->setCheckable(true);
+    m_collapseTabs = add(view, QStringLiteral("Collapse Tab List"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B) }, [] {
+        browser().setVerticalTabsCollapsed(!browser().profile().verticalTabsCollapsed);
+    });
+    m_collapseButton->setDefaultAction(m_collapseTabs);
     // Accessibility aids, as air/OS's View menu (Browser::setAid).
     {
         auto* aids = view->addMenu(QStringLiteral("Accessi&bility"));
@@ -2328,10 +2363,33 @@ void BrowserWindow::updateTab(Tab& tab)
                 break;
             }
     m_tabBar->setTabTextColor(index, tab.highlighted() ? palette().color(QPalette::Highlight) : QColor());
-    if (tab.playingAudio() && !tab.muted())
-        title = QStringLiteral("🔊 ") + title;
-    else if (tab.muted())
-        title = QStringLiteral("🔇 ") + title;
+    m_tabBar->setAccessibleTabName(index, title);
+    // An indicator that stays operable when the title is hidden.
+    auto* mute = qobject_cast<QToolButton*>(m_tabBar->tabButton(index, QTabBar::LeftSide));
+    if (m_tabBar->vertical() && (tab.muted() || tab.playingAudio())) {
+        if (!mute) {
+            mute = new QToolButton(m_tabBar);
+            mute->setAutoRaise(true);
+            mute->setFixedSize(22, 22);
+            connect(mute, &QToolButton::clicked, this, [this, id = tab.id()] {
+                if (auto* tab = m_model->find(id))
+                    browser().setMuted(*tab, !tab->muted());
+            });
+            m_tabBar->setTabButton(index, QTabBar::LeftSide, mute);
+        }
+        mute->setIcon(style()->standardIcon(tab.muted() ? QStyle::SP_MediaVolumeMuted : QStyle::SP_MediaVolume));
+        mute->setToolTip(tab.muted() ? QStringLiteral("Unmute Tab") : QStringLiteral("Mute Tab"));
+        mute->setAccessibleName(mute->toolTip());
+    } else {
+        if (mute) {
+            m_tabBar->setTabButton(index, QTabBar::LeftSide, nullptr);
+            mute->deleteLater();
+        }
+        if (tab.playingAudio() && !tab.muted())
+            title = QStringLiteral("🔊 ") + title;
+        else if (tab.muted())
+            title = QStringLiteral("🔇 ") + title;
+    }
     m_tabBar->setTabText(index, title);
     const auto* container = browser().findContainer(tab.container());
     QString tooltip = container ? qt(tab.displayTitle() + " — " + container->name) : qt(tab.displayTitle());
@@ -2339,6 +2397,8 @@ void BrowserWindow::updateTab(Tab& tab)
         tooltip += QStringLiteral("\nGroup: ") + (group->title.empty() ? QStringLiteral("Unnamed group") : qt(group->title));
     m_tabBar->setTabToolTip(index, tooltip);
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : iconFor(tab.icon());
+    if (m_tabBar->vertical() && icon.isNull())
+        icon = style()->standardIcon(QStyle::SP_FileIcon);
     m_tabBar->setTabIcon(index, icon);
     // A pinned tab has no close button. In the top row it shows just its icon.
     if (tab.pinned() && !m_tabBar->vertical())
@@ -2999,7 +3059,15 @@ void BrowserWindow::tabMoved(Tab& tab, size_t index)
 void BrowserWindow::updateTabLayout()
 {
     const bool vertical = browser().profile().verticalTabs;
-    if (vertical != m_tabBar->vertical()) {
+    const bool compact = vertical && browser().profile().verticalTabsCollapsed;
+    m_verticalTabs->setChecked(vertical);
+    m_collapseTabs->setEnabled(vertical);
+    m_collapseTabs->setText(compact ? QStringLiteral("Expand Tab List") : QStringLiteral("Collapse Tab List"));
+    m_collapseTabs->setIcon(style()->standardIcon(compact ? QStyle::SP_ArrowRight : QStyle::SP_ArrowLeft));
+    m_collapseButton->setAccessibleName(m_collapseTabs->text());
+    m_collapseButton->setVisible(vertical);
+    static_cast<QBoxLayout*>(m_tabActions->layout())->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    if (vertical != m_tabBar->vertical() || compact != m_tabBar->compact()) {
         auto* top = static_cast<QVBoxLayout*>(centralWidget()->layout());
         auto* row = static_cast<QBoxLayout*>(m_tabRow->layout());
         if (vertical)
@@ -3008,6 +3076,7 @@ void BrowserWindow::updateTabLayout()
             m_pageRow->removeWidget(m_tabRow);
         row->setDirection(vertical ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
         m_tabBar->setShape(vertical ? QTabBar::RoundedWest : QTabBar::RoundedNorth);
+        m_tabBar->setCompact(compact);
         m_tabBar->setSizePolicy(vertical ? QSizePolicy::Fixed : QSizePolicy::Expanding,
             vertical ? QSizePolicy::Expanding : QSizePolicy::Fixed);
         if (vertical)
@@ -3017,7 +3086,7 @@ void BrowserWindow::updateTabLayout()
         for (const auto& tab : m_model->tabs())
             updateTab(*tab);
     }
-    m_tabRow->setVisible(!isFullScreen() && m_model->type() != "popup" && m_model->webApp().empty());
+    m_tabRow->setVisible(!m_fullscreenPage && m_model->type() != "popup" && m_model->webApp().empty());
 }
 
 void BrowserWindow::windowChromeChanged()
@@ -3035,6 +3104,8 @@ void BrowserWindow::requestClose()
 
 void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 {
+    m_fullscreenPage = fullscreen;
+    m_sidebar->setVisible(!fullscreen && m_sidebarView);
     menuBar()->setVisible(!fullscreen);
     m_toolbar->setVisible(!fullscreen);
     m_tabRow->setVisible(!fullscreen && m_model && m_model->type() != "popup" && m_model->webApp().empty());

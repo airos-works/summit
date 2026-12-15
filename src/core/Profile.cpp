@@ -438,6 +438,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                 throw std::runtime_error("Invalid home page");
         }
         if (auto tabs = j.find("verticalTabs"); tabs != j.end() && tabs->is_boolean()) profile.verticalTabs = tabs->get<bool>();
+        if (auto collapsed = j.find("verticalTabsCollapsed"); collapsed != j.end() && collapsed->is_boolean())
+            profile.verticalTabsCollapsed = collapsed->get<bool>();
         if (auto bar = j.find("showBookmarksBar"); bar != j.end()) profile.showBookmarksBar = bar->get<bool>();
         if (auto vpn = j.find("showVpnButton"); vpn != j.end() && vpn->is_boolean()) profile.showVpnButton = vpn->get<bool>();
         if (auto translation = j.find("translation"); translation != j.end() && translation->is_object())
@@ -1220,7 +1222,9 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                         {"read", item.read}, {"archived", item.archived}});
                 return list;
             }()},
-            {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"verticalTabs", verticalTabs}, {"showVpnButton", showVpnButton}, {"translation", TranslationToJSON(translation)}, {"zoomTextOnly", zoomTextOnly},
+            {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"verticalTabs", verticalTabs},
+            {"verticalTabsCollapsed", verticalTabsCollapsed}, {"showVpnButton", showVpnButton},
+            {"translation", TranslationToJSON(translation)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"recentTabOrder", recentTabOrder},

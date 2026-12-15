@@ -3,6 +3,7 @@
 #include "Messages.h"
 #include "FeatureMessages.h"
 #include <Cursor.h>
+#include <PropertyInfo.h>
 #include "core/Address.h"
 #include "core/ExtensionPackage.h"
 #include <DataIO.h>
@@ -845,18 +846,23 @@ float TabStrip::Scale() const
     if (!HaikuInterfaceStyle()) return 1;
     return std::max(1.0f, be_plain_font->Size() / 12);
 }
-void TabStrip::SetVertical(bool vertical)
+void TabStrip::SetVertical(bool vertical, bool collapsed)
 {
-    if (fVertical == vertical) return;
+    if (fVertical == vertical && fCollapsed == collapsed) return;
     fVertical = vertical;
+    fCollapsed = vertical && collapsed;
+    fTitleTip.clear();
+    SetToolTip(static_cast<const char*>(nullptr));
     StopRepeat();
     fScroll = 0;
+    if (const auto selected = IndexOf(fSelected); selected >= 0)
+        fScroll = OffsetShowing(selected, fScroll);
     InvalidateLayout();
     Invalidate();
 }
-BSize TabStrip::MinSize() { return fVertical ? BSize(160, 3 * Height()) : BSize(200, Height()); }
-BSize TabStrip::MaxSize() { return fVertical ? BSize(360 * Scale(), B_SIZE_UNLIMITED) : BSize(B_SIZE_UNLIMITED, Height()); }
-BSize TabStrip::PreferredSize() { return fVertical ? BSize(220 * Scale(), 400) : BSize(400, Height()); }
+BSize TabStrip::MinSize() { return fVertical ? BSize(fCollapsed ? CompactWidth() : 160, 4 * Height()) : BSize(200, Height()); }
+BSize TabStrip::MaxSize() { return fVertical ? BSize(fCollapsed ? CompactWidth() : 360 * Scale(), B_SIZE_UNLIMITED) : BSize(B_SIZE_UNLIMITED, Height()); }
+BSize TabStrip::PreferredSize() { return fVertical ? BSize(fCollapsed ? CompactWidth() : 220 * Scale(), 400) : BSize(400, Height()); }
 void TabStrip::SetTabs(std::vector<TabLabel> tabs, int64 selected, std::vector<TabGroupLabel> groups)
 {
     // The window sends the whole list for every state change of any tab
@@ -933,6 +939,13 @@ TabStrip::Layout TabStrip::ComputeLayout() const
         layout.list = BRect(bounds.right - 36, top, bounds.right - 4, bounds.bottom);
         layout.scrollLeft = BRect(44, top, 74, bounds.bottom);
         layout.scrollRight = BRect(76, top, 106, bounds.bottom);
+        if (fCollapsed) {
+            const auto middle = std::floor(bounds.Width() / 2);
+            layout.newTab = BRect(0, top, middle, bounds.bottom);
+            layout.list = BRect(middle + 1, top, bounds.right, bounds.bottom);
+            layout.scrollLeft = BRect(0, top - height, middle, top - 1);
+            layout.scrollRight = BRect(middle + 1, top - height, bounds.right, top - 1);
+        }
         left = 0;
         right = std::max(height, top);
         arrow = 0;
@@ -968,6 +981,7 @@ TabStrip::Layout TabStrip::ComputeLayout() const
     if (fVertical) {
         layout.width = Height() + 2;
         layout.overflow = count * layout.width + chips > right;
+        if (layout.overflow && fCollapsed) right = std::max(layout.width, layout.scrollLeft.top);
     } else if (count ? layout.width < minimum : chips > available) {
         layout.overflow = true;
         layout.scrollLeft = BRect(left, bounds.top, left + arrow - 1, bounds.bottom);
@@ -1208,8 +1222,8 @@ void StrokeChevron(BView* view, BPoint centre, int direction, float size)
 }
 void TabStrip::DrawButtons(const Layout& layout, rgb_color ink, rgb_color base, rgb_color attention)
 {
-    const float middle = std::floor((layout.list.top + layout.list.bottom) / 2) + 0.5f;
-    auto centre = [middle](BRect rect) { return BPoint(std::floor((rect.left + rect.right) / 2) + 0.5f, middle); };
+    auto centre = [](BRect rect) { return BPoint(std::floor((rect.left + rect.right) / 2) + 0.5f,
+        std::floor((rect.top + rect.bottom) / 2) + 0.5f); };
     // List All Tabs: a chevron, darker under the pointer, as the "+" is.
     SetHighColor(fHoverList ? ink : Mix(ink, base, 0.35f));
     SetPenSize(fHoverList ? 2.0f : 1.6f);
@@ -1290,7 +1304,7 @@ void TabStrip::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
         // or a dot when it has none.
         const float middle = std::floor((slot.top + (haiku ? 2 : 0) + slot.bottom) / 2);
         const float half = std::ceil(9 * scale);
-        if (group->title.empty()) {
+        if (group->title.empty() || fCollapsed) {
             SetHighColor(group->color);
             FillEllipse(BPoint(std::floor((slot.left + slot.right) / 2) + 0.5f, middle + 0.5f), 5 * scale, 5 * scale);
         } else {
@@ -1457,7 +1471,7 @@ void TabStrip::DrawHaiku(BRect update)
         }
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : Mix(text, base, 0.25f));
         if (pinned && !fVertical) continue;
-        BString title(fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
+        BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
         const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
         SetHighColor(selected ? selectedText : Mix(text, base, 0.25f));
@@ -1571,6 +1585,7 @@ void TabStrip::DrawSafari(BRect)
 }
 void TabStrip::MouseDown(BPoint point)
 {
+    HideToolTip();
     uint32 buttons = 0;
     int32 clicks = 1;
     if (auto* message = Window()->CurrentMessage()) {
@@ -1701,6 +1716,7 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
     int64 hoverClose = 0;
     bool hoverNewTab = false, hoverList = false;
     int hoverArrow = 0;
+    std::string tip;
     if (transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW) {
         const Layout layout = ComputeLayout();
         hoverList = layout.list.Contains(where);
@@ -1709,7 +1725,23 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
             hoverNewTab = layout.newTab.Contains(where);
             const int32 i = TabAt(where);
             if (i >= 0 && CloseRect(i).Contains(where)) hoverClose = fTabs[i].id;
+            if (fVertical) {
+                if (i >= 0) {
+                    tip = TabName(i);
+                    if (hoverClose) tip = "Close " + tip;
+                    else if (AudioRect(i).Contains(where))
+                        tip = (fTabs[i].audio == TabAudio::Muted ? "Unmute " : "Mute ") + tip;
+                } else if (const auto* group = Group(ChipAt(where)))
+                    tip = group->title.empty() ? "Unnamed group" : group->title;
+                else if (hoverNewTab) tip = "New Tab";
+                else if (hoverList) tip = "List All Tabs";
+                else if (hoverArrow) tip = hoverArrow < 0 ? "Scroll Up" : "Scroll Down";
+            }
         }
+    }
+    if (tip != fTitleTip) {
+        fTitleTip = std::move(tip);
+        SetToolTip(fTitleTip.empty() ? nullptr : fTitleTip.c_str());
     }
     // An arrow held down stops when the pointer leaves it.
     if (fRepeatDirection && hoverArrow != fRepeatDirection) StopRepeat();
@@ -1793,8 +1825,51 @@ void TabStrip::DragTo(BPoint where)
     move.AddInt64("group", group);
     Window()->PostMessage(&move);
 }
+std::string TabStrip::TabName(size_t index) const
+{
+    const auto& tab = fTabs[index];
+    return !tab.title.empty() ? tab.title : !tab.url.empty() ? tab.url : "New Tab";
+}
+
+// A custom-drawn tab has no child label. Expose its full name through the
+// native scripting interface even when only the site icon is visible.
+BHandler* TabStrip::ResolveSpecifier(BMessage* message, int32 index, BMessage* specifier, int32 what, const char* property)
+{
+    if (property && !std::strcmp(property, "TabName")
+        && (what == B_INDEX_SPECIFIER || what == B_DIRECT_SPECIFIER))
+        return this;
+    return BView::ResolveSpecifier(message, index, specifier, what, property);
+}
+
+status_t TabStrip::GetSupportedSuites(BMessage* data)
+{
+    static property_info properties[] = {
+        { const_cast<char*>("TabName"), { B_GET_PROPERTY, B_COUNT_PROPERTIES, 0 }, { B_INDEX_SPECIFIER, B_DIRECT_SPECIFIER, 0 },
+            const_cast<char*>("The full page title of the tab at an index."), 0, { }, { }, { } },
+        { }
+    };
+    data->AddString("suites", "suite/vnd.Kunanyi-Summit-tabs");
+    BPropertyInfo info(properties);
+    data->AddFlat("messages", &info);
+    return BView::GetSupportedSuites(data);
+}
+
 void TabStrip::MessageReceived(BMessage* message)
 {
+    if (message->what == B_GET_PROPERTY || message->what == B_COUNT_PROPERTIES) {
+        BMessage specifier;
+        const char* property = nullptr;
+        if (message->GetCurrentSpecifier(nullptr, &specifier, nullptr, &property) == B_OK
+            && property && !std::strcmp(property, "TabName")) {
+            BMessage reply(B_REPLY);
+            const int32 index = specifier.GetInt32("index", -1);
+            if (message->what == B_COUNT_PROPERTIES) reply.AddInt32("result", int32(fTabs.size()));
+            else if (index >= 0 && size_t(index) < fTabs.size()) reply.AddString("result", TabName(index).c_str());
+            else reply.AddInt32("error", B_BAD_INDEX);
+            message->SendReply(&reply);
+            return;
+        }
+    }
     if (message->what == B_MOUSE_WHEEL_CHANGED) {
         // The wheel (either direction) scrolls the tabs, a tab per notch;
         // smooth wheels and touchpads send fractions.

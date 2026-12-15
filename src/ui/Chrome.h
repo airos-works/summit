@@ -5,6 +5,7 @@
 #include <PopUpMenu.h>
 #include <View.h>
 #include <atomic>
+#include <cmath>
 #include <string>
 #include <vector>
 #include <memory>
@@ -241,7 +242,9 @@ class TabStrip : public BView {
 public:
     TabStrip();
     ~TabStrip() override;
-    void SetVertical(bool);
+    void SetVertical(bool, bool collapsed = false);
+    BHandler* ResolveSpecifier(BMessage*, int32, BMessage*, int32, const char*) override;
+    status_t GetSupportedSuites(BMessage*) override;
     void SetThemeFrame(const char* package, const char* resource);
     void SetTabs(std::vector<TabLabel> tabs, int64 selected, std::vector<TabGroupLabel> groups = {});
     void Draw(BRect update) override;
@@ -255,6 +258,10 @@ public:
     BSize PreferredSize() override;
 private:
     bool fVertical = false;
+    bool fCollapsed = false;
+    std::string fTitleTip;
+    std::string TabName(size_t) const;
+    float CompactWidth() const { return std::ceil(78 * Scale()); }
     // Positions and widths in Layout are distances along the strip. Rectangles
     // are always in view coordinates. In a column pinned tabs scroll too.
     size_t FixedTabs() const { return fVertical ? 0 : PinnedCount(); }

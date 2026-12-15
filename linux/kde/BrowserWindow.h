@@ -213,6 +213,9 @@ private:
     QToolBar* m_bookmarksBar = nullptr;
     std::multimap<std::string, QAction*> m_bookmarkIcons;
     QAction* m_bookmarksBarToggle = nullptr;
+    QAction* m_verticalTabs = nullptr;
+    QAction* m_collapseTabs = nullptr;
+    QToolButton* m_collapseButton = nullptr;
     void updateCapture();
     void updateFeed();
     void updateOnion();
@@ -258,6 +261,7 @@ private:
     QHBoxLayout* m_pageRow = nullptr;
     QSplitter* m_sidebarSplitter = nullptr;
     QWidget* m_sidebar = nullptr;
+    bool m_fullscreenPage = false;
     QLabel* m_sidebarTitle = nullptr;
     QWidget* m_sidebarPage = nullptr;
     WebKitWebView* m_sidebarView = nullptr;

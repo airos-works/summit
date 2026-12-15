@@ -329,6 +329,8 @@ void Startup(GApplication* application, gpointer)
         { "win.open-file", { "<Control>o" } },
         { "win.home", { "<Alt>Home" } },
         { "win.bookmarks-bar", { "<Control><Shift>b" } },
+        { "win.vertical-tabs", { "<Control><Alt>v" } },
+        { "win.collapse-tabs", { "<Control><Alt>b" } },
         { "win.close-window", { "<Control><Shift>w" } },
         { "win.stop", { "Escape" } },
     };
@@ -359,7 +361,8 @@ void OpenFirstWindows(GApplication* application)
         auto& model = window->window();
         for (size_t i = 0; i < saved.tabs.size(); ++i) {
             // In its container again (#528), unless that is gone.
-            auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0, i < saved.containers.size() ? saved.containers[i] : 0);
+            auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
+                i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title);
             if (i < saved.pinned)
                 Browser::shared().setPinned(tab, true, saved.PinTarget(i));
         }

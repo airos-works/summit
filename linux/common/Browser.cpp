@@ -302,13 +302,16 @@ Tab* Window::find(uint64_t id) const
     return nullptr;
 }
 
-Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t openerCommand, uint32_t container)
+Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t openerCommand, uint32_t container,
+    const std::string& savedTitle)
 {
     auto tab = std::unique_ptr<Tab>(new Tab(*this, fBrowser->fNextTabId++, fPrivate));
     // Private and Tor windows have no containers (#528), nor do containers
     // that are gone.
     tab->fContainer = !fPrivate && fBrowser->findContainer(container) ? container : 0;
     tab->fUrl = url.empty() ? (fTor ? Browser::kTorPageURL : fBrowser->homeUrl()) : url;
+    // A restored background tab has no page to supply a title until selected.
+    tab->fTitle = savedTitle;
     tab->fOpenerCommand = openerCommand;
     // A page an off-the-record tab opens on its site is part of its visit (#345).
     if (after && after->fOtr && summit::requestotr::OnSite(tab->fUrl, after->fOtr->site))
@@ -3712,6 +3715,18 @@ void Browser::setVerticalTabs(bool vertical)
     if (fProfile.verticalTabs == vertical)
         return;
     fProfile.verticalTabs = vertical;
+    saveSoon();
+    for (auto& window : fWindows) {
+        if (window->fDelegate)
+            window->fDelegate->windowChromeChanged();
+    }
+}
+
+void Browser::setVerticalTabsCollapsed(bool collapsed)
+{
+    if (fProfile.verticalTabsCollapsed == collapsed)
+        return;
+    fProfile.verticalTabsCollapsed = collapsed;
     saveSoon();
     for (auto& window : fWindows) {
         if (window->fDelegate)

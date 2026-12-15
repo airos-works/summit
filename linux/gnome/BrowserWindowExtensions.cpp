@@ -556,7 +556,7 @@ void BrowserWindow::sidebarChanged(WebKitWebView* view, const std::string& title
     fSidebarPage = summit_web_view_widget_new(view);
     gtk_widget_set_vexpand(fSidebarPage, TRUE);
     gtk_box_append(GTK_BOX(fSidebarBox), fSidebarPage);
-    gtk_widget_set_visible(fSidebarBox, TRUE);
+    gtk_widget_set_visible(fSidebarBox, !fFullscreenPage);
 }
 
 void BrowserWindow::extensionsChanged()

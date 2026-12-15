@@ -688,8 +688,9 @@ int main()
     CHECK(!profile.SetProtocolHandler("https", mail));
     profile.declinedProtocolHandlers["web+demo"].insert("https://demo.example/?url=%s");
     profile.homeURL = "https://home.example/";
-    CHECK(!profile.verticalTabs);
+    CHECK(!profile.verticalTabs && !profile.verticalTabsCollapsed);
     profile.verticalTabs = true;
+    profile.verticalTabsCollapsed = true;
     profile.showBookmarksBar = false;
     profile.showVpnButton = false;
     profile.translation.offer = false;
@@ -719,6 +720,7 @@ int main()
     CHECK(loaded.history.front().visits == 2 && loaded.history.back().visits == 0);
     CHECK(loaded.bookmarks.Count() == 2 && loaded.bookmarks.Pages()[0].bar && loaded.bookmarks.Pages()[0].url == "https://bar.example/");
     CHECK(loaded.homeURL == "https://home.example/" && !loaded.showBookmarksBar && loaded.verticalTabs && !loaded.restoreSession);
+    CHECK(loaded.verticalTabsCollapsed);
     CHECK(loaded.recentTabOrder && loaded.windows.front().PinTarget(0) == "https://example.com/inbox");
     CHECK(loaded.windows.front().tabs.front().url == "https://example.com/" && loaded.windows.back().PinTarget(0).empty());
     CHECK(!loaded.showVpnButton);
@@ -816,7 +818,7 @@ int main()
     loaded = Profile::Load(path, error);
     CHECK(error.empty() && loaded.windows.size() == 1 && loaded.windows[0].tabs[0].url == "https://old.example/");
     CHECK(loaded.userAgent == "default");
-    CHECK(!loaded.verticalTabs && !loaded.recentTabOrder && loaded.interfaceStyle == "haiku" && loaded.searchEngine == "duckduckgo" && loaded.siteZoom.empty()
+    CHECK(!loaded.verticalTabs && !loaded.verticalTabsCollapsed && !loaded.recentTabOrder && loaded.interfaceStyle == "haiku" && loaded.searchEngine == "duckduckgo" && loaded.siteZoom.empty()
         && loaded.unpinnedExtensions.empty());
     // Unknown engines and unusable zoom entries fall back instead of failing the profile.
     { std::ofstream out(path); out << R"({"version":1,"tabs":[],"selected":0,"bookmarks":[],"history":[],)"

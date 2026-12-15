@@ -40,6 +40,8 @@ constexpr uint32 kRemoveFromBookmarksBar = 'rbkb';
 constexpr uint32 kRemoveBookmark = 'dbkm';
 constexpr uint32 kBookmarkButton = 'bkbt';
 constexpr uint32 kToggleBookmarksBar = 'tbkb';
+constexpr uint32 kToggleVerticalTabs = 'tvtb';
+constexpr uint32 kCollapseVerticalTabs = 'tcvt';
 // Bookmarks and folders by "id" (int64, Bookmarks' node ids), to the window.
 // Edit: opens the editor ("id"; without one the current page's bookmark).
 constexpr uint32 kEditBookmark = 'edbk';

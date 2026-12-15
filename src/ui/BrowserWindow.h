@@ -1009,6 +1009,9 @@ private:
     bool fExtensionsEnabled = false;
     BGroupView* fExtensionActions = nullptr;
     BGroupView* fTabActions = nullptr;
+    BButton* fCollapseTabsButton = nullptr;
+    BMenuItem* fVerticalTabsItem = nullptr;
+    BMenuItem* fCollapseTabsItem = nullptr;
     BGroupView* fBookmarkActions = nullptr;
     ToolButton* fExtensionActionsOverflow = nullptr;
     std::vector<ExtensionActionButton*> fExtensionActionButtons;
@@ -1589,6 +1592,7 @@ private:
     bool fBookmarksBarVisible = true;
     std::string fInterfaceStyle;
     bool fVerticalTabs = false;
+    bool fVerticalTabsCollapsed = false;
     BGroupLayout* fLayout = nullptr;
     void SetMobileView(bool mobile);
     bool fMobile = false;

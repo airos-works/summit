@@ -1392,8 +1392,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         fMemoryCheck = std::make_unique<BMessageRunner>(BMessenger(this), &check, 5000000);
     }
 #endif
-    std::tie(fBookmarksBarVisible, fInterfaceStyle, fVerticalTabs) = fShared->Read([](const Profile& profile) {
-        return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs);
+    std::tie(fBookmarksBarVisible, fInterfaceStyle, fVerticalTabs, fVerticalTabsCollapsed) = fShared->Read([](const Profile& profile) {
+        return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs, profile.verticalTabsCollapsed);
     });
     // A private window shows icons it already knows but writes none.
     fFavicons = std::make_unique<FaviconCache>(fShared->Path().parent_path() / "Favicons", !fPrivate);
@@ -1482,6 +1482,12 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     auto* view = new BMenu("View");
     fBookmarksBarItem = new BMenuItem("Hide Bookmarks Bar", new BMessage(kToggleBookmarksBar), 'B', B_SHIFT_KEY);
     view->AddItem(fBookmarksBarItem);
+#if SUMMIT_MODERN_WEBKIT
+    fVerticalTabsItem = new BMenuItem("Vertical Tabs", new BMessage(kToggleVerticalTabs), 'V', B_OPTION_KEY);
+    fCollapseTabsItem = new BMenuItem("Collapse Tab List", new BMessage(kCollapseVerticalTabs), 'B', B_OPTION_KEY);
+    view->AddItem(fVerticalTabsItem);
+    view->AddItem(fCollapseTabsItem);
+#endif
     view->AddSeparatorItem();
     AddItem(view, "Focus Address", kFocusAddress, 'L');
     AddItem(view, "Reload", kReload, 'R');
@@ -1671,6 +1677,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         return row;
     };
     fTabRow = actionRow("tab-row", fTabStrip, fTabActions);
+    fCollapseTabsButton = new BButton("collapse-tab-list", "Collapse", new BMessage(kCollapseVerticalTabs));
+    fCollapseTabsButton->Hide();
+    static_cast<BGroupView*>(fTabRow)->GroupLayout()->AddView(0, fCollapseTabsButton, 0);
     fBookmarksRow = actionRow("bookmarks-row", fBookmarksBar, fBookmarkActions);
 #else
     fTabRow = fTabStrip;
@@ -5116,8 +5125,8 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         for (auto& tab : fTabs)
             if (!ResponsiveUserAgent(tab.responsive)) tab.view->SetCustomUserAgent(NormalUserAgent(tab));
 #endif
-        const auto [bar, style, vertical] = fShared->Read([](const Profile& profile) {
-            return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs);
+        const auto [bar, style, vertical, collapsed] = fShared->Read([](const Profile& profile) {
+            return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs, profile.verticalTabsCollapsed);
         });
         if (bar != fBookmarksBarVisible) {
             fBookmarksBarVisible = bar;
@@ -5125,8 +5134,9 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
             else if (!bar && !fBookmarksRow->IsHidden(fBookmarksRow)) fBookmarksRow->Hide();
             fBookmarksBarItem->SetLabel(bar ? "Hide Bookmarks Bar" : "Show Bookmarks Bar");
         }
-        if (style != fInterfaceStyle || vertical != fVerticalTabs) {
+        if (style != fInterfaceStyle || vertical != fVerticalTabs || collapsed != fVerticalTabsCollapsed) {
             fVerticalTabs = vertical;
+            fVerticalTabsCollapsed = collapsed;
             fInterfaceStyle = style;
             ApplyInterfaceStyle();
             RefreshChrome();
@@ -5552,7 +5562,17 @@ void BrowserWindow::ApplyInterfaceStyle()
     fTabRow->RemoveSelf();
 #if SUMMIT_MODERN_WEBKIT
     const bool vertical = fVerticalTabs && !fPopup && fWebApp.empty();
-    fTabStrip->SetVertical(vertical);
+    const bool compact = vertical && fVerticalTabsCollapsed;
+    fVerticalTabsItem->SetEnabled(!fPopup && fWebApp.empty());
+    fVerticalTabsItem->SetMarked(vertical);
+    fCollapseTabsItem->SetEnabled(vertical);
+    fCollapseTabsItem->SetLabel(compact ? "Expand Tab List" : "Collapse Tab List");
+    fCollapseTabsButton->SetLabel(compact ? "Expand" : "Collapse");
+    fCollapseTabsButton->SetToolTip(fCollapseTabsItem->Label());
+    if (vertical && fCollapseTabsButton->IsHidden(fCollapseTabsButton)) fCollapseTabsButton->Show();
+    else if (!vertical && !fCollapseTabsButton->IsHidden(fCollapseTabsButton)) fCollapseTabsButton->Hide();
+    fTabStrip->SetVertical(vertical, compact);
+    fTabActions->GroupLayout()->SetOrientation(compact ? B_VERTICAL : B_HORIZONTAL);
     static_cast<BGroupView*>(fTabRow)->GroupLayout()->SetOrientation(vertical ? B_VERTICAL : B_HORIZONTAL);
     if (vertical) {
         fTabSplit->AddChild(0, fTabRow, 0.23f);
@@ -7787,6 +7807,16 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kToggleBookmarksBar: SetBookmarksBarVisible(!fBookmarksBarVisible); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kToggleVerticalTabs:
+        case kCollapseVerticalTabs:
+            fShared->Change([collapse = message->what == kCollapseVerticalTabs](Profile& profile) -> uint32 {
+                if (collapse) profile.verticalTabsCollapsed = !profile.verticalTabsCollapsed;
+                else profile.verticalTabs = !profile.verticalTabs;
+                return SharedProfile::kSettingsChanged;
+            }, BMessenger(this));
+            break;
+#endif
         case kEditBookmark: {
             int64 id = message->GetInt64("id", 0);
             if (!id && tab) id = fShared->Read([&](const Profile& profile) {

@@ -653,7 +653,7 @@ void BrowserWindow::sidebarChanged(WebKitWebView* view, const std::string& title
     }
     m_sidebarPage = new WebViewWidget(view, m_sidebar);
     static_cast<QVBoxLayout*>(m_sidebar->layout())->addWidget(m_sidebarPage, 1);
-    m_sidebar->show();
+    m_sidebar->setVisible(!m_fullscreenPage);
     const int total = m_sidebarSplitter->width();
     m_sidebarSplitter->setSizes({ 280, std::max(total - 280, 200) });
 }
