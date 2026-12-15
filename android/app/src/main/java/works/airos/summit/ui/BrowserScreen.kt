@@ -124,6 +124,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     if (browser.extensions.options != null) panel = Panel.Extensions
     // The Tor page's Tor Settings.
     browser.showTorSettings = { panel = Panel.Settings }
+    browser.showSyncAuthorization = { panel = Panel.Page }
   }
   var menuOpen by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf(false) }
@@ -134,7 +135,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   // What can cover the page in this composition; dialogs and the popup sheet are windows of their own. While the
   // toolbars slide the page's view runs under the bottom one: touches go through Compose then.
   val uncovered = panel == Panel.Page && !menuOpen && !editing && !browser.shieldPanel && tab != null && !tab.crashed &&
-    browser.contextMenu == null && browser.permissionPrompt == null && !barsMoving
+    browser.contextMenu == null && browser.permissionPrompt == null && !barsMoving && browser.savedDetails.pending == null
   SideEffect { browser.pageUncovered = uncovered }
 
   BackHandler(enabled = panel != Panel.Page || menuOpen || editing || browser.shieldPanel || tab?.canGoBack == true || tab != null) {
@@ -159,7 +160,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         // Settings detaches the page's SurfaceView. Reattach it at its previous size
         // before resizing it, so WPE updates the buffers as well as the page layout.
         var verticalTabs by remember { mutableStateOf(SummitCore.flag("verticalTabs")) }
-        LaunchedEffect(panel) {
+        LaunchedEffect(panel, browser.syncedSettings) {
           if (panel == Panel.Page) {
             val preference = SummitCore.flag("verticalTabs")
             if (preference != verticalTabs) {
@@ -253,6 +254,12 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           }
         }
         browser.permissionPrompt?.let { PermissionPromptDialog(browser, it) }
+        works.airos.summit.core.SignIns.pending?.let {
+          PasskeyDialog(browser, it, panel == Panel.Page && tab?.page?.engineHandle == it.view)
+        }
+        if (panel == Panel.Page && !editing && !menuOpen) {
+          SavedDetailsPrompt(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
+        }
         PrivacyReportHost(browser)
         browser.question?.let { question ->
           androidx.compose.material3.AlertDialog(
@@ -1236,7 +1243,7 @@ private fun FindBar(browser: Browser) {
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun IncognitoKeyboard(private: Boolean, content: @Composable () -> Unit) {
+internal fun IncognitoKeyboard(private: Boolean, content: @Composable () -> Unit) {
   // Always the same tree, so that switching between normal and private tabs keeps the fields and the page's view.
   val incognito by androidx.compose.runtime.rememberUpdatedState(private)
   androidx.compose.ui.platform.InterceptPlatformTextInput(

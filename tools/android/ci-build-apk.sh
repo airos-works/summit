@@ -82,6 +82,8 @@ for abi in "${ABIS[@]}"; do
     # Tor tabs' tor and lyrebird (#357), as lib*.so in the app's jniLibs.
     echo "== $abi: tor"
     "$ROOT/tools/android/build-tor.sh" "$abi"
+    echo "== $abi: sync"
+    "$ROOT/tools/android/build-sync.sh" "$abi"
 done
 
 echo "== APKs"

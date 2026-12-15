@@ -50,9 +50,16 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SUMMIT_FP_SITE
 file(READ "${SUMMIT_FP_SITES_FILE}" SUMMIT_FP_SITES)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/FingerprintingScriptSites.inc" "R\"summit(${SUMMIT_FP_SITES})summit\"\n")
 
-add_library(summit SHARED SummitCoreJni.cpp SummitExtensionsJni.cpp ScreenProjectionJni.cpp FingerprintingJni.cpp ContentBlockerJni.cpp TorJni.cpp PrivacyJni.cpp
+add_library(summit SHARED SummitCoreJni.cpp SyncJni.cpp SignInsJni.cpp SummitExtensionsJni.cpp ScreenProjectionJni.cpp FingerprintingJni.cpp ContentBlockerJni.cpp TorJni.cpp PrivacyJni.cpp
     PermissionsJni.cpp PrivacyReportJni.cpp OffTheRecordJni.cpp)
 target_include_directories(summit PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # android: AAssetManager, for the content blocker's built-in lists.
 target_link_libraries(summit PRIVATE summit_core summit_crypto summit_curl log android)
 target_link_options(summit PRIVATE "-Wl,-z,max-page-size=16384")
+
+# The WPE authenticator uses the engine's GVariant record format.
+add_library(summit_glib SHARED IMPORTED)
+set_target_properties(summit_glib PROPERTIES
+    IMPORTED_LOCATION "${SUMMIT_IMPORTED}/lib/${ANDROID_ABI}/libglib-2.0.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${SUMMIT_IMPORTED}/include/glib-2.0;${SUMMIT_IMPORTED}/lib/${ANDROID_ABI}/glib-2.0/include")
+target_link_libraries(summit PRIVATE summit_glib)

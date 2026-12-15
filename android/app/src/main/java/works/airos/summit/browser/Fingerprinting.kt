@@ -61,10 +61,17 @@ class Fingerprinting {
     private = null
   }
 
+  private val given = mutableSetOf<String>()
+  fun refreshPolicies() {
+    given.toList().forEach { applyShieldPolicy(it, -1) }
+    normal?.let(::give)
+  }
+
   private fun give(context: WebContext) {
     val policies = JSONArray(SummitCore.fingerprintingPolicies())
     for (i in 0 until policies.length()) {
       val entry = policies.getJSONArray(i)
+      if (entry.getString(0) != "*") given += entry.getString(0)
       FingerprintingNative.setSitePolicy(context.networkSessionHandle, entry.getString(0), entry.getInt(1))
     }
   }
@@ -81,6 +88,7 @@ class Fingerprinting {
 
   /** A site's policy from its shields (#346: shields down turn protection off there; -1 gives the default back). */
   fun applyShieldPolicy(site: String, value: Int) {
+    if (value >= 0) given += site else given -= site
     for (context in contexts()) FingerprintingNative.setSitePolicy(context.networkSessionHandle, site, value)
   }
 
@@ -128,7 +136,7 @@ class Fingerprinting {
     val answer = JSONObject(SummitCore.setFingerprintingSiteOff(url, off))
     val site = answer.optString("site").ifEmpty { return false }
     SummitCore.save()
-    for (context in contexts()) FingerprintingNative.setSitePolicy(context.networkSessionHandle, site, answer.getInt("value"))
+    applyShieldPolicy(site, answer.getInt("value"))
     return true
   }
 

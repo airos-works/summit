@@ -15,7 +15,16 @@ object SummitCore {
 
   @JvmStatic external fun browserProfiles(directory: String, add: ByteArray): String
   /** Opens <directory>/profile.json, restoring a backup when it is damaged. */
-  @JvmStatic external fun open(directory: String): String
+  @JvmStatic external fun open(directory: String, syncHelper: String): String
+  @JvmStatic external fun syncTick(): Int
+  @JvmStatic external fun savedSignIns(): String?
+  @JvmStatic external fun forgetSignIn(handle: Long): Boolean
+  @JvmStatic external fun detailScript(passwords: Boolean): ByteArray
+  @JvmStatic external fun offerDetails(url: ByteArray, secure: Boolean, passwords: Boolean, body: ByteArray): String?
+  @JvmStatic external fun answerDetails(id: Long, choice: Int, url: ByteArray, secure: Boolean): String?
+  @JvmStatic external fun syncAuthorization(): String?
+  @JvmStatic external fun syncPage(reset: Boolean): String?
+  @JvmStatic external fun syncPress(revision: Long, index: Int, values: Array<ByteArray>, confirmed: Boolean): Boolean
   /** Queues a snapshot. Wait for disk and report write errors at durability boundaries. */
   @JvmStatic external fun save(wait: Boolean = false): String
   @JvmStatic external fun recordClosedTab(url: String, title: String, index: Int)

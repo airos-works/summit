@@ -39,6 +39,16 @@ import works.airos.summit.core.SummitCore
 /** The settings air/OS Mobile's Settings page has; the values are the shared profile's. */
 @Composable
 fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
+  var signIns by remember { mutableStateOf(false) }
+  if (signIns) {
+    SavedSignInsScreen(browser) { signIns = false }
+    return
+  }
+  var sync by remember { mutableStateOf(false) }
+  if (sync) {
+    SyncScreen(browser) { sync = false }
+    return
+  }
   var filterLists by remember { mutableStateOf(false) }
   if (filterLists) {
     FilterListsScreen(browser.contentBlocker, onDone = { filterLists = false })
@@ -61,6 +71,13 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
       ProfileSettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      if (browser.selected?.private != true && browser.selected?.tor != true && !browser.showingPrivate) {
+        Row(Modifier.padding(horizontal = 8.dp)) {
+          TextButton(onClick = { sync = true }) { Text("Sync") }
+          TextButton(onClick = { signIns = true }) { Text("Saved sign-ins") }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      }
       Heading("Appearance")
       Toggle("Vertical tabs", "verticalTabs", "Show tabs on the left on tablets and unfolded screens.")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))

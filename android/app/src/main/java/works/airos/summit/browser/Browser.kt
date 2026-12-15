@@ -119,6 +119,7 @@ class Browser private constructor(private val appContext: Context) {
   private var scrollRun = 0
   private var scrollSettledAt = 0L
 
+  val savedDetails = SavedDetails(this)
   val downloads = Downloads(appContext)
   /** Summit's WebExtensions (the same engine code as air/OS's). */
   val extensions = works.airos.summit.extensions.Extensions(appContext, this)
@@ -184,7 +185,9 @@ class Browser private constructor(private val appContext: Context) {
         "Files of this kind can install or run programs, or open as web pages with access to your device's files.",
         "Open", "Cancel") { if (it) open() })
     }
-    val result = JSONObject(SummitCore.open(Profiles.directory(appContext).absolutePath))
+    works.airos.summit.core.SignIns.initialize(appContext)
+    val result = JSONObject(SummitCore.open(Profiles.directory(appContext).absolutePath,
+      appContext.applicationInfo.nativeLibraryDir + "/libsummit_rclone.so"))
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
     // Before the network process starts: it reads the file once (#480).
     UserCertificates.update(appContext)
@@ -253,6 +256,9 @@ class Browser private constructor(private val appContext: Context) {
   /** The app went to the background: save, and let go of pages after a while. */
   fun onBackground() {
     translation.background(true)
+    syncForeground = false
+    savedDetails.dismiss()
+    works.airos.summit.core.SignIns.cancel(visibleTab?.page?.engineHandle ?: 0)
     saveSession(wait = true)
     // Private tabs open with the device's unlock after Summit was left (#479).
     if (AndroidSettings.flag(appContext, AndroidSettings.LOCK_PRIVATE_TABS) && tabs.any { it.private } && !leftForResult &&
@@ -264,8 +270,37 @@ class Browser private constructor(private val appContext: Context) {
   /** Whether the device has a screen lock, which unlocks locked private tabs (#479). */
   fun deviceSecure(): Boolean = appContext.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
 
+  // One timer per profile. It runs only in the foreground or to finish
+  // applying an in-flight sync. No network or keyring call runs here.
+  private var syncForeground = false
+  var showSyncAuthorization: (() -> Unit)? = null
+  var syncedSettings by mutableStateOf(0L)
+    private set
+  private val syncPump = object : Runnable {
+    override fun run() {
+      val state = SummitCore.syncTick()
+      savedDetails.enabled(state ushr 12)
+      if (state and 1 != 0) {
+        syncedSettings++
+        contentBlocker.refreshPolicies()
+        fingerprinting.refreshPolicies()
+        hardened.refreshPolicies()
+        tabs.toList().forEach(::applySettings)
+      }
+      if (syncForeground) SummitCore.syncAuthorization()?.let { url ->
+        showSyncAuthorization?.invoke()
+        newTab(url, private = false)
+      }
+      if (state and 0x100 != 0) handler.postDelayed(this, 200)
+      else if (syncForeground) handler.postDelayed(this, 1500)
+    }
+  }
+
   fun onForeground() {
     translation.background(false)
+    syncForeground = true
+    handler.removeCallbacks(syncPump)
+    handler.post(syncPump)
     handler.removeCallbacks(backgroundDiscard)
     // Or once Summit was away longer than Settings › Lock private tabs says (#345).
     if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
@@ -495,6 +530,8 @@ class Browser private constructor(private val appContext: Context) {
     val tab = Tab(nextId++, source.private, target, tor = source.tor, container = source.container)
     tab.desktopSite = source.desktopSite
     tab.extensionWindow = source.extensionWindow
+    savedDetails.dismiss()
+    works.airos.summit.core.SignIns.cancel(source.page?.engineHandle ?: 0)
     showToolbars()
     preview = tab
     show(tab)
@@ -535,6 +572,7 @@ class Browser private constructor(private val appContext: Context) {
     if (previous !== tab) {
       previous?.let { capturePicture(it) }
       tab.selectionOrder = ++selectionOrder
+      savedDetails.dismiss()
       selected = tab
       showingPrivate = tab.private
     }
@@ -768,6 +806,8 @@ class Browser private constructor(private val appContext: Context) {
     contentBlocker.attachEmbeds(tab, page)
     // Login forms go to the device's autofill service (#487); private and Tor tabs are filled but never saved.
     page.enableAutofill(!tab.private && !tab.tor)
+    savedDetails.attach(tab, page)
+    if (!tab.private && !tab.tor && !tab.extensionPage) works.airos.summit.core.SignIns.attach(page.engineHandle, deviceSecure())
     page.setScrollListener { _, y -> pageScrolled(tab, y) }
     // From its first layout the page knows what the toolbars cover.
     giveCover(page)
@@ -776,6 +816,8 @@ class Browser private constructor(private val appContext: Context) {
         translation.invalidate(tab)
         offTheRecord.navigationStarted(tab, url)
         tab.awaitingResponse = url.startsWith("https://")
+        if (tab === visibleTab) savedDetails.pageStarted()
+        works.airos.summit.core.SignIns.cancel(page.engineHandle)
         if (pickingElement === tab) pickingElement = null
         if (tab === selected) showToolbars()
         pictures.invalidate(tab)
@@ -1313,9 +1355,11 @@ class Browser private constructor(private val appContext: Context) {
 
   private fun destroyPage(tab: Tab, keepState: Boolean) {
     translation.invalidate(tab)
+    if (savedDetails.pending?.tab === tab) savedDetails.dismiss()
     pictures.invalidate(tab, keepPicture = keepState)
     if (!keepState) tab.placeholder?.let { tab.placeholder = null; it.destroy() }
     val page = tab.page ?: return
+    works.airos.summit.core.SignIns.cancel(page.engineHandle)
     permissionPrompts.removeAll { it.tab === tab }
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
     tab.stoppedRequests = 0

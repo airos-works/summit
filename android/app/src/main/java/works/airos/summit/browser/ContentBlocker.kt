@@ -124,6 +124,18 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
   // is forgotten there.
   private fun raised(policy: String, value: Int) = if (policy == "content-blocker" && value == 2) 2 else -1
 
+  // Sites removed on another device must also lose their overrides in
+  // existing sessions. The private-session rules in giveSitePolicies apply.
+  private val given = mutableSetOf<Pair<String, String>>()
+  fun refreshPolicies() {
+    if (!running) return
+    ContentBlockerNative.setLevel(level())
+    for (session in sessions.keys) for ((policy, site) in given)
+      ContentBlockerNative.setSessionSitePolicy(session, policy, site, -1)
+    given.clear()
+    for ((session, raiseOnly) in sessions) giveSitePolicies(session, raiseOnly)
+  }
+
   /** The default level and every site's choices for a session, as air/OS's GiveCrossSiteSettings gives them. */
   private fun giveSitePolicies(session: Long, raiseOnly: Boolean) {
     ContentBlockerNative.setSessionSitePolicy(session, "content-blocker", "*", levelValue(level()))
@@ -133,6 +145,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       val policy = entry.getString(1)
       // Fingerprinting's are given by Fingerprinting (core SitePolicies covers the shields).
       if (policy == "fingerprinting" || policy == "hardened") continue
+      given += policy to entry.getString(0)
       val value = if (raiseOnly) raised(policy, entry.getInt(2)) else entry.getInt(2)
       if (value >= 0) ContentBlockerNative.setSessionSitePolicy(session, policy, entry.getString(0), value)
     }
@@ -159,6 +172,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       else if (entry.getString(0) == "hardened") browser.hardened.applyShieldPolicy(site, entry.getInt(1))
       else for ((session, raiseOnly) in sessions) {
         val policy = entry.getString(0)
+        if (entry.getInt(1) >= 0) given += policy to site else given -= policy to site
         ContentBlockerNative.setSessionSitePolicy(session, policy, site, if (raiseOnly) raised(policy, entry.getInt(1)) else entry.getInt(1))
       }
     }

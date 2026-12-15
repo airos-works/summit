@@ -4,6 +4,7 @@
 // resolution, search engines, type-ahead and user agents. Kotlin calls the
 // static natives of works.airos.summit.core.SummitCore; structured results are
 // JSON strings.
+#include "SyncJni.h"
 #include "core/Address.h"
 #include "core/BrowserProfiles.h"
 #include "core/TabSelection.h"
@@ -125,7 +126,7 @@ SUMMIT_JNI(jstring, browserProfiles)(JNIEnv* env, jclass, jstring directory, jby
 
 // Opens (or restores from its backups) <dir>/profile.json. Returns JSON
 // {"error": "...", "restoredFrom": "...", "writable": bool}.
-SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory)
+SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper)
 {
     std::lock_guard lock(gLock);
     std::filesystem::path dir = ToString(env, directory);
@@ -136,6 +137,7 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory)
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(gProfilePath);
     gProfile = std::move(load.profile);
     gWritable = load.writable;
+    summit::android::OpenSync(env, gProfilePath, ToString(env, helper), gWritable && load.error.empty());
     gOpen = true;
     summit::SetSearchEngine(gProfile.searchEngine, gProfile.searchEngineFallback);
     json result = {{"error", load.error}, {"restoredFrom", load.restoredFrom.string()}, {"writable", load.writable}};

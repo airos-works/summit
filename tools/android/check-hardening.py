@@ -68,7 +68,7 @@ def main():
     args = parser.parse_args()
     os.environ["LC_ALL"] = "C"
     errors = list(check_manifest(args.apk))
-    required = {f"lib/{args.abi}/{name}" for name in BRANCH_PROTECTED | FORTIFIED | {"libZ.so"}}
+    required = {f"lib/{args.abi}/{name}" for name in BRANCH_PROTECTED | FORTIFIED | {"libZ.so", "libsummit_rclone.so"}}
     with zipfile.ZipFile(args.apk) as apk, tempfile.TemporaryDirectory() as directory:
         for name in sorted(required.difference(apk.namelist())):
             errors.append(f"missing {name}")

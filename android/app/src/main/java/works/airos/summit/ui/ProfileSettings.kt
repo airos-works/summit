@@ -84,7 +84,7 @@ fun ProfileSettings(browser: Browser) {
       TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Manage") }
     }
     if (show) {
-      Text("Profiles have separate tabs, history, bookmarks, extensions and site data.", style = MaterialTheme.typography.bodySmall)
+      Text("Profiles have separate tabs, history, bookmarks, extensions, site data, saved sign-ins and sync connections.", style = MaterialTheme.typography.bodySmall)
       for (id in profiles.keys()) {
         if (id != active) TextButton(onClick = { selected = id }) { Text("Switch to ${profiles.getString(id)}") }
       }

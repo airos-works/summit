@@ -28,6 +28,11 @@ class Hardened {
     contexts -= context
   }
 
+  fun refreshPolicies() {
+    given.toList().forEach { applyShieldPolicy(it, -1) }
+    contexts.forEach(::give)
+  }
+
   private fun give(context: WebContext) {
     FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "*", if (mode() == "chosen") -1 else 1)
     val policies = JSONArray(SummitCore.shieldPolicies())

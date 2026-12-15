@@ -1,0 +1,226 @@
+// WPE calls the store on the authenticator thread and sends questions to
+// the activity on the main thread. The sync worker uses the same store.
+#include "SignInsJni.h"
+#include "wpe/PasskeyRecord.h"
+
+#include <atomic>
+#include <dlfcn.h>
+#include <memory>
+
+namespace summit::android {
+namespace {
+using namespace sync;
+JavaVM* gVM = nullptr;
+jclass gBridge = nullptr;
+jmethodID gProtect = nullptr, gRequest = nullptr;
+std::shared_ptr<LocalSignIns> gSignIns;
+std::atomic<bool> gBackingUp {false};
+
+struct Env {
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    Env()
+    {
+        if (gVM && gVM->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED)
+            attached = gVM->AttachCurrentThread(&env, nullptr) == JNI_OK;
+    }
+    ~Env()
+    {
+        if (attached) gVM->DetachCurrentThread();
+    }
+};
+
+bool Protect(bool seal, std::string_view in, std::string& out)
+{
+    Env thread;
+    auto* env = thread.env;
+    if (!env || env->ExceptionCheck()) return false;
+    auto bytes = env->NewByteArray(static_cast<jsize>(in.size()));
+    bool ok = false;
+    if (bytes) {
+        env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(in.size()), reinterpret_cast<const jbyte*>(in.data()));
+        auto data = static_cast<jbyteArray>(env->CallStaticObjectMethod(gBridge, gProtect, static_cast<jboolean>(seal), bytes));
+        env->DeleteLocalRef(bytes);
+        if (data && !env->ExceptionCheck()) {
+            const auto size = env->GetArrayLength(data);
+            if (size > 0) {
+                out.resize(size);
+                env->GetByteArrayRegion(data, 0, size, reinterpret_cast<jbyte*>(out.data()));
+                if (!seal) {
+                    const jbyte zero[4096] {};
+                    for (jsize at = 0; at < size; at += 4096)
+                        env->SetByteArrayRegion(data, at, std::min<jsize>(size - at, 4096), zero);
+                }
+                ok = true;
+            }
+            env->DeleteLocalRef(data);
+        }
+    }
+    if (!env->ExceptionCheck()) return ok;
+    env->ExceptionClear();
+    return false;
+}
+
+gboolean List(const char*, GPtrArray* sites, GPtrArray* ids, GPtrArray* records, gpointer context)
+{
+    std::vector<LocalPasskey> keys;
+    if (!static_cast<LocalSignIns*>(context)->List(keys)) return FALSE;
+    for (auto& item : keys) {
+        g_autoptr(GVariant) fields = g_variant_ref_sink(wpe::EncodePasskey(item.data, item.eligible, item.backedUp));
+        g_ptr_array_add(sites, g_strdup(item.data.site.c_str()));
+        g_ptr_array_add(ids, g_strdup(Hex(item.data.id).c_str()));
+        g_ptr_array_add(records, g_variant_get_data_as_bytes(fields));
+        Erase(item.data.key);
+        Erase(item.data.prf);
+        Erase(item.data.blob);
+    }
+    return TRUE;
+}
+
+gboolean Add(const char*, const char* site, const char* id, GBytes* bytes, gpointer context)
+{
+    if (!site || !id || !bytes) return FALSE;
+    g_autoptr(GVariant) fields = g_variant_ref_sink(g_variant_new_from_bytes(G_VARIANT_TYPE_VARDICT, bytes, FALSE));
+    LocalPasskey item;
+    if (!wpe::DecodePasskey(fields, site, id, item.data)) return FALSE;
+    item.eligible = wpe::Flag(fields, "backup_eligible");
+    item.backedUp = wpe::Flag(fields, "backed_up");
+    return static_cast<LocalSignIns*>(context)->Put(item);
+}
+
+gboolean Remove(const char*, const char* site, const char* id, gpointer context)
+{
+    if (!site || !id || !IsHex(id, 32)) return FALSE;
+    std::string binary;
+    for (size_t i = 0; i < 32; i += 2) {
+        auto nibble = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+        binary.push_back(static_cast<char>(nibble(id[i]) * 16 + nibble(id[i + 1])));
+    }
+    return static_cast<LocalSignIns*>(context)->Remove(site, binary);
+}
+
+struct Store {
+    decltype(&List) list;
+    decltype(&Add) add;
+    decltype(&Remove) remove;
+};
+using Handler = void (*)(void*, const char*, GVariant*, gpointer);
+
+struct Engine {
+    void (*store)(const Store*, gpointer) = nullptr;
+    void (*handler)(void*, Handler, gpointer, GDestroyNotify) = nullptr;
+    void (*answer)(guint64, gint, gboolean) = nullptr;
+    void (*verifies)(gboolean) = nullptr;
+    void (*backup)(int) = nullptr;
+    Engine()
+    {
+        void* wk = dlopen("libWPEWebKit-2.0.so", RTLD_NOW | RTLD_NOLOAD);
+        if (!wk) return;
+        store = reinterpret_cast<decltype(store)>(dlsym(wk, "webkit_summit_passkeys_set_store"));
+        handler = reinterpret_cast<decltype(handler)>(dlsym(wk, "webkit_summit_web_view_set_passkey_handler"));
+        answer = reinterpret_cast<decltype(answer)>(dlsym(wk, "webkit_summit_passkey_answer"));
+        verifies = reinterpret_cast<decltype(verifies)>(dlsym(wk, "webkit_summit_passkeys_set_verifies_users"));
+        backup = reinterpret_cast<decltype(backup)>(dlsym(wk, "webkit_summit_passkeys_set_backup_enabled"));
+    }
+    explicit operator bool() const { return store && handler && answer && verifies && backup; }
+};
+
+const Engine& WebKit()
+{
+    static Engine engine;
+    return engine;
+}
+
+std::string Text(GVariant* message, const char* name)
+{
+    const char* value = "";
+    g_variant_lookup(message, name, "&s", &value);
+    return value;
+}
+
+void Request(void* view, const char* kind, GVariant* message, gpointer)
+{
+    if (!kind || std::string_view(kind) != "request" || !Text(message, "security_key_state").empty()) return;
+    guint64 id = 0;
+    if (!g_variant_lookup(message, "identifier", "t", &id) || !id) return;
+    auto flag = [&](const char* name) { return wpe::Flag(message, name); };
+    const bool withdrawn = flag("withdrawn");
+    const bool create = flag("create");
+    Json accounts = Json::array();
+    g_autoptr(GVariant) entries = g_variant_lookup_value(message, "account_name", nullptr);
+    if (entries && g_variant_is_of_type(entries, G_VARIANT_TYPE_STRING)) accounts.push_back(Text(message, "account_name"));
+    else if (entries && g_variant_is_of_type(entries, G_VARIANT_TYPE_STRING_ARRAY)) {
+        GVariantIter it;
+        g_variant_iter_init(&it, entries);
+        const char* name = nullptr;
+        while (g_variant_iter_loop(&it, "&s", &name)) accounts.push_back(name);
+    }
+    // Do not attempt silent registrations, remote keys or delegated
+    // cross-site use. Conditional requests await an explicit user action.
+    const auto origin = Text(message, "origin"), top = Text(message, "top_origin");
+    const bool available = (!create && !accounts.empty()) || (create && !flag("exists") && flag("platform"));
+    Json event {{"withdrawn", withdrawn}, {"create", create}, {"allowed", available && !flag("conditional")
+            && (top.empty() || top == origin)}, {"accounts", accounts}, {"user", Text(message, "user_name")},
+        {"origin", origin}, {"site", Text(message, "rp_id")}, {"replaces", flag("replaces")}, {"backup", gBackingUp.load()}};
+    Env thread;
+    if (!thread.env) {
+        if (!withdrawn) WebKit().answer(id, -1, FALSE);
+        return;
+    }
+    auto* env = thread.env;
+    jstring json = env->NewStringUTF(event.dump(-1, ' ', true).c_str());
+    if (json) {
+        env->CallStaticVoidMethod(gBridge, gRequest, reinterpret_cast<jlong>(view), static_cast<jlong>(id), json);
+        env->DeleteLocalRef(json);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        if (!withdrawn) WebKit().answer(id, -1, FALSE);
+    }
+}
+}
+
+void InstallSignIns(JNIEnv* env, const std::filesystem::path& directory, sync::Stores& stores)
+{
+    if (!gBridge) {
+        env->GetJavaVM(&gVM);
+        jclass local = env->FindClass("works/airos/summit/core/SignIns");
+        gBridge = static_cast<jclass>(env->NewGlobalRef(local));
+        env->DeleteLocalRef(local);
+        gProtect = env->GetStaticMethodID(gBridge, "protect", "(Z[B)[B");
+        gRequest = env->GetStaticMethodID(gBridge, "request", "(JJLjava/lang/String;)V");
+    }
+    auto store = std::make_shared<LocalSignIns>(directory / "sign-ins.bin", Protect);
+    stores.available |= Logins;
+    stores.read = [store](uint32_t groups, Secrets& out) { return store->Read(groups, out); };
+    stores.save = [store](uint32_t groups, const Secrets& before, const Secrets& after) {
+        return store->Replace(groups, before, after);
+    };
+    if (WebKit()) {
+        static const Store hooks {List, Add, Remove};
+        WebKit().store(&hooks, store.get());
+        stores.available |= Passkeys;
+        stores.enablePasskeyBackup = [](bool on) {
+            gBackingUp = on;
+            WebKit().backup(on);
+        };
+    }
+    gSignIns = std::move(store);
+}
+
+std::shared_ptr<LocalSignIns> SignIns() { return gSignIns; }
+
+#define SIGNIN_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_core_SignIns_##name
+
+SIGNIN_JNI(void, attach)(JNIEnv*, jclass, jlong view, jboolean secure)
+{
+    if (!view || !gSignIns || !WebKit()) return;
+    WebKit().verifies(secure);
+    WebKit().handler(reinterpret_cast<void*>(view), Request, nullptr, nullptr);
+}
+
+SIGNIN_JNI(void, answer)(JNIEnv*, jclass, jlong id, jint account, jboolean verified)
+{
+    if (WebKit()) WebKit().answer(id, account, verified);
+}
+} // namespace summit::android
