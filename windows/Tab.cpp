@@ -1,0 +1,275 @@
+#include "Browser.h"
+#include "core/UserAgent.h"
+#include "core/ContentBlockerService.h"
+#include "core/Zoom.h"
+#include <WebKit/WKErrorRef.h>
+#include <WebKit/WKFrameInfoRef.h>
+#include <WebKit/WKFramePolicyListener.h>
+#include <WebKit/WKNavigationActionRef.h>
+#include <WebKit/WKNavigationResponseRef.h>
+#include <WebKit/WKURL.h>
+#include <WebKit/WKURLResponse.h>
+#include <curl/curl.h>
+
+extern "C" __declspec(dllimport) void WKSummitUsePolicy(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+
+namespace summit::win {
+static Tab& from(const void* info)
+{
+    return *static_cast<Tab*>(const_cast<void*>(info));
+}
+
+Tab::Tab(Window& owner, PageRecord data)
+    : window(owner), record(std::move(data))
+{
+}
+
+Tab::~Tab()
+{
+    release();
+}
+
+void Tab::release()
+{
+    if (!page) return;
+    WKPageSetPageStateClient(page, nullptr);
+    WKPageSetPageNavigationClient(page, nullptr);
+    WKPageSetPageUIClient(page, nullptr);
+    WKViewSetFullScreenCallback(view.get(), nullptr, nullptr);
+    WKViewSetIsInWindow(view.get(), false);
+    // The child window's procedure stores a raw WebView pointer. Destroy
+    // the HWND (which closes its page) while that view is still alive.
+    if (child && IsWindow(child)) DestroyWindow(child);
+    else WKPageClose(page);
+    page = nullptr;
+    child = nullptr;
+    view.reset();
+}
+
+void Tab::create(WKPageConfigurationRef popup)
+{
+    if (view) return;
+    auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode);
+    view = adopt(WKViewCreate(window.pageRect, popup ? popup : config.get(), window.hwnd));
+    child = WKViewGetWindow(view.get());
+    page = WKViewGetPage(view.get());
+    WKViewSetFullScreenCallback(view.get(), [](bool enter, const void* info) {
+        auto& tab = from(info);
+        return tab.window.pageFullscreen(tab, enter);
+    }, this);
+    applyUserAgent();
+    WKPageSetCustomBackingScaleFactor(page, window.dpi / 96.);
+    WKPageNavigationClientV3 nav {};
+    nav.base = { 3, this };
+    nav.decidePolicyForNavigationAction = [](WKPageRef sender, WKNavigationActionRef action,
+        WKFramePolicyListenerRef listener, WKTypeRef, const void*) {
+        if (WKNavigationActionShouldPerformDownload(action))
+            WKFramePolicyListenerDownload(listener);
+        else WKSummitUsePolicy(sender, action, listener);
+    };
+    nav.decidePolicyForNavigationResponse = [](WKPageRef, WKNavigationResponseRef response,
+        WKFramePolicyListenerRef listener, WKTypeRef, const void*) {
+        auto frame = adopt(WKNavigationResponseCopyFrameInfo(response));
+        auto reply = adopt(WKNavigationResponseCopyResponse(response));
+        if (WKURLResponseIsAttachment(reply.get())
+            || (!WKNavigationResponseCanShowMIMEType(response) && WKFrameInfoGetIsMainFrame(frame.get())))
+            WKFramePolicyListenerDownload(listener);
+        else WKFramePolicyListenerUse(listener);
+    };
+    nav.didStartProvisionalNavigation = [](WKPageRef, WKNavigationRef, WKTypeRef, const void* info) {
+        ContentBlockerService::Shared().PageLoadStarted();
+        auto& tab = from(info);
+        if (tab.window.fullscreenTab == &tab) tab.window.toggleFullscreen();
+        tab.loading = true;
+        tab.awaitingTitle.clear();
+        tab.failed = false;
+        tab.error.clear();
+        tab.changed();
+    };
+    nav.didCommitNavigation = [](WKPageRef, WKNavigationRef, WKTypeRef, const void* info) {
+        from(info).committed();
+    };
+    nav.didFinishNavigation = [](WKPageRef, WKNavigationRef, WKTypeRef, const void* info) {
+        from(info).finished();
+    };
+    nav.didFailNavigation = nav.didFailProvisionalNavigation =
+        [](WKPageRef, WKNavigationRef, WKErrorRef error, WKTypeRef, const void* info) {
+            from(info).fail(error);
+        };
+    nav.webProcessDidTerminate = [](WKPageRef, WKProcessTerminationReason, const void* info) {
+        from(info).fail(nullptr);
+    };
+    nav.navigationActionDidBecomeDownload = [](WKPageRef, WKNavigationActionRef, WKDownloadRef download, const void*) {
+        startDownload(download);
+    };
+    nav.navigationResponseDidBecomeDownload = [](WKPageRef, WKNavigationResponseRef, WKDownloadRef download, const void*) {
+        startDownload(download);
+    };
+    nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void*) { startDownload(download); };
+    WKPageSetPageNavigationClient(page, &nav.base);
+
+    WKPageUIClientV13 ui {};
+    ui.base = { 13, this };
+    ui.close = [](WKPageRef, const void* info) {
+        PostMessageW(from(info).window.hwnd, closePage, 0, reinterpret_cast<LPARAM>(info));
+    };
+    ui.createNewPage = [](WKPageRef, WKPageConfigurationRef config, WKNavigationActionRef action,
+        WKWindowFeaturesRef, const void* info) -> WKPageRef {
+        auto& window = from(info).window;
+        if (window.closing) return nullptr;
+        window.open({}, true, config);
+        auto popup = window.tab()->page;
+        WKRetain(popup);
+        return popup;
+    };
+    ui.getWindowFrame = [](WKPageRef, const void* info) {
+        RECT rect {};
+        GetWindowRect(from(info).window.hwnd, &rect);
+        return WKRectMake(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    };
+    configureDialogs(ui);
+    WKPageSetPageUIClient(page, &ui.base);
+
+    WKPageStateClientV0 state {};
+    state.base = { 0, this };
+    state.didChangeTitle = [](const void* info) {
+        auto& tab = from(info);
+        tab.record.title = DisplayText(utf8(string(adopt(WKPageCopyTitle(tab.page)).get())), 512);
+        tab.changed();
+        if (tab.window.privateMode) return;
+        // WebKit can report a title after a short load has finished.
+        if (!tab.awaitingTitle.empty() && tab.record.url == tab.awaitingTitle
+            && !tab.record.title.empty() && tab.record.title != tab.record.url) {
+            tab.awaitingTitle.clear();
+            for (auto& visit : tab.window.app.profile.history) {
+                if (visit.url != tab.record.url) continue;
+                if (visit.title.empty() || visit.title == visit.url)
+                    visit.title = tab.record.title;
+                break;
+            }
+        }
+        tab.window.app.schedule();
+    };
+    state.didChangeActiveURL = [](const void* info) {
+        auto& tab = from(info);
+        auto value = urlString(adopt(WKPageCopyActiveURL(tab.page)).get());
+        if (!value.empty() && !tab.failed) tab.record.url = std::move(value);
+        tab.changed();
+    };
+    state.didChangeEstimatedProgress = [](const void* info) {
+        auto& tab = from(info);
+        tab.progress = WKPageGetEstimatedProgress(tab.page);
+        tab.changed();
+    };
+    state.didChangeCanGoBack = state.didChangeCanGoForward = [](const void* info) { from(info).changed(); };
+    WKPageSetPageStateClient(page, &state.base);
+    show(window.tab() == this && !window.minimized);
+}
+
+void Tab::navigate(std::string url)
+{
+    if (url.empty() || url == "summit:home") {
+        release();
+        record = {};
+        loading = failed = false;
+        error.clear();
+        window.invalidate();
+        window.focusAddress();
+        return;
+    }
+    record = { std::move(url) };
+    failed = false;
+    error.clear();
+    loading = true;
+    progress = 0;
+    create();
+    show(true);
+    auto target = adopt(WKURLCreateWithUTF8CString(record.url.c_str()));
+    WKPageLoadURL(page, target.get());
+    changed();
+}
+
+void Tab::show(bool visible)
+{
+    if (!view) return;
+    visible = visible && !failed;
+    WKViewSetIsInWindow(view.get(), visible);
+    if (visible) resized(window.pageRect);
+    ShowWindow(child, visible ? SW_SHOWNA : SW_HIDE);
+}
+
+void Tab::resized(RECT r)
+{
+    if (child) SetWindowPos(child, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+        SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void Tab::applyUserAgent()
+{
+    if (!page) return;
+    const auto& preset = FindUserAgentPreset(window.app.profile.userAgent);
+    WKPageSetCustomUserAgent(page, wkString(wide(preset.agent)).get());
+}
+
+void Tab::setZoom(double value)
+{
+    if (!page) return;
+    zoom = std::clamp(value, kMinimumZoom, kMaximumZoom);
+    WKPageSetPageZoomFactor(page, zoom);
+}
+
+void Tab::changed()
+{
+    if (window.closing || window.pendingRefresh) return;
+    window.pendingRefresh = true;
+    PostMessageW(window.hwnd, refreshPage, 0, 0);
+}
+
+void Tab::committed()
+{
+    auto url = urlString(adopt(WKPageCopyActiveURL(page)).get());
+    if (!url.empty()) record.url = std::move(url);
+    auto& profile = window.app.profile;
+    auto it = profile.siteZoom.find(ZoomKey(record.url));
+    setZoom(it == profile.siteZoom.end() ? 1. : it->second);
+    changed();
+}
+
+void Tab::finished()
+{
+    loading = false;
+    progress = 1;
+    if (!failed && !window.privateMode) {
+        if (window.app.profile.Visit(record) && (record.title.empty() || record.title == record.url))
+            awaitingTitle = record.url;
+        window.app.schedule();
+    }
+    changed();
+}
+
+void Tab::fail(WKErrorRef reason)
+{
+    if (window.fullscreenTab == this) window.pageFullscreen(*this, false);
+    loading = false;
+    if (reason) {
+        auto code = WKErrorGetErrorCode(reason);
+        if (code == kWKErrorCodeCancelled || code == kWKErrorCodeFrameLoadInterruptedByPolicyChange) {
+            changed();
+            return;
+        }
+        if (code == CURLE_PEER_FAILED_VERIFICATION
+            && string(adopt(WKErrorCopyDomain(reason)).get()) == L"CurlErrorDomain")
+            error = L"Summit couldn’t verify the website’s certificate. Check your clock and the address.";
+        else
+            error = string(adopt(WKErrorCopyLocalizedDescription(reason)).get());
+        auto url = urlString(adopt(WKErrorCopyFailingURL(reason)).get());
+        if (!url.empty()) record.url = url;
+    } else error = L"The web process stopped. Reload to try again.";
+    if (error.empty()) error = L"Check the address and your internet connection.";
+    failed = true;
+    record.title = "Page unavailable";
+    show(false);
+    if (window.tab() == this) window.invalidate();
+    changed();
+}
+}

@@ -1,0 +1,134 @@
+/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
+// Run with a short local clip. A requested hardware backend must actually
+// deliver GPU frames, even though the browser normally falls back quietly.
+#include "SummitDecoder.h"
+#include <windows.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <string_view>
+
+using namespace SummitMedia;
+
+// Exported by JavaScriptCore. Exercise the same periodic query as the
+// web process without importing the engine's private configuration headers.
+namespace WTF {
+__declspec(dllimport) size_t memoryFootprint();
+}
+
+static double cpuTime()
+{
+    FILETIME start, exit, kernel, user;
+    GetProcessTimes(GetCurrentProcess(), &start, &exit, &kernel, &user);
+    auto ticks = [](FILETIME t) { return uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime; };
+    return (ticks(kernel) + ticks(user)) / 1e7;
+}
+
+static int measure(std::vector<uint8_t>& bytes, std::string_view required, VideoDevice& device)
+{
+    MemoryInput reader;
+    auto* format = reader.open(bytes);
+    if (!format)
+        return 3;
+    int index = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (index < 0)
+        return 4;
+    auto* stream = format->streams[index];
+    using Clock = std::chrono::steady_clock;
+    const auto opening = Clock::now();
+    Decoder decoder;
+    if (decoder.open(*stream->codecpar, stream->time_base, required == "software" ? nullptr : &device) < 0)
+        return 5;
+    auto release = [](AVPacket* p) { av_packet_free(&p); };
+    std::unique_ptr<AVPacket, decltype(release)> packet(av_packet_alloc(), release);
+    std::vector<uint8_t> output;
+    unsigned count = 0;
+    uint64_t checksum = 0;
+    const char* backend = "";
+    const auto start = Clock::now();
+    double firstMs = 0;
+    Clock::duration conversion { };
+    double cpu = cpuTime();
+    while (true) {
+        av_packet_unref(packet.get());
+        int result = av_read_frame(format, packet.get());
+        bool drain = result == AVERROR_EOF;
+        if (!drain && result < 0)
+            return 6;
+        if (!drain && packet->stream_index != index)
+            continue;
+        if (decoder.send(drain ? nullptr : packet.get()) < 0)
+            return 7;
+        while (!(result = decoder.receive())) {
+            backend = decoder.backend();
+            if (!required.empty() && required != backend) {
+                std::fprintf(stderr, "Expected %s, decoded with %s\n", required.data(), backend);
+                return 8;
+            }
+            auto& frame = decoder.frame();
+            if (frame.width <= 0 || frame.height <= 0 || int64_t(frame.width) * frame.height > Decoder::maxPixels)
+                return 9;
+            output.resize(4ull * frame.width * frame.height);
+            auto before = Clock::now();
+            if (!decoder.copyBGRA(output))
+                return 10;
+            conversion += Clock::now() - before;
+            if (!count)
+                firstMs = std::chrono::duration<double, std::milli>(Clock::now() - opening).count();
+            for (size_t i = 0; i < output.size(); i += 4096)
+                checksum += output[i] + output[i + 1] + output[i + 2];
+            ++count;
+        }
+        if (result != AVERROR(EAGAIN) && result != AVERROR_EOF)
+            return 11;
+        if (drain)
+            break;
+    }
+    double elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+    std::printf("%s %s %dx%d: %u frames, %.3fs, %.1f fps, %.3fs CPU, %.1fms to first frame, %.1fms readback+conversion/frame, sampled RGB sum %llu\n",
+        decoder.codecName(), backend, stream->codecpar->width, stream->codecpar->height, count,
+        elapsed, count / elapsed, cpuTime() - cpu, firstMs,
+        std::chrono::duration<double, std::milli>(conversion).count() / (count ? count : 1),
+        static_cast<unsigned long long>(checksum));
+    // Keep the device and surfaces alive while sampling. The old page
+    // walk stalled playback for up to a second with a CUDA context open.
+    // Exclude this diagnostic from throughput and CPU time.
+    auto query = Clock::now();
+    auto bytesResident = WTF::memoryFootprint();
+    auto latency = std::chrono::duration<double, std::milli>(Clock::now() - query);
+    std::printf("Private working set %zu KiB in %.3f ms\n", bytesResident / 1024, latency.count());
+    return count && checksum && bytesResident ? 0 : 12;
+}
+
+int main(int argc, char** argv)
+{
+    bool repeat = argc > 2 && !std::strcmp(argv[argc - 1], "--repeat");
+    if (repeat)
+        --argc;
+    if (argc < 2 || argc > 3) {
+        std::fprintf(stderr, "Usage: DecoderBench.exe clip [NVDEC|D3D11VA|software] [--repeat]\n");
+        return 2;
+    }
+    std::string_view required = argc == 3 ? argv[2] : "";
+    if (required == "NVDEC")
+        _putenv_s("SUMMIT_VIDEO_DECODER", "nvdec");
+    else if (required == "D3D11VA")
+        _putenv_s("SUMMIT_VIDEO_DECODER", "d3d11va");
+    else if (!required.empty() && required != "software")
+        return 2;
+    std::ifstream input(argv[1], std::ios::binary | std::ios::ate);
+    auto size = input.tellg();
+    if (size <= 0 || size > 512 * 1024 * 1024)
+        return 2;
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
+    if (!input.seekg(0).read(reinterpret_cast<char*>(bytes.data()), size))
+        return 2;
+    VideoDevice device;
+    int result = measure(bytes, required, device);
+    if (repeat && !result)
+        result = measure(bytes, required, device);
+    return result;
+}

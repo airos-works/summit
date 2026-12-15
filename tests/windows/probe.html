@@ -1,0 +1,251 @@
+<!doctype html>
+<meta charset="UTF-8">
+<title>Summit · Windows smoke test</title>
+<style>
+body{font:16px/1.45 "Segoe UI",sans-serif;margin:24px;color:#203346;background:#eef2f5}
+main{display:grid;grid-template-columns:minmax(19em,1fr) 1fr;gap:20px}
+video{width:100%;aspect-ratio:16/9;background:#152132}button{padding:8px 14px;margin:4px}
+pre{font:14px/1.5 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<h1>Summit Windows</h1>
+<main><section><video muted controls playsinline></video><div id="tests"></div></section><pre></pre></main>
+<script>
+'use strict';
+const video = document.querySelector('video'), log = document.querySelector('pre');
+const query = new URLSearchParams(location.search);
+const run = query.get('run') || String(Date.now());
+function report(test, value) {
+    log.textContent += test + ' ' + JSON.stringify(value) + '\n';
+    fetch('/result', {method:'POST', body: JSON.stringify({run, test, value})}).catch(()=>{});
+}
+addEventListener('error', e => report('error', String(e.message)));
+addEventListener('unhandledrejection', e => report('rejection', String(e.reason)));
+function check(name, test) {
+    try { report(name, test()); } catch (e) { report(name, String(e)); }
+}
+function once(target, event, limit = 10000) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error(event + ' timeout')), limit);
+        target.addEventListener(event, () => { clearTimeout(timer); resolve(); }, {once:true});
+        target.addEventListener('error', () => { clearTimeout(timer); reject(Error('error waiting for ' + event)); }, {once:true});
+    });
+}
+async function capabilities() {
+    report('page', {ua:navigator.userAgent, width:innerWidth, height:innerHeight,
+        dpr:devicePixelRatio, ms:Math.round(performance.now())});
+    check('cookies', () => {
+        document.cookie = 'summit_js=ok; SameSite=Lax; path=/';
+        return ['summit_http=ok','summit_js=ok'].map(s => document.cookie.includes(s));
+    });
+    check('storage', () => {
+        const key = 'summit_smoke';
+        const previous = localStorage.getItem(key);
+        localStorage.setItem(key, run);
+        return {previous, saved:localStorage.getItem(key) === run};
+    });
+    check('indexedDB', () => {
+        const open = indexedDB.open('summit-smoke', 1);
+        open.onupgradeneeded = () => open.result.createObjectStore('sample');
+        open.onerror = () => report('db', String(open.error));
+        open.onsuccess = () => {
+            const store = open.result.transaction('sample','readwrite').objectStore('sample');
+            store.put(run,'key');
+            const read = store.get('key');
+            read.onsuccess = () => { report('db', read.result === run); open.result.close(); };
+        };
+        return 'requested';
+    });
+    check('wasm', () => WebAssembly.validate(Uint8Array.from([0,97,115,109,1,0,0,0])));
+    check('canvas', () => {
+        const c = document.createElement('canvas').getContext('2d');
+        c.fillStyle = '#123456'; c.fillRect(0,0,20,20);
+        return Array.from(c.getImageData(1,1,1,1).data);
+    });
+    check('offscreen', () => !!new OffscreenCanvas(8,8).getContext('2d'));
+    check('webgl', () => {
+        const gl = document.createElement('canvas').getContext('webgl2');
+        if (!gl) return false;
+        gl.canvas.addEventListener('webglcontextlost', event => report('webglLost', event.statusMessage));
+        const pixel = new Uint8Array(4);
+        gl.clearColor(0,1,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+        const info = gl.getExtension('WEBGL_debug_renderer_info');
+        return {pixel:[...pixel], renderer:gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+            error:gl.getError(), lost:gl.isContextLost()};
+    });
+    check('mse', () => Object.fromEntries(Object.entries(clips).filter(([,v]) => v[1])
+        .map(([name,v]) => [name, MediaSource.isTypeSupported(v[1])])));
+    check('media', () => [typeof AudioContext, typeof MediaSource, typeof RTCPeerConnection,
+        video.canPlayType('video/mp4; codecs="avc1.4d401f, mp4a.40.2"'), video.canPlayType('video/webm; codecs="vp9, opus"')]);
+    check('worker', () => {
+        const url = URL.createObjectURL(new Blob(['onmessage=()=>postMessage(6*7)'], {type:'text/javascript'}));
+        const worker = new Worker(url);
+        worker.onmessage = e => {report('workerResult',e.data); worker.terminate(); URL.revokeObjectURL(url);};
+        worker.postMessage('');
+        return 'requested';
+    });
+    if ('OfflineAudioContext' in window) {
+        const context = new OfflineAudioContext(2, 48000, 48000);
+        const tone = await context.decodeAudioData(await (await fetch('tone.wav')).arrayBuffer());
+        const node = context.createBufferSource();
+        node.buffer = tone; node.connect(context.destination); node.start();
+        const rendered = await context.startRendering();
+        const peak = rendered.getChannelData(0).reduce((a,b) => Math.max(a,Math.abs(b)),0);
+        report('offlineAudio',{seconds:tone.duration, peak});
+    }
+}
+async function audio() {
+    const context = new AudioContext();
+    await context.resume();
+    const osc = context.createOscillator(), gain = context.createGain();
+    gain.gain.value = 0.001;
+    osc.connect(gain).connect(context.destination);
+    osc.start();
+    await new Promise(resolve => setTimeout(resolve,1000));
+    report('audio',{state:context.state, time:context.currentTime});
+    osc.stop(); await context.close();
+}
+const clips = {
+    file: ['h264.mp4'], mp4:['mse.mp4','video/mp4; codecs="avc1.4d401f, mp4a.40.2"'],
+    webm:['mse.webm','video/webm; codecs="vp9, opus"'],
+    hevc:['hevc.mp4','video/mp4; codecs="hvc1.1.6.L120.B0, mp4a.40.2"'],
+    av1:['av1.mp4','video/mp4; codecs="av01.0.04M.08, mp4a.40.2"'],
+    hls:['sample.m3u8'], dash:['sample.mpd']
+};
+if (query.has('long')) clips.long = ['sustained.mp4'];
+if (query.has('uhd')) {
+    clips.uhd = ['high-4k.mp4'];
+    clips.main10 = ['main10-4k.mp4'];
+}
+async function benchmark() {
+    // Short local tasks, useful for comparing two builds on the same guest.
+    // Measure navigation and layout separately from video decoding.
+    const elapsed = performance.getEntriesByType('navigation')[0];
+    report('navigation', {response:elapsed?.responseEnd, interactive:elapsed?.domInteractive});
+    const list = document.createElement('div');
+    Object.assign(list.style, {width:'640px', position:'absolute', left:'-1000px', display:'grid',
+        gridTemplateColumns:'repeat(8,1fr)', contain:'layout style'});
+    document.body.append(list);
+    const start = performance.now();
+    let sum = 0;
+    for (let n = 0; n < 8; ++n) {
+        const entries = document.createDocumentFragment();
+        for (let i = 0; i < 500; ++i) {
+            const entry = document.createElement('div');
+            entry.textContent = String(n * 500 + i);
+            entries.append(entry);
+        }
+        list.replaceChildren(entries);
+        sum += list.offsetHeight;
+    }
+    list.remove();
+    report('layout', {elements:4000, ms:performance.now() - start, sum});
+    const frames = [];
+    for (let n = 0; n < 61; ++n) frames.push(await new Promise(requestAnimationFrame));
+    report('raf', {seconds:(frames.at(-1) - frames[0]) / 1000});
+}
+function quality() {
+    const q = video.getVideoPlaybackQuality?.();
+    return {time:video.currentTime, duration:video.duration, width:video.videoWidth, height:video.videoHeight,
+        ready:video.readyState, error:video.error?.code, message:video.error?.message,
+        frames:q?.totalVideoFrames, dropped:q?.droppedVideoFrames};
+}
+// Sampling is opt-in. Running script on every frame can affect playback.
+function measureIntervals(name) {
+    const animation = [], media = [];
+    let raf, frame;
+    function tick(t) {
+        animation.push(t);
+        raf = requestAnimationFrame(tick);
+    }
+    function presented(t) {
+        media.push(t);
+        frame = video.requestVideoFrameCallback(presented);
+    }
+    function summary(stamps) {
+        const gaps = stamps.slice(1).map((time, i) => time - stamps[i]).sort((a, b) => a - b);
+        const at = q => gaps[Math.floor(gaps.length * q)];
+        return {count:stamps.length, medianMs:at(.5), p95Ms:at(.95), maxMs:gaps.at(-1)};
+    }
+    raf = requestAnimationFrame(tick);
+    frame = video.requestVideoFrameCallback?.(presented);
+    return () => {
+        cancelAnimationFrame(raf);
+        if (frame !== undefined) video.cancelVideoFrameCallback(frame);
+        report(name + '-intervals', {animation:summary(animation), video:summary(media)});
+    };
+}
+async function play(name) {
+    const [file,mime] = clips[name];
+    let url, stopMeasurement;
+    video.muted = !query.has('sound');
+    try {
+        if (mime) {
+            if (!MediaSource.isTypeSupported(mime)) throw Error('unsupported ' + mime);
+            const media = new MediaSource();
+            url = URL.createObjectURL(media);
+            video.src = url;
+            await once(media,'sourceopen');
+            const source = media.addSourceBuffer(mime);
+            const bytes = await (await fetch(file)).arrayBuffer();
+            source.appendBuffer(bytes);
+            await once(source,'updateend');
+            media.endOfStream();
+        } else video.src = file;
+        const ended = once(video, 'ended', name === 'long' ? 62000 : 17000);
+        const now = performance.now();
+        const started = video.play().then(async () => {
+            report(name + '-start', {...quality(), ms:performance.now()-now});
+            if (query.has('timing') || name === 'long') stopMeasurement = measureIntervals(name);
+            if (query.has('seek') && video.duration > 2) {
+                await once(video, 'timeupdate');
+                const target = video.duration * 0.6;
+                const seeked = once(video, 'seeked', 5000);
+                const before = performance.now();
+                video.currentTime = target;
+                await seeked;
+                report(name + '-seek', {...quality(), target, ms:performance.now()-before});
+            }
+        });
+        await Promise.all([started, ended]);
+        const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+        ctx.drawImage(video,0,0,32,18);
+        const pixels = ctx.getImageData(0,0,32,18).data;
+        report(name, {...quality(), color:pixels.some((v,i) => i%4 < 3 && v > 60), ms:performance.now()-now});
+    } catch (e) {
+        report(name, {...quality(), failure:String(e)});
+    } finally {
+        stopMeasurement?.();
+        video.pause(); video.removeAttribute('src'); video.load();
+        if (url) URL.revokeObjectURL(url);
+    }
+}
+const full = document.createElement('button');
+full.textContent = 'Full screen';
+full.onclick = async () => {
+    try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+    } catch (e) { report('fullscreen-error', String(e)); }
+};
+document.addEventListener('fullscreenchange', () => requestAnimationFrame(() => {
+    report('fullscreen', {active:!!document.fullscreenElement, width:innerWidth, height:innerHeight});
+}));
+for (const name of ['audio', ...Object.keys(clips)]) {
+    const button = document.createElement('button');
+    button.textContent = name;
+    button.onclick = () => name === 'audio' ? audio() : play(name);
+    document.getElementById('tests').append(button);
+}
+document.getElementById('tests').append(full);
+(query.has('fullscreen') ? full : document.querySelector('button')).focus();
+(async () => {
+    try { await capabilities(); } catch (e) { report('capabilities-error', String(e)); }
+    if (query.has('bench')) {
+        try { await benchmark(); } catch (e) { report('benchmark-error', String(e)); }
+    }
+    const requested = query.get('play');
+    if (requested) for (const name of requested === 'all' ? Object.keys(clips) : requested.split(',')) await play(name);
+    report('complete', true);
+})();
+</script>

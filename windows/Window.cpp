@@ -1,0 +1,710 @@
+#include "Browser.h"
+#include "core/UserAgent.h"
+#include "core/Zoom.h"
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <windowsx.h>
+#include <WebKit/WKFindOptions.h>
+#include <WebKit/WKInspector.h>
+
+namespace summit::win {
+static constexpr UINT_PTR fullscreenHintTimer = 1;
+
+Window::Window(Application& owner, bool priv)
+    : app(owner), privateMode(priv)
+{
+}
+
+Window::~Window()
+{
+    for (HGDIOBJ item : { HGDIOBJ(font), HGDIOBJ(smallFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(field) })
+        if (item) DeleteObject(item);
+}
+
+bool Window::create(const WindowSession* session)
+{
+    dpi = GetDpiForSystem();
+    int x = CW_USEDEFAULT, y = 0;
+    int width = std::min(px(1260), GetSystemMetrics(SM_CXSCREEN) * 9 / 10);
+    int height = std::min(px(860), GetSystemMetrics(SM_CYSCREEN) * 9 / 10);
+    if (session && session->HasFrame()) {
+        RECT rect { long(session->frame[0]), long(session->frame[1]), long(session->frame[2]), long(session->frame[3]) };
+        if (MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) && rect.right - rect.left >= px(490)
+            && rect.bottom - rect.top >= px(260)) {
+            x = rect.left;
+            y = rect.top;
+            width = rect.right - x;
+            height = rect.bottom - y;
+        }
+    }
+    if (!CreateWindowExW(0, windowClass, L"Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            x, y, width, height, nullptr, nullptr, GetModuleHandleW(nullptr), this)) return false;
+    if (session) {
+        for (auto& data : session->tabs)
+            tabs.push_back(std::make_unique<Tab>(*this, data));
+    }
+    if (tabs.empty()) tabs.push_back(std::make_unique<Tab>(*this, PageRecord {}));
+    select(session ? std::min(session->selected, tabs.size() - 1) : 0);
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    UpdateWindow(hwnd);
+    if (!tab()->page) focusAddress();
+    else SetFocus(tab()->child);
+    return true;
+}
+
+WindowSession Window::session() const
+{
+    WindowSession result;
+    for (const auto& item : tabs) {
+        auto value = item->record;
+        if (value.url.empty()) value.url = "summit:home";
+        result.tabs.push_back(std::move(value));
+    }
+    result.selected = active;
+    WINDOWPLACEMENT position { sizeof(position) };
+    if (GetWindowPlacement(hwnd, &position)) {
+        auto& frame = fullscreen ? placement.rcNormalPosition : position.rcNormalPosition;
+        result.frame[0] = float(frame.left);
+        result.frame[1] = float(frame.top);
+        result.frame[2] = float(frame.right);
+        result.frame[3] = float(frame.bottom);
+    }
+    return result;
+}
+
+void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config)
+{
+    auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, std::move(data)));
+    if (config) added->create(config);
+    if (activate) select(tabs.size() - 1);
+    else layout();
+    if (!privateMode) app.schedule();
+}
+
+void Window::select(size_t index)
+{
+    if (index >= tabs.size()) return;
+    dismiss();
+    if (tab() && index != active) {
+        if (fullscreenTab) toggleFullscreen();
+        if (finding) showFind(false);
+        tab()->show(false);
+    }
+    active = index;
+    editing = false;
+    layout();
+    auto* selected = tab();
+    // Restored and unopened background tabs own just a PageRecord until selected.
+    if (!selected->page && !selected->record.url.empty())
+        selected->navigate(selected->record.url);
+    selected->show(!minimized);
+    chrome();
+    if (!selected->page) focusAddress();
+    else SetFocus(selected->child);
+    invalidate();
+    if (!privateMode) app.schedule();
+}
+
+void Window::close(Tab* target)
+{
+    auto it = std::ranges::find_if(tabs, [target](auto& item) { return item.get() == target; });
+    if (it == tabs.end()) return;
+    if (fullscreenTab == target) toggleFullscreen();
+    if (tabs.size() == 1) {
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        return;
+    }
+    auto index = static_cast<size_t>(it - tabs.begin());
+    if (!privateMode && !target->record.url.empty()) app.profile.RecordClosedSession({ target->record }, false, index);
+    if (active == index) {
+        if (finding) showFind(false);
+        target->show(false);
+    }
+    tabs.erase(it);
+    if (active > index || active == tabs.size()) --active;
+    select(active);
+}
+
+void Window::navigate(std::string url)
+{
+    dismiss();
+    if (finding) showFind(false);
+    if (url == "summit:history") { showHistory(); return; }
+    if (url == "summit:bookmarks") { menu(BookmarksMenu); return; }
+    if (url.starts_with("summit:") && url != "summit:home") {
+        MessageBoxW(hwnd, L"This Summit page is unavailable on Windows.", L"Summit", MB_ICONINFORMATION);
+        return;
+    }
+    editing = false;
+    tab()->navigate(std::move(url));
+    if (tab()->child) SetFocus(tab()->child);
+    chrome();
+    if (!privateMode) app.schedule();
+}
+
+void Window::enter()
+{
+    if (suggestionIndex >= 0 && size_t(suggestionIndex) < matches.size()) {
+        navigate(matches[suggestionIndex].url);
+        return;
+    }
+    auto input = windowText(address);
+    if (fs::path(input).is_absolute()) {
+        if (auto file = fileURL(input); !file.empty()) {
+            navigate(file);
+            return;
+        }
+    }
+    auto result = ResolveAddress(utf8(input));
+    if (result.error.empty()) navigate(result.url);
+    else MessageBoxW(hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
+}
+
+void Window::focusAddress()
+{
+    if (fullscreen) toggleFullscreen();
+    editing = true;
+    SetFocus(address);
+    SendMessageW(address, EM_SETSEL, 0, -1);
+}
+
+void Window::fillAddress(const std::wstring& value)
+{
+    filling = true;
+    SetWindowTextW(address, value.c_str());
+    filling = false;
+}
+
+void Window::suggest()
+{
+    if (filling || GetFocus() != address) return;
+    auto input = utf8(windowText(address));
+    dismiss();
+    if (input.empty() || input.size() > 512 || privateMode) return;
+    matches = SuggestPages(app.profile.history, app.profile.bookmarks.Pages(), input, std::time(nullptr), 7);
+    if (matches.empty()) return;
+    SendMessageW(suggestions, LB_RESETCONTENT, 0, 0);
+    for (auto& item : matches) {
+        auto text = L"  " + wide(DisplayText(item.title.empty() ? item.url : item.title, 68));
+        if (!item.title.empty()) text += L"   —   " + wide(DisplayAddress(item.url));
+        SendMessageW(suggestions, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+    }
+    POINT pos { addressRect.left, addressRect.bottom + px(3) };
+    ClientToScreen(hwnd, &pos);
+    int height = int(SendMessageW(suggestions, LB_GETITEMHEIGHT, 0, 0) * matches.size()) + px(4);
+    SetWindowPos(suggestions, HWND_TOP, pos.x, pos.y, addressRect.right - addressRect.left, height,
+        SWP_SHOWWINDOW | SWP_NOACTIVATE);
+}
+
+void Window::dismiss()
+{
+    if (suggestions && IsWindowVisible(suggestions)) ShowWindow(suggestions, SW_HIDE);
+    suggestionIndex = -1;
+    matches.clear();
+}
+
+void Window::showFind(bool on)
+{
+    if (on && !tab()->page) return;
+    finding = on;
+    if (on && fullscreen) toggleFullscreen();
+    ShowWindow(find, on ? SW_SHOW : SW_HIDE);
+    layout();
+    if (on) {
+        SetFocus(find);
+        SendMessageW(find, EM_SETSEL, 0, -1);
+    } else if (tab()->page) {
+        WKPageHideFindUI(tab()->page);
+        SetFocus(tab()->child);
+    }
+    invalidate();
+}
+
+void Window::findText(bool backwards)
+{
+    if (!tab()->page) return;
+    auto text = windowText(find);
+    if (text.empty()) { WKPageHideFindUI(tab()->page); return; }
+    auto flags = kWKFindOptionsCaseInsensitive | kWKFindOptionsWrapAround
+        | kWKFindOptionsShowFindIndicator | kWKFindOptionsShowHighlight;
+    if (backwards) flags |= kWKFindOptionsBackwards;
+    WKPageFindString(tab()->page, wkString(text).get(), flags, 1000);
+}
+
+void Window::hideFullscreenHint()
+{
+    if (!fullscreenHint) return;
+    KillTimer(hwnd, fullscreenHintTimer);
+    DestroyWindow(fullscreenHint);
+    fullscreenHint = nullptr;
+}
+
+bool Window::pageFullscreen(Tab& requester, bool enter)
+{
+    if (!enter) {
+        if (&requester == fullscreenTab) {
+            fullscreenTab = nullptr;
+            if (!closing && fullscreen) toggleFullscreen();
+        }
+        return true;
+    }
+    if (closing || minimized || tab() != &requester || GetForegroundWindow() != hwnd) return false;
+    if (finding) showFind(false);
+    if (!fullscreen) toggleFullscreen();
+    fullscreenTab = &requester;
+    hideFullscreenHint();
+    auto host = wide(AddressHost(requester.record.url));
+    auto label = (host.empty() || host.size() > 54 ? L"Full screen" : host) + L"   •   Press Esc to exit full screen";
+    RECT rect {};
+    GetWindowRect(hwnd, &rect);
+    int width = std::min<int>(px(710), rect.right - rect.left);
+    fullscreenHint = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", label.c_str(),
+        WS_POPUP | WS_BORDER | SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX,
+        (rect.left + rect.right - width) / 2, rect.top + px(24), width, px(42), hwnd, nullptr, nullptr, nullptr);
+    if (fullscreenHint) {
+        SendMessageW(fullscreenHint, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+        ShowWindow(fullscreenHint, SW_SHOWNOACTIVATE);
+        SetTimer(hwnd, fullscreenHintTimer, 3800, nullptr);
+    }
+    return true;
+}
+
+void Window::toggleFullscreen()
+{
+    if (fullscreenTab) {
+        auto page = fullscreenTab->page;
+        fullscreenTab = nullptr;
+        if (page) WKPageRequestExitFullScreen(page);
+    }
+    hideFullscreenHint();
+    fullscreen = !fullscreen;
+    if (fullscreen) {
+        dismiss();
+        GetWindowPlacement(hwnd, &placement);
+        MONITORINFO monitor { sizeof(monitor) };
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
+        const auto& r = monitor.rcMonitor;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) & ~WS_OVERLAPPEDWINDOW);
+        SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED);
+        if (tab()->child) SetFocus(tab()->child);
+    } else {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_OVERLAPPEDWINDOW);
+        SetWindowPlacement(hwnd, &placement);
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+    ShowWindow(address, fullscreen ? SW_HIDE : SW_SHOW);
+    ShowWindow(find, finding && !fullscreen ? SW_SHOW : SW_HIDE);
+    layout();
+    invalidate();
+}
+void Window::command(unsigned id)
+{
+    if (!tab() || closing) return;
+    auto page = tab()->page;
+    auto& profile = app.profile;
+    switch (id) {
+    case Back: if (page && WKPageCanGoBack(page)) WKPageGoBack(page); break;
+    case Forward: if (page && WKPageCanGoForward(page)) WKPageGoForward(page); break;
+    case RefreshFromOrigin:
+    case Reload:
+        if (tab()->failed) navigate(tab()->record.url);
+        else if (page) {
+            if (tab()->loading && id == Reload) WKPageStopLoading(page);
+            else if (id == RefreshFromOrigin) WKPageReloadFromOrigin(page);
+            else WKPageReload(page);
+        }
+        break;
+    case Home: navigate(profile.homeURL); break;
+    case Star:
+        if (page && !tab()->failed) {
+            if (!profile.RemoveBookmark(tab()->record.url)) profile.AddBookmark(tab()->record, false);
+            app.schedule();
+            chrome();
+        }
+        break;
+    case NewTab: open(); break;
+    case CloseTab:
+        if (!page || WKPageTryClose(page)) close(tab());
+        break;
+    case UndoClose:
+        if (!privateMode) {
+            auto closed = profile.TakeClosedSession({});
+            if (closed) for (auto& entry : closed->tabs) open(std::move(entry));
+        }
+        break;
+    case NewWindow: app.open(false); break;
+    case PrivateWindow: app.open(true); break;
+    case NextTab: select((active + 1) % tabs.size()); break;
+    case PreviousTab: select((active + tabs.size() - 1) % tabs.size()); break;
+    case AddressBar: focusAddress(); break;
+    case OpenFile: {
+        wchar_t path[32768] {};
+        OPENFILENAMEW panel { sizeof(panel) };
+        panel.hwndOwner = hwnd;
+        panel.lpstrFilter = L"Web pages\0*.html;*.htm;*.svg;*.xhtml;*.xml\0All files\0*.*\0";
+        panel.lpstrFile = path;
+        panel.nMaxFile = std::size(path);
+        panel.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST;
+        if (GetOpenFileNameW(&panel)) navigate(fileURL(path));
+        break;
+    }
+    case ZoomReset:
+    case ZoomIn:
+    case ZoomOut:
+        if (page) {
+            tab()->setZoom(id == ZoomReset ? 1. : NextZoomLevel(tab()->zoom, id == ZoomIn ? 1 : -1));
+            auto key = ZoomKey(tab()->record.url);
+            if (!privateMode && !key.empty()) {
+                if (IsDefaultZoom(tab()->zoom)) profile.siteZoom.erase(key);
+                else profile.siteZoom[key] = tab()->zoom;
+                app.schedule();
+            }
+        }
+        break;
+    case Find: showFind(true); break;
+    case FindNext:
+    case FindPrev:
+        if (finding) findText(id == FindPrev);
+        else showFind(true);
+        break;
+    case EndFind: showFind(false); break;
+    case Fullscreen: toggleFullscreen(); break;
+    case TabList:
+    case Menu:
+    case BookmarksMenu: menu(id); break;
+    case HistoryMenu: showHistory(); break;
+    case Downloads: {
+        PWSTR folder = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &folder))) {
+            ShellExecuteW(hwnd, L"open", folder, nullptr, nullptr, SW_SHOW);
+            CoTaskMemFree(folder);
+        }
+        break;
+    }
+    case ClearHistory:
+        if (MessageBoxW(hwnd, L"Clear history and recently closed tabs? Bookmarks and site data will remain.",
+                L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
+            auto clear = [](Profile& copy) {
+                copy.history.clear();
+                copy.closedSessions.clear();
+            };
+            clear(profile);
+            for (auto& window : app.windows) window->dismiss();
+            app.save();
+            auto error = app.writer.Flush();
+            if (app.writable) Profile::ScrubBackups(app.path, clear);
+            if (!app.writable || !error.empty())
+                MessageBoxW(hwnd, L"Summit could not save the cleared history to disk.", L"Summit", MB_ICONWARNING);
+        }
+        break;
+    case BlockOff: case BlockStandard: case BlockAggressive:
+        profile.contentBlocking = id == BlockOff ? "off" : id == BlockAggressive ? "aggressive" : "standard";
+        app.setBlocker();
+        app.schedule();
+        if (page) WKPageReload(page);
+        break;
+    case RestoreSession: profile.restoreSession = !profile.restoreSession; app.schedule(); break;
+    case AutoUpdate: profile.checkForUpdates = !profile.checkForUpdates; app.schedule(); break;
+    case CheckUpdates: update(hwnd, false); break;
+    case DefaultBrowser: ShellExecuteW(hwnd, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); break;
+    case Inspect: if (page) WKInspectorShow(WKPageGetInspector(page)); break;
+    case About:
+        MessageBoxW(hwnd, (L"Summit for Windows  " SUMMIT_WVERSION L"  •  x64\nWebKit  •  "
+            + wide(SUMMIT_COMMIT).substr(0, 12) + L"\n\nsummitbrowser.works").c_str(), L"About Summit", MB_ICONINFORMATION);
+        break;
+    case Exit: PostMessageW(hwnd, WM_CLOSE, 0, 0); break;
+    default:
+        if (id >= ChoosePage && id - ChoosePage < menuURLs.size()) navigate(menuURLs[id - ChoosePage]);
+        else if (id >= ChooseTab && id < ChoosePage) select(id - ChooseTab);
+        else if (id >= AgentProvider && id - AgentProvider < UserAgentPresets().size()) {
+            profile.userAgent = UserAgentPresets()[id - AgentProvider].id;
+            for (auto& window : app.windows)
+                for (auto& item : window->tabs) item->applyUserAgent();
+            app.schedule();
+            if (page) WKPageReload(page);
+        } else if (id >= SearchProvider && id < AgentProvider) {
+            auto engines = SearchEngines();
+            if (id - SearchProvider < engines.size() && profile.ChooseSearchEngine(engines[id - SearchProvider].id)) {
+                SetSearchEngine(profile.searchEngine, profile.searchEngineFallback);
+                app.schedule();
+            }
+        }
+    }
+}
+
+bool Window::handle(MSG& msg)
+{
+    if (!tab() || closing) return false;
+    if (msg.message == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(msg.wParam) & MK_CONTROL)) {
+        command(GET_WHEEL_DELTA_WPARAM(msg.wParam) > 0 ? ZoomIn : ZoomOut);
+        return true;
+    }
+    if (msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
+    bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+    unsigned key = unsigned(msg.wParam), id = 0;
+    if (ctrl && alt) return false; // AltGr
+    if (ctrl) {
+        switch (key) {
+        case 'L': case 'K': id = AddressBar; break;
+        case 'T': id = shift ? UndoClose : NewTab; break;
+        case 'N': id = shift ? PrivateWindow : NewWindow; break;
+        case 'W': id = shift ? Exit : CloseTab; break;
+        case 'R': id = shift ? RefreshFromOrigin : Reload; break;
+        case 'D': id = Star; break;
+        case 'F': id = Find; break;
+        case 'G': id = shift ? FindPrev : FindNext; break;
+        case 'H': id = HistoryMenu; break;
+        case 'B': id = BookmarksMenu; break;
+        case 'J': id = Downloads; break;
+        case 'O': id = OpenFile; break;
+        case 'I': if (shift) id = Inspect; break;
+        case VK_TAB: id = shift ? PreviousTab : NextTab; break;
+        case VK_NEXT: id = NextTab; break;
+        case VK_PRIOR: id = PreviousTab; break;
+        case VK_OEM_PLUS: case VK_ADD: id = ZoomIn; break;
+        case VK_OEM_MINUS: case VK_SUBTRACT: id = ZoomOut; break;
+        case '0': case VK_NUMPAD0: id = ZoomReset; break;
+        case VK_F4: id = CloseTab; break;
+        case VK_F5: id = RefreshFromOrigin; break;
+        case VK_DELETE: if (shift) id = ClearHistory; break;
+        case 'A':
+            if (msg.hwnd == address || msg.hwnd == find) {
+                SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
+                return true;
+            }
+            break;
+        default:
+            if (key >= '1' && key <= '9') {
+                select(key == '9' ? tabs.size() - 1 : key - '1');
+                return true;
+            }
+        }
+    } else if (alt) {
+        switch (key) {
+        case VK_LEFT: id = Back; break;
+        case VK_RIGHT: id = Forward; break;
+        case 'D': id = AddressBar; break;
+        case 'F': id = Menu; break;
+        case VK_HOME: id = Home; break;
+        }
+    } else {
+        switch (key) {
+        case VK_F3: id = shift ? FindPrev : FindNext; break;
+        case VK_F5: id = shift ? RefreshFromOrigin : Reload; break;
+        case VK_F6: id = AddressBar; break;
+        case VK_F11: id = Fullscreen; break;
+        case VK_F12: id = Inspect; break;
+        case VK_BROWSER_BACK: id = Back; break;
+        case VK_BROWSER_FORWARD: id = Forward; break;
+        case VK_RETURN:
+            if (msg.hwnd == address) { enter(); return true; }
+            if (msg.hwnd == find) id = shift ? FindPrev : FindNext;
+            break;
+        case VK_TAB:
+            if (msg.hwnd == address && tab()->child) { SetFocus(tab()->child); return true; }
+            break;
+        case VK_DOWN: case VK_UP:
+            if (msg.hwnd == address && !matches.empty()) {
+                int count = int(matches.size());
+                if (key == VK_DOWN) suggestionIndex = (suggestionIndex + 1) % count;
+                else suggestionIndex = suggestionIndex <= 0 ? count - 1 : suggestionIndex - 1;
+                SendMessageW(suggestions, LB_SETCURSEL, suggestionIndex, 0);
+                return true;
+            }
+            break;
+        case VK_ESCAPE:
+            if (fullscreen) id = Fullscreen;
+            else if (finding) id = EndFind;
+            else if (msg.hwnd == address) {
+                dismiss();
+                editing = false;
+                chrome();
+                SetFocus(tab()->child ? tab()->child : hwnd);
+                return true;
+            } else if (tab()->loading) id = Reload;
+            break;
+        }
+    }
+    if (!id) return false;
+    command(id);
+    return true;
+}
+LRESULT CALLBACK Window::proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
+{
+    auto* window = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_NCCREATE) {
+        window = static_cast<Window*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+        window->hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(window));
+    }
+    if (!window) return DefWindowProcW(hwnd, msg, w, l);
+    if (msg == WM_NCDESTROY) {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        auto result = DefWindowProcW(hwnd, msg, w, l);
+        window->app.closed(window);
+        return result;
+    }
+    return window->message(msg, w, l);
+}
+
+LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
+{
+    switch (msg) {
+    case WM_CREATE:
+        dpi = GetDpiForWindow(hwnd);
+        controls();
+        theme();
+        return 0;
+    case WM_GETMINMAXINFO:
+        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(500), px(280) };
+        return 0;
+    case WM_DPICHANGED: {
+        dpi = HIWORD(w);
+        theme();
+        auto r = reinterpret_cast<RECT*>(l);
+        SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        for (auto& item : tabs)
+            if (item->page) WKPageSetCustomBackingScaleFactor(item->page, dpi / 96.);
+        layout();
+        return 0;
+    }
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+        if (address) { theme(); layout(); invalidate(); }
+        break;
+    case WM_TIMER:
+        if (w == fullscreenHintTimer) hideFullscreenHint();
+        break;
+    case WM_SIZE:
+        if (!address || closing) break;
+        if (minimized != (w == SIZE_MINIMIZED)) {
+            minimized = w == SIZE_MINIMIZED;
+            if (tab()) tab()->show(!minimized);
+        }
+        if (!minimized) { layout(); invalidate(); }
+        return 0;
+    case WM_MOVE:
+        dismiss();
+        break;
+    case WM_EXITSIZEMOVE:
+        if (!privateMode) app.schedule();
+        break;
+    case WM_ACTIVATE:
+        if (!LOWORD(w)) dismiss();
+        break;
+    case WM_SETFOCUS:
+        if (tab()) SetFocus(tab()->child && !tab()->failed && !editing ? tab()->child : address);
+        return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps {};
+        auto dc = BeginPaint(hwnd, &ps);
+        paint(dc, ps.rcPaint);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
+        SetTextColor(reinterpret_cast<HDC>(w), dark ? RGB(239, 244, 250) : RGB(26, 38, 52));
+        SetBkColor(reinterpret_cast<HDC>(w), dark ? RGB(31, 35, 42) : RGB(255, 255, 255));
+        return reinterpret_cast<LRESULT>(field);
+    case WM_COMMAND:
+        if (reinterpret_cast<HWND>(l) == address) {
+            switch (HIWORD(w)) {
+            case EN_SETFOCUS: editing = true; invalidate(); break;
+            case EN_KILLFOCUS:
+                if (GetFocus() == suggestions) break;
+                editing = false;
+                dismiss();
+                if (tab() && !closing) chrome();
+                break;
+            case EN_CHANGE: suggest(); break;
+            }
+        } else if (reinterpret_cast<HWND>(l) == find && HIWORD(w) == EN_CHANGE) findText(false);
+        else if (reinterpret_cast<HWND>(l) == suggestions && HIWORD(w) == LBN_SELCHANGE) {
+            suggestionIndex = int(SendMessageW(suggestions, LB_GETCURSEL, 0, 0));
+            enter();
+        } else if (!l) command(LOWORD(w));
+        return 0;
+    case WM_XBUTTONUP:
+        command(GET_XBUTTON_WPARAM(w) == XBUTTON1 ? Back : Forward);
+        return TRUE;
+    case WM_MOUSEMOVE: {
+        auto id = hit({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+        if (id != hover) {
+            hover = id;
+            InvalidateRect(hwnd, &tabRow, FALSE);
+            TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd };
+            TrackMouseEvent(&tracking);
+        }
+        if (hover) SetCursor(LoadCursorW(nullptr, IDC_HAND));
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        hover = 0;
+        InvalidateRect(hwnd, &tabRow, FALSE);
+        return 0;
+    case WM_LBUTTONUP:
+    case WM_MBUTTONUP:
+    case WM_RBUTTONUP: {
+        POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        auto id = hit(point);
+        if (id >= ChooseTab && id - ChooseTab < tabs.size()) {
+            auto index = id - ChooseTab;
+            if (msg == WM_MBUTTONUP || point.x >= tabRect(index).right - px(29)) {
+                auto* item = tabs[index].get();
+                if (!item->page || WKPageTryClose(item->page)) close(item);
+            } else if (msg == WM_RBUTTONUP) menu(TabList);
+            else select(index);
+        } else if (msg == WM_LBUTTONUP && id) command(id);
+        return 0;
+    }
+    case WM_COPYDATA: {
+        auto data = reinterpret_cast<COPYDATASTRUCT*>(l);
+        if (!data || data->dwData != 1 || data->cbData > 65534 || data->cbData % 2 || !tab() || closing) return FALSE;
+        auto* target = this;
+        if (privateMode) {
+            auto it = std::ranges::find_if(app.windows, [](auto& item) { return !item->privateMode; });
+            target = it == app.windows.end() ? app.open(false) : it->get();
+        }
+        if (!target) return FALSE;
+        if (IsIconic(target->hwnd)) ShowWindow(target->hwnd, SW_RESTORE);
+        SetForegroundWindow(target->hwnd);
+        if (!data->cbData) target->open();
+        else {
+            auto url = externalURL({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
+            if (url.empty()) return FALSE;
+            if (target->tab()->record.url.empty()) target->navigate(url);
+            else target->open({ url });
+        }
+        return TRUE;
+    }
+    case refreshPage:
+        pendingRefresh = false;
+        if (tab() && !closing) chrome();
+        return 0;
+    case closePage:
+        if (!closing) close(reinterpret_cast<Tab*>(l));
+        return 0;
+    case WM_QUERYENDSESSION:
+        app.save();
+        app.writer.Flush();
+        return TRUE;
+    case WM_CLOSE:
+        if (closing) return 0;
+        if (app.windows.size() == 1 && downloading() && MessageBoxW(hwnd,
+                L"Downloads are still in progress. Exit and cancel them?", L"Summit", MB_YESNO | MB_DEFBUTTON2) != IDYES)
+            return 0;
+        app.save();
+        closing = true;
+        fullscreenTab = nullptr;
+        hideFullscreenHint();
+        tabs.clear();
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, w, l);
+}
+}

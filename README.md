@@ -5,7 +5,7 @@
 Summit is a native WebKit browser for **air/OS and Haiku**: native controls
 and Haiku's look, a compact toolbar, a multiprocess engine that renders on
 the GPU, and Chrome and Firefox extensions. The same engine and browser also
-run on **Linux** (GNOME and KDE).
+run on **Linux** (GNOME and KDE) and **Windows** (x64).
 
 **Development preview.** Summit is used every day on air/OS desktops,
 laptops and ARM boards, and its web-platform scores are close to Safari's
@@ -15,7 +15,7 @@ page's **Send Report…** or [GitHub issues](https://github.com/airos-works/summ
 Feature notes below describe the current source. Download packages identify
 the commit they were built from.
 
-There are three builds of every version:
+Choose the build for your system.
 
 - **air/OS** (x86_64 and arm64): [the latest release](https://github.com/airos-works/summit/releases/tag/latest).
   It uses air/OS's GPU drivers, app_server and video decoders where the
@@ -35,6 +35,11 @@ There are three builds of every version:
   `.deb` and `.rpm` packages of the engine and of an interface for GNOME
   (GTK 4) or KDE Plasma (Qt 6), with GPU rendering and hardware video
   decoding through Mesa, VA-API and V4L2. See [Summit for Linux](docs/linux.md).
+- **Windows 10 and 11** (x64) • [Download the Windows installer](https://summitbrowser.works/download/#windows)
+  or [view the release and checksums](https://github.com/airos-works/summit/releases/tag/latest-windows).
+  The per-user installer includes WebKit. Summit checks for signed updates
+  automatically. See [Summit for Windows](docs/windows.md) for current features,
+  limitations and build instructions.
 
 On air/OS and Haiku, choose the Summit and Summit WebKit packages for your
 system from the build tables below, and install both together. Once installed, Summit updates

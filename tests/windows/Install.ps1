@@ -1,0 +1,91 @@
+# End-to-end check for a clean Windows account. Never replace an existing install.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string]$BuildDirectory,
+    [Parameter(Mandatory)] [ValidatePattern('^0\.1\.[0-9]+\.[0-9]+$')] [string]$Version
+)
+$ErrorActionPreference = 'Stop'
+$install = Join-Path $env:LOCALAPPDATA 'Programs\Summit'
+$profileRoot = Join-Path $env:LOCALAPPDATA 'Summit'
+$key = 'HKCU:\Software\airOS\Summit'
+if ((Test-Path $install) -or (Test-Path $key) -or (Test-Path $profileRoot)) {
+    throw 'Run the installer test in a clean Windows account.'
+}
+$name = "Summit-$Version-x64-Setup.exe"
+$setup = Join-Path $BuildDirectory $name
+$hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+if ((Get-Content (Join-Path $BuildDirectory SHA256SUMS) -Raw).Trim() -ne "$hash  $name") {
+    throw 'Unexpected setup checksum or version.'
+}
+$process = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+if ($process.ExitCode -ne 0 -or (Get-ItemProperty $key).Version -ne $Version) {
+    throw "Setup failed ($($process.ExitCode))."
+}
+$path = $env:PATH
+$mode = $env:SUMMIT_GRAPHICS_MODE
+$web = $null
+try {
+    $env:PATH = "$install\app-$Version;$path"
+    foreach ($test in 'ProfileTests','HistoryTests','UpdateTests','SignatureTests') {
+        & (Join-Path $BuildDirectory "Tests\$test.exe")
+        if ($LASTEXITCODE -ne 0) { throw "$test failed." }
+    }
+    foreach ($layout in 0..3) {
+        & (Join-Path $BuildDirectory 'Tests\CompactHeapTests.exe') $layout
+        if ($LASTEXITCODE -ne 0) { throw "Compact heap layout $layout failed." }
+    }
+    $env:PATH = $path
+    # Explicitly cover the fallback graphics path, regardless of runner GPU.
+    $env:SUMMIT_GRAPHICS_MODE = 'local'
+    $server = 'http://127.0.0.1:18993'
+    $run = [guid]::NewGuid().ToString('N')
+    $log = Join-Path $env:TEMP "summit-$run.jsonl"
+    $web = Start-Process -FilePath python -WorkingDirectory $PSScriptRoot -ArgumentList 'serve.py .' -PassThru -NoNewWindow -RedirectStandardOutput $log
+    for ($i = 0; $i -lt 30; ++$i) {
+        if ($web.HasExited) { throw 'The loopback server stopped.' }
+        try {
+            $null = Invoke-WebRequest "$server/startup.html" -UseBasicParsing -TimeoutSec 2
+            break
+        } catch {
+            if ($i -eq 29) { throw }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    # A background Windows session may not expose the window handle.
+    # On success the page POSTs its result and closes its own window.
+    foreach ($i in 1..2) {
+        $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $url = "$server/startup.html?run=$run&iteration=$i&launched=$start&smoke=1"
+        Start-Process "$install\Summit.exe" -ArgumentList ('"' + $url + '"')
+        $browser = $null
+        for ($attempt = 0; !$browser -and $attempt -lt 100; ++$attempt) {
+            Start-Sleep -Milliseconds 100
+            $browser = Get-Process -Name Summit -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -eq "$install\app-$Version\Summit.exe" } | Select-Object -First 1
+        }
+        if (!$browser) { throw "The launcher did not start app-$Version." }
+        # Keep the process handle open so Windows PowerShell can read the
+        # exit code after this child of the launcher has gone away.
+        $null = $browser.Handle
+        if (!$browser.WaitForExit(45000) -or $browser.ExitCode -ne 0) {
+            Get-Process -Name 'Summit*','WebKit*' -ErrorAction SilentlyContinue | Format-Table Id,Name,MainWindowTitle | Out-Host
+            throw "Launch $i failed to render or close."
+        }
+        $result = Get-Content $log | ConvertFrom-Json |
+            Where-Object { $_.run -eq $run -and $_.test -eq 'launch' -and $_.value.index -eq $i }
+        if (!$result) { throw "Missing page result for launch $i." }
+        "Launch $i rendered in $($result.value.frames) ms."
+    }
+} finally {
+    $env:PATH = $path
+    $env:SUMMIT_GRAPHICS_MODE = $mode
+    if ($web -and !$web.HasExited) { $web.Kill() }
+}
+$profileFile = Join-Path $profileRoot 'Profile.json'
+$before = (Get-FileHash $profileFile).Hash
+$process = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+if ($process.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path "$install\Summit.exe") -or
+    (Test-Path "$install\app-$Version") -or (Get-FileHash $profileFile).Hash -ne $before) {
+    throw 'Uninstall failed or the profile changed.'
+}
+"Validated $name ($hash)"

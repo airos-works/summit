@@ -1,0 +1,111 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'artifacts/**'
+      - 'android/**'
+      - 'tools/android/**'
+      - '.github/workflows/android.yml'
+      - 'linux/**'
+      - 'tools/linux/**'
+      - '.github/workflows/linux.yml'
+      - 'legacy/**'
+      - 'src/ui/**'
+      - 'src/main.cpp'
+      - '.github/workflows/airos.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    runs-on: [self-hosted, airos-summit]
+    timeout-minutes: 480
+    permissions:
+      contents: read
+    outputs:
+      attempt: ${{ steps.build.outputs.attempt }}
+    env:
+      SUMMIT_WINDOWS_ROOT: /data3/airos/summit-windows-ci
+      SUMMIT_WINDOWS_JOBS: '24'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test engine locking and offline release publication
+        run: |
+          tests/windows/engine-cache.sh
+          tests/windows/publication.sh
+      - name: Build the Windows x64 installer
+        id: build
+        run: |
+          mkdir -p "$RUNNER_TEMP/summit-windows-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          tools/windows/ci-build.sh "$RUNNER_TEMP/summit-windows-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Summit-Windows-x64-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/summit-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    needs: installer
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Summit-Windows-x64-${{ needs.installer.outputs.attempt }}
+          path: ${{ runner.temp }}/windows
+      - name: Install, launch, render, restart and uninstall
+        run: |
+          ./tests/windows/Install.ps1 -BuildDirectory "$env:RUNNER_TEMP/windows" -Version "0.1.${{ github.run_number }}.${{ needs.installer.outputs.attempt }}"
+
+  publish:
+    needs: [installer, test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, airos-summit]
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      SUMMIT_BUILD_ATTEMPT: ${{ needs.installer.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Summit-Windows-x64-${{ needs.installer.outputs.attempt }}
+          path: ${{ runner.temp }}/windows-publish-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Sign and publish the rolling Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMMIT_SIGNING_DIR: /data2/signing
+        run: tools/windows/ci-publish.sh "$RUNNER_TEMP/windows-publish-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Update the website's Windows download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEBSITE_DEPLOY_KEY: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}
+          WEBSITE_RELEASE: latest-windows
+          SUMMIT_WINDOWS_VERSION: 0.1.${{ github.run_number }}.${{ needs.installer.outputs.attempt }}
+        run: |
+          git clone -q --depth 1 https://github.com/airos-works/airos-ci.git "$RUNNER_TEMP/windows-site-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          "$RUNNER_TEMP/windows-site-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/summit/update-website.sh" airos-works/summit-website
+      - name: Keep the latest 20 CI installers on the rolling release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/windows/ci-retain.sh

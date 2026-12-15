@@ -1,0 +1,165 @@
+#pragma once
+
+#include "core/Address.h"
+#include "core/Profile.h"
+#include "core/ProfileWriter.h"
+#include "core/Suggest.h"
+#include <windows.h>
+#include <WebKit/WKBase.h>
+#include <WebKit/WKType.h>
+#include <WebKit/WKPage.h>
+#include <WebKit/WKView.h>
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace summit::win {
+namespace fs = std::filesystem;
+
+template<typename T> struct Release {
+    void operator()(T ref) const { WKRelease(ref); }
+};
+template<typename T> using Owned = std::unique_ptr<std::remove_pointer_t<T>, Release<T>>;
+template<typename T> Owned<T> adopt(T value) { return Owned<T>(value); }
+
+std::wstring wide(std::string_view);
+std::string utf8(std::wstring_view);
+std::wstring string(WKStringRef);
+std::string urlString(WKURLRef);
+Owned<WKStringRef> wkString(std::wstring_view);
+std::string fileURL(const fs::path&);
+std::string externalURL(std::wstring_view);
+std::wstring windowText(HWND);
+std::wstring label(const PageRecord&);
+bool update(HWND, bool automatic);
+
+constexpr wchar_t windowClass[] = L"SummitBrowserWindow";
+constexpr UINT closePage = WM_APP + 1;
+constexpr UINT refreshPage = WM_APP + 2;
+enum Command : unsigned {
+    Back = 100, Forward, Reload, Home, Star, Menu, NewTab, CloseTab, UndoClose,
+    NewWindow, PrivateWindow, NextTab, PreviousTab, AddressBar, OpenFile,
+    ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrev, EndFind, Fullscreen,
+    BookmarksMenu, HistoryMenu, Downloads, ClearHistory, RestoreSession, AutoUpdate, BlockOff, BlockStandard, BlockAggressive,
+    CheckUpdates, Inspect, About, Exit, DefaultBrowser, RefreshFromOrigin,
+    AddressField, FindField, TabList, SearchProvider = 1000, AgentProvider = 1500, ChooseTab = 2000,
+    ChoosePage = 10000
+};
+struct Application;
+struct Window;
+struct Tab {
+    Window& window;
+    PageRecord record;
+    Owned<WKViewRef> view;
+    WKPageRef page = nullptr;
+    HWND child = nullptr;
+    bool loading = false;
+    bool failed = false;
+    double progress = 0;
+    double zoom = 1;
+    std::wstring error;
+    std::string awaitingTitle;
+    explicit Tab(Window&, PageRecord);
+    ~Tab();
+    void create(WKPageConfigurationRef popup = nullptr);
+    void release();
+    void navigate(std::string);
+    void show(bool);
+    void resized(RECT);
+    void setZoom(double);
+    void applyUserAgent();
+    void changed();
+    void committed();
+    void finished();
+    void fail(WKErrorRef);
+    void configureDialogs(WKPageUIClientV13&);
+};
+struct Button {
+    unsigned id;
+    RECT rect;
+    const wchar_t* glyph;
+    const wchar_t* help;
+    bool enabled = true;
+};
+struct Window {
+    Application& app;
+    const bool privateMode;
+    HWND hwnd = nullptr, address = nullptr, find = nullptr, suggestions = nullptr, tip = nullptr;
+    UINT dpi = 96;
+    HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr;
+    HBRUSH field = nullptr;
+    bool dark = false, editing = false, finding = false, fullscreen = false;
+    Tab* fullscreenTab = nullptr;
+    HWND fullscreenHint = nullptr;
+    bool minimized = false, closing = false, pendingRefresh = false, filling = false;
+    WINDOWPLACEMENT placement { sizeof(WINDOWPLACEMENT) };
+    RECT pageRect {}, addressRect {}, tabRow {};
+    std::vector<std::unique_ptr<Tab>> tabs;
+    size_t active = 0, first = 0;
+    int tabWidth = 0, visibleCount = 0;
+    std::vector<Button> buttons;
+    std::vector<Suggestion> matches;
+    std::vector<std::string> menuURLs;
+    int suggestionIndex = -1;
+    unsigned hover = 0;
+    Window(Application&, bool);
+    ~Window();
+    bool create(const WindowSession*);
+    bool handle(MSG&);
+    static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM);
+    LRESULT message(UINT, WPARAM, LPARAM);
+    int px(int n) const { return MulDiv(n, dpi, 96); }
+    Tab* tab() const { return active < tabs.size() ? tabs[active].get() : nullptr; }
+    void controls();
+    void theme();
+    void layout();
+    void paint(HDC, RECT);
+    void chrome();
+    void invalidate();
+    void fillAddress(const std::wstring&);
+    void focusAddress();
+    void suggest();
+    void dismiss();
+    void showHistory();
+    void showFind(bool);
+    void findText(bool);
+    void enter();
+    void command(unsigned);
+    void menu(unsigned);
+    void toggleFullscreen();
+    bool pageFullscreen(Tab&, bool enter);
+    void hideFullscreenHint();
+    void open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr);
+    void select(size_t);
+    void close(Tab*);
+    void navigate(std::string);
+    WindowSession session() const;
+    unsigned hit(POINT) const;
+    RECT tabRect(size_t) const;
+};
+struct Application {
+    fs::path path;
+    Profile profile;
+    ProfileWriter writer;
+    bool writable = true, restoring = false;
+    std::vector<std::unique_ptr<Window>> windows;
+    Owned<WKContextRef> context;
+    Owned<WKPreferencesRef> preferences;
+    Owned<WKWebsiteDataStoreRef> store, privateStore;
+    UINT_PTR saveTimer = 0, updateTimer = 0;
+    Application();
+    ~Application();
+    Owned<WKPageConfigurationRef> configuration(bool);
+    Window* open(bool privateMode, const WindowSession* = nullptr);
+    void closed(Window*);
+    void schedule();
+    void save();
+    void check();
+    void startBlocker();
+    void setBlocker();
+    int run(std::wstring_view);
+};
+void startDownload(WKDownloadRef);
+bool downloading();
+}

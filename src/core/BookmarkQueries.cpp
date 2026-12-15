@@ -1,4 +1,5 @@
 #include "BookmarkQueries.h"
+#include "TimeCompat.h"
 #include "Address.h"
 #include <algorithm>
 #include <cmath>
@@ -22,9 +23,13 @@ std::string FormatBookmarkVisitTime(int64_t microseconds)
     if (int64_t(clock) != seconds || !localtime_r(&clock, &local)
         || !std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &local))
         return std::to_string(microseconds) + " µs since Unix epoch";
+#ifdef _WIN32
+    const long minutes = static_cast<long>((_mkgmtime(&local) - clock) / 60);
+#else
     // Haiku's strftime %z prints negative offsets as large positive numbers
     // on x86_64. localtime_r supplies the correct signed offset in tm_gmtoff.
     const long minutes = local.tm_gmtoff / 60;
+#endif
     const long magnitude = minutes < 0 ? -minutes : minutes;
     std::snprintf(offset, sizeof(offset), "%c%02ld%02ld", minutes < 0 ? '-' : '+', magnitude / 60, magnitude % 60);
     std::snprintf(subsecond, sizeof(subsecond), ".%06d", int(fraction));

@@ -1,4 +1,5 @@
 #include "InternalPages.h"
+#include "TimeCompat.h"
 #include "BookmarkQueries.h"
 #include "Address.h"
 #include "Favicon.h"

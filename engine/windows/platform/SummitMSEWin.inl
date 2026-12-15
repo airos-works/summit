@@ -1,0 +1,448 @@
+/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
+// Included inside WebCore after Summit's platform-independent sample queue.
+// Keep compressed sample ownership, seeks, buffered ranges and back-pressure
+// in that queue. No Windows or FFmpeg objects cross its thread boundary.
+
+static AVCodecID summitCodec(const SummitMP4::TrackInfo& info)
+{
+    auto& name = info.codec;
+    if (isH264(name)) return AV_CODEC_ID_H264;
+    if (name == "hvc1" || name == "hev1") return AV_CODEC_ID_HEVC;
+    if (name == "vp08") return AV_CODEC_ID_VP8;
+    if (name == "vp09") return AV_CODEC_ID_VP9;
+    if (name == "av01") return AV_CODEC_ID_AV1;
+    if (isAAC(info)) return AV_CODEC_ID_AAC;
+    if (name == "Opus") return AV_CODEC_ID_OPUS;
+    if (name == "vorb") return AV_CODEC_ID_VORBIS;
+    if (name == "mp1") return AV_CODEC_ID_MP1;
+    if (name == "mp2") return AV_CODEC_ID_MP2;
+    if (name == "mp3") return AV_CODEC_ID_MP3;
+    if (name == "ac-3") return AV_CODEC_ID_AC3;
+    if (name == "ec-3") return AV_CODEC_ID_EAC3;
+    if (name == "flac") return AV_CODEC_ID_FLAC;
+    if (name == "alac") return AV_CODEC_ID_ALAC;
+    if (name == "s16l") return AV_CODEC_ID_PCM_S16LE;
+    if (name == "s24l") return AV_CODEC_ID_PCM_S24LE;
+    if (name == "s32l") return AV_CODEC_ID_PCM_S32LE;
+    if (name == "u8") return AV_CODEC_ID_PCM_U8;
+    if (name == "f32l") return AV_CODEC_ID_PCM_F32LE;
+    if (name == "f64l") return AV_CODEC_ID_PCM_F64LE;
+    return AV_CODEC_ID_NONE;
+}
+
+class SummitTrack {
+    WTF_MAKE_NONCOPYABLE(SummitTrack);
+public:
+    SummitTrack(MediaPlayerPrivateHaikuMSE& player, const HaikuMSEClock& clock, size_t capacity)
+        : m_weakPlayer(player)
+        , m_clock(clock)
+        , m_queue(capacity, player)
+    {
+    }
+
+    void enqueue(Ref<MediaSampleHaiku>&& sample) { m_queue.enqueue(WTF::move(sample)); }
+    bool isReadyForMore(bool notifyDash = false) { return m_queue.isReadyForMore(notifyDash); }
+    void requestReadyNotification(ThreadSafeWeakPtr<SourceBufferPrivateHaiku>&& buffer, TrackID id)
+    {
+        m_queue.requestReadyNotification(WTF::move(buffer), id);
+    }
+    void flush() { m_queue.flush(); }
+    void setEndOfStream() { m_queue.setEndOfStream(); }
+
+protected:
+    bool current(unsigned generation) const
+    {
+        return !m_queue.aborted() && generation == m_queue.generation();
+    }
+
+    void stop()
+    {
+        m_queue.abort();
+        if (m_thread)
+            m_thread->waitForCompletion();
+    }
+
+    template<class Output> void decode(Output& output)
+    {
+        unsigned generation = 0;
+        SummitMedia::VideoDevice device;
+        while (RefPtr config = m_queue.waitForSample(generation)) {
+            bool ok = decodeTrack(output, *config, generation, device);
+            if constexpr (requires { output.releasePixels(); })
+                output.releasePixels();
+            if (!ok && current(generation)) {
+                callOnMainThread([weak = m_weakPlayer] {
+                    if (RefPtr player = weak.get())
+                        player->decodingFailed();
+                });
+                return;
+            }
+        }
+    }
+
+    WeakPtr<MediaPlayerPrivateHaikuMSE> m_weakPlayer;
+    const HaikuMSEClock& m_clock;
+    HaikuMSESampleQueue m_queue;
+    RefPtr<Thread> m_thread;
+
+private:
+    template<class Output> bool decodeTrack(Output& output, const HaikuTrackConfiguration& config, unsigned generation, SummitMedia::VideoDevice& device)
+    {
+        auto start = MonotonicTime::now();
+        const auto& info = config.info;
+        bool video = info.kind == SummitMP4::TrackInfo::Kind::Video;
+        auto freeParams = [](AVCodecParameters* p) { avcodec_parameters_free(&p); };
+        std::unique_ptr<AVCodecParameters, decltype(freeParams)> params(avcodec_parameters_alloc(), freeParams);
+        if (!params || info.channels > 32 || info.sampleRate > 768000 || info.codecConfig.size() > 16 * 1024 * 1024)
+            return false;
+        params->codec_id = summitCodec(info);
+        params->codec_type = video ? AVMEDIA_TYPE_VIDEO : AVMEDIA_TYPE_AUDIO;
+        if (video) {
+            params->width = info.width;
+            params->height = info.height;
+        } else {
+            params->sample_rate = info.sampleRate;
+            av_channel_layout_default(&params->ch_layout, info.channels);
+        }
+        if (!info.codecConfig.empty()) {
+            params->extradata = static_cast<uint8_t*>(av_mallocz(info.codecConfig.size() + AV_INPUT_BUFFER_PADDING_SIZE));
+            if (!params->extradata)
+                return false;
+            params->extradata_size = static_cast<int>(info.codecConfig.size());
+            std::memcpy(params->extradata, info.codecConfig.data(), info.codecConfig.size());
+            // The shared parser already assigned pre-skip to the first sample.
+            if (params->codec_id == AV_CODEC_ID_OPUS && params->extradata_size >= 19)
+                params->extradata[10] = params->extradata[11] = 0;
+        }
+        SummitMedia::Decoder decoder;
+        int result = decoder.open(*params, { 1, 1000000 }, video ? &device : nullptr);
+        if (result < 0) {
+            MSE_TRACE("opening %s failed: %d\n", info.codec.c_str(), result);
+            return false;
+        }
+        output.opened((MonotonicTime::now() - start).milliseconds());
+        auto release = [](AVPacket* p) { av_packet_free(&p); };
+        std::unique_ptr<AVPacket, decltype(release)> packet(av_packet_alloc(), release);
+        if (!packet)
+            return false;
+        auto submit = [&](std::span<const uint8_t> bytes, int64_t pts, int64_t dts, int64_t duration,
+                          int flags, int64_t trimStart, int64_t trimEnd) {
+            if (!bytes.empty()) {
+                av_packet_unref(packet.get());
+                if (bytes.size() > 64 * 1024 * 1024 || av_new_packet(packet.get(), static_cast<int>(bytes.size())) < 0)
+                    return false;
+                // FFmpeg bit readers require zero padding past the packet end.
+                std::memcpy(packet->data, bytes.data(), bytes.size());
+                packet->pts = pts;
+                packet->dts = dts;
+                packet->duration = duration;
+                packet->flags = flags;
+            }
+            result = decoder.send(bytes.empty() ? nullptr : packet.get());
+            if (result < 0) {
+                MSE_TRACE("sending %s failed: %d\n", info.codec.c_str(), result);
+                return false;
+            }
+            while (current(generation) && !(result = decoder.receive())) {
+                auto& frame = decoder.frame();
+                int64_t time = frame.pts == AV_NOPTS_VALUE ? pts : frame.pts;
+                if (!output.present(decoder, time, generation, trimStart, trimEnd))
+                    return false;
+            }
+            return !current(generation) || result == AVERROR_EOF || result == AVERROR(EAGAIN);
+        };
+        // Seeking can mean several seconds of preroll. The shared parser
+        // recognizes non-reference AVC pictures we can omit entirely.
+        const unsigned nalLengthSize = info.codec == "avc1" && info.codecConfig.size() > 4 && info.codecConfig[0] == 1
+            ? (info.codecConfig[4] & 3) + 1 : 0;
+        RefPtr<MediaSampleHaiku> sample;
+        while (m_queue.take(&config, generation, sample) == HaikuMSESampleQueue::TakeResult::Sample) {
+            if (nalLengthSize && sample->isNonDisplaying() && skipDisposableBeforeTarget()
+                && isDisposableH264({ sample->bytes(), sample->size() }, nalLengthSize))
+                continue;
+            int64_t pts = toMicroseconds(sample->codedPresentationTime());
+            if (!sample->preroll().empty() && info.timescale) {
+                MediaTime remaining = MediaTime::zeroTime();
+                for (auto& warmup : sample->preroll())
+                    remaining += MediaTime(warmup.duration, info.timescale);
+                for (auto& warmup : sample->preroll()) {
+                    auto duration = MediaTime(warmup.duration, info.timescale);
+                    auto time = pts - toMicroseconds(remaining);
+                    if (!warmup.data.empty() && !submit(warmup.data, time, time, toMicroseconds(duration), AV_PKT_FLAG_DISCARD, 0, 0))
+                        return false;
+                    remaining -= duration;
+                }
+            }
+            int flags = (sample->isSync() ? AV_PKT_FLAG_KEY : 0) | (sample->isNonDisplaying() ? AV_PKT_FLAG_DISCARD : 0);
+            if (sample->size() && !submit({ sample->bytes(), sample->size() }, pts, toMicroseconds(sample->decodeTime()),
+                toMicroseconds(sample->codedDuration()), flags, toMicroseconds(sample->trimStart()), toMicroseconds(sample->trimEnd())))
+                return false;
+        }
+        return !current(generation) || submit({ }, 0, 0, 0, 0, 0, 0);
+    }
+};
+class HaikuMSEVideoRenderer final : public SummitTrack {
+    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(HaikuMSEVideoRenderer);
+public:
+    HaikuMSEVideoRenderer(MediaPlayerPrivateHaikuMSE& player, const HaikuMSEClock& clock)
+        : SummitTrack(player, clock, 60)
+    {
+        m_thread = Thread::create("Summit MSE video"_s, [this] { decode(*this); }, ThreadType::Graphics, Thread::QOS::UserInteractive);
+    }
+
+    ~HaikuMSEVideoRenderer() { stop(); }
+
+    struct PresentedFrame {
+        unsigned count { 0 };
+        int64_t pts { 0 };
+        IntSize size;
+    };
+    struct DecoderInfo {
+        std::string name;
+        std::string shortName;
+        bool namedAddOn { false };
+        int status { 0 };
+        IntSize size;
+        unsigned setups { 0 };
+        double setupMs { 0 };
+        const char* pixelFormat { "BGRA" };
+    };
+
+    void enqueue(Ref<MediaSampleHaiku>&& sample)
+    {
+        if (!m_suspended)
+            SummitTrack::enqueue(WTF::move(sample));
+    }
+    void setSuspendedHaiku(bool suspended)
+    {
+        if (m_suspended.exchange(suspended) != suspended && suspended)
+            flush();
+    }
+    bool isSuspendedHaiku() const { return m_suspended; }
+    void flush()
+    {
+        Locker lock { m_lock };
+        m_ready = false;
+        SummitTrack::flush();
+    }
+    void clockChanged() { m_queue.wake(); }
+    bool hasFrameSinceFlush() const { return m_ready; }
+    unsigned unshownFrames() const { return m_coalesced; }
+    unsigned droppedFrames() const { return m_dropped + m_coalesced; }
+    unsigned presentedFrames()
+    {
+        Locker lock { m_lock };
+        return m_presented.count - m_coalesced;
+    }
+    sk_sp<SkImage> currentFrame()
+    {
+        Locker lock { m_lock };
+        m_lastRequested = m_presented.count;
+        return m_image;
+    }
+    PresentedFrame lastPresentedFrame()
+    {
+        Locker lock { m_lock };
+        return m_presented;
+    }
+    DecoderInfo decoderInfo()
+    {
+        Locker lock { m_lock };
+        return m_info;
+    }
+    void opened(double elapsed)
+    {
+        Locker lock { m_lock };
+        m_info.setupMs = elapsed;
+        ++m_info.setups;
+        m_info.name.clear();
+    }
+
+    void releasePixels() { m_pixels = { }; }
+
+    bool present(SummitMedia::Decoder& decoder, int64_t pts, unsigned generation, int64_t, int64_t)
+    {
+        auto& frame = decoder.frame();
+        if (frame.width <= 0 || frame.height <= 0 || frame.width > 16384 || frame.height > 16384
+            || int64_t(frame.width) * frame.height > SummitMedia::Decoder::maxPixels)
+            return false;
+        // Drop late output before readback or colour conversion. Always keep
+        // the first frame after a seek, even while the clock is stopped.
+        if (m_ready && m_clock.isRunning() && pts < m_clock.now() - 80000) {
+            ++m_dropped;
+            return true;
+        }
+        size_t stride = static_cast<size_t>(frame.width) * 4;
+        // Reuse alternating buffers on the decoder thread. A canvas or
+        // the compositor can keep an immutable image past the next frame.
+        // Never overwrite a buffer while another object still references it.
+        auto& pixels = m_pixels[m_nextPixelBuffer];
+        m_nextPixelBuffer ^= 1;
+        if (!pixels || pixels->size() != stride * frame.height || !pixels->unique())
+            pixels = SkData::MakeUninitialized(stride * frame.height);
+        if (!pixels || !decoder.copyBGRA({ static_cast<uint8_t*>(pixels->writable_data()), pixels->size() }))
+            return false;
+        auto format = SkImageInfo::Make(frame.width, frame.height, kBGRA_8888_SkColorType, kOpaque_SkAlphaType, SkColorSpace::MakeSRGB());
+        auto picture = SkImages::RasterFromData(format, pixels, stride);
+        if (!picture)
+            return false;
+        while (current(generation) && m_ready) {
+            double rate = m_clock.rate();
+            if (!m_clock.isRunning() || rate <= 0) {
+                m_queue.waitFor(500_ms, generation);
+                continue;
+            }
+            double delay = (static_cast<double>(pts) - m_clock.now()) / rate;
+            if (delay <= 0)
+                break;
+            m_queue.waitFor(Seconds::fromMicroseconds(std::min(delay, 500000.0)), generation);
+        }
+        {
+            Locker lock { m_lock };
+            if (!current(generation) || m_suspended)
+                return true;
+            if (m_info.name.empty() || m_info.shortName != decoder.backend()) {
+                m_info.shortName = decoder.backend();
+                m_info.name = std::string(decoder.codecName()) + " / " + decoder.backend();
+                m_info.namedAddOn = !!frame.hw_frames_ctx;
+                MSE_TRACE("%s %dx%d\n", m_info.name.c_str(), frame.width, frame.height);
+            }
+            if (m_ready && m_lastRequested != m_presented.count)
+                ++m_coalesced;
+            m_info.size = IntSize(frame.width, frame.height);
+            m_image = WTF::move(picture);
+            m_presented = { m_presented.count + 1, pts, m_info.size };
+            m_ready = true;
+        }
+        callOnMainThread([weak = m_weakPlayer] {
+            if (RefPtr player = weak.get())
+                player->videoFrameAvailable();
+        });
+        return true;
+    }
+
+private:
+    Lock m_lock;
+    PresentedFrame m_presented WTF_GUARDED_BY_LOCK(m_lock);
+    unsigned m_lastRequested WTF_GUARDED_BY_LOCK(m_lock) { 0 };
+    DecoderInfo m_info WTF_GUARDED_BY_LOCK(m_lock);
+    sk_sp<SkImage> m_image WTF_GUARDED_BY_LOCK(m_lock);
+    std::array<sk_sp<SkData>, 2> m_pixels;
+    unsigned m_nextPixelBuffer { 0 };
+    std::atomic<bool> m_suspended { false };
+    std::atomic<bool> m_ready { false };
+    std::atomic<unsigned> m_dropped { 0 };
+    std::atomic<unsigned> m_coalesced { 0 };
+};
+class HaikuMSEAudioRenderer final : public SummitTrack {
+    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(HaikuMSEAudioRenderer);
+public:
+    HaikuMSEAudioRenderer(MediaPlayerPrivateHaikuMSE& player, const HaikuMSEClock& clock)
+        : SummitTrack(player, clock, 90)
+    {
+        m_thread = Thread::create("Summit MSE audio"_s, [this] {
+            decode(*this);
+            // Tear down XAudio and its COM apartment on the creating thread.
+            m_output.reset();
+        }, ThreadType::Audio, Thread::QOS::UserInteractive);
+    }
+    ~HaikuMSEAudioRenderer() { stop(); }
+
+    void setPlaying(bool value)
+    {
+        if (m_playing.exchange(value) != value)
+            m_queue.wake();
+    }
+    void setVolume(float value) { m_volume = value; m_queue.wake(); }
+    void setMuted(bool value) { m_muted = value; m_queue.wake(); }
+    void playbackRateChanged() { m_queue.wake(); }
+    void outputFormatChanged() { }
+    Ref<JSON::Object> diagnostics() const
+    {
+        auto result = JSON::Object::create();
+        result->setString("device"_s, "XAudio2"_s);
+        result->setInteger("sampleRate"_s, SummitMedia::Output::rate);
+        result->setInteger("writtenFrames"_s, m_frames.load());
+        result->setBoolean("unavailable"_s, m_unavailable.load());
+        return result;
+    }
+
+    void opened(double)
+    {
+        m_converter = std::make_unique<SummitMedia::AudioConverter>();
+        if (m_generation != m_queue.generation()) {
+            m_output.reset();
+            m_unavailable = false;
+            m_generation = m_queue.generation();
+        }
+    }
+
+    bool present(SummitMedia::Decoder& decoder, int64_t pts, unsigned generation, int64_t trimStart, int64_t trimEnd)
+    {
+        // Pace against the same monotonic clock as the video. A paused or
+        // muted stream never fills an unbounded PCM queue.
+        while (current(generation)) {
+            double rate = m_clock.rate();
+            if (m_output) {
+                m_output->setPlaying(m_playing);
+                m_output->setVolume(m_muted ? 0.f : m_volume.load());
+            }
+            if (!m_playing || !m_clock.isRunning() || rate <= 0) {
+                m_queue.waitFor(500_ms, generation);
+                continue;
+            }
+            double delay = (static_cast<double>(pts) - m_clock.now()) / rate;
+            if (delay > 45000) {
+                m_queue.waitFor(Seconds::fromMicroseconds(std::min(delay - 45000, 500000.0)), generation);
+                continue;
+            }
+            if (m_muted || m_unavailable || delay < -120000 || rate < .25 || rate > 4)
+                return true;
+            if (!m_output) {
+                m_output = std::make_unique<SummitMedia::Output>();
+                if (!m_output->open()) {
+                    m_unavailable = true;
+                    m_output.reset();
+                    return true;
+                }
+                continue;
+            }
+            if (m_output->failed()) {
+                m_unavailable = true;
+                m_output.reset();
+                return true;
+            }
+            if (!m_output->writable())
+                continue;
+            m_output->setRate(static_cast<float>(rate));
+            constexpr auto hz = SummitMedia::Output::rate;
+            if (!m_converter->convert(&decoder.frame(), hz, 2, m_pcm))
+                return false;
+            auto trim = [&](int64_t us) {
+                return static_cast<size_t>(std::clamp(std::round(us * (hz / 1000000.)), 0., m_pcm.size() / 2.));
+            };
+            size_t first = trim(trimStart);
+            size_t end = m_pcm.size() / 2 - trim(trimEnd);
+            if (end <= first || !current(generation))
+                return true;
+            if (!m_output->write(std::span { m_pcm }.subspan(2 * first, 2 * (end - first)))) {
+                m_unavailable = true;
+                m_output.reset();
+            } else
+                m_frames += static_cast<unsigned>(end - first);
+            return true;
+        }
+        return true;
+    }
+
+private:
+    std::atomic<bool> m_muted { false };
+    std::atomic<bool> m_playing { false };
+    std::atomic<float> m_volume { 1.0f };
+    std::atomic<bool> m_unavailable { false };
+    std::atomic<unsigned> m_frames { 0 };
+    unsigned m_generation { 0 };
+    std::unique_ptr<SummitMedia::Output> m_output;
+    std::unique_ptr<SummitMedia::AudioConverter> m_converter;
+    std::vector<float> m_pcm;
+};

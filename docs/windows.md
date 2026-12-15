@@ -1,0 +1,288 @@
+# Summit for Windows
+
+[Download the x64 installer](https://summitbrowser.works/download/#windows) or
+open the [Windows release](https://github.com/airos-works/summit/releases/tag/latest-windows)
+and choose the **Summit-…-x64-Setup.exe** named in its notes. CI keeps the
+20 most recent installers on the release so links from
+cached pages continue to work while the website updates.
+
+## Install and update
+
+The development preview targets Windows 10 and 11 on x64. Run Setup as the
+Windows user who will use Summit. Setup installs WebKit, the browser and the
+runtime libraries together under `%LOCALAPPDATA%\Programs\Summit`. It adds
+a Start menu shortcut and offers Summit as a handler for web links and HTML
+files in Default apps. You choose whether to make it your default. For an
+unattended installation pass `/S` to Setup.
+
+**Windows can show an unknown publisher warning.** The installer does not
+have an Authenticode signature. CI signs the SHA-256 manifest with the same
+release key as Summit on air/OS. To verify a first download, get SHA256SUMS
+and SHA256SUMS.minisig from the same release. Verify the signature using
+[minisign](https://jedisct1.github.io/minisign/) and an independently
+trusted copy of the [release public key](../src/core/ReleaseSignature.h).
+In PowerShell, compare the output of Get-FileHash -Algorithm SHA256 on Setup
+to the entry for its exact filename.
+
+The browser checks for updates in the background after startup and once a
+day while regular windows are open. If a check fails, Summit tries again
+at the next startup or after an hour. Use the toolbar menu's **Check for
+updates…** to check immediately or **Settings → Automatically install
+updates** to change the preference. The separate update process checks the
+minisign signature, compares all four version numbers, downloads a newer
+installer over HTTPS and verifies its SHA-256 on disk. Setup activates the
+new directory after unpacking. Open tabs keep using the previous engine
+until you close all Summit windows and launch Summit again.
+
+The profile, site data and caches are in `%LOCALAPPDATA%\Summit`, separate
+from the versioned program files. Uninstalling from Installed apps preserves
+that directory. Quit Summit before uninstalling.
+
+## Using the preview
+
+* Ctrl+L selects the address bar. Type a URL or a search, or choose a
+  suggestion from your bookmarks and history. The toolbar menu lets you
+  change search engines.
+* Ctrl+T opens a tab, Ctrl+W closes it and Ctrl+Shift+T reopens it. Turn
+  on **Settings → Restore tabs on startup** to remember windows between runs.
+  Restored background tabs wait until you select them to create a WebKit view.
+* Ctrl+H opens the history search. Filter by title, address or local time.
+  Each page shows up to 100 visits. Enter opens the selected result.
+* Ctrl+D toggles a bookmark, Ctrl+B opens bookmarks, Ctrl+F finds text and
+  F11 switches to full screen. Ctrl+J opens Downloads.
+* Ctrl+Shift+N opens a private window with a separate, ephemeral data store.
+  Closing the last private window discards that store. Files you download
+  and bookmarks you deliberately add remain on disk.
+* **Block ads and trackers** switches between standard and aggressive rules.
+  **Compatibility (user agent)** offers the shared presets for sites that
+  gate access on the browser name. This changes how the browser identifies
+  itself. It cannot supply a missing web API.
+
+This is a native Win32 shell around the same pinned WebKit revision as the
+other Summit builds. It shares profile handling, address parsing, search,
+history, bookmarks, filter lists, update verification and other browser
+logic in [src/core](../src/core). Features in the main README describe the
+other ports too. In particular, extension management, password filling,
+Tor integration, WebRTC calls, the WebCodecs API and protected video
+requiring a DRM module are unavailable in this preview.
+
+## Building on Linux
+
+The [Actions workflow](../.github/workflows/windows.yml) builds and
+publishes on the self-hosted airos-summit builder at 192.168.1.93.
+Between those jobs a clean Windows runner installs and exercises the
+result. The Linux build host needs no running VM or display. A local
+Windows VM is useful for compatibility, graphics and playback testing.
+
+Use a dedicated empty directory on a local filesystem with room for two
+sparse source trees, build products, the SDK, dependencies and compiler
+cache. A full parallel build needs tens of GiB of RAM. Reduce
+`SUMMIT_WINDOWS_JOBS` on smaller hosts. The bootstrap invokes xwin with
+`--accept-license` to download the Microsoft Visual Studio C++ headers,
+runtime and Windows SDK. Review the applicable Microsoft license terms
+before using it. Keep the SDK and toolchain on the build host.
+
+On the x86-64 Ubuntu builder, the host dependencies include
+
+```sh
+sudo apt-get install build-essential git curl rsync zip unzip tar xz-utils \
+    ca-certificates python3 python3-jinja2 python3-yaml ruby perl gperf bison flex \
+    cmake ninja-build ccache minisign gh clang-20 llvm-20 lld-20 nasm nsis libssl-dev \
+    gcc-mingw-w64-x86-64-win32 meson pkg-config autoconf automake libtool
+export SUMMIT_WINDOWS_ROOT="$HOME/build/summit-windows"
+export SUMMIT_WINDOWS_JOBS=8
+tools/windows/ci-build.sh "$PWD/out/windows"
+```
+
+A local build defaults to version 0.1.0.1 and does not publish anything.
+CI sets the third and fourth components from the workflow run number
+and attempt. Each build performs these steps.
+
+1. Run the host tests for history, release signatures and update selection. Apply
+   [the shared engine patch](../engine/patches/0001-haiku-port.patch)
+   to the [pinned upstream](../engine/sources.lock.json), then apply
+   [the Windows overlay](../engine/windows/port.patch). The overlay
+   leaves the air/OS, Haiku, Linux and Android builds untouched.
+2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
+   library, WebKit's vcpkg dependencies and the media libraries. The
+   SDK download cache has a list of package hashes. The overlay OpenSSL
+   port supplies the Windows libraries built on the Linux host.
+3. Reuse the engine when the last successful build has matching inputs
+   and a Ninja dry run reports no work. Otherwise acquire the shared
+   WebKit build lock for configuration and compilation. Use clang-cl, Ninja and
+   lld-link to build the engine and helper processes. WebKit uses
+   Release optimizations, JavaScriptCore with FTL, WebAssembly, Skia
+   and ANGLE. The build uses mimalloc and commits pages of libpas's
+   compact heap on demand. It retains output directories and source timestamps
+   for incremental rebuilds. The engine lock is released before packaging.
+4. Build the native shell, launcher, updater and Windows diagnostics.
+   Stage the transitive x64 DLL imports, WebKit resources, filter lists
+   and notices. A missing non-system DLL fails the build. NSIS creates
+   one compressed offline installer.
+5. On a GitHub-hosted Windows runner, verify the checksum, install the
+   artifact and run the native tests against the installed DLLs. Launch
+   Summit twice on a loopback page that checks layout, canvas, WebAssembly
+   and persistence across restarts with software graphics. Uninstall and
+   check that the profile is unchanged.
+6. On main, download the same tested artifact on the build server,
+   sign SHA256SUMS and check it against the browser's public
+   keys before publishing the rolling **latest-windows** release. CI
+   then runs the shared website updater with `WEBSITE_RELEASE=latest-windows`.
+   The site reads the asset named and hashed in this build's release
+   notes, validates the source commit, builds and checks the pages,
+   then deploys the download link.
+
+### Media sources
+
+WebKit handles network requests and provides bounded input to the decoders.
+The Windows port reuses Summit's segmented media parsers for MSE, HLS and
+DASH. [The media build script](../tools/windows/build-media.sh) contains
+the source URLs, hashes and configure options for the dynamically linked
+LGPL build of FFmpeg. Matching FFmpeg and nv-codec-headers source archives
+are available on the Windows release. The installer includes license notices
+in the active version's Licenses directory.
+
+Hardware decoding uses D3D11VA or NVIDIA NVDEC. The video path transfers
+decoded surfaces to system memory for BGRA conversion and presentation.
+AV1 uses dav1d. XAudio2 provides audio output. For diagnosis set the
+`SUMMIT_VIDEO_DECODER` environment variable to `d3d11va`, `nvdec` or
+`software` before starting the browser. The browser can fall back to
+software on unsupported hardware.
+
+When Windows only offers a software display adapter, Summit paints pages
+in the web process to avoid copying full-size frames to another process.
+WebGL and video decoding remain independent. A compute-only NVIDIA adapter
+can still accelerate video. To compare rendering paths on the same machine,
+set `SUMMIT_GRAPHICS_MODE` to `local` or `accelerated` before launching.
+Quit all Summit windows before changing either override.
+
+## Reproducing the Windows tests
+
+On the Linux builder, run `tests/windows/engine-cache.sh` to check that
+a cache hit skips the queue and a missing output or changed configuration
+requires the shared build lock. The test uses a temporary Ninja project.
+Run `tests/windows/publication.sh` to check rollover, rollback protection
+and installer retention with a local temporary key and simulated releases.
+
+To run the CI installation test manually, copy the build output (including
+the Tests directory) and tests/windows to a clean Windows test account with
+Python 3 on the path. In PowerShell run
+`./tests/windows/Install.ps1 -BuildDirectory C:\build -Version 0.1.0.1`,
+substituting the build's actual path and version. The test leaves its user
+profile in place and refuses to replace an existing installation or profile.
+
+Generate short synthetic clips with an FFmpeg installation that includes
+x264, x265, VP9 and AV1 encoders. The test server binds to loopback and
+prints the browser's JSON results.
+
+```sh
+tests/windows/make-media.sh /tmp/summit-clips
+python3 tests/windows/serve.py /tmp/summit-clips | tee /tmp/summit-results.jsonl
+```
+
+With QEMU user networking on that same machine, open
+`http://10.0.2.2:18993/?run=first&bench=1&play=all`. The page exercises
+storage, JavaScript, canvas, WebGL 2, audio, layout and video. For video,
+check the start and end reports, decoded pixels, dimensions and frame
+counts. Check the run from a second terminal.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl first --bench
+```
+
+Give each run a unique name. Add `&seek=1` to seek into each clip and pass
+`--seek` to the checker. Add `&timing=1` to sample animation and video frame
+intervals during playback. This adds per-frame JavaScript overhead.
+To exercise the periodic memory monitor, generate clips with
+`SUMMIT_LONG=1` and use `?run=continuous&long=1&play=long`. The clip loops
+the 1080p recording seven times and samples frame intervals. To check for
+a half-second pause, pass `continuous --long --play long --max-gap-ms 500`
+after the report path. To include 4K H.264 at 60 fps and 10-bit HEVC at
+30 fps, generate clips with `SUMMIT_UHD=1`, add `&uhd=1` to the URL and use
+`--uhd`. Use `--max-drop-percent` to set a per-clip threshold. The elapsed
+playback times include startup. Click **audio** to exercise the audio device
+and **Full screen** to test the page's fullscreen API. In a new private
+session the previous storage value should be absent.
+
+For startup timing, close Summit and run [Startup.ps1](../tests/windows/Startup.ps1)
+in an interactive Windows test account while the same server is running.
+It starts the installed launcher five times, waits for the test window,
+samples memory and CPU and closes that window. Each launch adds a history
+entry and can add a restored tab. Use a separate test profile. The server
+reports milliseconds from launch to inline script execution (`loaded`) and
+to the second animation frame (`frames`). This includes the local HTTP
+request. It does not measure when pixels reached the display. The PowerShell
+table sums working sets across processes, including shared pages in each.
+
+To test the decoder separately, copy the **DecoderBench.exe** built in
+`$SUMMIT_WINDOWS_ROOT/app` to a test directory with the staged DLLs and clips.
+Run the following commands in PowerShell.
+
+```powershell
+.\DecoderBench.exe h264.mp4
+.\DecoderBench.exe h264.mp4 software
+.\DecoderBench.exe h264.mp4 NVDEC
+.\DecoderBench.exe hevc.mp4 D3D11VA
+```
+
+The first command uses automatic adapter selection. Append `--repeat` to
+reopen the decoder on the same device as a seek would. A forced backend test
+fails if the frame comes from a different decoder. Throughput and process
+CPU time cover decoding, GPU readback, conversion to BGRA and pixel sampling.
+Time to first frame also includes decoder and device initialization.
+These measurements exclude network, page layout and painting. For a
+meaningful comparison use the same clip and machine and repeat both tests.
+The browser itself can also be tested with the GPU detached.
+
+Each run times the same private working set query that WebKit uses for
+periodic memory pressure checks. This is a separate measurement with the
+device still open. On the Tesla P4, scanning committed pages in a Windows
+11 VM took 864–972 ms per query with NVDEC active. Windows can report the
+private working set directly on newer systems. On older systems Summit
+counts resident pages without scanning the device's address space.
+
+For a local reference, we ran the 360-frame 1080p60 `h264.mp4` fixture with
+`--repeat` on an eight-vCPU Windows 11 guest (Xeon E5-2680 v4 host, Tesla P4
+in TCC mode, driver 582.99). Both decoders returned the same sampled RGB sum.
+
+| Decoder | First frame, initial / repeat | Frames/s, initial / repeat | Process CPU seconds, initial / repeat |
+| --- | ---: | ---: | ---: |
+| NVDEC | 344 / 71 ms | 329 / 366 | 0.77 / 0.80 |
+| Software | 38 / 35 ms | 312 / 291 | 3.92 / 4.38 |
+
+Here, NVDEC saved about 81% of the CPU time over both passes. Starting
+the device cost about 300 ms on the first frame. Use the playback tests
+above to measure what reaches the screen under a given workload.
+
+**UpdateTests.exe** and **SignatureTests.exe** exercise the shared release
+logic on Windows. **HistoryTests.exe** checks filtering and pagination
+with 122,000 visits. **ProfileTests.exe** checks Unicode paths, atomic file
+replacement and profile recovery. **TrustTests.exe** takes HTTPS URLs and
+expects a valid certificate chain unless the argument starts with `!`.
+Run **CompactHeapTests.exe** in a separate process per layout. It fills
+the reservation from each end and checks Windows' initial and final
+commit charge, including space reused for alignment.
+
+```powershell
+0..3 | ForEach-Object {
+    .\CompactHeapTests.exe $_
+    if ($LASTEXITCODE) { throw "Compact heap layout $_ failed" }
+}
+```
+
+To measure memory use, run each context in a fresh process with the same
+set of DLLs. The JavaScript test also runs four checked iterations of a
+sort and allocation workload.
+
+```powershell
+.\ContextBench.exe webkit
+.\ContextBench.exe jsc
+```
+
+In Windows 11 QEMU tests with the same harness before and after the
+compact heap change, private commit at WebKit context creation fell from
+193,428 to 61,760 KiB. At JavaScript context creation it fell from 205,232 to
+74,192 KiB. Resident working sets stayed within 1 MiB of the earlier values
+(about 39 MiB and 43 MiB respectively). These are single-process startup
+measurements. A loaded browser has several processes and also allocates
+memory for page content, graphics and decoded media.

@@ -1,4 +1,5 @@
 #include "PrivacyStats.h"
+#include "TimeCompat.h"
 #include "Address.h"
 #include "Profile.h"
 #include <nlohmann/json.hpp>
@@ -386,14 +387,16 @@ bool PrivacyStats::FromJSON(std::string_view text, std::string& error)
 
 bool PrivacyStats::SaveText(const std::filesystem::path& path, const std::string& text, std::string& error)
 {
-    const auto temporary = path.string() + ".tmp";
+    auto temporary = path;
+    temporary += ".tmp";
+    std::error_code ignored;
     {
         std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
         file << text;
         if (!file.flush()) {
-            error = "could not write " + temporary;
+            error = "could not write " + temporary.string();
             file.close();
-            std::remove(temporary.c_str());
+            std::filesystem::remove(temporary, ignored);
             return false;
         }
     }
@@ -401,7 +404,7 @@ bool PrivacyStats::SaveText(const std::filesystem::path& path, const std::string
     std::filesystem::rename(temporary, path, renamed);
     if (renamed) {
         error = renamed.message();
-        std::remove(temporary.c_str());
+        std::filesystem::remove(temporary, ignored);
         return false;
     }
     return true;

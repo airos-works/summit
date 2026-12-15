@@ -95,6 +95,14 @@ std::map<std::string, std::string> ParseChecksums(std::string_view text);
 // GitHub names release files with '.' for the '~' of package versions.
 std::string AssetName(std::string_view packageFileName);
 
+// One x64 installer in the Windows release's signed SHA256SUMS. Its
+// four-component version is both the PE version and the upgrade order.
+struct WindowsInstaller {
+    std::string fileName, version, sha256;
+    bool newer;
+};
+std::optional<WindowsInstaller> ParseWindowsInstaller(std::string_view checksums, std::string_view installedVersion);
+
 // One package of a release, and the pair a build installs.
 struct ReleasePackage {
     std::string name;

@@ -3,7 +3,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace {
 // The air/OS release as GitHub's API returned it on 19 October 2026 (one
@@ -65,6 +69,19 @@ int main()
         ++checks;
         if (!value) { std::cerr << "FAIL: " << label << '\n'; std::exit(1); }
     };
+    const std::string winHash(64, 'a');
+    const auto windows = [&](std::string version) {
+        return ParseWindowsInstaller(winHash + "  Summit-" + version + "-x64-Setup.exe\n", "0.1.9.1");
+    };
+    const auto installer = windows("0.1.10.1");
+    check(installer && installer->newer && installer->fileName == "Summit-0.1.10.1-x64-Setup.exe"
+        && installer->sha256 == winHash, "next Windows build, numerical order");
+    check(windows("0.1.9.2")->newer && !windows("0.1.9.1")->newer && !windows("0.1.8.2")->newer,
+        "Windows rebuild, repeated update and rollback");
+    for (auto bad : { "0.1.2", "0.1.2.3.4", "1.2.3.65536", "1.01.2.3", "../0.1.9.2", "0.1.9.2&cmd", "1.2.3." })
+        check(!windows(bad), "invalid Windows version");
+    check(!ParseWindowsInstaller(winHash + "  Summit-0.1.10.1-x64-Setup.exe\nextra\n", "0.1.9.1"),
+        "Windows signed file must name just the installer");
     auto version = [](const char* text) { return *PackageVersion::Parse(text); };
     auto compare = [&](const char* a, const char* b) { return ComparePackageVersions(version(a), version(b)); };
 

@@ -1,4 +1,5 @@
 #include "Profile.h"
+#include "TimeCompat.h"
 #include "HistoryVisits.h"
 #include "UserAgent.h"
 #include "Address.h"
@@ -15,7 +16,11 @@
 #include <functional>
 #include <fcntl.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace summit {
 using nlohmann::json;
@@ -984,13 +989,42 @@ static std::string Stamp(int64_t seconds, bool withTime)
     if (localtime_r(&time, &local)) std::strftime(text, sizeof text, withTime ? "%Y-%m-%d-%H%M%S" : "%Y-%m-%d", &local);
     return text;
 }
-static std::filesystem::path PreviousCopy(const std::filesystem::path& path) { return path.string() + ".1"; }
-static std::string DailyPrefix(const std::filesystem::path& path) { return path.stem().string() + "-backup-"; }
+static std::filesystem::path PreviousCopy(std::filesystem::path path) { path += ".1"; return path; }
+static std::filesystem::path DailyPrefix(const std::filesystem::path& path)
+{
+    auto prefix = path.stem();
+    prefix += "-backup-";
+    return prefix;
+}
 // Writes data to a new file beside path, on the disk before it returns, and
 // renames it to path.
 static void WriteFileAtomically(const std::filesystem::path& path, const std::string& data,
-    const std::function<void()>& beforeRename = { })
+    bool keepPrevious = false)
 {
+#ifdef _WIN32
+    // Keep the full Unicode path. ReplaceFile rotates the backup and publishes
+    // the flushed snapshot without a gap in which profile.json is missing.
+    auto temporary = path;
+    temporary += L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const auto fail = [] { throw std::system_error(GetLastError(), std::system_category()); };
+    if (file == INVALID_HANDLE_VALUE) fail();
+    try {
+        DWORD written = 0;
+        if (!WriteFile(file, data.data(), static_cast<DWORD>(data.size()), &written, nullptr)) fail();
+        if (written != data.size()) throw std::runtime_error("Incomplete profile write");
+        if (!FlushFileBuffers(file)) fail();
+        CloseHandle(file);
+        file = INVALID_HANDLE_VALUE;
+        if (keepPrevious && std::filesystem::exists(path)) {
+            if (!ReplaceFileW(path.c_str(), temporary.c_str(), PreviousCopy(path).c_str(), 0, nullptr, nullptr)) fail();
+        } else if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) fail();
+    } catch (...) {
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        DeleteFileW(temporary.c_str());
+        throw;
+    }
+#else
     std::string temporary = path.string() + ".XXXXXX";
     int fd = mkstemp(temporary.data());
     if (fd < 0) throw std::runtime_error(std::strerror(errno));
@@ -1006,24 +1040,38 @@ static void WriteFileAtomically(const std::filesystem::path& path, const std::st
         const int closed = close(fd);
         fd = -1;
         if (closed != 0) throw std::runtime_error(std::strerror(errno));
-        if (beforeRename) beforeRename();
+        if (keepPrevious) rename(path.c_str(), PreviousCopy(path).c_str());
         if (rename(temporary.c_str(), path.c_str()) != 0) throw std::runtime_error(std::strerror(errno));
     } catch (...) {
         if (fd >= 0) close(fd);
         unlink(temporary.c_str());
         throw;
     }
+#endif
 }
+
+static std::optional<int64_t> ModificationTime(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+    struct _stat64 status { };
+    if (_wstat64(path.c_str(), &status)) return std::nullopt;
+#else
+    struct stat status { };
+    if (stat(path.c_str(), &status)) return std::nullopt;
+#endif
+    return status.st_mtime;
+}
+
 std::vector<std::filesystem::path> Profile::Backups(const std::filesystem::path& path)
 {
     std::vector<std::filesystem::path> result;
     std::error_code error;
     if (std::filesystem::is_regular_file(PreviousCopy(path), error)) result.push_back(PreviousCopy(path));
-    const std::string prefix = DailyPrefix(path), extension = path.extension().string();
-    std::vector<std::string> daily;
+    const auto prefix = DailyPrefix(path).native(), extension = path.extension().native();
+    std::vector<std::filesystem::path> daily;
     for (auto entry = std::filesystem::directory_iterator(path.parent_path(), error);
         !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
-        const auto name = entry->path().filename().string();
+        const auto name = entry->path().filename().native();
         if (name.size() > prefix.size() + extension.size() && name.compare(0, prefix.size(), prefix) == 0
             && name.compare(name.size() - extension.size(), extension.size(), extension) == 0)
             daily.push_back(name);
@@ -1037,10 +1085,10 @@ std::vector<std::filesystem::path> Profile::DamagedCopies(const std::filesystem:
 {
     std::vector<std::filesystem::path> result;
     std::error_code error;
-    const std::string prefix = path.stem().string() + ".damaged-", extension = path.extension().string();
+    const auto prefix = (path.stem() += ".damaged-").native(), extension = path.extension().native();
     for (auto entry = std::filesystem::directory_iterator(path.parent_path(), error);
         !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
-        const auto name = entry->path().filename().string();
+        const auto name = entry->path().filename().native();
         if (name.size() > prefix.size() + extension.size() && name.starts_with(prefix) && name.ends_with(extension))
             result.push_back(entry->path());
     }
@@ -1066,8 +1114,7 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
     std::error_code ignored;
     // Damaged copies older than a week are of no more use (#425).
     for (const auto& damaged : DamagedCopies(path)) {
-        struct stat status { };
-        if (stat(damaged.c_str(), &status) == 0 && now - status.st_mtime > kDamagedCopySeconds)
+        if (auto time = ModificationTime(damaged); time && now - *time > kDamagedCopySeconds)
             std::filesystem::remove(damaged, ignored);
     }
     const bool present = std::filesystem::exists(path, ignored);
@@ -1088,14 +1135,16 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
         if (!failure.empty()) continue;
         result.profile = std::move(restored);
         result.restoredFrom = backup;
-        struct stat status { };
-        if (stat(backup.c_str(), &status) == 0) result.restoredTime = status.st_mtime;
+        if (auto time = ModificationTime(backup)) result.restoredTime = *time;
         break;
     }
     if (present) {
         // Kept for whoever wants to look, out of the way of the next save.
-        const auto damaged = path.parent_path() / (path.stem().string() + ".damaged-" + Stamp(now, true) + path.extension().string());
-        if (rename(path.c_str(), damaged.c_str()) == 0) result.damagedCopy = damaged;
+        auto damaged = path.parent_path() / path.stem();
+        damaged += ".damaged-" + Stamp(now, true);
+        damaged += path.extension();
+        std::filesystem::rename(path, damaged, ignored);
+        if (!ignored) result.damagedCopy = damaged;
         else result.writable = false;
     }
     return result;
@@ -1268,7 +1317,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             WriteFileAtomically(path, data);
             return true;
         }
-        WriteFileAtomically(path, data, [&] { rename(path.c_str(), PreviousCopy(path).c_str()); });
+        WriteFileAtomically(path, data, true);
     } catch (const std::exception& e) {
         error = e.what();
         return false;
@@ -1277,7 +1326,9 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
     // seconds before a power cut can be lost with the newest one. A copy
     // that cannot be written does not fail the save.
     try {
-        const auto daily = path.parent_path() / (DailyPrefix(path) + Stamp(now, false) + path.extension().string());
+        auto daily = path.parent_path() / DailyPrefix(path);
+        daily += Stamp(now, false);
+        daily += path.extension();
         std::error_code ignored;
         if (!Stamp(now, false).empty() && !std::filesystem::exists(daily, ignored)) {
             WriteFileAtomically(daily, data);

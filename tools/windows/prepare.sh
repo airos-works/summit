@@ -1,0 +1,46 @@
+#!/bin/bash
+# Two trees under the runner's private cache. Only the first is a Git
+# checkout. Keep the timestamps of unchanged C++ inputs in the second so
+# a small change to either patch doesn't invalidate a full engine build.
+set -euo pipefail
+. "$(dirname "$0")/env.sh"
+cd "$repo"
+pin=$(python3 -c 'import json; print(json.load(open("engine/sources.lock.json"))["upstream"]["commit"])')
+[[ "$pin" =~ ^[a-f0-9]{40}$ ]] || exit 1
+windows="$repo/engine/windows/port.patch"
+fingerprint=$(sha256sum engine/sources.lock.json engine/patches/*.patch engine/windows/port.patch \
+    tools/windows/prepare.sh | sha256sum | cut -d' ' -f1)
+# Never reset or synchronize over an existing developer's tree.
+if [[ -L "$src" || ( -e "$src" && ! -f "$root/.summit-windows-source" ) ]]; then
+    echo "Use a dedicated SUMMIT_WINDOWS_ROOT. $src already exists." >&2
+    exit 1
+fi
+if [[ -e "$src/Source/cmake/OptionsWin.cmake" && -e "$root/source-$fingerprint.done" ]]; then exit 0; fi
+
+checkout="$root/upstream-$pin"
+if [[ ! -e "$checkout" && ! -L "$checkout" ]]; then
+    # Don't leave a failed first fetch in the persistent cache.
+    work=$(mktemp -d "$root/source.XXXXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    python3 tools/prepare-webkit.py --destination "$work/checkout"
+    touch "$work/checkout/.git/summit-windows-cache"
+    mv -T "$work/checkout" "$checkout"
+else
+    # This is a disposable, pin-specific checkout created by the line above.
+    if [[ -L "$checkout" || ! -f "$checkout/.git/summit-windows-cache" || $(git -C "$checkout" rev-parse HEAD) != "$pin" ]]; then
+        echo "Refusing to reset an unmanaged WebKit checkout at $checkout." >&2
+        exit 1
+    fi
+    git -C "$checkout" reset -q --hard "$pin"
+    git -C "$checkout" clean -qfd
+    python3 tools/prepare-webkit.py --destination "$checkout"
+fi
+git -C "$checkout" sparse-checkout add WebKitLibraries/toolchains WebKitLibraries/triplets
+git -C "$checkout" apply --check "$windows"
+git -C "$checkout" apply "$windows"
+
+mkdir -p "$src"
+touch "$root/.summit-windows-source"
+rm -f "$root"/source-*.done
+rsync -rlp --checksum --delete --exclude=/.git --exclude=/WebKitLibraries/windows "$checkout/" "$src/"
+touch "$root/source-$fingerprint.done"

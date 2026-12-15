@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Summit startup</title>
+<style>body{margin:12vh;color:#142c3c;font:20px system-ui}</style>
+<h1>Summit</h1>
+<p>Waiting for two animation frames</p>
+<script>
+const query = new URLSearchParams(location.search);
+const run = query.get('run'), index = Number(query.get('iteration'));
+const start = Number(query.get('launched')), loaded = Date.now() - start;
+const title = 'Summit startup ' + run + ' ' + index;
+const smoke = query.has('smoke');
+if (!smoke) document.title = title;
+requestAnimationFrame(() => requestAnimationFrame(() => {
+    const frames = Date.now() - start;
+    const value = {index, loaded, frames};
+    if (smoke) {
+        // Report success only after a real render and a storage check.
+        const canvas = document.createElement('canvas').getContext('2d');
+        canvas.fillStyle = '#123456';
+        canvas.fillRect(0, 0, 1, 1);
+        if (canvas.getImageData(0, 0, 1, 1).data.join() !== '18,52,86,255'
+            || document.querySelector('h1').offsetHeight <= 0
+            || !WebAssembly.validate(Uint8Array.of(0,97,115,109,1,0,0,0))
+            || (index > 1 && localStorage.getItem(run) !== String(index - 1))) {
+            document.title = 'Summit render or storage failure';
+            return;
+        }
+        localStorage.setItem(run, String(index));
+        document.title = title;
+    }
+    document.querySelector('p').textContent = 'Ready in ' + frames + ' ms';
+    fetch('/result', {method:'POST', body:JSON.stringify({run, test:'launch', value})}).then(response => {
+        if (smoke && response.ok) setTimeout(() => window.close(), 1200);
+    });
+}));
+</script>

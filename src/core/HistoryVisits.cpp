@@ -1,4 +1,5 @@
 #include "HistoryVisits.h"
+#include "TimeCompat.h"
 #include <algorithm>
 #include <chrono>
 #include <ctime>

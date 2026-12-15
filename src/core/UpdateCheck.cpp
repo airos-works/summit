@@ -1,6 +1,8 @@
 #include "UpdateCheck.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -329,6 +331,36 @@ std::map<std::string, std::string> ParseChecksums(std::string_view text)
             sums[std::string(name)] = LowerText(line.substr(0, space));
     }
     return sums;
+}
+
+static std::optional<std::array<uint16_t, 4>> WindowsVersion(std::string_view text)
+{
+    std::array<uint16_t, 4> result;
+    for (size_t i = 0; i < result.size(); ++i) {
+        const auto end = text.find('.');
+        if ((end == text.npos) != (i == result.size() - 1)) return std::nullopt;
+        const auto word = text.substr(0, end);
+        if (word.empty() || (word.size() > 1 && word.front() == '0')) return std::nullopt;
+        const auto parsed = std::from_chars(word.data(), word.data() + word.size(), result[i]);
+        if (parsed.ec != std::errc() || parsed.ptr != word.data() + word.size()) return std::nullopt;
+        if (end != text.npos) text.remove_prefix(end + 1);
+    }
+    return result;
+}
+
+std::optional<WindowsInstaller> ParseWindowsInstaller(std::string_view checksums, std::string_view installedVersion)
+{
+    constexpr std::string_view prefix = "Summit-", suffix = "-x64-Setup.exe";
+    const auto sums = ParseChecksums(checksums);
+    if (sums.size() != 1) return std::nullopt;
+    const auto& [name, hash] = *sums.begin();
+    if (checksums != hash + "  " + name + "\n" || !StartsWith(name, prefix) || !EndsWith(name, suffix))
+        return std::nullopt;
+    const auto version = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+    const auto installed = WindowsVersion(installedVersion);
+    const auto offered = WindowsVersion(version);
+    if (!installed || !offered) return std::nullopt;
+    return WindowsInstaller {name, version, hash, *offered > *installed};
 }
 
 std::string AssetName(std::string_view packageFileName)

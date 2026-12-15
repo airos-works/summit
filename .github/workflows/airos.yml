@@ -15,10 +15,21 @@ name: air/OS build
 on:
   push:
     branches: [main]
-    # android/, tools/android/, linux/ and tools/linux/ are the Android and Linux
-    # builds' alone; the engine (engine/) and Summit's shared code (src/) build
-    # here too.
-    paths-ignore: ['docs/**', 'artifacts/**', 'android/**', 'tools/android/**', 'linux/**', 'tools/linux/**', '.github/workflows/linux.yml', '.github/workflows/android.yml']
+    # Shared engine changes and src/core still build on every desktop port.
+    paths-ignore:
+      - 'docs/**'
+      - 'artifacts/**'
+      - 'android/**'
+      - 'tools/android/**'
+      - '.github/workflows/android.yml'
+      - 'linux/**'
+      - 'tools/linux/**'
+      - '.github/workflows/linux.yml'
+      - 'windows/**'
+      - 'engine/windows/**'
+      - 'tools/windows/**'
+      - 'tests/windows/**'
+      - '.github/workflows/windows.yml'
   schedule:
     - cron: '17 13 * * *'
   workflow_dispatch:

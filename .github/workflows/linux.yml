@@ -19,8 +19,17 @@ name: Linux build
 on:
   push:
     branches: [main]
-    # Only the Android app's and air/OS-only sources build nothing here.
-    paths-ignore: ['docs/**', 'artifacts/**', 'android/**', 'tools/android/**', 'legacy/**']
+    paths-ignore:
+      - 'docs/**'
+      - 'artifacts/**'
+      - 'android/**'
+      - 'tools/android/**'
+      - 'legacy/**'
+      - 'windows/**'
+      - 'engine/windows/**'
+      - 'tools/windows/**'
+      - 'tests/windows/**'
+      - '.github/workflows/windows.yml'
   workflow_dispatch:
     inputs:
       architectures:

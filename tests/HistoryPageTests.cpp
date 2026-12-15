@@ -16,8 +16,13 @@ static void Check(bool test, const char* what)
 
 int main()
 {
+#ifdef _WIN32
+    _putenv_s("TZ", "UTC0");
+    _tzset();
+#else
     setenv("TZ", "UTC", 1);
     tzset();
+#endif
     constexpr int64_t now = 1797000000;
     std::vector<PageRecord> history;
     for (int i = 0; i < 2000; ++i) {

@@ -1,0 +1,166 @@
+; Per-user offline installer. A running Summit keeps using its old engine
+; until exit. The launcher reads Version on each start.
+Unicode true
+RequestExecutionLevel user
+ManifestDPIAware true
+SetCompressor /SOLID lzma
+SetCompressorDictSize 32
+!include "MUI2.nsh"
+!include "x64.nsh"
+!include "WinVer.nsh"
+!include "WordFunc.nsh"
+!define KEY "Software\airOS\Summit"
+!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\Summit"
+!define CLIENT "Software\Clients\StartMenuInternet\Summit"
+!define COMMAND '"$INSTDIR\Summit.exe" "%1"'
+Name "Summit"
+OutFile "${OUTPUT}"
+InstallDir "$LOCALAPPDATA\Programs\Summit"
+VIProductVersion ${VERSION}
+VIAddVersionKey "ProductName" "Summit"
+VIAddVersionKey "CompanyName" "air/OS"
+VIAddVersionKey "FileDescription" "Summit Setup"
+VIAddVersionKey "LegalCopyright" "Summit contributors"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+!define MUI_ICON "Summit.ico"
+!define MUI_UNICON "Summit.ico"
+!define MUI_WELCOMEPAGE_TITLE "Install Summit"
+!define MUI_WELCOMEPAGE_TEXT "Summit is a native WebKit browser from air/OS.$\r$\n$\r$\nSetup installs Summit for your Windows account. Your bookmarks, history and settings are kept when you upgrade."
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Summit.exe"
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+!macro SetupLock
+    SetShellVarContext current
+    SetRegView 64
+    System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\SummitSetup") p.r0 ?e'
+    Pop $1
+    ${If} $0 == 0
+    ${OrIf} $1 == 183
+        MessageBox MB_ICONSTOP "Summit Setup is already running." /SD IDOK
+        Abort
+    ${EndIf}
+!macroend
+
+Function .onInit
+    !insertmacro SetupLock
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Summit"
+    ${IfNot} ${RunningX64}
+    ${OrIfNot} ${AtLeastWin10}
+        MessageBox MB_ICONSTOP "Summit needs 64-bit Windows 10 or later." /SD IDOK
+        Abort
+    ${EndIf}
+    ReadRegStr $0 HKCU "${KEY}" "Version"
+    ${VersionCompare} "$0" "${VERSION}" $1
+    ${If} $1 == 1
+        MessageBox MB_ICONSTOP "A newer version of Summit is already installed." /SD IDOK
+        Abort
+    ${EndIf}
+FunctionEnd
+
+; Never remove a version while its executable is open. A subsequent install
+; or uninstall collects it. User data lives outside the installation tree.
+!macro CleanVersions keep
+    FindFirst $0 $1 "$INSTDIR\app-*"
+    ${DoWhile} $1 != ""
+        ${If} $1 != "${keep}"
+        ${AndIf} ${FileExists} "$INSTDIR\$1\.summit-install"
+            System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\SummitUsing-$1") p.r2'
+            ${If} $2 != 0
+                System::Call 'kernel32::CloseHandle(p r2)'
+            ${Else}
+                ClearErrors
+                Delete "$INSTDIR\$1\Summit.exe"
+                ${IfNot} ${Errors}
+                    RMDir /r "$INSTDIR\$1"
+                ${EndIf}
+            ${EndIf}
+        ${EndIf}
+        FindNext $0 $1
+    ${Loop}
+    FindClose $0
+    ClearErrors
+!macroend
+
+Section "Summit"
+    ; Reading Version on first install can leave the NSIS error flag set.
+    ClearErrors
+    SetOutPath "$INSTDIR\app-${VERSION}"
+    SetOverwrite on
+    File /r "${PAYLOAD}/*"
+    FileOpen $0 "$OUTDIR\.summit-install" w
+    FileWrite $0 "Summit"
+    FileClose $0
+    SetOutPath "$INSTDIR"
+    File /oname=Summit.exe "${LAUNCHER}"
+    WriteUninstaller "$INSTDIR\Uninstall.exe"
+    ${If} ${Errors}
+        Abort "Setup could not write the browser files."
+    ${EndIf}
+    WriteRegStr HKCU "${KEY}" "Version" "${VERSION}"
+    ${If} ${Errors}
+        Abort "Setup could not activate this version."
+    ${EndIf}
+    WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Summit"
+    WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
+    WriteRegStr HKCU "${UNINSTALL}" "Publisher" "air/OS"
+    WriteRegStr HKCU "${UNINSTALL}" "URLInfoAbout" "https://summitbrowser.works/"
+    WriteRegStr HKCU "${UNINSTALL}" "InstallLocation" "$INSTDIR"
+    WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\Summit.exe"
+    WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+    WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+    WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
+    WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
+    ; Offer HTTP(S) and HTML in Default apps. Windows keeps the user's choice.
+    WriteRegStr HKCU "Software\Classes\SummitHTML" "" "Summit HTML Document"
+    WriteRegStr HKCU "Software\Classes\SummitHTML\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
+    WriteRegStr HKCU "Software\Classes\SummitHTML\shell\open\command" "" '${COMMAND}'
+    WriteRegStr HKCU "${CLIENT}" "" "Summit"
+    WriteRegStr HKCU "${CLIENT}\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
+    WriteRegStr HKCU "${CLIENT}\shell\open\command" "" '"$INSTDIR\Summit.exe"'
+    WriteRegStr HKCU "${CLIENT}\Capabilities" "ApplicationName" "Summit"
+    WriteRegStr HKCU "${CLIENT}\Capabilities" "ApplicationDescription" "Summit WebKit browser"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\URLAssociations" "http" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\URLAssociations" "https" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".html" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".htm" "SummitHTML"
+    WriteRegStr HKCU "Software\RegisteredApplications" "Summit" "${CLIENT}\Capabilities"
+    CreateShortcut "$SMPROGRAMS\Summit.lnk" "$INSTDIR\Summit.exe"
+    ${IfNot} ${Silent}
+        CreateShortcut "$DESKTOP\Summit.lnk" "$INSTDIR\Summit.exe"
+    ${EndIf}
+    !insertmacro CleanVersions "app-${VERSION}"
+SectionEnd
+
+Function un.onInit
+    !insertmacro SetupLock
+    System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\SummitBrowser") p.r0'
+    ${If} $0 != 0
+        MessageBox MB_ICONSTOP "Close Summit before uninstalling." /SD IDOK
+        Abort
+    ${EndIf}
+    System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\SummitUpdate") p.r0'
+    ${If} $0 != 0
+        MessageBox MB_ICONSTOP "Wait for the Summit update to finish before uninstalling." /SD IDOK
+        Abort
+    ${EndIf}
+FunctionEnd
+
+Section "Uninstall"
+    !insertmacro CleanVersions ""
+    Delete "$DESKTOP\Summit.lnk"
+    Delete "$SMPROGRAMS\Summit.lnk"
+    Delete "$INSTDIR\Summit.exe"
+    Delete "$INSTDIR\Uninstall.exe"
+    RMDir "$INSTDIR"
+    DeleteRegKey HKCU "${KEY}"
+    DeleteRegKey HKCU "${UNINSTALL}"
+    DeleteRegKey HKCU "${CLIENT}"
+    DeleteRegKey HKCU "Software\Classes\SummitHTML"
+    DeleteRegValue HKCU "Software\RegisteredApplications" "Summit"
+SectionEnd

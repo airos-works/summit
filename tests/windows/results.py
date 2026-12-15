@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Check results from one run of probe.html?run=NAME&play=all."""
+import argparse
+import json
+from pathlib import Path
+
+CLIPS = {'file': (1920, 1080), 'mp4': (1280, 720), 'webm': (1280, 720),
+         'hevc': (1920, 1080), 'av1': (640, 360), 'hls': (1280, 720), 'dash': (1280, 720)}
+UHD = {'uhd': (3840, 2160), 'main10': (3840, 2160)}
+
+
+def validate(data, clips, seek, bench, drop_limit, gap_limit=None):
+    errors = []
+
+    def check(name, predicate):
+        try:
+            if predicate(data[name]):
+                return
+        except (KeyError, TypeError, AttributeError):
+            pass
+        errors.append(f'{name}: {data.get(name, "missing")}')
+
+    check('page', lambda v: 'Windows NT' in v['ua'] and v['width'] > 0)
+    check('complete', lambda v: v is True)
+    check('cookies', lambda v: v == [True, True])
+    check('storage', lambda v: v['saved'])
+    for feature in ('db', 'wasm', 'offscreen'):
+        check(feature, lambda v: v is True)
+    check('workerResult', lambda v: v == 42)
+    check('canvas', lambda v: v == [18, 52, 86, 255])
+    check('webgl', lambda v: v['pixel'] == [0, 255, 0, 255] and not v['error'] and not v['lost'])
+    check('offlineAudio', lambda v: v['seconds'] >= 5 and v['peak'] > 0)
+    check('mse', lambda v: all(v[k] for k in ('mp4', 'webm', 'hevc', 'av1')))
+    if bench:
+        check('layout', lambda v: v['elements'] == 4000 and v['sum'] > 0)
+        check('raf', lambda v: v['seconds'] > 0)
+    for name, dimensions in clips.items():
+        check(name + '-start', lambda v: (v['width'], v['height']) == dimensions)
+        if seek:
+            check(name + '-seek', lambda v: abs(v['time'] - v['target']) < 0.5)
+        check(name, lambda v: not v.get('failure') and not v.get('error') and v['color']
+              and (v['width'], v['height']) == dimensions and v['duration'] > 2
+              and abs(v['duration'] - v['time']) < 0.25 and v['frames'] > v['dropped'] >= 0)
+        if name == 'long':
+            check(name, lambda v: v['duration'] > 40)
+        if gap_limit is not None or name == 'long':
+            samples = data.get(name + '-intervals', {})
+            for kind in ('animation', 'video'):
+                timing = samples.get(kind) or {}
+                gap = timing.get('maxMs')
+                if not isinstance(gap, (int, float)) or timing.get('count', 0) < 2:
+                    errors.append(f'{name} needs {kind} intervals. Add &timing=1 to the URL.')
+                    continue
+                print(f"  {kind:9} p95 {timing.get('p95Ms')} ms, max {gap} ms")
+                if gap_limit is not None and gap > gap_limit:
+                    errors.append(f'{name} exceeded {gap_limit} ms between {kind} frames')
+        value = data.get(name, {})
+        if isinstance(value, dict) and all(isinstance(value.get(k), (int, float)) for k in ('frames', 'dropped', 'ms')):
+            print(f"{name:8} {value['frames']:4} frames, {value['dropped']:4} dropped, {value['ms']:.0f} ms")
+            if value['dropped'] * 100 > value['frames'] * drop_limit:
+                errors.append(f'{name} exceeded {drop_limit}% dropped frames')
+    return errors
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('reports', type=Path)
+    parser.add_argument('run')
+    parser.add_argument('--seek', action='store_true')
+    parser.add_argument('--bench', action='store_true')
+    parser.add_argument('--uhd', action='store_true')
+    parser.add_argument('--long', action='store_true')
+    parser.add_argument('--max-gap-ms', type=float, help='Optional maximum animation and video frame interval')
+    parser.add_argument('--play', help='Comma-separated clip names, as in the URL')
+    parser.add_argument('--max-drop-percent', type=float, default=100, help='Optional limit per clip')
+    args = parser.parse_args()
+    data = {}
+    with args.reports.open(encoding='utf-8') as reports:
+        for line in reports:
+            item = json.loads(line)
+            if item['run'] != args.run:
+                continue
+            name = item['test']
+            if name in data and name not in ('audio', 'fullscreen'):
+                parser.error('Duplicate result for ' + name + '. Give each run a unique name.')
+            data[name] = item['value']
+    clips = CLIPS | UHD if args.uhd else CLIPS
+    if args.long:
+        clips = clips | {'long': (1920, 1080)}
+    if args.play:
+        clips = {name: clips[name] for name in args.play.split(',')}
+    errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms)
+    if errors:
+        raise SystemExit('Failed checks\n' + '\n'.join(errors))
+    print(f'{args.run} passed with {len(clips)} clips.')
+
+
+if __name__ == '__main__':
+    main()

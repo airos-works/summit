@@ -1,0 +1,38 @@
+#!/bin/bash
+# Synthetic clips for the browser test page and the console benchmark.
+set -eu
+mkdir -p "$1"
+cd "$1"
+ffmpeg=${FFMPEG:-ffmpeg}
+encode() {
+    size=$1 rate=$2 seconds=$3
+    shift 3
+    "$ffmpeg" -hide_banner -loglevel error -nostdin -y \
+        -f lavfi -i "testsrc2=size=$size:rate=$rate" \
+        -f lavfi -i sine=frequency=440:sample_rate=48000 \
+        -t "$seconds" -pix_fmt yuv420p -threads 6 -g "$rate" "$@"
+}
+fragmented=+empty_moov+default_base_moof+frag_keyframe
+encode 1280x720 30 6 -c:v libx264 -preset veryfast -profile:v main -level 3.1 -c:a aac -movflags "$fragmented" mse.mp4
+encode 1280x720 30 6 -c:v libvpx-vp9 -speed 5 -row-mt 1 -deadline realtime -c:a libopus -cluster_time_limit 1000 mse.webm
+encode 1920x1080 60 6 -c:v libx264 -preset veryfast -c:a aac -movflags +faststart h264.mp4
+encode 1920x1080 30 5 -c:v libx265 -preset ultrafast -x265-params pools=4:log-level=error -tag:v hvc1 -c:a aac -movflags "$fragmented" hevc.mp4
+encode 640x360 30 3 -c:v libaom-av1 -cpu-used 8 -row-mt 1 -c:a aac -movflags "$fragmented" av1.mp4
+"$ffmpeg" -hide_banner -loglevel error -nostdin -y -i mse.mp4 -c copy -hls_time 1 -hls_list_size 0 -f hls sample.m3u8
+"$ffmpeg" -hide_banner -loglevel error -nostdin -y -i mse.mp4 -c copy -seg_duration 1 -f dash sample.mpd
+"$ffmpeg" -hide_banner -loglevel error -nostdin -y -i mse.mp4 -vn -c:a pcm_s16le tone.wav
+
+# Optional higher-resolution tests need a 10-bit-capable x265 build.
+if [[ ${SUMMIT_UHD:-0} == 1 ]]; then
+    "$ffmpeg" -hide_banner -loglevel error -nostdin -y -f lavfi -i testsrc2=size=3840x2160:rate=60 \
+        -t 3 -c:v libx264 -pix_fmt yuv420p -threads 8 -g 60 -preset veryfast -crf 25 -movflags +faststart high-4k.mp4
+    "$ffmpeg" -hide_banner -loglevel error -nostdin -y -f lavfi -i testsrc2=size=3840x2160:rate=30 \
+        -t 3 -c:v libx265 -pix_fmt yuv420p10le -threads 6 -x265-params pools=4:log-level=error \
+        -g 30 -preset ultrafast -crf 28 -tag:v hvc1 -movflags +faststart main10-4k.mp4
+fi
+
+# Exercise the 30-second memory monitor while hardware decoding is active.
+if [[ ${SUMMIT_LONG:-0} == 1 ]]; then
+    "$ffmpeg" -hide_banner -loglevel error -nostdin -y -stream_loop 6 -i h264.mp4 \
+        -c copy -movflags +faststart sustained.mp4
+fi

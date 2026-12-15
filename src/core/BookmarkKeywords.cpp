@@ -3,7 +3,11 @@
 #include "Address.h"
 #include <algorithm>
 #include <cerrno>
+#ifdef _WIN32
+#include <unicode/ucnv.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <functional>
 
 namespace summit {
@@ -63,6 +67,20 @@ std::string Unescape(std::string_view text)
 std::string InCharset(const std::string& input, const std::string& charset)
 {
     if (charset.empty() || charset == "UTF-8" || charset == "utf-8") return input;
+#ifdef _WIN32
+    // ICU ships with the Windows engine. Like iconv, reject characters that
+    // cannot be represented, so the template falls back to the UTF-8 input.
+    UErrorCode status = U_ZERO_ERROR;
+    UConverter* converter = ucnv_open(charset.c_str(), &status);
+    if (U_FAILURE(status)) return input;
+    ucnv_setFromUCallBack(converter, UCNV_FROM_U_CALLBACK_STOP, nullptr, nullptr, nullptr, &status);
+    std::string output(input.size() * 8 + 64, '\0');
+    const auto size = ucnv_fromAlgorithmic(converter, UCNV_UTF8, output.data(), static_cast<int32_t>(output.size()),
+        input.data(), static_cast<int32_t>(input.size()), &status);
+    ucnv_close(converter);
+    if (U_FAILURE(status)) return input;
+    output.resize(size);
+#else
     struct Converter {
 #ifdef __HAIKU__
         void* library = dlopen("libiconv.so.2", RTLD_LAZY | RTLD_LOCAL);
@@ -93,6 +111,7 @@ std::string InCharset(const std::string& input, const std::string& charset)
     // Firefox also falls back to UTF-8 for unavailable/failed conversions.
     if (!converted) return input;
     output.resize(output.size() - toSize);
+#endif
     return output;
 }
 
