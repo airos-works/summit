@@ -15,8 +15,9 @@ hosted storage, recovery service or copy of your sync password.
 3. Enter a **sync username** and a separate **sync password** of at least
    12 characters. They are case sensitive. Keep them somewhere safe. Losing
    the password means losing access to the encrypted copy.
-4. Review **What to sync**. Sign in to the storage provider using the fields
-   below these choices or continue to Google's sign-in page in Summit.
+4. Review **What to sync** and choose how often this device should check
+   for changes under **Automatic sync**. Sign in to the storage provider
+   using the fields below or continue to Google's sign-in page in Summit.
    This authorizes the device to reach the drive. The sync username and
    password protect the contents independently.
 5. Check the result and last successful sync. Joining merges the selected
@@ -26,13 +27,13 @@ hosted storage, recovery service or copy of your sync password.
    the first sync. Back up important data before merging two populated
    profiles.
 
-On air/OS Mobile the storage picker opens from the **Cloud storage** row.
-The examples show the setup choices for Proton Drive and the status of
-a separate WebDAV test vault.
+On air/OS Mobile, tap **Cloud storage** to choose a provider or
+**Automatic sync** to choose an interval. The examples show the setup
+choices for Proton Drive and a separate WebDAV test vault.
 
-| Choose storage | Create or join | Check sync status |
-| --- | --- | --- |
-| <img src="screenshots/sync-storage.png" width="210" alt="Drive picker with Google Drive, Proton Drive, WebDAV and Nextcloud"> | <img src="screenshots/sync-setup.png" width="210" alt="Proton Drive setup with separate actions to join or create a vault"> | <img src="screenshots/sync-account.png" width="210" alt="An up-to-date WebDAV vault with sync, pause and lock actions and category switches"> |
+| Choose storage | Create or join | Check sync status | Set the interval |
+| --- | --- | --- | --- |
+| <img src="screenshots/sync-storage.png" width="190" alt="Drive picker with Google Drive, Proton Drive, WebDAV and Nextcloud"> | <img src="screenshots/sync-setup.png" width="190" alt="Proton Drive setup with separate actions to join or create a vault"> | <img src="screenshots/sync-account.png" width="190" alt="An up-to-date WebDAV vault with sync, pause and lock actions and category switches"> | <img src="screenshots/sync-interval.png" width="190" alt="Automatic sync options from one minute to one hour, with Every 2 minutes selected"> |
 
 **Sharing a drive.** Give each person a different sync username and a
 different strong password. Sharing just the drive keeps the vaults
@@ -119,11 +120,17 @@ Sites requiring user verification need a supported local verification method.
 
 - **Unlock** after restarting Summit. The saved provider session is encrypted
   on this device. Unlocking an active vault also checks for changes.
-- **Sync now** runs a transfer immediately. Automatic sync is on by default
-  every 15 minutes while Summit is running and unlocked. This is not an
-  Android background service. Use **Apply changes** after editing choices.
-  If Summit cannot save the new choices it pauses for that session. Check
-  available space and apply them again before restarting.
+- **Automatic sync** checks for changes every 15 minutes by default. Choose
+  1, 2, 5, 10, 15, 30 or 60 minutes, then select **Apply changes**. The
+  interval belongs to this profile on this device. Changing just the
+  interval resets the timer without starting a transfer.
+- **Off** stops scheduled checks. You can still use **Sync now** for an
+  immediate transfer. The timer runs while Summit is running and the
+  vault is unlocked. On Android, keep Summit in the foreground. After a
+  temporary failure, automatic retries wait an hour.
+- Use **Apply changes** after editing the categories, too. If Summit
+  cannot save your choices it pauses for that session. Check available
+  space and apply them again before restarting.
 - **Pause sync** stops transfers on this device until **Resume sync**.
   **Lock** drops the active connection keys from memory. Neither action
   locks the local browser profile.

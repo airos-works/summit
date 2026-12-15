@@ -6,6 +6,7 @@
 #include "core/ProfileWriter.h"
 #include "core/SyncVault.h"
 #include "core/SyncPanel.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -138,6 +139,73 @@ static void Nextcloud(const fs::path& helper, const fs::path& root, const fs::pa
     CHECK(a.Wait().connected && a.profile.bookmarks.Count() == 2);
 }
 
+static void Intervals(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "schedule", true);
+    setup.categories = Bookmarks;
+    Browser a(root / "a", helper), b(root / "b", helper);
+    auto scheduled = [](Browser& browser, std::chrono::minutes interval) {
+        CHECK(browser.service->GetStatus().interval == interval);
+        const auto delay = browser.service->NextPulseDelay();
+        CHECK(delay && *delay > interval - 10s && *delay <= interval);
+        CHECK(!browser.service->NeedsPulse());
+    };
+    setup.interval = -1min;
+    a.service->Connect(setup);
+    CHECK(!a.Wait(false).connected && !a.service->NextPulseDelay());
+    setup.interval = 5min;
+    a.service->Connect(setup);
+    a.Wait();
+    scheduled(a, 5min);
+    setup.create = false;
+    setup.interval = 0min;
+    b.service->Connect(setup);
+    CHECK(b.Wait().interval == 0min && !b.service->NextPulseDelay());
+
+    Panel panel(a.service.get());
+    auto apply = [&](const std::string& value) {
+        panel.Refresh();
+        panel.Press("save", [&](const std::string& id) {
+            if (id == "interval") return value;
+            for (const auto& row : panel.Rows()) if (row.id == id) return row.value;
+            return std::string{};
+        });
+        a.Wait();
+        panel.Refresh();
+        const auto& rows = panel.Rows();
+        auto it = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.id == "interval"; });
+        CHECK(it != rows.end() && it->value == value);
+    };
+    a.profile.bookmarks.Add({"https://later.example.org/", "Not sent yet"}, 1);
+    apply("1");
+    scheduled(a, 1min);
+    apply("0");
+    CHECK(!a.service->NextPulseDelay());
+    b.service->SyncNow();
+    CHECK(b.Wait().interval == 0min && b.profile.bookmarks.Empty());
+    a.service->SyncNow();
+    CHECK(a.Wait().interval == 0min && !a.service->NextPulseDelay());
+    b.service->SyncNow();
+    CHECK(b.Wait().interval == 0min && b.profile.bookmarks.Count() == 1);
+
+    a.service->Pause(true);
+    CHECK(a.Wait().paused);
+    apply("30");
+    CHECK(a.service->GetStatus().paused && !a.service->NextPulseDelay());
+    a.service.reset();
+    Browser reopened(root / "a", helper);
+    reopened.service->Unlock(setup.username, setup.passphrase);
+    const auto status = reopened.Wait();
+    CHECK(status.paused && status.interval == 30min && !reopened.service->NextPulseDelay());
+    reopened.service->Pause(false);
+    reopened.Wait();
+    scheduled(reopened, 30min);
+    reopened.service->Configure(Bookmarks, 60min);
+    reopened.Wait();
+    scheduled(reopened, 60min);
+    CHECK(!b.service->NextPulseDelay());
+}
+
 static void Interrupted(const fs::path& helper, const fs::path& root, const std::string& url, Browser::Write failure)
 {
     auto setup = Options(url, failure == Browser::Failed ? "failed" : "lost", true);
@@ -239,6 +307,12 @@ static void Conflicts(const fs::path& helper, const fs::path& root, const std::s
     auto conflict = b.Wait(false);
     CHECK(conflict.connected && !conflict.passwordConflict.empty() && conflict.hasSingleAlternative);
     CHECK(b.secrets.logins[0].password == "bravo");
+    // Saving a shorter interval must leave the decision to the user.
+    const auto reads = b.reads;
+    b.service->Configure(Logins, 1min);
+    auto changed = b.Wait(false);
+    CHECK(changed.interval == 1min && changed.passwordConflict == conflict.passwordConflict);
+    CHECK(changed.hasSingleAlternative && b.reads == reads && !b.service->NextPulseDelay());
     Panel panel(b.service.get());
     auto empty = [](const auto&) { return std::string(); };
     CHECK(panel.Refresh() && panel.NeedsVerification("keep-local", empty));
@@ -360,23 +434,31 @@ int main(int argc, char** argv)
     CHECK(b.Wait().paused);
     b.service->Pause(false);
     CHECK(!b.Wait().paused && file() == second);
+    b.service->Configure(kProfileData | Logins, 1min);
+    CHECK(b.Wait().interval == 1min);
     b.locked = true;
     b.service->SyncNow();
     CHECK(b.Wait(false).connected && file() == second);
+    // A short cadence and subsequent timer edits must respect the backoff.
+    const auto count = b.reads;
+    b.service->Configure(kProfileData | Logins, 2min);
+    CHECK(b.Wait(false).interval == 2min && b.reads == count);
     const auto retry = b.service->NextPulseDelay();
     CHECK(retry && *retry > 59min && *retry <= 60min);
-    const auto count = b.reads;
-    b.service->Configure(Bookmarks, false);
-    CHECK(!b.Wait().automatic && b.reads == count);
+    b.service->Configure(Bookmarks, 0min);
+    CHECK(b.Wait().interval == 0min && b.reads == count);
     CHECK(!b.service->NextPulseDelay());
     // A failed settings write cannot opt the user into password sync or
     // resume automatic updates. Simulate the account path being unwritable.
     const auto config = b.root / "sync-account.bin";
     fs::rename(config, b.root / "backup");
     CHECK(fs::create_directory(config));
-    b.service->Configure(Bookmarks | Logins, true);
+    b.service->Configure(Bookmarks, 1min);
+    const auto unchanged = b.Wait(false);
+    CHECK(unchanged.paused && unchanged.interval == 0min && !b.service->NextPulseDelay());
+    b.service->Configure(Bookmarks | Logins, 2min);
     const auto failed = b.Wait(false);
-    CHECK(failed.paused && !failed.automatic && failed.categories == Bookmarks && b.reads == count);
+    CHECK(failed.paused && failed.interval == 0min && failed.categories == Bookmarks && b.reads == count);
     b.service->Pause(false);
     CHECK(b.Wait(false).paused && b.reads == count);
     CHECK(fs::remove(config));
@@ -443,6 +525,7 @@ int main(int argc, char** argv)
     Conflicts(helper, root / "conflicts", url);
     ConcurrentWriters(helper, root / "parallel", url);
     Nextcloud(helper, root / "nextcloud", drive, url);
+    Intervals(helper, root / "intervals", url);
     Interrupted(helper, root / "failed", url, Browser::Failed);
     Interrupted(helper, root / "lost", url, Browser::LostAcknowledgement);
     std::cout << "Cloud Sync integration passed\n";

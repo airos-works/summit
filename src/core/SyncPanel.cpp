@@ -21,6 +21,18 @@ uint32_t Categories(const ReadField& read)
     return bits;
 }
 
+std::chrono::minutes Interval(const std::string& value, std::chrono::minutes current)
+{
+    for (const auto& choice : kIntervals)
+        if (value == std::to_string(choice.interval.count())) return choice.interval;
+    return current;
+}
+
+bool CanKeepDraft(K kind)
+{
+    return kind == K::Text || kind == K::Choice || kind == K::Interval;
+}
+
 std::string LastSync(int64_t when)
 {
     const std::time_t t = when;
@@ -56,7 +68,9 @@ void Panel::Choices(std::vector<Row>& rows, const Status& status) const
         rows.push_back({K::Note, {}, "Saved sign-ins belong to this OS user. Anyone who can open this vault can use the sign-ins you include.", {}});
     if (available & Passkeys)
         rows.push_back({K::Note, {}, "Only new Summit passkeys created while passkey sync is enabled can be backed up.", {}});
-    rows.push_back({K::Choice, "automatic", "Sync automatically every 15 minutes", status.automatic ? "1" : "0"});
+    rows.push_back({K::Interval, "interval", "Automatic sync", std::to_string(status.interval.count())});
+    for (const auto& choice : kIntervals)
+        rows.back().options.push_back({std::to_string(choice.interval.count()), choice.label});
 }
 
 void Panel::Storage(std::vector<Row>& rows, const std::string& id) const
@@ -156,6 +170,8 @@ std::vector<Row> Panel::Build(const Status& status) const
         heading("Sync with your own storage");
         note("Keep this profile up to date on your devices. Summit encrypts your selected data before it leaves the device.");
         rows.push_back({K::Provider, "provider", "Cloud storage", fProvider});
+        for (const auto& provider : kProviders)
+            rows.back().options.push_back({provider.id, provider.name});
         note(FindProvider(fProvider).help);
         note("Use a different sync username for each person on a shared drive. Use the same sync username and password only to share all the data in a vault.");
         button("join", "Join an existing vault…", true);
@@ -177,12 +193,24 @@ bool Panel::Refresh()
     if (!status.busy) {
         for (auto& row : rows) {
             auto it = fDraft.find(row.id);
-            if (it != fDraft.end() && (row.kind == K::Text || row.kind == K::Choice)) row.value = it->second;
+            if (it != fDraft.end() && CanKeepDraft(row.kind)) row.value = it->second;
         }
     }
     if (!std::exchange(fSubmitted, false) && rows == fRows) return false;
     fRows = std::move(rows);
     return true;
+}
+
+std::string Panel::MenuValue(const std::string& id, size_t index) const
+{
+    for (const auto& row : fRows)
+        if (row.id == id && index < row.options.size()) return row.options[index].id;
+    return {};
+}
+
+bool Panel::ChangesCategories(const ReadField& read) const
+{
+    return Categories(read) != fLast.categories;
 }
 
 bool Panel::NeedsVerification(const std::string& action, const ReadField& read) const
@@ -208,8 +236,9 @@ void Panel::Press(const std::string& action, const ReadField& read)
         // Preserve setup fields only in this open dialog. Never retain
         // secrets or an address containing credentials or a query string.
         for (const auto& row : fRows) {
-            if (row.kind != K::Text && row.kind != K::Choice) continue;
+            if (!CanKeepDraft(row.kind)) continue;
             auto value = read(row.id);
+            if (row.kind == K::Interval) value = std::to_string(Interval(value, status.interval).count());
             if (row.id == "url" && value.find_first_of("@?#") != value.npos) continue;
             fDraft.emplace(row.id, std::move(value));
         }
@@ -224,7 +253,7 @@ void Panel::Press(const std::string& action, const ReadField& read)
     else if (action == "forget") fService->Disconnect();
     else if (action == "cancel") fService->Cancel();
     else if (action == "unlock") fService->Unlock(read("username"), read("phrase"));
-    else if (action == "save") fService->Configure(Categories(read), read("automatic") == "1");
+    else if (action == "save") fService->Configure(Categories(read), Interval(read("interval"), status.interval));
     else if (action == "sync") fService->SyncNow();
     else if (action == "keep-local" || action == "keep-other") fService->ResolvePassword(action == "keep-local");
     else if (action == "lock") fService->Lock();
@@ -249,7 +278,7 @@ void Panel::Press(const std::string& action, const ReadField& read)
         setup.confirmation = read("confirmation");
         setup.create = fPage == Page::Create;
         setup.categories = Categories(read);
-        setup.automatic = read("automatic") == "1";
+        setup.interval = Interval(read("interval"), status.interval);
         fService->Connect(std::move(setup));
     }
 }

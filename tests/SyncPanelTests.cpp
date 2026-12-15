@@ -33,6 +33,7 @@ int main()
     };
     CHECK(panel.Refresh() && !panel.Refresh());
     CHECK(row("provider") && row("provider")->value == "drive");
+    CHECK(!row("interval") && panel.MenuValue("provider", 0) == "drive");
     press("forget"); // Old or hidden controls must be ignored.
     CHECK(!service.GetStatus().busy && !service.GetStatus().connected);
     for (const auto& provider : kProviders) {
@@ -41,6 +42,13 @@ int main()
         press("provider");
         press("join");
         CHECK(row("username") && row("phrase") && !row("confirmation"));
+        CHECK(row("interval") && row("interval")->kind == RowKind::Interval && row("interval")->value == "15");
+        CHECK(row("interval")->options.size() == std::size(kIntervals));
+        for (size_t i = 0; i < std::size(kIntervals); ++i) {
+            CHECK(panel.MenuValue("interval", i) == std::to_string(kIntervals[i].interval.count()));
+            CHECK(row("interval")->options[i].label == kIntervals[i].label);
+        }
+        CHECK(panel.MenuValue("interval", std::size(kIntervals)).empty());
         CHECK(row("data-1")->value == "1" && row("data-2")->value == "1" && row("data-64")->value == "1");
         CHECK(row("data-4")->value == "0" && row("data-16")->value == "0");
         CHECK(!row("data-8") && !row("data-32")); // Unavailable stores.
@@ -62,9 +70,10 @@ int main()
     press("provider");
     press("create");
     CHECK(row("confirmation") && row("confirmation")->kind == RowKind::Password);
+    CHECK(row("interval")->value == "15");
     inputs = {{"username", "sam"}, {"phrase", "synthetic phrase"}, {"confirmation", "different phrase"},
         {"url", "https://test.invalid/dav/"}, {"account", "fixture"}, {"password", "storage password"},
-        {"data-4", "1"}, {"data-16", "1"}};
+        {"data-4", "1"}, {"data-16", "1"}, {"interval", "2"}};
     auto fail = [&] {
         press("connect");
         auto deadline = std::chrono::steady_clock::now() + 5s;
@@ -78,6 +87,7 @@ int main()
         }
         CHECK(row("username")->value == "sam" && row("account")->value == "fixture");
         CHECK(row("data-4")->value == "1" && row("data-16")->value == "1");
+        CHECK(row("interval")->value == "2");
         CHECK(panel.NeedsVerification("connect", read));
     };
     fail();
@@ -88,6 +98,7 @@ int main()
     press("back");
     press("join");
     CHECK(row("username")->value.empty() && row("data-16")->value == "0");
+    CHECK(row("interval")->value == "15");
     Panel disabled(nullptr);
     CHECK(disabled.Refresh() && disabled.Rows().front().kind == RowKind::Heading);
     for (auto& r : disabled.Rows()) CHECK(r.id.empty());

@@ -55,6 +55,7 @@ const char* Kind(ss::RowKind kind)
         case K::Note: return "note";
         case K::Problem: return "problem";
         case K::Provider: return "provider";
+        case K::Interval: return "interval";
         case K::Text: return "text";
         case K::Password: return "password";
         case K::Choice: return "choice";
@@ -108,12 +109,13 @@ SYNC_JNI(jstring, syncPage)(JNIEnv* env, jclass, jboolean reset)
     std::lock_guard lock(gLock);
     if (reset || !gPanel) gPanel = std::make_unique<ss::Panel>(gService.get());
     if (!gPanel->Refresh()) return nullptr;
-    nlohmann::json rows = nlohmann::json::array(), providers = nlohmann::json::array();
-    for (const auto& row : gPanel->Rows())
-        rows.push_back({Kind(row.kind), row.id, row.label, row.value});
-    for (const auto& provider : ss::kProviders)
-        providers.push_back({provider.id, provider.name});
-    nlohmann::json doc {{"revision", ++gRevision}, {"rows", rows}, {"providers", providers}};
+    nlohmann::json rows = nlohmann::json::array();
+    for (const auto& row : gPanel->Rows()) {
+        auto options = nlohmann::json::array();
+        for (const auto& option : row.options) options.push_back({option.id, option.label});
+        rows.push_back({Kind(row.kind), row.id, row.label, row.value, std::move(options)});
+    }
+    nlohmann::json doc {{"revision", ++gRevision}, {"rows", std::move(rows)}};
     return env->NewStringUTF(doc.dump(-1, ' ', true).c_str());
 }
 

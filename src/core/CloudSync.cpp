@@ -46,7 +46,8 @@ bool Known(const std::string& id)
 struct Account {
     std::string username, vault, provider, device, localSalt, header;
     uint32_t categories = 0;
-    bool automatic = true, paused = false;
+    std::chrono::minutes interval = kDefaultInterval;
+    bool paused = false;
     int64_t lastSync = 0;
     Transport::Session session;
     VaultKey local, cloud;
@@ -65,8 +66,8 @@ struct Account {
     void Save(const std::filesystem::path& path) const
     {
         Json document{{"version", 1}, {"device", device}, {"provider", provider}, {"session", session},
-            {"categories", categories}, {"automatic", automatic}, {"paused", paused},
-            {"lastSync", lastSync}, {"header", Base64(header)}, {"checkpoint", checkpoint}};
+            {"categories", categories}, {"automatic", interval != 0min}, {"intervalMinutes", interval.count()},
+            {"paused", paused}, {"lastSync", lastSync}, {"header", Base64(header)}, {"checkpoint", checkpoint}};
         if (applying) {
             document["receipt"] = receipt;
             document["applying"] = *applying;
@@ -97,7 +98,13 @@ struct Account {
         doc.at("device").get_to(device);
         doc.at("provider").get_to(provider);
         doc.at("categories").get_to(categories);
-        doc.at("automatic").get_to(automatic);
+        // Older accounts stored just the switch. Keep writing it so older
+        // clients also respect a disabled timer.
+        if (!doc.at("automatic").get<bool>()) interval = 0min;
+        else if (const auto it = doc.find("intervalMinutes"); it != doc.end() && it->is_number_integer()) {
+            for (const auto& choice : kIntervals)
+                if (choice.interval > 0min && *it == choice.interval.count()) interval = choice.interval;
+        }
         doc.at("paused").get_to(paused);
         doc.at("session").get_to(session);
         doc.at("lastSync").get_to(lastSync);
@@ -152,7 +159,7 @@ void Setup::Clear()
 }
 
 struct Service::Impl {
-    enum class Action { Connect, Unlock, Reauthorize, Configure, Sync, KeepLocal, KeepOther, Pause, Resume, Lock, Disconnect };
+    enum class Action { Connect, Unlock, Reauthorize, Configure, Schedule, Sync, KeepLocal, KeepOther, Pause, Resume, Lock, Disconnect };
     enum class Step { Idle, Snapshot, Apply, Saving };
     const std::filesystem::path path, helper;
     const Stores stores;
@@ -208,10 +215,20 @@ struct Service::Impl {
         if (cancelled) throw Error("Sync cancelled.");
     }
 
-    void Validate(uint32_t bits) const
+    void Validate(uint32_t bits, std::chrono::minutes interval) const
     {
         if (!bits) throw Error("Choose at least one type of browser data.");
         if (bits & ~available) throw Error("A selected store is unavailable on this device.");
+        if (std::none_of(std::begin(kIntervals), std::end(kIntervals),
+            [&](const auto& choice) { return choice.interval == interval; }))
+            throw Error("Choose a valid sync interval.");
+    }
+
+    void ScheduleNext(bool retry)
+    {
+        due = Clock::time_point::max();
+        if (account && account->interval > 0min && !account->paused && !status.signIn && pendingPassword.empty())
+            due = Clock::now() + (retry ? 60min : account->interval);
     }
 
     void Start(Action action, Setup setup = {})
@@ -224,16 +241,22 @@ struct Service::Impl {
             return;
         }
         if (thread.joinable()) thread.join();
-        if (action == Action::KeepLocal || action == Action::KeepOther) {
-            if (pendingPassword.empty() || (action == Action::KeepOther && !status.hasSingleAlternative)) return;
-            choices[pendingPassword] = action == Action::KeepLocal;
-        } else choices.clear();
-        pendingPassword.clear();
-        status.passwordConflict.clear();
+        // A timer edit is local. It must not send pending data, prompt for
+        // sign-ins or dismiss a conflict that still needs a decision.
+        if (action == Action::Configure && setup.categories == status.categories)
+            action = Action::Schedule;
+        if (action != Action::Schedule) {
+            if (action == Action::KeepLocal || action == Action::KeepOther) {
+                if (pendingPassword.empty() || (action == Action::KeepOther && !status.hasSingleAlternative)) return;
+                choices[pendingPassword] = action == Action::KeepLocal;
+            } else choices.clear();
+            pendingPassword.clear();
+            status.passwordConflict.clear();
+            status.failed = false;
+            status.message = "Preparing sync…";
+        } else if (!status.failed) status.message = "Saving sync interval…";
         cancelled = false;
         status.busy = true;
-        status.failed = false;
-        status.message = "Preparing sync…";
         try {
             thread = std::thread([this, action, options = std::move(setup)]() mutable {
                 std::string message;
@@ -256,9 +279,22 @@ struct Service::Impl {
                     message = "Couldn’t process the sync data. Check the vault and try again.";
                 }
                 options.Clear();
-                if (stores.enablePasskeyBackup)
+                if (stores.enablePasskeyBackup && (action != Action::Schedule || failed))
                     stores.enablePasskeyBackup(account && !account->paused && (account->categories & Passkeys));
                 std::lock_guard finish(mutex);
+                if (action == Action::Schedule) {
+                    status.busy = false;
+                    status.interval = account->interval;
+                    status.paused = account->paused;
+                    // Keep the reason for an outstanding retry or sign-in
+                    // visible even after saving the new interval.
+                    if (failed || !status.failed || account->paused) {
+                        status.failed = failed;
+                        status.message = message;
+                    }
+                    ScheduleNext(status.failed);
+                    return;
+                }
                 step = Step::Idle;
                 input = nullptr;
                 output = nullptr;
@@ -275,17 +311,15 @@ struct Service::Impl {
                     status.passwordConflict = std::move(conflict.label);
                     status.hasSingleAlternative = conflict.hasSingleAlternative;
                 } else choices.clear();
-                due = Clock::time_point::max();
                 if (account) {
                     status.username = account->username;
                     status.provider = account->provider;
                     status.categories = account->categories;
-                    status.automatic = account->automatic;
+                    status.interval = account->interval;
                     status.paused = account->paused;
                     status.lastSync = account->lastSync;
-                    if (account->automatic && !account->paused && !signIn && pendingPassword.empty())
-                        due = Clock::now() + (failed ? 60min : 15min);
                 }
+                ScheduleNext(failed);
             });
         } catch (...) {
             status.busy = false;
@@ -329,13 +363,13 @@ std::string Service::Impl::Run(Action action, Setup& setup)
         account.reset();
         return "Disconnected. Your browser data and the vault on your drive were kept.";
     }
-    if (action == Action::Pause || action == Action::Resume || action == Action::Configure) {
+    if (action == Action::Pause || action == Action::Resume || action == Action::Configure || action == Action::Schedule) {
         const auto categories = account->categories;
-        const auto automatic = account->automatic;
-        if (action == Action::Configure) {
-            Validate(setup.categories);
+        const auto interval = account->interval;
+        if (action == Action::Configure || action == Action::Schedule) {
+            Validate(setup.categories, setup.interval);
             account->categories = setup.categories;
-            account->automatic = setup.automatic;
+            account->interval = setup.interval;
         } else account->paused = action == Action::Pause;
         try {
             account->Save(path);
@@ -343,12 +377,13 @@ std::string Service::Impl::Run(Action action, Setup& setup)
             // Never enable a new store or resume a transfer if consent
             // could not be saved. The previous settings remain on disk.
             account->categories = categories;
-            account->automatic = automatic;
+            account->interval = interval;
             account->paused = true;
             throw Error("Couldn’t save the changes. Sync is paused for this session. Check available space and try again.");
         }
         if (account->paused)
             return action == Action::Pause ? "Sync paused on this device." : "Changes saved. Sync is paused.";
+        if (action == Action::Schedule) return "Sync interval saved.";
     }
     std::unique_ptr<Account> joining;
     if (action == Action::Connect || action == Action::Unlock) {
@@ -358,19 +393,19 @@ std::string Service::Impl::Run(Action action, Setup& setup)
         Report("Unlocking…");
         if (action == Action::Unlock) {
             joining->Load(path, setup.passphrase);
-            Validate(joining->categories);
+            Validate(joining->categories, joining->interval);
             account = std::move(joining);
             setup.Clear();
             if (account->paused) return "Unlocked. Sync is paused.";
         } else {
-            Validate(setup.categories);
+            Validate(setup.categories, setup.interval);
             if (std::filesystem::exists(path)) throw Error("Disconnect this profile first.");
             if (setup.create && setup.confirmation != setup.passphrase) throw Error("The two sync passwords do not match.");
             if (!Known(setup.storage.provider)) throw Error("Choose a storage provider.");
             if (setup.passphrase == setup.storage.password || setup.passphrase == setup.storage.mailbox)
                 throw Error("Choose a sync password different from your storage password.");
             joining->categories = setup.categories;
-            joining->automatic = setup.automatic;
+            joining->interval = setup.interval;
             joining->provider = setup.storage.provider;
             joining->device = Hex(RandomBytes(16));
             joining->localSalt = RandomBytes(VaultKey::kSaltSize);
@@ -544,11 +579,11 @@ void Service::Reauthorize(Connection storage)
     fImpl->Start(Impl::Action::Reauthorize, std::move(options));
 }
 
-void Service::Configure(uint32_t categories, bool automatic)
+void Service::Configure(uint32_t categories, std::chrono::minutes interval)
 {
     Setup options;
     options.categories = categories;
-    options.automatic = automatic;
+    options.interval = interval;
     fImpl->Start(Impl::Action::Configure, std::move(options));
 }
 

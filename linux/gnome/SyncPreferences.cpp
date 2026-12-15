@@ -27,11 +27,7 @@ struct SyncPage : std::enable_shared_from_this<SyncPage> {
         if (found == fields.end()) return {};
         auto* field = found->second;
         if (ADW_IS_SWITCH_ROW(field)) return adw_switch_row_get_active(ADW_SWITCH_ROW(field)) ? "1" : "0";
-        if (ADW_IS_COMBO_ROW(field)) {
-            const auto index = adw_combo_row_get_selected(ADW_COMBO_ROW(field));
-            if (index < std::size(sync::kProviders)) return sync::kProviders[index].id;
-            return {};
-        }
+        if (ADW_IS_COMBO_ROW(field)) return panel.MenuValue(id, adw_combo_row_get_selected(ADW_COMBO_ROW(field)));
         return gtk_editable_get_text(GTK_EDITABLE(field));
     }
 
@@ -81,20 +77,22 @@ struct SyncPage : std::enable_shared_from_this<SyncPage> {
                 }
             }
             GtkWidget* control;
-            if (row.kind == K::Provider) {
+            if (!row.options.empty()) {
                 control = adw_combo_row_new();
-                auto* providers = gtk_string_list_new(nullptr);
+                auto* options = gtk_string_list_new(nullptr);
                 guint selected = 0;
-                for (guint index = 0; index < std::size(sync::kProviders); ++index) {
-                    gtk_string_list_append(providers, sync::kProviders[index].name);
-                    if (row.value == sync::kProviders[index].id) selected = index;
+                for (guint index = 0; index < row.options.size(); ++index) {
+                    gtk_string_list_append(options, row.options[index].label.c_str());
+                    if (row.value == row.options[index].id) selected = index;
                 }
-                adw_combo_row_set_model(ADW_COMBO_ROW(control), G_LIST_MODEL(providers));
-                g_object_unref(providers);
+                adw_combo_row_set_model(ADW_COMBO_ROW(control), G_LIST_MODEL(options));
+                g_object_unref(options);
                 adw_combo_row_set_selected(ADW_COMBO_ROW(control), selected);
-                g_signal_connect(control, "notify::selected", G_CALLBACK(+[](AdwComboRow*, GParamSpec*, gpointer data) {
-                    static_cast<SyncPage*>(data)->press("provider");
-                }), this);
+                if (row.kind == K::Provider) {
+                    g_signal_connect(control, "notify::selected", G_CALLBACK(+[](AdwComboRow*, GParamSpec*, gpointer data) {
+                        static_cast<SyncPage*>(data)->press("provider");
+                    }), this);
+                }
             } else if (row.kind == K::Choice) {
                 control = adw_switch_row_new();
                 adw_switch_row_set_active(ADW_SWITCH_ROW(control), row.value == "1");
@@ -121,7 +119,7 @@ struct SyncPage : std::enable_shared_from_this<SyncPage> {
             adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(control), FALSE);
             adw_preferences_row_set_title(ADW_PREFERENCES_ROW(control), label);
             adw_preferences_group_add(groups.back(), control);
-            if (row.kind == K::Provider || row.kind == K::Choice || row.kind == K::Text || row.kind == K::Password)
+            if (!row.options.empty() || row.kind == K::Choice || row.kind == K::Text || row.kind == K::Password)
                 fields.emplace(row.id, control);
         }
         if (gtk_widget_get_mapped(GTK_WIDGET(page)) && fields.contains("username"))

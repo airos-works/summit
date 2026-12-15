@@ -25,6 +25,23 @@ constexpr uint32_t kProfileData = Preferences | Bookmarks | History | ReadingLis
 constexpr uint32_t kAllData = kProfileData | Logins | Passkeys;
 constexpr uint32_t kDefaultData = Preferences | Bookmarks | ReadingList;
 
+// Per device. Zero disables the timer without pausing manual transfers.
+inline constexpr std::chrono::minutes kDefaultInterval{15};
+struct IntervalChoice {
+    std::chrono::minutes interval;
+    const char* label;
+};
+inline constexpr IntervalChoice kIntervals[] = {
+    {std::chrono::minutes{0}, "Off"},
+    {std::chrono::minutes{1}, "Every minute"},
+    {std::chrono::minutes{2}, "Every 2 minutes"},
+    {std::chrono::minutes{5}, "Every 5 minutes"},
+    {std::chrono::minutes{10}, "Every 10 minutes"},
+    {std::chrono::minutes{15}, "Every 15 minutes"},
+    {std::chrono::minutes{30}, "Every 30 minutes"},
+    {std::chrono::minutes{60}, "Every hour"}
+};
+
 struct Provider {
     const char* id;
     const char* name;
@@ -56,7 +73,7 @@ struct Setup {
     std::string username, passphrase, confirmation;
     bool create = false;
     uint32_t categories = kDefaultData;
-    bool automatic = true;
+    std::chrono::minutes interval = kDefaultInterval;
     void Clear();
 };
 
@@ -93,9 +110,10 @@ struct Stores {
 };
 
 struct Status {
-    bool connected = false, locked = false, busy = false, paused = false, automatic = true;
+    bool connected = false, locked = false, busy = false, paused = false;
     bool failed = false, signIn = false;
     uint32_t categories = kDefaultData;
+    std::chrono::minutes interval = kDefaultInterval;
     int64_t lastSync = 0;
     std::string provider, username, message;
     std::string passwordConflict;
@@ -118,7 +136,7 @@ public:
     void Connect(Setup);
     void Unlock(std::string username, std::string passphrase);
     void Reauthorize(Connection);
-    void Configure(uint32_t categories, bool automatic);
+    void Configure(uint32_t categories, std::chrono::minutes interval);
     void SyncNow();
     void ResolvePassword(bool keepLocal);
     void Pause(bool pause);

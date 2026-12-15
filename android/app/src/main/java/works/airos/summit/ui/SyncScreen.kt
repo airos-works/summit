@@ -8,6 +8,7 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,8 @@ import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
@@ -80,7 +83,6 @@ internal fun SyncScreen(browser: Browser, onDone: () -> Unit) {
   BackHandler(onBack = onDone)
   val revision = page.getLong("revision")
   val rows = page.getJSONArray("rows")
-  val providers = page.getJSONArray("providers")
   key(revision) {
     // Do not save credentials in the activity's Bundle, IME learning
     // history, task previews or a serializable UI model.
@@ -162,6 +164,7 @@ internal fun SyncScreen(browser: Browser, onDone: () -> Unit) {
               "note", "problem" -> Text(label, style = MaterialTheme.typography.bodyMedium,
                 color = if (kind == "problem") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
               "provider" -> {
+                val providers = row.getJSONArray(4)
                 Text(label, style = MaterialTheme.typography.titleSmall)
                 for (p in 0 until providers.length()) {
                   val provider = providers.getJSONArray(p)
@@ -169,6 +172,28 @@ internal fun SyncScreen(browser: Browser, onDone: () -> Unit) {
                   Row(Modifier.fillMaxWidth().clickable { fields[i] = id; press(i) }, verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = fields[i] == id, onClick = null, modifier = Modifier.padding(12.dp))
                     Text(provider.getString(1))
+                  }
+                }
+              }
+              "interval" -> {
+                val options = row.getJSONArray(4)
+                var expanded by remember { mutableStateOf(false) }
+                val selected = (0 until options.length()).firstOrNull { options.getJSONArray(it).getString(0) == fields[i] }
+                  ?.let { options.getJSONArray(it).getString(1) }.orEmpty()
+                Box {
+                  Row(Modifier.fillMaxWidth().clickable { expanded = true }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, modifier = Modifier.weight(1f))
+                    Text("$selected \u25BE", color = MaterialTheme.colorScheme.primary)
+                  }
+                  DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    for (index in 0 until options.length()) {
+                      val option = options.getJSONArray(index)
+                      DropdownMenuItem(text = { Text(option.getString(1)) }, onClick = {
+                        fields[i] = option.getString(0)
+                        expanded = false
+                      })
+                    }
                   }
                 }
               }

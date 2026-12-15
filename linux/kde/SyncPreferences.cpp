@@ -39,7 +39,7 @@ private:
         const auto found = fFields.find(id);
         if (found == fFields.end()) return {};
         if (auto* choice = qobject_cast<QCheckBox*>(found->second)) return choice->isChecked() ? "1" : "0";
-        if (auto* provider = qobject_cast<QComboBox*>(found->second)) return provider->currentData().toString().toStdString();
+        if (auto* picker = qobject_cast<QComboBox*>(found->second)) return picker->currentData().toString().toStdString();
         return static_cast<QLineEdit*>(found->second)->text().toStdString();
     }
 
@@ -88,12 +88,13 @@ private:
                     description->setFont(font);
                 }
                 form->addRow(description);
-            } else if (row.kind == K::Provider) {
+            } else if (!row.options.empty()) {
                 auto* picker = new QComboBox(content);
-                for (const auto& provider : sync::kProviders)
-                    picker->addItem(QString::fromUtf8(provider.name), QString::fromUtf8(provider.id));
+                for (const auto& option : row.options)
+                    picker->addItem(QString::fromStdString(option.label), QString::fromStdString(option.id));
                 picker->setCurrentIndex(picker->findData(QString::fromStdString(row.value)));
-                connect(picker, &QComboBox::activated, this, [this] { press("provider"); });
+                if (row.kind == K::Provider)
+                    connect(picker, &QComboBox::activated, this, [this] { press("provider"); });
                 form->addRow(label, picker);
                 input = picker;
             } else if (row.kind == K::Choice) {

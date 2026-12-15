@@ -57,11 +57,7 @@ struct Settings {
             HWND child = GetDlgItem(dialog, index++);
             if (!child || id != row.id) continue;
             if (row.kind == Kind::Choice) return Button_GetCheck(child) == BST_CHECKED ? "1" : "0";
-            if (row.kind == Kind::Provider) {
-                int item = ComboBox_GetCurSel(child);
-                if (item >= 0 && item < std::size(sync::kProviders)) return sync::kProviders[item].id;
-                return {};
-            }
+            if (!row.options.empty()) return panel.MenuValue(id, ComboBox_GetCurSel(child));
             auto text = windowText(child);
             auto value = utf8(text);
             SecureZeroMemory(text.data(), text.size() * sizeof(wchar_t));
@@ -116,15 +112,16 @@ struct Settings {
                 break;
             }
             case Kind::Provider:
+            case Kind::Interval:
             case Kind::Text:
             case Kind::Password: {
                 control(0, L"STATIC", SS_NOPREFIX | SS_CENTERIMAGE, title, 0, width, px(20));
                 y += px(21);
-                if (row.kind == Kind::Provider) {
+                if (!row.options.empty()) {
                     HWND box = control(id, L"COMBOBOX", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, L"", 0, width, px(185));
-                    for (const auto& provider : sync::kProviders) {
-                        auto index = ComboBox_AddString(box, wide(provider.name).c_str());
-                        if (provider.id == row.value) ComboBox_SetCurSel(box, index);
+                    for (const auto& option : row.options) {
+                        auto index = ComboBox_AddString(box, wide(option.label).c_str());
+                        if (option.id == row.value) ComboBox_SetCurSel(box, index);
                     }
                 } else {
                     DWORD style = ES_AUTOHSCROLL | WS_TABSTOP | (row.kind == Kind::Password ? ES_PASSWORD : 0);

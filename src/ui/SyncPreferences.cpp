@@ -97,23 +97,23 @@ public:
         if (!fProfile || !fProfile->Sync()) return;
         const std::string action = message->GetString("command", "");
         auto read = [&](const std::string& id) -> std::string {
+            if (id == "interval" || id == "provider") {
+                if (fPicker) return fPanel.MenuValue(id, fPicker->Selected());
+                if (fMenu) return fPanel.MenuValue(id, fMenu->IndexOf(fMenu->FindMarked()));
+                return {};
+            }
             if (fForm) {
-                if (id == "provider") {
-                    const auto index = message->GetInt32("index", -1);
-                    if (index >= 0 && size_t(index) < std::size(sync::kProviders)) return sync::kProviders[index].id;
-                }
                 if (auto it = fFields.find(id); it != fFields.end()) return it->second->Text();
                 if (auto it = fSwitches.find(id); it != fSwitches.end()) return it->second->Value() ? "1" : "0";
                 return {};
             }
-            if (id == "provider") return message->GetString("provider", "");
             if (const auto it = fTexts.find(id); it != fTexts.end()) return it->second->Text();
             if (const auto it = fChecks.find(id); it != fChecks.end()) return it->second->Value() == B_CONTROL_ON ? "1" : "0";
             return {};
         };
         const bool enabling = fPanel.NeedsVerification(action, read);
         const auto status = fProfile->Sync()->GetStatus();
-        const bool unlock = (action == "sync" || action == "pause" || action == "save")
+        const bool unlock = (action == "sync" || action == "pause" || (action == "save" && fPanel.ChangesCategories(read)))
             && (status.categories & (sync::Logins | sync::Passkeys)) && vault::Locked();
         if (message->what == kPress && (enabling || unlock)) {
             BMessage then(kVerified);
@@ -137,6 +137,7 @@ private:
     float fOverlap = 0;
     std::map<std::string, BMobileKit::TextInput*> fFields;
     std::map<std::string, BMobileKit::Switch*> fSwitches;
+    BMobileKit::MenuButton* fPicker = nullptr;
     BPopUpMenu* fMenu = nullptr;
     std::map<std::string, BTextControl*> fTexts;
     std::map<std::string, BCheckBox*> fChecks;
@@ -211,16 +212,16 @@ private:
                     row.id == "forget" ? B_ACTION_DESTRUCTIVE : B_ACTION_DEFAULT);
                 button->SetExplicitMinSize(BSize(B_SIZE_UNSET, TargetSize()));
                 button->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, TargetSize()));
-            } else if (row.kind == K::Provider) {
-                const char* names[std::size(sync::kProviders) + 1] {};
-                int32 index = 0, selected = 0;
-                for (const auto& provider : sync::kProviders) {
-                    if (row.value == provider.id) selected = index;
-                    names[index++] = provider.name;
+            } else if (!row.options.empty()) {
+                std::vector<const char*> names;
+                int32 selected = 0;
+                for (const auto& option : row.options) {
+                    if (row.value == option.id) selected = names.size();
+                    names.push_back(option.label.c_str());
                 }
-                fForm->AddChoice(label, names, selected, Command(row.id));
+                names.push_back(nullptr);
+                fPicker = fForm->AddChoice(label, names.data(), selected, row.kind == K::Provider ? Command(row.id) : nullptr);
             } else if (row.kind == K::Choice) {
-                if (row.id == "automatic") label = "Sync every 15 minutes";
                 fSwitches.emplace(row.id, fForm->AddSwitch(label, nullptr, row.value == "1"));
             } else {
                 if (row.id == "mailbox") {
@@ -261,6 +262,7 @@ private:
             fFields.clear();
             fSwitches.clear();
             fButtons.clear();
+            fPicker = nullptr;
             fMenu = nullptr;
             fTexts.clear();
             fChecks.clear();
@@ -301,16 +303,14 @@ private:
                 body.Add(title);
             } else if (row.kind == K::Note || row.kind == K::Problem) {
                 body.Add(new Note(row.label, row.kind == K::Problem));
-            } else if (row.kind == K::Provider) {
-                fMenu = new BPopUpMenu("sync-providers");
-                for (const auto& provider : sync::kProviders) {
-                    auto* message = Command(row.id);
-                    message->AddString("provider", provider.id);
-                    auto* item = new BMenuItem(provider.name, message);
+            } else if (!row.options.empty()) {
+                fMenu = new BPopUpMenu(row.id.c_str());
+                for (const auto& option : row.options) {
+                    auto* item = new BMenuItem(option.label.c_str(), Command(row.id));
                     fMenu->AddItem(item);
-                    item->SetMarked(row.value == provider.id);
+                    item->SetMarked(row.value == option.id);
                 }
-                body.Add(new BMenuField("provider", label, fMenu));
+                body.Add(new BMenuField(row.id.c_str(), label, fMenu));
             } else if (row.kind == K::Choice) {
                 auto* field = new BCheckBox(row.id.c_str(), label, nullptr);
                 field->SetValue(row.value == "1" ? B_CONTROL_ON : B_CONTROL_OFF);
