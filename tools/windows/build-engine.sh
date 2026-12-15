@@ -49,5 +49,9 @@ cmake -G Ninja -S "$src" -B "$out" \
     -DENABLE_WEBGL=ON -DENABLE_VIDEO=ON -DENABLE_FTL_JIT=ON \
     -DENABLE_WEBDRIVER=ON -DENABLE_WEBASSEMBLY=ON \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+# A feature macro can change without affecting the preprocessed PCH stub.
+# Ninja passes /showIncludes, so use the included files to validate hits and
+# skip ccache's preprocessed fallback. Isolate earlier, incomplete entries.
+export CCACHE_DEPEND=1 CCACHE_NAMESPACE=summit-windows-engine-depend
 nice -n 10 ninja -C "$out" -j "$jobs" "$@"
 printf '%s\n' "$inputs" >"$stamp"
