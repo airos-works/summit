@@ -214,7 +214,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 ExtensionToolbarTheme(browser, tab) {
                   // Opaque: the page's view goes on under it.
                   Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
-                    if (tab != null && browser.pickingElement === tab) ElementPickerBar(browser, tab)
+                    if (tab != null && browser.pickingElement === tab) ElementPickerBar(browser, tab, wide)
                     else if (browser.findMatches != null) FindBar(browser)
                     else if (!wide && !editing) {
                       BottomBar(browser, tab, onTabs = {

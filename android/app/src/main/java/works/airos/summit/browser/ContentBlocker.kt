@@ -24,7 +24,7 @@ object ContentBlockerNative {
   @JvmStatic external fun setSwitch(name: String, on: Boolean)
   @JvmStatic external fun myFilters(): String
   @JvmStatic external fun setMyFilters(text: String)
-  @JvmStatic external fun addMyFilter(rule: String)
+  @JvmStatic external fun addMyFilter(rule: String): Boolean
   @JvmStatic external fun problems(text: String): String
   @JvmStatic external fun updateNow()
   @JvmStatic external fun whyBlocked(url: String, identifier: String): String

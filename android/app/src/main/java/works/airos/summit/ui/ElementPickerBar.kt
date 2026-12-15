@@ -2,9 +2,7 @@ package works.airos.summit.ui
 
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,7 +22,7 @@ import kotlin.coroutines.resume
 private const val WORLD = "summit-embeds"
 
 @Composable
-internal fun ElementPickerBar(browser: Browser, tab: Tab) {
+internal fun ElementPickerBar(browser: Browser, tab: Tab, wide: Boolean) {
   val page = tab.page ?: return
   val context = LocalContext.current
   val url = tab.url
@@ -89,8 +87,13 @@ internal fun ElementPickerBar(browser: Browser, tab: Tab) {
       !valid -> "No valid filter for this element"
       else -> "$rule  (" + candidate?.optInt("count") + " matched)"
     }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-      TextButton(onClick = { stop() }) { Text("Cancel") }
+    // Keep Block and Pick again reachable even when Preview becomes Undo preview.
+    FlowRow(
+      Modifier.fillMaxWidth(),
+      maxItemsInEachRow = if (wide) 6 else 3,
+      horizontalArrangement = Arrangement.SpaceBetween,
+      itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
       if (picked != null) {
         TextButton(enabled = picked.optBoolean("narrower"), onClick = { resize(false) }) { Text("Narrower") }
         TextButton(enabled = picked.optBoolean("wider"), onClick = { resize(true) }) { Text("Wider") }
@@ -99,15 +102,21 @@ internal fun ElementPickerBar(browser: Browser, tab: Tab) {
           val value = if (preview) JSONObject.quote(selector) else "null"
           page.evaluateJavascriptInWorld(WORLD, "summitPicker.preview($value)", null)
         }) { Text(if (preview) "Undo preview" else "Preview") }
+      }
+      TextButton(onClick = { stop() }) { Text("Cancel") }
+      if (picked != null) {
+        TextButton(onClick = { restart++ }) { Text("Pick again") }
         Button(enabled = valid, onClick = {
           if (tab.page === page && tab.url == url && browser.pickingElement === tab) {
-            ContentBlockerNative.addMyFilter(rule)
+            if (!ContentBlockerNative.addMyFilter(rule)) {
+              Toast.makeText(context, "Couldn’t save in My Filters", Toast.LENGTH_SHORT).show()
+              return@Button
+            }
             keep = selector
-            Toast.makeText(context, "Saved in My Filters", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Saved in My Filters. Updating lists…", Toast.LENGTH_SHORT).show()
           }
           stop()
         }) { Text("Block") }
-        TextButton(onClick = { restart++ }) { Text("Pick again") }
       }
     }
   }

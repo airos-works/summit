@@ -516,9 +516,9 @@ SUMMIT_BLOCKER_JNI(void, setMyFilters)(JNIEnv* env, jclass, jstring text)
     summit::ContentBlockerService::Shared().SetMyFilters(ToString(env, text));
 }
 
-SUMMIT_BLOCKER_JNI(void, addMyFilter)(JNIEnv* env, jclass, jstring rule)
+SUMMIT_BLOCKER_JNI(jboolean, addMyFilter)(JNIEnv* env, jclass, jstring rule)
 {
-    summit::ContentBlockerService::Shared().AddMyFilter(ToString(env, rule));
+    return summit::ContentBlockerService::Shared().AddMyFilter(ToString(env, rule));
 }
 
 // [{"line", "reason"}]: the lines of My filters Summit does not apply.

@@ -25,3 +25,10 @@ trusted-click-element and two stand-in scripts. It needs jsdom, found through
 
     npm install --prefix /tmp/node-tools jsdom
     NODE_PATH=/tmp/node-tools/node_modules node tools/content-blocker/test-compose.mjs
+
+`test-picker.mjs` checks Block Element's selectors, preview, touch and
+keyboard controls. Use a jsdom version with support for selectors whose
+IDs start with escaped digits. This works in 31.3.0. Version 26.1.0
+misses the selector for `id="1st"`.
+
+    NODE_PATH=/tmp/node-tools/node_modules node tools/content-blocker/test-picker.mjs

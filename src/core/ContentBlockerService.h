@@ -149,8 +149,8 @@ public:
     // (and trusted, as uBlock Origin trusts the user's filters when asked).
     std::string MyFilters() const;
     void SetMyFilters(const std::string& text);
-    // A rule from Block Element… (#320), added at the end.
-    void AddMyFilter(const std::string& rule);
+    // A rule from Block Element… (#320). True once the file has been saved.
+    bool AddMyFilter(const std::string& rule);
     // The lines of text Summit does not apply and why (WhyNotApplied):
     // (line number from 1, reason).
     static std::vector<std::pair<size_t, std::string>> Problems(const std::string& text);

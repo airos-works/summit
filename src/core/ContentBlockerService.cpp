@@ -65,6 +65,7 @@ bool WriteFile(const std::filesystem::path& path, std::string_view text)
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
         out.write(text.data(), std::streamsize(text.size()));
+        out.close();
         if (!out) return false;
     }
     std::error_code error;
@@ -402,18 +403,22 @@ void ContentBlockerService::SetMyFilters(const std::string& text)
     fWake.notify_all();
 }
 
-void ContentBlockerService::AddMyFilter(const std::string& rule)
+bool ContentBlockerService::AddMyFilter(const std::string& rule)
 {
     {
         std::lock_guard lock(fMutex);
+        const auto path = fDirectory / "my-filters.txt";
         std::string text;
-        ReadFile(fDirectory / "my-filters.txt", text);
+        std::error_code error;
+        if (!ReadFile(path, text) && (std::filesystem::exists(path, error) || error))
+            return false;
         if (!text.empty() && text.back() != '\n') text += '\n';
         text += rule + "\n";
-        WriteFile(fDirectory / "my-filters.txt", text);
+        if (!WriteFile(path, text)) return false;
         fListsChanged = true;
     }
     fWake.notify_all();
+    return true;
 }
 
 const contentblocker::Resources& ContentBlockerService::Resources()

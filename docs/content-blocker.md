@@ -586,11 +586,22 @@ WebCore side (`SummitContentBlocker.cpp`, `USE(SUMMIT)`). What differs:
   by address, My filters with the lines Summit does not apply) and the sites
   with choices of their own. The profile's settings are air/OS's
   (`contentBlocking`, `siteShields`).
+- **Block Element…** (#547) is in **Share and more** on a loaded web
+  page in a normal tab with blocking enabled. Tap an element to see
+  the proposed rule and match count. **Wider** selects its parent and
+  **Narrower** steps back down. Use **Preview** to try hiding the matches,
+  **Pick again** to start over or **Cancel** to leave the page unchanged.
+  **Block** saves a site rule in **My Filters** and hides the matches on
+  the current page immediately. Summit recompiles the lists in the
+  background. Reloading before that finishes can briefly bring the
+  element back. If saving fails, the picker stays open so you can retry.
+  To remove a rule, edit My Filters
+  under Settings › Trackers and Ads › Filter Lists, then reload the page.
 - **CNAME uncloaking on Android and Linux** (#484, the libsoup ports; see
   "CNAME uncloaking on libsoup" above).
-- **Not on Android yet:** the 7-day cap of cookies from cloaked names, the cross-site cookie counts of the panel (also curl's),
-  Block Element and the regional list offer's prompt (the regional lists of
-  the system's languages are offered in Filter Lists).
+- Android still lacks the 7-day cap on cookies from cloaked names, the
+  panel's cross-site cookie counts and the regional list prompt. Filter
+  Lists offers regional lists for the system's languages.
 
 ## Measurements (2 December 2026)
 

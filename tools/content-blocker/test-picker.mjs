@@ -242,6 +242,40 @@ await test('preview hides and shows again', () => {
     assert.equal(picker.preview(''), 0);
 });
 
+await test('a drag or cancelled touch leaves the picker ready for another tap', () => {
+    const page = makePage('<div id="sample">Sample</div>');
+    page.document.elementsFromPoint = () => [page.$('#sample')];
+    const { picker } = page;
+    picker.start();
+    const host = page.$('summit-picker');
+    function touch(type, ...xs) {
+        const event = new page.window.Event(type, { bubbles: true, cancelable: true });
+        event.touches = xs.map(clientX => ({ clientX, clientY: 5 }));
+        host.dispatchEvent(event);
+    }
+    touch('touchstart', 10);
+    touch('touchmove', 60);
+    touch('touchend');
+    assert.equal(picker.state().state, 'picking');
+    touch('touchstart', 10);
+    touch('touchcancel');
+    touch('touchend');
+    assert.equal(picker.state().state, 'picking');
+    touch('touchstart', 10);
+    touch('touchstart', 10, 30);
+    touch('touchend', 10);
+    touch('touchend');
+    assert.equal(picker.state().state, 'picking');
+    touch('touchstart', 10);
+    touch('touchend');
+    assert.equal(picker.state().candidates[0].selector, '#sample');
+    picker.preview('#sample');
+    picker.start();
+    assert.equal(page.$('#sample').style.display, '');
+    assert.equal(picker.state().state, 'picking');
+    picker.finish();
+});
+
 await test('touch controls resize selection and undo the previous preview', () => {
     const page = makePage('<div id="parent"><span id="child">Ad</span></div>');
     const { picker } = page;

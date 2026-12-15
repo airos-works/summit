@@ -248,7 +248,12 @@ void CheckRace(Record& record, const fs::path& state)
     std::ofstream(path) << "||local.example^\n";
     const auto file = service.AddListFile(path, error);
     service.SetListEnabled("easyprivacy", false);
-    service.AddMyFilter("@@||except.example^$document");
+    const auto temporary = state / "my-filters.txt.new";
+    fs::create_directory(temporary);
+    Expect(!service.AddMyFilter("example.com##.promo"), "report a failed picker save");
+    Expect(service.MyFilters() == "||mine.example^\n", "failed save preserves existing rules");
+    fs::remove(temporary);
+    Expect(service.AddMyFilter("@@||except.example^$document"), "save succeeds after retry");
     lock.lock();
     record.downloading = false;
     record.changed.notify_all();
