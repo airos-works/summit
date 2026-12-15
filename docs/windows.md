@@ -257,6 +257,17 @@ callbacks and timer counts before, during and after the tab was hidden.
 python3 tests/windows/results.py /tmp/summit-results.jsonl hidden --background
 ```
 
+Open `?run=network&network=1` to exercise media loading events. The
+server delays the first MP4 range for 4.5 seconds and then tries a
+similarly slow transfer in small chunks. Only the first request should
+fire `stalled`. The test also pauses each MP4, HLS and DASH clip long
+enough to check that idle time with data buffered causes no stall,
+then checks that playback resumes.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl network --network
+```
+
 For Media Source playback, try `?run=open&open=1&play=mp4,webm` and
 check the report with `open --play mp4,webm`. The page leaves each
 MediaSource open for 4.2 seconds after appending data. It checks

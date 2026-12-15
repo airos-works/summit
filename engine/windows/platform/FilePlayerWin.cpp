@@ -93,6 +93,12 @@ public:
             m_waiting = false;
         }
         m_wake.notify_all();
+        // A paused player has no playback timer. If this range fills an
+        // already nonempty packet queue, the reader can block without
+        // scheduling another pump. Let the page observe the end of the
+        // request even then. Coalesce with any pending packet delivery.
+        if (m_data && !m_networkError)
+            schedule();
     }
 
     void pump()

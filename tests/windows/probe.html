@@ -242,6 +242,31 @@ async function streamSegments(media, source, file) {
     }
     throw Error('Stream did not reach 105 seconds');
 }
+async function networkActivity(mode) {
+    const start = performance.now();
+    const stalls = [];
+    const onStall = () => stalls.push(Math.round(performance.now() - start));
+    video.addEventListener('stalled', onStall);
+    video.muted = true;
+    try {
+        video.src = clips[mode]?.[0] || 'h264.mp4?' + mode;
+        const playing = once(video, 'playing', 18000);
+        await Promise.all([playing, video.play()]);
+        const started = Math.round(performance.now() - start);
+        video.pause();
+        await new Promise(resolve => setTimeout(resolve, 4600));
+        const idle = video.networkState === video.NETWORK_IDLE;
+        const resume = video.currentTime;
+        await video.play();
+        while (video.currentTime < resume + 0.35) await once(video, 'timeupdate');
+        report('network-' + mode, {started, idle, stalls, resumed:video.currentTime});
+    } catch (e) {
+        report('network-' + mode, {error:String(e), stalls});
+    } finally {
+        video.removeEventListener('stalled', onStall);
+        video.pause(); video.removeAttribute('src'); video.load();
+    }
+}
 async function play(name) {
     const [file,mime] = clips[name];
     let url, stopMeasurement, stream;
@@ -336,6 +361,9 @@ document.getElementById('tests').append(full);
     try { await capabilities(); } catch (e) { report('capabilities-error', String(e)); }
     if (query.has('bench')) {
         try { await benchmark(); } catch (e) { report('benchmark-error', String(e)); }
+    }
+    if (query.has('network')) {
+        for (const mode of ['wait', 'slow', 'hls', 'dash']) await networkActivity(mode);
     }
     const requested = query.get('play');
     if (requested) for (const name of requested === 'all' ? Object.keys(clips) : requested.split(',')) await play(name);

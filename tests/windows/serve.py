@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -52,13 +53,20 @@ class Handler(BaseHTTPRequestHandler):
         with path.open('rb') as f:
             f.seek(first)
             remaining = last - first + 1
+            # Only delay the initial range of the synthetic MP4. Both
+            # responses take over four seconds. Only one stops sending data.
+            pace = urlsplit(self.path).query if not first and name == 'h264.mp4' else ''
             try:
+                if pace == 'wait':
+                    time.sleep(4.5)
                 while remaining:
-                    chunk = f.read(min(65536, remaining))
+                    chunk = f.read(min(32768 if pace == 'slow' else 65536, remaining))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
+                    if pace == 'slow' and remaining and f.tell() < 262144:
+                        time.sleep(0.65)
             except (BrokenPipeError, ConnectionResetError):
                 pass  # A seek can cancel an in-flight range.
 
