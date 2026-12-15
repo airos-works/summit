@@ -5,7 +5,10 @@
 # the README (tools/linux/ci-publish.sh), signed: the .rpm packages, a signed
 # apt and dnf repository (the dnf metadata as the release "repodata") and
 # SHA256SUMS.minisig (tools/linux/sign-repo.sh, with the keys in the build
-# server's /data2/signing; #410, #481).
+# server's /data2/signing; #410, #481). Then the download page of
+# summitbrowser.works gets the new links (airos-ci summit/update-website.sh
+# with WEBSITE_RELEASE=latest-linux, as the air/OS and Android builds do;
+# SUMMIT_WEBSITE_DEPLOY_KEY is a deploy key of airos-works/summit-website).
 #
 # Runs on the Summit build server (airos-summit.local, runner label airos-summit),
 # which builds everything in Docker (tools/linux/Dockerfile; the runner's user
@@ -63,9 +66,23 @@ jobs:
           name: summit-linux-packages
           path: ${{ runner.temp }}/linux
       - name: Publish
+        id: publish
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           # The key store (the repository key, the release key): sign-repo.sh.
           SUMMIT_SIGNING_DIR: /data2/signing
         run: tools/linux/ci-publish.sh "$RUNNER_TEMP/linux"
+      # Publishing recreated the release, so the site's links to the build
+      # before are dead until this runs. It also runs when publishing failed
+      # part-way, to point the site at whatever was published.
+      - name: Update the website's download links
+        if: ${{ !cancelled() && steps.publish.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEBSITE_DEPLOY_KEY: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}
+          WEBSITE_RELEASE: latest-linux
+        run: |
+          site_ci="$RUNNER_TEMP/linux-site-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git clone -q --depth 1 https://github.com/airos-works/airos-ci.git "$site_ci"
+          "$site_ci/summit/update-website.sh" airos-works/summit-website

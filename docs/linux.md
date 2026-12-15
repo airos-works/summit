@@ -38,8 +38,10 @@ sudo apt install ./summit-browser_*_amd64.deb ./summit-browser-gnome_*_amd64.deb
 sudo dnf install ./summit-browser-[0-9]*.x86_64.rpm ./summit-browser-kde-*.x86_64.rpm
 ```
 
-The latest builds are on the [latest-linux release](https://github.com/airos-works/summit/releases/tag/latest-linux)
-and in the README.
+The latest builds are on the [latest-linux release](https://github.com/airos-works/summit/releases/tag/latest-linux),
+in the README and on the [download page of summitbrowser.works](https://summitbrowser.works/download/#linux),
+which CI updates after every Linux build (`.github/workflows/linux.yml`, "Update the
+website's download links").
 
 ### Package repositories
 
