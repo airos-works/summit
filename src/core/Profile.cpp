@@ -482,12 +482,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             profile.hardenedEverywhere = *hardened;
         if (auto preload = j.find("preloadPages"); preload != j.end() && preload->is_boolean()) profile.preloadPages = *preload;
         if (auto devices = j.find("deviceAccess"); devices != j.end() && devices->is_boolean()) profile.deviceAccess = *devices;
-        if (auto policy = j.find("webrtcIPPolicy"); policy != j.end() && policy->is_string()) {
-            const std::string value = *policy;
-            if (value == "default" || value == "default_public_and_private_interfaces" || value == "default_public_interface_only"
-                || value == "disable_non_proxied_udp")
-                profile.webrtcIPPolicy = value;
-        }
+        if (auto policy = j.find("webrtcIPPolicy"); policy != j.end() && policy->is_string())
+            profile.SetWebRTCIPPolicy(*policy);
         if (auto lock = j.find("vpnNetworkLock"); lock != j.end() && lock->is_boolean()) profile.vpnNetworkLock = *lock;
         if (auto prevent = j.find("preventCrossSiteTracking"); prevent != j.end() && prevent->is_boolean())
             profile.preventCrossSiteTracking = *prevent;

@@ -4,20 +4,39 @@
 <!-- #339: the ICE candidates a page gathers (window.rtcState once done):
      host candidates show as .local names under the default policy, never
      with "Only the public address", and only relays with "Only through
-     relay servers". -->
+     relay servers". Use ?local to run without an external server or call
+     rtcProbe([{ urls: 'stun:127.0.0.1:PORT' }], true) with a test server.
+     The second argument repeats the configuration before gathering. Under
+     relay-only policy the STUN server must see zero requests (#543). -->
 <script>
-window.rtcState = { done: false, candidates: [] };
-(async () => {
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+async function rtcProbe(iceServers, reconfigure = false) {
+    const state = window.rtcState = { done: false, candidates: [] };
+    document.title = 'WebRTC candidates';
+    document.getElementById('out').textContent = '';
+    const pc = new RTCPeerConnection({ iceServers });
+    if (reconfigure)
+        pc.setConfiguration(pc.getConfiguration());
     pc.createDataChannel('x');
-    pc.onicecandidate = event => {
-        if (!event.candidate) { rtcState.done = true; document.title = 'done'; return; }
-        const parts = event.candidate.candidate.split(' ');
-        rtcState.candidates.push(parts[7] + ' ' + parts[4] + ' ' + parts[2]);
-        document.getElementById('out').textContent = rtcState.candidates.join('\n');
+    let finish;
+    const result = new Promise(resolve => { finish = resolve; });
+    pc.onicecandidate = ({ candidate }) => {
+        if (!candidate) { finish('done'); return; }
+        const parts = candidate.candidate.split(' ');
+        state.candidates.push(parts[7] + ' ' + parts[4] + ' ' + parts[2]);
+        document.getElementById('out').textContent = state.candidates.join('\n');
     };
-    await pc.setLocalDescription(await pc.createOffer());
-    setTimeout(() => { rtcState.done = true; }, 8000);
-})();
+    const timer = setTimeout(() => finish('timeout'), 8000);
+    try {
+        await pc.setLocalDescription(await pc.createOffer());
+        document.title = await result;
+        state.timedOut = document.title === 'timeout';
+        return state;
+    } finally {
+        clearTimeout(timer);
+        pc.close();
+        state.done = true;
+    }
+}
+rtcProbe(location.search === '?local' ? [] : [{ urls: 'stun:stun.l.google.com:19302' }]);
 </script>
 </body></html>

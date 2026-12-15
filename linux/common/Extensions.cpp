@@ -12,6 +12,7 @@
 #include <fstream>
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionPackage.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/ExtensionStore.h"
 #include "core/ExtensionStoreDownload.h"
 #include "core/ExtensionUpdate.h"
@@ -70,6 +71,7 @@ constexpr uint32_t kContextMenuRefresh = FourCC("wxcm");
 constexpr uint32_t kDownloadOpen = FourCC("wxdo");
 constexpr uint32_t kDownloadCancel = FourCC("wxdc");
 constexpr uint32_t kProxyChanged = FourCC("wxpx");
+constexpr uint32_t kPrivacyChanged = FourCC("wxpv");
 constexpr uint32_t kContainersChanged = FourCC("wxct");
 // UIProcess/API/haiku/WebKitContext.h.
 constexpr uint32_t kBrowserCommand = FourCC("wbcm");
@@ -373,6 +375,7 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     sInstance = this;
     webkit_summit_extensions_initialize(session, storage.c_str(), &Extensions::sink, this);
     fReady = true;
+    updateWebRTCPolicy();
     // Firefox's contextualIdentities and containers' cookieStoreIds (#528):
     // the engine keeps the list (<data>/containers/containers.json, which
     // the browser reads too); the containers' sessions are the browser's.
@@ -2677,7 +2680,10 @@ void Extensions::onEvent(const json& event)
             browserCommand(fields);
         else if (what == kProxyChanged)
             applyProxy(fields);
-        else if (what == kContainersChanged)
+        else if (what == kPrivacyChanged) {
+            summit::SetExtensionPrivacyValues(Text(fields, "regular"), Text(fields, "private"));
+            fBrowser.settings();
+        } else if (what == kContainersChanged)
             fBrowser.containersChanged(Text(fields, "event"), static_cast<uint32_t>(std::max<int64_t>(0, Integer(fields, "container", 0))));
         else if (what == kExternalNavigationRequested) {
             // A page made for an extension went to a web page: a normal page shows it.
@@ -3188,6 +3194,15 @@ void Extensions::containerSessionCreated(WebKitNetworkSession* session)
     if (fReady)
         webkit_summit_extensions_attach_container_session(session, TRUE);
     applyProxyTo(session, fProxyRegular);
+}
+
+void Extensions::updateWebRTCPolicy()
+{
+    const auto& policy = fBrowser.profile().webrtcIPPolicy;
+    if (!fReady || policy == fWebRTCPolicy)
+        return;
+    fWebRTCPolicy = policy;
+    call({ { "op", "webRTCPolicy" }, { "value", policy } });
 }
 
 void Extensions::reapplyProxy()

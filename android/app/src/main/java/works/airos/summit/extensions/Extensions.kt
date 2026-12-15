@@ -108,6 +108,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // (summitProxyChangedWPE, to the browser target).
     private val DOWNLOAD_CANCEL = fourCharCode("wxdc")
     private val PROXY_CHANGED = fourCharCode("wxpx")
+    private val PRIVACY_CHANGED = fourCharCode("wxpv")
     private const val STARTUP_LOADS_AT_ONCE = 4
     // Regular and private tab lists have separate window IDs. Each popup has its own ID.
     const val WINDOW = 1L
@@ -278,6 +279,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val catalog = File(context.filesDir, "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
+    updateWebRTCPolicy()
     if (privateSession != 0L) ExtensionsNative.attachPrivateSession(privateSession)
     watchScreenLock()
     // Pages' own downloads in chrome.downloads, and downloads.setUiOptions.
@@ -971,6 +973,21 @@ class Extensions(private val context: Context, private val browser: Browser) {
       })
   }
 
+  var webRTCController by mutableStateOf("")
+    private set
+
+  /** The profile supplies the default. The engine resolves extension precedence separately for private tabs. */
+  fun updateWebRTCPolicy() {
+    if (ready) call(JSONObject().put("op", "webRTCPolicy").put("value", SummitCore.setting("webrtcIPPolicy")))
+    applyWebRTCPolicy()
+  }
+
+  private fun applyWebRTCPolicy() {
+    for (tab in browser.tabs) {
+      if (!tab.tor) tab.page?.settings?.setWebRTCIPPolicy(SummitCore.webRTCPolicy(tab.private))
+    }
+  }
+
   private var watchingSystemProxy = false
 
   /**
@@ -997,6 +1014,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun reapplyProxy() {
     applyProxy(normalSession, proxyRegular, "")
     applyProxy(privateSession, proxyPrivate, "")
+    applyWebRTCPolicy()
     for (visit in visits) applyProxy(visit, proxyPrivate, "")
   }
 
@@ -1677,6 +1695,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
           val page = fields.string("page_identifier").toLongOrNull() ?: 0
           val url = fields.string("url")
           browser.tabs.firstOrNull { pageIdOf(it) == page }?.let { tab -> handler.post { browser.go(url, tab) } }
+        }
+        PRIVACY_CHANGED -> handler.post {
+          webRTCController = SummitCore.extensionPrivacy(fields.string("regular"), fields.string("private"))
+          applyWebRTCPolicy()
         }
         PROXY_CHANGED -> handler.post {
           proxyRegular = fields.string("regular")

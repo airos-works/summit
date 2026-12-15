@@ -12,7 +12,6 @@
 #include "core/ExtensionPrivacy.h"
 #include "core/NetworkSettings.h"
 #include "core/DownloadText.h"
-#include "core/ExtensionPrivacy.h"
 #include "core/RequestOtr.h"
 #include "core/PrivacyStats.h"
 #include "core/Protocol.h"
@@ -2894,6 +2893,8 @@ void Browser::setResponsive(Tab& tab, ResponsiveState state)
 
 void Browser::applySettings()
 {
+    if (fExtensions)
+        fExtensions->updateWebRTCPolicy();
     settings();
     vpnSettingsChanged();
     auto sessions = profileSessions();

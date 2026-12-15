@@ -143,6 +143,12 @@ public class WebSettings {
     }
 
     public @NonNull String getUserAgentString() { return settings != null ? settings.getUserAgentString() : userAgent; }
+    /** Summit IP policy for new peer connections. Older engines can only enforce the default. */
+    public void setWebRTCIPPolicy(int policy) {
+        if (settings != null && !settings.setWebRTCIPPolicy(policy))
+            settings.setFeatureEnabled("PeerConnection", policy == 1);
+    }
+
     public void setUserAgentString(@NonNull String userAgent) {
         if (settings != null)
             settings.setUserAgentString(userAgent);

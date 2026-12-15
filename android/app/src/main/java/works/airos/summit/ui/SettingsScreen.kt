@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import works.airos.summit.browser.AndroidSettings
 import works.airos.summit.browser.Browser
 import works.airos.summit.BuildConfig
@@ -112,6 +116,8 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       SecureDnsSettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       FingerprintingSettings(browser)
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      WebRTCSettings(browser)
       HardenedSettings(browser)
       if (browser.torAvailable) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -143,6 +149,38 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(16.dp),
       )
+    }
+  }
+}
+
+@Composable
+private fun WebRTCSettings(browser: Browser) {
+  Heading("WebRTC may use")
+  var policy by remember { mutableStateOf(SummitCore.setting("webrtcIPPolicy")) }
+  val controller = browser.extensions.webRTCController
+  val detail = if (controller.isEmpty())
+    "Choose which addresses sites and other callers can see on new calls. A manual proxy requires relays."
+  else
+    "$controller controls this setting in normal tabs. Your choice applies when the extension stops controlling it."
+  Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = 16.dp))
+  Column(Modifier.selectableGroup()) {
+    for ((id, label) in listOf(
+      "default" to "Every network connection",
+      "default_public_and_private_interfaces" to "The main connection (recommended)",
+      "default_public_interface_only" to "Only the public address",
+      "disable_non_proxied_udp" to "Only through relay servers",
+    )) {
+      Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = policy == id, role = Role.RadioButton) {
+        if (policy != id && SummitCore.setSetting("webrtcIPPolicy", id)) {
+          policy = id
+          browser.extensions.updateWebRTCPolicy()
+          SummitCore.save()
+        }
+      }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = policy == id, onClick = null, modifier = Modifier.padding(end = 12.dp))
+        Text(label)
+      }
     }
   }
 }

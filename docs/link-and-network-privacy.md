@@ -731,9 +731,11 @@ From the privacy audit of 5 December 2026 (#406).
   default: the default route, with host addresses behind random `.local`
   names until the page has camera or microphone access), *Only the public
   address* (host addresses never shown, even after that access), *Only
-  through relay servers* (TURN relay candidates only: neither the page nor
-  the other side learns this machine's address). A manual proxy makes the
-  default relay only. On stock Haiku, which has no mDNS responder, the
+  through relay servers* (only TURN relay candidates, without separate
+  STUN binding requests). A manual proxy requires relays. The settings
+  apply to new calls in open tabs as well as new tabs. Android and Linux
+  also take extension overrides for regular and private tabs (#543).
+  On stock Haiku, which has no mDNS responder, the
   `.local` names are not answered (peers use the reflexive and relay
   candidates); before, the real LAN address went to every page. Tor windows
   have no WebRTC (#330). Under a manual proxy, WebRTC's UDP is refused

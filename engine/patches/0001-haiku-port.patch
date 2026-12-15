@@ -16970,22 +16970,24 @@ index 6a9c7864add53e69952566785f5c2e47f30214b4..8a74220247fb931f07f11e5671da4a07
      const RefPtr<LibWebRTCIceTransportBackendObserver> m_observer;
  };
 diff --git a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp
-index 2633274905f6f16a3e48fbb0229fa934d25099b7..eb7c1c6a7242fa6ccfea523f04daf6add2547df1 100644
+index 2633274905f6f16a3e48fbb0229fa934d25099b7..a04196693cee00661e62f6de3f578fe9eeeb37fc 100644
 --- a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp
 +++ b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp
-@@ -159,6 +159,11 @@ bool LibWebRTCMediaEndpoint::setConfiguration(webrtc::PeerConnectionInterface::R
+@@ -159,6 +159,13 @@ bool LibWebRTCMediaEndpoint::setConfiguration(webrtc::PeerConnectionInterface::R
  
      auto oldConfiguration = m_backend->GetConfiguration();
      configuration.certificates = oldConfiguration.certificates;
 +#if USE(SUMMIT)
-+    // Relay only stays relay only (the WebRTC IP handling policy, #339).
++    // Reconfiguring a connection must preserve its IP policy (#339, #543).
 +    if (oldConfiguration.type == webrtc::PeerConnectionInterface::kRelay)
 +        configuration.type = webrtc::PeerConnectionInterface::kRelay;
++    else if (oldConfiguration.type == webrtc::PeerConnectionInterface::kNoHost && configuration.type == webrtc::PeerConnectionInterface::kAll)
++        configuration.type = webrtc::PeerConnectionInterface::kNoHost;
 +#endif
      return m_backend->SetConfiguration(WTF::move(configuration)).ok();
  }
  
-@@ -187,22 +192,6 @@ bool LibWebRTCMediaEndpoint::isNegotiationNeeded(uint32_t eventId) const
+@@ -187,22 +194,6 @@ bool LibWebRTCMediaEndpoint::isNegotiationNeeded(uint32_t eventId) const
      return !m_isStopped ? m_backend->ShouldFireNegotiationNeededEvent(eventId) : false;
  }
  
@@ -17008,7 +17010,7 @@ index 2633274905f6f16a3e48fbb0229fa934d25099b7..eb7c1c6a7242fa6ccfea523f04daf6ad
  void LibWebRTCMediaEndpoint::doSetLocalDescription(const RTCSessionDescription* description)
  {
      ASSERT(m_backend);
-@@ -213,7 +202,7 @@ void LibWebRTCMediaEndpoint::doSetLocalDescription(const RTCSessionDescription*
+@@ -213,7 +204,7 @@ void LibWebRTCMediaEndpoint::doSetLocalDescription(const RTCSessionDescription*
      }
  
      webrtc::SdpParseError error;
@@ -17017,7 +17019,7 @@ index 2633274905f6f16a3e48fbb0229fa934d25099b7..eb7c1c6a7242fa6ccfea523f04daf6ad
  
      if (!sessionDescription) {
          protect(m_peerConnectionBackend)->setLocalDescriptionFailed(Exception { ExceptionCode::OperationError, fromStdString(error.description) });
-@@ -234,7 +223,7 @@ void LibWebRTCMediaEndpoint::doSetRemoteDescription(const RTCSessionDescription&
+@@ -234,7 +225,7 @@ void LibWebRTCMediaEndpoint::doSetRemoteDescription(const RTCSessionDescription&
      ASSERT(!m_isStopped);
  
      webrtc::SdpParseError error;
@@ -112757,7 +112759,7 @@ index 0000000000000000000000000000000000000000..133e890bfacd7fd96ff541140587f7e6
 +
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp
-index 14f595f2a59fe5766d3f2fe6ca2876973fba6f16..b2e2fd8d103bb16ea51a3d1159fcdec13403cb1f 100644
+index 14f595f2a59fe5766d3f2fe6ca2876973fba6f16..4a6ea594ac45e96a6dd7c3367a54fbbb81315b5f 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp
 @@ -240,6 +240,11 @@ void LibWebRTCProvider::callOnWebRTCSignalingThread(Function<void()>&& callback)
@@ -112772,7 +112774,27 @@ index 14f595f2a59fe5766d3f2fe6ca2876973fba6f16..b2e2fd8d103bb16ea51a3d1159fcdec1
  webrtc::Thread& LibWebRTCProvider::signalingThread()
  {
      PeerConnectionFactoryAndThreads& threads = staticFactoryAndThreads();
-@@ -494,9 +499,7 @@ static inline RTCRtpCapabilities toRTCRtpCapabilities(const webrtc::RtpCapabilit
+@@ -438,6 +443,19 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
+         auto basicPortAllocator = makeUniqueWithoutFastMallocCheck<webrtc::BasicPortAllocator>(webrtc::CreateEnvironment(), &networkManager, &packetSocketFactory);
+ 
+         basicPortAllocator->set_allow_tcp_listen(false);
++#if USE(SUMMIT)
++        // kRelay hides direct candidates but still contacts STUN servers.
++        // Keep local gathering active so ICE completes even with no TURN
++        // server. The relay filter discards all non-relay candidates (#543).
++        if (configuration.type == webrtc::PeerConnectionInterface::kRelay)
++            basicPortAllocator->set_flags(basicPortAllocator->flags() | webrtc::PORTALLOCATOR_DISABLE_STUN);
++        else if (configuration.type == webrtc::PeerConnectionInterface::kNoHost) {
++            // Bind the default route without publishing a local candidate.
++            // kNoHost alone may pass a host name that hides its address with mDNS.
++            basicPortAllocator->set_flags(basicPortAllocator->flags() | webrtc::PORTALLOCATOR_DISABLE_ADAPTER_ENUMERATION
++                | webrtc::PORTALLOCATOR_DISABLE_DEFAULT_LOCAL_CANDIDATE | webrtc::PORTALLOCATOR_DISABLE_TCP);
++        }
++#endif
+         portAllocator = WTF::move(basicPortAllocator);
+     });
+ 
+@@ -494,9 +512,7 @@ static inline RTCRtpCapabilities toRTCRtpCapabilities(const webrtc::RtpCapabilit
  
      });
  
@@ -225475,10 +225497,10 @@ index 0000000000000000000000000000000000000000..b61c026df8f411f542d9b914fd8daed1
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPrivacyControllerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPrivacyControllerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff81a697792f8f05cab2bec28fb3fa55dffc7a83
+index 0000000000000000000000000000000000000000..bccb304acf2408b74adb298e8dd07bf54d1900ae
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPrivacyControllerHaiku.cpp
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,343 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionPrivacyControllerHaiku.h"
@@ -225594,6 +225616,12 @@ index 0000000000000000000000000000000000000000..ff81a697792f8f05cab2bec28fb3fa55
 +{
 +    if (webExtensionPrivacySettingIsReadOnlyHaiku(setting))
 +        return false;
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Each WPE app supplies defaults only for settings it can apply.
++    if (webExtensionPrivacySettingIsAppliedByBrowserHaiku(setting)
++        && !browserPrivacyDefaults().contains(webExtensionPrivacySettingNameHaiku(setting)))
++        return false;
++#endif
 +    // The browser applies these: only when it listens for them.
 +    return !webExtensionPrivacySettingIsAppliedByBrowserHaiku(setting) || !!browserPrivacyHandler();
 +}
@@ -225610,6 +225638,12 @@ index 0000000000000000000000000000000000000000..ff81a697792f8f05cab2bec28fb3fa55
 +        Ref controllers = JSON::Object::create();
 +        for (size_t setting = 2; setting < webExtensionPrivacySettingCountHaiku; ++setting) {
 +            auto& winner = winners[setting][incognito];
++#if USE(SUMMIT) && PLATFORM(WPE)
++            // Send overrides only. Clearing one restores the app's current
++            // choice, including if it changed while an extension had control.
++            if (!winner.value || !winner.context)
++                continue;
++#endif
 +            auto name = webExtensionPrivacySettingNameHaiku(static_cast<WebExtensionPrivacySettingHaiku>(setting));
 +            object->setValue(name, webExtensionPrivacyValueToJSONHaiku(static_cast<WebExtensionPrivacySettingHaiku>(setting), winner.value ? winner.value->value : m_defaults[setting]));
 +            if (winner.value && winner.context)
@@ -229021,10 +229055,10 @@ index 0000000000000000000000000000000000000000..6cd27567f6d89091ea731698398b161c
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b0ceecdc87ad7a8be3dd59e2ee49d5925ce4778
+index 0000000000000000000000000000000000000000..9fbd3368f49728f380cb0ccb517db8915c5f7105
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,90 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -229070,6 +229104,10 @@ index 0000000000000000000000000000000000000000..3b0ceecdc87ad7a8be3dd59e2ee49d59
 +// browser target: "regular" and "private" (the controlling extension's value
 +// as JSON, empty for none) and "regular_extension", "private_extension".
 +static constexpr uint32_t summitProxyChangedWPE = 'wxpx';
++#if USE(SUMMIT)
++// JSON privacy overrides in "regular" and "private" for the browser target.
++static constexpr uint32_t summitPrivacyChangedWPE = 'wxpv';
++#endif
 +// The containers changed (webkit_summit_extensions_set_containers): "event"
 +// (created, updated, removed) and "container", as air/OS's
 +// B_WEBKIT_CONTAINERS_CHANGED.
@@ -229655,10 +229693,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c642c40121a6527fbfef4c763c83ba2b9ba64756
+index 0000000000000000000000000000000000000000..a48ce00668ab3ed4014c3e610c9cf5048a5176ad
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,809 @@
+@@ -0,0 +1,824 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -229934,6 +229972,13 @@ index 0000000000000000000000000000000000000000..c642c40121a6527fbfef4c763c83ba2b
 +    // The browser's own downloads the app reports ("pageDownload"):
 +    // downloads.cancel() asks the app to stop one.
 +    h.controller->nativeDownloads().setExternalCanceller(cancelExternalDownload);
++#if USE(SUMMIT)
++    setExtensionPrivacyHandlerHaiku([](const String& regularJSON, const String& privateJSON) {
++        NativeBrowserCommand message(summitPrivacyChangedWPE);
++        if (message.AddString("regular", regularJSON) == B_OK && message.AddString("private", privateJSON) == B_OK)
++            NativeBrowserTarget { browserTarget }.SendMessage(&message);
++    });
++#endif
 +    // proxy.settings (BWebKitContext::SetExtensionProxyHandler): the app
 +    // applies the controlling extension's value to its sessions.
 +    setExtensionProxyHandlerHaiku([](const String& regularJSON, const String& regularExtension, const String& privateJSON, const String& privateExtension) {
@@ -229987,6 +230032,14 @@ index 0000000000000000000000000000000000000000..c642c40121a6527fbfef4c763c83ba2b
 +    auto identifier = numberFrom(request, "id"_s);
 +    NativeBrowserTarget reply { replyTarget };
 +
++#if USE(SUMMIT)
++    if (op == "webRTCPolicy"_s) {
++        Ref defaults = JSON::Object::create();
++        defaults->setString("network.webRTCIPHandlingPolicy"_s, request.getString("value"_s));
++        setExtensionPrivacyDefaultsHaiku(defaults->toJSONString());
++        return "{}"_s;
++    }
++#endif
 +    if (op == "prepare"_s) {
 +        // BWebKitContext::PrepareExtension: unpacks and checks a package
 +        // (directory, .xpi, .crx or .zip); the reply names a token to load.
@@ -296459,7 +296512,7 @@ index d4fd7a0e25a757be79d08261bc938e351483d0a9..83f8940f25d802a13e9a483f674f5c83
          if (result && *result)
              return WebCore::WebTransportSessionInitializationPromise::createAndResolve(WTF::move(**result));
 diff --git a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp
-index 5fa15714d895aab7e1ef77a66e2535b3d06b6206..edd87f00719eadaee4aefe6fecf4528ed8a3f4c1 100644
+index 5fa15714d895aab7e1ef77a66e2535b3d06b6206..95da97c5686b8901b64ff33a5ad279130a93d49c 100644
 --- a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp
 +++ b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp
 @@ -39,6 +39,9 @@
@@ -296485,7 +296538,7 @@ index 5fa15714d895aab7e1ef77a66e2535b3d06b6206..edd87f00719eadaee4aefe6fecf4528e
      m_supportsMDNS = true;
  }
  
-@@ -77,6 +86,21 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
+@@ -77,6 +86,25 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
  
      networkManager->setEnumeratingAllNetworkInterfacesEnabled(isEnumeratingAllNetworkInterfacesEnabled());
      networkManager->setEnumeratingVisibleNetworkInterfacesEnabled(isEnumeratingVisibleNetworkInterfacesEnabled());
@@ -296495,6 +296548,10 @@ index 5fa15714d895aab7e1ef77a66e2535b3d06b6206..edd87f00719eadaee4aefe6fecf4528e
 +        switch (page->settings().webRTCIPHandlingPolicySummit()) {
 +        case 0: // Every interface.
 +            networkManager->setEnumeratingAllNetworkInterfacesEnabled(true);
++            break;
++        case 2: // Public address only. Even a masked host candidate is still a local route.
++            if (configuration.type == webrtc::PeerConnectionInterface::kAll)
++                configuration.type = webrtc::PeerConnectionInterface::kNoHost;
 +            break;
 +        case 3: // Relay only: no host or server-reflexive candidate.
 +            configuration.type = webrtc::PeerConnectionInterface::kRelay;

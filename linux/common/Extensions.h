@@ -259,6 +259,8 @@ public:
     // Status of the last installation or removal, for the interface.
     const std::string& status() const { return fStatus; }
 
+    // Supply the user's choice for privacy.network.webRTCIPHandlingPolicy.
+    void updateWebRTCPolicy();
     // The proxy of each session again: an extension's (proxy.settings) when
     // one controls it, else Preferences' (#484). After a session is made or
     // Preferences change.
@@ -334,6 +336,7 @@ private:
     Browser& fBrowser;
     ExtensionTheme fDefaultTheme;
     bool fReady = false;
+    std::string fWebRTCPolicy;
     std::map<uint64_t, std::vector<std::string>> fWindowCloseCommands;
     std::unique_ptr<summit::ExtensionCatalog> fCatalog;
     // The extensions folder (catalog's parent): the blocklist's copy (#447).

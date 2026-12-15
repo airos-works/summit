@@ -13,6 +13,7 @@
 #include "core/LoadError.h"
 #include "core/NetworkSettings.h"
 #include "core/Profile.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/ProfileWriter.h"
 #include "core/Protocol.h"
 #include "core/ReadingList.h"
@@ -401,6 +402,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     if (key == "searchEngine") value = summit::CurrentSearchEngine().id;
     else if (key == "homeURL") value = gProfile.homeURL;
     else if (key == "userAgent") value = gProfile.userAgent;
+    else if (key == "webrtcIPPolicy") value = gProfile.webrtcIPPolicy;
     else if (key == "autoplay") value = gProfile.autoplay;
     else if (key == "restoreSession") value = flag(gProfile.restoreSession);
     else if (key == "verticalTabs") value = flag(gProfile.verticalTabs);
@@ -421,6 +423,18 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     return ToJava(env, value);
 }
 
+SUMMIT_JNI(jint, webRTCPolicy)(JNIEnv*, jclass, jboolean privateTab)
+{
+    std::lock_guard lock(gLock);
+    return summit::WebRTCIPPolicyInForce(gProfile, privateTab);
+}
+
+SUMMIT_JNI(jstring, extensionPrivacy)(JNIEnv* env, jclass, jstring regular, jstring incognito)
+{
+    summit::SetExtensionPrivacyValues(ToString(env, regular), ToString(env, incognito));
+    return ToJava(env, summit::ExtensionPrivacyController("network.webRTCIPHandlingPolicy", false));
+}
+
 SUMMIT_JNI(jboolean, forgetExtensionSearchEngine)(JNIEnv* env, jclass, jstring identifier)
 {
     std::lock_guard lock(gLock);
@@ -437,6 +451,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
         gProfile.ChooseSearchEngine(value);
     } else if (key == "homeURL") gProfile.homeURL = value;
     else if (key == "userAgent") gProfile.userAgent = summit::FindUserAgentPreset(value).id;
+    else if (key == "webrtcIPPolicy") return gProfile.SetWebRTCIPPolicy(value);
     else if (key == "autoplay") gProfile.autoplay = value;
     else if (key == "restoreSession") gProfile.restoreSession = on;
     else if (key == "verticalTabs") gProfile.verticalTabs = on;

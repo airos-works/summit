@@ -16,6 +16,7 @@
 #include "core/ProfileLock.h"
 #include "core/BrowserProfiles.h"
 #include "core/PageProtections.h"
+#include "core/ExtensionPrivacy.h"
 #include <algorithm>
 #include <iterator>
 #include <map>
@@ -664,7 +665,21 @@ int main()
     CHECK(!profile.fingerprintingBlendIn && profile.deviceAccess && profile.WebRTCIPPolicyValue() == 1);
     profile.fingerprintingBlendIn = true;
     profile.deviceAccess = false;
-    profile.webrtcIPPolicy = "default_public_interface_only";
+    CHECK(!profile.SetWebRTCIPPolicy("invalid") && profile.WebRTCIPPolicyValue() == 1);
+    CHECK(profile.SetWebRTCIPPolicy("default") && profile.WebRTCIPPolicyValue() == 0);
+    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"disable_non_proxied_udp"})",
+        R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only"})");
+    CHECK(WebRTCIPPolicyInForce(profile, false) == 3 && WebRTCIPPolicyInForce(profile, true) == 2);
+    SetExtensionPrivacyValues("{}", "{}");
+    CHECK(WebRTCIPPolicyInForce(profile, false) == 0);
+    profile.network.proxy.mode = "manual";
+    profile.network.proxy.http = "http://127.0.0.1:8080";
+    CHECK(WebRTCIPPolicyInForce(profile, false) == 3);
+    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only"})", "{}");
+    CHECK(WebRTCIPPolicyInForce(profile, false) == 3);
+    SetExtensionPrivacyValues("{}", "{}");
+    profile.network.proxy = {};
+    CHECK(profile.SetWebRTCIPPolicy("default_public_interface_only"));
     CHECK(profile.SetProtocolHandler("mailto", mail));
     CHECK(!profile.SetProtocolHandler("mailto", mail));
     CHECK(profile.SetProtocolHandler("irc", {"app", "/boot/apps/Vision/Vision", ""}));

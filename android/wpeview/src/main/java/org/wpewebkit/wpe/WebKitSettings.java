@@ -95,6 +95,8 @@ public final class WebKitSettings {
     private native boolean nativeSetFeatureEnabled(long nativePtr, String identifier, boolean enabled);
     private native long nativeInit();
     private native void nativeDestroy(long nativePtr);
+    public boolean setWebRTCIPPolicy(int policy) { return nativeSetWebRTCIPPolicy(mNativePtr, policy); }
+    private native boolean nativeSetWebRTCIPPolicy(long nativePtr, int policy);
     private native String nativeGetUserAgentString(long nativePtr);
     private native void nativeSetUserAgentString(long nativePtr, String userAgent);
     private native boolean nativeGetMediaPlaybackRequiresUserGesture(long nativePtr);

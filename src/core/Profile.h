@@ -322,14 +322,22 @@ struct Profile {
     // (the default route, host addresses behind mDNS names until camera or
     // microphone access: Summit's default), "default_public_interface_only"
     // (host addresses never shown), "disable_non_proxied_udp" (relay only).
-    // A manual proxy makes the default relay only.
+    // A manual proxy restricts WebRTC to relays.
     std::string webrtcIPPolicy = "default_public_and_private_interfaces";
+    bool SetWebRTCIPPolicy(const std::string& value)
+    {
+        if (value != "default" && value != "default_public_and_private_interfaces"
+            && value != "default_public_interface_only" && value != "disable_non_proxied_udp")
+            return false;
+        webrtcIPPolicy = value;
+        return true;
+    }
     // The engine's value of it (0-3) for a window.
     int WebRTCIPPolicyValue() const
     {
+        if (network.proxy.Manual() || webrtcIPPolicy == "disable_non_proxied_udp") return 3;
         if (webrtcIPPolicy == "default") return 0;
         if (webrtcIPPolicy == "default_public_interface_only") return 2;
-        if (webrtcIPPolicy == "disable_non_proxied_udp" || network.proxy.Manual()) return 3;
         return 1;
     }
     // Network lock (#419): when Proton VPN goes down, pages stop loading

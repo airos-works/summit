@@ -903,6 +903,7 @@ class Browser private constructor(private val appContext: Context) {
     normalContext?.let { if (it.isTrackingPreventionEnabled != preventTracking) it.isTrackingPreventionEnabled = preventTracking }
     privateContext?.let { if (!it.isTrackingPreventionEnabled) it.isTrackingPreventionEnabled = true }
     val page = tab.page ?: return
+    if (!tab.tor) page.settings.setWebRTCIPPolicy(SummitCore.webRTCPolicy(tab.private))
     // Global Privacy Control (#325): Settings, always in private and Tor tabs (core NetworkSettings: gpc || private).
     page.settings.globalPrivacyControl = if (tab.private || tab.tor || SummitCore.flag("globalPrivacyControl")) 1 else 0
     if (tab.tor) applyTorPageSettings(tab, page)

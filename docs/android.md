@@ -594,9 +594,14 @@ profile format matches the compiler's.
   emulator with a TCP logger: a `<link rel=preconnect>` connected and a
   `rel=prefetch` was fetched with the switch on, neither with it off; an
   `<a ping>` click sent no ping.
-- **WebRTC addresses** (#339): host candidates are mDNS names
-  (`<uuid>.local`), so pages do not learn the local address. The Settings
-  choice air/OS has needs a WPE setting for the engine's uint32 policy: #543.
+- **WebRTC addresses** (#339, #543). Settings › *WebRTC may use* selects
+  every interface, the main connection (default), public addresses only or
+  relay servers only. On the main connection, host candidates have random
+  `.local` names until the page gets camera or microphone access. The last
+  two choices exclude host candidates. A manual proxy requires relays.
+  Each new call takes the current policy, including in already open tabs.
+  Extensions can override it with `privacy.network.webRTCIPHandlingPolicy`.
+  Private tabs have their own overrides. Tor tabs keep WebRTC off.
 - **Privacy statistics** (#342, core `PrivacyStats`, as air/OS's and
   Linux's): the blocker's events on normal tabs' pages (blocked, stand-ins,
   uncloaked trackers; not cookie notices or annoyances), refused cross-site
