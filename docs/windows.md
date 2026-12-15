@@ -85,10 +85,26 @@ player reported error 5. The cause is still under investigation.
 ## Building on Linux
 
 The [Actions workflow](../.github/workflows/windows.yml) builds and
-publishes on the self-hosted airos-summit builder at 192.168.1.93.
+publishes on the self-hosted `airos-summit-windows` runner at 192.168.1.93.
 Between those jobs a clean Windows runner installs and exercises the
 result. The Linux build host needs no running VM or display. A local
 Windows VM is useful for compatibility, graphics and playback testing.
+
+The Windows jobs have their own queue on the Summit server. Signing
+and website updates can proceed during a build for another platform.
+The installer job still takes the shared WebKit lock for compilation.
+The existing Windows build directory has its own lock for local and
+CI builds.
+
+The GitHub Actions runner belongs to the Summit repository and uses
+only the label `airos-summit-windows` (`--no-default-labels`). It runs
+as `ghrunner` in `builds.slice`. Its installation and work directories
+are `/data1/runner/summit-windows` and
+`/data2/airos/runner-work/summit-windows`. To check the service, run
+
+```sh
+systemctl status actions.runner.airos-works-summit.airos-summit-windows.service
+```
 
 Use a dedicated empty directory on a local filesystem with room for two
 sparse source trees, build products, the SDK, dependencies and compiler

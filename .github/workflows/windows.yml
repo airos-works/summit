@@ -28,7 +28,9 @@ concurrency:
 
 jobs:
   installer:
-    runs-on: [self-hosted, airos-summit]
+    # A dedicated Summit runner on 192.168.1.93. Only engine compilation
+    # joins the other ports' WebKit queue.
+    runs-on: airos-summit-windows
     timeout-minutes: 480
     permissions:
       contents: read
@@ -80,7 +82,7 @@ jobs:
   publish:
     needs: [installer, test]
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, airos-summit]
+    runs-on: airos-summit-windows
     timeout-minutes: 30
     permissions:
       contents: write
