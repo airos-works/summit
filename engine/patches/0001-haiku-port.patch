@@ -75690,10 +75690,10 @@ index 0000000000000000000000000000000000000000..ff582f23094174fff0cf70369a24713f
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2fd97bdde7
+index 0000000000000000000000000000000000000000..c22f98503b5436d9cdf07c717d62ecd59920db44
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
-@@ -0,0 +1,2276 @@
+@@ -0,0 +1,2336 @@
 +/*
 + * Copyright (C) 2014-2016 Haiku, Inc.
 + *
@@ -76096,6 +76096,7 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +    bool hadVideoThread = false;
 +    bool hadSoundPlayer = false;
 +    m_abort = true;
++    wakeVideoThread();
 +    m_mediaTracksReady = false;
 +    // A fetch still under way finishes into nothing.
 +    ++m_prefetchGeneration;
@@ -76157,6 +76158,7 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +    m_audioClockOffset.reset();
 +    m_audioAtEnd = false;
 +    m_videoAtEnd = false;
++    m_videoWaitingForAudio = false;
 +    m_prerollTarget = -1;
 +    m_prerollFrames = 0;
 +    m_hasVideo = false;
@@ -76288,6 +76290,10 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +        m_audioSubmittedUntil = static_cast<bigtime_t>(m_audioNextFrame * frameDuration);
 +    }
 +
++    if (m_videoWaitingForAudio && (written || m_audioAtEnd)) {
++        m_videoWaitingForAudio = false;
++        wakeVideoThread();
++    }
 +    if (!m_hasVideo || m_videoAtEnd)
 +        m_currentTime = audioPresentationTimeLocked(now) / 1000000.f;
 +    if ((!m_hasVideo || m_videoAtEnd) && audioOutputDrainedLocked(now) && !m_ended.exchange(true)) {
@@ -76436,6 +76442,24 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +    return useCounter ? counted : reported;
 +}
 +
++void MediaPlayerPrivate::wakeVideoThread()
++{
++    Locker locker { m_videoWaitLock };
++    m_videoWakePending = true;
++    m_videoWake.notifyOne();
++}
++
++void MediaPlayerPrivate::waitForVideo(bigtime_t deadline)
++{
++    Locker locker { m_videoWaitLock };
++    auto signalled = [this] { return m_videoWakePending || m_abort; };
++    if (deadline == B_INFINITE_TIMEOUT)
++        m_videoWake.wait(m_videoWaitLock, signalled);
++    else if (bigtime_t remaining = deadline - system_time(); remaining > 0)
++        m_videoWake.waitFor(m_videoWaitLock, Seconds::fromMicroseconds(remaining), signalled);
++    m_videoWakePending = false;
++}
++
 +status_t MediaPlayerPrivate::videoThread(void* cookie)
 +{
 +    MediaPlayerPrivate* player = (MediaPlayerPrivate*)cookie;
@@ -76446,6 +76470,7 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +    int lastTraceSecond = -1;
 +    const bool tracePlayback = mediaPlaybackTraceEnabled();
 +    bigtime_t pausedSince = 0;
++    std::optional<bigtime_t> nextVideoTime;
 +    // The track's own decoder, or the one that decodes in its place.
 +    auto readVideoFrame = [player](int64* count, media_header* header) {
 +        return player->readVideoFrameHaiku(count, header);
@@ -76461,7 +76486,9 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +            // An offscreen autoplay video can remain paused for the rest of a
 +            // feed visit. Release its decoder on this thread so the page does
 +            // not wait for Media Kit, while keeping the last painted frame.
-+            if (system_time() - pausedSince >= 2000000 && !player->m_videoSeekStarting
++            bigtime_t parkAt = pausedSince + 2000000;
++            bool parkDue = system_time() >= parkAt;
++            if (parkDue && !player->m_videoSeekStarting
 +                && player->m_mediaLock.Lock()) {
 +                if (!player->m_abort && player->m_paused && player->m_prerollTarget < 0
 +                    && !player->m_videoSeekStarting && player->m_videoTrack) {
@@ -76477,7 +76504,8 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +                }
 +                player->m_mediaLock.Unlock();
 +            }
-+            snooze(10000);
++            // An in-flight seek signals on both success and failure.
++            player->waitForVideo(parkDue ? B_INFINITE_TIMEOUT : parkAt);
 +            startTime = system_time();
 +            startMediaTime = (bigtime_t)(player->m_currentTime * 1000000);
 +            lastObservedTime = player->m_currentTime;
@@ -76493,6 +76521,7 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +        // seek and the audio callback can continue running.
 +        bigtime_t prerollTarget = player->m_prerollTarget;
 +        if (prerollTarget >= 0 && player->m_videoTrack && player->m_frameBuffer) {
++            nextVideoTime.reset();
 +            int64 count = 1;
 +            status_t status = readVideoFrame(&count, nullptr);
 +            if (status == B_OK)
@@ -76527,11 +76556,12 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +                });
 +            }
 +            player->m_mediaLock.Unlock();
-+            snooze(1000);
++            player->waitForVideo(system_time() + 1000);
 +            continue;
 +        }
 +
-+        bool waitForFrame = false;
++        bigtime_t deadline = B_INFINITE_TIMEOUT;
++        player->m_videoWaitingForAudio = false;
 +        if (player->m_videoTrack && !player->m_videoAtEnd) {
 +            // Detect seek or external time update
 +            if (std::abs(player->m_currentTime - lastObservedTime) > 0.5f) {
@@ -76539,9 +76569,14 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +                startMediaTime = (bigtime_t)(player->m_currentTime * 1000000);
 +            }
 +
-+            bigtime_t videoTime = decodedVideoTime();
++            // Only decoding and seeking change the track position. Keep it
++            // across early wakes, including audio clock corrections.
++            if (!nextVideoTime)
++                nextVideoTime = decodedVideoTime();
++            bigtime_t videoTime = *nextVideoTime;
 +            bigtime_t now = system_time();
-+            if (player->m_audioClockActive && !player->audioOutputDrainedLocked(now)) {
++            bool audioClock = player->m_audioClockActive && !player->audioOutputDrainedLocked(now);
++            if (audioClock) {
 +                // Rebase the wall clock too, so muted playback or a longer
 +                // video track continues from the last audible position.
 +                startMediaTime = player->audioPresentationTimeLocked(now);
@@ -76557,10 +76592,12 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +                bigtime_t decodeStartedAt = mediaFrameTraceEnabled() ? system_time() : 0;
 +                media_header header = { };
 +                status_t decodeStatus = readVideoFrame(&count, &header);
++                if (decodeStatus == B_OK)
++                    nextVideoTime = decodedVideoTime();
 +                if (tracePlayback && decodeStatus == B_OK && (decodedFrames < 8 || !(decodedFrames % 10)))
 +                    std::fprintf(stderr, "Summit media frame: player=%p frame=%u count=%lld start=%lld current=%lld playback=%lld\n",
 +                        player, decodedFrames, static_cast<long long>(count), static_cast<long long>(header.start_time),
-+                        static_cast<long long>(decodedVideoTime()), static_cast<long long>(playbackTime));
++                        static_cast<long long>(*nextVideoTime), static_cast<long long>(playbackTime));
 +                if (decodeStatus == B_OK) {
 +                    if (mediaFrameTraceEnabled()) {
 +                        bigtime_t decodedAt = system_time();
@@ -76601,14 +76638,30 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +                        });
 +                    }
 +                }
-+            } else
-+                waitForFrame = true;
-+        } else if (player->m_videoAtEnd)
-+            waitForFrame = true;
++            }
++            if (!player->m_videoAtEnd) {
++                // An output that has not started (or has run out of PCM)
++                // cannot advance the clock until its next sound callback.
++                if (audioClock && (!player->m_audioClockOffset || now + *player->m_audioClockOffset >= player->m_audioSubmittedUntil))
++                    player->m_videoWaitingForAudio = true;
++                else {
++                    // Include time already spent decoding. Recheck the clock
++                    // at least every 100 ms for long gaps between pictures.
++                    bigtime_t clock = audioClock ? now + *player->m_audioClockOffset : playbackTime;
++                    // The test above is strict. Aim just past the timestamp,
++                    // bounding it before arithmetic on a decoder-supplied time.
++                    auto target = std::clamp<bigtime_t>(*nextVideoTime, clock, clock + 100000);
++                    deadline = now + (target - clock) + 1;
++                    bigtime_t ready = system_time();
++                    if (deadline <= ready)
++                        deadline = ready + 1000; // Yield to audio and seeks when behind.
++                }
++            }
++        }
 +        player->m_mediaLock.Unlock();
 +        // The audio callback and seeks need this lock. Waiting for the next
 +        // video frame while holding it can stall audio on every frame.
-+        snooze(waitForFrame ? 5000 : 1000);
++        player->waitForVideo(deadline);
 +    }
 +
 +    return B_OK;
@@ -77038,6 +77091,7 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +        }
 +        m_audioBlock.resize(m_audioFormat.buffer_size);
 +    }
++    wakeVideoThread();
 +
 +    m_soundPlayer = new BSoundPlayer(&m_audioFormat, "HTML5 Audio", playCallback, nullptr, this);
 +    status_t status = m_soundPlayer->InitCheck();
@@ -77062,6 +77116,7 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +        m_soundPlayer = nullptr;
 +        m_audioClockActive = false;
 +        m_mediaLock.Unlock();
++        wakeVideoThread();
 +        delete soundPlayer;
 +        if (mediaPlaybackTraceEnabled())
 +            std::fprintf(stderr, "Summit media playback: player=%p audioOutput=release\n", this);
@@ -77080,6 +77135,7 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +
 +void MediaPlayerPrivate::updatePlayback()
 +{
++    wakeVideoThread();
 +    if (!m_playbackQueue)
 +        return;
 +    m_playbackQueue->dispatch([this] {
@@ -77178,15 +77234,19 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +        });
 +    };
 +    m_videoSeekStarting = true;
++    auto wakeAfterSeek = [this] {
++        m_videoSeekStarting = false;
++        wakeVideoThread();
++    };
 +    startVideoPlaybackIfNeeded(true);
 +    if (!m_mediaLock.Lock()) {
-+        m_videoSeekStarting = false;
++        wakeAfterSeek();
 +        complete(PlatformMediaError::InvalidState);
 +        return;
 +    }
 +    if ((!m_videoTrack && !m_audioTrack) || (m_hasVideo && (!m_videoTrack || m_videoThread < 0 || !m_frameBuffer))) {
-+        m_videoSeekStarting = false;
 +        m_mediaLock.Unlock();
++        wakeAfterSeek();
 +        complete(PlatformMediaError::NotReady);
 +        return;
 +    }
@@ -77198,8 +77258,8 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +    if (m_audioTrack && status == B_OK)
 +        status = seekAudioLocked(requestedTime);
 +    if (status != B_OK) {
-+        m_videoSeekStarting = false;
 +        m_mediaLock.Unlock();
++        wakeAfterSeek();
 +        complete(PlatformMediaError::NotSupportedError);
 +        return;
 +    }
@@ -77215,8 +77275,8 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +        m_prerollFrames = 0;
 +        m_prerollTarget = requestedTime;
 +    }
-+    m_videoSeekStarting = false;
 +    m_mediaLock.Unlock();
++    wakeAfterSeek();
 +    if (restartAudio)
 +        startAudioPlaybackIfNeeded();
 +    if (!prerollVideo)
@@ -77972,10 +78032,10 @@ index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2f
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4facd3a97b22b59682685c8ac29c168ee1b5062
+index 0000000000000000000000000000000000000000..30bc42a2d2fc452afc7b901dd4d62a6b892e69c6
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,340 @@
 +/*
 + * Copyright (C) 2014 Haiku, Inc.
 + *
@@ -78005,6 +78065,7 @@ index 0000000000000000000000000000000000000000..a4facd3a97b22b59682685c8ac29c168
 +#include "TabAudioOutput.h"
 +#endif
 +
++#include <wtf/Condition.h>
 +#include <wtf/WeakPtr.h>
 +#include <wtf/WorkQueue.h>
 +#include <atomic>
@@ -78149,6 +78210,8 @@ index 0000000000000000000000000000000000000000..a4facd3a97b22b59682685c8ac29c168
 +        bigtime_t audioPresentationTimeLocked(bigtime_t now) const;
 +        static status_t loadingThread(void* cookie);
 +        static status_t videoThread(void* cookie);
++        void waitForVideo(bigtime_t deadline);
++        void wakeVideoThread();
 +        void queueVideoFrameRepaint();
 +        // Called with m_mediaLock held. False when the frame has to be painted.
 +        bool pushFrameToCompositor();
@@ -78236,6 +78299,12 @@ index 0000000000000000000000000000000000000000..a4facd3a97b22b59682685c8ac29c168
 +        BSoundPlayer* m_soundPlayer;
 +        BBitmap* m_frameBuffer;
 +        BLocker m_mediaLock;
++        // Never take m_mediaLock while holding the wait lock. A signal
++        // between releasing the track and going to sleep stays pending.
++        Lock m_videoWaitLock;
++        Condition m_videoWake;
++        bool m_videoWakePending WTF_GUARDED_BY_LOCK(m_videoWaitLock) { false };
++        bool m_videoWaitingForAudio { false }; // Under m_mediaLock.
 +        // Blocking Media Kit calls must leave the page thread free to service
 +        // PlatformMediaResourceLoader. Drained after setting m_abort at teardown.
 +        RefPtr<WorkQueue> m_playbackQueue;

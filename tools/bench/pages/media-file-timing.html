@@ -1,0 +1,124 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>File playback timing</title>
+<style>
+body { font: 16px system-ui; }
+video { width: 320px; vertical-align: top; }
+</style>
+<p><button id="run">Play test clip</button></p>
+<div id="clips"></div>
+<pre id="result"></pre>
+<script>
+// See docs/performance.md (#592) for the local MP4 and measurement procedure.
+const settings = new URLSearchParams(location.search);
+const source = settings.get("src") || "t30.mp4";
+const muted = !settings.has("audio");
+const mode = settings.get("mode") || "play";
+const clips = document.getElementById("clips");
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function until(video, event, timeout = 15000) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(fail, timeout);
+        function cleanup() {
+            clearTimeout(timer);
+            video.removeEventListener(event, done);
+            video.removeEventListener("error", fail);
+        }
+        function done() { cleanup(); resolve(); }
+        function fail() {
+            cleanup();
+            reject(new Error(video.error?.message || "Timed out waiting for " + event));
+        }
+        video.addEventListener(event, done);
+        video.addEventListener("error", fail);
+    });
+}
+async function start() {
+    const video = document.createElement("video");
+    video.playsInline = true;
+    video.muted = muted;
+    clips.append(video);
+    video.src = source;
+    await video.play();
+    return video;
+}
+function snapshot(video) {
+    const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
+    return { time: video.currentTime, paused: video.paused, totalVideoFrames, droppedVideoFrames };
+}
+async function seek(video, target) {
+    const start = performance.now();
+    const completed = until(video, "seeked");
+    video.currentTime = target;
+    await completed;
+    return { target, time: video.currentTime, ms: performance.now() - start };
+}
+async function measure() {
+    const data = { source, muted, mode };
+    try {
+        const video = await start();
+        if (mode === "pause") {
+            const feed = [video];
+            while (feed.length < 6) feed.push(await start());
+            await delay(300);
+            for (const clip of feed) clip.pause();
+            await delay(100);
+            data.paused = feed.map(snapshot);
+            await delay(2300);
+            data.parked = feed.map(snapshot);
+            await video.play();
+            await delay(500);
+        } else if (mode === "seek") {
+            data.seeks = [];
+            await delay(300);
+            data.seeks.push(await seek(video, 2.12), await seek(video, 1.06));
+            video.pause();
+            await delay(100);
+            data.seeks.push(await seek(video, 3.5));
+            await delay(2300);
+            data.seeks.push(await seek(video, 1.25));
+            await video.play();
+            for (const rate of [0.5, 1.5, 1]) {
+                video.playbackRate = rate;
+                const before = video.currentTime;
+                await delay(600);
+                (data.rates ??= []).push({ rate, advanced: video.currentTime - before });
+            }
+        } else {
+            const begin = performance.now();
+            const gaps = [];
+            let previous;
+            function frame(now) {
+                if (previous !== undefined) gaps.push(now - previous);
+                previous = now;
+                video.requestVideoFrameCallback(frame);
+            }
+            video.requestVideoFrameCallback(frame);
+            await until(video, "ended");
+            data.ms = performance.now() - begin;
+            data.frameIntervals = gaps;
+        }
+        data.final = snapshot(video);
+    } catch (error) {
+        data.error = String(error);
+    } finally {
+        const begin = performance.now();
+        for (const video of clips.querySelectorAll("video")) {
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+            video.remove();
+        }
+        data.releaseMs = performance.now() - begin;
+    }
+    document.getElementById("result").textContent = JSON.stringify(data, null, 2);
+    document.title = data.error ? "File playback failed" : "File playback complete";
+    return data;
+}
+document.getElementById("run").onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    await measure();
+    button.disabled = false;
+};
+</script>

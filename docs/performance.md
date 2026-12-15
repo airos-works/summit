@@ -1,5 +1,64 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 15 December 2026 — File video decoder deadlines on air/OS
+
+For [#592](https://github.com/airos-works/summit/issues/592) the file
+decoder sleeps until the next picture is due, the player changes state
+or a paused decoder can release its track. The sound callback wakes it
+when the audio clock starts or resumes after running out of samples.
+Neither the media lock nor a polling timer is needed while paused.
+HLS and DASH playback through Media Source use a separate decoder.
+
+To repeat the playback checks, copy
+[`media-file-timing.html`](../tools/bench/pages/media-file-timing.html)
+to an empty directory and make three clips there.
+
+```sh
+for rate in 24 30 60; do
+    ffmpeg -f lavfi -i "testsrc2=size=320x180:rate=$rate" \
+        -f lavfi -i sine=frequency=440:sample_rate=48000 \
+        -c:v libx264 -threads 3 -crf 24 -g "$rate" -bf 0 -c:a aac -b:a 96k \
+        -movflags +faststart -t 8 "t$rate.mp4"
+done
+python3 -m http.server 18592 --bind 127.0.0.1
+```
+
+From a QEMU guest with user networking, open
+`http://10.0.2.2:18592/media-file-timing.html?src=t24.mp4` and press
+**Play test clip**. Repeat with `&audio` and each rate. The page reports
+video frame callback intervals, playback quality and release time.
+`&mode=seek` exercises seeks during playback and before and after parking.
+`&mode=pause` starts six muted clips and resumes one after parking.
+
+The following are means of two runs per case on air/OS x86_64 under
+QEMU/KVM with four vCPUs and virtual HDA output. Temporary probes in
+`videoThread` counted returns to the active loop after its first pass,
+including any immediately satisfied waits. They timed the media lock
+and read thread user plus kernel time before emitting the trace at exit.
+The frame count includes preroll. Lateness is the per-run 95th percentile
+of time past the picture's target when handed to the compositor or queued
+for repaint. The audio runs used the sound callback's presentation clock.
+This measures decoder scheduling. Physical display time, speaker latency
+and battery use were outside this test.
+
+| File fps | Active wakeups per clip | Lock held µs/frame | Decoder CPU µs/frame | Lateness ms |
+| --- | ---: | ---: | ---: | ---: |
+| 24 muted | 1,704 → 193 | 523 → 462 | 716 → 502 | 5.25 → 0.73 |
+| 24 audio | 1,752 → 207 | 524 → 455 | 695 → 487 | 5.27 → 0.73 |
+| 30 muted | 1,740 → 241 | 492 → 427 | 642 → 467 | 5.31 → 0.70 |
+| 30 audio | 1,788 → 251 | 483 → 464 | 634 → 496 | 5.22 → 0.73 |
+| 60 muted | 1,910 → 481 | 432 → 410 | 526 → 450 | 5.29 → 0.67 |
+| 60 audio | 1,958 → 495 | 423 → 388 | 514 → 423 | 5.23 → 0.64 |
+
+All full runs reported zero drops and zero pictures a frame interval
+late. Each paused feed clip went from 200 passes to two before releasing
+its decoder after two seconds. For 30 seeks per audio setting at 30 fps,
+including paused and parked players, median time to `seeked` fell from
+24 to 22 ms muted and 24 to 23 ms with sound. The 95th percentile stayed
+at 44 ms muted and fell from 50 to 44 ms with sound. The file backend
+continued advancing at about 1× for requested rates of 0.5× and 1.5×
+in steady playback in both builds.
+
 ## 15 December 2026 — History with up to 122,000 visits
 
 [Issue #594](https://github.com/airos-works/summit/issues/594) gives the
