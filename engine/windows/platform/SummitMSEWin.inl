@@ -66,7 +66,7 @@ protected:
     {
         unsigned generation = 0;
         SummitMedia::VideoDevice device;
-        while (RefPtr config = m_queue.waitForSample(generation)) {
+        while (RefPtr config = m_queue.waitForSample(generation, device)) {
             bool ok = decodeTrack(output, *config, generation, device);
             if constexpr (requires { output.releasePixels(); })
                 output.releasePixels();

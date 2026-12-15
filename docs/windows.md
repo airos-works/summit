@@ -149,6 +149,16 @@ AV1 uses dav1d. XAudio2 provides audio output. For diagnosis set the
 `software` before starting the browser. The browser can fall back to
 software on unsupported hardware.
 
+During a seek or a loop, the video worker reuses its device. Three
+seconds after the decoder drains or is flushed, it gives up the idle
+device so a discrete GPU can return to its low-power state. A paused
+file or Media Source video in a hidden page can release its hardware
+decoder after five seconds. A page suspended in the back/forward cache
+can release it as soon as WebKit asks to reclaim resources. The last
+image stays available. Playing again can incur the cost of reopening
+the decoder.
+Set `SUMMIT_HIDDEN_VIDEO=1` to compare with hidden video suspension disabled.
+
 When Windows only offers a software display adapter, Summit paints pages
 in the web process to avoid copying full-size frames to another process.
 WebGL and video decoding remain independent. A compute-only NVIDIA adapter
@@ -209,6 +219,15 @@ after the report path. To include 4K H.264 at 60 fps and 10-bit HEVC at
 playback times include startup. Click **audio** to exercise the audio device
 and **Full screen** to test the page's fullscreen API. In a new private
 session the previous storage value should be absent.
+
+To check GPU power and Back navigation, start Summit with just one
+playing tab at `http://10.0.2.2:18993/resume.html?run=resume`. It
+pauses, navigates away for 15 seconds and returns via Back. A
+`passed` result checks the restored time and image, a resumed frame,
+a seek and the end of playback. Try again with `&mse=1` for Media Source
+or `&long=1` for the longer file. On NVIDIA hardware run
+`nvidia-smi dmon -s pumc -o T` in the guest to observe decoder activity,
+memory, clocks and power during playback, while away and after the end.
 
 For a full-screen video measurement, visit
 `?run=screen&long=1&play=long&fullscreen=video` and press Space when

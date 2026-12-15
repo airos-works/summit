@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Summit video resume test</title>
+<style>
+body { margin: 2em auto; max-width: 45em; font: 16px system-ui; }
+video { width: 100%; background: black; }
+pre { white-space: pre-wrap; }
+</style>
+<video playsinline muted controls></video>
+<pre></pre>
+<script>
+const video = document.querySelector('video');
+const query = new URLSearchParams(location.search);
+const run = query.get('run') || 'resume';
+
+function report(test, details = {}) {
+    const item = { run, test, at: Date.now(), time: video.currentTime, paused: video.paused,
+        frames: video.getVideoPlaybackQuality().totalVideoFrames, ...details };
+    document.querySelector('pre').textContent += JSON.stringify(item) + '\n';
+    navigator.sendBeacon('/result', JSON.stringify(item));
+}
+function requireValue(ok, message) {
+    if (!ok) throw Error(message);
+}
+function once(target, event) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Timeout waiting for ' + event)), 15000);
+        target.addEventListener(event, () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+}
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function picture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 48;
+    canvas.height = 27;
+    const context = canvas.getContext('2d');
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    requireValue(data.some((byte, i) => i % 4 !== 3 && byte > 100), 'Blank picture');
+    return data.reduce((hash, byte) => (Math.imul(hash, 31) + byte) >>> 0, 0);
+}
+async function start() {
+    if (query.has('mse')) {
+        const media = new MediaSource();
+        video.src = URL.createObjectURL(media);
+        await once(media, 'sourceopen');
+        const source = media.addSourceBuffer('video/mp4; codecs="avc1.4d401f, mp4a.40.2"');
+        source.appendBuffer(await (await fetch('mse.mp4')).arrayBuffer());
+        await once(source, 'updateend');
+        media.endOfStream();
+    } else video.src = query.has('long') ? 'sustained.mp4' : 'h264.mp4';
+    await video.play();
+    await delay(1300);
+    const position = video.currentTime;
+    video.pause();
+    // Wait for the last timeupdate and the queued pause to reach the renderer.
+    await once(video, 'pause');
+    await delay(500);
+    const before = { time: video.currentTime, picture: picture() };
+    requireValue(position > 0.3 && position < 3 && Math.abs(position - before.time) < 0.1, 'Initial playback failed');
+    report('leaving', before);
+    addEventListener('pageshow', event => restore(event, before).catch(fail), { once: true });
+    const away = new URL(location.href);
+    away.searchParams.set('away', 1);
+    location.href = away;
+}
+async function restore(event, before) {
+    requireValue(event.persisted, 'Page was reloaded');
+    requireValue(video.paused && Math.abs(video.currentTime - before.time) < 0.1, 'Position changed');
+    requireValue(picture() === before.picture, 'Paused picture changed');
+    report('restored');
+    const start = performance.now();
+    await video.play();
+    // Restoring a cached image can itself trigger a frame callback while the
+    // hardware decoder is still opening. Time the first frame that advances.
+    const frame = await Promise.race([
+        new Promise(resolve => {
+            const next = (t, info) => {
+                if (info.mediaTime > before.time)
+                    resolve(info.mediaTime);
+                else
+                    video.requestVideoFrameCallback(next);
+            };
+            video.requestVideoFrameCallback(next);
+        }),
+        delay(5000).then(() => { throw Error('No video after resume'); })
+    ]);
+    report('resumed', { ms: Math.round(performance.now() - start), frame });
+    requireValue(Math.abs(frame - before.time) < 0.3, 'First frame after resume has the wrong timestamp');
+    await delay(850);
+    requireValue(video.currentTime > frame + 0.35 && picture() !== before.picture, 'Frozen video');
+    const target = Math.floor(video.duration) - 2;
+    video.currentTime = target;
+    await once(video, 'seeked');
+    requireValue(Math.abs(video.currentTime - target) < 0.5, 'Seek failed');
+    report('seeked');
+    await once(video, 'ended');
+    requireValue(!video.error && Math.abs(video.duration - video.currentTime) < 0.2, 'Early end');
+    report('passed');
+}
+function fail(e) { report('failed', { reason: String(e) }); }
+video.addEventListener('error', () => fail(video.error.message));
+if (query.has('away')) {
+    video.hidden = true;
+    report('away');
+    document.querySelector('pre').textContent += 'Waiting 15 seconds before going Back.';
+    setTimeout(() => history.back(), 15000);
+} else if (performance.getEntriesByType('navigation')[0]?.type === 'back_forward')
+    fail('Page was reloaded');
+else start().catch(fail);
+</script>

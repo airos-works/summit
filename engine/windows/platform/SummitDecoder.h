@@ -18,13 +18,15 @@ namespace SummitMedia {
 
 // Device creation can take hundreds of milliseconds. Retain one reference
 // on the playback worker while a seek or an adaptive stream replaces its
-// decoder. No surfaces or device references outlive that worker.
+// decoder. Release it when the track stays idle so the GPU can power down.
 class VideoDevice {
 public:
     VideoDevice() = default;
     VideoDevice(const VideoDevice&) = delete;
     VideoDevice& operator=(const VideoDevice&) = delete;
-    ~VideoDevice() { av_buffer_unref(&m_device); }
+    ~VideoDevice() { release(); }
+    bool active() const { return m_device; }
+    void release() { av_buffer_unref(&m_device); }
     bool attach(AVCodecContext&, AVHWDeviceType);
 
 private:
