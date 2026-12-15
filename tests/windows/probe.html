@@ -195,7 +195,8 @@ async function benchmark() {
 function quality() {
     const q = video.getVideoPlaybackQuality?.();
     return {time:video.currentTime, duration:video.duration, width:video.videoWidth, height:video.videoHeight,
-        ready:video.readyState, rate:video.playbackRate, error:video.error?.code, message:video.error?.message,
+        ready:video.readyState, rate:video.playbackRate, preservesPitch:video.preservesPitch,
+        error:video.error?.code, message:video.error?.message,
         frames:q?.totalVideoFrames, dropped:q?.droppedVideoFrames};
 }
 // Sampling is opt-in. Running script on every frame can affect playback.
@@ -452,8 +453,10 @@ async function play(name) {
             await once(full, 'click', 90000);
             full.disabled = true;
         }
+        if (query.has('pitch')) video.preservesPitch = query.get('pitch') !== '0';
         if (query.has('rate')) video.playbackRate = Number(query.get('rate'));
-        const ended = once(video, 'ended', stream ? 145000 : name === 'long' ? 62000 : 17000);
+        const limit = stream ? 145000 : name === 'long' ? 62000 : 17000;
+        const ended = once(video, 'ended', limit / Math.min(1, Math.max(.25, video.playbackRate)));
         const now = performance.now();
         const started = video.play().then(async () => {
             report(name + '-start', {...quality(), ms:performance.now()-now});

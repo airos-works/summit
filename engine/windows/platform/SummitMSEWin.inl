@@ -183,7 +183,13 @@ private:
                 toMicroseconds(sample->codedDuration()), flags, toMicroseconds(sample->trimStart()), toMicroseconds(sample->trimEnd())))
                 return false;
         }
-        return !current(generation) || submit({ }, 0, 0, 0, 0, 0, 0);
+        if (!current(generation))
+            return true;
+        if (!submit({ }, 0, 0, 0, 0, 0, 0))
+            return false;
+        if constexpr (requires { output.drainAudio(generation); })
+            output.drainAudio(generation);
+        return true;
     }
 };
 class HaikuMSEVideoRenderer final : public SummitTrack {
@@ -519,6 +525,7 @@ public:
     }
     void setVolume(float value) { m_volume = value; m_queue.wake(); }
     void setMuted(bool value) { m_muted = value; m_queue.wake(); }
+    void setPreservesPitch(bool value) { m_preservesPitch = value; m_queue.wake(); }
     void playbackRateChanged() { m_queue.wake(); }
     void outputFormatChanged() { }
     Ref<JSON::Object> diagnostics() const
@@ -534,11 +541,28 @@ public:
     void opened(double)
     {
         m_converter = std::make_unique<SummitMedia::AudioConverter>();
+        m_tempo.reset();
+        m_tempoFailed = false;
         if (m_generation != m_queue.generation()) {
             m_output.reset();
             m_unavailable = false;
             m_generation = m_queue.generation();
         }
+    }
+
+    void drainAudio(unsigned generation)
+    {
+        if (!m_tempo.active())
+            return;
+        if (m_output && current(generation) && m_tempo.finish()) {
+            while (current(generation) && m_playing && !m_muted && !m_output->failed()) {
+                if (m_output->writable()) {
+                    write(m_tempo.samples());
+                    break;
+                }
+            }
+        }
+        m_tempo.reset();
     }
 
     bool present(SummitMedia::Decoder& decoder, int64_t pts, unsigned generation, int64_t trimStart, int64_t trimEnd)
@@ -556,12 +580,20 @@ public:
                 continue;
             }
             double delay = (static_cast<double>(pts) - m_clock.now()) / rate;
-            if (delay > 45000) {
-                m_queue.waitFor(Seconds::fromMicroseconds(std::min(delay - 45000, 500000.0)), generation);
+            bool stretch = m_preservesPitch && !m_tempoFailed && rate != 1 && rate >= .25 && rate <= 4;
+            if (m_tempo.active() && (!stretch || m_muted || m_tempo.rate() != rate))
+                m_tempo.reset();
+            // Only run ahead by the samples the filter has buffered.
+            double lead = 45000 + m_tempo.pendingSeconds() * 1000000;
+            if (delay > lead) {
+                m_queue.waitFor(Seconds::fromMicroseconds(std::min(delay - lead, 500000.0)), generation);
                 continue;
             }
-            if (m_muted || m_unavailable || delay < -120000 || rate < .25 || rate > 4)
+            if (m_muted || m_unavailable || delay < -120000 || rate < .25 || rate > 4) {
+                if (m_tempo.active())
+                    m_tempo.reset();
                 return true;
+            }
             if (!m_output) {
                 m_output = std::make_unique<SummitMedia::Output>();
                 if (!m_output->open()) {
@@ -578,8 +610,8 @@ public:
             }
             if (!m_output->writable())
                 continue;
-            m_output->setRate(static_cast<float>(rate));
             constexpr auto hz = SummitMedia::Output::rate;
+            static_assert(hz == SummitMedia::AudioTempo::sampleRate);
             if (!m_converter->convert(&decoder.frame(), hz, 2, m_pcm))
                 return false;
             auto trim = [&](int64_t us) {
@@ -589,18 +621,41 @@ public:
             size_t end = m_pcm.size() / 2 - trim(trimEnd);
             if (end <= first || !current(generation))
                 return true;
-            if (!m_output->write(std::span { m_pcm }.subspan(2 * first, 2 * (end - first)))) {
-                m_unavailable = true;
-                m_output.reset();
-            } else
-                m_frames += static_cast<unsigned>(end - first);
+            auto pcm = std::span<const float>(m_pcm).subspan(2 * first, 2 * (end - first));
+            if (stretch) {
+                if (m_tempo.process(pcm, rate)) {
+                    pcm = m_tempo.samples();
+                    rate = 1;
+                } else {
+                    // Keep playing at the requested speed if the filter fails.
+                    m_tempo.reset();
+                    m_tempoFailed = true;
+                }
+            }
+            m_output->setRate(static_cast<float>(rate));
+            if (current(generation))
+                write(pcm);
             return true;
         }
         return true;
     }
 
 private:
+    void write(std::span<const float> pcm)
+    {
+        if (pcm.empty())
+            return;
+        if (!m_output->write(pcm)) {
+            m_unavailable = true;
+            m_output.reset();
+        } else
+            m_frames += static_cast<unsigned>(pcm.size() / 2);
+    }
+
     std::atomic<bool> m_muted { false };
+    std::atomic<bool> m_preservesPitch { true };
+    SummitMedia::AudioTempo m_tempo;
+    bool m_tempoFailed { false };
     std::atomic<bool> m_playing { false };
     std::atomic<float> m_volume { 1.0f };
     std::atomic<bool> m_unavailable { false };

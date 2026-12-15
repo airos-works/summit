@@ -52,8 +52,16 @@ public:
         }
     }
 
-    void setVolume(float volume) { m_voice->SetVolume(volume); }
-    void setRate(float value) { m_voice->SetFrequencyRatio(value); }
+    void setVolume(float volume)
+    {
+        if (m_volume != volume && SUCCEEDED(m_voice->SetVolume(volume)))
+            m_volume = volume;
+    }
+    void setRate(float value)
+    {
+        if (m_rate != value && SUCCEEDED(m_voice->SetFrequencyRatio(value)))
+            m_rate = value;
+    }
     bool failed() const { return m_failed; }
 
     bool writable()
@@ -98,6 +106,8 @@ private:
     HANDLE m_event { nullptr };
     bool m_com { false };
     bool m_playing { false };
+    float m_volume { 1 };
+    float m_rate { 1 };
     std::atomic<bool> m_failed { false };
     size_t m_next { 0 };
     std::array<std::vector<float>, 3> m_buffers;

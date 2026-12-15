@@ -14,12 +14,12 @@ list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES
 list(APPEND WebCore_SOURCES "${SUMMIT_WINDOWS_PORT}/WindowsTrust.cpp")
 set_source_files_properties("${SUMMIT_WINDOWS_PORT}/WindowsTrust.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 list(APPEND WebCore_LIBRARIES xaudio2 "${SUMMIT_DEPS}/lib/libyuv.lib")
-foreach (library avcodec avformat avutil swresample swscale)
+foreach (library avcodec avfilter avformat avutil swresample swscale)
     list(APPEND WebCore_LIBRARIES "${SUMMIT_MEDIA_ROOT}/lib/${library}.lib")
 endforeach ()
 
 if (ENABLE_MEDIA_SOURCE)
-    set_source_files_properties("${SUMMIT_WINDOWS_PORT}/SummitDecoder.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    set_source_files_properties("${SUMMIT_WINDOWS_PORT}/SummitDecoder.cpp" "${SUMMIT_WINDOWS_PORT}/SummitTempo.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     set(summit_parsers
         platform/graphics/haiku/DashManifestHaiku.cpp
         platform/graphics/haiku/DashPlaybackHaiku.cpp
@@ -47,6 +47,7 @@ if (ENABLE_MEDIA_SOURCE)
         ${summit_parsers} ${webm_sources}
         platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
         "${SUMMIT_WINDOWS_PORT}/SummitDecoder.cpp"
+        "${SUMMIT_WINDOWS_PORT}/SummitTempo.cpp"
         "${SUMMIT_WINDOWS_PORT}/FilePlayerWin.cpp"
     )
     list(APPEND WebCore_LIBRARIES "${SUMMIT_DEPS}/lib/opus.lib")

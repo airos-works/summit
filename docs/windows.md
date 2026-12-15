@@ -193,7 +193,15 @@ in the active version's Licenses directory.
 
 Hardware decoding uses D3D11VA or NVIDIA NVDEC. The video path transfers
 decoded surfaces to system memory for BGRA conversion and presentation.
-AV1 uses dav1d. XAudio2 provides audio output. For diagnosis set the
+AV1 uses dav1d. XAudio2 provides audio output. At normal speed the
+audio worker sends the converted samples straight to XAudio2. When
+the speed changes and `preservesPitch` is enabled, the worker loads
+FFmpeg’s atempo filter on demand. It accounts for the samples buffered
+by the filter when scheduling audio against the video clock. A page
+can opt out of pitch preservation. Rates outside 0.25× to 4× mute the
+sound.
+
+For diagnosis set the
 `SUMMIT_VIDEO_DECODER` environment variable to `d3d11va`, `nvdec` or
 `software` before starting the browser. The browser can fall back to
 software on unsupported hardware.
@@ -253,6 +261,10 @@ Windows test account with Python 3 on the path. In PowerShell run
 substituting the build's actual path and version. The test leaves its user
 profile in place and refuses to replace an existing installation or profile.
 
+**AudioTempoTests.exe** checks duration and pitch on independent
+600 Hz and 900 Hz stereo channels at ten speeds from 0.25× to 4×.
+It also checks that changing speed clears buffered audio.
+
 The installation test includes a one-second solid red clip and a
 half-second FLAC tone. It checks the file's duration and decodes
 the tone with Web Audio without requiring speakers on the CI runner.
@@ -298,6 +310,12 @@ after the report path. To include 4K H.264 at 60 fps and 10-bit HEVC at
 playback times include startup. Click **audio** to exercise the audio device
 and **Full screen** to test the page's fullscreen API. In a new private
 session the previous storage value should be absent.
+
+To check the sound delivered to a Windows audio device, open
+`?run=pitch&sound=1&rate=1.5`. Click **file** and then **mp4**,
+letting each clip finish. Each six-second clip should play in about
+four seconds. The tone in a recording of the output should stay at
+440 Hz. Add `&pitch=0` and repeat to hear it rise to 660 Hz.
 
 For a sustained 4K test, generate the fixtures with both `SUMMIT_LONG=1`
 and `SUMMIT_UHD=1`. Open `?run=uhd&uhd=long&play=uhd,main10&timing=1`.

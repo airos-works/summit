@@ -1,5 +1,5 @@
 #!/bin/bash
-# A decode-only, dynamically linked LGPL build. Network and file protocols
+# A playback-only, dynamically linked LGPL build. Network and file protocols
 # stay off. WebKit supplies all data through memory buffers.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
@@ -20,7 +20,7 @@ download 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433 ffmpeg
 download a5f838f82e6208505102c2ce257673288846b18092f1f66368340b1338cd93f4 nv.tar.gz \
     "https://codeload.github.com/FFmpeg/nv-codec-headers/tar.gz/$nv"
 stamp=$(sha256sum "$repo/tools/windows/build-media.sh" | cut -d' ' -f1)
-if [[ -f "$media/$stamp.done" && -f "$media/prefix/lib/avcodec.lib" ]]; then exit 0; fi
+if [[ -f "$media/$stamp.done" && -f "$media/prefix/lib/avcodec.lib" && -f "$media/prefix/lib/avfilter.lib" ]]; then exit 0; fi
 rm -rf "$media/ffmpeg-$ffmpeg" "$media/prefix"
 rm -f "$media"/*.done
 tar xf ffmpeg.tar.xz
@@ -38,7 +38,7 @@ cd "ffmpeg-$ffmpeg"
 ./configure --prefix="$media/prefix" --enable-cross-compile --cross-prefix=x86_64-w64-mingw32- \
     --target-os=mingw32 --arch=x86_64 --pkg-config=pkg-config --cc=x86_64-w64-mingw32-gcc-win32 \
     --enable-shared --disable-static --disable-programs --disable-debug --disable-doc --disable-everything \
-    --disable-autodetect --disable-avdevice --disable-avfilter --disable-network --disable-pthreads \
+    --disable-autodetect --disable-avdevice --enable-avfilter --enable-filter=atempo,abuffer,abuffersink --disable-network --disable-pthreads \
     --enable-libdav1d --enable-w32threads --enable-d3d11va --enable-ffnvcodec --enable-nvdec \
     --enable-hwaccel=h264_d3d11va,hevc_d3d11va,vp9_d3d11va,av1_d3d11va,h264_d3d11va2,hevc_d3d11va2,vp9_d3d11va2,av1_d3d11va2,h264_nvdec,hevc_nvdec,vp9_nvdec,av1_nvdec \
     --enable-bsf=extract_extradata,aac_adtstoasc \
@@ -48,7 +48,7 @@ cd "ffmpeg-$ffmpeg"
     --extra-ldflags=-static-libgcc
 nice -n 15 make -j8
 make install
-for lib in avcodec avformat avutil swscale swresample; do
+for lib in avcodec avfilter avformat avutil swscale swresample; do
     def=$(find "lib$lib" -name "$lib-*.def" -print -quit)
     dll=$(basename "$def" .def).dll
     test -s "$media/prefix/bin/$dll"
