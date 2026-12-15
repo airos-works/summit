@@ -22,6 +22,7 @@
 #include <wpe/webkit.h>
 #include <wpe/wpe-platform.h>
 
+#include "common/FrameFence.h"
 #include "common/FrameStats.h"
 
 namespace summit::kde {
@@ -87,6 +88,8 @@ protected:
     bool focusNextPrevChild(bool) override { return false; }
 
 private:
+    void queueFrame(WPEBuffer*);
+    void flushPending();
     void frameSwapped();
     void flushRendered();
     void sendButton(QMouseEvent*, bool down);
@@ -103,6 +106,7 @@ private:
     void setUp();
     WPEView* m_view = nullptr;
     QOpenGLTextureBlitter m_blitter;
+    summit::desktop::frames::FrameFence m_fence {};
     // The frame shown, the one to show next, and the one shown before
     // (released once the next is on screen).
     WPEBuffer* m_current = nullptr;

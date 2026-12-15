@@ -2,12 +2,12 @@
 #include "WebViewWidget.h"
 
 #include "common/Browser.h"
+#include "common/FrameFence.h"
 #include "common/FrameStats.h"
 #include "common/Keymap.h"
 
 #include <epoxy/egl.h>
 #include <gio/gio.h>
-#include <glib-unix.h>
 #include <wpe/wpe-platform.h>
 
 #ifdef GDK_WINDOWING_WAYLAND
@@ -20,8 +20,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <poll.h>
-#include <unistd.h>
 
 #ifndef EGL_DRM_RENDER_NODE_FILE_EXT
 #define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
@@ -110,9 +108,7 @@ struct _SummitWebViewWidget {
     WPEBuffer* renderedPending; // painted at the next frame; then rendered
     gulong afterPaintId;
     GdkFrameClock* frameClock;
-    guint fenceSource;
-    WPEBuffer* fencedBuffer;
-    cairo_region_t* fencedDamage;
+    summit::desktop::frames::FrameFence fence;
     GtkIMContext* imContext; // the view's input method (SummitWPEIMContextGtk's)
     double lastX, lastY;
     bool pointerInside;
@@ -901,8 +897,7 @@ static gboolean viewGtkRenderBuffer(WPEView* wpeView, WPEBuffer* buffer, const W
     if (!view->widget) {
         g_clear_object(&view->lastFrame);
         // Not on screen yet: done with it at once, so the page keeps drawing.
-        wpe_view_buffer_rendered(wpeView, buffer);
-        wpe_view_buffer_released(wpeView, buffer);
+        summit::desktop::frames::SkipFrame(wpeView, buffer);
         return TRUE;
     }
     static const bool trace = g_getenv("SUMMIT_TRACE_FRAMES");
@@ -1054,10 +1049,8 @@ static GdkTexture* textureForBuffer(SummitWebViewWidget* widget, WPEBuffer* buff
         stride = width * 4;
         format = GDK_MEMORY_R8G8B8A8_PREMULTIPLIED;
     }
-    if (!pixels) {
-        wpe_view_buffer_released(widget->view, buffer);
+    if (!pixels)
         return nullptr;
-    }
     GdkTexture* texture = gdk_memory_texture_new(width, height, format, pixels, stride);
     g_bytes_unref(pixels);
     // The buffer is the engine's again once GTK lets go of the texture.
@@ -1096,19 +1089,19 @@ static void widgetFlushRendered(SummitWebViewWidget* widget)
 static void widgetShowBuffer(SummitWebViewWidget* widget, WPEBuffer* buffer, const WPERectangle* damage, guint nDamage)
 {
     GdkTexture* texture = textureForBuffer(widget, buffer, damage, nDamage);
-    // A frame still waiting for its paint was replaced: it counts as shown.
-    widgetFlushRendered(widget);
+    if (!texture) {
+        summit::desktop::frames::SkipFrame(widget->view, buffer);
+        return;
+    }
     summit::desktop::frames::Delivered(widget->view);
     widget->renderedPending = WPE_BUFFER(g_object_ref(buffer));
-    if (texture) {
-        widget->texture = texture;
-        gtk_picture_set_paintable(GTK_PICTURE(widget->picture), GDK_PAINTABLE(texture));
-        g_object_unref(texture);
-    }
+    widget->texture = texture;
+    gtk_picture_set_paintable(GTK_PICTURE(widget->picture), GDK_PAINTABLE(texture));
+    g_object_unref(texture);
     // The engine draws the next frame once this one is on screen: after the
     // frame clock's paint, or at once when the widget is not shown.
     GdkFrameClock* clock = gtk_widget_get_mapped(GTK_WIDGET(widget)) ? gtk_widget_get_frame_clock(GTK_WIDGET(widget)) : nullptr;
-    if (!clock || !texture) {
+    if (!clock) {
         widgetFlushRendered(widget);
         return;
     }
@@ -1118,37 +1111,22 @@ static void widgetShowBuffer(SummitWebViewWidget* widget, WPEBuffer* buffer, con
 
 static void summitWebViewWidgetPresentBuffer(SummitWebViewWidget* widget, WPEBuffer* buffer, const WPERectangle* damage, guint nDamage)
 {
-    // A frame whose GPU work may still run: show it once its fence signals
-    // (drivers without implicit synchronization).
-    int fence = wpe_buffer_take_rendering_fence(buffer);
-    if (fence >= 0) {
-        struct pollfd poller { fence, POLLIN, 0 };
-        if (poll(&poller, 1, 0) == 1) {
-            close(fence);
-            fence = -1;
-        }
-    }
-    if (fence < 0) {
-        widgetShowBuffer(widget, buffer, damage, nDamage);
+    // A frame still waiting for its paint was replaced: it counts as shown.
+    widgetFlushRendered(widget);
+    if (!gtk_widget_get_mapped(GTK_WIDGET(widget)) && wpe_buffer_get_rendering_fence(buffer) >= 0) {
+        widget->fence.cancel();
+        summit::desktop::frames::SkipFrame(widget->view, buffer);
         return;
     }
-    if (widget->fenceSource) {
-        // The engine sends a frame only after the last was rendered.
-        g_source_remove(widget->fenceSource);
-        widget->fenceSource = 0;
-        g_clear_object(&widget->fencedBuffer);
-    }
-    widget->fencedBuffer = WPE_BUFFER(g_object_ref(buffer));
-    widget->fenceSource = g_unix_fd_add_full(G_PRIORITY_HIGH, fence, G_IO_IN, [](int fd, GIOCondition, gpointer data) -> gboolean {
+    if (widget->fence.ready(widget->view, buffer, widget, [](void* data, WPEBuffer* ready) {
         auto* widget = SUMMIT_WEB_VIEW_WIDGET(data);
-        close(fd);
-        widget->fenceSource = 0;
-        WPEBuffer* buffer = widget->fencedBuffer;
-        widget->fencedBuffer = nullptr;
-        widgetShowBuffer(widget, buffer, nullptr, 0);
-        g_object_unref(buffer);
-        return G_SOURCE_REMOVE;
-    }, widget, nullptr);
+        // The damage rectangles were borrowed for render_buffer only.
+        if (SUMMIT_WPE_VIEW_GTK(widget->view)->widget == widget && gtk_widget_get_mapped(GTK_WIDGET(widget)))
+            widgetShowBuffer(widget, ready, nullptr, 0);
+        else
+            summit::desktop::frames::SkipFrame(widget->view, ready);
+    }))
+        widgetShowBuffer(widget, buffer, damage, nDamage);
 }
 
 // ---------------------------------------------------------------- widget: input
@@ -1457,6 +1435,7 @@ static void widgetMap(GtkWidget* gtkWidget)
 static void widgetUnmap(GtkWidget* gtkWidget)
 {
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
+    widget->fence.cancel();
     widgetFlushRendered(widget);
     if (widgetOwnsView(widget))
         wpe_view_unmap(widget->view);
@@ -1466,11 +1445,7 @@ static void widgetUnmap(GtkWidget* gtkWidget)
 static void widgetDispose(GObject* object)
 {
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(object);
-    if (widget->fenceSource) {
-        g_source_remove(widget->fenceSource);
-        widget->fenceSource = 0;
-    }
-    g_clear_object(&widget->fencedBuffer);
+    widget->fence.cancel();
     widgetFlushRendered(widget);
     if (widgetOwnsView(widget) && widget->texture)
         g_set_object(&SUMMIT_WPE_VIEW_GTK(widget->view)->lastFrame, widget->texture);

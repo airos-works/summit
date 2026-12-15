@@ -21,8 +21,7 @@
 
 #include <cmath>
 #include <cstring>
-#include <poll.h>
-#include <unistd.h>
+#include <utility>
 
 namespace summit::kde {
 
@@ -184,15 +183,17 @@ bool WebViewWidget::grabFrame(summit::desktop::frames::Picture& picture)
 
 WebViewWidget::~WebViewWidget()
 {
-    attachWidget(m_view, nullptr);
-    flushRendered();
+    if (attachedWidget(m_view) == this) {
+        attachWidget(m_view, nullptr);
+        summit::kde::bindToplevel(m_view, nullptr);
+    }
+    flushPending();
     makeCurrent();
     if (m_texture)
         glDeleteTextures(1, &m_texture);
     m_blitter.destroy();
     doneCurrent();
     releaseBuffer(m_view, m_previous);
-    releaseBuffer(m_view, m_pending);
     releaseBuffer(m_view, m_current);
     g_clear_object(&m_imContext);
     if (m_webView)
@@ -210,26 +211,34 @@ void WebViewWidget::setInputMethodContext(WPEInputMethodContext* context)
 
 void WebViewWidget::present(WPEBuffer* buffer, const WPERectangle*, unsigned)
 {
-    // A frame whose GPU work may still run waits for it (drivers without
-    // implicit synchronization); most are done by now.
-    int fence = wpe_buffer_take_rendering_fence(buffer);
-    if (fence >= 0) {
-        struct pollfd poller { fence, POLLIN, 0 };
-        poll(&poller, 1, 100);
-        ::close(fence);
-    }
+    flushPending();
     if (!isVisible()) {
-        summit::desktop::frames::Delivered(m_view);
-        summit::desktop::frames::Shown(m_view);
-        wpe_view_buffer_rendered(m_view, buffer);
-        wpe_view_buffer_released(m_view, buffer);
+        summit::desktop::frames::SkipFrame(m_view, buffer);
         return;
     }
-    // A frame not painted yet is replaced: it counts as shown.
-    if (m_pending) {
+    if (m_fence.ready(m_view, buffer, this, [](void* data, WPEBuffer* ready) {
+        static_cast<WebViewWidget*>(data)->queueFrame(ready);
+    }))
+        queueFrame(buffer);
+}
+
+void WebViewWidget::flushPending()
+{
+    m_fence.cancel();
+    flushRendered();
+    // Replaced, hidden or closed before paint. It was already delivered.
+    if (auto* pending = std::exchange(m_pending, nullptr)) {
         summit::desktop::frames::Shown(m_view);
-        wpe_view_buffer_rendered(m_view, m_pending);
-        releaseBuffer(m_view, m_pending);
+        wpe_view_buffer_rendered(m_view, pending);
+        releaseBuffer(m_view, pending);
+    }
+}
+
+void WebViewWidget::queueFrame(WPEBuffer* buffer)
+{
+    if (!isVisible() || attachedWidget(m_view) != this) {
+        summit::desktop::frames::SkipFrame(m_view, buffer);
+        return;
     }
     m_pending = WPE_BUFFER(g_object_ref(buffer));
     summit::desktop::frames::Delivered(m_view);
@@ -376,8 +385,7 @@ void WebViewWidget::flushRendered()
 {
     if (m_renderedPending && m_view) {
         summit::desktop::frames::Shown(m_view);
-        wpe_view_buffer_rendered(m_view, m_renderedPending);
-        m_renderedPending = nullptr;
+        wpe_view_buffer_rendered(m_view, std::exchange(m_renderedPending, nullptr));
     }
 }
 
@@ -625,12 +633,7 @@ void WebViewWidget::hideEvent(QHideEvent* event)
 {
     if (m_view)
         wpe_view_unmap(m_view);
-    // Frames waiting to be shown count as shown: the engine draws no more.
-    if (m_pending) {
-        wpe_view_buffer_rendered(m_view, m_pending);
-        releaseBuffer(m_view, m_pending);
-    }
-    flushRendered();
+    flushPending();
     QOpenGLWidget::hideEvent(event);
 }
 

@@ -51,7 +51,7 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 
 add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Downloads.cpp common/ElementPicker.cpp common/Extensions.cpp
     common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/Secrets.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp common/Vpn.cpp
-    common/FrameStats.cpp common/Profiler.cpp common/WebApps.cpp)
+    common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/WebApps.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # The resources built into Summit (common/BuiltInResources.cpp: .incbin).
 file(GLOB SUMMIT_BUILT_IN_RESOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/resources/content-blocker/*"
@@ -97,3 +97,8 @@ if (SUMMIT_KDE)
     target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::PrintSupport)
     install(TARGETS summit-kde RUNTIME DESTINATION bin)
 endif ()
+
+# A headless check for both shells. Build explicitly with
+# tools/linux/build-app.sh x86_64 summit-frame-fence-tests.
+add_executable(summit-frame-fence-tests EXCLUDE_FROM_ALL tests/FrameFenceTests.cpp)
+target_link_libraries(summit-frame-fence-tests PRIVATE summit_desktop)

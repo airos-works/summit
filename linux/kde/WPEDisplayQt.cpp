@@ -10,6 +10,7 @@
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QOpenGLContext>
+#include <QPointer>
 #include <QScreen>
 #include <QWidget>
 #include <QWindow>
@@ -66,7 +67,8 @@ private:
     void stateChanged();
     void scaleChanged();
     SummitWPEToplevelQt* m_toplevel;
-    QWidget* m_window = nullptr;
+    // The WPE view can be attached again after its old window is gone.
+    QPointer<QWidget> m_window;
     QMetaObject::Connection m_screenConnection;
     QString m_title;
     bool m_titlesWindow = false;
@@ -426,10 +428,7 @@ static void summit_wpe_view_qt_class_init(SummitWPEViewQtClass* klass)
     viewClass->render_buffer = [](WPEView* view, WPEBuffer* buffer, const WPERectangle* damage, guint count, GError**) -> gboolean {
         auto* widget = SUMMIT_WPE_VIEW_QT(view)->widget;
         if (!widget) {
-            summit::desktop::frames::Delivered(view);
-            summit::desktop::frames::Shown(view);
-            wpe_view_buffer_rendered(view, buffer);
-            wpe_view_buffer_released(view, buffer);
+            summit::desktop::frames::SkipFrame(view, buffer);
             return TRUE;
         }
         widget->present(buffer, damage, count);
