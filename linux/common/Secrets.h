@@ -5,6 +5,7 @@
 #pragma once
 
 #include "core/PaymentCards.h"
+#include "core/CloudSync.h"
 
 #include <cstdint>
 #include <functional>
@@ -56,6 +57,11 @@ void RemoveFormLogin(const std::string& origin, const std::string& user, std::fu
 // changed.
 void SaveFormLogins(std::vector<SavedFormLogin>, std::function<void(size_t saved)> done);
 
+// Worker-only access for the explicitly enabled sync categories. Reject
+// partial lists, including keyrings that did not finish unlocking.
+bool ReadSyncLogins(std::vector<sync::Login>&);
+bool WriteSyncLogins(const std::vector<sync::Login>& expected, const std::vector<sync::Login>& replacement);
+
 // Passkey records (Passkeys.h; the engine's authenticator keeps them here,
 // as air/OS's keeps them in its key store): one keyring item each, by
 // keyring name, relying party ID and credential ID (hexadecimal); the record
@@ -67,7 +73,9 @@ struct PasskeyRecord {
     std::string site, credential;
     std::vector<uint8_t> data;
 };
-bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>&);
+bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>&, bool requireComplete = false);
+// Serializes compare and update with the engine's writes.
+bool WithPasskeyRecords(const std::function<bool()>& update);
 bool AddPasskeyRecord(const std::string& keyring, const PasskeyRecord&);
 bool RemovePasskeyRecord(const std::string& keyring, const std::string& site, const std::string& credential);
 

@@ -18,8 +18,13 @@ set(SUMMIT_VERSION "${PROJECT_VERSION}" CACHE STRING "The version About shows")
 set(SUMMIT_PREFIX "/opt/summit" CACHE PATH "Where Summit is installed")
 
 find_package(PkgConfig REQUIRED)
-# The engine (in /opt/summit) and the GLib stack it is built on.
-pkg_check_modules(SUMMIT_ENGINE REQUIRED IMPORTED_TARGET wpe-webkit-2.0 wpe-platform-2.0 libsoup-3.0)
+# WPE's GLib dependencies can put the system library directory ahead of
+# Summit's patched libsoup. Resolve libsoup first, including on a sysroot
+# build. A separate group name also invalidates the old cached selection.
+pkg_check_modules(SUMMIT_WPE REQUIRED IMPORTED_TARGET libsoup-3.0>=3.6.6 wpe-webkit-2.0 wpe-platform-2.0)
+if(NOT "${CMAKE_SYSROOT}/opt/summit-deps/lib/libsoup-3.0.so" IN_LIST SUMMIT_WPE_LINK_LIBRARIES)
+    message(FATAL_ERROR "Summit needs the patched libsoup from tools/linux/build-deps.sh")
+endif()
 pkg_check_modules(SUMMIT_GLIB REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0 gio-unix-2.0 epoxy xkbcommon)
 # The libraries built from source (tools/linux/build-deps.sh): OpenSSL's
 # libssl, libcrypto and libcurl, all static (libcurl needs both).
@@ -50,7 +55,7 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 # ---------------------------------------------------------------- the shared browser
 
 add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Downloads.cpp common/ElementPicker.cpp common/Extensions.cpp
-    common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/Secrets.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp common/Vpn.cpp
+    common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp common/Vpn.cpp
     common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/WebApps.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # The resources built into Summit (common/BuiltInResources.cpp: .incbin).
@@ -63,7 +68,7 @@ set_source_files_properties(common/BuiltInResources.cpp PROPERTIES OBJECT_DEPEND
     COMPILE_DEFINITIONS "SUMMIT_RESOURCES=\"${SUMMIT_ROOT}/resources\"")
 target_compile_definitions(summit_desktop PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
 target_compile_options(summit_desktop PRIVATE -Wall -Wno-unused-parameter)
-target_link_libraries(summit_desktop PUBLIC summit_core PkgConfig::SUMMIT_ENGINE PkgConfig::SUMMIT_GLIB)
+target_link_libraries(summit_desktop PUBLIC summit_core PkgConfig::SUMMIT_WPE PkgConfig::SUMMIT_GLIB)
 
 # The engine's libraries are in /opt/summit/lib, and so are those Summit
 # ships with it (tools/linux/package.sh).
@@ -76,7 +81,7 @@ if (SUMMIT_GNOME)
     # gtk4-unix-print: GtkPrintUnixDialog and GtkPrintJob (printing the PDF the engine makes).
     pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 gtk4-unix-print libadwaita-1>=1.5)
     add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
-    gnome/PictureInPictureWindow.cpp gnome/Preferences.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp)
+    gnome/PictureInPictureWindow.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-gnome PRIVATE summit_desktop PkgConfig::SUMMIT_ADWAITA)
@@ -91,7 +96,7 @@ if (SUMMIT_KDE)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets PrintSupport)
     set(CMAKE_AUTOMOC ON)
     add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
-    kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp)
+    kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
     target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::PrintSupport)

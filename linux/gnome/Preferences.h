@@ -30,6 +30,7 @@ void AddTorGroup(AdwPreferencesPage*);
 // The requests Summit makes by itself (#417), as air/OS's Privacy lists them.
 void AddOwnConnectionsGroup(AdwPreferencesPage*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);
+void AddSyncPage(AdwPreferencesDialog*);
 void AddNetworkPage(AdwPreferencesDialog*);
 void AddUpdateCheckRow(AdwPreferencesGroup*);
 void ShowClearDataDialog(GtkWidget* parent);

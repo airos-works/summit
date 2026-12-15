@@ -1,6 +1,7 @@
 // Summit for Linux: the browser both desktop interfaces share (Browser.h).
 #include "Browser.h"
 #include "UpdateCheck.h"
+#include "SyncStores.h"
 #include "VideoDrivers.h"
 
 #include "core/BookmarkIO.h"
@@ -1505,6 +1506,17 @@ std::string Browser::open(WPEDisplay* display)
     fVpn = std::make_unique<Vpn>(*this);
     vpnSettingsChanged();
     fAutoFill = std::make_unique<AutoFill>(*this);
+    if (fProfileWritable && !fAutomation && load.error.empty()) {
+        std::error_code error;
+        auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
+        const auto helper = error ? std::filesystem::path("/opt/summit/bin/summit-rclone") : exe.parent_path() / "summit-rclone";
+        fSync = std::make_unique<sync::Service>(fConfigDir, helper,
+            SyncStores(fAutoFill->formHistory(), sProfileID == summit::BrowserProfiles::kDefaultID));
+        fSyncSource = g_timeout_add(500, +[](gpointer browser) -> gboolean {
+            static_cast<Browser*>(browser)->serviceSync();
+            return G_SOURCE_CONTINUE;
+        }, this);
+    }
     // Fraudulent and malicious website warnings (#483).
     fSafeBrowsing = std::make_unique<SafeBrowsing>();
     fSafeBrowsing->start(fDataDir / "safe-browsing");
@@ -1621,6 +1633,7 @@ Browser::~Browser()
     fQuitting = true;
     if (fBudgetSource)
         g_source_remove(fBudgetSource);
+    stopSync();
     if (fSaveSource)
         g_source_remove(fSaveSource);
     if (fPrivateLockPulse)
@@ -2330,8 +2343,36 @@ void Browser::openInBrowser(const std::string& url)
         target->delegate()->presentWindow();
 }
 
+void Browser::serviceSync()
+{
+    if (!fSync || fQuitting) return;
+    if (auto url = fSync->TakeAuthorizationURL(); !url.empty()) {
+        if (auto dismiss = std::exchange(syncSignInReady, {})) dismiss();
+        openInBrowser(url);
+    } else if (syncSignInReady && !fSync->GetStatus().busy) {
+        syncSignInReady = {};
+    }
+    const auto changes = fSync->Process(fProfile, fWriter, fProfilePath);
+    if (changes & sync::Preferences) {
+        summit::SetSearchEngine(fProfile.searchEngine, fProfile.searchEngineFallback);
+        applySettings();
+        applyCrossSiteCookies();
+    }
+    if (changes & (sync::Bookmarks | sync::Preferences)) bookmarksEdited();
+    if (changes & sync::History) fPages->refresh(summit::kHistoryPage);
+    if (changes & sync::ReadingList) fPages->refresh(summit::kReadingListPage);
+}
+
+void Browser::stopSync()
+{
+    if (fSyncSource) g_source_remove(fSyncSource);
+    fSyncSource = 0;
+    fSync.reset();
+}
+
 void Browser::quit()
 {
+    stopSync();
     if (fSaveSource) {
         g_source_remove(fSaveSource);
         fSaveSource = 0;

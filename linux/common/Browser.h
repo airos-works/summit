@@ -13,6 +13,7 @@
 #pragma once
 
 #include "core/TabSelection.h"
+#include "core/CloudSync.h"
 #include "core/Suggest.h"
 #include "core/Address.h"
 #include "common/Downloads.h"
@@ -708,6 +709,7 @@ public:
 
     summit::Profile& profile() { return fProfile; }
     void saveProfile();
+    sync::Service* syncService() { return fSync.get(); }
     // Saves the profile soon (after changes that come in bursts, as visits).
     void saveSoon();
     // Saves the profile now, then removes from its backup copies what
@@ -731,6 +733,8 @@ public:
     std::function<Window*(bool isPrivate)> windowFactory;
     // Opens the Preferences window (the shells set it; MCP preferences show).
     std::function<void()> preferencesOpener;
+    // Dismiss the initiating settings dialog when the sign-in tab is ready.
+    std::function<void()> syncSignInReady;
     // Called whenever a window is made (the KDE interface leaves running
     // without windows, keepRunningForNotifications()).
     std::function<void()> windowCreated;
@@ -1421,6 +1425,10 @@ private:
     bool fNetworkLockWaived = false;
     void setNetworkPaused(const std::string&);
     std::unique_ptr<AutoFill> fAutoFill;
+    std::unique_ptr<sync::Service> fSync;
+    guint fSyncSource = 0;
+    void serviceSync();
+    void stopSync();
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     std::unique_ptr<Pages> fPages;
     std::unique_ptr<Feeds> fFeeds;

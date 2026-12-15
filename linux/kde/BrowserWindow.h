@@ -40,6 +40,7 @@ void showPreferences(QWidget* parent);
 void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> done);
 QWidget* protectionPreferences(QWidget* parent);
 QWidget* sitePermissionsPage(QWidget* parent);
+QWidget* syncPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
 QCheckBox* updateCheckBox(QWidget* parent);
 QCheckBox* developerModeBox(QWidget* parent);

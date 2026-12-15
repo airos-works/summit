@@ -29,24 +29,6 @@ namespace {
 constexpr const char* kWorld = "summit-autofill-forms";
 constexpr const char* kHandler = "summitAutoFill";
 
-// air/OS's script, its messages also saying which frame sent them (Linux's
-// script messages do not): from Summit's own world, which no page can post
-// from. Empty when the script posts differently now.
-std::string PageScript()
-{
-    std::string script = summit::kAutoFillScript;
-    const std::string post = "const post = (message) => handler.postMessage(JSON.stringify(message));";
-    const auto at = script.find(post);
-    if (at == std::string::npos) {
-        g_warning("Summit: AutoFill's page script posts its messages differently now; AutoFill is off");
-        return {};
-    }
-    script.replace(at, post.size(),
-        "const post = (message) => handler.postMessage(JSON.stringify(Object.assign({}, message, "
-        "{ frameOrigin: location.origin, topFrame: window === window.top })));");
-    return script;
-}
-
 std::string Text(const json& object, const char* key, size_t limit = 1024)
 {
     auto found = object.find(key);
@@ -130,11 +112,10 @@ void AutoFill::pageCreated(WebKitWebView* view)
     const auto& profile = fBrowser.profile();
     if (!profile.autoFill && !profile.formHistory)
         return;
-    static const std::string script = PageScript();
-    if (script.empty() || !webkit_user_content_manager_register_script_message_handler_with_reply(manager, kHandler, kWorld))
+    if (!webkit_user_content_manager_register_script_message_handler_with_reply(manager, kHandler, kWorld))
         return;
     g_signal_connect(manager, "script-message-with-reply-received::summitAutoFill", G_CALLBACK(message), this);
-    auto* userScript = webkit_user_script_new_for_world(script.c_str(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+    auto* userScript = webkit_user_script_new_for_world(summit::kAutoFillScript, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, kWorld, nullptr, nullptr);
     webkit_user_content_manager_add_script(manager, userScript);
     webkit_user_script_unref(userScript);

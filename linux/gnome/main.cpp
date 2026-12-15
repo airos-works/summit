@@ -301,7 +301,7 @@ void Startup(GApplication* application, gpointer)
         { "win.reload", { "<Control>r", "F5", "Reload" } },
         { "win.reload-bypass-cache", { "<Control><Shift>r", "<Shift>F5", "<Control>F5" } },
         { "win.focus-address", { "<Control>l", "<Alt>d", "F6" } },
-        { "win.find", { "<Control>f", "slash" } },
+        { "win.find", { "<Control>f" } },
         { "win.find-next", { "<Control>g", "F3" } },
         { "win.find-previous", { "<Control><Shift>g", "<Shift>F3" } },
         { "win.zoom-in", { "<Control>plus", "<Control>equal", "<Control>KP_Add" } },
@@ -696,6 +696,7 @@ void ShowPreferences(GtkApplication* application)
     adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(privacy));
     summit::gnome::AddSitePermissionsPage(ADW_PREFERENCES_DIALOG(dialog));
     summit::gnome::AddNetworkPage(ADW_PREFERENCES_DIALOG(dialog));
+    summit::gnome::AddSyncPage(ADW_PREFERENCES_DIALOG(dialog));
 
     adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(gtk_application_get_active_window(application)));
 }

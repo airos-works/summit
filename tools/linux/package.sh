@@ -100,6 +100,8 @@ for shell in gnome kde; do
     fi
 done
 
+install -Dm755 "$SUMMIT_APP_BUILD/summit-rclone" "$OPT/bin/summit-rclone"
+install -Dm644 "$SUMMIT_APP_BUILD/summit-rclone.notices.txt" "$OPT/share/doc/summit/summit-rclone-notices.txt"
 DATA="$SUMMIT_REPO/linux/data"
 install -Dm755 "$DATA/summit" "$OPT/bin/summit"
 mkdir -p "$STAGE/common/usr/bin"

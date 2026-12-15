@@ -395,6 +395,7 @@ void showPreferences(QWidget* parent)
     layout->addStretch();
     tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));
     tabs->addTab(networkPage(tabs), QStringLiteral("Network"));
+    tabs->addTab(syncPage(tabs), QStringLiteral("Sync"));
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);

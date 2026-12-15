@@ -1,4 +1,5 @@
 #include "Secrets.h"
+#include "core/SyncKeyring.h"
 
 #include <dlfcn.h>
 #include <glib-object.h>
@@ -158,9 +159,9 @@ GHashTable* FormAttributes(const std::string& origin)
 
 // In the background thread. available: false when there is no keyring to
 // ask (no Secret Service, or it failed).
-std::vector<FormLogin> ReadFormLogins(const std::string& origin, bool& available)
+std::vector<FormLogin> ReadFormLogins(const std::string& origin, bool& available, bool requireRecord = false)
 {
-    available = true;
+    available = !requireRecord;
     std::vector<FormLogin> logins;
     GHashTable* attributes = FormAttributes(origin);
     GError* error = nullptr;
@@ -172,6 +173,7 @@ std::vector<FormLogin> ReadFormLogins(const std::string& origin, bool& available
                     logins.push_back({ entry["user"].get<std::string>(), entry["password"].get<std::string>() });
             }
         }
+        if (requireRecord) available = !logins.empty() && logins.size() == parsed.size();
         library().free(secret);
     }
     if (error)
@@ -186,18 +188,19 @@ bool WriteFormLogins(const std::string& origin, const std::vector<FormLogin>& lo
 {
     GHashTable* attributes = FormAttributes(origin);
     GError* error = nullptr;
+    bool changed;
     if (logins.empty())
-        library().clear(&kFormSchema, attributes, nullptr, &error);
+        changed = library().clear(&kFormSchema, attributes, nullptr, &error);
     else {
         nlohmann::json list = nlohmann::json::array();
         for (const auto& saved : logins)
             list.push_back({ { "user", saved.user }, { "password", saved.password } });
         std::string label = "Summit: " + origin;
         std::string secret = list.dump();
-        library().store(&kFormSchema, attributes, nullptr, label.c_str(), secret.c_str(), nullptr, &error);
+        changed = library().store(&kFormSchema, attributes, nullptr, label.c_str(), secret.c_str(), nullptr, &error);
         std::fill(secret.begin(), secret.end(), '\0');
     }
-    const bool written = !error;
+    const bool written = changed && !error;
     if (error)
         g_message("Summit: the keyring: %s", error->message);
     g_clear_error(&error);
@@ -278,6 +281,73 @@ void SaveFormLogin(const std::string& origin, const FormLogin& login)
     }).detach();
 }
 
+static std::pair<std::vector<SavedFormLogin>, bool> AllFormLogins()
+{
+    std::pair<std::vector<SavedFormLogin>, bool> result { { }, true };
+    GHashTable* none = g_hash_table_new(g_str_hash, g_str_equal);
+    GError* error = nullptr;
+    // SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK.
+    GList* items = library().search(&kFormSchema, none, (1 << 1) | (1 << 2), nullptr, &error);
+    g_hash_table_unref(none);
+    if (error) {
+        g_message("Summit: the keyring: %s", error->message);
+        g_clear_error(&error);
+        result.second = false;
+    }
+    std::set<std::string> origins;
+    for (GList* item = items; item; item = item->next) {
+        if (GHashTable* attributes = library().attributesOf(item->data)) {
+            if (auto* origin = static_cast<const char*>(g_hash_table_lookup(attributes, "origin")); origin && *origin)
+                origins.insert(origin);
+            else result.second = false;
+            g_hash_table_unref(attributes);
+        } else result.second = false;
+    }
+    g_list_free_full(items, g_object_unref);
+    for (const auto& origin : origins) {
+        bool available = false;
+        for (auto& login : ReadFormLogins(origin, available, true))
+            result.first.push_back({ origin, std::move(login.user), std::move(login.password) });
+        if (!available) result.second = false;
+    }
+    return result;
+}
+
+static bool ReadLoginsLocked(std::vector<sync::Login>& out)
+{
+    if (!SecretsAvailable() || !library().search || !library().attributesOf) return false;
+    auto [accounts, complete] = AllFormLogins();
+    if (!complete) return false;
+    for (auto& account : accounts)
+        out.push_back({std::move(account.origin), std::move(account.user), std::move(account.password)});
+    sync::Sort(out);
+    return true;
+}
+
+bool ReadSyncLogins(std::vector<sync::Login>& out)
+{
+    std::lock_guard lock(gFormMutex);
+    return ReadLoginsLocked(out);
+}
+
+bool WriteSyncLogins(const std::vector<sync::Login>& expected, const std::vector<sync::Login>& replacement)
+{
+    std::lock_guard lock(gFormMutex);
+    std::vector<sync::Login> current;
+    if (!ReadLoginsLocked(current) || current != expected) return false;
+    std::set<std::string> changed;
+    if (!sync::UpdateRecords(expected, replacement, [&](const auto& item, const auto*) {
+            changed.insert(item.origin);
+            return true;
+        }, [&](const auto& item) { changed.insert(item.origin); return true; })) return false;
+    std::map<std::string, std::vector<FormLogin>> grouped;
+    for (const auto& item : replacement)
+        if (changed.contains(item.origin)) grouped[item.origin].push_back({item.user, item.password});
+    for (const auto& origin : changed)
+        if (!WriteFormLogins(origin, grouped[origin])) return false;
+    return true;
+}
+
 void ListFormLogins(std::function<void(std::vector<SavedFormLogin>, bool available)> answer)
 {
     if (!SecretsAvailable() || !library().search || !library().attributesOf) {
@@ -286,32 +356,7 @@ void ListFormLogins(std::function<void(std::vector<SavedFormLogin>, bool availab
     }
     RunInBackground<std::pair<std::vector<SavedFormLogin>, bool>>([] {
         std::lock_guard lock(gFormMutex);
-        std::pair<std::vector<SavedFormLogin>, bool> result { { }, true };
-        GHashTable* none = g_hash_table_new(g_str_hash, g_str_equal);
-        GError* error = nullptr;
-        // SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK.
-        GList* items = library().search(&kFormSchema, none, (1 << 1) | (1 << 2), nullptr, &error);
-        g_hash_table_unref(none);
-        if (error) {
-            g_message("Summit: the keyring: %s", error->message);
-            g_clear_error(&error);
-            result.second = false;
-        }
-        std::set<std::string> origins;
-        for (GList* item = items; item; item = item->next) {
-            if (GHashTable* attributes = library().attributesOf(item->data)) {
-                if (auto* origin = static_cast<const char*>(g_hash_table_lookup(attributes, "origin")); origin && *origin)
-                    origins.insert(origin);
-                g_hash_table_unref(attributes);
-            }
-        }
-        g_list_free_full(items, g_object_unref);
-        for (const auto& origin : origins) {
-            bool available = false;
-            for (auto& login : ReadFormLogins(origin, available))
-                result.first.push_back({ origin, std::move(login.user), std::move(login.password) });
-        }
-        return result;
+        return AllFormLogins();
     }, [answer = std::move(answer)](std::pair<std::vector<SavedFormLogin>, bool> result) {
         answer(std::move(result.first), result.second);
     });
@@ -381,11 +426,17 @@ GHashTable* PasskeyAttributes(const std::string& keyring, const std::string* sit
 
 // One change of the passkey items at a time (a passkey replaced is added,
 // then the old one removed).
-std::mutex gPasskeyMutex;
+std::recursive_mutex gPasskeyMutex;
 
 } // namespace
 
-bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>& records)
+bool WithPasskeyRecords(const std::function<bool()>& update)
+{
+    std::lock_guard lock(gPasskeyMutex);
+    return update();
+}
+
+bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>& records, bool requireComplete)
 {
     if (!SecretsAvailable() || !library().search || !library().attributesOf)
         return false;
@@ -401,6 +452,7 @@ bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>& 
         g_list_free_full(items, g_object_unref);
         return false;
     }
+    const size_t count = g_list_length(items);
     std::vector<std::pair<std::string, std::string>> keys;
     for (GList* item = items; item; item = item->next) {
         if (GHashTable* found = library().attributesOf(item->data)) {
@@ -434,7 +486,7 @@ bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>& 
         library().free(secret);
         records.push_back(std::move(record));
     }
-    return readable || !records.empty();
+    return requireComplete ? readable && records.size() == count : readable || !records.empty();
 }
 
 bool AddPasskeyRecord(const std::string& keyring, const PasskeyRecord& record)
@@ -446,13 +498,13 @@ bool AddPasskeyRecord(const std::string& keyring, const PasskeyRecord& record)
     char* secret = g_base64_encode(record.data.data(), record.data.size());
     const std::string label = "Summit passkey: " + record.site;
     GError* error = nullptr;
-    library().store(&kPasskeySchema, attributes, nullptr, label.c_str(), secret, nullptr, &error);
+    const bool saved = library().store(&kPasskeySchema, attributes, nullptr, label.c_str(), secret, nullptr, &error);
     OPENSSL_cleanse(secret, strlen(secret));
     g_free(secret);
     g_hash_table_unref(attributes);
     if (error)
         g_message("Summit: the keyring (passkeys): %s", error->message);
-    const bool stored = !error;
+    const bool stored = saved && !error;
     g_clear_error(&error);
     return stored;
 }

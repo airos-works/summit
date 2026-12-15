@@ -663,6 +663,8 @@ PasskeyPromptFields Passkeys::fields(const Request& request) const
     case Kind::Create:
         fields.heading = "Create a passkey for " + site + "?";
         explanation = "Summit keeps the passkey in your keyring and signs in to " + site + " with it, after asking you each time.";
+        if (auto* service = fBrowser.syncService(); service && service->GetStatus().BacksUpPasskeys())
+            explanation += " Summit Sync will back it up to your encrypted vault.";
         if (request.replaces)
             explanation += " It replaces the passkey saved for this account.";
         if (privateWindow)

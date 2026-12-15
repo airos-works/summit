@@ -451,6 +451,15 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto* keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
+        // Slash is text in the address bar and in Preferences (including
+        // storage URLs and passwords). A window accelerator steals it.
+        if (keyval == GDK_KEY_slash && !(state & gtk_accelerator_get_default_mod_mask())) {
+            auto* focus = gtk_root_get_focus(GTK_ROOT(self->fWindow));
+            if (focus && gtk_widget_is_ancestor(focus, self->fTabView) && !GTK_IS_EDITABLE(focus)) {
+                self->showFindBar(true);
+                return TRUE;
+            }
+        }
         if (self->fModel && keyval == GDK_KEY_Escape && self->fModel->endCycle(true)) return TRUE;
         if (keyval == GDK_KEY_Escape && self->fFullscreenPage) {
             // Let the WPE toplevel report the transition even when the web

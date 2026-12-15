@@ -74,6 +74,7 @@ for arch in "${ARCHES[@]}"; do
     tools/linux/run.sh tools/linux/build-engine.sh "$arch"
     echo "== $arch: interfaces"
     tools/linux/run.sh tools/linux/build-app.sh "$arch"
+    tools/linux/build-sync.sh "$arch"
     echo "== $arch: packages"
     tools/linux/run.sh tools/linux/package.sh "$arch" "$PACKAGES"
 done
