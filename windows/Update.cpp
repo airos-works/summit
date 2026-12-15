@@ -3,15 +3,18 @@
 #include "core/ReleaseSignature.h"
 #include "core/UpdateCheck.h"
 #include <windows.h>
+#include <commctrl.h>
 #include <winhttp.h>
 #include <shlobj.h>
 #include <openssl/evp.h>
 #include <array>
+#include <atomic>
 #include <ctime>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 namespace fs = std::filesystem;
@@ -19,6 +22,75 @@ using Internet = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
 using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
 constexpr auto registry = L"Software\\airOS\\Summit";
 constexpr auto release = L"/airos-works/summit/releases/download/latest-windows/";
+
+// Only manual checks create a dialog. Its thread never waits for the
+// network or Setup, and closing it leaves the update running silently.
+struct Progress {
+    enum Phase { Checking, Downloading, Verifying, Installing, Finished };
+    std::atomic<Phase> phase { Checking };
+    std::atomic<int> percent { -1 };
+    // Published once by the worker before storing Finished.
+    std::wstring heading, detail;
+    bool success { false };
+
+    bool show()
+    {
+        TASKDIALOG_BUTTON background { IDOK, L"Continue in background" };
+        TASKDIALOGCONFIG config { sizeof(config) };
+        config.dwFlags = TDF_CALLBACK_TIMER | TDF_SHOW_MARQUEE_PROGRESS_BAR | TDF_ALLOW_DIALOG_CANCELLATION;
+        config.pszWindowTitle = title;
+        config.pszMainInstruction = L"Checking for updates…";
+        config.pszContent = L"You can keep browsing while Summit checks for and installs updates.";
+        config.cButtons = 1;
+        config.pButtons = &background;
+        config.lpCallbackData = reinterpret_cast<LONG_PTR>(this);
+        config.pfCallback = [](HWND dialog, UINT message, WPARAM, LPARAM, LONG_PTR data) -> HRESULT {
+            if (message == TDN_CREATED)
+                SendMessageW(dialog, TDM_SET_PROGRESS_BAR_MARQUEE, TRUE, 0);
+            else if (message == TDN_TIMER)
+                reinterpret_cast<Progress*>(data)->refresh(dialog);
+            return S_OK;
+        };
+        return SUCCEEDED(TaskDialogIndirect(&config, nullptr, nullptr, nullptr));
+    }
+
+    static constexpr auto title = L"Summit Updates";
+
+private:
+    Phase shown { Checking };
+    int position { -1 };
+    TASKDIALOGCONFIG result { sizeof(result) };
+
+    void refresh(HWND dialog)
+    {
+        const auto current = phase.load();
+        if (current == Finished) {
+            // Keep the result in the original window, including when the
+            // user switched back to the browser during a long install.
+            result.dwCommonButtons = TDCBF_OK_BUTTON;
+            result.pszWindowTitle = title;
+            result.pszMainIcon = success ? TD_INFORMATION_ICON : TD_WARNING_ICON;
+            result.pszMainInstruction = heading.c_str();
+            result.pszContent = detail.c_str();
+            SendMessageW(dialog, TDM_NAVIGATE_PAGE, 0, reinterpret_cast<LPARAM>(&result));
+            return;
+        }
+        if (shown != current) {
+            static constexpr const wchar_t* labels[] = { L"Checking for updates…",
+                L"Downloading Summit…", L"Verifying the installer…", L"Installing Summit…" };
+            SendMessageW(dialog, TDM_SET_ELEMENT_TEXT, TDE_MAIN_INSTRUCTION, reinterpret_cast<LPARAM>(labels[current]));
+            shown = current;
+        }
+        const int value = current == Downloading ? percent.load() : -1;
+        if ((position < 0) != (value < 0)) {
+            SendMessageW(dialog, TDM_SET_MARQUEE_PROGRESS_BAR, value < 0, 0);
+            SendMessageW(dialog, TDM_SET_PROGRESS_BAR_MARQUEE, value < 0, 0);
+        }
+        if (value >= 0 && value != position)
+            SendMessageW(dialog, TDM_SET_PROGRESS_BAR_POS, value, 0);
+        position = value;
+    }
+};
 
 void Require(bool ok, const char* message)
 {
@@ -35,7 +107,7 @@ std::wstring InstalledVersion()
 }
 
 template<class Sink>
-void Download(HINTERNET connection, const std::wstring& name, size_t limit, Sink write)
+void Download(HINTERNET connection, const std::wstring& name, size_t limit, Sink write, Progress* progress = nullptr)
 {
     const auto path = release + name;
     Internet request(WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
@@ -47,6 +119,13 @@ void Download(HINTERNET connection, const std::wstring& name, size_t limit, Sink
     DWORD status = 0, size = sizeof status;
     Require(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
         nullptr, &status, &size, nullptr) && status == 200, "The Windows release is unavailable. Try again later.");
+    // Content-Length is optional and used only to display progress.
+    DWORD total = 0;
+    size = sizeof total;
+    if (progress && !WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+            nullptr, &total, &size, nullptr))
+        total = 0;
+    size_t received = 0;
     std::array<char, 65536> buffer;
     for (;;) {
         DWORD n = 0;
@@ -55,6 +134,10 @@ void Download(HINTERNET connection, const std::wstring& name, size_t limit, Sink
         Require(n <= limit, "The update exceeds the download limit.");
         limit -= n;
         write(buffer.data(), n);
+        if (progress && total) {
+            received += n;
+            progress->percent = received <= total ? static_cast<int>(100 * received / total) : -1;
+        }
     }
 }
 
@@ -90,19 +173,21 @@ std::string SHA256(HANDLE file)
 }
 
 void Install(HINTERNET connection, const summit::WindowsInstaller& next, const fs::path& path,
-    const std::wstring& current)
+    const std::wstring& current, Progress* progress)
 {
     Handle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr), CloseHandle);
     if (file.get() == INVALID_HANDLE_VALUE) {
         file.release();
         throw std::runtime_error("Could not create the update file.");
     }
+    if (progress) progress->phase = Progress::Downloading;
     Download(connection, std::wstring(next.fileName.begin(), next.fileName.end()), 512 * 1024 * 1024,
         [&](const char* chunk, DWORD size) {
             DWORD written = 0;
             Require(WriteFile(file.get(), chunk, size, &written, nullptr) && written == size, "Could not save the update.");
-        });
+        }, progress);
     file.reset();
+    if (progress) progress->phase = Progress::Verifying;
     // Hash the bytes on disk with writes and replacement denied, and hold
     // that handle until Setup has finished.
     file.reset(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -113,6 +198,7 @@ void Install(HINTERNET connection, const summit::WindowsInstaller& next, const f
     }
     Require(SHA256(file.get()) == next.sha256, "The installer does not match the signed SHA-256 checksum.");
     Require(InstalledVersion() == current, "The installation changed during the download.");
+    if (progress) progress->phase = Progress::Installing;
     auto command = L"\"" + path.wstring() + L"\" /S";
     STARTUPINFOW startup { sizeof(STARTUPINFOW) };
     PROCESS_INFORMATION process {};
@@ -126,7 +212,7 @@ void Install(HINTERNET connection, const summit::WindowsInstaller& next, const f
         "Setup did not finish installing the update.");
 }
 
-std::string Check()
+void Check(Progress* progress)
 {
     auto current = InstalledVersion();
     Require(!current.empty(), "Install Summit before checking for updates.");
@@ -152,16 +238,27 @@ std::string Check()
         std::error_code ignored;
         fs::remove(path, ignored);
         try {
-            Install(connection.get(), *next, path, current);
+            Install(connection.get(), *next, path, current, progress);
         } catch (...) {
             fs::remove(path, ignored);
             throw;
         }
         fs::remove(path, ignored);
     }
-    return InstalledVersion() != SUMMIT_WVERSION
-        ? "A new version is installed. Close all Summit windows and reopen Summit to use it."
-        : "Summit is up to date.";
+    const auto now = std::time(nullptr);
+    static_assert(sizeof(now) == sizeof(ULONGLONG));
+    RegSetKeyValueW(HKEY_CURRENT_USER, registry, L"LastSuccessfulCheck", REG_QWORD, &now, sizeof now);
+    if (progress) {
+        auto installed = InstalledVersion();
+        if (installed != SUMMIT_WVERSION) {
+            progress->heading = L"Summit " + installed + L" is installed.";
+            progress->detail = L"Close all Summit windows and reopen Summit to use the new version.";
+        } else {
+            progress->heading = L"Summit is up to date.";
+            progress->detail = L"Version " + installed;
+        }
+        progress->success = true;
+    }
 }
 }
 
@@ -177,12 +274,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
         // and the directory marker intact until a later cleanup pass.
         Handle inUse(CreateMutexW(nullptr, FALSE, L"Local\\SummitUsing-app-" SUMMIT_WVERSION), CloseHandle);
         Require(!!inUse, "Could not protect the running update client.");
-        const auto result = Check();
-        const auto now = std::time(nullptr);
-        static_assert(sizeof(now) == sizeof(ULONGLONG));
-        RegSetKeyValueW(HKEY_CURRENT_USER, registry, L"LastSuccessfulCheck", REG_QWORD, &now, sizeof now);
-        if (!silent) MessageBoxA(nullptr, result.c_str(), "Summit Updates", MB_ICONINFORMATION);
-        return 0;
+        if (silent) {
+            Check(nullptr);
+            return 0;
+        }
+        Progress progress;
+        std::jthread worker([&] {
+            try {
+                Check(&progress);
+            } catch (const std::exception& error) {
+                progress.heading = L"Summit could not complete the update check.";
+                wchar_t text[1024] { };
+                progress.detail = MultiByteToWideChar(CP_UTF8, 0, error.what(), -1, text, std::size(text))
+                    ? text : L"Please try again later.";
+            }
+            progress.phase = Progress::Finished;
+        });
+        bool shown = progress.show();
+        worker.join();
+        if (!shown)
+            MessageBoxW(nullptr, progress.detail.c_str(), progress.heading.c_str(),
+                progress.success ? MB_ICONINFORMATION : MB_ICONWARNING);
+        return progress.success ? 0 : 1;
     } catch (const std::exception& error) {
         if (!silent) MessageBoxA(nullptr, error.what(), "Summit Updates", MB_ICONWARNING);
         return 1;

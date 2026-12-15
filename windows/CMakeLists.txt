@@ -49,7 +49,7 @@ target_compile_definitions(CompactHeapTests PRIVATE PAS_BMALLOC=1 USE_SUMMIT=1 B
 target_link_libraries(CompactHeapTests PRIVATE synchronization)
 add_executable(SummitUpdate WIN32 Update.cpp ${resources})
 target_compile_definitions(SummitUpdate PRIVATE SUMMIT_WVERSION=L"${SUMMIT_VERSION}")
-target_link_libraries(SummitUpdate PRIVATE summit_core winhttp)
+target_link_libraries(SummitUpdate PRIVATE summit_core winhttp comctl32)
 set(HEADERS "${ENGINE}/WebKit/Headers" CACHE PATH "Directory containing WebKit C API headers")
 add_executable(Summit WIN32 Blocker.cpp Browser.cpp Window.cpp Chrome.cpp Tab.cpp Dialogs.cpp History.cpp Sync.cpp SyncDialogs.cpp WindowsHello.cpp "${root}/src/ui/PageScripts.cpp" Prompt.rc ${resources})
 target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMIT_VERSION}" SUMMIT_COMMIT="${SUMMIT_COMMIT}")

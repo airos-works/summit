@@ -27,8 +27,12 @@ to the entry for its exact filename.
 The browser checks for updates in the background after startup and once a
 day while regular windows are open. If a check fails, Summit tries again
 at the next startup or after an hour. Use the toolbar menu's **Check for
-updates…** to check immediately or **Settings → Automatically install
-updates** to change the preference. The separate update process checks the
+updates…** to see progress and the result of a manual check. Choosing
+**Continue in background** or closing the progress window lets the update
+finish silently. **Settings → Automatically install updates** controls
+background checks.
+
+The separate update process checks the
 minisign signature, compares all four version numbers, downloads a newer
 installer over HTTPS and verifies its SHA-256 on disk. Setup activates the
 new directory after unpacking. Open tabs keep using the previous engine
