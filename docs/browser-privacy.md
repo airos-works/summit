@@ -71,7 +71,10 @@ Added 28 September 2026, on top of [browser-ui.md](browser-ui.md) and
   see [browser-extensions-default.md](browser-extensions-default.md)). New
   tabs they open, and pages opened from outside Summit (command line,
   Tracker), go to the front normal window, or open one.
-- Downloads and bookmarks made in a private window are kept.
+- Downloads and bookmarks made in a private window are kept. A bookmark
+  saved to the regular profile can appear on other devices if you choose
+  bookmarks in [Summit Sync](sync.md). Private visits and session data
+  stay out of the vault.
 - **Off-the-record visits** (#345): one site, in one tab of a normal window,
   in a fresh private session of its own that nothing records and that is
   forgotten when the tab leaves the site or closes. Sites ask for it with

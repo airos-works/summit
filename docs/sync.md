@@ -1,0 +1,226 @@
+# Summit Sync
+
+Connect a Summit profile to one encrypted vault on your own Google Drive,
+Proton Drive, WebDAV server or Nextcloud. Summit has no account server,
+hosted storage, recovery service or copy of your sync password.
+
+## Set up a device
+
+1. Use a normal window and a writable profile. Open **Preferences → Sync**
+   on air/OS, Haiku or GNOME. On KDE, open **Settings → Configure Summit →
+   Sync**. On air/OS Mobile and Android, open **Settings → Sync**.
+   On Windows, use **Settings → Summit Sync**.
+2. Choose the storage provider and **Create a new vault** on the first
+   device. On every other device choose **Join an existing vault**.
+3. Enter a **sync username** and a separate **sync password** of at least
+   12 characters. They are case sensitive. Keep them somewhere safe. Losing
+   the password means losing access to the encrypted copy.
+4. Review **What to sync**. Sign in to the storage provider using the fields
+   below these choices or continue to Google's sign-in page in Summit.
+   This authorizes the device to reach the drive. The sync username and
+   password protect the contents independently.
+5. Check the result and last successful sync. Joining merges the selected
+   collections in both directions. For a setting already on the drive,
+   the joining device adopts the saved value. Zoom levels and site
+   exceptions merge per site, so settings for different sites survive
+   the first sync. Back up important data before merging two populated
+   profiles.
+
+On air/OS Mobile the storage picker opens from the **Cloud storage** row.
+The examples show the setup choices for Proton Drive and the status of
+a separate WebDAV test vault.
+
+| Choose storage | Create or join | Check sync status |
+| --- | --- | --- |
+| <img src="screenshots/sync-storage.png" width="210" alt="Drive picker with Google Drive, Proton Drive, WebDAV and Nextcloud"> | <img src="screenshots/sync-setup.png" width="210" alt="Proton Drive setup with separate actions to join or create a vault"> | <img src="screenshots/sync-account.png" width="210" alt="An up-to-date WebDAV vault with sync, pause and lock actions and category switches"> |
+
+**Sharing a drive.** Give each person a different sync username and a
+different strong password. Sharing just the drive keeps the vaults
+separate. To deliberately share *all* the data in a vault, use the same
+drive, sync username and sync password. Someone who knows these details
+can also enable categories that are off on their device. Category switches
+are not access controls. Use separate OS accounts on a shared computer.
+Disconnecting from one vault leaves the local data behind. Start with a
+fresh profile before connecting a different person's vault.
+
+**air/OS Settings Sync.** If it is enabled, turn off the Summit item in
+[Settings Sync](https://github.com/airos-works/haiku/blob/master/docs/airos/SETTINGS-SYNC.md)
+before using this feature. The OS service bundles files across browser
+profiles and can replace them when Summit exits. Summit Sync merges
+individual items in a running profile. The two systems have independent
+folders, formats and credentials. Avoid having both write the same data.
+
+## Connect your storage
+
+| Provider | What Summit asks for |
+| --- | --- |
+| [Google Drive](https://rclone.org/drive/#scopes) | Continue to Google in a normal Summit tab. Finish Google's approval there, then return to Sync. The `drive.file` scope limits access to files created or opened with the same client. Use the same OAuth client on all devices. For a lasting setup, [create a desktop client](https://rclone.org/drive/#making-your-own-client-id) before creating the vault and enter its ID and secret. Rclone plans to retire the shared client. |
+| [Proton Drive](https://rclone.org/protondrive/) | Open [Proton Drive](https://drive.proton.me/) once to initialize it. Enter the Proton username or email, password, separate mailbox password if applicable, and a current two-factor code if enabled. The rclone backend is in beta. |
+| WebDAV | An HTTPS folder URL and the server account. Use a dedicated app password when available. URLs containing user information, queries or fragments are rejected. HTTP is limited to loopback IP addresses for local testing. |
+| Nextcloud | The WebDAV URL from Files settings, your username and an app password. |
+
+For Google, Summit starts a short-lived [OAuth loopback flow](https://developers.google.com/identity/protocols/oauth2/native-app)
+with PKCE using rclone's desktop client. The helper listens on the local
+device on port 53682. Only one such sign-in can run there at a time.
+The transport requests no Google password. If you cancel in the browser,
+return to Sync and choose **Cancel**. If a provider session expires,
+choose **Sign in again** with the same storage and vault. Summit checks
+that the original vault is present before accepting the new session.
+
+## What travels
+
+| Category | Behavior |
+| --- | --- |
+| Preferences and site settings | On by default. Includes portable home page, search, appearance, accessibility, zoom, autoplay, tracking and content blocking settings, selected site exceptions, translation preferences and Global Privacy Control. See `VisitPreferences` and `CopyPreferences` in [SyncRecords.cpp](../src/core/SyncRecords.cpp) for the list. Some changes take effect on the next page load or restart. |
+| Bookmarks | On by default. Includes folders, ordering, separators and bookmark metadata in both roots. |
+| Reading List | On by default. The entries travel. Local copies saved for offline reading stay on that device. |
+| Browsing history | Optional. Merges web visits with their timestamps, within the profile's limits. Excludes private browsing and Summit Sync authorization links. |
+| Addresses and form history | Optional. Includes saved address records and remembered field values. |
+| Saved website passwords | Optional. Includes Summit's saved website logins. A conflict between different passwords for the same account asks which to keep. Only the account label is displayed. |
+| Eligible Summit passkeys | Optional. Enable before registering a new Summit software passkey. A successful, verified upload marks it backed up. |
+
+Local paths, cookies, active sessions, open tabs, permission grants,
+certificate exceptions, proxies and their passwords, VPN credentials,
+payment cards, extension data and developer access stay local. A setting
+such as **Offer to save passwords** can sync as a preference without the
+passwords themselves.
+
+On air/OS, Haiku and Linux, website sign-ins use the OS user's Summit
+keyrings. These categories are offered only for the default profile, so a
+secondary profile cannot silently pick up the same keyring. Approve any
+system password store prompt and unlock the local store before syncing.
+Haiku can ask separately to read an entry, list saved passwords and list
+passkeys. If Sync keeps waiting for the password store after you return to
+Summit, check behind its windows for another **Application keyring access**
+prompt. Approve only requests from the installed copy of Summit.
+
+On Android each [browser profile](android.md) has its own connection, form
+history and [Android Keystore](https://developer.android.com/privacy-and-security/keystore)
+key for saved sign-ins. Container tabs share their profile's sign-ins.
+Anyone who can switch profiles on an unlocked phone can access local
+browser data. Use separate Android users for different people.
+Windows uses [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
+for the current user. The account is separate from each local sign-in
+store. A locked or unreadable store stops the transfer.
+
+[WebAuthn backup eligibility](https://www.w3.org/TR/webauthn-3/#sctn-credential-backup)
+is fixed when a credential is created. Existing single-device credentials,
+external security keys and passkeys owned by other managers stay where they
+were created. The passkey switch requires a compatible Summit engine.
+Locking or pausing Sync disables backup eligibility for *new* registrations.
+Signing in on another device still requires that device's passkey prompt.
+Sites requiring user verification need a supported local verification method.
+
+## Manage the vault
+
+- **Unlock** after restarting Summit. The saved provider session is encrypted
+  on this device. Unlocking an active vault also checks for changes.
+- **Sync now** runs a transfer immediately. Automatic sync is on by default
+  every 15 minutes while Summit is running and unlocked. This is not an
+  Android background service. Use **Apply changes** after editing choices.
+  If Summit cannot save the new choices it pauses for that session. Check
+  available space and apply them again before restarting.
+- **Pause sync** stops transfers on this device until **Resume sync**.
+  **Lock** drops the active connection keys from memory. Neither action
+  locks the local browser profile.
+- **Disconnect** asks for confirmation, forgets the encrypted connection
+  on this device and leaves the local browser data and the drive intact.
+  Revoke provider access separately in the storage account if needed.
+- To stop sharing, move the data you want to keep into a new vault with
+  fresh credentials and restrict access to the old storage. There is no
+  remote wipe of previously downloaded data or in-place password reset.
+- **Choose a saved password** resolves a conflict. Keep this device's
+  password or, when there is one alternative, keep the other password.
+  For several alternatives, open Sync on the device with the desired
+  password. You can turn off password sync to continue with other data.
+- Deleting a synced item propagates its deletion. Turning off a category
+  leaves existing data on the drive. Keep independent backups. If the
+  vault goes missing or appears older than this device remembers, restore
+  it from the provider's backups before trying again. A failed join
+  never creates a replacement vault.
+
+## Implementation and rollout plan
+
+1. **Model setup after Cloud Storage.** The [air/OS preferences](https://github.com/airos-works/haiku/blob/master/docs/airos/CLOUD-STORAGE.md)
+   use a provider picker, provider-specific fields and an account view with
+   status and actions. The provider definitions live in
+   `src/servers/cloud_storage/Providers.cpp` in the OS source tree.
+   Summit shares the page descriptions and actions in
+   [SyncPanel](../src/core/SyncPanel.cpp). Each shell renders native
+   controls. No website receives the vault password.
+2. **Isolate the transport.** [summit-rclone](../src/rclone/main.go)
+   links the [pinned air/OS fork](https://github.com/airos-works/rclone/tree/91f986410172c439059ee64a320467651c95ba6d).
+   One helper per transfer exchanges requests on private pipes. It uses
+   in-memory provider configuration, independent of the user's rclone
+   profiles. It receives a vault locator and encrypted objects. Provider
+   sessions stay in the local encrypted account. Proton's one-time code,
+   original password and optional mailbox password are not kept.
+   WebDAV needs the server password for future requests.
+3. **Encrypt before uploading.** Objects live in
+   `Summit Sync/v1/<locator>/`. The locator is a domain-separated SHA-256
+   digest of the exact UTF-8 username. A drive user can guess common
+   usernames and compare their digests. Choose an opaque username for
+   more privacy. The password supplies the secret. [SyncVault](../src/core/SyncVault.cpp)
+   derives separate cloud and device keys with independent random salts,
+   [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html#section-4)
+   (64 MiB, three passes, four lanes) and separate contexts. AES-256-GCM
+   authenticates each object with a fresh nonce and binds it to its vault,
+   purpose and name. The `vault` header has magic `SSV1`, a salt and an
+   encrypted check value. The device's `sync-account.bin` uses `SSP1`
+   and holds its own session, device ID, choices and checkpoint. Never
+   copy it between devices.
+4. **Merge live data.** [CloudSync](../src/core/CloudSync.cpp) takes a
+   snapshot on the profile thread, works off-thread, then verifies that
+   affected data is still current before applying it. Each device
+   publishes unique encrypted revisions. Version vectors distinguish
+   concurrent work from earlier revisions. Retained deletion records
+   prevent a stale offline device from resurrecting an unchanged item.
+   The writer reads back new objects before retiring superseded ones.
+   Profile saves have a receipt for recovery after interruption. Concurrent
+   edits to different items merge. For the same item, the merge code uses
+   category-specific rules and deterministic ordering. It cannot combine
+   two different edits to the same text into a new value.
+5. **Verify each port.** Use the checks below with disposable accounts.
+   Release checks include the packaged helper, provider consent and
+   cancellation, restart and offline recovery, cross-platform passkey
+   assertions and two independent vaults on one drive.
+
+The provider sees object counts, timing, sizes and revision names.
+Someone with write access can delete or replay encrypted data. An existing
+device checks continuity against its last successful sync. A new device
+cannot detect a complete rollback to a previously valid copy. A single
+encrypted revision is limited to 32 MiB. Sync stops on an unreadable
+object, inconsistent versions, a profile limit or an oversized transfer.
+Large histories or long-lived deletion records can reach these limits.
+
+## Build and test
+
+Use Go 1.26 or newer, the package's OpenSSL with Argon2id support, and the
+normal Summit build prerequisites. The helper script uses a pinned Git
+archive, `go.sum` and the fork's vendoring patches. `SUMMIT_GO` selects
+the toolchain, `SUMMIT_RCLONE_CACHE` the cache. For Haiku, use the air/OS
+Go toolchain on Linux and stage both the executable and its generated
+`.notices.txt` file. The PIE linker overlay is confined to the build.
+
+```sh
+SUMMIT_SYNC_TESTS=1 tools/sync/build-rclone.sh linux x86_64 "$PWD/build-sync/summit-rclone"
+cmake -S . -B build-sync/host -DSUMMIT_SYNC_BIN="$PWD/build-sync"
+cmake --build build-sync/host
+ctest --test-dir build-sync/host -R 'summit_sync_|summit_saved_details' --output-on-failure
+```
+
+The service test starts a disposable loopback WebDAV drive and uses the
+same helper as a release. It exercises joining, independent household
+vaults, cancellations, retries, lost acknowledgements, offline edits,
+password conflicts, interrupted writes, damaged objects and deletions.
+The format and merge tests use synthetic data.
+
+For manual browser tests, use [details.html](../tests/sync/details.html)
+on localhost and [relying_party.py](../tests/sync/relying_party.py).
+Forward the same test server and use the same origin on both devices.
+Register a new passkey with sync enabled. Check `BE=1 BS=0` on creation,
+sync both devices, then sign in on the second. Check the signature and
+`BE=1 BS=1`. Repeat in the opposite direction and verify that a private
+window and a separate vault do not acquire the first device's data.
+Use disposable storage accounts to test live consent, expired tokens
+and two-factor authentication before a provider release.

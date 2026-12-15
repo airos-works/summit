@@ -22,6 +22,20 @@ extensions, cookies and website data, and its own windows.
 The profile Summit always had is the default one, named "Personal"; nothing is
 migrated.
 
+## Sync a profile
+
+Use **Preferences › Sync** in a normal window of the profile to connect
+it to an [encrypted vault on your own storage](sync.md). Each profile
+connects independently and remembers its choices in an encrypted
+`sync-account.bin`. Set up each device through Summit. Copying this
+file would give two devices the same sync identity.
+
+On air/OS and Haiku the OS user's Summit keyrings are shared across
+profiles, so only the default profile offers password and passkey sync.
+For different household members, use separate OS accounts where available
+or separate devices. A profile on a computer someone else can use does
+not protect downloaded browser data from that person.
+
 ## How it works
 
 - A profile is a profile folder, what `--profile` names. The default profile's

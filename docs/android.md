@@ -77,6 +77,7 @@ tools/android/build-deps.sh x86_64        # once (~1-2 h): GLib, libsoup, GStrea
 tools/android/build-engine.sh x86_64      # the engine (incremental); installs into the cerbero prefix
 tools/android/stage-engine.py x86_64      # copies what the engine loads into android/wpeview
 tools/android/build-tor.sh x86_64         # tor and lyrebird for Tor tabs (docs/tor-windows.md); needs Go
+tools/android/build-sync.sh x86_64        # the private rclone helper and notices, with Go 1.26+
 cd android && ./gradlew :app:assembleDebug   # app/build/outputs/apk/debug/app-x86_64-debug.apk
 ```
 
@@ -380,10 +381,15 @@ profile format matches the compiler's.
   the page's TLS state (`WebPage.getTLSInfo`, `webkit_web_view_get_tls_info`),
   not from the address: an http page or a certificate problem shows a warning,
   and tapping the lock or warning shows the connection and its certificates.
-- **Settings**: *Secure connections first* switches WebKit's HTTPS-First per
-  page (`HTTPSByDefault` feature). Summit keeps no passwords of its own on
-  Android, so there is no *Save passwords* switch: the device's autofill
-  service does (below), and Android's *Autofill service* setting turns it off.
+- **Settings**. *Secure connections first* switches WebKit's HTTPS-First
+  per page (`HTTPSByDefault` feature).
+- **[Summit Sync](sync.md)** connects to a vault on your own drive.
+  Select website passwords or form details to use Summit's own save and
+  fill prompts in normal tabs. **Saved sign-ins** lets you review and
+  remove Summit logins and passkeys. Locally saved sign-ins use Android
+  Keystore. The sync password unlocks the encrypted connection after a
+  restart. Android Autofill remains a separate service. Its credentials
+  are outside the vault.
 - **Saved passwords: Android's Autofill framework** (#487), as Chrome (131 and
   later, "Autofill using another service") and GeckoView do: 1Password,
   Bitwarden, Google Password Manager or any other autofill service the person
@@ -415,8 +421,10 @@ profile format matches the compiler's.
   the api36 emulator with `tests/android-autofill` (a test autofill service
   that logs the structures and fills fixed values, and test pages with a
   cross-origin frame, a frame without a form, a window opened by script and a
-  script-only sign-in). Passkeys (WebAuthn through Credential Manager) are not
-  done: see #487.
+  script-only sign-in). Summit's WebAuthn provider can create and use
+  Summit software passkeys. Enable passkey sync before registration to
+  make them eligible for backup. Integrating Android Credential Manager
+  is separate work (#487).
 - **Containers and profiles** (#548). In the page menu choose **New
   Container Tab…**, or hold a link and choose **Open in container…**.
   Personal, Work, Banking and Shopping each have their own cookies, storage,
@@ -434,7 +442,10 @@ profile format matches the compiler's.
     lifetime of the process so pending writes always go to the same place.
     The default profile retains its existing paths. Other profiles use
     `files/profile/Profiles/<id>`, with a separate Android data directory,
-    cache, extensions and preferences. The shared `BrowserProfiles` registry
+    cache, extensions and preferences. Each profile also has its own Sync
+    connection, form history and Android Keystore key for Summit sign-ins.
+    Container tabs share their profile's sync choices and sign-ins.
+    The shared `BrowserProfiles` registry
     supplies the identifiers. Android downloads published to the system's
     Downloads folder and device permissions remain shared.
   - For a manual test, write different persistent cookies and local storage

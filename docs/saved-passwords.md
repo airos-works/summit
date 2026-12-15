@@ -3,6 +3,15 @@
 Issues #67, #149, #111 (saving), #420 (encryption at rest), #421 (asking for
 the user), #423 (password health).
 
+## Using a personal drive
+
+[Summit Sync](sync.md) offers separate switches for saved website
+passwords and eligible Summit passkeys. Both start off. Payment cards
+stay local. The sync password protects the vault on the drive. The
+primary password described below protects secrets on air/OS or Haiku.
+Unlocking one does not unlock the other. Choosing to share a sync vault
+also shares any saved sign-ins it contains.
+
 ## Where they are
 
 Summit keeps saved passwords, payment card numbers and its passkeys' private
@@ -41,6 +50,20 @@ login password to derive it from, do not exist on air/OS yet.
 
 Older Summit versions cannot read sealed records (they would fill
 `summit-sealed:…`): going back to one needs the passwords exported first.
+
+## Syncing sign-ins
+
+[Summit Sync](sync.md) can back up saved website logins and eligible Summit
+passkeys to your own drive. Both options start off. On air/OS, Haiku and
+Linux they are available in the default profile, which uses the OS user's
+shared keyrings. Unlock the local password store to sync sign-ins.
+Payment cards and proxy passwords stay local.
+
+Use a separate sync password. It protects the copy on the drive and the
+local connection settings. The primary password continues to protect the
+local key store. Neither password can reset the other. To share storage
+with another person while keeping logins private, use different sync
+usernames and passwords. A shared vault grants access to all its sign-ins.
 
 ## Asking for the user (#421)
 

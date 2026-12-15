@@ -71,6 +71,12 @@ message in the middle of the window.
 
 ## Settings
 
+**Sync** in a normal window opens [Summit Sync](sync.md) inside Settings.
+Select storage, create or join a vault and choose the categories to sync.
+Google approval opens in a normal tab. Return to Sync to check the result
+or cancel. Back returns to Settings, and Done returns to the web page.
+Leaving the form clears any passwords you typed.
+
 **Settings** in the share sheet opens a table like the iPhone's: Search
 Engine and Autoplay (each a list with a check mark), Home Page and **Use
 This Page as Home Page**, ON/OFF switches for reopening tabs at start,

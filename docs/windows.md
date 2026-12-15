@@ -53,6 +53,14 @@ that directory. Quit Summit before uninstalling.
 * Ctrl+Shift+N opens a private window with a separate, ephemeral data store.
   Closing the last private window discards that store. Files you download
   and bookmarks you deliberately add remain on disk.
+* **Settings → Summit Sync** connects your normal profile to an
+  [encrypted vault on your drive](sync.md). You can opt in to addresses,
+  form history, website passwords and eligible Summit passkeys. Unlock
+  sync and reload the page to use saved details. Use **Saved sign-ins**
+  to review account names or remove an entry. Windows protects sign-ins
+  for your user with DPAPI. Passkey requests requiring local user
+  verification need Windows Hello. Hardware keys and credentials from
+  other managers stay outside Summit Sync.
 * **Block ads and trackers** switches between standard and aggressive rules.
   **Compatibility (user agent)** offers the shared presets for sites that
   gate access on the browser name. This changes how the browser identifies
@@ -62,7 +70,7 @@ This is a native Win32 shell around the same pinned WebKit revision as the
 other Summit builds. It shares profile handling, address parsing, search,
 history, bookmarks, filter lists, update verification and other browser
 logic in [src/core](../src/core). Features in the main README describe the
-other ports too. In particular, extension management, password filling,
+other ports too. In particular, extension management,
 Tor integration, WebRTC calls, the WebCodecs API and protected video
 requiring a DRM module are unavailable in this preview.
 
@@ -82,7 +90,8 @@ cache. A full parallel build needs tens of GiB of RAM. Reduce
 runtime and Windows SDK. Review the applicable Microsoft license terms
 before using it. Keep the SDK and toolchain on the build host.
 
-On the x86-64 Ubuntu builder, the host dependencies include
+Install Go 1.26 or newer for the sync helper. Point `SUMMIT_GO` at the
+Go executable if needed. On the x86-64 Ubuntu builder, the host dependencies include
 
 ```sh
 sudo apt-get install build-essential git curl rsync zip unzip tar xz-utils \
@@ -101,8 +110,8 @@ and attempt. Each build performs these steps.
 1. Run the host tests for history, release signatures and update selection. Apply
    [the shared engine patch](../engine/patches/0001-haiku-port.patch)
    to the [pinned upstream](../engine/sources.lock.json), then apply
-   [the Windows overlay](../engine/windows/port.patch). The overlay
-   leaves the air/OS, Haiku, Linux and Android builds untouched.
+   [the Windows overlay](../engine/windows/port.patch) and
+   [the Win32 bindings for saved details and passkeys](../engine/windows/sync.patch).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL
@@ -115,12 +124,13 @@ and attempt. Each build performs these steps.
    and ANGLE. The build uses mimalloc and commits pages of libpas's
    compact heap on demand. It retains output directories and source timestamps
    for incremental rebuilds. The engine lock is released before packaging.
-4. Build the native shell, launcher, updater and Windows diagnostics.
+4. Build the native shell, launcher, updater, rclone helper and diagnostics.
    Stage the transitive x64 DLL imports, WebKit resources, filter lists
    and notices. A missing non-system DLL fails the build. NSIS creates
    one compressed offline installer.
 5. On a GitHub-hosted Windows runner, verify the checksum, install the
-   artifact and run the native tests against the installed DLLs. Launch
+   artifact and run the native tests against the installed DLLs. Exercise
+   the installed sync helper on a disposable loopback WebDAV server. Launch
    Summit twice on a loopback page that checks layout, canvas, WebAssembly
    and persistence across restarts with software graphics. Play the same
    H.264 clip as a file and via Media Source and sample the decoded colour
@@ -188,8 +198,8 @@ Run `tests/windows/publication.sh` to check rollover, rollback protection
 and installer retention with a local temporary key and simulated releases.
 
 To run the CI installation test manually, copy the build output (including
-the Tests directory) and tests/windows to a clean Windows test account with
-Python 3 on the path. In PowerShell run
+the Tests directory), `tests/windows` and `tests/sync/run.py` to a clean
+Windows test account with Python 3 on the path. In PowerShell run
 `./tests/windows/Install.ps1 -BuildDirectory C:\build -Version 0.1.0.1`,
 substituting the build's actual path and version. The test leaves its user
 profile in place and refuses to replace an existing installation or profile.

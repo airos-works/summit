@@ -51,16 +51,18 @@ What the authenticator does:
   `NotSupportedError`. The credential ID is 16 random bytes. Signatures are DER,
   over `authenticatorData || SHA-256(clientDataJSON)`.
 - **Attestation** is always `"none"`, with a zero AAGUID.
-- **Authenticator data.** The RP ID hash, then the flags: UP always, UV only
-  when a finger verified the user (below), AT on creation; BE and BS are clear, because the passkey never leaves this
-  computer. The signature counter is always 0, as for synced passkeys (a
-  counter that never moves tells the site not to rely on it).
-- **User verification** is the user's fingerprint where the computer has
-  a reader that knows one (air/OS, below): only then is the UV flag set (#422).
-  Elsewhere the user's confirmation in the browser's own sheet, or the choice
+- **Authenticator data.** The RP ID hash is followed by the flags. UP is
+  set after confirmation, UV only after successful user verification and
+  AT at creation. BE is fixed at registration. It is set for new Summit
+  software passkeys created with passkey sync active. BS starts clear
+  and is set after a verified backup or import through [Summit Sync](sync.md).
+  The signature counter stays at 0.
+- **User verification** on air/OS uses an enrolled fingerprint (#422).
+  Android and Windows use their own system prompts, described below.
+  The user's confirmation in the browser's own sheet, or the choice
   of a passkey in its autofill list, neither of which a page can draw or
   click, is the user's presence (UP) only, as a click proves nobody's
-  identity. Without a known finger, `isUserVerifyingPlatformAuthenticatorAvailable()`
+  identity. Without a local verification method, `isUserVerifyingPlatformAuthenticatorAvailable()`
   and the `userVerifyingPlatformAuthenticator` capability are false, and a
   request with `userVerification: "required"` gets no passkey of Summit's (a
   security key may still answer it, verifying with its PIN; without one it
@@ -312,16 +314,21 @@ Summit binary). Reading always lists the keyring rather than fetching one key,
 so that using passkeys needs one approval, not two.
 
 **Preferences › Browsing › Passwords** lists Summit's passkeys with the saved
-passwords ("*account* — passkey"); Show says what it is, and Remove deletes
-it. The private key is never shown or exported.
+passwords ("*account* — passkey"). Show identifies the passkey and Remove
+deletes it. There is no command to show or export the private key.
+Removing a synced passkey also removes it from the other devices when
+they next sync passkeys.
 
 ### Security model
 
-- Private keys and PRF secrets exist only in the key store and, briefly, in
-  the browser process while a key is made or a signature or PRF output
-  computed; those copies are cleared (`OPENSSL_cleanse`). Web processes never
-  see them: they get the public key, the attestation, signatures and PRF
-  outputs.
+- The browser handles private keys and PRF secrets when creating or using
+  a passkey. Web processes receive the public key, attestation, signatures
+  and PRF outputs. They never receive the private key or PRF secret.
+- With [Summit Sync](sync.md) enabled for passkeys, the browser can also
+  read, merge and encrypt eligible credentials for backup. The encrypted
+  copy includes the private key, PRF secret and large blob. Anyone who
+  has access to that vault can use its passkeys on a second device.
+  Existing device-bound credentials remain local.
 - At rest they are sealed (#420): the engine hands the private key, PRF
   secret and large blob to the browser's sealer (`BWebKitSetSecretSealer`),
   which encrypts them with the vault key that also protects saved passwords
@@ -575,6 +582,24 @@ GLib coordinators. What differs is underneath:
 Preferences › Privacy › Passwords lists the passkeys with the saved
 passwords ("Passkey: *account*", Remove).
 
+## On Android and Windows
+
+Summit's software authenticator uses the same credential format on both
+systems. The browser stores local sign-ins through
+[`LocalSignIns`](../src/core/LocalSignIns.cpp). Android protects the
+encryption key with Android Keystore. Windows uses DPAPI for the current
+user. **Saved sign-ins** lists the accounts and lets you remove them.
+
+Android shows the site and account in a native dialog and requests
+system verification when a secure screen lock is configured. Windows
+uses Windows Hello when available. The authenticator only reports UV
+when the system verified the user. A sync password cannot satisfy a site's
+user verification requirement.
+
+The backup option applies to new Summit passkeys. Credentials managed
+by Android Credential Manager, Windows Hello or another password manager
+stay with that provider.
+
 ## Status (September 20, 2026)
 
 Verified on `bundle-dxx4tx8e`:
@@ -640,8 +665,10 @@ answers come from Summit's own coordinator when no extension is installed; with
 - Autofill is offered only in fields marked `autocomplete="… webauthn"`; the
   list is not part of the saved-password list of the same field, which still
   shows its own.
-- Passkeys are not synced and cannot be exported; removing Summit's key store
-  data removes them. Hybrid sign-in with a phone (caBLE/QR) is not offered.
+- Existing single-device passkeys and external hardware credentials stay
+  on their original authenticators. Summit Sync can back up eligible
+  Summit passkeys in a password-encrypted vault. There is no general
+  passkey export or hybrid sign-in with a phone (caBLE/QR).
 - `create()` in a frame of another origin is declined (Level 3's
   `publickey-credentials-create` policy is not implemented in WebCore).
 - The related-origins list is fetched without Summit's proxy settings, and

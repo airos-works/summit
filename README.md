@@ -157,6 +157,12 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   after a lost connection.
 - [Browser profiles](docs/browser-profiles.md), each with its own windows,
   history, bookmarks, extensions and website data.
+- [Summit Sync](docs/sync.md) keeps a profile up to date across devices
+  using an encrypted vault on your Google Drive, Proton Drive, WebDAV
+  server or Nextcloud. Use separate sync usernames and passwords for
+  private vaults on one shared drive. Choose what travels, including
+  bookmarks, preferences, history, form details, website passwords and
+  eligible Summit passkeys.
 - [Bookmarks in folders](docs/bookmarks.md), on the bookmarks bar (folders open
   as menus, drag to reorder or drop tabs) and in the Bookmarks menu, edited on
   the Bookmarks tab or from the star; import from WebPositive, Firefox

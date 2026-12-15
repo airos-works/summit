@@ -9,7 +9,7 @@ in their profile across restarts (the latest 25, excluding private windows), as 
 | `getRecentlyClosed({maxResults?})` | Session objects, newest first: `{lastModified, tab}` or `{lastModified, window: {tabs}}` (a window closed with one tab counts as a tab) |
 | `restore(sessionId?)` | reopens that session (default: the newest) in the front window, or a new window for a window; returns the reopened tab or window with its live IDs |
 | `forgetClosedTab(windowId, sessionId)`, `forgetClosedWindow(sessionId)` | Firefox's: drops it |
-| `getDevices()` | `[]`: Summit does not sync |
+| `getDevices()` | `[]` because [Summit Sync](sync.md) leaves tabs and sessions on each device |
 | `setTabValue`/`getTabValue`/`removeTabValue`, `setWindowValue`/... | Firefox's; kept with the session across restarts (#384) |
 | `onChanged` | a tab or window closed, restored or forgotten (Reopen Closed Tab too) |
 

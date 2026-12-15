@@ -862,6 +862,12 @@ and a valid profile (`tabs`, `bookmarks`, `history`).
 
 ## Profiles
 
+To use [Summit Sync](sync.md) with your own cloud storage, open
+**Preferences → Sync** on GNOME or **Settings → Configure Summit → Sync**
+on KDE. The Secret Service keyring is shared by the
+OS user, so only the default browser profile offers password and passkey
+sync. Unlock the keyring when the desktop asks for it.
+
 Browser profiles (#157) work as they do on air/OS. Each profile has its own
 settings, history, bookmarks, reading list, extensions, cookies and website
 data.
@@ -1549,6 +1555,7 @@ tools/linux/run.sh tools/linux/build-deps.sh x86_64      # ICU, OpenSSL, ngtcp2,
 tools/linux/run.sh tools/linux/build-deps.sh arm64
 tools/linux/run.sh tools/linux/build-engine.sh x86_64    # WPE WebKit with -DSUMMIT_LINUX=ON, into /opt/summit
 tools/linux/run.sh tools/linux/build-app.sh x86_64       # summit-gnome and summit-kde
+tools/linux/build-sync.sh x86_64                         # private rclone helper, host Go 1.26+
 tools/linux/run.sh tools/linux/package.sh x86_64         # .deb and .rpm into $SUMMIT_LINUX_ROOT/packages
 ```
 

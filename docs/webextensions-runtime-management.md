@@ -86,6 +86,6 @@ requestUpdateCheck is always `no_update` there).
 
 ## storage.sync
 
-`storage.sync` is a second local database: nothing syncs between computers
-(Summit has no account), and the write-rate limits
-(`MAX_WRITE_OPERATIONS_PER_HOUR` / `_PER_MINUTE`) are not enforced.
+`storage.sync` is a second local database. [Summit Sync](sync.md) excludes
+extension storage. The write-rate limits (`MAX_WRITE_OPERATIONS_PER_HOUR`
+and `_PER_MINUTE`) are not enforced.
