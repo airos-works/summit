@@ -109,6 +109,7 @@ public:
 
 private:
     struct State {
+        bool localOnly = false;
         // Bumped by each load: answers for an earlier page are dropped.
         uint64_t generation = 0;
         uint64_t request = 0;
@@ -128,7 +129,7 @@ private:
     void probe(Tab&, bool manual);
     void script(Tab&, const char* action, const std::string& expression, bool library = false);
     void scriptResult(Tab&, State&, const std::string& action, const std::string& text, bool failed);
-    void start(Tab&);
+    void start(Tab&, bool localOnly = false);
     void restore(Tab&);
     void cancel(Tab&, bool invalidated);
     void prepare(Tab&);
@@ -148,7 +149,7 @@ private:
     void finishText(const std::string& translation, const std::string& error);
 
     // The translator: the hidden page, its downloads, its answers.
-    uint64_t prepareModels(const std::vector<summit::TranslationModel>& route);
+    uint64_t prepareModels(const std::vector<summit::TranslationModel>& route, bool localOnly = false);
     void cancelTranslator();
     void startView();
     void configure();

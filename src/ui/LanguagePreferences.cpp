@@ -22,7 +22,7 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kTargetChosen = 'lpta', kOfferToggled = 'lpof', kRuleSelected = 'lprs', kAddRule = 'lpar',
+constexpr uint32 kTargetChosen = 'lpta', kOfferToggled = 'lpof', kAutoBlendIn = 'lpbi', kRuleSelected = 'lprs', kAddRule = 'lpar',
     kRemoveRule = 'lprr', kPackSelected = 'lpps', kDownloadPack = 'lpdp', kRemovePack = 'lprp';
 
 BStringView* Title(const char* name, const char* text)
@@ -88,6 +88,8 @@ LanguagePreferences::LanguagePreferences(std::shared_ptr<SharedProfile> profile)
     }
     fTarget = new BMenuField("translation-target", "Translate pages and text into:", targets);
     fOffer = new BCheckBox("translation-offer", "Offer to translate pages in other languages", new BMessage(kOfferToggled));
+    fAutoBlendIn = new BCheckBox("translation-blend", "Translate automatically with downloaded languages when Blend in is on",
+        new BMessage(kAutoBlendIn));
     fRules = new BListView("translation-rules");
     fRules->SetSelectionMessage(new BMessage(kRuleSelected));
     auto* rulesScroll = new BScrollView("translation-rules-scroll", fRules, 0, false, true);
@@ -108,7 +110,8 @@ LanguagePreferences::LanguagePreferences(std::shared_ptr<SharedProfile> profile)
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fTarget)
             .Add(fOffer)
-            .Add(Hint("translation-hint", "Pages and text are translated on this computer: no text leaves it, private windows included."))
+            .Add(fAutoBlendIn)
+            .Add(Hint("translation-hint", "Translation runs on this computer. Use the Translate button to show the original or exclude a site."))
         .End()
         .AddStrut(6)
         .Add(Title("rules-title", "Rules"))
@@ -140,7 +143,7 @@ LanguagePreferences::~LanguagePreferences() = default;
 void LanguagePreferences::AttachedToWindow()
 {
     BGroupView::AttachedToWindow();
-    for (const char* name : {"translation-offer", "remove-rule", "download-pack", "remove-pack"})
+    for (const char* name : {"translation-offer", "translation-blend", "remove-rule", "download-pack", "remove-pack"})
         if (auto* control = dynamic_cast<BControl*>(FindView(name))) control->SetTarget(this);
     fTarget->Menu()->SetTargetForItems(this);
     fRules->SetTarget(this);
@@ -170,6 +173,7 @@ void LanguagePreferences::ShowSettings()
             menu->ItemAt(i)->SetMarked(preferences.target == code);
     }
     fOffer->SetValue(preferences.offer ? B_CONTROL_ON : B_CONTROL_OFF);
+    fAutoBlendIn->SetValue(preferences.autoBlendIn ? B_CONTROL_ON : B_CONTROL_OFF);
     std::vector<Rule> rules;
     for (const auto& code : preferences.always) rules.push_back({"always", code});
     for (const auto& code : preferences.never) rules.push_back({"never", code});
@@ -239,6 +243,11 @@ void LanguagePreferences::MessageReceived(BMessage* message)
     case kOfferToggled: {
         const bool offer = fOffer->Value() == B_CONTROL_ON;
         change([&](TranslationPreferences& preferences) { return std::exchange(preferences.offer, offer) != offer; });
+        break;
+    }
+    case kAutoBlendIn: {
+        const bool on = fAutoBlendIn->Value() == B_CONTROL_ON;
+        change([&](TranslationPreferences& preferences) { return std::exchange(preferences.autoBlendIn, on) != on; });
         break;
     }
     case kAddRule: {

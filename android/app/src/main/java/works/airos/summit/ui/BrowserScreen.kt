@@ -207,6 +207,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                       onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
                     if (wide && !vertical) TabStrip(browser)
                     Progress(tab)
+                    if (tab != null && !editing && browser.pickingElement !== tab) TranslationBar(browser, tab)
                   }
                 }
               },
@@ -962,6 +963,7 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
       browser.startFind()
       onDismiss()
     }
+    TranslationActions(browser, tab, onDismiss)
     SheetAction(if (tab.desktopSite) "Request Mobile Site" else "Request Desktop Site") {
       tab.desktopSite = !tab.desktopSite
       browser.applySettings(tab)

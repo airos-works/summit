@@ -445,6 +445,13 @@ profile format matches the compiler's.
   and the user's desktop-site choice. Protected pages already limit
   reported WebGL capabilities and hide the renderer extension.
   Tor tabs always report UTC and US English.
+  - **Translate pages automatically** (#521) is a separate opt-in.
+    [Page translation](page-translation.md#automatic-translation-with-blend-in-521)
+    uses the app language, the shared CLD2 detector and local Bergamot models.
+    The page menu can translate manually, restore the original or exclude
+    a site. Review the size before downloading language files from Mozilla.
+    They persist on the device even if downloaded from a private tab.
+    A website can observe changes to its text.
   - **Match VPN time zone** is a separate opt-in. When a VPN such as
     Proton VPN is active for Summit, the app asks
     [Proton's location service](https://github.com/ProtonVPN/android-app/blob/master/app/src/main/java/com/protonvpn/android/api/ProtonVPNRetrofit.kt)

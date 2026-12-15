@@ -455,6 +455,7 @@ public:
             JNI::NativeMethod<void(jlong, jlong, jboolean, jstring)>(
                 "nativeScriptDialogAnswer", nativeScriptDialogAnswer),
             JNI::NativeMethod<jboolean(jlong, jstring, jstring, jstring, jboolean)>("nativeAddWorldScript", nativeAddWorldScript),
+            JNI::NativeMethod<jstring(jlong, jstring, jstring)>("nativeTranslationOrigin", nativeTranslationOrigin),
             JNI::NativeMethod<void(jlong, jlong, jstring)>("nativeScriptMessageReply", nativeScriptMessageReply),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
@@ -627,6 +628,7 @@ private:
         JNIWebKitWebViewSnapshotCallbackHolder callbackHolder);
     static void nativeScriptDialogAnswer(
         JNIEnv*, jobject, jlong nativePtr, jlong dialogId, jboolean confirm, jstring text);
+    static jstring nativeTranslationOrigin(JNIEnv*, jobject, jlong nativePtr, jstring directory, jstring modelHashes);
     static jboolean nativeAddWorldScript(
         JNIEnv*, jobject, jlong nativePtr, jstring world, jstring name, jstring script, jboolean allFrames);
     static gboolean onScriptMessage(
@@ -2551,6 +2553,83 @@ struct ScriptMessageHandler {
     std::string name;
 };
 } // namespace
+
+// As on Linux, the hidden translator gets a fresh origin and a short list
+// of local resources. No file: access or HTTP server. The caller supplies
+// only model hashes from the bundled registry, after checking the files.
+struct TranslationOrigin {
+    std::string origin, directory, hashes;
+};
+
+static void translationResource(WebKitURISchemeRequest* request, gpointer)
+{
+    auto* view = webkit_uri_scheme_request_get_web_view(request);
+    auto* source = view ? static_cast<TranslationOrigin*>(g_object_get_data(G_OBJECT(view), "summit-translation")) : nullptr;
+    const std::string url = webkit_uri_scheme_request_get_uri(request);
+    auto refuse = [&] {
+        g_autoptr(GError) error = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Translation resource unavailable.");
+        webkit_uri_scheme_request_finish_error(request, error);
+    };
+    if (!source || url.compare(0, source->origin.size(), source->origin))
+        return refuse();
+    const auto path = url.substr(source->origin.size());
+    const char* mime = "application/octet-stream";
+    g_autoptr(GInputStream) input = nullptr;
+    gint64 size = 0;
+    if (path == "index.html") {
+        static constexpr char html[] = "<!doctype html><meta charset=utf-8><title>Local translation</title>";
+        size = sizeof(html) - 1;
+        mime = "text/html; charset=utf-8";
+        input = g_memory_input_stream_new_from_data(html, size, nullptr);
+    } else {
+        if (path == "bergamot/translator-worker.js" || path == "bergamot/bergamot-translator-worker.js")
+            mime = "text/javascript";
+        else if (path == "bergamot/bergamot-translator-worker.wasm")
+            mime = "application/wasm";
+        else if (path.size() != 71 || path.compare(0, 7, "models/")
+            || path.find_first_not_of("0123456789abcdef", 7) != std::string::npos
+            || source->hashes.find(" " + path.substr(7) + " ") == std::string::npos)
+            return refuse();
+        g_autoptr(GFile) file = g_file_new_for_path((source->directory + "/" + path).c_str());
+        g_autoptr(GFileInfo) info = g_file_query_info(file, G_FILE_ATTRIBUTE_STANDARD_SIZE, G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
+        if (!info || !(size = g_file_info_get_size(info)))
+            return refuse();
+        input = G_INPUT_STREAM(g_file_read(file, nullptr, nullptr));
+        if (!input)
+            return refuse();
+    }
+    auto* response = webkit_uri_scheme_response_new(input, size);
+    webkit_uri_scheme_response_set_content_type(response, mime);
+    auto* headers = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+    soup_message_headers_append(headers, "Content-Type", mime);
+    soup_message_headers_append(headers, "Cache-Control", "no-store");
+    soup_message_headers_append(headers, "Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+        "worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'");
+    webkit_uri_scheme_response_set_http_headers(response, headers);
+    webkit_uri_scheme_request_finish_with_response(request, response);
+    g_object_unref(response);
+}
+
+jstring JNIWebKitWebViewCache::nativeTranslationOrigin(JNIEnv* env, jobject, jlong nativePtr, jstring directory, jstring hashes)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    auto* view = bridge ? bridge->m_webView : nullptr;
+    if (!view || !webkit_network_session_is_ephemeral(webkit_web_view_get_network_session(view)))
+        return nullptr;
+    auto* context = webkit_web_view_get_context(view);
+    if (g_object_get_data(G_OBJECT(context), "summit-translation"))
+        return nullptr;
+    g_autofree gchar* nonce = g_uuid_string_random();
+    auto* source = new TranslationOrigin {std::string("summit-translate://") + nonce + "/",
+        JNI::String(directory).getContent().get(), std::string(" ") + JNI::String(hashes).getContent().get() + " "};
+    g_object_set_data_full(G_OBJECT(view), "summit-translation", source, [](gpointer data) { delete static_cast<TranslationOrigin*>(data); });
+    g_object_set_data(G_OBJECT(context), "summit-translation", GINT_TO_POINTER(1));
+    webkit_web_context_register_uri_scheme(context, "summit-translate", translationResource, nullptr, nullptr);
+    auto* security = webkit_web_context_get_security_manager(context);
+    webkit_security_manager_register_uri_scheme_as_secure(security, "summit-translate");
+    webkit_security_manager_register_uri_scheme_as_cors_enabled(security, "summit-translate");
+    return env->NewStringUTF(source->origin.c_str());
+}
 
 jboolean JNIWebKitWebViewCache::nativeAddWorldScript(
     JNIEnv*, jobject, jlong nativePtr, jstring worldName, jstring handlerName, jstring scriptText, jboolean allFrames)

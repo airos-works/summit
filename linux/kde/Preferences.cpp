@@ -479,6 +479,16 @@ QGroupBox* translationGroup(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(offer);
+    auto* automatic = new QCheckBox(QStringLiteral("Translate automatically when Blend in is on"), group);
+    automatic->setChecked(Browser::shared().profile().translation.autoBlendIn);
+    QObject::connect(automatic, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().translation.autoBlendIn = on;
+        Browser::shared().saveSoon();
+    });
+    form->addRow(automatic);
+    auto* hint = new QLabel(QStringLiteral("Uses downloaded languages only. Use the Translate button to show the original or exclude a site."), group);
+    hint->setWordWrap(true);
+    form->addRow(hint);
     return group;
 }
 

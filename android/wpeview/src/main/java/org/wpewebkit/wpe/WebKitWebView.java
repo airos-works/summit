@@ -692,6 +692,11 @@ public final class WebKitWebView {
             nativeScriptDialogAnswer(mNativePtr, dialogId, confirm, text);
     }
 
+    @Nullable
+    public String translationOrigin(@NonNull String directory, @NonNull String modelHashes) {
+        return mNativePtr == 0 ? null : nativeTranslationOrigin(mNativePtr, directory, modelHashes);
+    }
+
     /** Answers a message of a world script ({@link #addWorldScript}): null fails the page's promise. Any thread. */
     public interface ScriptMessageReply {
         void reply(@Nullable String value);
@@ -1038,6 +1043,7 @@ public final class WebKitWebView {
     private native void nativeEvaluateJavascript(long nativePtr, String script, @Nullable String worldName,
                                                  @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);
+    private native String nativeTranslationOrigin(long nativePtr, String directory, String modelHashes);
     private native boolean nativeAddWorldScript(long nativePtr, String world, String name, String script,
                                                 boolean allFrames);
     private native void nativeScriptMessageReply(long nativePtr, long replyId, @Nullable String value);

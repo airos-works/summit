@@ -39,6 +39,7 @@ private:
     std::unique_ptr<PageTranslator> fTranslator;
     BMenuField* fTarget;
     BCheckBox* fOffer;
+    BCheckBox* fAutoBlendIn;
     BListView* fRules;
     BButton* fRemoveRule;
     BListView* fPacks;

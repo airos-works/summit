@@ -297,7 +297,7 @@ uint64 PageTranslator::Download(const std::vector<TranslationModel>& route, cons
     fDownloadOnly = true;
     return job;
 }
-uint64 PageTranslator::Prepare(const std::vector<TranslationModel>& route, const std::filesystem::path& cache)
+uint64 PageTranslator::Prepare(const std::vector<TranslationModel>& route, const std::filesystem::path& cache, bool localOnly)
 {
     Cancel(); ++fJob; fDownloadOnly = false;
     if (route.empty() || route.size() > 2) { Report("error", "This language pair is not available for local translation."); return fJob; }
@@ -307,7 +307,7 @@ uint64 PageTranslator::Prepare(const std::vector<TranslationModel>& route, const
     Report("downloading", "Preparing language files…");
     const auto job = fJob;
     const BMessenger receiver(this);
-    std::thread([work = fWork, receiver, job] {
+    std::thread([work = fWork, receiver, job, localOnly] {
         BMessage result(kCacheReady); result.AddUInt64("job", job);
         try {
             std::filesystem::create_directories(work->cache);
@@ -317,6 +317,8 @@ uint64 PageTranslator::Prepare(const std::vector<TranslationModel>& route, const
                 if (work->cancelled) return;
                 const auto path = work->cache / hash;
                 if (!VerifiedFile(path, model, work->cancelled)) {
+                    if (localOnly)
+                        throw std::runtime_error("The language files need to be downloaded again. Choose Translate to continue.");
                     auto temporary = (work->cache / (hash + ".part-XXXXXX")).string();
                     const int fd = mkstemp(temporary.data());
                     if (fd < 0) throw std::runtime_error("Could not create the language cache file.");
@@ -471,13 +473,7 @@ void PageTranslator::MessageReceived(BMessage* message)
             BWebKitView::ReplyToScriptMessage(token, "", "Unknown translation document."); return;
         }
         BWebKitView::ReplyToScriptMessage(token, "ok");
-        json specification = json::array();
-        for (const auto& model : fWork->route) {
-            json files = json::array();
-            for (const auto& file : model.files) files.push_back({{"part", file.part}, {"sha256", file.sha256}, {"size", file.size}});
-            specification.push_back({{"from", model.from}, {"to", model.to}, {"files", files}, {"config", {{"gemm-precision", model.precision}}}});
-        }
-        const auto script = "return JSON.stringify(await summitTranslator.configure(" + specification.dump() + "));";
+        const auto script = "return JSON.stringify(await summitTranslator.configure(" + TranslationSpecification(fWork->route) + "));";
         fView->EvaluateJavaScript(script.c_str(), BMessenger(this), kConfigure, true);
     } else if (message->what == B_WEBKIT_JAVASCRIPT_RESULT) {
         if (message->HasString("error")) { Cancel(); Report("error", "The local translator could not process this page. Please try again."); return; }

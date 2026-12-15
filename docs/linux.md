@@ -978,6 +978,9 @@ Pages are translated on the computer (#334), with air/OS's translator
   (`DecideTranslation`: never for the site, never or always for the language,
   whether to offer at all). *Translate Page…* (GNOME menu, KDE Tools) asks
   whatever the rules say, or says why it cannot.
+- **Translate automatically when Blend in is on** uses downloaded language
+  files on the selected page. It is off by default. The site and language
+  rules still apply. See [automatic translation](page-translation.md#automatic-translation-with-blend-in-521).
 - Translating downloads the language pair's models once (pinned in
   `models.json`, checked by size and SHA-256, kept in
   `~/.local/share/summit/TranslationModels`, over the profile's network

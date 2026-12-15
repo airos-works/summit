@@ -950,6 +950,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private var watchingNetwork = false
   val vpnTimeZone = VpnTimeZone(context) { reapplyNetwork() }
 
+  internal fun canDownloadTranslation(privateTab: Boolean) = direct(if (privateTab) proxyPrivate else proxyRegular)
+
   private fun direct(extension: String): Boolean {
     val mode = if (extension.isEmpty()) JSONObject(SummitCore.proxySettings()).optString("mode", "system")
       else runCatching { JSONObject(extension).optString("mode") }.getOrDefault("")

@@ -371,6 +371,10 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         }
         if (fDelegate)
             fDelegate->tabSelected(tab);
+        // A restored or background page waits for selection before its
+        // language probe can load a local translation worker.
+        if (fBrowser->fTranslation)
+            fBrowser->fTranslation->tabLoaded(tab);
         fBrowser->passkeys().tabSelected(*this);
         if (fDelegate && (before || shownTiling()))
             fDelegate->tilingChanged();

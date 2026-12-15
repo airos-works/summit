@@ -29,6 +29,44 @@ frames, open shadow trees, the document title and the `title`, `alt`,
 `placeholder` and `aria-label` attributes. Work and retained originals have
 limits; the notice identifies a partial translation when a limit is reached.
 
+## Automatic translation with Blend in (#521)
+
+This is **off by default**. Enable Blend in and automatic translation in
+Preferences › Languages on air/OS, Preferences › General › Translation on
+Linux, or Settings › Fingerprinting on Android. The target is the translation
+language chosen in Summit or the app's own system locale. A page can still
+see US English through the language APIs and requests. Its scripts can read
+the translated text in the document and may infer the reader's language.
+Translation can make mistakes. The content, prices and regional edition
+remain those the site served, even when it now reads in another language.
+
+The extra rule runs for the selected page when Blend in sets the session's
+language. A site or language exclusion wins. An explicit Always Translate
+language rule on desktop keeps its existing behaviour. Automatic translation
+with Blend in uses only downloaded models, including both directions of a
+route through English. A missing file leaves the original page and the
+usual translation offer, if enabled. Workers check file sizes and SHA-256
+before using them. A verification failure cannot trigger a silent download.
+Choose Show Original to undo a translation or Never Translate for the site
+to keep the original on future visits. Manual translation remains available.
+
+On Android the page menu has **Translate Page…**, **Show Original** and
+the site rule. Review shows the size before downloading from Mozilla.
+Files in app-private storage are shared with private tabs and persist
+until app data is cleared. Remove exclusions in Settings › Fingerprinting.
+Tor tabs skip translation. With a custom proxy, Android can use installed
+language files but does not download them. Switching tabs, leaving the app
+or memory pressure stops ongoing work. A completed translation releases
+its idle worker after about 15 seconds and can restart it for new text.
+
+To check the behaviour, select French as the target, enable both switches
+and load `page-translation.html` from the test server. Accept the German to
+English and English to French models, then reload. Check the French heading,
+US English in `navigator.languages` and the request headers, dynamic text,
+and Show Original. Reload after excluding the site and again after removing
+the exception. With either direction unavailable, verify the page stays in
+German until the user asks to download it.
+
 Implementation and acceptance for
 [issue #124](https://github.com/jmgasper/summit/issues/124) are described below.
 
@@ -182,7 +220,7 @@ Translate Text… and Language Settings…. A site's rule comes first, then the
 language's, then the offer switch (`DecideTranslation` in
 `src/core/Profile.cpp`): never means no notice (the button stays), always
 translates as the page loads. The rules are in `profile.json` under
-`translation` (`offer`, `target`, `always`, `never`, `neverSites`,
+`translation` (`offer`, `autoBlendIn`, `target`, `always`, `never`, `neverSites`,
 `keepHistory`, `history`).
 
 **Preferences › Languages** (`src/ui/LanguagePreferences.cpp`): the language

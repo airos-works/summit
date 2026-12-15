@@ -693,6 +693,7 @@ int main()
     profile.showBookmarksBar = false;
     profile.showVpnButton = false;
     profile.translation.offer = false;
+    profile.translation.autoBlendIn = true;
     profile.translation.target = "zh-Hant";
     profile.translation.always = {"de"};
     profile.translation.never = {"fr"};
@@ -735,8 +736,16 @@ int main()
         CHECK(summit::DecideTranslation(rules, "de", "news.example") == TranslationOffer::None);
         CHECK(summit::DecideTranslation(rules, "de", "www.news.example") == TranslationOffer::None);
         CHECK(summit::DecideTranslation(rules, "de", "othernews.example") == TranslationOffer::Automatic);
+        CHECK(summit::DecideTranslation(rules, "es", "shop.example", true) == TranslationOffer::Offer);
+        rules.autoBlendIn = true;
+        CHECK(summit::DecideTranslation(rules, "es", "shop.example", true) == TranslationOffer::AutomaticLocal);
+        CHECK(summit::DecideTranslation(rules, "es", "shop.example", false) == TranslationOffer::Offer);
+        CHECK(summit::DecideTranslation(rules, "de", "shop.example", true) == TranslationOffer::Automatic);
+        CHECK(summit::DecideTranslation(rules, "fr", "shop.example", true) == TranslationOffer::None);
+        CHECK(summit::DecideTranslation(rules, "es", "sub.news.example", true) == TranslationOffer::None);
         rules.offer = false;
         CHECK(summit::DecideTranslation(rules, "es", "shop.example") == TranslationOffer::None);
+        CHECK(summit::DecideTranslation(rules, "es", "shop.example", true) == TranslationOffer::AutomaticLocal);
         CHECK(summit::DecideTranslation(rules, "de", "shop.example") == TranslationOffer::Automatic);
     }
     CHECK(!loaded.caretBrowsing && loaded.reduceMotion && loaded.increaseContrast && loaded.minimumFontSize == 14 && !loaded.unloadWhenMemoryIsLow);

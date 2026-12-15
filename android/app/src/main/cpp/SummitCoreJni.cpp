@@ -12,6 +12,8 @@
 #include "core/Fingerprinting.h"
 #include "core/LoadError.h"
 #include "core/NetworkSettings.h"
+#include "core/PageLanguage.h"
+#include "core/TranslationModels.h"
 #include "core/Profile.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/ProfileWriter.h"
@@ -416,6 +418,8 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "minimumFontSize") value = std::to_string(gProfile.minimumFontSize);
     else if (key == "fingerprintingProtection") value = flag(gProfile.fingerprintingProtection);
     else if (key == "fingerprintingBlendIn") value = flag(gProfile.fingerprintingBlendIn);
+    else if (key == "autoTranslateBlendIn") value = flag(gProfile.translation.autoBlendIn);
+    else if (key == "translationNeverSites") value = json(gProfile.translation.neverSites).dump();
     else if (key == "vpnTimeZoneLookup") value = flag(gProfile.vpnTimeZoneLookup);
     else if (key == "contentBlocking") value = gProfile.contentBlocking;
     else if (key == "extensionDeveloperMode") value = flag(gProfile.extensionDeveloperMode);
@@ -467,6 +471,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "minimumFontSize") gProfile.minimumFontSize = std::atoi(value.c_str());
     else if (key == "fingerprintingProtection") gProfile.fingerprintingProtection = on;
     else if (key == "fingerprintingBlendIn") gProfile.fingerprintingBlendIn = on;
+    else if (key == "autoTranslateBlendIn") gProfile.translation.autoBlendIn = on;
     else if (key == "vpnTimeZoneLookup") gProfile.vpnTimeZoneLookup = on;
     else if (key == "extensionDeveloperMode") gProfile.extensionDeveloperMode = on;
     else if (key == "recordDownloadOrigin") gProfile.recordDownloadOrigin = on;
@@ -502,6 +507,57 @@ SUMMIT_JNI(jstring, userAgentPresets)(JNIEnv* env, jclass)
 SUMMIT_JNI(jstring, mobileUserAgent)(JNIEnv* env, jclass)
 {
     return ToJava(env, summit::MobileUserAgent());
+}
+
+// The browser's locale, never the page's (en-US under Blend in).
+SUMMIT_JNI(jstring, translationTarget)(JNIEnv* env, jclass, jstring locale, jboolean isPrivate, jboolean manual)
+{
+    std::lock_guard lock(gLock);
+    const auto& settings = gProfile.translation;
+    if (!manual && (!settings.autoBlendIn || !gProfile.fingerprintingBlendIn || !summit::FingerprintingProtectionInForce(gProfile, isPrivate)))
+        return ToJava(env, {});
+    return ToJava(env, summit::PageLanguageKey(settings.target.empty() ? ToString(env, locale) : settings.target));
+}
+
+SUMMIT_JNI(void, neverTranslate)(JNIEnv* env, jclass, jstring url, jboolean never)
+{
+    const auto site = summit::CrossSiteCookieSite(ToString(env, url));
+    if (site.empty()) return;
+    std::lock_guard lock(gLock);
+    if (never) gProfile.translation.neverSites.insert(site);
+    else gProfile.translation.neverSites.erase(site);
+}
+
+SUMMIT_JNI(jstring, pageTranslation)(JNIEnv* env, jclass, jbyteArray text, jstring address, jstring language, jstring registry)
+{
+    // A byte array keeps supplementary characters in standard UTF-8 for CLD2.
+    const jsize length = env->GetArrayLength(text);
+    if (!length || length > 65536) return ToJava(env, "{}");
+    std::string sample(length, '\0');
+    env->GetByteArrayRegion(text, 0, length, reinterpret_cast<jbyte*>(sample.data()));
+    const auto detected = summit::DetectPageLanguage(sample);
+    const auto target = ToString(env, language);
+    if (!summit::PageNeedsTranslation(detected, target)) return ToJava(env, "{}");
+    static const auto models = summit::ReadTranslationModels(ToString(env, registry));
+    const auto route = summit::TranslationRoute(models, detected.code, target);
+    if (route.empty()) return ToJava(env, "{}");
+    const auto site = summit::CrossSiteCookieSite(ToString(env, address));
+    const auto from = summit::PageLanguageKey(detected.code);
+    json files = json::object();
+    for (const auto& model : route)
+        for (const auto& file : model.files)
+            files[file.sha256] = {{"size", file.size}, {"url", file.url}};
+    json result = {{"from", from}, {"to", target}, {"site", site}, {"files", files},
+        {"fromName", summit::TranslationLanguageName(from)}, {"toName", summit::TranslationLanguageName(target)},
+        {"specification", summit::TranslationSpecification(route)}};
+    {
+        std::lock_guard lock(gLock);
+        const auto& choices = gProfile.translation;
+        result["allowed"] = summit::DecideTranslation(choices, from, site, true) != summit::TranslationOffer::None;
+        result["offer"] = summit::DecideTranslation(choices, from, site) != summit::TranslationOffer::None;
+        result["never"] = choices.neverSites.contains(site);
+    }
+    return ToJava(env, result.dump());
 }
 
 // Settings › Proxy (#484), as Linux's Preferences › Network: {"mode":

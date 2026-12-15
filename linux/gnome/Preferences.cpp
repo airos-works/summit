@@ -541,6 +541,16 @@ void AddTranslationGroup(AdwPreferencesPage* page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), offer);
+    auto* automatic = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(automatic), "Translate automatically when Blend in is on");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(automatic),
+        "Uses downloaded languages only. Use the Translate button to show the original or exclude a site.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(automatic), Browser::shared().profile().translation.autoBlendIn);
+    g_signal_connect(automatic, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().translation.autoBlendIn = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), automatic);
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 }
 

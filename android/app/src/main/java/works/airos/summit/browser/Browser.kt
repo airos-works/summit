@@ -119,6 +119,7 @@ class Browser private constructor(private val appContext: Context) {
   val extensions = works.airos.summit.extensions.Extensions(appContext, this)
   /** Fingerprinting protection (#350, as air/OS's #322 and #323). */
   val fingerprinting = Fingerprinting()
+  internal val translation = PageTranslation(appContext, this)
   val hardened = Hardened()
   /** The built-in ad and tracker blocker (#346, the same lists and rules as air/OS's). */
   val contentBlocker = ContentBlocker(appContext, this)
@@ -149,6 +150,7 @@ class Browser private constructor(private val appContext: Context) {
   private var selectionOrder = 0L
   private val handler = Handler(Looper.getMainLooper())
   private val offTheRecord by lazy { OffTheRecord.get(this, appContext) }
+  internal fun askingOffTheRecord(tab: Tab) = offTheRecord.asking(tab)
   private val backgroundDiscard = Runnable {
     pictures.clear()
     discardPages(keepSelected = false)
@@ -244,6 +246,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The app went to the background: save, and let go of pages after a while. */
   fun onBackground() {
+    translation.background(true)
     saveSession(wait = true)
     // Private tabs open with the device's unlock after Summit was left (#479).
     if (AndroidSettings.flag(appContext, AndroidSettings.LOCK_PRIVATE_TABS) && tabs.any { it.private } && !leftForResult &&
@@ -256,6 +259,7 @@ class Browser private constructor(private val appContext: Context) {
   fun deviceSecure(): Boolean = appContext.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
 
   fun onForeground() {
+    translation.background(false)
     handler.removeCallbacks(backgroundDiscard)
     // Or once Summit was away longer than Settings › Lock private tabs says (#345).
     if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
@@ -265,7 +269,10 @@ class Browser private constructor(private val appContext: Context) {
 
   fun onTrimMemory(level: Int) {
     Log.i(TAG, "trim memory level $level")
-    if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) pictures.clear()
+    if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+      pictures.clear()
+      translation.pause()
+    }
     if (!SummitCore.flag("unloadWhenMemoryIsLow") && level < ComponentCallbacks2.TRIM_MEMORY_COMPLETE) return
     when {
       level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> discardPages(keepSelected = host != null)
@@ -651,6 +658,7 @@ class Browser private constructor(private val appContext: Context) {
     val page = tab.page ?: createPage(tab)
     if (v.page !== page) v.setPage(page)
     giveCover(page)
+    translation.selected(tab)
     scheduleTabSync()
   }
 
@@ -702,6 +710,7 @@ class Browser private constructor(private val appContext: Context) {
     giveCover(page)
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
+        translation.invalidate(tab)
         offTheRecord.navigationStarted(tab, url)
         tab.awaitingResponse = url.startsWith("https://")
         if (pickingElement === tab) pickingElement = null
@@ -728,6 +737,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.storeOfferShown = false
         extensions.updateStoreOffer(tab)
         onionLocationReceived(tab, page, url)
+        if (tab === selected) translation.selected(tab)
       }
 
       override fun onRequestOffTheRecord(page: WebPage, uri: String) =
@@ -783,6 +793,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onWebProcessTerminated(page: WebPage, reason: Int) {
+        translation.invalidate(tab)
         Log.w(TAG, "web process of tab ${tab.id} ended ($reason)")
         tab.loading = false
         // A hidden tab whose process Android ended to free memory just loads
@@ -1205,6 +1216,7 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   private fun destroyPage(tab: Tab, keepState: Boolean) {
+    translation.invalidate(tab)
     pictures.invalidate(tab, keepPicture = keepState)
     if (!keepState) tab.placeholder?.let { tab.placeholder = null; it.destroy() }
     val page = tab.page ?: return

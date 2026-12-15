@@ -36,6 +36,7 @@ static TranslationPreferences TranslationFromJSON(const json& value)
 {
     TranslationPreferences preferences;
     if (auto offer = value.find("offer"); offer != value.end() && offer->is_boolean()) preferences.offer = *offer;
+    if (auto blend = value.find("autoBlendIn"); blend != value.end() && blend->is_boolean()) preferences.autoBlendIn = *blend;
     if (auto keep = value.find("keepHistory"); keep != value.end() && keep->is_boolean()) preferences.keepHistory = *keep;
     if (auto target = value.find("target"); target != value.end() && target->is_string()
         && (target->get<std::string>().empty() || TranslationLanguage(*target)))
@@ -66,12 +67,13 @@ static json TranslationToJSON(const TranslationPreferences& preferences)
     json history = json::array();
     for (const auto& item : preferences.history)
         history.push_back({{"from", item.from}, {"to", item.to}, {"text", item.text}, {"result", item.result}, {"time", item.time}});
-    return {{"offer", preferences.offer}, {"target", preferences.target}, {"always", preferences.always},
+    return {{"offer", preferences.offer}, {"autoBlendIn", preferences.autoBlendIn}, {"target", preferences.target}, {"always", preferences.always},
         {"never", preferences.never}, {"neverSites", preferences.neverSites}, {"keepHistory", preferences.keepHistory},
         {"history", history}};
 }
 
-TranslationOffer DecideTranslation(const TranslationPreferences& preferences, const std::string& language, const std::string& site)
+TranslationOffer DecideTranslation(const TranslationPreferences& preferences, const std::string& language, const std::string& site,
+    bool blendingInWithModels)
 {
     // A site's rule covers its subdomains.
     for (std::string host = site; !host.empty();) {
@@ -82,6 +84,7 @@ TranslationOffer DecideTranslation(const TranslationPreferences& preferences, co
     }
     if (preferences.never.contains(language)) return TranslationOffer::None;
     if (preferences.always.contains(language)) return TranslationOffer::Automatic;
+    if (preferences.autoBlendIn && blendingInWithModels) return TranslationOffer::AutomaticLocal;
     return preferences.offer ? TranslationOffer::Offer : TranslationOffer::None;
 }
 

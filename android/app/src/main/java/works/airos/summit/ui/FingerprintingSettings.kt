@@ -31,6 +31,12 @@ fun FingerprintingSettings(browser: Browser) {
   val fingerprinting = browser.fingerprinting
   var on by remember { mutableStateOf(fingerprinting.enabled()) }
   var blend by remember { mutableStateOf(SummitCore.flag("fingerprintingBlendIn")) }
+  var automatic by remember { mutableStateOf(SummitCore.flag("autoTranslateBlendIn")) }
+  fun translationExceptions(): List<String> {
+    val sites = org.json.JSONArray(SummitCore.setting("translationNeverSites"))
+    return List(sites.length()) { sites.getString(it) }
+  }
+  var excluded by remember { mutableStateOf(translationExceptions()) }
   var checkExit by remember { mutableStateOf(SummitCore.flag("vpnTimeZoneLookup")) }
   var sites by remember { mutableStateOf(fingerprinting.sitesOff()) }
   var adding by remember { mutableStateOf("") }
@@ -60,6 +66,35 @@ fun FingerprintingSettings(browser: Browser) {
           style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       Switch(checked = blend, onCheckedChange = { value -> change("fingerprintingBlendIn", value) { blend = it } })
+    }
+    if (blend) {
+      Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+          Text("Translate pages automatically")
+          Text("Translate into your app language on this device. Summit asks before downloading language files. " +
+            "Translations can contain mistakes and websites can see changes to their text.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = automatic, onCheckedChange = { value ->
+          if (SummitCore.setSetting("autoTranslateBlendIn", value.toString())) {
+            SummitCore.save()
+            automatic = value
+          }
+        })
+      }
+    }
+    if (excluded.isNotEmpty()) {
+      Text("Never translate", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp))
+      for (site in excluded) {
+        Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+          Text(site, modifier = Modifier.weight(1f))
+          TextButton(onClick = {
+            SummitCore.neverTranslate(site, false)
+            SummitCore.save()
+            excluded = translationExceptions()
+          }) { Text("Remove") }
+        }
+      }
     }
     if (blend) {
       val exit = browser.extensions.vpnTimeZone

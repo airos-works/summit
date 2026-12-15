@@ -7,6 +7,7 @@
 #include "Chrome.h"
 #include "core/PageLanguage.h"
 #include "core/Profile.h"
+#include "core/ExtensionPrivacy.h"
 #include <MenuItem.h>
 #include <MessageRunner.h>
 #include <WebKit/WebKitEmbedding.h>
@@ -58,12 +59,13 @@ void BrowserWindow::CancelTranslation(Tab& tab, bool invalidated)
     state.pendingIDs.clear();
     if (!invalidated && state.active && (state.phase == "working" || state.phase == "downloading")) state.phase = "translated";
 }
-void BrowserWindow::StartTranslation(Tab& tab)
+void BrowserWindow::StartTranslation(Tab& tab, bool localOnly)
 {
     auto& state = tab.translation;
     if (fTor || tab.loading || state.request || state.from.empty() || state.to.empty()
         || TranslationRoute(AvailableTranslationModels(), state.from, state.to).empty()) return;
     CancelTranslation(tab, false);
+    state.localOnly = localOnly;
     state.phase = "working"; state.message = "Preparing page…"; state.dismissed = false;
     TranslationScript(tab, "begin", "__summitTranslation.begin(" + json(state.from).dump() + "," + json(state.to).dump() + ")");
     RefreshNoticeBar();
@@ -90,7 +92,7 @@ void BrowserWindow::PrepareTranslation(Tab& tab)
     auto& state = tab.translation;
     state.phase = "downloading"; state.message = "Preparing language files…";
     state.job = fTranslator->Prepare(TranslationRoute(AvailableTranslationModels(), state.from, state.to),
-        fShared->Path().parent_path() / "TranslationModels");
+        TranslationCache(*fShared), state.localOnly);
     RefreshNoticeBar();
 }
 void BrowserWindow::ScheduleTranslationTick()
@@ -149,6 +151,10 @@ bool BrowserWindow::TranslationResult(const BMessage& message)
     try {
         if (action == "probe" || action == "manual-probe") {
             if (result.value("url", "") != tab->url) return true;
+            if (action == "probe" && tab->id != fSelected) {
+                state.probed = 0; // Recheck on selection, before starting a worker.
+                return true;
+            }
             if (result.value("active", false)) {
                 state.active = true; state.phase = "translated"; state.epoch = result.value("epoch", uint64(0));
                 state.from = result.value("source", ""); state.to = result.value("target", "");
@@ -159,7 +165,11 @@ bool BrowserWindow::TranslationResult(const BMessage& message)
             } else {
                 const auto detected = DetectPageLanguage(result.value("text", ""));
                 auto target = TranslationTarget(*fShared);
-                if (target.empty() && result.contains("languages") && result["languages"].is_array())
+                const auto [blend, automatic] = fShared->Read([&](const Profile& profile) {
+                    return std::pair { profile.fingerprintingBlendIn && FingerprintingProtectionInForce(profile, Unrecorded(tab)),
+                        profile.translation.autoBlendIn };
+                });
+                if (!blend && target.empty() && result.contains("languages") && result["languages"].is_array())
                     target = PreferredPageLanguage(result["languages"].get<std::vector<std::string>>());
                 const auto route = TranslationRoute(AvailableTranslationModels(), detected.code, target);
                 if (PageNeedsTranslation(detected, target) && !route.empty()) {
@@ -167,12 +177,14 @@ bool BrowserWindow::TranslationResult(const BMessage& message)
                     // The rules (#334): a site's, then the language's, then
                     // whether pages are offered. Asked from the menu, it is
                     // offered whatever they say. The button shows either way.
+                    const bool cached = blend && automatic && action == "probe" && TranslationRouteCached(route, TranslationCache(*fShared));
                     const auto decision = action == "manual-probe" ? TranslationOffer::Offer
                         : fShared->Read([&](const Profile& profile) {
-                              return DecideTranslation(profile.translation, PageLanguageKey(detected.code), CrossSiteCookieSite(tab->url));
+                              return DecideTranslation(profile.translation, PageLanguageKey(detected.code), CrossSiteCookieSite(tab->url), cached);
                           });
                     state.phase = decision == TranslationOffer::None ? "available" : "offered";
                     if (decision == TranslationOffer::Automatic) StartTranslation(*tab);
+                    else if (decision == TranslationOffer::AutomaticLocal) StartTranslation(*tab, true);
                 } else if (action == "manual-probe") {
                     state.from.clear(); state.to.clear();
                     state.phase = "error";

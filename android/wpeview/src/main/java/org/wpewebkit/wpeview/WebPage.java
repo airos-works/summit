@@ -759,6 +759,13 @@ public final class WebPage {
         return !destroyed && webKitWebView.addWorldScript(world, name, script, handler);
     }
 
+    /** Creates a local origin for a dedicated, ephemeral translation page. Only this view can read the worker
+     * files and the named, verified models. The page loads no other content. */
+    @Nullable
+    public String translationOrigin(@NonNull String directory, @NonNull String modelHashes) {
+        return destroyed ? null : webKitWebView.translationOrigin(directory, modelHashes);
+    }
+
     /**
      * Gives the page's login forms to the device's autofill service (Android's Autofill framework: 1Password, Bitwarden,
      * Google Password Manager...), which fills them with what the person picks in its own interface and, when

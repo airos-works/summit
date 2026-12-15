@@ -457,9 +457,10 @@ for installed font names (#565–572).
   excepted from protection too, since the language belongs to the session's
   web processes (`"blendIn"` in the session's network settings:
   `WebProcess::setNetworkSettingsHaiku`, `CurlRequest`). Turning it off gives
-  open pages a `languagechange` event and the user's languages back. Pages
-  are not translated automatically: the per-page translation offer stays as
-  it is (#521, future). Linux has Blend in too (#472, docs/linux.md "Blend in").
+  open pages a `languagechange` event and the user's languages back.
+  [Automatic local translation](page-translation.md#automatic-translation-with-blend-in-521)
+  is a separate opt-in. Page scripts can observe the changes to their text.
+  Linux has Blend in too (#472, docs/linux.md "Blend in").
   Android keeps its mobile user agent and can match an active VPN (#549).
 - **[Exit time zone](vpn.md#match-the-exit-time-zone-520)** (#520).
   The session gives its web processes the zone at startup and after

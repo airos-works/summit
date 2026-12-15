@@ -181,6 +181,9 @@ struct TranslationHistoryItem {
 struct TranslationPreferences {
     // Offer to translate pages in a language other than the target.
     bool offer = true;
+    // While Blend in sends US English, automatically use installed
+    // models. Downloading missing models still needs a user action.
+    bool autoBlendIn = false;
     // The language pages and text go to; empty for the system's first
     // language (Locale preferences).
     std::string target;
@@ -194,10 +197,11 @@ struct TranslationPreferences {
     static constexpr size_t kHistoryLimit = 50, kHistoryTextLimit = 5000;
     bool operator==(const TranslationPreferences&) const = default;
 };
-enum class TranslationOffer { None, Offer, Automatic };
+enum class TranslationOffer { None, Offer, Automatic, AutomaticLocal };
 // What a page in language on site gets: the rules for the site, then for
 // the language, then whether pages are offered at all.
-TranslationOffer DecideTranslation(const TranslationPreferences&, const std::string& language, const std::string& site);
+TranslationOffer DecideTranslation(const TranslationPreferences&, const std::string& language, const std::string& site,
+    bool blendingInWithModels = false);
 
 struct ClosedSession {
     uint64_t id = 0;

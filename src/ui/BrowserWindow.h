@@ -326,6 +326,7 @@ private:
         // tab's single cached article has been replaced.
         std::map<std::string, std::string> readerOriginals;
         struct TranslationState {
+            bool localOnly = false;
             std::string phase, from, to, message, action, pendingIDs;
             uint64 probed = 0, generation = 0, request = 0, epoch = 0, job = 0;
             bigtime_t probeAfter = 0;
@@ -513,7 +514,7 @@ private:
     void ReaderResource(const BMessage&);
     uint64 fReaderRequest = 0;
     void ProbeTranslation(Tab&, bool manual = false);
-    void StartTranslation(Tab&);
+    void StartTranslation(Tab&, bool localOnly = false);
     void RestoreTranslation(Tab&);
     void CancelTranslation(Tab&, bool invalidated = true);
     void PrepareTranslation(Tab&);

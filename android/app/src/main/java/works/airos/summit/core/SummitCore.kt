@@ -53,6 +53,9 @@ object SummitCore {
   @JvmStatic external fun setting(key: String): String
   @JvmStatic external fun forgetExtensionSearchEngine(identifier: String): Boolean
   @JvmStatic external fun setSetting(key: String, value: String): Boolean
+  @JvmStatic external fun translationTarget(locale: String, privateTab: Boolean, manual: Boolean): String
+  @JvmStatic external fun pageTranslation(text: ByteArray, address: String, language: String, registry: String): String
+  @JvmStatic external fun neverTranslate(url: String, never: Boolean)
   @JvmStatic external fun searchEngines(): String
   @JvmStatic external fun userAgentPresets(): String
   @JvmStatic external fun mobileUserAgent(): String

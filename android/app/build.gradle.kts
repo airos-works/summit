@@ -101,7 +101,7 @@ abstract class ContentBlockerAssets : DefaultTask() {
     val target = output.get().asFile.resolve(folder.get())
     target.deleteRecursively()
     target.mkdirs()
-    source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js", "cnf") }?.forEach {
+    source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js", "cnf", "wasm") || file.name == "LICENSE" }?.forEach {
       it.copyTo(target.resolve(it.name), overwrite = true)
     }
   }
@@ -114,6 +114,14 @@ val contentBlockerAssets = tasks.register<ContentBlockerAssets>("contentBlockerA
 val linkPrivacyAssets = tasks.register<ContentBlockerAssets>("linkPrivacyAssets") {
   source.set(rootProject.layout.projectDirectory.dir("../resources/link-privacy"))
   folder.set("link-privacy")
+}
+val translationAssets = tasks.register<ContentBlockerAssets>("translationAssets") {
+  source.set(rootProject.layout.projectDirectory.dir("../resources/translation"))
+  folder.set("translation")
+}
+val bergamotAssets = tasks.register<ContentBlockerAssets>("bergamotAssets") {
+  source.set(rootProject.layout.projectDirectory.dir("../resources/translation/bergamot"))
+  folder.set("translation/bergamot")
 }
 // Brave's Request-OTR list (resources/request-otr, MPL-2.0) under request-otr/ (OffTheRecord.kt, #345).
 val requestOtrAssets = tasks.register<ContentBlockerAssets>("requestOtrAssets") {
@@ -131,6 +139,8 @@ androidComponents {
   onVariants { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(contentBlockerAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(linkPrivacyAssets, ContentBlockerAssets::output)
+    variant.sources.assets?.addGeneratedSourceDirectory(translationAssets, ContentBlockerAssets::output)
+    variant.sources.assets?.addGeneratedSourceDirectory(bergamotAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(requestOtrAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(ctAssets, ContentBlockerAssets::output)
   }

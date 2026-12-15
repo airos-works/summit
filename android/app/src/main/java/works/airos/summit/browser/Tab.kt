@@ -25,6 +25,7 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var url by mutableStateOf(url)
   var title by mutableStateOf(title)
   var progress by mutableIntStateOf(0)
+  internal var translation by mutableStateOf<PageTranslation.State?>(null)
   var loading by mutableStateOf(false)
   var canGoBack by mutableStateOf(false)
   var canGoForward by mutableStateOf(false)

@@ -12,6 +12,13 @@ int main(int argc, char** argv)
     unsigned checks = 0;
     auto check = [&](bool value, const char* label) { ++checks; if (!value) { std::cerr << "FAIL " << label << '\n'; std::exit(1); } };
     check(argc == 2, "model registry argument");
+    const std::filesystem::path registryPath(argv[1]);
+    std::vector<TranslationModel> cached {{"en", "fr", "", {{"model", "", registryPath.filename().string(), std::filesystem::file_size(registryPath)}}, ""}};
+    check(TranslationRouteCached(cached, registryPath.parent_path()), "complete cached model");
+    ++cached[0].files[0].size;
+    check(!TranslationRouteCached(cached, registryPath.parent_path()), "truncated model needs consent to download");
+    check(!TranslationRouteCached({}, registryPath.parent_path()), "no route");
+
     std::ifstream file(argv[1]);
     const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     const auto models = ReadTranslationModels(text);
@@ -38,6 +45,13 @@ int main(int argc, char** argv)
     const auto french = TranslationRoute(models, "de", "fr_CA");
     check(french.size() == 2 && french[0].from == "de" && french[0].to == "en"
         && french[1].from == "en" && french[1].to == "fr", "pivot uses requested target");
+    const auto specification = nlohmann::json::parse(TranslationSpecification(french));
+    check(specification.size() == 2 && specification[0]["from"] == "de" && specification[1]["to"] == "fr"
+        && specification[1]["config"]["gemm-precision"] == french[1].precision, "worker gets both directions in order");
+    check(specification[0]["files"][0]["sha256"] == french[0].files[0].sha256
+        && specification[0]["files"][0]["part"] == french[0].files[0].part
+        && specification[0]["files"][0]["size"] == french[0].files[0].size
+        && specification.dump().find("https:") == std::string::npos, "worker references only local files");
     check(TranslationRoute(models, "de", "xx").empty(), "unsupported target never replaced by English");
     check(TranslationRoute(models, "xx", "de").empty(), "unsupported source");
     check(TranslationRoute(models, "de", "de_AT").empty(), "no same-language route");

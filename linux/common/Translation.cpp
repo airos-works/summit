@@ -7,6 +7,7 @@
 #include "core/NetworkSettings.h"
 #include "core/PageLanguage.h"
 #include "core/Profile.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/TranslationModels.h"
 
 #include <curl/curl.h>
@@ -312,7 +313,8 @@ void Translation::tabLoadStarted(Tab& tab)
 
 void Translation::tabLoaded(Tab& tab)
 {
-    probe(tab, false);
+    if (tab.window().selected() == &tab)
+        probe(tab, false);
 }
 
 void Translation::tabRemoved(Tab& tab)
@@ -440,6 +442,10 @@ void Translation::scriptResult(Tab& tab, State& state, const std::string& action
         if (action == "probe" || action == "manual-probe") {
             if (result.value("url", "") != CurrentURL(tab))
                 return;
+            if (action == "probe" && tab.window().selected() != &tab) {
+                state.probed = false;
+                return;
+            }
             if (result.value("active", false)) {
                 state.active = true;
                 state.phase = "translated";
@@ -453,7 +459,9 @@ void Translation::scriptResult(Tab& tab, State& state, const std::string& action
             } else {
                 const auto detected = summit::DetectPageLanguage(result.value("text", ""));
                 auto target = Target(fBrowser.profile());
-                if (target.empty() && result.contains("languages") && result["languages"].is_array())
+                const bool blend = fBrowser.profile().fingerprintingBlendIn
+                    && summit::FingerprintingProtectionInForce(fBrowser.profile(), tab.isPrivate());
+                if (!blend && target.empty() && result.contains("languages") && result["languages"].is_array())
                     target = summit::PreferredPageLanguage(result["languages"].get<std::vector<std::string>>());
                 const auto route = summit::TranslationRoute(Models(), detected.code, target);
                 if (summit::PageNeedsTranslation(detected, target) && !route.empty()) {
@@ -463,12 +471,16 @@ void Translation::scriptResult(Tab& tab, State& state, const std::string& action
                     // The rules (#334): a site's, then the language's, then
                     // whether pages are offered. Asked from the menu, it is
                     // offered whatever they say. The button shows either way.
+                    const bool cached = blend && fBrowser.profile().translation.autoBlendIn && action == "probe"
+                        && summit::TranslationRouteCached(route, Cache(fBrowser));
                     const auto decision = action == "manual-probe" ? summit::TranslationOffer::Offer
                         : summit::DecideTranslation(fBrowser.profile().translation, summit::PageLanguageKey(detected.code),
-                              summit::CrossSiteCookieSite(CurrentURL(tab)));
+                              summit::CrossSiteCookieSite(CurrentURL(tab)), cached);
                     state.phase = decision == summit::TranslationOffer::None ? "available" : "offered";
                     if (decision == summit::TranslationOffer::Automatic)
                         start(tab);
+                    else if (decision == summit::TranslationOffer::AutomaticLocal)
+                        start(tab, true);
                 } else if (action == "manual-probe") {
                     state.from.clear();
                     state.to.clear();
@@ -546,7 +558,7 @@ void Translation::scriptResult(Tab& tab, State& state, const std::string& action
     changed(tab);
 }
 
-void Translation::start(Tab& tab)
+void Translation::start(Tab& tab, bool localOnly)
 {
     auto& state = this->state(tab);
     if (tab.loading() || state.request || state.from.empty() || state.to.empty()
@@ -554,6 +566,7 @@ void Translation::start(Tab& tab)
         return;
     cancel(tab, false);
     state.phase = "working";
+    state.localOnly = localOnly;
     state.message = "Preparing page…";
     state.dismissed = false;
     script(tab, "begin", "__summitTranslation.begin(" + json(state.from).dump() + "," + json(state.to).dump() + ")", true);
@@ -597,7 +610,7 @@ void Translation::prepare(Tab& tab)
     fTranslationTab = tab.id();
     if (fText)
         finishText({ }, "Stopped: a page is being translated.");
-    state.job = prepareModels(summit::TranslationRoute(Models(), state.from, state.to));
+    state.job = prepareModels(summit::TranslationRoute(Models(), state.from, state.to), state.localOnly);
     // (After: preparing drops the translator, and its key with it.)
     fRouteKey = state.from + ">" + state.to;
     if (!fWork) {
@@ -905,7 +918,7 @@ void Translation::cancelTranslator()
     fOrigin.clear();
 }
 
-uint64_t Translation::prepareModels(const std::vector<summit::TranslationModel>& route)
+uint64_t Translation::prepareModels(const std::vector<summit::TranslationModel>& route, bool localOnly)
 {
     cancelTranslator();
     ++fJob;
@@ -923,7 +936,7 @@ uint64_t Translation::prepareModels(const std::vector<summit::TranslationModel>&
     fDeadline = g_get_monotonic_time() + 240 * kSecond;
     const uint64_t job = fJob;
     std::weak_ptr<bool> alive = fAlive;
-    std::thread([this, work = fWork, alive, job] {
+    std::thread([this, work = fWork, alive, job, localOnly] {
         std::string error;
         try {
             std::filesystem::create_directories(work->cache);
@@ -935,6 +948,8 @@ uint64_t Translation::prepareModels(const std::vector<summit::TranslationModel>&
                     return;
                 const auto path = work->cache / hash;
                 if (!VerifiedFile(path, model, work->cancelled)) {
+                    if (localOnly)
+                        throw std::runtime_error("The language files need to be downloaded again. Choose Translate to continue.");
                     auto temporary = (work->cache / (hash + ".part-XXXXXX")).string();
                     const int fd = mkstemp(temporary.data());
                     if (fd < 0)
@@ -1108,14 +1123,7 @@ void Translation::configure()
 {
     if (!fWork || !fView || fReady)
         return;
-    json specification = json::array();
-    for (const auto& model : fWork->route) {
-        json files = json::array();
-        for (const auto& file : model.files)
-            files.push_back({ { "part", file.part }, { "sha256", file.sha256 }, { "size", file.size } });
-        specification.push_back({ { "from", model.from }, { "to", model.to }, { "files", files }, { "config", { { "gemm-precision", model.precision } } } });
-    }
-    const auto body = "return JSON.stringify(await summitTranslator.configure(" + specification.dump() + "));";
+    const auto body = "return JSON.stringify(await summitTranslator.configure(" + summit::TranslationSpecification(fWork->route) + "));";
     struct Context {
         std::weak_ptr<bool> alive;
         Translation* translation;
