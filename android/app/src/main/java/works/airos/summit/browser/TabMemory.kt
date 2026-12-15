@@ -2,11 +2,24 @@ package works.airos.summit.browser
 
 private const val NEW_PAGE_GRACE_MS = 30_000L
 
+/** Publish only after all the pages in a trim or a budget check have been released. */
+internal fun discardTabs(
+  tabs: List<Tab>, keep: Tab?, limit: Int = tabs.size, onChanged: () -> Unit, discard: (Tab) -> Boolean,
+): Int {
+  var count = 0
+  for (tab in tabs) {
+    if (count >= limit) break
+    if (tab !== keep && discard(tab)) count++
+  }
+  if (count > 0) onChanged()
+  return count
+}
+
 /** Return the next useful check in uptime milliseconds, or wait for a lifecycle change. */
 internal fun enforcePageBudget(
-  live: List<Tab>, selected: Tab?, limit: Int, now: Long, discard: (Tab) -> Boolean,
+  live: List<Tab>, selected: Tab?, limit: Int, now: Long, onChanged: () -> Unit, discard: (Tab) -> Boolean,
 ): Long? {
-  var excess = live.size - limit
+  val excess = live.size - limit
   if (excess <= 0) return null
   var next: Long? = null
   val candidates = live.filter {
@@ -15,10 +28,8 @@ internal fun enforcePageBudget(
     if (expires > now) next = minOf(next ?: expires, expires)
     expires <= now
   }
-  for (tab in candidates.sortedBy { it.lastShown }) {
-    if (discard(tab) && --excess == 0) return null
-  }
-  return next
+  val released = discardTabs(candidates.sortedBy { it.lastShown }, selected, excess, onChanged, discard)
+  return if (released == excess) null else next
 }
 
 /**

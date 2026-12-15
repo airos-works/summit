@@ -1093,7 +1093,8 @@ class Browser private constructor(private val appContext: Context) {
   // Never destroy a page from inside its own engine callback.
   private val budgetCheck = object : Runnable {
     override fun run() {
-      val next = enforcePageBudget(tabs.filter { it.live }, selected, maxLivePages, SystemClock.uptimeMillis(), ::discard)
+      val next = enforcePageBudget(tabs.filter { it.live }, selected, maxLivePages, SystemClock.uptimeMillis(),
+        ::scheduleDiscardSync, ::discard)
       if (next != null) handler.postAtTime(this, next)
     }
   }
@@ -1105,17 +1106,19 @@ class Browser private constructor(private val appContext: Context) {
 
   private val syncDiscarded = Runnable { extensions.syncTabs() }
 
-  private fun discardPages(keepSelected: Boolean) {
-    for (tab in tabs.toList()) if (!(keepSelected && tab === selected)) discard(tab)
+  private fun scheduleDiscardSync() {
+    if (!handler.hasCallbacks(syncDiscarded)) handler.post(syncDiscarded)
   }
 
-  /** Destroys the tab's page, keeping its history, title and picture. A page playing sound is kept. */
+  private fun discardPages(keepSelected: Boolean) {
+    discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleDiscardSync, discard = ::discard)
+  }
+
+  /** Release a silent page, keeping its history, title and picture. The caller publishes the change. */
   fun discard(tab: Tab): Boolean {
     if (!tab.live || tab.playingAudio) return false
     if (view?.page === tab.page) view?.setPage(null)
     destroyPage(tab, keepState = true)
-    // Extensions see the tab's placeholder from now on.
-    if (!handler.hasCallbacks(syncDiscarded)) handler.post(syncDiscarded)
     return true
   }
 

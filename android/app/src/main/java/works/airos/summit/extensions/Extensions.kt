@@ -594,6 +594,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private val reportedWindowProperties = HashSet<Long>()
   private var nextPopupWindow = POPUP_WINDOWS
 
+  private fun reportDiscarded(tab: Tab, id: Long, state: String) {
+    val reply = call(JSONObject().put("op", "setTabDiscarded").put("page", id.toString()).put("discarded", tab.page == null)
+      .put("url", tab.url).put("title", tab.title))
+    if (reply.has("error")) Log.w(TAG, "setTabDiscarded: ${reply.optString("error")}")
+    else tab.reportedDiscarded = state
+  }
+
   /**
    * Tells the engine which regular, private and popup window owns each tab.
    */
@@ -603,6 +610,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val windows = LinkedHashMap<Long, JSONArray>().apply { put(WINDOW, JSONArray()) }
     val active = HashMap<Long, Long>()
     val highlighted = HashMap<Long, JSONArray>()
+    val replacements = mutableListOf<Triple<Tab, Long, String>>()
     var focused = WINDOW
     var movedWindow = 0L
     var movedPage = 0L
@@ -614,10 +622,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
       // As air/OS's SetBrowserTabDiscarded: a placeholder shows the tab's address and title.
       val discarded = if (tab.page == null) "$id\n${tab.url}\n${tab.title}" else ""
       if (discarded != tab.reportedDiscarded) {
-        val reply = call(JSONObject().put("op", "setTabDiscarded").put("page", id.toString()).put("discarded", tab.page == null)
-          .put("url", tab.url).put("title", tab.title))
-        if (reply.has("error")) Log.w(TAG, "setTabDiscarded: ${reply.optString("error")}")
-        tab.reportedDiscarded = discarded
+        // A newly opened idle tab needs its address and title for onCreated. For a live
+        // tab's replacement, onUpdated needs the new page registered in the window first.
+        when {
+          tab.reportedDiscarded == "" -> replacements.add(Triple(tab, id, discarded))
+          tab.reportedDiscarded == null && tab.live -> tab.reportedDiscarded = ""
+          else -> reportDiscarded(tab, id, discarded)
+        }
       }
       // SetBrowserTabPinned, for each page the tab has had (a discarded tab's placeholder is another page).
       val pinned = "$id/${tab.pinned}"
@@ -654,6 +665,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         reportedWindowProperties.add(window)
       }
     }
+    for ((tab, id, state) in replacements) reportDiscarded(tab, id, state)
     reportedWindowProperties.retainAll(windows.filter { it.value.length() > 0 }.keys)
     reportedWindows.clear()
     reportedWindows.addAll(windows.filter { it.key != WINDOW && it.value.length() > 0 }.keys)
@@ -1404,9 +1416,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
       tab === browser.selected && browser.view != null -> respond("B_NOT_ALLOWED", emptyList(), "The tab shown cannot be discarded.", "")
       tab.live && tab.playingAudio -> respond("B_NOT_ALLOWED", emptyList(), "The tab is playing sound.", "")
       else -> {
-        if (tab.live) browser.discard(tab)
-        // Its placeholder (Tab.placeholder) is the tab now.
-        syncTabs()
+        // A request needs its placeholder before replying. An already discarded
+        // tab can return the same ID without publishing the whole window again.
+        if (browser.discard(tab) || tab.placeholder == null) syncTabs()
         val page = pageIdOf(tab)
         if (page == 0L) respond("B_ERROR", emptyList(), "The tab could not be discarded.", "")
         else respond("B_OK", listOf(page), "", "")

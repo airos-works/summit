@@ -11,6 +11,22 @@ class TabMemoryTest {
     }
   }
 
+  @Test fun aTrimPublishesOnlyTheFinalChangeAndSkipsIdleTabsOnRepeat() {
+    val all = tabs(100)
+    val live = all.take(5).toMutableSet()
+    val selected = all.first()
+    all[3].playingAudio = true
+    val published = mutableListOf<List<Long>>()
+    fun trim(keep: Tab?) = discardTabs(all, keep, onChanged = { published += live.map { it.id } }) {
+      !it.playingAudio && live.remove(it)
+    }
+    assertEquals(3, trim(selected))
+    assertEquals(0, trim(selected))
+    assertEquals(listOf(listOf(0L, 3L)), published)
+    assertEquals(1, trim(null))
+    assertEquals(listOf(listOf(0L, 3L), listOf(3L)), published)
+  }
+
   @Test fun burstConvergesWithoutAnotherSelection() {
     val live = tabs(6)
     val selected = live.last()
@@ -18,7 +34,7 @@ class TabMemoryTest {
     val checks = mutableListOf<Long>()
     while (true) {
       checks += now
-      now = enforcePageBudget(live, selected, 2, now, live::remove) ?: break
+      now = enforcePageBudget(live, selected, 2, now, {}, live::remove) ?: break
     }
     assertEquals(listOf(500L, 30000L, 30100L, 30200L, 30300L), checks)
     assertEquals(listOf(4L, 5L), live.map { it.id })
@@ -30,12 +46,15 @@ class TabMemoryTest {
     live[0].playingAudio = true
     live[1].autoDiscardable = false
     live.last().lastShown = 0 // newly opened in the background
-    assertNull(enforcePageBudget(live, selected, 2, 40000) { it.id != 5L && live.remove(it) })
+    var publications = 0
+    assertNull(enforcePageBudget(live, selected, 2, 40000, { publications++ }) { it.id != 5L && live.remove(it) })
+    assertEquals(1, publications)
     assertEquals(listOf(0L, 1L, 2L, 5L), live.map { it.id })
     live[0].playingAudio = false
     live[1].autoDiscardable = true
-    assertNull(enforcePageBudget(live, selected, 2, 41000, live::remove))
+    assertNull(enforcePageBudget(live, selected, 2, 41000, { publications++ }, live::remove))
     assertEquals(listOf(1L, 2L), live.map { it.id })
+    assertEquals(2, publications)
   }
 
   @Test fun fiftyPreviewsStayWithinBudgetAndDiscardKeepsTheLastPicture() {

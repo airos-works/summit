@@ -49,8 +49,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
    * the tab is shown.
    */
   var placeholder: org.wpewebkit.wpeview.WebPage? = null
-  /** What extensions were last told of the tab's placeholder ("" when it has a live page). */
-  var reportedDiscarded = ""
+  /** Last placeholder reported to extensions, "" for a live page, null before the first report. */
+  var reportedDiscarded: String? = null
   /** When the tab's live page was made (SystemClock.uptimeMillis). */
   var pageCreated = 0L
   /** The stores' card (Extensions.updateStoreOffer): shown on this page, or dismissed for this address. */
