@@ -123,6 +123,7 @@ std::string BrowserWindow::PrivacyTestURL()
         settings.webrtcPolicy = profile.network.proxy.Manual() ? "disable_non_proxied_udp" : profile.webrtcIPPolicy;
     });
     settings.privateWindow = fPrivate;
+    settings.bundledLiberation = true;
     std::string error;
     // Tor windows reach no server on this computer (tor refuses it).
     const std::string url = fTor ? std::string() : privacytest::Service::Shared().Start(settings, &error);

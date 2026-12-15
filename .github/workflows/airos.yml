@@ -40,6 +40,7 @@ jobs:
     permissions:
       contents: write
     with:
+      # Also runs the privacy self-test in normal and private windows.
       extension-handshake: true
       website: airos-works/summit-website
     secrets:

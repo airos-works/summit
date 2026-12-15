@@ -63,6 +63,13 @@ static json Simulate(bool protectedBrowser)
 
 int main()
 {
+    for (bool bundled : {false, true}) {
+        privacytest::Settings settings;
+        settings.bundledLiberation = bundled;
+        privacytest::Run run(settings, "tok", 4000);
+        const auto page = Get(run, "127.0.0.1:4000", "/tok/start");
+        assert((page.find("data-liberation=\"1\"") != std::string::npos) == bundled);
+    }
     const json good = Simulate(true);
     for (const auto& check : good["checks"])
         if (check["status"] != "info" && check["status"] != "protected") { std::printf("%s\n", check.dump().c_str()); assert(false); }

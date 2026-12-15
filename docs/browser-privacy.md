@@ -439,10 +439,13 @@ server stops a minute after the run, after ten minutes, or at the next run.
 Headless: the MCP tool `privacy_test` (`kind` normal or private) opens it,
 waits and returns the checks with `failures` (protections the settings turn
 on that did not hold); `tools/privacy-selftest.py --url … --token …` runs it
-and exits 1 on a failure. CI builds Summit but runs no browser, so no CI job
-calls it yet; a lab or a future VM job can. Host test:
-`tests/PrivacyTestTests.cpp` (a protected and an unprotected browser's
-requests).
+and exits 1 on a failure. The release job installs both packages in a fresh
+stock Haiku R1/beta6 VM snapshot. After the extension handshake it checks the
+headers on GET and POST and runs this test in normal and private windows.
+`--require-all` requires all twelve default protections to be enabled and
+pass in the requested window. An incomplete run also stops publication.
+Host tests cover the browser's results (`tests/PrivacyTestTests.cpp`) and
+the CI checks (`tests/test_privacy_selftest.py`).
 
 What the page cannot test runs as a lab kit (`tests/privacy-proxy/README.md`,
 #473): `tools/privacy-proxy-probe.py` drives Summit over MCP through probe

@@ -31,6 +31,7 @@ struct Settings {
     bool removeTrackingParameters = true;
     bool fingerprinting = true;
     std::string webrtcPolicy = "default_public_and_private_interfaces";
+    bool bundledLiberation = false;
 };
 
 class Run {

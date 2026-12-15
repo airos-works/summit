@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Firefox content-helper fixture on the packages from this build."""
+"""Check the extension handshake and privacy defaults on the packages from this build."""
 import argparse
 import functools
 import http.server
@@ -7,10 +7,12 @@ import json
 import os
 from pathlib import Path
 import queue
+import secrets
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -19,7 +21,48 @@ HERE = Path(__file__).resolve().parent
 FIXTURE = HERE.parents[1] / 'tests/fixtures/extensions/content-helpers'
 
 
+def loopback_port():
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+def privacy(env, token):
+    # The VM and the runner both listen only on loopback. Pass the disposable
+    # token through stdin, including when starting Summit, so CI never logs it.
+    port = loopback_port()
+    forward = f'127.0.0.1:{port}:127.0.0.1:7828'
+    tunnel = subprocess.Popen([HERE / 'ssh.sh', '-N', '-o', 'ExitOnForwardFailure=yes', '-L', forward],
+                              stdin=subprocess.DEVNULL, env=env)
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            if tunnel.poll() is not None or time.monotonic() >= deadline:
+                raise SystemExit('Cannot reach Summit in the test VM')
+            try:
+                with socket.create_connection(('127.0.0.1', port), timeout=1):
+                    break
+            except OSError:
+                time.sleep(0.2)
+        for kind in ('normal', 'private'):
+            print(f'Testing privacy defaults in a {kind} window', flush=True)
+            command = [sys.executable, HERE.parent / 'privacy-selftest.py', '--require-all',
+                       '--url', f'http://127.0.0.1:{port}/mcp', '--token', '-']
+            if kind == 'private':
+                command.append('--private')
+            subprocess.run(command, input=token, env=dict(env, no_proxy='127.0.0.1'),
+                           timeout=150, check=True)
+    finally:
+        tunnel.terminate()
+        tunnel.wait(timeout=10)
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/ext106/page.html?ci':
+            self.server.navigation = self.headers
+        super().do_GET()
+
     def do_POST(self):
         if self.path != '/results':
             self.send_error(404)
@@ -27,7 +70,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         data = self.rfile.read(int(self.headers['Content-Length']))
         self.send_response(204)
         self.end_headers()
-        self.server.results.put(data)
+        self.server.results.put((data, self.headers))
+
+
+def check_headers(method, headers):
+    # curl 8.24 takes a snapshot of each list at setopt. Setting it after
+    # just the first field dropped the others, including Sec-GPC (#492).
+    if (headers is None or headers.get_all('Sec-GPC') != ['1']
+            or not headers.get('User-Agent') or not headers.get('Accept-Language')):
+        raise SystemExit(f'{method} did not send the expected privacy and browser headers')
 
 
 def check(data, origin):
@@ -51,9 +102,7 @@ def check(data, origin):
 def run(vm, work, packages, server):
     for name in ('disk.raw', 'data.raw', 'id_ed25519'):
         (work / name).symlink_to((vm / name).resolve(strict=True))
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = str(sock.getsockname()[1])
+    port = str(loopback_port())
     env = dict(os.environ, SUMMIT_HAIKU_VM=str(work), SUMMIT_HAIKU_VM_PORT=port,
                SUMMIT_VM_SNAPSHOT='1')
     origin = f'http://10.0.2.2:{server.server_port}'
@@ -77,14 +126,21 @@ def run(vm, work, packages, server):
         guest('pkgman install -y -R /Data/summit_webkit.hpkg /Data/summit.hpkg', check=True)
         guest(f'EXT106_ORIGIN={origin} sh -s /Data/test-profile',
               input=(FIXTURE / 'setup-profile.sh').read_bytes(), check=True)
-        guest('SUMMIT_EXTENSION_DEVELOPER_MODE=1 /boot/system/apps/Summit --testing '
+        token = (secrets.token_hex(32) + '\n').encode()
+        guest('read -r SUMMIT_MCP_TOKEN && export SUMMIT_MCP_TOKEN || exit 1\n'
+              'SUMMIT_MCP=1 SUMMIT_MCP_LOCAL=1 SUMMIT_MCP_PRIVATE=1 SUMMIT_MCP_PORT=7828 '
+              'SUMMIT_EXTENSION_DEVELOPER_MODE=1 /boot/system/apps/Summit --testing '
               f'--profile /Data/test-profile "{origin}/ext106/page.html?ci" '
-              '</dev/null >/Data/handshake.log 2>&1 &', check=True)
+              '</dev/null >/Data/handshake.log 2>&1 &', input=token, check=True)
         try:
-            check(server.results.get(timeout=150), origin)
+            data, headers = server.results.get(timeout=150)
+            check(data, origin)
+            check_headers('GET', server.navigation)
+            check_headers('POST', headers)
         except queue.Empty:
             guest('tail -40 /Data/handshake.log')
             raise SystemExit('No extension handshake result')
+        privacy(env, token)
     finally:
         os.kill(pid, signal.SIGTERM)
 
@@ -112,6 +168,7 @@ def main():
         handler = functools.partial(Handler, directory=site)
         with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
             server.results = queue.Queue()
+            server.navigation = None
             threading.Thread(target=server.serve_forever, daemon=True).start()
             run(args.vm, work, packages, server)
 

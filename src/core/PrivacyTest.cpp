@@ -47,14 +47,23 @@ function fonts() {
   const c = document.createElement('canvas').getContext('2d'), found = [];
   const width = font => { c.font = '40px ' + font; return c.measureText('mmmmmmmmmmlli WQ 0123').width; };
   const bases = new Map(['monospace', 'serif', 'sans-serif'].map(base => [base, width(base)]));
-  // Common aliases (#532) should match their generic even with another fallback.
-  // An installed face overriding the alias must still fail the test.
+  // Compare each alias with its shared face even with another fallback.
   const aliases = new Map([['Arial', 'sans-serif'], ['Verdana', 'sans-serif'], ['Tahoma', 'sans-serif'],
     ['Georgia', 'serif'], ['Courier New', 'monospace']]);
-  const local = ['DejaVu Sans', 'DejaVu Sans Mono', 'DejaVu Serif', 'Liberation Sans', 'Ubuntu', 'Cantarell', 'Roboto', 'Bitstream Vera Sans'];
+  const local = ['DejaVu Sans', 'DejaVu Sans Mono', 'DejaVu Serif', 'Ubuntu', 'Cantarell', 'Roboto', 'Bitstream Vera Sans'];
+  if (document.documentElement.dataset.liberation) {
+    // Haiku ships these families with Summit (#532). Linux still checks
+    // that an installed copy is hidden.
+    for (const name of ['Arial', 'Helvetica', 'Helvetica Neue']) aliases.set(name, 'Liberation Sans');
+    for (const name of ['Times', 'Times New Roman']) aliases.set(name, 'Liberation Serif');
+    for (const name of ['Courier', 'Courier New']) aliases.set(name, 'Liberation Mono');
+  } else local.push('Liberation Sans');
+  const reference = new Map(bases);
+  for (const family of aliases.values())
+    if (!reference.has(family)) reference.set(family, width('"' + family + '"'));
   for (const name of [...local, ...aliases.keys()]) {
     for (const base of bases.keys()) {
-      if (width('"' + name + '", ' + base) !== bases.get(aliases.get(name) ?? base)) {
+      if (width('"' + name + '", ' + base) !== reference.get(aliases.get(name) ?? base)) {
         found.push(name);
         break;
       }
@@ -197,7 +206,8 @@ bool Run::Finished() const
 std::string Run::Page(char site, const std::string& step) const
 {
     std::string head = "<!DOCTYPE html><html data-token=\"" + fToken + "\" data-a=\"" + SiteA() + "\" data-b=\"" + SiteB()
-        + "\"><head><meta charset=\"utf-8\"><title>Summit privacy test</title>"
+        + "\"" + (fSettings.bundledLiberation ? " data-liberation=\"1\"" : "")
+        + "><head><meta charset=\"utf-8\"><title>Summit privacy test</title>"
         "<style>body{font:15px sans-serif;margin:3em auto;max-width:42em;color:#222}</style>";
     // The cache partitioning check loads one script first-party, then as a third party.
     if (step == "first") head += "<script src=\"/" + fToken + "/cache.js\"></script>";
