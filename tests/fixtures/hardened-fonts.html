@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hardened web fonts</title>
+<style>
+  body { font: 16px system-ui }
+  @font-face { font-family: Known; src: url(known.ttf) }
+  @font-face { font-family: Unknown; src: url(unknown.ttf) }
+  .known { font: 28px Known, sans-serif }
+  .unknown { font: 28px Unknown, sans-serif }
+</style>
+<h1>Hardened web fonts</h1>
+<p class="known">AAAA</p>
+<p class="unknown">Serif text or the sans-serif fallback</p>
+<pre id="out">Checking…</pre>
+<script>
+// Serve beside WebKit's Tools/TestWebKitAPI/Resources/cocoa/Ahem-10000A.ttf
+// as known.ttf and resources/fonts/LiberationSerif-Regular.ttf as unknown.ttf.
+// Optional extra samples use ?font=name.woff2&font=another.woff2.
+async function probe(base, files) {
+  async function loaded(operation) {
+    try {
+      return await Promise.race([
+        operation().then(() => 'loaded'),
+        new Promise(resolve => setTimeout(() => resolve('timeout'), 8000))
+      ])
+    } catch (error) {
+      return error.name
+    }
+  }
+  const results = {}
+  if (!self.FontFace) return { unavailable: true }
+  for (const file of files) {
+    const url = new URL(file, base)
+    const load = source => new FontFace('Sample', source).load()
+    const bytes = await fetch(url).then(response => {
+      if (!response.ok) throw Error(file + ' missing')
+      return response.arrayBuffer()
+    })
+    results[file] = await Promise.all([
+      loaded(() => load('url("' + url + '")')),
+      loaded(() => load(bytes)),
+      loaded(() => load(new Uint8Array(bytes)))
+    ])
+  }
+  return results
+}
+async function run() {
+  const files = ['known.ttf', 'unknown.ttf', ...new URLSearchParams(location.search)
+    .getAll('font').filter(name => /^[a-zA-Z0-9_.+-]+\.(?:ttf|woff2?)$/.test(name))]
+  const result = { wasm: typeof WebAssembly, page: await probe(location.href, files) }
+  await document.fonts.ready
+  result.css = Array.from(document.fonts, face => [face.family, face.status])
+  const program = '(' + probe.toString() + ')(' + JSON.stringify(location.href) + ',' +
+    JSON.stringify(files) + ').then(data => postMessage(data), e => postMessage(String(e)))'
+  const url = URL.createObjectURL(new Blob([program], {type: 'text/javascript'}))
+  const worker = new Worker(url)
+  result.worker = await new Promise(resolve => {
+    worker.onmessage = event => resolve(event.data)
+    worker.onerror = event => resolve(event.message)
+    setTimeout(() => resolve('timeout'), 15000)
+  })
+  worker.terminate()
+  URL.revokeObjectURL(url)
+  return result
+}
+run().then(result => {
+  const hardened = result.wasm === 'undefined'
+  const expect = (entry, status) => entry?.length === 3 && entry.every(x => x === status)
+  result.pass = [result.page, result.worker].every(context =>
+    expect(context['known.ttf'], 'loaded') &&
+    expect(context['unknown.ttf'], hardened ? 'NetworkError' : 'loaded')) &&
+    result.css.some(([family, status]) => family === 'Known' && status === 'loaded') &&
+    result.css.some(([family, status]) => family === 'Unknown' && status === (hardened ? 'error' : 'loaded'))
+  window.report = result
+  document.getElementById('out').textContent = JSON.stringify(result, null, 2)
+  document.title = (result.pass ? 'PASS ' : 'FAIL ') + (hardened ? 'hardened' : 'normal') + ' fonts'
+}, error => document.getElementById('out').textContent = String(error))
+</script>

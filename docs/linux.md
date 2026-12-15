@@ -1525,6 +1525,7 @@ change a site's. `linux/common/Browser.cpp` gives them to both network sessions
 main-frame http(s) navigations in Lockdown Mode, in a web process of its own
 started with `--lockdown` (`ProcessLauncherGLib.cpp`), which turns off the JIT
 and WebAssembly before JavaScriptCore starts (`AuxiliaryProcessMain.cpp`).
+Hardened pages only parse downloaded fonts on WebCore's hash list (#518).
 Checked on the workstation (Fedora 45, x86_64 packages, both interfaces, a
 test page that reports what it can use): off, the page has WebAssembly, WebGL,
 IndexedDB, Web Audio and WebRTC and a 3·10⁷-step loop takes 95 ms; hardened

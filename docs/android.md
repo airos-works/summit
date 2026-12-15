@@ -501,7 +501,8 @@ profile format matches the compiler's.
 - **Hardened mode** (#519, #456; as air/OS and Linux): WebKit's Lockdown
   Mode for a site's pages, in web processes of their own started without the
   JavaScript JIT and WebAssembly (and without WebGL, WebGPU, Web Audio and
-  the other features Lockdown Mode turns off). Off by default; Settings ›
+  the other features Lockdown Mode turns off). Downloaded fonts must match
+  WebCore's hash list (#518, `hardening.md`). Off by default; Settings ›
   Privacy › *Hardened mode on every site*, and a switch in each site's shield
   (normal tabs; private tabs follow the saved choices). The profile's
   `hardenedEverywhere` and each site's `hardened` / `hardenedOff` are shared

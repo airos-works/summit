@@ -144,16 +144,43 @@ default** on every platform. Linux engines are built without it
 driver from the web process (no GPU process, #475), and upstream ships WebGPU
 only on Apple platforms. WebGL stays on outside hardened mode.
 
-Deferred by the owner (label `future`): hardened by default for sites the
-user never visited (Edge's idea, #517); web fonts limited (the Cocoa ports'
-safe font parser has no FreeType counterpart, #518); Android (its process
-manager cannot start a web process with `--lockdown` yet, so the engine leaves
-its navigations alone, #519).
+Hardened by default for sites the user never visited (#517) is deferred.
+Android passes the mode through its web service launcher (#519, `android.md`).
 
 On Linux (`linux.md` › Sandbox): the same Preferences switch and a per-site
 menu item, the same profile fields; the engine's WPE navigation policies
 (`summitHardenedNavigationPolicies`, beside fingerprinting's) and the GLib
 process launcher pass `--lockdown`. There are no Tor windows on Linux.
+
+### Downloaded fonts (#518)
+
+Hardened pages on air/OS, Linux and Android use WebCore's
+`DownloadableBinaryFontTrustedTypes::Restricted`. The Skia ports lack Cocoa's
+safe parser. Before parsing a downloaded font, WebCore checks its SHA-256
+against `trustedFontHashesInLockdownMode()` in `TrustedFonts.cpp` (808 distinct
+hashes in the December pin). The bytes can still be fetched. A different
+version, subset or compression can change the hash. An unlisted face fails to
+load, so text uses the next available font and some icons may appear as boxes
+or ligature names. This leaves installed fonts and ordinary browsing alone.
+
+To repeat the check, serve `tests/fixtures/hardened-fonts.html` over HTTP
+beside the two fonts named in the fixture. Load it with and without hardened
+mode. Check the title for PASS and the expected mode. It tests CSS and the
+FontFace API from a URL, ArrayBuffer and typed array in a page and its worker.
+On air/OS x86_64 in QEMU, GNOME, KDE and the Android API 36 emulator, the
+listed Ahem file loaded in both modes and the unlisted Liberation Serif
+file only in ordinary mode. Extra WOFF2 samples that loaded in hardened mode
+were Font Awesome 4.7.0 and Free Solid 5.15.4 and 6.2.1. Free Solid 6.7.2 and
+Google Fonts’ Material Icons v145, Roboto v51 and Inter v21 (Latin
+subsets for the latter two) needed ordinary mode.
+
+Rechecking the four December homepages on air/OS, hardened before and
+after the change, Wikipedia requested no fonts. WebKit.org (SF Pro),
+GitHub (Mona Sans) and YouTube (Roboto and YouTube Marquee) fell back.
+All four loaded with the same counts of SVG elements in both runs
+(6, 7, 96 and 29 respectively). No visible element in the first 1,600
+elements sampled on each page used a font family containing “icon”,
+“awesome”, “symbol” or “glyph”. This checks the landing pages only.
 
 ## Allocator and compiler hardening (#457, #458)
 

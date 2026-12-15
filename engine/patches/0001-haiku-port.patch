@@ -305016,7 +305016,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22592965f5 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef18372324e 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -305427,7 +305427,18 @@ index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5790,7 +6023,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5761,7 +5994,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+     if (originalDocumentIsolationPolicyEnabled)
+         settings.setDocumentIsolationPolicyEnabled(true);
+ 
+-#if PLATFORM(COCOA)
++#if PLATFORM(COCOA) || USE(SUMMIT)
++    // Summit's Skia ports use WebCore's SHA-256 list before handing any
++    // downloaded font to the system parser. Preserve an explicit ban.
+     if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
+         auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
+ #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
+@@ -5790,7 +6025,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -305436,7 +305447,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6254,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,10 +6256,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -305452,7 +305463,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -6950,6 +7184,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -6950,6 +7186,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -305493,7 +305504,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -8277,6 +8545,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8547,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -305507,7 +305518,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8879,6 +9154,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -8879,6 +9156,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -305518,7 +305529,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -8896,6 +9175,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9177,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -305532,7 +305543,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9245,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9247,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -305548,7 +305559,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9775,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9777,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
