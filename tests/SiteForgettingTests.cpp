@@ -73,7 +73,7 @@ int main()
         "containerProxies", "mcp", "savePasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
         "webApps", "updates", "lockPrivateWindows", "lastClosedSessionID", "closePrivateWindows", "lockPrivateWindowsOnScreenSaver",
         "deviceAccess", "extensions", "fingerprintingBlendIn", "hardenedEverywhere", "httpsOnly", "preloadPages",
-        "recordDownloadOrigin", "vpnNetworkLock", "webrtcIPPolicy" };
+        "recordDownloadOrigin", "vpnNetworkLock", "vpnTimeZoneLookup", "webrtcIPPolicy" };
     const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
     const auto path = directory / "profile.json";

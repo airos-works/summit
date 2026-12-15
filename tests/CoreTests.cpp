@@ -663,7 +663,9 @@ int main()
     profile.fingerprintingProtection = false;
     profile.fingerprintingOff.insert("maps.example");
     CHECK(!profile.fingerprintingBlendIn && profile.deviceAccess && profile.WebRTCIPPolicyValue() == 1);
+    CHECK(!profile.vpnTimeZoneLookup);
     profile.fingerprintingBlendIn = true;
+    profile.vpnTimeZoneLookup = true;
     profile.deviceAccess = false;
     CHECK(!profile.SetWebRTCIPPolicy("invalid") && profile.WebRTCIPPolicyValue() == 1);
     CHECK(profile.SetWebRTCIPPolicy("default") && profile.WebRTCIPPolicyValue() == 0);
@@ -742,6 +744,7 @@ int main()
         && loaded.contentBlockingNoticeShown);
     CHECK(!loaded.fingerprintingProtection && loaded.fingerprintingOff == std::set<std::string>({"maps.example"}));
     CHECK(loaded.fingerprintingBlendIn && !loaded.deviceAccess && loaded.WebRTCIPPolicyValue() == 2);
+    CHECK(loaded.vpnTimeZoneLookup);
     CHECK(!loaded.preventCrossSiteTracking && loaded.crossSiteCookieSites == std::set<std::string>({"teams.microsoft.com"})
         && loaded.sitePermissions.at("storage-access").at("news.example comments.example"));
     CHECK(loaded.sitePermissions.size() == 5 && loaded.sitePermissions["notifications"].size() == 1

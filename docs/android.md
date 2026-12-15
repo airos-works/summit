@@ -439,6 +439,23 @@ profile format matches the compiler's.
   so it saves nothing about the site; its fingerprinting switch lasts the
   private session. Of the saved site permissions only refusals
   apply, and answers given in a private tab are not saved.
+- **Blend in** (#549). Settings › Fingerprinting › Blend in reports US
+  English to sites throughout a protected session, even on sites where
+  the shield has an exception. It keeps the reduced mobile user agent
+  and the user's desktop-site choice. Protected pages already limit
+  reported WebGL capabilities and hide the renderer extension.
+  Tor tabs always report UTC and US English.
+  - **Match VPN time zone** is a separate opt-in. When a VPN such as
+    Proton VPN is active for Summit, the app asks
+    [Proton's location service](https://github.com/ProtonVPN/android-app/blob/master/app/src/main/java/com/protonvpn/android/api/ProtonVPNRetrofit.kt)
+    through that VPN. Proton sees the VPN's public address. Only the
+    estimated zone stays in memory. The app never asks for the device's
+    location for this. It skips sessions using a proxy and keeps the
+    device zone when no VPN or no result is available.
+  - The country and nearest reference city give an estimate. Near a zone
+    boundary this may differ from the server's clock. Use *Check VPN exit
+    again* after switching servers if Android kept the same VPN connection.
+    Both settings start off. See [the test notes](fingerprinting.md#android-350).
 - **Global Privacy Control** (#325): Settings › *Tell websites not to sell or
   share my data*, on by default (the profile's `network.gpc`, shared with
   air/OS), sends `Sec-GPC: 1` and sets `navigator.globalPrivacyControl` for

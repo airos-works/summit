@@ -415,6 +415,8 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "spellChecking") value = flag(gProfile.spellChecking);
     else if (key == "minimumFontSize") value = std::to_string(gProfile.minimumFontSize);
     else if (key == "fingerprintingProtection") value = flag(gProfile.fingerprintingProtection);
+    else if (key == "fingerprintingBlendIn") value = flag(gProfile.fingerprintingBlendIn);
+    else if (key == "vpnTimeZoneLookup") value = flag(gProfile.vpnTimeZoneLookup);
     else if (key == "contentBlocking") value = gProfile.contentBlocking;
     else if (key == "extensionDeveloperMode") value = flag(gProfile.extensionDeveloperMode);
     else if (key == "recordDownloadOrigin") value = flag(gProfile.recordDownloadOrigin);
@@ -464,6 +466,8 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "spellChecking") gProfile.spellChecking = on;
     else if (key == "minimumFontSize") gProfile.minimumFontSize = std::atoi(value.c_str());
     else if (key == "fingerprintingProtection") gProfile.fingerprintingProtection = on;
+    else if (key == "fingerprintingBlendIn") gProfile.fingerprintingBlendIn = on;
+    else if (key == "vpnTimeZoneLookup") gProfile.vpnTimeZoneLookup = on;
     else if (key == "extensionDeveloperMode") gProfile.extensionDeveloperMode = on;
     else if (key == "recordDownloadOrigin") gProfile.recordDownloadOrigin = on;
     else if (key == "globalPrivacyControl") gProfile.network.gpc = on;
@@ -589,7 +593,8 @@ SUMMIT_JNI(jstring, setSecureDnsSettings)(JNIEnv* env, jclass, jstring settingsJ
 // is the profile's own ("processDefault"), whose choice the network process
 // follows. nameServersJson: the network's name servers (Automatic mode).
 // ctLogList: Certificate Transparency's log list file (#408), or "".
-SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, jboolean isPrivate, jstring nameServersJson, jstring ctLogList)
+SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, jboolean isPrivate, jstring nameServersJson,
+    jstring ctLogList, jstring vpnZone)
 {
     using SetNetworkSettings = void (*)(void*, const char*);
     static auto setNetworkSettings = [] {
@@ -608,19 +613,29 @@ SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, j
             if (server.is_string()) servers.push_back(server.get<std::string>());
     }
     std::string settings;
+    bool blendIn;
     {
         std::lock_guard lock(gLock);
         settings = summit::network::EngineSettingsJSON(gProfile.network, servers, isPrivate, !isPrivate);
+        blendIn = gProfile.fingerprintingBlendIn && summit::FingerprintingProtectionInForce(gProfile, isPrivate);
     }
-    // Certificate Transparency's log list (#408), as Linux's Browser::applyNetworkSettings names it.
-    if (auto logs = ToString(env, ctLogList); !logs.empty()) {
-        if (auto value = json::parse(settings, nullptr, false); value.is_object()) {
-            value["ct"] = { { "logs", logs } };
-            settings = value.dump();
+    if (auto value = json::parse(settings, nullptr, false); value.is_object()) {
+        if (blendIn) {
+            value["blendIn"] = true;
+            if (auto zone = ToString(env, vpnZone); !zone.empty())
+                value["timeZone"] = zone;
         }
+        if (auto logs = ToString(env, ctLogList); !logs.empty())
+            value["ct"] = { { "logs", logs } };
+        settings = value.dump();
     }
     setNetworkSettings(reinterpret_cast<void*>(session), settings.c_str());
     return true;
+}
+
+SUMMIT_JNI(jstring, exitTimeZone)(JNIEnv* env, jclass, jstring country, jdouble latitude, jdouble longitude)
+{
+    return ToJava(env, summit::network::ExitTimeZone(ToString(env, country), summit::network::ExitCoordinates { latitude, longitude }));
 }
 
 // Whether opening a downloaded file of this name runs, installs or opens it as

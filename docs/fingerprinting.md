@@ -290,6 +290,24 @@ noise, the reduced values and the known scripts above are all `USE(SUMMIT)`.
   files/summit.env forces it off or on for every site. It does not reach
   the arm64 engine on an x86_64 emulator, whose translated C library keeps
   its own environment: turn the setting off there instead.
+- **Blend in** (#549) uses the session's WPE language setting, with a
+  separate [VPN time zone option](android.md). The app binds the HTTPS
+  request to Android's active VPN using
+  [Network.openConnection](https://developer.android.com/reference/android/net/Network#openConnection(java.net.URL,java.net.Proxy)).
+  It disables redirects and caches and ignores late replies after a
+  network or settings change. It sends the estimated zone to existing and
+  newly created web processes. Turning the feature off restores the
+  previous zone and languages. Tor keeps UTC.
+- **Check** with `tests/privacy/blend-in.py` in a non-English app locale.
+  Compare a reload with Blend in off and on, plus a site exception. On
+  API 36, French became US English in navigation and fetch headers,
+  JavaScript and Intl. Protection reduced WebGL's maximum varying vectors
+  from 32 to 30 and hid the renderer extension. With an emulator VPN and
+  controlled HTTPS responses for Seattle, Perth and Amsterdam, an open
+  page changed zone and UTC offset without reloading. New private and
+  normal pages inherited the zone. A late answer after disconnect left
+  the device zone intact. The test used a local endpoint and a Tor page
+  waiting for a connection.
 
 **Measured on the OPPO Find N2** (Snapdragon 8+ Gen 1, Adreno 730, 4
 December 2026, debug build of the landed code), the fixture from 127.0.0.1
@@ -442,8 +460,8 @@ for installed font names (#565–572).
   open pages a `languagechange` event and the user's languages back. Pages
   are not translated automatically: the per-page translation offer stays as
   it is (#521, future). The exit country's time zone with the VPN is #520
-  (future). Linux has Blend in too (#472, docs/linux.md "Blend in");
-  Android has none.
+  (desktop). Linux has Blend in too (#472, docs/linux.md "Blend in").
+  Android keeps its mobile user agent and can match an active VPN (#549).
 - **Blend in hides what Safari lacks** (#539): a page that blends in has no
   WebUSB, WebHID or Web Bluetooth (`navigator.usb`, `.hid`, `.bluetooth`
   and every `USB*`, `HID*`, `Bluetooth*` interface) and no Generic Sensor

@@ -18,6 +18,7 @@ import org.wpewebkit.wpeview.WebPageChromeClient
 import org.wpewebkit.wpeview.WebsiteDataType
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
+import works.airos.summit.browser.VpnTimeZone
 import works.airos.summit.core.SummitCore
 import java.io.File
 
@@ -932,7 +933,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     privateSession = sessionHandle
     if (ready) ExtensionsNative.attachPrivateSession(sessionHandle)
     if (sessionHandle != 0L) applyProxy(sessionHandle, proxyPrivate, "")
-    if (sessionHandle != 0L) reapplyNetwork()
+    reapplyNetwork()
   }
 
   fun visitStarted(session: Long) {
@@ -941,9 +942,23 @@ class Extensions(private val context: Context, private val browser: Browser) {
     reapplyNetwork()
   }
 
-  fun visitEnded(session: Long) { visits -= session }
+  fun visitEnded(session: Long) {
+    visits -= session
+    if (visits.isEmpty()) reapplyNetwork()
+  }
 
   private var watchingNetwork = false
+  val vpnTimeZone = VpnTimeZone(context) { reapplyNetwork() }
+
+  private fun direct(extension: String): Boolean {
+    val mode = if (extension.isEmpty()) JSONObject(SummitCore.proxySettings()).optString("mode", "system")
+      else runCatching { JSONObject(extension).optString("mode") }.getOrDefault("")
+    return when (mode) {
+      "direct", "none" -> true
+      "system" -> context.getSystemService(android.net.ConnectivityManager::class.java)?.defaultProxy == null
+      else -> false
+    }
+  }
 
   /** The active network's name servers (secure DNS's Automatic mode, #484), as a JSON array. */
   fun nameServers(): String {
@@ -956,17 +971,30 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * Settings › Secure DNS changed, or the network did (#484): both sessions get the profile's network settings; the
    * normal tabs' session's secure DNS is the engine's (Tor tabs never use it: tor resolves their names).
    */
-  fun reapplyNetwork() {
+  fun reapplyNetwork(refreshExit: Boolean = false) {
     val servers = nameServers()
     val ctLogList = works.airos.summit.browser.CertificateTransparency.logListFile(context)
-    if (normalSession != 0L) SummitCore.applyNetworkSettings(normalSession, false, servers, ctLogList)
-    if (privateSession != 0L) SummitCore.applyNetworkSettings(privateSession, true, servers, ctLogList)
-    for (visit in visits) SummitCore.applyNetworkSettings(visit, true, servers, ctLogList)
+    val regular = normalSession != 0L && SummitCore.flag("fingerprintingProtection")
+    val privateTabs = privateSession != 0L || visits.isNotEmpty()
+    val lookup = (regular || privateTabs) && SummitCore.flag("fingerprintingBlendIn") && SummitCore.flag("vpnTimeZoneLookup")
+    val normalDirect = lookup && regular && direct(proxyRegular)
+    val privateDirect = lookup && privateTabs && direct(proxyPrivate)
+    val zone = vpnTimeZone.update(lookup, normalDirect || privateDirect, refreshExit)
+    fun give(session: Long, privateTab: Boolean) {
+      val useZone = if (privateTab) privateDirect else normalDirect
+      if (session != 0L) SummitCore.applyNetworkSettings(session, privateTab, servers, ctLogList, if (useZone) zone else "")
+    }
+    give(normalSession, false)
+    give(privateSession, true)
+    for (visit in visits) give(visit, true)
     if (watchingNetwork) return
     watchingNetwork = true
     val main = android.os.Handler(android.os.Looper.getMainLooper())
     context.getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
       object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: android.net.Network) {
+          main.post { reapplyNetwork() }
+        }
         override fun onLinkPropertiesChanged(network: android.net.Network, properties: android.net.LinkProperties) {
           main.post { reapplyNetwork() }
         }
@@ -1016,6 +1044,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     applyProxy(privateSession, proxyPrivate, "")
     applyWebRTCPolicy()
     for (visit in visits) applyProxy(visit, proxyPrivate, "")
+    reapplyNetwork()
   }
 
   private fun applyProxy(session: Long, value: String, extension: String) {
@@ -1708,6 +1737,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         PRIVACY_CHANGED -> handler.post {
           webRTCController = SummitCore.extensionPrivacy(fields.string("regular"), fields.string("private"))
           applyWebRTCPolicy()
+          reapplyNetwork()
         }
         PROXY_CHANGED -> handler.post {
           proxyRegular = fields.string("regular")
@@ -1715,6 +1745,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
           applyProxy(normalSession, proxyRegular, fields.string("regular_extension"))
           applyProxy(privateSession, proxyPrivate, fields.string("private_extension"))
           for (visit in visits) applyProxy(visit, proxyPrivate, fields.string("private_extension"))
+          reapplyNetwork()
         }
       }
     }

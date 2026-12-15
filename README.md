@@ -341,3 +341,6 @@ See [current verification](docs/STATUS.md),
 Summit's application code is MIT-licensed. WebKit and the Haiku port retain
 their upstream per-file licenses; engine changes are in `engine/patches`.
 Bundled dependencies retain their own licenses and notices.
+Summit's [time zone table](src/core/ExitTimeZones.inc) includes selected and
+rounded city coordinates from [GeoNames](https://www.geonames.org/), used
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

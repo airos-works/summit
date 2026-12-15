@@ -373,6 +373,8 @@ struct Profile {
     // Off by default: pages told "Mac" expect Command (metaKey) shortcuts,
     // and Summit gives pages Ctrl for the Command key. Tor windows always do.
     bool fingerprintingBlendIn = false;
+    // Android only checks an active VPN's exit with Proton by explicit choice.
+    bool vpnTimeZoneLookup = false;
     std::set<std::string> fingerprintingOff;
     // The start page shows what the protections blocked in the last 30 days
     // (#342; the counts are in privacy-stats.json, PrivacyStats.h). Its Hide

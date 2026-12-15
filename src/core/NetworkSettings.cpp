@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <sstream>
 
 namespace summit::network {
@@ -438,6 +439,39 @@ NetworkChoices FromJSON(const nlohmann::json& value)
     choices.partition = flag(value, "partition", true);
     choices.gpc = flag(value, "gpc", true);
     return choices;
+}
+
+std::string ExitTimeZone(std::string_view country, std::optional<ExitCoordinates> location)
+{
+    static constexpr struct {
+        std::string_view country, zone;
+        double latitude, longitude;
+    } zones[] = {
+#include "ExitTimeZones.inc"
+    };
+    const auto code = Lower(Trim(country));
+    if (code.size() != 2) return {};
+    if (location && !(std::abs(location->latitude) <= 90 && std::abs(location->longitude) <= 180))
+        location.reset();
+
+    // Compare points on the sphere (including across the date line).
+    // tzdb lists representative locations, not political boundaries.
+    constexpr double radians = 3.141592653589793 / 180;
+    std::string_view nearest;
+    double best = -2;
+    for (const auto& entry : zones) {
+        if (entry.country != code) continue;
+        if (!location) return std::string(entry.zone);
+        double latitude = location->latitude * radians;
+        double similarity = std::sin(latitude) * std::sin(entry.latitude * radians)
+            + std::cos(latitude) * std::cos(entry.latitude * radians)
+                * std::cos((location->longitude - entry.longitude) * radians);
+        if (similarity > best) {
+            nearest = entry.zone;
+            best = similarity;
+        }
+    }
+    return std::string(nearest);
 }
 
 } // namespace summit::network

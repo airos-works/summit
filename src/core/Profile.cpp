@@ -504,6 +504,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             profile.fingerprintingProtection = *protection;
         if (auto blend = j.find("fingerprintingBlendIn"); blend != j.end() && blend->is_boolean())
             profile.fingerprintingBlendIn = *blend;
+        if (auto lookup = j.find("vpnTimeZoneLookup"); lookup != j.end() && lookup->is_boolean())
+            profile.vpnTimeZoneLookup = *lookup;
         if (auto sites = j.find("fingerprintingOff"); sites != j.end() && sites->is_array() && sites->size() <= 10000)
             for (const auto& site : *sites)
                 if (site.is_string())
@@ -1226,6 +1228,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
             {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingBlendIn", fingerprintingBlendIn}, {"fingerprintingOff", fingerprintingOff},
+            {"vpnTimeZoneLookup", vpnTimeZoneLookup},
             {"showPrivacyStats", showPrivacyStats},
             {"removeTrackingParameters", removeTrackingParameters}, {"skipTrackingRedirects", skipTrackingRedirects},
             {"skipAMP", skipAMP}, {"forgetBounceTrackers", forgetBounceTrackers}, {"forgetSitesOnClose", forgetSitesOnClose},

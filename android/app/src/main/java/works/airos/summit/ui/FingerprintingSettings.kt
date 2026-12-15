@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
+import works.airos.summit.core.SummitCore
 
 /**
  * Settings › Privacy › Fingerprinting (#350), as air/OS's Preferences › Privacy: the switch, and the sites where it is
@@ -29,20 +30,51 @@ import works.airos.summit.browser.Tab
 fun FingerprintingSettings(browser: Browser) {
   val fingerprinting = browser.fingerprinting
   var on by remember { mutableStateOf(fingerprinting.enabled()) }
+  var blend by remember { mutableStateOf(SummitCore.flag("fingerprintingBlendIn")) }
+  var checkExit by remember { mutableStateOf(SummitCore.flag("vpnTimeZoneLookup")) }
   var sites by remember { mutableStateOf(fingerprinting.sitesOff()) }
   var adding by remember { mutableStateOf("") }
+  fun protection(enabled: Boolean) {
+    on = enabled
+    fingerprinting.setEnabled(enabled)
+    browser.extensions.reapplyNetwork()
+  }
+  fun change(setting: String, enabled: Boolean, apply: (Boolean) -> Unit) {
+    if (!SummitCore.setSetting(setting, enabled.toString())) return
+    SummitCore.save()
+    apply(enabled)
+    browser.extensions.reapplyNetwork()
+  }
   Column {
     Text("Fingerprinting", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
       modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
-    Row(Modifier.fillMaxWidth().clickable {
-      on = !on
-      fingerprinting.setEnabled(on)
-    }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable { protection(!on) }.padding(horizontal = 16.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically) {
       Text("Protect against fingerprinting", modifier = Modifier.weight(1f))
-      Switch(checked = on, onCheckedChange = {
-        on = it
-        fingerprinting.setEnabled(it)
-      })
+      Switch(checked = on, onCheckedChange = ::protection)
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        Text("Blend in")
+        Text("Report US English throughout protected sessions, including private tabs. Reload open pages to update their language.",
+          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      Switch(checked = blend, onCheckedChange = { value -> change("fingerprintingBlendIn", value) { blend = it } })
+    }
+    if (blend) {
+      val exit = browser.extensions.vpnTimeZone
+      Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+          Text("Match VPN time zone")
+          Text("Ask Proton through the VPN for its exit location. Proton sees the VPN’s IP address. Pages may show different local times. Tor always uses UTC.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          if (checkExit && exit.status.isNotEmpty()) Text(exit.status, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checkExit, onCheckedChange = { value -> change("vpnTimeZoneLookup", value) { checkExit = it } })
+      }
+      if (checkExit) TextButton(enabled = !exit.checking, onClick = {
+        browser.extensions.reapplyNetwork(refreshExit = true)
+      }, modifier = Modifier.padding(start = 8.dp)) { Text("Check VPN exit again") }
     }
     Text(
       "Sites read drawings and sounds with a little noise of their own, and see fewer details of this device. " +

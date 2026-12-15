@@ -11,6 +11,14 @@
 
 namespace summit::network {
 
+struct ExitCoordinates {
+    double latitude, longitude;
+};
+
+// An approximate zone for a VPN exit. An unrecognized country returns
+// empty so the caller can clear an earlier override.
+std::string ExitTimeZone(std::string_view country, std::optional<ExitCoordinates> location = std::nullopt);
+
 struct ProxySettings {
     // "system": libcurl's default (the environment's proxy variables, else
     // none); "none": never a proxy; "manual": the hosts below; "pac": a proxy

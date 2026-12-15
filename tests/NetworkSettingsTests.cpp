@@ -16,6 +16,15 @@ void Expect(bool condition, const std::string& what)
 
 int main()
 {
+    Expect(ExitTimeZone(" NL ") == "Europe/Amsterdam", "VPN country");
+    Expect(ExitTimeZone("au") == "Australia/Sydney", "country default without coordinates");
+    Expect(ExitTimeZone("au", ExitCoordinates { -31.95, 115.86 }) == "Australia/Perth", "Western Australia");
+    Expect(ExitTimeZone("US", ExitCoordinates { 33.45, -112.08 }) == "America/Phoenix", "Arizona");
+    Expect(ExitTimeZone("US", ExitCoordinates { 47.61, -122.33 }) == "America/Los_Angeles", "Pacific US");
+    Expect(ExitTimeZone("CA", ExitCoordinates { 49.28, -123.12 }) == "America/Vancouver", "same country only");
+    Expect(ExitTimeZone("US", ExitCoordinates { 1000, 0 }) == "America/New_York", "ignore invalid coordinates");
+    Expect(ExitTimeZone("").empty() && ExitTimeZone("XX").empty(), "unknown exit leaves no override");
+
     const auto servers = NameServers("# comment\nnameserver 1.1.1.1\nnameserver   9.9.9.9 # quad9\nsearch lan\nnameserver 2606:4700:4700::1111\n");
     Expect(servers == std::vector<std::string>({ "1.1.1.1", "9.9.9.9", "2606:4700:4700::1111" }), "name servers");
 
