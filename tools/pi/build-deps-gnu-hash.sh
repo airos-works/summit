@@ -61,7 +61,7 @@ libxml2() { cm libxml2-2.14.5 -DLIBXML2_WITH_PYTHON=OFF -DLIBXML2_WITH_ICONV=OFF
     -DLIBXML2_WITH_LZMA=OFF -DLIBXML2_WITH_ZLIB=ON -DLIBXML2_WITH_TESTS=OFF -DLIBXML2_WITH_PROGRAMS=OFF -DLIBXML2_WITH_READLINE=OFF; }
 libxslt() { cm libxslt-1.1.43 -DLIBXSLT_WITH_PYTHON=OFF -DLIBXSLT_WITH_TESTS=OFF -DLIBXSLT_WITH_PROGRAMS=OFF -DLIBXSLT_WITH_CRYPTO=OFF -DLIBXSLT_WITH_MODULES=OFF; }
 jpeg() { cm libjpeg-turbo-3.0.4 -DENABLE_STATIC=OFF -DWITH_TURBOJPEG=OFF -DWITH_JPEG8=OFF; }
-png() { cm libpng-1.6.44 -DPNG_STATIC=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF -DPNG_ARM_NEON=on; }
+png() { cm libpng-1.6.59 -DPNG_STATIC=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF -DPNG_ARM_NEON=on; }
 webp() { cm libwebp-1.4.0 -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF \
     -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF \
     -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF; }
@@ -126,7 +126,7 @@ INI
     ninja -C $B/gl-epoxy -j$J; ninja -C $B/gl-epoxy install; }
 
 step zlib zlib; step openssl openssl; step nghttp2 nghttp2; step libpsl libpsl; step curl-websockets curl
-step sqlite sqlite; step libxml2 libxml2; step libxslt libxslt; step jpeg jpeg; step png png
+step sqlite sqlite; step libxml2 libxml2; step libxslt libxslt; step jpeg jpeg; step png-1.6.59 png
 step webp webp; step lcms2 lcms2; step brotli brotli; step woff2 woff2; step libzip libzip
 step icu icu; step execinfo execinfo
 step freetype freetype; step expat expat; step fontconfig fontconfig; step harfbuzz harfbuzz; step epoxy epoxy

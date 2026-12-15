@@ -77,7 +77,7 @@ libxslt() { cm libxslt-1.1.43 -DLIBXSLT_WITH_PYTHON=OFF -DLIBXSLT_WITH_TESTS=OFF
 
 jpeg() { cm libjpeg-turbo-3.0.4 -DENABLE_STATIC=OFF -DWITH_TURBOJPEG=OFF -DWITH_JPEG8=OFF; }
 
-png() { cm libpng-1.6.44 -DPNG_STATIC=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF -DPNG_ARM_NEON=on; }
+png() { cm libpng-1.6.59 -DPNG_STATIC=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF -DPNG_ARM_NEON=on; }
 
 webp() { cm libwebp-1.4.0 -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF \
     -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF \
@@ -111,7 +111,7 @@ step sqlite sqlite
 step libxml2 libxml2
 step libxslt libxslt
 step jpeg jpeg
-step png png
+step png-1.6.59 png
 step webp webp
 step lcms2 lcms2
 step brotli brotli
