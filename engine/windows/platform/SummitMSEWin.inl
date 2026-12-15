@@ -223,6 +223,7 @@ public:
     {
         Locker lock { m_lock };
         m_ready = false;
+        m_frameRequested.notifyOne();
         m_paintImage = nullptr;
         m_paintSize = { };
         SummitTrack::flush();
@@ -240,6 +241,7 @@ public:
     {
         Locker lock { m_lock };
         m_lastRequested = m_presented.count;
+        m_frameRequested.notifyOne();
         return m_image;
     }
     // Only the on-screen software paint may use a reduced copy. Canvas,
@@ -249,6 +251,7 @@ public:
         auto size = softwarePaintSize(context, rect);
         Locker lock { m_lock };
         m_lastRequested = m_presented.count;
+        m_frameRequested.notifyOne();
         m_paintSize = size;
         if (m_paintImage && m_paintImage->width() == size.width() && m_paintImage->height() == size.height())
             return m_paintImage;
@@ -318,6 +321,17 @@ public:
         }
         {
             Locker lock { m_lock };
+            // The decoder and the UI run on different clocks. If a paint
+            // is just about to take the previous frame, let it do so before
+            // replacing that frame. Bound the delay against the media clock
+            // and skip the wait entirely once paints fall a frame behind.
+            if (m_ready && m_presented.count - m_lastRequested == 1 && m_clock.isRunning() && m_clock.rate() == 1) {
+                double budget = 5000.0 + static_cast<double>(pts) - m_clock.now();
+                if (budget > 0)
+                    m_frameRequested.waitFor(m_lock, Seconds::fromMicroseconds(std::min(5000., budget)), [&] {
+                        return !m_ready || m_lastRequested == m_presented.count;
+                    });
+            }
             if (!current(generation) || m_suspended)
                 return true;
             if (m_info.name.empty() || m_info.shortName != decoder.backend()) {
@@ -397,6 +411,7 @@ private:
     }
 
     Lock m_lock;
+    Condition m_frameRequested;
     PresentedFrame m_presented WTF_GUARDED_BY_LOCK(m_lock);
     unsigned m_lastRequested WTF_GUARDED_BY_LOCK(m_lock) { 0 };
     DecoderInfo m_info WTF_GUARDED_BY_LOCK(m_lock);
