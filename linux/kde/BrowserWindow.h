@@ -18,6 +18,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QMessageBox;
+class QPlainTextEdit;
 class QMimeData;
 class QProgressBar;
 class QStackedWidget;
@@ -315,6 +316,8 @@ private:
     QListWidget* m_extensionsList = nullptr;
     QToolButton* m_shield = nullptr; // the shield (#483)
     QPointer<QLabel> m_shieldSummary; // the open panel's count line
+    QPointer<QLabel> m_shieldReadersHeading;
+    QPointer<QPlainTextEdit> m_shieldReaders;
     std::string m_shieldPanelSite;
     QToolButton* m_downloadsButton = nullptr;
     // The camera, microphone or screen the page uses (#439), with a menu to pause or stop each.

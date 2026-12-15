@@ -893,15 +893,25 @@ int main()
     // The access ledger (#471): surfaces per script site, once each; three make the label.
     {
         PageProtections page;
-        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "canvas"));
+        bool attempt = true;
+        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "canvas", &attempt) && !attempt);
         CHECK(page.AddRead("https://api.fp.example/v3.js", "canvas"));
         CHECK(page.AddRead("https://cdn.fp.example/agent.js", "webgl"));
         CHECK(!page.AddRead("https://cdn.fp.example/agent.js", "battery"));
         CHECK(page.Fingerprinters() == 0);
-        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "audio"));
+        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "audio", &attempt) && attempt);
+        CHECK(page.AddRead("https://api.fp.example/v3.js", "audio", &attempt) && !attempt);
         CHECK(page.AddRead("https://news.example/app.js", "hardware"));
         CHECK(page.readers.size() == 2 && page.readers[0].surfaces.size() == 3 && page.Fingerprinters() == 1);
+        CHECK(page.ReadersText() == "fp.example — Possible fingerprinting · canvas, WebGL, audio\nnews.example — processor count");
+        CHECK(page.AddRead("https://cdn.fp.example/other.js", "voices", &attempt) && !attempt);
+        CHECK(page.AddRead("https://news.example/app.js", "voices", &attempt) && !attempt);
+        CHECK(page.AddRead("https://news.example/app.js", "canvas", &attempt) && attempt);
+        CHECK(!page.AddRead("https://news.example/app.js", "unknown", &attempt) && !attempt);
+        CHECK(page.Fingerprinters() == 2 && page.readers[1].Description().find("speech voices") != std::string::npos);
         CHECK(page.Stopped() == 0 && !page.Empty());
+        page.Clear();
+        CHECK(page.Fingerprinters() == 0 && page.ReadersText().empty() && page.Empty());
     }
     // Site choices of #324 and #328 survive the profile and the shield change messages.
     {

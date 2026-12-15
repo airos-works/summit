@@ -102,6 +102,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var connection by mutableStateOf<Connection?>(null)
   /** Requests Summit's content blocker stopped on the page (the shield's count, #346). */
   var stoppedRequests by mutableIntStateOf(0)
+  /** A script read can change the open shield without changing its badge. */
+  var protectionsVersion by mutableIntStateOf(0)
 
   var page: WebPage? = null
     internal set

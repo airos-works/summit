@@ -65,6 +65,7 @@ json TotalsJson(const summit::PrivacyStats::Totals& totals)
         { "trackersText", summit::FormatCount(totals.trackers) }, { "adsText", summit::FormatCount(totals.ads) },
         { "savedText", summit::FormatBytes(totals.bytesSaved) }, { "cookiesText", summit::FormatCount(totals.cookiesRefused) },
         { "parametersText", summit::FormatCount(totals.parametersStripped) },
+        { "fingerprinting", totals.fingerprinting }, { "fingerprintingText", summit::FormatCount(totals.fingerprinting) },
         { "httpsText", summit::FormatCount(totals.httpsUpgrades) } };
 }
 
@@ -74,7 +75,8 @@ json TotalsJson(const summit::PrivacyStats::Totals& totals)
 // OnEngineEvent, on the main thread), counted as Linux's
 // Protections::protectionEvent counts it: blocked, redirected and cloaked
 // requests as trackers or ads (not cookie notices or annoyances), refused
-// cross-site cookies and HTTPS upgrades.
+// cross-site cookies, HTTPS upgrades and one possible fingerprinting
+// attempt per script site that crosses the threshold on this page.
 void SummitPrivacyStatsEvent(uint64_t page, const std::string& kind, const char* url, const char* list, const char* type,
     const char* cname, const char* pageURL)
 {
@@ -95,6 +97,8 @@ void SummitPrivacyStatsEvent(uint64_t page, const std::string& kind, const char*
         gStats.RecordCookiesRefused(Now());
     else if (kind == "https")
         gStats.RecordHttpsUpgrade(Now());
+    else if (kind == "read")
+        gStats.RecordFingerprinting(Now());
     else
         return;
     gStatsDirty = true;

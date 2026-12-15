@@ -55,6 +55,17 @@ struct ShieldRows {
     std::vector<GtkWidget*> dependent;
 };
 
+void UpdateReaders(GtkWidget* panel, const Tab& tab)
+{
+    auto* heading = GTK_WIDGET(g_object_get_data(G_OBJECT(panel), "summit-readers-heading"));
+    auto* details = GTK_LABEL(g_object_get_data(G_OBJECT(panel), "summit-readers"));
+    const auto text = tab.protections().ReadersText();
+    if (text != gtk_label_get_text(details))
+        gtk_label_set_text(details, text.c_str());
+    gtk_widget_set_visible(heading, !text.empty());
+    gtk_widget_set_visible(GTK_WIDGET(details), !text.empty());
+}
+
 GtkWidget* SwitchRow(const char* title, const char* subtitle, bool active)
 {
     auto* row = adw_switch_row_new();
@@ -103,8 +114,10 @@ void BrowserWindow::updateShield()
     if (GtkPopover* panel = gtk_menu_button_get_popover(GTK_MENU_BUTTON(fShield)); panel && tab && gtk_widget_get_visible(GTK_WIDGET(panel))) {
         auto* summary = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(panel), "summit-summary"));
         auto* panelSite = static_cast<const char*>(g_object_get_data(G_OBJECT(panel), "summit-site"));
-        if (summary && panelSite && site == panelSite)
+        if (summary && panelSite && site == panelSite) {
             gtk_label_set_text(GTK_LABEL(summary), Summary(*tab, site).c_str());
+            UpdateReaders(GTK_WIDGET(panel), *tab);
+        }
     }
 }
 
@@ -117,7 +130,13 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     gtk_widget_set_margin_top(box, 6);
     gtk_widget_set_margin_bottom(box, 6);
     gtk_widget_set_size_request(box, 360, -1);
-    gtk_popover_set_child(GTK_POPOVER(popover), box);
+    // Keep the site's controls reachable even on a page with many readers.
+    auto* scroll = GTK_SCROLLED_WINDOW(gtk_scrolled_window_new());
+    gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_max_content_height(scroll, 570);
+    gtk_scrolled_window_set_propagate_natural_height(scroll, TRUE);
+    gtk_scrolled_window_set_child(scroll, box);
+    gtk_popover_set_child(GTK_POPOVER(popover), GTK_WIDGET(scroll));
 
     Tab* tab = selectedTab();
     const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
@@ -140,6 +159,11 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     const auto choices = profile.ShieldChoices(site);
     label(site, "title-4");
     g_object_set_data(G_OBJECT(popover), "summit-summary", label(Summary(*tab, site), nullptr));
+    g_object_set_data(G_OBJECT(popover), "summit-readers-heading", label("Read by scripts", "heading"));
+    auto* details = label("", nullptr);
+    gtk_label_set_wrap_mode(GTK_LABEL(details), PANGO_WRAP_WORD_CHAR);
+    g_object_set_data(G_OBJECT(popover), "summit-readers", details);
+    UpdateReaders(popover, *tab);
     g_object_set_data_full(G_OBJECT(popover), "summit-site", g_strdup(site.c_str()), g_free);
     // The page's certificate, as air/OS's Connection security window.
     if (tab->url().rfind("https://", 0) == 0) {

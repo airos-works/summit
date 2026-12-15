@@ -41,21 +41,6 @@ std::string ReasonText(const PageProtections::Reason& reason)
     return title.empty() ? "Blocked" : "Blocked by " + title;
 }
 
-// "canvas, WebGL, audio" for the ledger's surfaces (#471).
-std::string SurfacesText(const std::vector<std::string>& surfaces)
-{
-    std::string text;
-    for (size_t i = 0; i < surfaces.size(); ++i) {
-        const std::string& surface = surfaces[i];
-        const char* name = surface == "canvas" ? "canvas" : surface == "webgl" ? "WebGL"
-            : surface == "audio" ? "audio" : surface == "voices" ? "speech voices"
-            : surface == "hardware" ? "processor count" : surface.c_str();
-        if (i) text += ", ";
-        text += name;
-    }
-    return text;
-}
-
 const char* LevelLabel(const std::string& level)
 {
     return level == "off" ? "Off" : level == "aggressive" ? "Aggressive" : "Standard";
@@ -77,11 +62,11 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         // Late requests of the page the tab is leaving are not the new one's.
         if (!tab->protectionsLeft.empty() && event.pageURL == tab->protectionsLeft && event.kind != "https") return true;
         // The access ledger (#471): what a script read, not a request stopped.
-        const size_t fingerprinters = tab->protections.Fingerprinters();
-        const bool added = event.kind == "read" ? tab->protections.AddRead(event.url, event.type)
+        bool newAttempt = false;
+        const bool added = event.kind == "read" ? tab->protections.AddRead(event.url, event.type, &newAttempt)
             : tab->protections.Add(event.kind, event.url, event.list, event.cname);
         // The Privacy Report's count (#471), normal windows only.
-        if (!Unrecorded(*tab) && tab->protections.Fingerprinters() > fingerprinters) PrivacyStatsService::Shared().RecordFingerprinting();
+        if (newAttempt && !Unrecorded(*tab)) PrivacyStatsService::Shared().RecordFingerprinting();
         if (added && tab->id == fSelected) RefreshShield();
         return true;
     }
@@ -366,9 +351,7 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
         BMessage row;
         row.AddString("site", "Read by scripts");
         for (const auto& reader : page.readers) {
-            // The label first: the panel's rows are narrow.
-            const std::string text = reader.site + (reader.Fingerprinting() ? ", like fingerprinting: " : ": ")
-                + SurfacesText(reader.surfaces);
+            const std::string text = reader.site + " — " + reader.Description();
             row.AddString("reason", text.c_str());
             row.AddInt32("reason_count", 0);
         }

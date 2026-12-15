@@ -70,7 +70,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
   val blocker = browser.contentBlocker
   var generation by remember { mutableIntStateOf(0) }
   val choices = remember(tab.url, generation) { blocker.shieldChoices(tab.url) }
-  val protections = remember(tab.url, generation, tab.stoppedRequests) { blocker.protections(tab) }
+  val protections = remember(tab, tab.url, generation, tab.protectionsVersion) { blocker.protections(tab) }
   val site = choices.optString("site")
   val up = shieldsUp(browser, tab, choices)
   // Private and Tor tabs keep their protections up (#463) and save nothing about the sites they visit: the site's
@@ -142,6 +142,17 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
                 Text(if (shown) "Hide Them" else "Show It on This Site")
               }
             }
+          }
+        }
+      }
+      protections.optJSONArray("readers")?.let { readers ->
+        if (readers.length() > 0) {
+          HorizontalDivider(Modifier.padding(vertical = 8.dp))
+          Text("Read by scripts", style = MaterialTheme.typography.titleSmall)
+          for (i in 0 until readers.length()) {
+            val reader = readers.getJSONObject(i)
+            Text(reader.getString("site"), modifier = Modifier.padding(top = 6.dp))
+            Note(reader.getString("description"))
           }
         }
       }

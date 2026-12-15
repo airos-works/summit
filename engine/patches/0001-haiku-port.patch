@@ -159271,10 +159271,10 @@ index 0000000000000000000000000000000000000000..b7e61c20f49444f022e88f07ca5e0382
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b36ae45daef1bb5ab9b7d3b6613b902a19b14f62
+index 0000000000000000000000000000000000000000..4f1a1dd8a9d43132faef03ea1b13b588b23deac3
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,544 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -159625,6 +159625,11 @@ index 0000000000000000000000000000000000000000..b36ae45daef1bb5ab9b7d3b6613b902a
 +            else if (notification.startsWith("summit:cloaked:"_s)) {
 +                kind = "cloaked"_s;
 +                cname = notification.substring(15);
++            } else if (notification.startsWith("summit:read:"_s)) {
++                // The access ledger reports the script URL and the surface
++                // it read independently of any blocking decision.
++                kind = "read"_s;
++                type = notification.substring(12);
 +            }
 +        }
 +        if (kind.isEmpty())

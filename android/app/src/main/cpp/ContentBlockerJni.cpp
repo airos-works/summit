@@ -303,17 +303,26 @@ void OnEngineEvent(uint64_t page, const char* kind, const char* url, const char*
     const char* pageURL, void*)
 {
     const std::string kindText = kind ? kind : "", pageText = pageURL ? pageURL : "";
+    if (kindText == "read" && !gPages.contains(page))
+        return;
     auto& state = gPages[page];
     // Late events of the page being left (its frames' last requests) are not
     // the new page's; an HTTPS upgrade is the new page's own.
-    if (!state.left.empty() && pageText == state.left && kindText != "https")
+    if (!state.left.empty() && state.left != state.pageURL && pageText == state.left && kindText != "https")
         return;
-    // The privacy statistics (#342, PrivacyReportJni.cpp) count every event of a normal tab's page.
-    SummitPrivacyStatsEvent(page, kindText, url, list, type, cname, pageURL);
     if (state.pageURL.empty())
         state.pageURL = pageText;
-    if (!state.protections.Add(kindText, url ? url : "", list ? list : "", cname ? cname : ""))
-        return;
+    if (kindText == "read") {
+        bool newAttempt;
+        if (!state.protections.AddRead(url ? url : "", type ? type : "", &newAttempt))
+            return;
+        if (newAttempt)
+            SummitPrivacyStatsEvent(page, kindText, url, list, type, cname, pageURL);
+    } else {
+        SummitPrivacyStatsEvent(page, kindText, url, list, type, cname, pageURL);
+        if (!state.protections.Add(kindText, url ? url : "", list ? list : "", cname ? cname : ""))
+            return;
+    }
     if (!gVM || !gNativeClass || !gOnEvent)
         return;
     JNIEnv* env = nullptr;
@@ -583,6 +592,9 @@ SUMMIT_BLOCKER_JNI(jstring, pageProtections)(JNIEnv* env, jclass, jlong page)
         return ToJava(env, json({ { "stopped", 0 } }).dump());
     const auto& protections = found->second.protections;
     auto& service = summit::ContentBlockerService::Shared();
+    json readers = json::array();
+    for (const auto& reader : protections.readers)
+        readers.push_back({ { "site", reader.site }, { "description", reader.Description() } });
     json sites = json::array();
     for (const auto& site : protections.sites) {
         json reasons = json::array();
@@ -596,5 +608,5 @@ SUMMIT_BLOCKER_JNI(jstring, pageProtections)(JNIEnv* env, jclass, jlong page)
     }
     return ToJava(env, json({ { "stopped", protections.Stopped() }, { "blocked", protections.blocked }, { "redirected", protections.redirected },
         { "cloaked", protections.cloaked }, { "https", protections.https }, { "hidden", protections.hidden },
-        { "cookieNoticeHidden", protections.cookieNoticeHidden }, { "sites", sites } }).dump());
+        { "cookieNoticeHidden", protections.cookieNoticeHidden }, { "sites", sites }, { "readers", readers } }).dump());
 }

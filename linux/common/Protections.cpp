@@ -587,6 +587,18 @@ void Protections::protectionEvent(guint64 page, const char* kind, const char* ur
         for (auto& tab : window->tabs()) {
             if (!tab->fView || self->fBrowser.extensions().pageIdentifier(tab->fView) != page)
                 continue;
+            if (std::string_view(kind) == "read") {
+                bool newAttempt;
+                if (!tab->fProtections.AddRead(url ? url : "", type ? type : "", &newAttempt))
+                    return;
+                if (newAttempt && !tab->unrecorded()) {
+                    self->fStats.RecordFingerprinting(Now());
+                    self->statisticsChanged();
+                }
+                if (window->delegate())
+                    window->delegate()->tabChanged(*tab, ProtectionsChanged);
+                return;
+            }
             g_debug("Summit: %s %s (%s) on tab %" G_GUINT64_FORMAT, kind, url ? url : "", list ? list : "", tab->fId);
             // The Privacy Report counts normal windows' pages only, as
             // air/OS's RecordForStatistics (ProtectionEvents.cpp).

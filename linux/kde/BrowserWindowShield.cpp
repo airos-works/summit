@@ -92,8 +92,16 @@ void BrowserWindow::updateShield()
     m_shield->setToolTip(down ? QStringLiteral("Shields are down for this site")
             : count ? QStringLiteral("Shields — ") + Blocked(count) : QStringLiteral("Shields — nothing blocked on this page"));
     // The open panel follows the page (a reload after a change in it).
-    if (m_shieldSummary && tab && site == m_shieldPanelSite)
+    if (m_shieldSummary && tab && site == m_shieldPanelSite) {
         m_shieldSummary->setText(Summary(*tab, site));
+        const auto text = qt(tab->protections().ReadersText());
+        if (text != m_shieldReaders->toPlainText()) {
+            m_shieldReaders->setPlainText(text);
+            m_shieldReadersHeading->setVisible(!text.isEmpty());
+            m_shieldReaders->setVisible(!text.isEmpty());
+            m_shieldSummary->parentWidget()->adjustSize();
+        }
+    }
 }
 
 void BrowserWindow::showShieldPanel()
@@ -134,6 +142,15 @@ void BrowserWindow::showShieldPanel()
     label(qt(site), true);
     m_shieldSummary = label(Summary(*tab, site));
     m_shieldPanelSite = site;
+    m_shieldReadersHeading = label(QStringLiteral("Read by scripts"), true);
+    m_shieldReaders = new QPlainTextEdit(panel);
+    m_shieldReaders->setReadOnly(true);
+    m_shieldReaders->setMaximumHeight(92);
+    m_shieldReaders->setAccessibleName(m_shieldReadersHeading->text());
+    layout->addWidget(m_shieldReaders);
+    m_shieldReaders->setPlainText(qt(tab->protections().ReadersText()));
+    m_shieldReadersHeading->setVisible(!tab->protections().readers.empty());
+    m_shieldReaders->setVisible(!tab->protections().readers.empty());
     // The page's certificate, as air/OS's Connection security window.
     if (tab->url().rfind("https://", 0) == 0) {
         auto* certificate = new QPushButton(QIcon::fromTheme(QStringLiteral("security-high")), QStringLiteral("View Certificate…"), panel);

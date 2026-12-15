@@ -244,7 +244,10 @@ certificate exceptions and bounce tracking protection.
   (its cookies, storage and cache, history, downloads list entries and every
   choice the profile keeps for it; saved passwords stay). Changes are saved in
   the profile (`siteShields` and the lists beside it) and the site's pages
-  load again. Private windows show the counts but their site's choices are
+  load again. The shield also lists [what scripts read](fingerprinting.md#the-access-ledger-471)
+  by script site. A possible fingerprinting attempt counts once in the
+  Privacy Report for each script site that reads three different features
+  on a normal page (#545). Private windows show the counts but their site's choices are
   made in a normal window. Block scripts gives the site's pages a second
   `WebKitSettings` with JavaScript off, swapped in as a main-frame navigation
   to the site is decided (`Browser::applySitePolicies`): the page's own

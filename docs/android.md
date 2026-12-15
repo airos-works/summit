@@ -607,8 +607,11 @@ profile format matches the compiler's.
   `showPrivacyStats`, also Settings › *Show privacy statistics on new
   tabs*); the report lists the totals, most-seen trackers and the sites with
   the most trackers. Clear Browsing Data with history forgets the days the
-  range touches; Forget This Site its rows. The fingerprinting ledger (#471)
-  needs the WPE blocker to forward read events: #545.
+  range touches. Forget This Site removes its rows. The shield's *Read by
+  scripts* section lists the features each script site read on this page
+  (#471, #545). The report counts a possible fingerprinting attempt once
+  when a script site reaches three different features on a normal page.
+  Read events leave the shield's blocked request count unchanged.
 - **Off the record** (#345): a normal tab's navigation (link, typed, from
   another app) to a site on Brave's Request-OTR list (`resources/request-otr`
   as assets, plus `profile/request-otr.json`) shows *Visit Off the Record?*

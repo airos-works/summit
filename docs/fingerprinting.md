@@ -171,11 +171,13 @@ unrestricted on a protected one.
 
 ## The access ledger (#471)
 
-The shield panel lists what scripts read that tells machines apart, under
-"Read by scripts": `fp.example, like fingerprinting: canvas, WebGL, audio`,
-by the script's site, whether or not the page is protected. The MCP tool
-`page_protections` has the same as `reads` (site, surfaces, fingerprinting)
-and `fingerprinters`. The Privacy Report counts "Fingerprinting attempts seen" (normal windows): each script site that reaches three surfaces on a page, once.
+Under **Read by scripts**, the shield groups the features read on this page
+by the script's site, whether or not protection is on. A row might show
+“fp.example — Possible fingerprinting · canvas, WebGL, audio”. The MCP tool
+`page_protections` returns `reads` and `fingerprinters` on air/OS and
+`fingerprint_readers` on Linux. The Privacy Report's **Fingerprinting
+attempts seen** counts each script site once per normal page when it
+reaches three different features. Only the daily count is saved.
 
 - **Surfaces**: `canvas` (2D `getImageData`, `toDataURL`, `toBlob`,
   `OffscreenCanvas.convertToBlob`, WebGL `readPixels` of the canvas),
@@ -193,12 +195,16 @@ and `fingerprinters`. The Privacy Report counts "Fingerprinting attempts seen" (
   code counts as the page's). The stack is walked at most 24 times per
   surface and document, and a document's ledger holds 48 entries, so a game
   that reads its canvas every frame costs nothing after the first frames.
-  `UIProcess/haiku/WebView.cpp` turns it into the protection event `read`.
-- **"Like fingerprinting"**: a script site that read three or more
-  surfaces. This is only a label: such a site does not get the known-script
-  treatment, because anti-fraud and bot defence (reCAPTCHA, Turnstile,
-  banks' scripts) read the same surfaces and are deliberately left off the
-  list.
+  `UIProcess/haiku/WebView.cpp` and WPE's `SummitContentBlockerWPE.cpp`
+  turn this into the protection event `read`. The app passes the script
+  URL and surface to `PageProtections::AddRead` on all platforms (#545).
+- **Possible fingerprinting** is a heuristic. Anti-fraud and bot defence
+  scripts can read the same features. The label alone never blocks the
+  script or counts it as a stopped request.
+- **Test** by serving `tests/fixtures/fingerprinting-ledger.html` over
+  HTTP. Check the shield before and after **Read more**. Repeated reads
+  keep a single row and a single attempt. Reloading starts a fresh row.
+  Private tabs show the reads and leave the report unchanged.
 
 ## How it works
 

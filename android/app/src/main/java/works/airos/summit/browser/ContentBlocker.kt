@@ -205,6 +205,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     ContentBlockerNative.pageStarted(id, url)
     PrivacyReport.get(context).pageStarted(id, tab)
     tab.stoppedRequests = 0
+    tab.protectionsVersion++
   }
 
   /** A page that goes (its tab closed or discarded). */
@@ -232,6 +233,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       tabOfPage[page] = tab
     }
     tab.stoppedRequests = stopped
+    tab.protectionsVersion++
   }
 
   /** What the shield panel shows for the tab's page (core PageProtections as JSON). */

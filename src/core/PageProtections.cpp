@@ -61,8 +61,31 @@ bool PageProtections::Add(const std::string& kind, const std::string& url, const
     return true;
 }
 
-bool PageProtections::AddRead(const std::string& url, const std::string& surface)
+std::string PageProtections::Reader::Description() const
 {
+    std::string text = Fingerprinting() ? "Possible fingerprinting · " : "";
+    for (size_t i = 0; i < surfaces.size(); ++i) {
+        if (i) text += ", ";
+        const auto& surface = surfaces[i];
+        text += surface == "webgl" ? "WebGL" : surface == "voices" ? "speech voices"
+            : surface == "hardware" ? "processor count" : surface;
+    }
+    return text;
+}
+
+std::string PageProtections::ReadersText() const
+{
+    std::string text;
+    for (const auto& reader : readers) {
+        if (!text.empty()) text += '\n';
+        text += reader.site + " — " + reader.Description();
+    }
+    return text;
+}
+
+bool PageProtections::AddRead(const std::string& url, const std::string& surface, bool* newAttempt)
+{
+    if (newAttempt) *newAttempt = false;
     static const char* const kSurfaces[] = {"canvas", "webgl", "audio", "voices", "hardware"};
     if (std::find(std::begin(kSurfaces), std::end(kSurfaces), surface) == std::end(kSurfaces)) return false;
     std::string name = RegistrableDomain(url);
@@ -74,8 +97,11 @@ bool PageProtections::AddRead(const std::string& url, const std::string& surface
         readers.push_back({name, { }});
         found = readers.end() - 1;
     }
-    if (std::find(found->surfaces.begin(), found->surfaces.end(), surface) == found->surfaces.end())
+    if (std::find(found->surfaces.begin(), found->surfaces.end(), surface) == found->surfaces.end()) {
+        const bool wasFingerprinting = found->Fingerprinting();
         found->surfaces.push_back(surface);
+        if (newAttempt) *newAttempt = !wasFingerprinting && found->Fingerprinting();
+    }
     return true;
 }
 

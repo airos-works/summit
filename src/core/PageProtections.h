@@ -45,11 +45,14 @@ struct PageProtections {
         // Three or more different surfaces: what a fingerprinting script
         // reads. Only a label: anti-fraud and bot defence read the same.
         bool Fingerprinting() const { return surfaces.size() >= 3; }
+        std::string Description() const;
     };
     std::vector<Reader> readers;
     // A script at url read surface; false for an unknown surface.
-    bool AddRead(const std::string& url, const std::string& surface);
+    // If supplied, newAttempt reports only the transition to three surfaces.
+    bool AddRead(const std::string& url, const std::string& surface, bool* newAttempt = nullptr);
     size_t Fingerprinters() const;
+    std::string ReadersText() const;
 
     // Requests stopped on the page: what the shield button's badge shows.
     size_t Stopped() const { return blocked + redirected + cloaked; }
