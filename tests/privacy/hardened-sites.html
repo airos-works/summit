@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unfamiliar site check</title>
+<style>body { font: 18px system-ui } button, a { display: block; font: inherit; padding: 12px }</style>
+<h1 id="mode"></h1>
+<button id="signIn">Open sign-in popup</button>
+<a id="result">Follow search result</a>
+<button onclick="location.reload()">Reload</button>
+<pre id="reply"></pre>
+<script>
+// Serve on loopback. Bookmark only the first host, then use both links.
+// Override the second host on a test network with ?other=second.test.
+const here = new URL(location.href)
+const other = new URL(here)
+other.hostname = here.searchParams.get('other') ||
+    (here.hostname === 'localhost' ? '127.0.0.1' : 'localhost')
+other.searchParams.set('other', here.hostname)
+const mode = typeof WebAssembly === 'undefined' ? 'hardened' : 'ordinary'
+document.title = mode + ' on ' + here.hostname
+document.getElementById('mode').textContent = document.title
+const login = document.getElementById('signIn')
+const reply = document.getElementById('reply')
+const link = document.getElementById('result')
+other.searchParams.delete('popup')
+link.href = other.href
+if (here.searchParams.has('popup')) {
+  login.textContent = 'Return to opener'
+  login.onclick = () => {
+    if (!opener) {
+      reply.textContent = 'No opener'
+      return
+    }
+    opener.postMessage({ host: here.hostname, mode }, other.origin)
+    window.close()
+  }
+} else {
+  let popup
+  login.onclick = () => {
+    other.searchParams.set('popup', '1')
+    popup = window.open(other.href, 'signIn', 'width=480,height=360')
+    reply.textContent = popup ? 'Waiting for sign-in' : 'Popup blocked'
+  }
+  addEventListener('message', event => {
+    if (event.origin === other.origin && event.source === popup)
+      reply.textContent = 'Returned from ' + event.data.host + ' (' + event.data.mode + ')'
+  })
+}
+</script>

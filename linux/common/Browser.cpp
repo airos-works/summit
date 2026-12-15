@@ -1413,6 +1413,7 @@ std::string Browser::open(WPEDisplay* display)
     fProfilePath = fConfigDir / "profile.json";
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(fProfilePath);
     fProfile = std::move(load.profile);
+    fFamiliarHosts = fProfile.FamiliarHosts();
     fProfileWritable = load.writable;
     summit::SetSearchEngine(fProfile.searchEngine, fProfile.searchEngineFallback);
     applyMediaAids(true);
@@ -1709,6 +1710,10 @@ void Browser::setUpSession(WebKitNetworkSession* session)
     webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
         ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
     giveHardened(session);
+    if (!webkit_network_session_is_ephemeral(session)) {
+        for (const auto& host : fFamiliarHosts)
+            webkit_summit_hardened_set_site_policy(session, ("/" + host).c_str(), 0);
+    }
     applyNetworkSettings(session);
     if (fProtections)
         fProtections->sessionCreated(session);
@@ -2951,7 +2956,7 @@ void Browser::giveHardened(WebKitNetworkSession* session, bool raiseOnly)
     // applies them to main-frame http(s) navigations. The Tor session takes
     // only what raises security (#463's rule): a site turned off stays on
     // when hardened mode is on everywhere.
-    webkit_summit_hardened_set_site_policy(session, "*", fProfile.hardenedEverywhere ? 1 : -1);
+    webkit_summit_hardened_set_site_policy(session, "*", fProfile.hardenedEverywhere || fProfile.hardenUnfamiliar ? 1 : -1);
     for (const auto& [site, shields] : fProfile.siteShields) {
         if (shields.hardened || (shields.hardenedOff && !raiseOnly)) {
             webkit_summit_hardened_set_site_policy(session, site.c_str(), shields.hardened ? 1 : 0);
@@ -3094,6 +3099,7 @@ std::string Browser::ctLogListFile()
 
 void Browser::applyHardened()
 {
+    updateFamiliarHosts();
     auto sessions = profileSessions();
     for (auto* session : { fPrivateSession, fTorSession }) {
         if (session)
@@ -3115,21 +3121,28 @@ void Browser::applyHardened()
         giveHardened(session, session == fTorSession);
 }
 
-bool Browser::siteHardened(const std::string& url) const
+void Browser::updateFamiliarHosts()
 {
-    if (url.rfind("http://", 0) && url.rfind("https://", 0))
-        return false;
-    std::string site = summit::CrossSiteCookieSite(url);
-    if (site.empty())
-        return false;
-    // The site's entry covers its subdomains, as the engine reads it.
-    const auto shields = fProfile.ShieldChoices(site).shields;
-    return fProfile.hardenedEverywhere ? !shields.hardenedOff : shields.hardened;
+    auto next = fProfile.FamiliarHosts();
+    if (next == fFamiliarHosts) return;
+    for (auto* session : profileSessions()) {
+        for (const auto& host : fFamiliarHosts)
+            if (!next.contains(host)) webkit_summit_hardened_set_site_policy(session, ("/" + host).c_str(), -1);
+        for (const auto& host : next)
+            if (!fFamiliarHosts.contains(host)) webkit_summit_hardened_set_site_policy(session, ("/" + host).c_str(), 0);
+    }
+    fFamiliarHosts = std::move(next);
+}
+
+summit::Profile::Hardening Browser::hardeningFor(const Tab& tab) const
+{
+    static const std::set<std::string> empty;
+    return fProfile.HardeningFor(tab.url(), tab.unrecorded() ? &empty : &fFamiliarHosts);
 }
 
 void Browser::setSiteHardened(Tab& tab, bool on)
 {
-    if (tab.fPrivate || (tab.fUrl.rfind("http://", 0) && tab.fUrl.rfind("https://", 0)))
+    if (tab.unrecorded() || (tab.fUrl.rfind("http://", 0) && tab.fUrl.rfind("https://", 0)))
         return;
     std::string site = summit::CrossSiteCookieSite(tab.fUrl);
     if (site.empty())
@@ -3137,7 +3150,7 @@ void Browser::setSiteHardened(Tab& tab, bool on)
     // As the shield panel on air/OS: "hardened" 1 on, 0 off even when on
     // everywhere, -1 the default.
     auto choices = fProfile.ShieldChoices(site);
-    summit::ApplyShieldChange(choices, "hardened", on ? (fProfile.hardenedEverywhere ? -1 : 1) : (fProfile.hardenedEverywhere ? 0 : -1));
+    summit::ApplyShieldChange(choices, "hardened", on == hardeningFor(tab).defaultOn ? -1 : int(on));
     if (!fProfile.SetShieldChoices(site, choices))
         return;
     applyHardened();
@@ -4287,6 +4300,7 @@ std::string Browser::exportBookmarks(const std::string& path)
 
 void Browser::bookmarksEdited(bool byExtension)
 {
+    updateFamiliarHosts();
     for (auto& window : fWindows) {
         if (window->fDelegate)
             window->fDelegate->bookmarksChanged();
@@ -5164,6 +5178,7 @@ void Browser::configurePage(Tab& tab)
                 page.url = uri;
                 page.title = tab->fTitle;
                 if (browser.fProfile.Visit(page, NowSeconds())) {
+                    browser.updateFamiliarHosts();
                     if (page.title.empty() || page.title == uri)
                         tab->fAwaitingHistoryTitle = uri;
                     browser.saveSoon();
@@ -5591,6 +5606,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     if (choices.history) {
         auto removal = historyRemoval(since);
         removal(fProfile);
+        updateFamiliarHosts();
         // The Privacy Report's counts say which sites were visited.
         fProtections->forgetStatisticsSince(since);
         saveAndScrub(removal);

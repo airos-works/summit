@@ -970,10 +970,9 @@ public:
     // The system's name servers (secure DNS's Automatic mode, #484).
     static std::vector<std::string> systemNameServers();
     // Hardened mode (#456, WebKit's Lockdown Mode: no JIT, WebAssembly, WebGL,
-    // WebGPU, Web Audio, WebRTC and more) for url's site, as the profile says
-    // (Preferences › Privacy "Hardened mode for every site" and the site's own
-    // choice); false for pages that are not http(s).
-    bool siteHardened(const std::string& url) const;
+    // WebGPU, Web Audio, WebRTC and more) for a tab's site.
+    summit::Profile::Hardening hardeningFor(const Tab&) const;
+    void updateFamiliarHosts();
     // Turns it on or off for the site of the tab's page (normal windows only:
     // the choice is kept in the profile) and loads the page again.
     void setSiteHardened(Tab&, bool on);
@@ -1361,6 +1360,7 @@ private:
     std::string ctLogListFile();
     bool fWatchingNetwork = false;
     std::set<std::string> fHardenedSites;
+    std::set<std::string> fFamiliarHosts;
     // When Summit quits (#328): the profile's clearOnQuit choices; the
     // website data part waits for the engine briefly and is finished at the
     // next start when it could not (clear-on-quit.json).

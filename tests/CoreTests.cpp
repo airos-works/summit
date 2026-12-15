@@ -931,6 +931,48 @@ int main()
         CHECK(page.Add("redirect", "redirectingat.com", "", ""));
         CHECK(page.parameters == 2 && page.redirectsSkipped.size() == 1 && page.Stopped() == 0 && !page.Empty());
     }
+    // Unfamiliar-site hardening (#517) is an exact-host exception derived
+    // from current records. User choices still include subdomains.
+    {
+        Profile p;
+        const std::string url = "https://example.org/a";
+        CHECK(!p.hardenUnfamiliar && !p.HardeningFor(url).enabled);
+        p.hardenUnfamiliar = true;
+        CHECK(p.HardeningFor(url).enabled && p.HardeningFor(url).unfamiliar);
+        CHECK(p.Visit({ url }, 86401) && p.Visit({ url }, 86402));
+        CHECK(p.Visit({ "https://example.org/b" }, 86403));
+        CHECK(p.HardeningFor(url).enabled);
+        CHECK(p.VisitDownload({ url }, 172801000000));
+        CHECK(p.HardeningFor(url).enabled);
+        CHECK(p.Visit({ "http://EXAMPLE.ORG:8080/c" }, 172802));
+        CHECK(!p.HardeningFor(url).enabled && p.HardeningFor("https://child.example.org/").enabled);
+        const std::set<std::string> privateHosts;
+        CHECK(p.HardeningFor(url, &privateHosts).enabled);
+        CHECK(p.Save(path, error));
+        auto saved = Profile::Load(path, error);
+        CHECK(error.empty() && saved.hardenUnfamiliar && !saved.hardenedEverywhere && !saved.HardeningFor(url).enabled);
+        p.history.clear();
+        CHECK(p.HardeningFor(url).enabled);
+        p.history = { { url, "", 172802 } };
+        p.history.front().earlier = { 86401 };
+        CHECK(!p.HardeningFor(url).enabled);
+        p.history.clear();
+        p.bookmarks.AssignPages({ { "https://www.example.org/" }, { "file:///foo" }, { "https://child.example.org/" } });
+        CHECK(p.HardeningFor(url).enabled && !p.HardeningFor("https://www.example.org/").enabled);
+        CHECK(p.FamiliarHosts().size() == 2 && !p.HardeningFor("https://child.example.org/").enabled);
+        p.siteShields["example.org"].hardened = true;
+        CHECK(p.HardeningFor("https://child.example.org/").enabled && !p.HardeningFor(url).unfamiliar);
+        p.siteShields["child.example.org"].hardenedOff = true;
+        auto policy = p.HardeningFor("https://child.example.org/");
+        CHECK(!policy.enabled && policy.defaultOn);
+        p.siteShields.clear();
+        p.bookmarks.AssignPages({});
+        CHECK(p.HardeningFor("https://www.example.org/").enabled);
+        p.hardenedEverywhere = true;
+        CHECK(p.Save(path, error));
+        saved = Profile::Load(path, error);
+        CHECK(saved.hardenedEverywhere && !saved.hardenUnfamiliar);
+    }
     // The access ledger (#471): surfaces per script site, once each; three make the label.
     {
         PageProtections page;

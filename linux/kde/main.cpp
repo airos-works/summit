@@ -356,18 +356,20 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     privacyForm->addRow(crossSite);
-    // Hardened mode (#456): every site, apart from those View › "Hardened
-    // Mode for This Site" turns it off for.
-    auto* hardened = new QCheckBox(QStringLiteral("Hardened mode for every site"), privacy);
-    hardened->setToolTip(QStringLiteral("Pages run without the JavaScript JIT, WebAssembly, WebGL, WebGPU, Web Audio, "
-        "WebRTC and other features attacks use. Many sites lose features; turn it off for one in the View menu."));
-    hardened->setChecked(profile.hardenedEverywhere);
-    QObject::connect(hardened, &QCheckBox::toggled, dialog, [](bool on) {
-        Browser::shared().profile().hardenedEverywhere = on;
+    // Hardened mode (#456, #517). Explicit choices in the shield take priority.
+    auto* hardened = new QComboBox(privacy);
+    hardened->addItems({ QStringLiteral("Only sites I choose"), QStringLiteral("Unfamiliar sites"), QStringLiteral("Every site") });
+    hardened->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    hardened->setToolTip(QStringLiteral("Bookmark a site or visit on two days to make it familiar. "
+        "Private windows treat all sites as unfamiliar. Some scripts and fonts may stop working."));
+    hardened->setCurrentIndex(profile.hardenedEverywhere ? 2 : profile.hardenUnfamiliar ? 1 : 0);
+    QObject::connect(hardened, &QComboBox::currentIndexChanged, dialog, [](int mode) {
+        Browser::shared().profile().hardenedEverywhere = mode == 2;
+        Browser::shared().profile().hardenUnfamiliar = mode == 1;
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
     });
-    privacyForm->addRow(hardened);
+    privacyForm->addRow(QStringLiteral("Hardened mode:"), hardened);
     auto* agent = new QComboBox(privacy);
     for (auto& preset : summit::UserAgentPresets()) {
         agent->addItem(QString::fromUtf8(preset.name));

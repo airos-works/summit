@@ -160,7 +160,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
       // choices that raise protection (Block scripts, Only HTTPS) without offering any.
       if (!forced && site.isNotEmpty()) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        SiteProtections(browser, tab, site, generation, onChange = { p, v -> change(p, v) }, onForget = { forgetting = true })
+        SiteProtections(browser, tab, choices, generation, onChange = { p, v -> change(p, v) }, onForget = { forgetting = true })
       } else if (tab.private && !tab.tor && site.isNotEmpty()) {
         // As the page menu offered it (#463): the private session's own, saved nowhere. Tor tabs keep theirs.
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -201,7 +201,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
  * parameters, Block scripts, Only HTTPS and Stay signed in, then Forget This Site. Each applies as the page loads again.
  */
 @Composable
-private fun SiteProtections(browser: Browser, tab: Tab, site: String, generation: Int, onChange: (String, Int) -> Unit,
+private fun SiteProtections(browser: Browser, tab: Tab, choices: JSONObject, generation: Int, onChange: (String, Int) -> Unit,
   onForget: () -> Unit) {
   val own = remember(tab.url, generation) { JSONObject(works.airos.summit.browser.PrivacyNative.siteChoices(tab.url)) }
   val everywhere = own.optBoolean("httpsOnlyEverywhere")
@@ -215,10 +215,11 @@ private fun SiteProtections(browser: Browser, tab: Tab, site: String, generation
   // Hardened mode (#519, as Linux's shield): on or off here, back to Settings' choice where that is what was asked for.
   val hardened = browser.hardened
   if (hardened.applies(tab)) {
-    val hardenedEverywhere = hardened.everywhere()
-    SiteSwitch("Hardened mode", "No JavaScript compiler, WebAssembly, WebGL or other risky features; slower, and some " +
-      "sites may not work.", remember(tab.url, generation) { hardened.isOn(tab) }) {
-      onChange("hardened", if (it) (if (hardenedEverywhere) -1 else 1) else (if (hardenedEverywhere) 0 else -1))
+    val defaultOn = choices.optBoolean("hardenedDefault")
+    val hint = if (choices.optBoolean("unfamiliar")) "This site is unfamiliar. Turn off hardened mode to trust it."
+      else "Limits scripts, graphics and fonts. Some sites may not work."
+    SiteSwitch("Hardened mode", hint, choices.optBoolean("hardenedOn")) {
+      onChange("hardened", if (it == defaultOn) -1 else if (it) 1 else 0)
     }
   }
   val httpsState = when {

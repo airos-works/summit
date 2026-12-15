@@ -779,6 +779,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** The browser changed the bookmarks: their events to extensions. */
   fun bookmarksChanged() {
+    browser.hardened.refreshFamiliarHosts()
     if (ready) forwardBookmarkEvents(JSONArray(SummitCore.bookmarkChanges()))
   }
 
@@ -1555,6 +1556,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val range = JSONObject()
       if (since > 0) range.put("startTime", sinceMillis).put("endTime", System.currentTimeMillis() + 86_400_000.0)
       val answer = JSONObject(SummitCore.browserData("history", if (since > 0) "deleteRange" else "deleteAll", range.toString()))
+      browser.hardened.refreshFamiliarHosts()
       val events = answer.optJSONArray("historyEvents") ?: JSONArray()
       for (i in 0 until events.length()) {
         val event = events.getJSONObject(i)
@@ -1843,6 +1845,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
         val answer = JSONObject(SummitCore.browserData(kind, fields.string("method"), fields.string("arguments").ifEmpty { "{}" }))
         if (works.airos.summit.BuildConfig.DEBUG) Log.d(TAG, "$kind.${fields.string("method")}: ${answer.toString().take(300)}")
         val history = answer.optJSONArray("historyEvents") ?: JSONArray()
+        if (history.length() > 0 || (answer.optJSONArray("bookmarkEvents")?.length() ?: 0) > 0)
+          browser.hardened.refreshFamiliarHosts()
         for (i in 0 until history.length()) {
           val event = history.getJSONObject(i)
           call(JSONObject().put("op", "historyChanged").put("event", event.optString("event")).put("json", event.optString("json")))

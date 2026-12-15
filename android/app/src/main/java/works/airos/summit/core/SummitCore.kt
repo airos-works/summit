@@ -92,6 +92,7 @@ object SummitCore {
   @JvmStatic external fun shieldChoices(url: String): String
   @JvmStatic external fun changeShield(url: String, permission: String, state: Int): String
   @JvmStatic external fun shieldPolicies(): String
+  @JvmStatic external fun familiarHosts(): String
   @JvmStatic external fun shieldSites(): String
 
   data class Resolved(val url: String, val search: Boolean, val error: String)

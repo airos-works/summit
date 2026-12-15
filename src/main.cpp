@@ -1211,8 +1211,9 @@ public:
                 { "skip_tracking_redirects", &summit::Profile::skipTrackingRedirects }, { "skip_amp", &summit::Profile::skipAMP },
                 { "forget_bounce_trackers", &summit::Profile::forgetBounceTrackers },
                 { "forget_sites_on_close", &summit::Profile::forgetSitesOnClose },
-                // Hardened mode everywhere (#456).
-                { "hardened_everywhere", &summit::Profile::hardenedEverywhere } };
+                // Hardened mode (#456, #517).
+                { "hardened_everywhere", &summit::Profile::hardenedEverywhere },
+                { "harden_unfamiliar", &summit::Profile::hardenUnfamiliar } };
             // Preferences › Network and the network side of Privacy (#325,
             // #327, #329, #338), and History and Data's clear-on-quit (#328).
             const bool networkChange = ReadNetworkPreferences(*message);
@@ -1713,6 +1714,9 @@ public:
                 GiveLinkPrivacyChoices();
                 UpdateClosedSites();
             }
+            if (message->GetUInt32("changes", 0) & (summit::SharedProfile::kHistoryChanged | summit::SharedProfile::kHistoryCleared
+                    | summit::SharedProfile::kBookmarksChanged))
+                UpdateFamiliarHosts();
             // Clear History: tracking prevention's records of the sites
             // visited and used are a copy of the history (#424).
             int64 since = 0;
@@ -2774,10 +2778,26 @@ private:
         // to a site's http pages (its own 0, BrowserWindow::ContinueOverHttp).
         const bool httpsOnly = fShared->Read([](const summit::Profile& profile) { return profile.httpsOnly; });
         context.SetSitePermission("https-only", "*", httpsOnly ? 1 : -1);
-        // Hardened mode everywhere (#456); always in Tor windows, as Tor
-        // Browser's "Safer" level.
-        const bool hardened = fShared->Read([](const summit::Profile& profile) { return profile.hardenedEverywhere; });
-        if (&context != fTorContext.get()) context.SetSitePermission("hardened", "*", hardened ? 1 : -1);
+        // Tor sets its own unconditional restriction. Private sessions
+        // never learn which hosts are in the regular browsing history.
+        if (&context != fTorContext.get()) {
+            const bool hardened = fShared->Read([](const summit::Profile& profile) {
+                return profile.hardenedEverywhere || profile.hardenUnfamiliar;
+            });
+            context.SetSitePermission("hardened", "*", hardened ? 1 : -1);
+        }
+    }
+    void UpdateFamiliarHosts()
+    {
+        if (!fWebKitContext) return;
+        auto next = fShared->Read([](const summit::Profile& profile) { return profile.FamiliarHosts(); });
+        if (next == fFamiliarHosts) return;
+        // Container contexts read their owner's site policies.
+        for (const auto& host : fFamiliarHosts)
+            if (!next.contains(host)) fWebKitContext->SetSitePermission("hardened", ("/" + host).c_str(), -1);
+        for (const auto& host : next)
+            if (!fFamiliarHosts.contains(host)) fWebKitContext->SetSitePermission("hardened", ("/" + host).c_str(), 0);
+        fFamiliarHosts = std::move(next);
     }
     // The HSTS preload list (#407) and Certificate Transparency's log list
     // (#408), from the application's resources to files the network process
@@ -2880,6 +2900,7 @@ private:
     void GiveNetworkSettings()
     {
         if (!fShared) return;
+        UpdateFamiliarHosts();
         fNameServers = summit::SystemNameServers();
         auto choices = fShared->Read([](const summit::Profile& profile) { return profile.network; });
         if (fExtensionProxy) choices.proxy = *fExtensionProxy;
@@ -3290,6 +3311,7 @@ private:
         if (fPrivateLock.IsValid()) fPrivateLock.SendMessage(B_QUIT_REQUESTED);
         fPrivateLock = BMessenger();
     }
+    std::set<std::string> fFamiliarHosts;
     std::vector<std::string> fNameServers;
     std::optional<summit::network::ProxySettings> fExtensionProxy, fExtensionPrivateProxy;
     std::string fHSTSPreload;
@@ -3934,6 +3956,7 @@ private:
             state.AddBool("https_first", profile.httpsFirst);
             state.AddBool("https_only", profile.httpsOnly);
             state.AddBool("hardened_everywhere", profile.hardenedEverywhere);
+            state.AddBool("harden_unfamiliar", profile.hardenUnfamiliar);
             state.AddBool("preload_pages", profile.preloadPages);
             state.AddBool("device_access", profile.deviceAccess);
             state.AddString("webrtc_ip_policy", profile.webrtcIPPolicy.c_str());

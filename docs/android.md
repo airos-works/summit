@@ -502,10 +502,12 @@ profile format matches the compiler's.
   Mode for a site's pages, in web processes of their own started without the
   JavaScript JIT and WebAssembly (and without WebGL, WebGPU, Web Audio and
   the other features Lockdown Mode turns off). Downloaded fonts must match
-  WebCore's hash list (#518, `hardening.md`). Off by default; Settings ›
-  Privacy › *Hardened mode on every site*, and a switch in each site's shield
-  (normal tabs; private tabs follow the saved choices). The profile's
-  `hardenedEverywhere` and each site's `hardened` / `hardenedOff` are shared
+  WebCore's hash list (#518, `hardening.md`). Settings › Privacy › Hardened
+  mode offers only chosen sites (default), unfamiliar sites or every site.
+  A bookmark or visits on two days make that host familiar (#517). Private
+  tabs follow explicit saved choices without the history and bookmark
+  exceptions. The profile's `hardenedEverywhere`, `hardenUnfamiliar` and
+  each site's `hardened` / `hardenedOff` are shared
   with air/OS and Linux; `Hardened.kt` gives them to each context
   (`webkit_summit_hardened_set_site_policy`, through `FingerprintingJni.cpp`),
   and the engine applies them to main-frame http(s) navigations

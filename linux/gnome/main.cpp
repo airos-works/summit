@@ -641,17 +641,22 @@ void ShowPreferences(GtkApplication* application)
     summit::gnome::AddProtectionPreferences(ADW_PREFERENCES_PAGE(privacy));
     summit::gnome::AddTorGroup(ADW_PREFERENCES_PAGE(privacy));
 
-    // Hardened mode (#456): every site, apart from those the page menu's
-    // "Hardened Mode for This Site" turns it off for.
+    // Hardened mode (#456, #517). Explicit choices in the shield take priority.
     auto* security = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(security), "Security");
-    auto* hardened = adw_switch_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(hardened), "Hardened mode for every site");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(hardened), "Pages run without the JavaScript JIT, WebAssembly, WebGL, WebGPU, "
-        "Web Audio, WebRTC and other features attacks use. Many sites lose features; turn it off for one in the page menu.");
-    adw_switch_row_set_active(ADW_SWITCH_ROW(hardened), profile.hardenedEverywhere);
-    g_signal_connect(hardened, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
-        Browser::shared().profile().hardenedEverywhere = adw_switch_row_get_active(row);
+    auto* hardened = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(hardened), "Hardened mode");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(security),
+        "Hardened mode limits scripts, graphics and fonts. Bookmark a site or visit on two days to make it familiar. "
+        "Private windows treat all sites as unfamiliar.");
+    const char* modes[] = { "Only sites I choose", "Unfamiliar sites", "Every site", nullptr };
+    auto* modeList = gtk_string_list_new(modes);
+    adw_combo_row_set_model(ADW_COMBO_ROW(hardened), G_LIST_MODEL(modeList));
+    g_object_unref(modeList);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(hardened), profile.hardenedEverywhere ? 2 : profile.hardenUnfamiliar ? 1 : 0);
+    g_signal_connect(hardened, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().hardenedEverywhere = adw_combo_row_get_selected(row) == 2;
+        Browser::shared().profile().hardenUnfamiliar = adw_combo_row_get_selected(row) == 1;
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
     }), nullptr);

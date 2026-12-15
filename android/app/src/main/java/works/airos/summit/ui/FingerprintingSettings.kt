@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -17,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
@@ -140,28 +144,25 @@ fun FingerprintingSettings(browser: Browser) {
   }
 }
 
-/**
- * Settings › Privacy › Hardened mode (#519), as air/OS's and Linux's: on every site, or (the shield's switch) on the
- * sites chosen there. From each page's next load.
- */
+/** Settings › Privacy › Hardened mode (#519, #517). From each page's next load. */
 @Composable
 fun HardenedSettings(browser: Browser) {
   val hardened = browser.hardened
-  var on by remember { mutableStateOf(hardened.everywhere()) }
-  Row(Modifier.fillMaxWidth().clickable {
-    on = !on
-    hardened.setEverywhere(on)
-  }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) {
-      Text("Hardened mode on every site")
-      Text("Pages run without the JavaScript compiler, WebAssembly, WebGL and other risky features: safer, but " +
-        "slower and some sites break. Turn it on or off for a site in its shield.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  var mode by remember { mutableStateOf(hardened.mode()) }
+  Column(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 16.dp, vertical = 6.dp)) {
+    Text("Hardened mode", style = MaterialTheme.typography.titleMedium)
+    Text("Limits scripts, graphics and fonts. Bookmark a site or visit on two days to make it familiar. " +
+      "Private tabs treat all sites as unfamiliar. Use the shield for individual sites.",
+      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    for ((key, label) in listOf("chosen" to "Only sites I choose", "unfamiliar" to "Unfamiliar sites", "everywhere" to "Every site")) {
+      Row(Modifier.fillMaxWidth().selectable(mode == key, role = Role.RadioButton, onClick = {
+        hardened.setMode(key)
+        mode = hardened.mode()
+      }), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = mode == key, onClick = null, modifier = Modifier.padding(12.dp))
+        Text(label)
+      }
     }
-    Switch(checked = on, onCheckedChange = {
-      on = it
-      hardened.setEverywhere(it)
-    })
   }
 }
 

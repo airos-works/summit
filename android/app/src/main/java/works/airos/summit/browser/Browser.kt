@@ -615,7 +615,7 @@ class Browser private constructor(private val appContext: Context) {
     val context = WebContext(appContext, false, true)
     context.isTrackingPreventionEnabled = true
     FingerprintingNative.setSitePolicy(context.networkSessionHandle, "*", 1)
-    hardened.contextCreated(context)
+    hardened.contextCreated(context, persistent = false)
     contentBlocker.contextCreated(context, raiseOnly = true)
     extensions.visitStarted(context.networkSessionHandle)
     if (tab === preview) {
@@ -795,6 +795,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.progress = 100
         if (!tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http")) {
           SummitCore.visit(url, tab.title)
+          hardened.refreshFamiliarHosts()
           extensions.historyVisited(url)
         }
         tab.storeOfferShown = false
@@ -1057,7 +1058,7 @@ class Browser private constructor(private val appContext: Context) {
       it.isTrackingPreventionEnabled = true
       // Its own noise secret and choices, from the profile's (a new private session reads other values).
       fingerprinting.contextCreated(it, isPrivate = true)
-      hardened.contextCreated(it)
+      hardened.contextCreated(it, persistent = false)
       // The proxy an extension set for private windows (proxy.settings).
       extensions.privateSessionCreated(it.networkSessionHandle)
       // The blocker covers private tabs too, with only the sites' choices that raise protection (#463, #558).

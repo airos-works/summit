@@ -1,26 +1,27 @@
 package works.airos.summit.browser
 
 import org.json.JSONArray
-import org.json.JSONObject
 import org.wpewebkit.wpeview.WebContext
 import works.airos.summit.core.SummitCore
 
 /**
  * Hardened mode (#456, #519), as on air/OS and Linux: WebKit's Lockdown Mode for a site's pages, in a web process of
  * their own without the JavaScript JIT and WebAssembly, and without the riskier web features (WebGL, WebGPU, Web Audio,
- * PDF.js, ...). Off by default; Settings › Privacy turns it on everywhere, and a site's own choice (the shield's
+ * PDF.js, ...). Settings › Privacy selects chosen sites, unfamiliar sites or every site. A site's own choice (the shield's
  * switch) turns it on or off there. The engine applies it to main-frame http(s) navigations from what each context is
  * told here: "*" for every site, then each site's choice, from the profile (core SiteShields, shared with air/OS's
- * profile.json). Private sessions get the same choices but do not change them, as on Linux.
+ * profile.json). Only persistent sessions get exact-host familiarity exceptions (#517).
  */
 class Hardened {
-  private val contexts = mutableSetOf<WebContext>()
-  // The sites given a choice of their own, so a forgotten one can be given -1.
-  private val given = mutableSetOf<String>()
+  private val contexts = mutableMapOf<WebContext, Boolean>()
+  private var familiar = emptySet<String>()
 
-  fun contextCreated(context: WebContext) {
-    contexts += context
+  fun contextCreated(context: WebContext, persistent: Boolean = true) {
+    if (persistent) refreshFamiliarHosts()
+    contexts[context] = persistent
     give(context)
+    if (persistent) for (host in familiar)
+      FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "/$host", 0)
   }
 
   fun contextEnded(context: WebContext) {
@@ -28,38 +29,45 @@ class Hardened {
   }
 
   private fun give(context: WebContext) {
-    FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "*", if (everywhere()) 1 else -1)
+    FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "*", if (mode() == "chosen") -1 else 1)
     val policies = JSONArray(SummitCore.shieldPolicies())
     for (i in 0 until policies.length()) {
       val entry = policies.getJSONArray(i)
       if (entry.getString(1) != "hardened") continue
       FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, entry.getString(0), entry.getInt(2))
-      given += entry.getString(0)
     }
   }
 
   /** A site's choice from the shields (core ShieldSitePolicies "hardened": 1 on, 0 off, -1 the default). */
   fun applyShieldPolicy(site: String, value: Int) {
-    if (value >= 0) given += site else given -= site
-    for (context in contexts) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, site, value)
+    for (context in contexts.keys) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, site, value)
   }
 
-  /** Settings › Privacy › Hardened mode on every site. From each page's next load. */
-  fun everywhere(): Boolean = SummitCore.flag("hardenedEverywhere")
+  fun mode(): String = SummitCore.setting("hardenedMode")
 
-  fun setEverywhere(on: Boolean) {
-    if (!SummitCore.setSetting("hardenedEverywhere", on.toString())) return
+  fun setMode(mode: String) {
+    if (!SummitCore.setSetting("hardenedMode", mode)) return
     SummitCore.save()
-    for (context in contexts) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "*", if (on) 1 else -1)
+    refreshFamiliarHosts()
+    applyShieldPolicy("*", if (mode == "chosen") -1 else 1)
   }
 
-  /** Whether the shield offers the switch: normal tabs' http(s) pages. */
-  fun applies(tab: Tab): Boolean = !tab.private && !tab.tor && !tab.extensionPage &&
+  /** Apply changes on the next navigation without reloading the current page. */
+  fun refreshFamiliarHosts() {
+    if (mode() != "unfamiliar" && familiar.isEmpty()) return
+    val hosts = JSONArray(SummitCore.familiarHosts())
+    val next = (0 until hosts.length()).mapTo(mutableSetOf()) { hosts.getString(it) }
+    if (next == familiar) return
+    val removed = familiar - next
+    val added = next - familiar
+    for ((context, persistent) in contexts) {
+      if (!persistent) continue
+      for (host in removed) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "/$host", -1)
+      for (host in added) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "/$host", 0)
+    }
+    familiar = next
+  }
+
+  fun applies(tab: Tab): Boolean = !tab.private && !tab.tor && tab.visit == null && !tab.extensionPage &&
     (tab.url.startsWith("https://") || tab.url.startsWith("http://"))
-
-  /** Whether the tab's site is hardened: everywhere unless turned off there, or turned on there. */
-  fun isOn(tab: Tab): Boolean {
-    val shields = JSONObject(SummitCore.shieldChoices(tab.url))
-    return if (everywhere()) !shields.optBoolean("hardenedOff") else shields.optBoolean("hardened")
-  }
 }

@@ -156,6 +156,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     val since = sinceMillis / 1000
     if (choices.history) {
       PrivacyNative.forgetHistorySince(since)
+      browser.hardened.refreshFamiliarHosts()
       // The privacy statistics go with the history, for the days the range touches (#342).
       PrivacyReport.get(appContext).forgetSince(since)
       saveAndScrub("history", since.toString())
@@ -201,6 +202,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     val hosts = JSONArray(PrivacyNative.shieldSitesOf(site))
     for (i in 0 until hosts.length()) browser.contentBlocker.changeShield("https://${hosts.getString(i)}/", "forget", 0)
     PrivacyNative.forgetSite("https://$site/")
+    browser.hardened.refreshFamiliarHosts()
     PrivacyReport.get(appContext).forgetSite(site)
     saveAndScrub("site", site)
     browser.downloads.items.removeAll { it.state != "active" && PrivacyNative.domainOf(it.url) == site }
@@ -233,6 +235,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     if (choices.isEmpty()) return done()
     if ("history" in choices) {
       PrivacyNative.forgetHistorySince(0)
+      browser.hardened.refreshFamiliarHosts()
       saveAndScrub("history", "0")
     }
     if ("downloads" in choices) browser.downloads.clearFinished()

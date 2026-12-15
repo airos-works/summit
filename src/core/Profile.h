@@ -314,6 +314,14 @@ struct Profile {
     // Hardened mode for every site (#456, Preferences › Privacy); a site's
     // own choice (SiteShields::hardenedOff) still counts.
     bool hardenedEverywhere = false;
+    // #517. Familiarity is derived from the current profile, never a
+    // second record of history. A site's explicit choice takes precedence.
+    bool hardenUnfamiliar = false;
+    std::set<std::string> FamiliarHosts() const;
+    struct Hardening { bool enabled, defaultOn, unfamiliar; };
+    // Pass the current snapshot for frequent UI reads. Private sessions
+    // pass an empty set, so sites cannot infer regular browsing history.
+    Hardening HardeningFor(const std::string& url, const std::set<std::string>* familiar = nullptr) const;
     // Preload pages and connect ahead (#416): rel=prefetch and preconnect,
     // speculation rules, DNS prefetching and the address field's
     // connection while typing. Off in private windows and with the

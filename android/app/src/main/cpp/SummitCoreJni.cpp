@@ -478,7 +478,15 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "recordDownloadOrigin") value = flag(gProfile.recordDownloadOrigin);
     else if (key == "globalPrivacyControl") value = flag(gProfile.network.gpc);
     else if (key == "hardenedEverywhere") value = flag(gProfile.hardenedEverywhere);
+    else if (key == "hardenedMode") value = gProfile.hardenedEverywhere ? "everywhere"
+        : gProfile.hardenUnfamiliar ? "unfamiliar" : "chosen";
     return ToJava(env, value);
+}
+
+SUMMIT_JNI(jstring, familiarHosts)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, json(gProfile.FamiliarHosts()).dump());
 }
 
 SUMMIT_JNI(jint, webRTCPolicy)(JNIEnv*, jclass, jboolean privateTab)
@@ -529,6 +537,11 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "recordDownloadOrigin") gProfile.recordDownloadOrigin = on;
     else if (key == "globalPrivacyControl") gProfile.network.gpc = on;
     else if (key == "hardenedEverywhere") gProfile.hardenedEverywhere = on;
+    else if (key == "hardenedMode") {
+        if (value != "chosen" && value != "unfamiliar" && value != "everywhere") return false;
+        gProfile.hardenedEverywhere = value == "everywhere";
+        gProfile.hardenUnfamiliar = value == "unfamiliar";
+    }
     else if (key == "contentBlocking") {
         // Preferences › Privacy › Block trackers and ads (#318, #346).
         auto level = summit::contentblocker::ParseLevel(value);
@@ -802,14 +815,17 @@ SUMMIT_JNI(jboolean, setSitePermission)(JNIEnv* env, jclass, jstring permission,
 SUMMIT_JNI(jstring, shieldChoices)(JNIEnv* env, jclass, jstring originString)
 {
     std::lock_guard lock(gLock);
-    const std::string site = summit::CrossSiteCookieSite(ToString(env, originString));
+    const auto url = ToString(env, originString);
+    const std::string site = summit::CrossSiteCookieSite(url);
     if (site.empty())
         return ToJava(env, "{}");
     const auto choices = gProfile.ShieldChoices(site);
+    const auto policy = gProfile.HardeningFor(url);
     return ToJava(env, json({ { "site", site }, { "off", choices.shields.off }, { "blocking", choices.shields.blocking },
         { "blockerOff", choices.blockerOff }, { "cookieNoticesShown", choices.shields.cookieNoticesShown },
         { "scriptsOff", choices.shields.scriptsOff }, { "httpsOnly", choices.shields.httpsOnly },
-        { "hardened", choices.shields.hardened }, { "hardenedOff", choices.shields.hardenedOff } }).dump());
+        { "hardened", choices.shields.hardened }, { "hardenedOff", choices.shields.hardenedOff },
+        { "hardenedOn", policy.enabled }, { "hardenedDefault", policy.defaultOn }, { "unfamiliar", policy.unfamiliar } }).dump());
 }
 
 // A change from the shield panel (core ApplyShieldChange's permission and

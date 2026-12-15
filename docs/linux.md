@@ -1516,11 +1516,13 @@ Summit as the packages install it (`/opt/summit`) unless it is started with
 keeps them. Package tests: `summit --testing ...`.
 
 Hardened mode (#456, `hardening.md`) is WebKit's Lockdown Mode, as on air/OS:
-Preferences › Privacy › "Hardened mode for every site", and "Hardened Mode
-for This Site" in the page menu (GNOME), the View menu (KDE) and the shield panel, which turns it
-on for a site or, when it is on everywhere, off. The choices are the profile's
-(`hardenedEverywhere`, `siteShields`); private windows follow them but cannot
-change a site's. `linux/common/Browser.cpp` gives them to both network sessions
+Preferences › Privacy › Hardened mode offers only chosen sites (default),
+unfamiliar sites or every site. The page menu (GNOME), View menu (KDE)
+and shield panel let you override the default for a site. A bookmark or
+visits on two days make that host familiar (#517). Private windows follow
+explicit choices without the history and bookmark exceptions.
+`linux/common/Browser.cpp` gives the profile choices (`hardenedEverywhere`,
+`hardenUnfamiliar`, `siteShields`) to the network sessions
 (`webkit_summit_hardened_set_site_policy`); the engine puts a hardened site's
 main-frame http(s) navigations in Lockdown Mode, in a web process of its own
 started with `--lockdown` (`ProcessLauncherGLib.cpp`), which turns off the JIT

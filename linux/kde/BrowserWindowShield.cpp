@@ -273,8 +273,12 @@ void BrowserWindow::showShieldPanel()
     httpsState->setEnabled(false);
 
     // Hardened mode protects the computer, not privacy: shields down leave it.
-    auto* hardened = new QCheckBox(QStringLiteral("Hardened mode (no JIT, WebAssembly, WebGL or WebRTC)"), panel);
-    hardened->setChecked(browser().siteHardened(tab->url()));
+    const auto policy = browser().hardeningFor(*tab);
+    auto* hardened = new QCheckBox(policy.unfamiliar
+        ? QStringLiteral("Hardened for an unfamiliar site (uncheck to trust)")
+        : QStringLiteral("Hardened mode (no JIT, WebAssembly, WebGL or WebRTC)"), panel);
+    hardened->setChecked(policy.enabled);
+    hardened->setEnabled(!tab->unrecorded());
     layout->addWidget(hardened);
     connect(hardened, &QCheckBox::toggled, panel, [this, id](bool on) {
         for (auto& window : browser().windows()) {

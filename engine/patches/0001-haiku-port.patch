@@ -160322,10 +160322,10 @@ index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..37c62119fc29751f8892f7b732deb228a4fe7829
+index 0000000000000000000000000000000000000000..6938f4bafa4ab68d0f029b885d96e4bd97ddeb78
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,277 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -160349,6 +160349,7 @@ index 0000000000000000000000000000000000000000..37c62119fc29751f8892f7b732deb228
 +#include <wtf/HashMap.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/glib/GUniquePtr.h>
++#include <wtf/text/MakeString.h>
 +#include <wtf/text/StringHash.h>
 +#include <wtf/text/WTFString.h>
 +
@@ -160390,10 +160391,12 @@ index 0000000000000000000000000000000000000000..37c62119fc29751f8892f7b732deb228
 +}
 +
 +// A site's choice (its own entry or a parent domain's: 1 on, 0 off), else
-+// the default ("*"), else off.
-+bool chosenFor(const HashMap<String, int32_t>& sites, const String& host)
++// an exact familiarity exception ("/host", #517), then the default ("*").
++// '/' cannot be part of an HTTP host.
++bool chosenFor(const HashMap<String, int32_t>& sites, const String& host, bool checkFamiliarity = false)
 +{
-+    String name = host.convertToASCIILowercase();
++    String lowerHost = host.convertToASCIILowercase();
++    String name = lowerHost;
 +    while (!name.isEmpty()) {
 +        if (auto found = sites.find(name); found != sites.end())
 +            return found->value > 0;
@@ -160401,6 +160404,10 @@ index 0000000000000000000000000000000000000000..37c62119fc29751f8892f7b732deb228
 +        if (dot == notFound)
 +            break;
 +        name = name.substring(dot + 1);
++    }
++    if (checkFamiliarity) {
++        if (auto exact = sites.find(makeString('/', lowerHost)); exact != sites.end())
++            return exact->value > 0;
 +    }
 +    auto fallback = sites.find("*"_s);
 +    return fallback != sites.end() && fallback->value > 0;
@@ -160501,7 +160508,7 @@ index 0000000000000000000000000000000000000000..37c62119fc29751f8892f7b732deb228
 +    const auto& url = action.request().url();
 +    auto host = url.host().toString();
 +    auto* state = sessionHardened(session, false);
-+    if (!url.protocolIsInHTTPFamily() || host.isEmpty() || !state || !chosenFor(state->sites, host))
++    if (!url.protocolIsInHTTPFamily() || host.isEmpty() || !state || !chosenFor(state->sites, host, true))
 +        return policies;
 +    // A copy: the policies the application gave may be shared.
 +    policies = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
@@ -254286,10 +254293,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f80eb01d9878730c411446e338f1c8973f83e487
+index 0000000000000000000000000000000000000000..1bacb7ae3a2c129d1286546d3097b7b09b92d6fa
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4441 @@
+@@ -0,0 +1,4446 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -255612,7 +255619,12 @@ index 0000000000000000000000000000000000000000..f80eb01d9878730c411446e338f1c897
 +            cookieNoticesShown = policyFor("cookie-notices"_s) == 0;
 +            annoyancesShown = policyFor("annoyances"_s) == 0;
 +            scriptsOff = state->context->sitePolicyForHost("javascript"_s, host) == 0;
-+            hardened = policyFor("hardened"_s) == 1;
++            // Explicit choices cover subdomains. Familiarity is exact
++            // ("/host", #517), then sitePolicy falls back to "*".
++            auto hardening = state->context->sitePolicyForHost("hardened"_s, host);
++            if (!hardening)
++                hardening = state->context->sitePolicy("hardened"_s, makeString('/', host));
++            hardened = hardening == 1;
 +            // "*": HTTPS-Only mode for every site (#343); a site's own 0 is
 +            // the user's Continue to its http pages. Never for this
 +            // computer, the local network (private addresses, .local,

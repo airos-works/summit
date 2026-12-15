@@ -89,7 +89,7 @@ private:
     BStringView* fHttpsState;
     bool fHttpsEverywhere = false;
     BCheckBox* fHardened;
-    bool fHardenedEverywhere = false;
+    bool fHardenedDefault = false;
     BCheckBox* fLinkTracking;
     BMenuField* fForget;
     BButton* fForgetSite;

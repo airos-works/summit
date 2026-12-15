@@ -485,6 +485,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         if (auto only = j.find("httpsOnly"); only != j.end() && only->is_boolean()) profile.httpsOnly = *only;
         if (auto hardened = j.find("hardenedEverywhere"); hardened != j.end() && hardened->is_boolean())
             profile.hardenedEverywhere = *hardened;
+        if (auto unfamiliar = j.find("hardenUnfamiliar"); unfamiliar != j.end() && unfamiliar->is_boolean())
+            profile.hardenUnfamiliar = !profile.hardenedEverywhere && *unfamiliar;
         if (auto preload = j.find("preloadPages"); preload != j.end() && preload->is_boolean()) profile.preloadPages = *preload;
         if (auto devices = j.find("deviceAccess"); devices != j.end() && devices->is_boolean()) profile.deviceAccess = *devices;
         if (auto policy = j.find("webrtcIPPolicy"); policy != j.end() && policy->is_string())
@@ -732,7 +734,7 @@ bool HostName(std::string_view host)
 }
 }
 
-std::string CrossSiteCookieSite(const std::string& input)
+static std::string SiteHost(const std::string& input, bool foldWWW)
 {
     std::string text = input;
     text.erase(0, text.find_first_not_of(" \t\r\n"));
@@ -744,8 +746,92 @@ std::string CrossSiteCookieSite(const std::string& input)
     if (!text.empty() && text.front() != '[') text = text.substr(0, text.find(':'));
     else if (const size_t close = text.find(']'); close != std::string::npos) text.erase(close + 1);
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
-    if (text.rfind("www.", 0) == 0 && text.size() > 4) text.erase(0, 4);
+    if (foldWWW && text.rfind("www.", 0) == 0 && text.size() > 4) text.erase(0, 4);
     return HostName(text) ? text : std::string();
+}
+
+std::string CrossSiteCookieSite(const std::string& input)
+{
+    return SiteHost(input, true);
+}
+
+static std::string FamiliarityHost(const std::string& url)
+{
+    // Only recorded web addresses. Keep www and reject ambiguous imported
+    // URLs. A bookmark for one host must never relax another host's policy.
+    if ((!url.starts_with("https://") && !url.starts_with("http://")) || url.find('\\') != std::string::npos)
+        return {};
+    return SiteHost(url, false);
+}
+
+std::set<std::string> Profile::FamiliarHosts() const
+{
+    std::set<std::string> familiar;
+    if (!hardenUnfamiliar || hardenedEverywhere) return familiar;
+    for (const auto& bookmark : bookmarks.Pages()) {
+        if (auto host = FamiliarityHost(bookmark.url); !host.empty())
+            familiar.insert(std::move(host));
+    }
+    // Distinct UTC days across all URLs on the same host. Work directly
+    // from the retained records so deleting visits also revokes familiarity.
+    std::map<std::string, int64_t> firstDay;
+    for (const auto& page : history) {
+        auto host = FamiliarityHost(page.url);
+        if (host.empty() || familiar.contains(host) || !HistoryVisitCount(page)) continue;
+        auto seen = [&](int64_t seconds) {
+            if (seconds <= 0) return false;
+            const auto day = seconds / 86400;
+            auto [first, inserted] = firstDay.emplace(host, day);
+            return !inserted && first->second != day;
+        };
+        if (page.visitTimes.empty()) {
+            if (seen(page.visited) || std::any_of(page.earlier.begin(), page.earlier.end(), seen))
+                familiar.insert(host);
+            continue;
+        }
+        // Unknown transitions include normal Summit visits. Skip known
+        // embeds, redirects, downloads, frames and reloads (Firefox 4–9).
+        auto transition = page.visitTransitions.begin();
+        for (auto time : page.visitTimes) {
+            while (transition != page.visitTransitions.end() && transition->first > time) ++transition;
+            if (transition != page.visitTransitions.end() && transition->first == time && transition->second >= 4) continue;
+            if (seen(time / 1000000)) {
+                familiar.insert(host);
+                break;
+            }
+        }
+    }
+    return familiar;
+}
+
+Profile::Hardening Profile::HardeningFor(const std::string& url, const std::set<std::string>* familiar) const
+{
+    // The shield edits the normalized site. Its inherited setting includes
+    // any explicit parent choice, ahead of exact-host familiarity (#517).
+    const auto site = CrossSiteCookieSite(url);
+    bool inherited = hardenedEverywhere || hardenUnfamiliar;
+    bool unfamiliar = false;
+    std::string parent = site;
+    for (;;) {
+        const auto dot = parent.find('.');
+        if (dot == std::string::npos) {
+            if (hardenUnfamiliar && !hardenedEverywhere) {
+                const auto host = FamiliarityHost(url);
+                inherited = unfamiliar = !(familiar ? familiar->contains(host) : FamiliarHosts().contains(host));
+            }
+            break;
+        }
+        parent.erase(0, dot + 1);
+        auto it = siteShields.find(parent);
+        if (it != siteShields.end() && (it->second.hardened || it->second.hardenedOff)) {
+            inherited = it->second.hardened;
+            break;
+        }
+    }
+    auto it = siteShields.find(site);
+    if (it != siteShields.end() && (it->second.hardened || it->second.hardenedOff))
+        return { it->second.hardened, inherited, false };
+    return { inherited, inherited, unfamiliar };
 }
 
 bool StorageAccessPair(const std::string& text)
@@ -1231,7 +1317,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
-            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"hardenedEverywhere", hardenedEverywhere}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock},
+            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"hardenedEverywhere", hardenedEverywhere}, {"hardenUnfamiliar", hardenUnfamiliar}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock},
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
             {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingBlendIn", fingerprintingBlendIn}, {"fingerprintingOff", fingerprintingOff},

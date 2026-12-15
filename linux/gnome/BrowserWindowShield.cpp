@@ -309,8 +309,11 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     }), reinterpret_cast<gpointer>(+change));
 
     // Hardened mode protects the computer, not privacy: shields down leave it.
-    auto* hardened = add(SwitchRow("Hardened mode", "No JIT, WebAssembly, WebGL or WebRTC on this site; scripts run slower.",
-        browser().siteHardened(tab->url())), false);
+    const auto policy = browser().hardeningFor(*tab);
+    auto* hardened = add(SwitchRow("Hardened mode", policy.unfamiliar
+        ? "This site is unfamiliar. Turn off hardened mode to trust it."
+        : "No JIT, WebAssembly, WebGL or WebRTC on this site. Scripts run slower.", policy.enabled), false);
+    gtk_widget_set_sensitive(GTK_WIDGET(hardened), !tab->unrecorded());
     g_signal_connect(hardened, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
         auto* rows = static_cast<ShieldRows*>(g_object_get_data(G_OBJECT(g_object_get_data(G_OBJECT(row), "summit-popover")), "summit-shield"));
         for (auto& window : browser().windows()) {

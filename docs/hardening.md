@@ -120,9 +120,10 @@ process sandbox (#453), which the cache no longer stands in the way of.
 
 ## Hardened mode (#456)
 
-Lockdown Mode, as Safari's, for one site (shield panel › "Hardened mode"), for
-every site (Preferences › Privacy › "Hardened mode for every site") and always
-in Tor windows (Tor Browser's "Safer"). The page loads in a web process of its
+Preferences › Privacy › Hardened mode offers “Only sites I choose” (the
+default), “Unfamiliar sites” and “Every site”. The shield controls individual
+sites. Tor windows on air/OS always use hardened mode. A hardened page
+loads in a web process of its
 own started with `--lockdown` (`ProcessLauncherHaiku.cpp`,
 `AuxiliaryProcessMain.cpp`): no JIT (interpreter only), no WebAssembly, no
 generational or concurrent GC, no double shapes (as the Cocoa ports set
@@ -144,13 +145,44 @@ default** on every platform. Linux engines are built without it
 driver from the web process (no GPU process, #475), and upstream ships WebGPU
 only on Apple platforms. WebGL stays on outside hardened mode.
 
-Hardened by default for sites the user never visited (#517) is deferred.
 Android passes the mode through its web service launcher (#519, `android.md`).
 
-On Linux (`linux.md` › Sandbox): the same Preferences switch and a per-site
-menu item, the same profile fields; the engine's WPE navigation policies
+Linux uses the same Preferences choices and profile fields, with a per-site
+menu item (`linux.md` › Sandbox). The engine's WPE navigation policies
 (`summitHardenedNavigationPolicies`, beside fingerprinting's) and the GLib
-process launcher pass `--lockdown`. There are no Tor windows on Linux.
+process launcher pass `--lockdown`.
+
+### Unfamiliar sites (#517)
+
+In this mode, a host becomes familiar when bookmarked or when History
+contains visits on two distinct UTC dates. Visits may be to different pages.
+Summit skips known embedded loads, redirects, downloads and reloads.
+Explicit shield choices take priority and still cover subdomains. Automatic
+exceptions are for the exact host, including any `www.`, across HTTP and
+HTTPS and across ports. A familiar site can still be unsafe. Use “Every
+site” to keep the restrictions regardless of browsing history.
+
+The profile stores `hardenUnfamiliar` alongside `hardenedEverywhere` (the
+latter takes priority). The browser derives the exceptions from current
+records and gives the engine `/host` entries after checking explicit policies,
+ahead of the `*` default. Deleting the last qualifying record removes the
+exception. Private and off-the-record sessions use no history or bookmark
+exceptions. They keep their existing rules for explicit choices.
+
+Automatic changes take effect on the next navigation. To trust an unfamiliar
+site, turn off hardened mode in that site's shield. This reloads the page.
+A sign-in or payment popup that switches modes can lose its connection
+to the opener. If the destination is one you trust, set its mode to match
+the original page, close the popup and retry from the original page.
+
+For a local check, serve `tests/privacy/hardened-sites.html` over loopback,
+start with an empty profile in Unfamiliar sites mode and open the page
+at 127.0.0.1. Bookmark it and reload. The first host should change from
+hardened to ordinary. Follow the result link to localhost, which should
+still be hardened. Go back and try the popup. On air/OS x86_64 in QEMU,
+GNOME, KDE and the API 36 emulator it reported “No opener” across modes.
+After trusting the second site and retrying, the message reached the
+first page. Use `?other=second.test` for a second local hostname in a VM.
 
 ### Downloaded fonts (#518)
 

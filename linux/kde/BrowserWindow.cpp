@@ -2263,8 +2263,8 @@ void BrowserWindow::updateToolbar()
         // Web pages of normal windows (a private window's choice would be
         // written to the profile).
         bool web = tab && (tab->url().rfind("https:", 0) == 0 || tab->url().rfind("http:", 0) == 0);
-        m_hardened->setEnabled(web && !tab->isPrivate());
-        m_hardened->setChecked(web && browser().siteHardened(tab->url()));
+        m_hardened->setEnabled(web && !tab->unrecorded());
+        m_hardened->setChecked(web && browser().hardeningFor(*tab).enabled);
     }
     bool loading = tab && tab->loading();
     m_reload->setIcon(QIcon::fromTheme(loading ? QStringLiteral("process-stop") : QStringLiteral("view-refresh")));

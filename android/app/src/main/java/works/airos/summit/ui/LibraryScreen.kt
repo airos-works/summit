@@ -81,7 +81,10 @@ fun LibraryScreen(browser: Browser, onOpen: (String) -> Unit, onDone: () -> Unit
               if (section == 0) {
                 SummitCore.toggleBookmark(page.url, page.title)
                 browser.extensions.bookmarksChanged()
-              } else SummitCore.removeHistory(page.url)
+              } else {
+                SummitCore.removeHistory(page.url)
+                browser.hardened.refreshFamiliarHosts()
+              }
               revision++
             }) { Icon(SummitIcons.Close, "Remove") }
           }
