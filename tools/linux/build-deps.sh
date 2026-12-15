@@ -60,10 +60,18 @@ unpack() { # TARBALL DIR
     rm -rf "$2"; mkdir -p "$2"
     tar -xf "$1" -C "$2" --strip-components=1
 }
-# A library's stamp holds the flags it was built with (env.sh's hardening):
-# with others it is built again.
-built() { [ "$(cat "$SUMMIT_DEPS/.stamp-$1" 2>/dev/null)" = "$CFLAGS | $LDFLAGS" ]; }
-done_() { echo "$CFLAGS | $LDFLAGS" > "$SUMMIT_DEPS/.stamp-$1"; echo "== $1 built for $SUMMIT_ARCH"; }
+# Keep the version in the stamp on persistent builders, so a source update
+# rebuilds the static archives even when the compiler flags haven't changed.
+OPENSSL_VERSION=3.5.10
+stamp() {
+    local value="$CFLAGS | $LDFLAGS"
+    case "$1" in
+        openssl) value+=" | $OPENSSL_VERSION" ;;
+    esac
+    echo "$value"
+}
+built() { [ "$(cat "$SUMMIT_DEPS/.stamp-$1" 2>/dev/null)" = "$(stamp "$1")" ]; }
+done_() { stamp "$1" > "$SUMMIT_DEPS/.stamp-$1"; echo "== $1 built for $SUMMIT_ARCH"; }
 cmake_lib() { # SRC BUILD options...
     local src=$1 build=$2; shift 2
     cmake -G Ninja -S "$src" -B "$build" -DCMAKE_TOOLCHAIN_FILE="$SUMMIT_TOOLCHAIN" \
@@ -143,8 +151,8 @@ fi
 
 # OpenSSL (static, position independent: linked into libWPEWebKit with its symbols hidden)
 if ! built openssl; then
-    tarball=$(fetch https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz \
-        603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a)
+    tarball=$(fetch "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz" \
+        809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03)
     unpack "$tarball" "$WORK/openssl"
     TARGET=linux-x86_64; [ "$SUMMIT_ARCH" = arm64 ] && TARGET=linux-aarch64
     # The system's certificate store (/etc/ssl/certs on Debian, Ubuntu and Fedora).

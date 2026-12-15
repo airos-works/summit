@@ -135,7 +135,7 @@ packages (bash, coreutils, FreeType, ICU, zlib, Noto). It has no Media Kit or
 Game Kit, no OpenSSL, curl, Fontconfig or Mesa, and no CA certificates. The
 arm64 `summit_webkit` therefore carries more than the x86_64 one:
 
-- OpenSSL 3.5.9 (as air/OS's `airos_openssl`) for tor, Summit's OpenSSL 4,
+- OpenSSL 3.5.10 (as air/OS's `airos_openssl`) for tor, Summit's OpenSSL 4,
   curl, nghttp2, libpsl, SQLite,
   libxml2, libxslt, FreeType, Fontconfig, HarfBuzz, the image libraries, ICU
   78 and the rest, built from the airos-works forks as for air/OS arm64;

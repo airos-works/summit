@@ -1,6 +1,6 @@
 {
   "name": "openssl",
-  "version": "3.5.9",
+  "version": "3.5.10",
   "description": "OpenSSL for Summit's Windows cross build",
   "license": "Apache-2.0"
 }

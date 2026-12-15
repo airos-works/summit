@@ -3,7 +3,7 @@
 vcpkg_download_distfile(archive
     URLS "https://github.com/openssl/openssl/releases/download/openssl-${VERSION}/openssl-${VERSION}.tar.gz"
     FILENAME "openssl-${VERSION}.tar.gz"
-    SHA512 c4c8136fd2c98d13bb85a57bfb0def25c906f47f1fe97675cd114594944eab957b5b81a3e0f48826e1a0f093afff5e83766b539d49768f6db68310fd678d7de6)
+    SHA512 49493c3a39e46275140dba404d6f0130a5c9a55523284ac2982954fb4797eeb04ae5bccd01efc86f97444cff2416b3a1f684a664be8d7ca098455d9a741987dd)
 vcpkg_extract_source_archive(source ARCHIVE "${archive}")
 vcpkg_execute_required_process(
     COMMAND bash "${CMAKE_CURRENT_LIST_DIR}/build.sh" "${VCPKG_ROOT_DIR}/.." "${VCPKG_CONCURRENCY}"
