@@ -11,6 +11,10 @@ revision is explicitly identified.
 How often the pin moves and how security fixes are back-ported between moves:
 [engine updates](../docs/engine-updates.md).
 
+The Haiku release builds select GCC profiles by SDK in [pgo.json](pgo.json).
+See [training and comparing the profiles](../docs/pgo.md) for the workloads,
+coverage checks and package metadata.
+
 The platform changes originate in Haiku's actively maintained Codeberg port:
 `295ca3199ad0f8563ce664fb15597bc3a2b2e3fe` (August 30, 2026).
 Its most recent merged upstream baseline is
