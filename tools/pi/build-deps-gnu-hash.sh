@@ -87,7 +87,7 @@ gcm() { local d=$1; shift; rm -rf $B/gl-$d
         -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON "$@"
     ninja -C $B/gl-$d -j$J; ninja -C $B/gl-$d install; }
 freetype() { gcm freetype-2.15.0 -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_BZIP2=ON -DFT_REQUIRE_PNG=ON -DFT_REQUIRE_ZLIB=ON; }
-expat() { gcm expat-2.6.4 -DEXPAT_BUILD_TOOLS=OFF -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_TESTS=OFF -DEXPAT_BUILD_DOCS=OFF; }
+expat() { gcm expat-2.11.0 -DEXPAT_BUILD_TOOLS=OFF -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_TESTS=OFF -DEXPAT_BUILD_DOCS=OFF; }
 fontconfig() { rm -rf $B/gl-fontconfig; mkdir -p $B/gl-fontconfig; cd $B/gl-fontconfig
     CC="${X}gcc --sysroot=$SYSROOT" CFLAGS="-O2 -fPIC -I$P/include" LDFLAGS="-L$P/lib -Wl,-rpath-link,$P/lib -Wl,-rpath-link,$SYSROOT/boot/system/lib $LINK" \
     PKG_CONFIG_LIBDIR=$P/lib/pkgconfig PKG_CONFIG_PATH= \
@@ -133,5 +133,5 @@ step zlib zlib; step openssl openssl; step nghttp2 nghttp2; step libpsl libpsl; 
 step sqlite sqlite; step libxml2 libxml2; step libxslt libxslt; step jpeg jpeg; step png-1.6.59 png
 step webp webp; step lcms2-2.20 lcms2; step brotli brotli; step woff2 woff2; step libzip libzip
 step icu icu; step execinfo execinfo
-step freetype-2.15.0 freetype; step expat expat; step fontconfig fontconfig; step harfbuzz-15.2.0 harfbuzz; step epoxy epoxy
+step freetype-2.15.0 freetype; step expat-2.11.0 expat; step fontconfig fontconfig; step harfbuzz-15.2.0 harfbuzz; step epoxy epoxy
 echo ALL DEPS DONE $(date +%T)
