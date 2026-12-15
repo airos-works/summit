@@ -20,7 +20,7 @@ static AVCodecID summitCodec(const SummitMP4::TrackInfo& info)
     if (name == "mp3") return AV_CODEC_ID_MP3;
     if (name == "ac-3") return AV_CODEC_ID_AC3;
     if (name == "ec-3") return AV_CODEC_ID_EAC3;
-    if (name == "flac") return AV_CODEC_ID_FLAC;
+    if (name == "flac" || name == "fLaC") return AV_CODEC_ID_FLAC;
     if (name == "alac") return AV_CODEC_ID_ALAC;
     if (name == "s16l") return AV_CODEC_ID_PCM_S16LE;
     if (name == "s24l") return AV_CODEC_ID_PCM_S24LE;
@@ -546,9 +546,16 @@ public:
     }
     ~HaikuMSEAudioRenderer() { stop(); }
 
-    void setPlaying(bool value)
+    // Opening XAudio2 for the first time can take longer than the
+    // late-sample threshold. Start it on this track's worker during
+    // preroll, before starting the shared audio/video clock.
+    bool outputPrepared() const { return m_preparedGeneration == m_queue.generation(); }
+    bool openingOutput() const { return m_openingOutput; }
+
+    void setPlaying(bool value, bool prepare = false)
     {
-        if (m_playing.exchange(value) != value)
+        auto mode = value ? Mode::Playing : prepare ? Mode::Preparing : Mode::Paused;
+        if (m_mode.exchange(mode) != mode)
             wake();
     }
     void setVolume(float value) { m_volume = value; wake(); }
@@ -583,7 +590,7 @@ public:
         if (!m_tempo.active())
             return;
         if (m_output && current(generation) && m_tempo.finish()) {
-            while (current(generation) && m_playing && !m_muted && !m_output->failed()) {
+            while (current(generation) && m_mode == Mode::Playing && !m_muted && !m_output->failed()) {
                 if (m_output->writable()) {
                     write(m_tempo.samples());
                     break;
@@ -599,12 +606,31 @@ public:
         // muted stream never fills an unbounded PCM queue.
         while (current(generation)) {
             double rate = m_clock.rate();
+            auto mode = m_mode.load();
             if (m_output) {
-                m_output->setPlaying(m_playing);
+                m_output->setPlaying(mode == Mode::Playing);
                 m_output->setVolume(m_muted ? 0.f : m_volume.load());
+            } else if (mode != Mode::Paused && !m_muted && !m_unavailable && rate >= .25 && rate <= 4) {
+                m_output = std::make_unique<SummitMedia::Output>();
+                m_openingOutput = true;
+                if (!m_output->open()) {
+                    m_unavailable = true;
+                    m_output.reset();
+                }
+                // A missing sound device must not stall playback. A seek
+                // invalidates this generation even if open() is still busy.
+                m_preparedGeneration = generation;
+                m_openingOutput = false;
+                if (mode == Mode::Preparing) {
+                    callOnMainThread([weak = m_weakPlayer] {
+                        if (RefPtr player = weak.get())
+                            player->audioOutputPrepared();
+                    });
+                }
+                continue;
             }
-            if (!m_playing || !m_clock.isRunning() || rate <= 0) {
-                m_queue.waitFor(500_ms, generation);
+            if (mode != Mode::Playing || !m_clock.isRunning() || rate <= 0) {
+                waitForPresentation(500000, generation);
                 continue;
             }
             double delay = (static_cast<double>(pts) - m_clock.now()) / rate;
@@ -622,15 +648,8 @@ public:
                     m_tempo.reset();
                 return true;
             }
-            if (!m_output) {
-                m_output = std::make_unique<SummitMedia::Output>();
-                if (!m_output->open()) {
-                    m_unavailable = true;
-                    m_output.reset();
-                    return true;
-                }
+            if (!m_output)
                 continue;
-            }
             if (m_output->failed()) {
                 m_unavailable = true;
                 m_output.reset();
@@ -684,7 +703,10 @@ private:
     std::atomic<bool> m_preservesPitch { true };
     SummitMedia::AudioTempo m_tempo;
     bool m_tempoFailed { false };
-    std::atomic<bool> m_playing { false };
+    enum class Mode : uint8_t { Paused, Preparing, Playing };
+    std::atomic<Mode> m_mode { Mode::Paused };
+    std::atomic<bool> m_openingOutput { false };
+    std::atomic<uint64_t> m_preparedGeneration { UINT64_MAX };
     std::atomic<float> m_volume { 1.0f };
     std::atomic<bool> m_unavailable { false };
     std::atomic<unsigned> m_frames { 0 };

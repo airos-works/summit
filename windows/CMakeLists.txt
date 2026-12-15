@@ -67,6 +67,8 @@ target_include_directories(RunLoopTests PRIVATE "${ENGINE}/WTF/Headers" "${ENGIN
 target_link_libraries(RunLoopTests PRIVATE "${ENGINE}/lib/JavaScriptCore.lib")
 set(media "${ENGINE}/../media/prefix")
 set(platform "${root}/engine/windows/platform")
+add_executable(MP4AudioTests "${root}/tests/windows/MP4AudioTests.cpp")
+target_include_directories(MP4AudioTests PRIVATE "${platform}" "${ENGINE}/../webkit/Source/WebCore/platform/graphics/haiku")
 add_executable(AudioTempoTests "${root}/tests/windows/AudioTempoTests.cpp" "${platform}/SummitTempo.cpp")
 target_include_directories(AudioTempoTests PRIVATE "${platform}" "${media}/include")
 target_link_libraries(AudioTempoTests PRIVATE "${media}/lib/avfilter.lib" "${media}/lib/avutil.lib")

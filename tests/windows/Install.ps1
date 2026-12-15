@@ -60,7 +60,7 @@ $mode = $env:SUMMIT_GRAPHICS_MODE
 $web = $null
 try {
     $env:PATH = "$install\app-$Version;$path"
-    foreach ($test in 'ProfileTests','HistoryTests','UpdateTests','SignatureTests','AudioTempoTests','PlaybackTimerTests','RunLoopTests',
+    foreach ($test in 'ProfileTests','HistoryTests','UpdateTests','SignatureTests','MP4AudioTests','AudioTempoTests','PlaybackTimerTests','RunLoopTests',
                         'SyncVaultTests','SyncRecordsTests','SyncPanelTests','SavedDetailsTests') {
         & (Join-Path $BuildDirectory "Tests\$test.exe")
         if ($LASTEXITCODE -ne 0) { throw "$test failed." }
@@ -138,12 +138,15 @@ try {
             Where-Object { $_.run -eq $run -and $_.test -eq 'launch' -and $_.value.index -eq $i }
         if (!$result) { throw "Missing page result for launch $i." }
         $expected = if ($i -eq 1) { 'file' } else { 'mse' }
-        if ($result.value.video -ne $expected -or ($i -eq 1 -and $result.value.audio -ne 'flac')) {
+        $codec = if ($i -eq 1) { 'Opus' } else { 'fLaC' }
+        if ($result.value.video -ne $expected -or ($i -eq 1 -and $result.value.audio -ne 'flac') -or
+            $result.value.fragmented -cne $codec) {
             throw "Locale, media or timer check failed ($expected) $($result.value.failure)"
         }
         $timers = $result.value.timers
         if (!$timers -or !$timers.earlier) { throw "A microtask inherited the nesting delay of a timer on launch $i." }
         $summary += "| Launch $i to second animation frame | $($result.value.frames) ms |"
+        "Played fragmented MP4 audio ($codec) through Media Source."
         $summary += "| Launch $i median delay for a 1 ms timer from a microtask | $($timers.median) ms |"
         "Timers on launch $i overtook $($timers.earlier) of 12 nested timers. Median delay $($timers.median) ms."
         "Launch $i rendered in $($result.value.frames) ms and played H.264 ($expected)."

@@ -164,8 +164,10 @@ and attempt. Each build performs these steps.
    locale data, timer scheduling and persistence across restarts with
    software graphics.
    Play the same H.264 clip as a file and via Media Source and sample
-   the decoded colour with canvas. Pass a third link through the launcher
-   to the open browser and check that it sees the existing tab's storage.
+   the decoded colour with canvas. Append fragmented MP4 audio with
+   Opus on the first launch and FLAC on the second. Pass a third link
+   through the launcher to the open browser and check that it sees the
+   existing tab's storage.
    Uninstall and check that the profile is unchanged.
    Each successful Windows test job reports download and installation
    sizes, Setup duration, both launch times to the second animation
@@ -197,6 +199,18 @@ LGPL build of FFmpeg. Matching FFmpeg and nv-codec-headers source archives
 are available on the Windows release. The installer includes license notices
 in the active version's Licenses directory.
 
+For fragmented MP4, the Windows adapter translates the
+[Opus configuration box](https://opus-codec.org/docs/opus_in_isobmff.html)
+to the decoder's OpusHead format. For
+[FLAC in MP4](https://github.com/xiph/flac/blob/master/doc/isoflac.txt)
+it reads the channel count and full sample rate from STREAMINFO.
+The media type checks accept the MP4 codec names `Opus` and `fLaC`
+and their lowercase forms.
+
+For WebM, `MediaSource.isTypeSupported()` checks explicit codecs.
+`addSourceBuffer()` and `changeType()` can also accept a bare WebM
+type and use the codecs from the initialization segment.
+
 Hardware decoding uses D3D11VA or NVIDIA NVDEC. The video path transfers
 decoded surfaces to system memory for BGRA conversion and presentation.
 AV1 uses dav1d. XAudio2 provides audio output. At normal speed the
@@ -206,6 +220,12 @@ FFmpeg’s atempo filter on demand. It accounts for the samples buffered
 by the filter when scheduling audio against the video clock. A page
 can opt out of pitch preservation. Rates outside 0.25× to 4× mute the
 sound.
+
+The audio worker opens XAudio2 while the video decoder prepares the
+first picture. The playback clock waits up to one second for both.
+When playing audio alone, the worker gets up to five seconds if the
+sound device is still opening. A device failure releases the wait.
+Muted video can start without opening the device.
 
 Audio and video workers use one-shot high-resolution timers while waiting
 for a sample's presentation time. A pause, rate change, seek or shutdown
@@ -290,6 +310,9 @@ Windows test account with Python 3 on the path. In PowerShell run
 substituting the build's actual path and version. The test leaves its user
 profile in place and refuses to replace an existing installation or profile.
 
+**MP4AudioTests.exe** checks the Opus channel map, byte order and
+pre-roll, 96 kHz FLAC and incomplete decoder configuration boxes.
+
 **AudioTempoTests.exe** checks duration and pitch on independent
 600 Hz and 900 Hz stereo channels at ten speeds from 0.25× to 4×.
 It also checks that changing speed clears buffered audio.
@@ -300,7 +323,9 @@ and during a wait, reuse after interruption and the fallback path.
 The installation test includes a one-second solid red clip and a
 half-second FLAC tone. It checks the file's duration and decodes
 the tone with Web Audio without requiring speakers on the CI runner.
-To regenerate both files from the repository root, run
+It also appends MP4 versions of the tone in small chunks through
+Media Source and checks the final time of each muted track. To
+regenerate the clips from the repository root, run
 
 ```sh
 ffmpeg -f lavfi -i color=red:size=160x90:rate=10 -t 1 -an -pix_fmt yuv420p \
@@ -308,6 +333,10 @@ ffmpeg -f lavfi -i color=red:size=160x90:rate=10 -t 1 -an -pix_fmt yuv420p \
   -movflags +empty_moov+default_base_moof+frag_keyframe tests/windows/red.mp4
 ffmpeg -f lavfi -i sine=frequency=1000:sample_rate=24000 -t 0.5 -ac 1 \
   -sample_fmt s16 -c:a flac -compression_level 8 -metadata_header_padding 0 tests/windows/tone.flac
+ffmpeg -i tests/windows/tone.flac -map_metadata -1 -movflags +empty_moov+default_base_moof+frag_keyframe \
+  -frag_duration 150000 -c:a libopus -b:a 24k -ar 48000 tests/windows/opus.mp4
+ffmpeg -i tests/windows/tone.flac -map_metadata -1 -movflags +empty_moov+default_base_moof+frag_keyframe \
+  -frag_duration 150000 -c:a copy -strict -2 tests/windows/flac.mp4
 ```
 
 Generate short synthetic clips with an FFmpeg installation that includes
