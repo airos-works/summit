@@ -165,40 +165,69 @@ bool DecodeDIB(std::string_view dib, Image& out)
     return true;
 }
 
-Image ScaleImage(const Image& image, int size)
+static void ScalePixels(const uint8_t* data, int width, int height, size_t stride,
+    uint8_t* output, int size, bool premultiplied)
 {
-    Image result;
-    if (image.Empty() || size <= 0 || image.rgba.size() < size_t(image.width) * image.height * 4) return result;
-    result.width = result.height = size;
-    result.rgba.assign(size_t(size) * size * 4, 0);
-    const double scale = double(std::max(image.width, image.height)) / size;
-    const int fittedWidth = std::max(1, int(std::lround(image.width / scale)));
-    const int fittedHeight = std::max(1, int(std::lround(image.height / scale)));
+    const double scale = double(std::max(width, height)) / size;
+    const int fittedWidth = std::max(1, int(std::lround(width / scale)));
+    const int fittedHeight = std::max(1, int(std::lround(height / scale)));
     const int left = (size - fittedWidth) / 2, top = (size - fittedHeight) / 2;
-    const double scaleX = double(image.width) / fittedWidth, scaleY = double(image.height) / fittedHeight;
+    const double scaleX = double(width) / fittedWidth, scaleY = double(height) / fittedHeight;
     for (int y = 0; y < fittedHeight; ++y) {
         const double y0 = y * scaleY, y1 = (y + 1) * scaleY;
         for (int x = 0; x < fittedWidth; ++x) {
             const double x0 = x * scaleX, x1 = (x + 1) * scaleX;
             // Premultiplied area average, so transparent pixels do not darken edges.
             double sum[4] = { }, area = 0;
-            for (int sy = int(y0); sy < std::min(image.height, int(std::ceil(y1))); ++sy) {
+            for (int sy = int(y0); sy < std::min(height, int(std::ceil(y1))); ++sy) {
                 const double wy = std::min(y1, sy + 1.0) - std::max(y0, double(sy));
-                for (int sx = int(x0); sx < std::min(image.width, int(std::ceil(x1))); ++sx) {
+                for (int sx = int(x0); sx < std::min(width, int(std::ceil(x1))); ++sx) {
                     const double w = wy * (std::min(x1, sx + 1.0) - std::max(x0, double(sx)));
                     if (w <= 0) continue;
-                    const uint8_t* pixel = &image.rgba[(size_t(sy) * image.width + sx) * 4];
+                    const uint8_t* pixel = data + size_t(sy) * stride + size_t(sx) * 4;
                     const double alpha = pixel[3] / 255.0;
-                    for (int c = 0; c < 3; ++c) sum[c] += pixel[c] * alpha * w;
+                    for (int c = 0; c < 3; ++c) sum[c] += pixel[c] * (premultiplied ? 1.0 : alpha) * w;
                     sum[3] += alpha * w;
                     area += w;
                 }
             }
             if (area <= 0 || sum[3] <= 0) continue;
-            uint8_t* out = &result.rgba[(size_t(top + y) * size + left + x) * 4];
-            for (int c = 0; c < 3; ++c) out[c] = uint8_t(std::clamp(std::lround(sum[c] / sum[3]), 0L, 255L));
+            uint8_t* out = &output[(size_t(top + y) * size + left + x) * 4];
+            for (int c = 0; c < 3; ++c) out[c] = uint8_t(std::clamp(std::lround(sum[c] / (premultiplied ? area : sum[3])), 0L, 255L));
             out[3] = uint8_t(std::clamp(std::lround(sum[3] / area * 255), 0L, 255L));
         }
+    }
+}
+
+Image ScaleImage(const Image& image, int size)
+{
+    Image result;
+    if (image.Empty() || size <= 0 || image.rgba.size() < size_t(image.width) * image.height * 4) return result;
+    result.width = result.height = size;
+    result.rgba.resize(size_t(size) * size * 4);
+    ScalePixels(image.rgba.data(), image.width, image.height, size_t(image.width) * 4, result.rgba.data(), size, false);
+    return result;
+}
+
+BGRAIcon FitIcon(const uint8_t* data, size_t bytes, int width, int height, size_t stride, int maxSize)
+{
+    BGRAIcon result;
+    if (!data || width <= 0 || height <= 0 || maxSize <= 0 || maxSize > INT32_MAX / 4 || width > INT32_MAX / 4
+        || stride < size_t(width) * 4 || bytes < size_t(width) * 4
+        || size_t(height - 1) > (bytes - size_t(width) * 4) / stride)
+        return result;
+    if (std::max(width, height) <= maxSize) {
+        result.width = width;
+        result.height = height;
+        result.stride = width * 4;
+        result.pixels.resize(size_t(result.stride) * height);
+        for (int y = 0; y < height; ++y)
+            std::memcpy(result.pixels.data() + size_t(y) * result.stride, data + size_t(y) * stride, result.stride);
+    } else {
+        result.width = result.height = maxSize;
+        result.stride = maxSize * 4;
+        result.pixels.resize(size_t(result.stride) * maxSize);
+        ScalePixels(data, width, height, stride, result.pixels.data(), maxSize, true);
     }
     return result;
 }

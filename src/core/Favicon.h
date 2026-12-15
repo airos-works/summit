@@ -13,6 +13,16 @@ struct Image {
     bool Empty() const { return width <= 0 || height <= 0; }
 };
 
+// WebKit on Linux supplies premultiplied BGRA rows, sometimes padded.
+struct BGRAIcon {
+    int width = 0, height = 0, stride = 0;
+    std::vector<uint8_t> pixels;
+    bool empty() const { return pixels.empty(); }
+};
+// Copy only the active pixels, fitting a large icon into a square of at
+// most maxSize pixels per side without first copying the full source.
+BGRAIcon FitIcon(const uint8_t* data, size_t bytes, int width, int height, size_t stride, int maxSize);
+
 enum class IcoEntryKind { None, PNG, DIB };
 struct IcoEntry {
     IcoEntryKind kind = IcoEntryKind::None;

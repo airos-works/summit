@@ -80,6 +80,7 @@ public:
     void setWindowState(const std::string&) override;
     void setWindowSize(double width, double height) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
+    void siteIconChanged(const std::string&, const summit::desktop::Icon&) override;
     void aidsChanged() override;
     void printTab(desktop::Tab&, uint64_t frame) override;
     // The shield panel's View Certificate (BrowserWindowShield.cpp).
@@ -160,6 +161,7 @@ private:
     GtkWidget* fBookmarksRow = nullptr;
     GtkWidget* fBookmarksScroll = nullptr;
     GtkWidget* fBookmarksBox = nullptr;
+    std::multimap<std::string, GtkImage*> fBookmarkImages;
     GtkWidget* fBookmarksOverflow = nullptr;
     void updateCapture();
     void updateFeed();

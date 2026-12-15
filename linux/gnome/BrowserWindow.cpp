@@ -4658,6 +4658,18 @@ void BrowserWindow::fillMainMenus()
     }
 }
 
+void BrowserWindow::siteIconChanged(const std::string& url, const summit::desktop::Icon& icon)
+{
+    auto [first, last] = fBookmarkImages.equal_range(url);
+    if (first == last)
+        return;
+    if (GdkTexture* texture = IconTexture(icon)) {
+        for (; first != last; ++first)
+            gtk_image_set_from_paintable(first->second, GDK_PAINTABLE(texture));
+        g_object_unref(texture);
+    }
+}
+
 void BrowserWindow::updateBookmarksBar()
 {
     if (!fBookmarksRow)
@@ -4670,6 +4682,7 @@ void BrowserWindow::updateBookmarksBar()
     const bool actions = gtk_widget_get_visible(fBookmarkActions) && gtk_widget_get_first_child(fBookmarkActions);
     gtk_widget_set_visible(fBookmarksRow, barShown || actions);
     gtk_widget_set_visible(fBookmarksScroll, barShown);
+    fBookmarkImages.clear();
     while (auto* child = gtk_widget_get_first_child(fBookmarksBox))
         gtk_box_remove(GTK_BOX(fBookmarksBox), child);
     if (!barShown)
@@ -4711,13 +4724,16 @@ void BrowserWindow::updateBookmarksBar()
             button = gtk_button_new();
             // Its site's icon, as air/OS's bar shows.
             auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-            if (GdkTexture* texture = IconTexture(browser().siteIcon(item.url))) {
-                auto* image = gtk_image_new_from_paintable(GDK_PAINTABLE(texture));
-                g_object_unref(texture);
-                gtk_image_set_pixel_size(GTK_IMAGE(image), 16);
-                gtk_box_append(GTK_BOX(box), image);
-            } else
-                gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name("web-browser-symbolic"));
+            auto* image = gtk_image_new_from_icon_name("web-browser-symbolic");
+            gtk_image_set_pixel_size(GTK_IMAGE(image), 16);
+            gtk_box_append(GTK_BOX(box), image);
+            fBookmarkImages.emplace(item.url, GTK_IMAGE(image));
+            if (auto icon = browser().siteIcon(item.url)) {
+                if (auto* texture = IconTexture(*icon)) {
+                    gtk_image_set_from_paintable(GTK_IMAGE(image), GDK_PAINTABLE(texture));
+                    g_object_unref(texture);
+                }
+            }
             gtk_box_append(GTK_BOX(box), label);
             gtk_button_set_child(GTK_BUTTON(button), box);
             gtk_widget_set_tooltip_text(button, (title + "\n" + item.url).c_str());
@@ -4770,6 +4786,8 @@ void BrowserWindow::updateBookmarksBar()
         gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(drag));
         gtk_box_append(GTK_BOX(fBookmarksBox), button);
     }
+    if (!fModel->isPrivate())
+        browser().loadSiteIcons();
     // » : the whole bar as a menu (what is cut off is at its end).
     auto* all = g_menu_new();
     auto* part = g_menu_new();

@@ -4247,8 +4247,8 @@ void Browser::bookmarksEdited(bool byExtension)
 }
 
 namespace {
-// The largest icon up to 64 pixels, else the smallest.
-Icon BestIcon(WebKitImageList* icons)
+// The largest icon that fits, else scale down the smallest.
+Icon BestIcon(WebKitImageList* icons, int limit)
 {
     Icon icon;
     if (!icons)
@@ -4256,12 +4256,12 @@ Icon BestIcon(WebKitImageList* icons)
     WebKitImage* best = nullptr;
     for (guint i = 0; i < webkit_image_list_get_length(icons); ++i) {
         WebKitImage* image = webkit_image_list_get(icons, i);
-        int size = webkit_image_get_width(image);
+        int size = std::max(webkit_image_get_width(image), webkit_image_get_height(image));
         if (!best)
             best = image;
         else {
-            int bestSize = webkit_image_get_width(best);
-            if ((size <= 64 && (bestSize > 64 || size > bestSize)) || (bestSize > 64 && size < bestSize))
+            int bestSize = std::max(webkit_image_get_width(best), webkit_image_get_height(best));
+            if ((size <= limit && (bestSize > limit || size > bestSize)) || (bestSize > limit && size < bestSize))
                 best = image;
         }
     }
@@ -4274,11 +4274,8 @@ Icon BestIcon(WebKitImageList* icons)
         return icon;
     gsize size = 0;
     auto* data = static_cast<const uint8_t*>(g_bytes_get_data(bytes, &size));
-    icon.width = webkit_image_get_width(best);
-    icon.height = webkit_image_get_height(best);
-    icon.stride = webkit_image_get_stride(best);
-    icon.pixels.assign(data, data + size);
-    return icon;
+    return FitIcon(data, size, webkit_image_get_width(best), webkit_image_get_height(best),
+        webkit_image_get_stride(best), limit);
 }
 }
 
@@ -4287,60 +4284,59 @@ void Browser::updateIcon(Tab& tab)
     tab.fIcon = {};
     if (!tab.fView)
         return;
-    tab.fIcon = BestIcon(webkit_web_view_get_page_icons(tab.fView));
-    // A bookmarks bar button of this page shows it too.
-    if (!tab.fPrivate && !tab.fIcon.empty()) {
-        if (auto known = fSiteIcons.find(tab.fUrl); known != fSiteIcons.end() && known->second.empty()) {
-            known->second = tab.fIcon;
-            siteIconsArrived();
-        }
+    tab.fIcon = BestIcon(webkit_web_view_get_page_icons(tab.fView), 64);
+    // The bar uses the normal session's database. Never fill its cache
+    // from a private window, an off-the-record visit or a container.
+    if (!tab.unrecorded() && !tab.fContainer) {
+        if (auto icon = fSiteIcons->Fill(tab.fUrl, tab.fIcon))
+            siteIconArrived(tab.fUrl, *icon);
     }
 }
 
-const Icon& Browser::siteIcon(const std::string& url)
+void Browser::loadSiteIcons()
 {
-    if (auto known = fSiteIcons.find(url); known != fSiteIcons.end())
-        return known->second;
-    auto& icon = fSiteIcons[url]; // empty while asked, and if there is none
-    if (fSiteIcons.size() > 2000 || !summit::IsBookmarkableURL(url) || !fSession)
-        return icon;
-    auto* database = webkit_website_data_manager_get_favicon_database(webkit_network_session_get_website_data_manager(fSession));
-    if (!database)
-        return icon;
-    struct Asked {
-        Browser* browser;
-        std::string url;
-    };
-    webkit_favicon_database_get_page_icons(database, url.c_str(), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
-        std::unique_ptr<Asked> asked(static_cast<Asked*>(data));
-        WebKitImageList* icons = webkit_favicon_database_get_page_icons_finish(WEBKIT_FAVICON_DATABASE(source), result, nullptr);
-        if (!icons)
-            return;
-        auto icon = BestIcon(icons);
-        webkit_image_list_unref(icons);
-        auto known = asked->browser->fSiteIcons.find(asked->url);
-        if (icon.empty() || known == asked->browser->fSiteIcons.end())
-            return;
-        known->second = std::move(icon);
-        asked->browser->siteIconsArrived();
-    }, new Asked { this, url });
-    return icon;
+    fSiteIcons->Restart();
+    requestSiteIcons();
 }
 
-// Icons arrive one by one: the bars are made again once, a moment later.
-void Browser::siteIconsArrived()
+void Browser::requestSiteIcons()
 {
-    if (fSiteIconsSource)
+    if (fQuitting || !fSession || !bookmarksBarShown())
         return;
-    fSiteIconsSource = g_timeout_add(150, [](gpointer data) -> gboolean {
-        auto* browser = static_cast<Browser*>(data);
-        browser->fSiteIconsSource = 0;
-        for (auto& window : browser->windows()) {
-            if (window->delegate())
-                window->delegate()->bookmarksChanged();
-        }
-        return G_SOURCE_REMOVE;
-    }, this);
+    auto* database = webkit_website_data_manager_get_favicon_database(webkit_network_session_get_website_data_manager(fSession));
+    if (!database)
+        return;
+    struct Asked {
+        Browser* browser;
+        std::weak_ptr<BookmarkIcons> cache;
+        BookmarkIcons::Request request;
+    };
+    while (auto request = fSiteIcons->Next(fProfile.bookmarks.Bar())) {
+        auto* asked = new Asked { this, fSiteIcons, std::move(*request) };
+        webkit_favicon_database_get_page_icons(database, asked->request.url.c_str(), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Asked> asked(static_cast<Asked*>(data));
+            WebKitImageList* icons = webkit_favicon_database_get_page_icons_finish(WEBKIT_FAVICON_DATABASE(source), result, nullptr);
+            auto image = BestIcon(icons, BookmarkIcons::kSize);
+            if (icons)
+                webkit_image_list_unref(icons);
+            auto cache = asked->cache.lock();
+            if (!cache)
+                return;
+            if (auto icon = cache->Finish(asked->request, std::move(image)))
+                asked->browser->siteIconArrived(asked->request.url, *icon);
+            asked->browser->requestSiteIcons();
+        }, asked);
+    }
+}
+
+void Browser::siteIconArrived(const std::string& url, const Icon& icon)
+{
+    // Rebuilding the bar on each arrival would keep looking up evicted
+    // entries on a bar larger than the cache.
+    for (auto& window : fWindows) {
+        if (window->delegate())
+            window->delegate()->siteIconChanged(url, icon);
+    }
 }
 
 std::string Browser::dropOnBookmarksBar(int64_t id, const std::string& url, const std::string& title, int64_t folder, size_t index)

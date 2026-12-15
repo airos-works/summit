@@ -21,6 +21,7 @@
 #include "common/Extensions.h"
 #include "common/Feeds.h"
 #include "common/AutoFill.h"
+#include "core/BookmarkIcons.h"
 #include "core/BrowserProfiles.h"
 #include "core/TabTiling.h"
 #include "common/Mcp.h"
@@ -95,12 +96,7 @@ enum TabChange : unsigned {
 // What a page can capture (#439), and its state: off, on, paused.
 enum class Capture { Camera, Microphone, Display };
 
-// A tab's favicon: premultiplied BGRA (Cairo's ARGB32) rows.
-struct Icon {
-    int width = 0, height = 0, stride = 0;
-    std::vector<uint8_t> pixels;
-    bool empty() const { return pixels.empty(); }
-};
+using Icon = summit::BGRAIcon;
 
 // An off-the-record visit (#345, Request-OTR; docs/off-the-record.md), as
 // air/OS's: one site, in a tab of a normal window, in an ephemeral session of
@@ -406,6 +402,7 @@ public:
     virtual void setWindowSize(double width, double height) { }
     // The bookmarks changed (by an extension, or another window).
     virtual void bookmarksChanged() { }
+    virtual void siteIconChanged(const std::string&, const Icon&) { }
     // An accessibility aid was turned on or off (Browser::setAid).
     virtual void aidsChanged() { }
     // The downloads list changed (Browser::downloads()); a download started
@@ -1075,10 +1072,10 @@ public:
     // (kBookmarkEnd: the end). A page already bookmarked moves there. An
     // error to show, or empty.
     std::string dropOnBookmarksBar(int64_t id, const std::string& url, const std::string& title, int64_t folder, size_t index);
-    // A page's site icon for the bookmarks bar (as air/OS's): from WebKit's
-    // icon database, looked up once a page. Empty until known; when one
-    // arrives, the windows' bookmarksChanged() shows it.
-    const Icon& siteIcon(const std::string& url);
+    // An owned icon stays valid across cache eviction. After constructing
+    // the bar, ask for missing icons once. They arrive via siteIconChanged.
+    BookmarkIcons::Icon siteIcon(const std::string& url) { return fSiteIcons->Find(url); }
+    void loadSiteIcons();
     std::string newBookmarkFolder(int64_t parent, const std::string& name);
     // Edit Bookmark… (Bookmarks menu, the bar's menu), as air/OS's
     // BookmarkEditor: a bookmark's or folder's fields, and the folders it can
@@ -1329,9 +1326,9 @@ private:
     static std::optional<std::string> torAddress(const std::string& text);
     void handlePermission(Tab&, WebKitPermissionRequest*);
     void updateIcon(Tab&);
-    std::map<std::string, Icon> fSiteIcons;
-    guint fSiteIconsSource = 0;
-    void siteIconsArrived();
+    std::shared_ptr<BookmarkIcons> fSiteIcons = std::make_shared<BookmarkIcons>();
+    void requestSiteIcons();
+    void siteIconArrived(const std::string&, const Icon&);
     void changed(Tab&, unsigned changes);
     void endPrivateBrowsing();
     void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index);

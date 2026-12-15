@@ -3835,6 +3835,16 @@ void FillBookmarkMenuLive(QMenu* menu, int64_t id, BrowserWindow* window,
 }
 } // namespace
 
+void BrowserWindow::siteIconChanged(const std::string& url, const summit::desktop::Icon& icon)
+{
+    auto [first, last] = m_bookmarkIcons.equal_range(url);
+    if (first == last)
+        return;
+    const auto pixmap = iconFor(icon);
+    for (; first != last; ++first)
+        first->second->setIcon(pixmap);
+}
+
 void BrowserWindow::updateBookmarksBar()
 {
     if (!m_bookmarksBar)
@@ -3844,6 +3854,15 @@ void BrowserWindow::updateBookmarksBar()
     // Not in pop-ups and web apps, as air/OS's.
     const bool shown = browser().bookmarksBarShown() && m_model->type() != "popup" && m_model->webApp().empty();
     m_bookmarksBar->setVisible(shown);
+    m_bookmarkIcons.clear();
+    // clear() detaches actions. The toolbar still owns the old actions
+    // (including their icons) and the folders' menus until we delete them.
+    for (auto* action : m_bookmarksBar->actions()) {
+        if (auto* menu = action->menu(); menu && menu->parent() == m_bookmarksBar)
+            menu->deleteLater();
+        else if (action->parent() == m_bookmarksBar)
+            action->deleteLater();
+    }
     m_bookmarksBar->clear();
     if (!shown)
         return;
@@ -3889,8 +3908,9 @@ void BrowserWindow::updateBookmarksBar()
             action->setToolTip(title + QStringLiteral("\n") + QString::fromStdString(url));
             action->setData(QVariant::fromValue<qlonglong>(item.id));
             // Its site's icon, as air/OS's bar shows.
-            const auto& icon = browser().siteIcon(url);
-            action->setIcon(icon.empty() ? QIcon::fromTheme(QStringLiteral("text-html")) : iconFor(icon));
+            m_bookmarkIcons.emplace(url, action);
+            auto icon = browser().siteIcon(url);
+            action->setIcon(icon ? iconFor(*icon) : QIcon::fromTheme(QStringLiteral("text-html")));
             // A middle click: a new tab; dragged: elsewhere on the bar or into a folder.
             if (auto* button = m_bookmarksBar->widgetForAction(action)) {
                 button->setProperty("summitBookmarkURL", QString::fromStdString(url));
@@ -3899,6 +3919,8 @@ void BrowserWindow::updateBookmarksBar()
             }
         }
     }
+    if (!m_model->isPrivate())
+        browser().loadSiteIcons();
 }
 
 void BrowserWindow::printTab(Tab& tab, uint64_t frame)

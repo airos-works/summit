@@ -117,6 +117,7 @@ public:
     using QMainWindow::setWindowState;
     void setWindowSize(double width, double height) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
+    void siteIconChanged(const std::string&, const summit::desktop::Icon&) override;
     void printTab(summit::desktop::Tab&, uint64_t frame) override;
     // The shield panel's View Certificate (BrowserWindowShield.cpp).
     void showCertificate(summit::desktop::Tab&);
@@ -209,6 +210,7 @@ private:
     // those that do not fit.
     void updateBookmarksBar();
     QToolBar* m_bookmarksBar = nullptr;
+    std::multimap<std::string, QAction*> m_bookmarkIcons;
     QAction* m_bookmarksBarToggle = nullptr;
     void updateCapture();
     void updateFeed();
