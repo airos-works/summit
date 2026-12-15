@@ -205,6 +205,13 @@ by the filter when scheduling audio against the video clock. A page
 can opt out of pitch preservation. Rates outside 0.25× to 4× mute the
 sound.
 
+Audio and video workers use one-shot high-resolution timers while waiting
+for a sample's presentation time. A pause, rate change, seek or shutdown
+can interrupt the wait. This avoids polling the clock between the last
+whole millisecond and the deadline. If Windows cannot create the timer,
+the worker falls back to the sample queue's condition variable. Set
+`SUMMIT_PLAYBACK_TIMER=0` before launch to compare the fallback.
+
 For diagnosis set the
 `SUMMIT_VIDEO_DECODER` environment variable to `d3d11va`, `nvdec` or
 `software` before starting the browser. The browser can fall back to
@@ -268,6 +275,9 @@ profile in place and refuses to replace an existing installation or profile.
 **AudioTempoTests.exe** checks duration and pitch on independent
 600 Hz and 900 Hz stereo channels at ten speeds from 0.25× to 4×.
 It also checks that changing speed clears buffered audio.
+
+**PlaybackTimerTests.exe** checks an elapsed deadline, a wakeup before
+and during a wait, reuse after interruption and the fallback path.
 
 The installation test includes a one-second solid red clip and a
 half-second FLAC tone. It checks the file's duration and decodes

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "SummitDecoder.h"
+#include "SummitPlaybackTimer.h"
 #include <array>
 #include <atomic>
 #include <xaudio2.h>

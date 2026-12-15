@@ -47,7 +47,7 @@ public:
     {
         m_queue.requestReadyNotification(WTF::move(buffer), id);
     }
-    void flush() { m_queue.flush(); }
+    void flush() { m_queue.flush(); m_timer.wake(); }
     void setEndOfStream() { m_queue.setEndOfStream(); }
 
 protected:
@@ -59,8 +59,22 @@ protected:
     void stop()
     {
         m_queue.abort();
+        m_timer.wake();
         if (m_thread)
             m_thread->waitForCompletion();
+    }
+
+    void wake()
+    {
+        m_timer.wake();
+        m_queue.wake();
+    }
+
+    void waitForPresentation(double delay, unsigned generation)
+    {
+        double interval = std::min(delay, 500000.0);
+        if (current(generation) && m_timer.wait(interval) == SummitMedia::PlaybackTimer::Result::Unavailable)
+            m_queue.waitFor(Seconds::fromMicroseconds(interval), generation);
     }
 
     template<class Output> void decode(Output& output)
@@ -87,6 +101,8 @@ protected:
     RefPtr<Thread> m_thread;
 
 private:
+    SummitMedia::PlaybackTimer m_timer;
+
     template<class Output> bool decodeTrack(Output& output, const HaikuTrackConfiguration& config, unsigned generation, SummitMedia::VideoDevice& device)
     {
         auto start = MonotonicTime::now();
@@ -239,7 +255,7 @@ public:
         m_paintSize = { };
         SummitTrack::flush();
     }
-    void clockChanged() { m_queue.wake(); }
+    void clockChanged() { wake(); }
     bool hasFrameSinceFlush() const { return m_ready; }
     unsigned unshownFrames() const { return m_coalesced; }
     unsigned droppedFrames() const { return m_dropped + m_coalesced; }
@@ -344,7 +360,7 @@ public:
             double delay = (static_cast<double>(pts) - m_clock.now()) / rate;
             if (delay <= 0)
                 break;
-            m_queue.waitFor(Seconds::fromMicroseconds(std::min(delay, 500000.0)), generation);
+            waitForPresentation(delay, generation);
         }
         {
             Locker lock { m_lock };
@@ -521,12 +537,12 @@ public:
     void setPlaying(bool value)
     {
         if (m_playing.exchange(value) != value)
-            m_queue.wake();
+            wake();
     }
-    void setVolume(float value) { m_volume = value; m_queue.wake(); }
-    void setMuted(bool value) { m_muted = value; m_queue.wake(); }
-    void setPreservesPitch(bool value) { m_preservesPitch = value; m_queue.wake(); }
-    void playbackRateChanged() { m_queue.wake(); }
+    void setVolume(float value) { m_volume = value; wake(); }
+    void setMuted(bool value) { m_muted = value; wake(); }
+    void setPreservesPitch(bool value) { m_preservesPitch = value; wake(); }
+    void playbackRateChanged() { wake(); }
     void outputFormatChanged() { }
     Ref<JSON::Object> diagnostics() const
     {
@@ -586,7 +602,7 @@ public:
             // Only run ahead by the samples the filter has buffered.
             double lead = 45000 + m_tempo.pendingSeconds() * 1000000;
             if (delay > lead) {
-                m_queue.waitFor(Seconds::fromMicroseconds(std::min(delay - lead, 500000.0)), generation);
+                waitForPresentation(delay - lead, generation);
                 continue;
             }
             if (m_muted || m_unavailable || delay < -120000 || rate < .25 || rate > 4) {
