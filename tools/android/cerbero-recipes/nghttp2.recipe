@@ -1,0 +1,27 @@
+# Match the HTTP/2 library used for air/OS. Android builds both libraries
+# and does not need Cerbero's MSVC-only pkg-config adjustment.
+from cerbero.tools.libtool import LibtoolLibrary
+
+
+class Recipe(recipe.Recipe):
+    name = 'nghttp2'
+    version = '1.71.0'
+    licenses = [{License.MIT: ['COPYING']}]
+    stype = SourceType.TARBALL
+    btype = BuildType.CMAKE
+    url = 'https://github.com/nghttp2/nghttp2/releases/download/v%(version)s/%(name)s-%(version)s.tar.gz'
+    tarball_checksum = '0cdd35ecec77919b4b7b245f87fe8d2216e3d62da854eb0838c594ff058042fc'
+    cmake_generator = 'ninja'
+    configure_options = [
+        '-DENABLE_LIB_ONLY=ON',
+        '-DENABLE_DOC=OFF',
+        '-DBUILD_STATIC_LIBS=ON',
+        '-DBUILD_TESTING=OFF',
+    ]
+    library_type = LibraryType.BOTH
+    files_libs = ['libnghttp2']
+    files_devel = ['include/nghttp2/', '%(libdir)s/pkgconfig/libnghttp2.pc']
+
+    def post_install(self):
+        LibtoolLibrary('nghttp2', None, None, None, self.config.libdir, self.config.target_platform).save()
+        super().post_install()
