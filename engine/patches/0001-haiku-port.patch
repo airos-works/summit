@@ -31999,10 +31999,10 @@ index 4bdd6c1cf426634949dd641ae2d66bfd2f9c6836..0a2fca2ca5b65eaea2791fa0bf13cce0
  } // namespace WebCore::ContentExtensions
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ac2b8d6746db247f7da46cc81a707d0ea5cf676
+index 0000000000000000000000000000000000000000..9e1c5bc7a00520a13ff69b0f985c4c54718d185a
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,890 @@
+@@ -0,0 +1,936 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -32049,6 +32049,8 @@ index 0000000000000000000000000000000000000000..3ac2b8d6746db247f7da46cc81a707d0
 +#include <JavaScriptCore/JSGlobalObjectInlines.h>
 +#include <JavaScriptCore/JSLock.h>
 +#include <JavaScriptCore/ObjectConstructor.h>
++#include <wtf/Box.h>
++#include <wtf/HashSet.h>
 +#include <wtf/JSONValues.h>
 +#include <wtf/ListHashSet.h>
 +#include <wtf/NeverDestroyed.h>
@@ -32795,10 +32797,19 @@ index 0000000000000000000000000000000000000000..3ac2b8d6746db247f7da46cc81a707d0
 +    return copyToVector(selectors);
 +}
 +
-+// A cookie notice list's selectors by the id or class their subject
-+// element must have ("#cookie-banner", ".cc-window"); those without one in
-+// "".
-+using NoticeIndex = HashMap<String, Vector<String>>;
++// A candidate from the rightmost compound is necessary, never sufficient.
++// WebKit still tests the complete selector, including combinators.
++using NoticeMap = HashMap<AtomString, Vector<String>>;
++struct NoticeIndex {
++    NoticeMap ids;
++    NoticeMap classes;
++    struct Query {
++        String selector;
++        AtomString tag;
++        AtomString attribute;
++    };
++    Vector<Query> queries;
++};
 +
 +static void indexSelectors(const StyleSheetContents& contents, NoticeIndex& index)
 +{
@@ -32807,85 +32818,120 @@ index 0000000000000000000000000000000000000000..3ac2b8d6746db247f7da46cc81a707d0
 +        if (!styleRule)
 +            continue;
 +        for (auto& complexSelector : styleRule->selectorList()) {
-+            String key = emptyString();
++            AtomString id, className, tag, attribute;
 +            for (auto* simple = &complexSelector; simple; simple = simple->followingInCompound()) {
 +                if (simple->match() == CSSSelector::Match::Id) {
-+                    key = makeString('#', simple->value());
++                    id = simple->value();
 +                    break;
 +                }
-+                if (simple->match() == CSSSelector::Match::Class && key.isEmpty())
-+                    key = makeString('.', simple->value());
++                if (simple->match() == CSSSelector::Match::Class && className.isNull())
++                    className = simple->value();
++                if (simple->match() == CSSSelector::Match::Tag && simple->tagLowercaseLocalName() != starAtom())
++                    tag = simple->tagLowercaseLocalName();
++                if (simple->isAttributeSelector()) {
++                    // These names can be read without synchronizing lazy
++                    // attributes (notably style and animated SVG attributes).
++                    auto& name = simple->attribute().localNameLowercase();
++                    if (name.startsWith("data-"_s) || name.startsWith("aria-"_s))
++                        attribute = name;
++                }
 +            }
-+            index.ensure(key, [] { return Vector<String> { }; }).iterator->value.append(complexSelector.selectorText());
++            if (!id.isNull())
++                index.ids.ensure(id, [] { return Vector<String> { }; }).iterator->value.append(complexSelector.selectorText());
++            else if (!className.isNull())
++                index.classes.ensure(className, [] { return Vector<String> { }; }).iterator->value.append(complexSelector.selectorText());
++            else
++                index.queries.append({ complexSelector.selectorText(), WTF::move(tag), WTF::move(attribute) });
 +        }
 +    }
 +}
 +
 +bool summitDocumentHidesCookieNotice(Document& document)
 +{
-+    // The shared sheets of the lists' generic rules are indexed once each.
-+    static NeverDestroyed<Vector<std::pair<Ref<StyleSheetContents>, NoticeIndex>>> cache;
-+    NoticeIndex documentIndex;
-+    Vector<const NoticeIndex*> indexes;
++    // Retain the indexes used here even when adding another shared sheet
++    // grows the cache or evicts an earlier entry.
++    static NeverDestroyed<Vector<std::pair<Ref<StyleSheetContents>, Box<NoticeIndex>>>> cache;
++    Vector<Box<NoticeIndex>> indexes;
 +    Vector<Ref<StyleSheetContents>> shared, own;
 +    protect(document.extensionStyleSheets())->summitContentExtensionSheets("summit-cookies-"_s, shared, own);
-+    // The sheets of selectors for this document's site.
-+    for (auto& contents : own)
-+        indexSelectors(contents, documentIndex);
 +    for (auto& contents : shared) {
 +        auto found = cache->findIf([&](auto& entry) { return entry.first.ptr() == contents.ptr(); });
 +        if (found == notFound) {
-+            NoticeIndex index;
-+            indexSelectors(contents, index);
++            auto index = Box<NoticeIndex>::create();
++            indexSelectors(contents, *index);
 +            if (cache->size() >= 4)
 +                cache->removeAt(0);
 +            cache->append({ contents, WTF::move(index) });
 +            found = cache->size() - 1;
 +        }
-+        indexes.append(&cache.get()[found].second);
++        indexes.append(cache.get()[found].second);
 +    }
-+    indexes.append(&documentIndex);
++    if (!own.isEmpty()) {
++        auto index = Box<NoticeIndex>::create();
++        for (auto& contents : own)
++            indexSelectors(contents, *index);
++        indexes.append(WTF::move(index));
++    }
 +
-+    auto matches = [](Element& element, const Vector<String>& selectors) {
-+        for (auto& selector : selectors) {
++    // Keep the original query order and cap, even for selectors we can
++    // rule out. Track only names required by those queries. A page with
++    // many distinct tag or attribute names cannot grow these sets.
++    Vector<const NoticeIndex*> keyed;
++    Vector<const NoticeIndex::Query*> queries;
++    HashSet<AtomString> missingTags, missingAttributes;
++    for (auto& index : indexes) {
++        if (!index->ids.isEmpty() || !index->classes.isEmpty())
++            keyed.append(index.get());
++        for (auto& query : index->queries) {
++            if (queries.size() == 200)
++                break;
++            queries.append(&query);
++            if (!query.tag.isNull())
++                missingTags.add(query.tag);
++            if (!query.attribute.isNull())
++                missingAttributes.add(query.attribute);
++        }
++    }
++
++    auto matches = [](Element& element, const NoticeMap& map, const AtomString& key) {
++        auto found = map.find(key);
++        if (found == map.end())
++            return false;
++        for (auto& selector : found->value) {
 +            auto result = element.matches(selector);
 +            if (!result.hasException() && result.returnValue())
 +                return true;
 +        }
 +        return false;
 +    };
-+    for (Ref element : descendantsOfType<Element>(document)) {
-+        if (element->hasID()) {
-+            auto key = makeString('#', element->getIdAttribute());
-+            for (auto* index : indexes) {
-+                if (auto found = index->find(key); found != index->end() && matches(element, found->value))
-+                    return true;
++    if (!keyed.isEmpty() || !missingTags.isEmpty() || !missingAttributes.isEmpty()) {
++        for (Ref element : descendantsOfType<Element>(document)) {
++            if (!missingTags.isEmpty())
++                missingTags.remove(element->localNameLowercase());
++            if (!missingAttributes.isEmpty() && element->hasAttributesWithoutUpdate()) {
++                for (auto& attribute : element->attributes())
++                    missingAttributes.remove(attribute.localNameLowercase());
 +            }
-+        }
-+        if (element->hasClass()) {
-+            const auto& classes = element->classNames();
-+            for (unsigned i = 0; i < classes.size(); ++i) {
-+                auto key = makeString('.', classes[i]);
-+                for (auto* index : indexes) {
-+                    if (auto found = index->find(key); found != index->end() && matches(element, found->value))
-+                        return true;
++            for (auto* index : keyed) {
++                if (element->hasID() && matches(element, index->ids, element->getIdAttribute()))
++                    return true;
++                if (element->hasClass()) {
++                    for (auto& token : element->classNames()) {
++                        if (matches(element, index->classes, token))
++                            return true;
++                    }
 +                }
 +            }
 +        }
 +    }
-+    // Selectors without an id or class: a few, over the whole document.
-+    unsigned tried = 0;
-+    for (auto* index : indexes) {
-+        auto found = index->find(emptyString());
-+        if (found == index->end())
++
++    for (auto* query : queries) {
++        if ((!query->tag.isNull() && missingTags.contains(query->tag))
++            || (!query->attribute.isNull() && missingAttributes.contains(query->attribute)))
 +            continue;
-+        for (auto& selector : found->value) {
-+            if (++tried > 200)
-+                return false;
-+            auto result = document.querySelector(selector);
-+            if (!result.hasException() && result.returnValue())
-+                return true;
-+        }
++        auto result = document.querySelector(query->selector);
++        if (!result.hasException() && result.returnValue())
++            return true;
 +    }
 +    return false;
 +}

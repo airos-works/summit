@@ -107,8 +107,11 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         if (!tab) return false;
         uint64 generation = 0;
         const bool loading = message.GetBool("loading", false);
-        // A navigation within the page (loading false) keeps its count.
-        if (message.FindUInt64("loadGeneration", &generation) == B_OK && generation > tab->loadGeneration && loading)
+        // A script-initiated load can reuse the generation, or publish
+        // it before loading starts. Count the transition into loading
+        // too. Same-document changes (loading false) keep their count.
+        if (loading && message.FindUInt64("loadGeneration", &generation) == B_OK
+            && (generation > tab->loadGeneration || (generation == tab->loadGeneration && !tab->loading)))
             ProtectionsNewPage(*tab, tab->url, message.GetString("url", ""));
         else if (!loading && !tab->protectionsLeft.empty())
             tab->protectionsLeft.clear();

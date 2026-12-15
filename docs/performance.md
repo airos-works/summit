@@ -1,5 +1,52 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 15 December 2026 — Cookie notice reporting after load (#597)
+
+Serve [cookie-notice.html](../tools/bench/pages/cookie-notice.html) on a
+regular HTTP test host with the bundled Standard lists. Use
+`?n=50000&b=none`, then `b=attr` and `b=id`. Try the same page on a second
+host with Show cookie notices enabled. Compare `window.result` after
+3.2 seconds with the tab's shield. The target should be hidden at load,
+1.2 and 3.2 seconds only for a matching banner without an exception.
+The shield check runs two seconds after load. CSS hides the banner
+independently.
+
+Traces on x86-64 air/OS in QEMU and Linux WPE (GNOME, headless Wayland)
+used temporary counters around the callback and inside selector queries.
+Each row adds one element with an ID, two classes and a data attribute.
+After warming the index, the no-match page took one explicit pass over
+`n + 10` elements in both builds. The old pass made `3n + 2` temporary
+prefixed key strings. The new one uses existing atoms and makes none
+of those strings. Neither pass called Element.matches on this page.
+Of 167 unkeyed selectors, two still needed document queries. At 50k rows
+the extra element visits fell from 8,351,670 to 100,020.
+
+| No banner | Callback ms before → after | Longest frame ms before → after | Frame ms with reporting skipped, before → after |
+|---|---:|---:|---:|
+| air/OS 1k | 7.0 → 0.7 | 20 → 16 | 16 → 16 |
+| air/OS 10k | 41.6 → 5.0 | 50 → 18 | 72 → 74 |
+| air/OS 50k | 168.8 → 22.7 | 177 → 38 | 41 → 42 |
+| WPE 1k | 3.0 → 0.5 | 18 → 18 | 18 → 18 |
+| WPE 10k | 20.2 → 2.0 | 134 → 136 | 68 → 26 |
+| WPE 50k | 99.1 → 8.6 | 114 → 28 | 42 → 26 |
+
+50k uses medians of four runs each, alternating with a test build switch
+that skipped just the reporting call. Smaller sizes are single observations.
+Frames measure the longest requestAnimationFrame interval overlapping
+1.8–2.35 seconds after load. Other work can delay those frames too. Process
+CPU during the 50k callback fell from 168.7 to 22.7 ms on air/OS and
+114.1 to 9.1 ms on WPE. These figures include other threads and tracing.
+
+With the attribute banner last at 50k, four queries became one (41.5 to
+18.3 ms on air/OS, 24.5 to 8.1 ms on WPE). The ID banner took one
+Element.matches and no queries (18.0 to 9.9 ms and 15.1 to 6.6 ms).
+Skipping reporting left display unchanged. The site exception kept the
+banner visible and scheduled no check. Injecting invalid selectors before
+valid ones still found the later matches. Empty indexes skipped traversal,
+and selector 201 stayed outside the query limit. On air/OS, navigation by
+script also exposed a stale shield when a new load reused its generation.
+The shield now resets on entry into loading as well.
+
 ## 15 December 2026 — File video decoder deadlines on air/OS
 
 For [#592](https://github.com/airos-works/summit/issues/592) the file

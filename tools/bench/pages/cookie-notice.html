@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Cookie notice reporting</title>
+<style>
+body { font: 16px system-ui; }
+span { display: inline-block; width: 12px; height: 5px; }
+pre { position: fixed; right: 1em; top: 1em; }
+</style>
+<body>
+<div id="items"></div>
+<pre id="result">Measuring frames around load + 2 s…</pre>
+<script>
+// Serve from a regular host name with the bundled cookie lists enabled.
+// Compare display before and after reporting with the shield on this tab.
+const options = new URLSearchParams(location.search);
+const n = Math.min(50000, Math.max(0, Number(options.get('n') ?? 10000)));
+const banner = options.get('b') || 'none';
+const report = { n, banner, url: location.href };
+let rows = '';
+for (let i = 0; i < n; ++i)
+    rows += `<span id="unit-${i}" class="part piece-${i}" data-unit="${i}"></span>`;
+document.getElementById('items').innerHTML = rows;
+rows = '';
+const target = document.createElement(banner === 'tag' ? 'cookie-header' : 'div');
+target.textContent = 'Sample notice';
+if (banner === 'id') target.id = 'onetrust-banner-sdk';
+if (banner === 'attr') target.setAttribute('data-alert-cookie', '1');
+if (banner === 'aria') target.setAttribute('aria-describedby', 'cookie-box-message');
+if (banner === 'class') target.className = 'cookieBox-example';
+if (banner === 'compound') target.setAttribute('data-react-class', 'CookieNotice');
+document.body.append(target);
+
+window.addEventListener('load', () => {
+    const start = performance.now();
+    let last = start;
+    const display = () => getComputedStyle(target).display;
+    report.first = display();
+    const frames = [];
+    function sample() {
+        const now = performance.now();
+        if (now - start > 1100)
+            frames.push([now - start, now - last]);
+        last = now;
+        if (now - start < 3100)
+            requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+    setTimeout(() => report.before = display(), 1200);
+    setTimeout(() => {
+        report.final = display();
+        report.nodes = document.getElementsByTagName('*').length;
+        const gaps = frames.filter(([end, gap]) => end > 1800 && end - gap < 2350);
+        report.longestFrameMs = gaps.length ? Math.max(...gaps.map(([, gap]) => gap)) : null;
+        document.getElementById('result').textContent = JSON.stringify(report, null, 2);
+        window.result = { ...report, frames };
+    }, 3200);
+});
+</script>
