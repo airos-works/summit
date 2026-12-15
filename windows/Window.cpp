@@ -13,6 +13,45 @@
 namespace summit::win {
 static constexpr UINT_PTR fullscreenHintTimer = 1;
 
+// The DPI suggestion can be larger than the destination work area. Keep
+// the title bar, window buttons and the bottom of the page reachable.
+static RECT fitFrame(RECT frame, bool fullscreen)
+{
+    MONITORINFO info { sizeof(info) };
+    if (!GetMonitorInfoW(MonitorFromRect(&frame, MONITOR_DEFAULTTONEAREST), &info))
+        return frame;
+    if (fullscreen) return info.rcMonitor;
+    // Retain a window deliberately spread across several screens.
+    if (GetSystemMetrics(SM_CMONITORS) > 1) {
+        auto visible = [](LONG x, LONG y) {
+            POINT point { x, y };
+            MONITORINFO monitor { sizeof(monitor) };
+            return GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONULL), &monitor)
+                && PtInRect(&monitor.rcWork, point);
+        };
+        if (visible(frame.left, frame.top) && visible(frame.right - 1, frame.top)
+            && visible(frame.left, frame.bottom - 1) && visible(frame.right - 1, frame.bottom - 1))
+            return frame;
+    }
+    const auto& area = info.rcWork;
+    LONG width = std::min(frame.right - frame.left, area.right - area.left);
+    LONG height = std::min(frame.bottom - frame.top, area.bottom - area.top);
+    LONG x = std::clamp(frame.left, area.left, area.right - width);
+    LONG y = std::clamp(frame.top, area.top, area.bottom - height);
+    return { x, y, x + width, y + height };
+}
+
+static void fitWindow(HWND hwnd, bool fullscreen = false)
+{
+    if (IsIconic(hwnd) || (!fullscreen && IsZoomed(hwnd))) return;
+    RECT current;
+    if (!GetWindowRect(hwnd, &current)) return;
+    RECT frame = fitFrame(current, fullscreen);
+    if (!EqualRect(&current, &frame))
+        SetWindowPos(hwnd, nullptr, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 Window::Window(Application& owner, bool priv)
     : app(owner), privateMode(priv)
 {
@@ -27,21 +66,25 @@ Window::~Window()
 bool Window::create(const WindowSession* session)
 {
     dpi = GetDpiForSystem();
-    int x = CW_USEDEFAULT, y = 0;
     int width = std::min(px(1260), GetSystemMetrics(SM_CXSCREEN) * 9 / 10);
     int height = std::min(px(860), GetSystemMetrics(SM_CYSCREEN) * 9 / 10);
-    if (session && session->HasFrame()) {
+    if (!CreateWindowExW(0, windowClass, L"Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT, 0, width, height, nullptr, nullptr, GetModuleHandleW(nullptr), this)) return false;
+    // Check the saved coordinates before converting and subtracting LONGs.
+    if (session && session->HasFrame() && std::ranges::all_of(session->frame,
+            [](double value) { return value > LONG_MIN / 2 && value < LONG_MAX / 2; })) {
+        // session() saves workspace coordinates. Let Windows account for
+        // a taskbar at the top or left when restoring the frame.
         RECT rect { long(session->frame[0]), long(session->frame[1]), long(session->frame[2]), long(session->frame[3]) };
-        if (MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) && rect.right - rect.left >= px(490)
-            && rect.bottom - rect.top >= px(260)) {
-            x = rect.left;
-            y = rect.top;
-            width = rect.right - x;
-            height = rect.bottom - y;
+        WINDOWPLACEMENT saved { sizeof(saved) };
+        if (rect.right - rect.left >= px(490) && rect.bottom - rect.top >= px(260)
+            && GetWindowPlacement(hwnd, &saved)) {
+            saved.showCmd = SW_HIDE;
+            saved.rcNormalPosition = rect;
+            SetWindowPlacement(hwnd, &saved);
         }
     }
-    if (!CreateWindowExW(0, windowClass, L"Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            x, y, width, height, nullptr, nullptr, GetModuleHandleW(nullptr), this)) return false;
+    fitWindow(hwnd);
     if (session) {
         for (auto& data : session->tabs)
             tabs.push_back(std::make_unique<Tab>(*this, data));
@@ -294,6 +337,7 @@ void Window::toggleFullscreen()
         SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_OVERLAPPEDWINDOW);
         SetWindowPlacement(hwnd, &placement);
         SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        fitWindow(hwnd);
     }
     ShowWindow(address, fullscreen ? SW_HIDE : SW_SHOW);
     ShowWindow(find, finding && !fullscreen ? SW_SHOW : SW_HIDE);
@@ -570,14 +614,28 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_DPICHANGED: {
         dpi = HIWORD(w);
         theme();
-        auto r = reinterpret_cast<RECT*>(l);
-        SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
-        for (auto& item : tabs)
-            if (item->page) WKPageSetCustomBackingScaleFactor(item->page, dpi / 96.);
+        RECT frame = *reinterpret_cast<RECT*>(l);
+        if (fullscreen || !IsZoomed(hwnd)) frame = fitFrame(frame, fullscreen);
+        SetWindowPos(hwnd, nullptr, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+        for (auto& item : tabs) {
+            if (!item->page) continue;
+            WKPageSetCustomBackingScaleFactor(item->page, dpi / 96.);
+            // A full-screen view can keep the same size in device pixels.
+            // WebView recomputes its viewport and input scale on WM_SIZE.
+            RECT client;
+            if (item->child && GetClientRect(item->child, &client))
+                SendMessageW(item->child, WM_SIZE, SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
+        }
         layout();
         return 0;
     }
+    case WM_DISPLAYCHANGE:
+        fitWindow(hwnd, fullscreen);
+        break;
     case WM_SETTINGCHANGE:
+        if (w == SPI_SETWORKAREA) fitWindow(hwnd, fullscreen);
+        [[fallthrough]];
     case WM_THEMECHANGED:
         if (address) { theme(); layout(); invalidate(); }
         break;
