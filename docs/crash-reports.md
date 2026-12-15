@@ -95,11 +95,15 @@ Engine side (`WebProcess/EntryPoint/haiku/WebProcessMain.cpp`,
   thread's stack overflowing, they run on an alternate stack. Haiku's kernel
   delivers a fault to a handler when one is installed, instead of to
   debug_server.
-- The executable defines `debugger()`. The runtime loader looks symbols up in
-  the executable first, so `CRASH()`/`RELEASE_ASSERT` (`debugger()` then
-  `abort()`) and every other `debugger()` call of the process come here. The
-  linker exports it (`--export-dynamic-symbol=debugger`, and libWebKit refers
-  to it anyway).
+- The executable exports `debugger()` for `CRASH()` and `RELEASE_ASSERT`.
+  Haiku looks in the executable first for ordinary libraries. For libWebKit,
+  linked with `-Bsymbolic` to speed up startup, the loader skips the
+  executable even for undefined symbols. WebCore assertions could therefore
+  go directly to Haiku's debugger (#304). The linker now wraps calls from
+  libWebKit with `--wrap=debugger`. At web process startup
+  `WebProcessMainHaiku.cpp` looks up the executable's handler once. The UI
+  and network processes keep the system handler. No symbol lookup is
+  needed while handling a crash.
 - JavaScriptCore installs its SIGSEGV/SIGBUS handler later, for WebAssembly.
   It passes faults it does not own to the handler it replaced, which is this
   one. A page with 1,000 out-of-bounds WebAssembly loads still traps
@@ -153,3 +157,17 @@ a real null write, `abort()` or `debugger()` (what `CRASH()` does):
   thread, so the stack is that thread's.
 - With `SUMMIT_CRASH_REPORTS=0`, crashes went to debug_server as before.
 - WebAssembly out-of-bounds traps were unaffected.
+
+## WebCore assertions in air/OS QEMU (#304)
+
+The [cached script regression](performance.md#304--timing-a-compilation-after-script-eviction)
+exercises a call from inside libWebKit. To test the reporter independently,
+keep the December JavaScriptCore library from before the timing fix and
+update libWebKit. On both ARM64 and x86_64, the test detected a new report
+instead of timing out in Haiku's debugger. The reports named the JSC helper
+thread, `MemoryCache.cpp:59`, `CachedResource::setDecodedSize`,
+`CachedScript::script`, `CodeBlock::hash` and `JITPlan::compileInThread`.
+With `SUMMIT_CRASH_REPORTS=0` the same calls reached debug_server and
+created no Summit report. With both fixes enabled the script completed
+on both architectures. This assertion calls `debugger()` before the trap,
+so it needs no breakpoint handling.

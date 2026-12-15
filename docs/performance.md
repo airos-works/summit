@@ -14466,8 +14466,9 @@ hrev60207+3520 completed one full Speedometer 3.1 iteration with the
 reported 20261126.0040 arm64 packages (score 0.2062). The 20261207.0614
 packages completed two runs on the same guest (0.1906 and 0.2024). A
 default ten-iteration run on the November packages also reached the results
-screen (0.246). The Pi 4 remains the machine on which the assertion was
-observed.
+screen (0.246). These runs did not establish that the compiler helpers
+had all finished. A result page can still appear with a helper stopped
+in the debugger.
 
 The November package's pinned WebKit source (`fb054d09146b`) and its
 shipped ARM64 instructions distinguish the two reports. Line 58 checks
@@ -14477,5 +14478,56 @@ is line 82. Both failure paths call `WTFCrashWithInfo`, which passes the
 source location to `debugger()`. On the same QEMU guest the unmodified
 November WebProcess also saved a report when a diagnostic worker called
 `debugger()`. It recorded the worker's name, the supplied message and the
-calling function. A report from the physical Pi is still needed to
-identify the caller for each assertion.
+calling function.
+
+### #304 — timing a compilation after script eviction
+
+The Pi benchmark driver sets `JSC_reportFTLCompileTimes=1`. With this
+option, `JITPlan::compileInThread` formats the code block's name and
+hash before compiling. If the hash is missing, the choice of source
+reader matters. Previously this formatting ran before `CompilationScope`,
+so a compiler helper could call the main-thread script reader.
+
+In a four-core Cortex-A72 QEMU guest the unmodified 20261126.0040 ARM64
+packages stopped a JIT Worklist Helper at line 58 on the external script
+below (thread 411). A ten-iteration Speedometer 3.1 run in a fresh browser
+on those packages stopped another helper there (thread 893, last progress
+347 of 580). Both kernel stacks showed
+`JITPlan::compileInThread`, `CodeBlock::dumpAssumingJITType`,
+`CodeBlock::hash`, `CodeBlockHash`, `CachedScriptSourceProvider::source`,
+`CachedScript::script`, `CachedResource::setDecodedSize` and
+`MemoryCache::singleton`. The December ARM64 and x86_64 builds reproduced
+the same failure at line 59. The separate invalid session ID at November
+line 81 has no matching stack. Its cause remains unconfirmed.
+
+Summit now enters a compilation scope for the timing message too. That
+selects `codeBlockHashConcurrently` and `withScriptConcurrently`, which
+can decode a temporary string without changing the resource's cache
+accounting or restarting its deletion timer. The assertions stay in place.
+
+With the patched December JavaScriptCore, both air/OS guests finished ten
+iterations of a locally served Speedometer 3.1 with FTL timing enabled.
+The ARM64 run reached the summary in the original web process (1,879 FTL
+timing lines). The x86_64 run logged 1,954. Neither guest recorded a new
+debugger stop or web process crash report. These are QEMU correctness
+checks. They do not measure Pi performance. For the separate change
+that makes WebCore assertions reach Summit, see [crash reports](crash-reports.md).
+
+To reproduce, serve `tests/fixtures` over HTTP. In an isolated air/OS guest,
+start a fresh browser with MCP enabled, `JSC_reportFTLCompileTimes=1` and
+stderr redirected to a file. Keep the tab visible. Set
+`SUMMIT_TEST_MCP_TOKEN` to that browser's token and run in the guest
+
+```sh
+python3 tools/test-jit-cached-script.py --mcp-url "$MCP_URL" --tab 1.1 \
+    --fixture-url "$FIXTURES/jit-cached-script.html" --browser-log "$LOG"
+```
+
+The external UTF-8 script needs a decoded buffer. The test warms the
+function, waits 15 seconds for the five-second timer and a possible
+deferral, then runs it long enough to reach FTL. It checks the results,
+requires a fresh timing message for the function, and checks for new Summit
+reports and system debugger events. Run it alone because the log covers the
+whole guest. The x86_64 guest also passed with concurrent compilation off
+and with compile timing enabled for all tiers. Android x86_64 and Linux WPE
+ran the same fixture with FTL timing enabled.

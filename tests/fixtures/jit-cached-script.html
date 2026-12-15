@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>JIT timing after script eviction</title>
+<p id="status">Waiting for the script cache to drop its decoded text…</p>
+<script src="jit-cached-script.js"></script>
+<script>
+const statusLine = document.getElementById("status");
+const results = [];
+exerciseCachedScript(2000);
+
+// CachedScript's five-second deletion timer can defer once after a restart.
+// Warm the parser first, then trigger FTL compilation after both intervals.
+setTimeout(() => {
+    let runs = 0;
+    function run() {
+        exerciseCachedScript(450000);
+        if (++runs < 9) {
+            setTimeout(run, 500);
+            return;
+        }
+        const passed = results[0] === 254744 && results.slice(1).every(sum => sum === 57374744);
+        document.title = passed ? "JIT calculations passed" : "JIT calculations failed";
+        statusLine.textContent = document.title + ". Check the system log for MemoryCache assertions.";
+    }
+    run();
+}, 15000);
+</script>

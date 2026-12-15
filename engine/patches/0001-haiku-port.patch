@@ -499,6 +499,27 @@ index 75c193d46bba9a59fda3daef366c8f40be64cebc..060610e072abffb4762528cb9c6eb829
  
  #if ENABLE(MPROTECT_RX_TO_RWX)
      void startWriting(const void* start, size_t sizeInBytes);
+diff --git a/Source/JavaScriptCore/jit/JITPlan.cpp b/Source/JavaScriptCore/jit/JITPlan.cpp
+index 58d8a6b3770f82270c6cf24021fad963bd5d1ca1..747549d89608060feb2359d121f09ab3a5cdbe51 100644
+--- a/Source/JavaScriptCore/jit/JITPlan.cpp
++++ b/Source/JavaScriptCore/jit/JITPlan.cpp
+@@ -268,8 +268,15 @@ void JITPlan::compileInThread(JITWorkerSlot* workerSlot)
+     bool computeCompileTimes = this->computeCompileTimes();
+     if (computeCompileTimes) [[unlikely]] {
+         before = MonotonicTime::now();
+-        if (reportCompileTimes())
++        if (reportCompileTimes()) {
++#if USE(SUMMIT)
++            // Formatting a CodeBlock can hash its source before compilation
++            // starts. Use the concurrent reader here too. Otherwise a worker
++            // can re-decode a cached script and touch WebCore's MemoryCache.
++            CompilationScope reportingScope;
++#endif
+             codeBlockName = toUTF8CString(*m_codeBlock);
++        }
+     }
+ 
+     CompilationScope compilationScope;
 diff --git a/Source/JavaScriptCore/offlineasm/arm64.rb b/Source/JavaScriptCore/offlineasm/arm64.rb
 index 9693aa87ad118c90ef6885cd8419d96e64d0ed57..aaf6f6c00c491e9602805f8af858683e27421927 100644
 --- a/Source/JavaScriptCore/offlineasm/arm64.rb
@@ -161503,10 +161524,10 @@ index 0000000000000000000000000000000000000000..36d23b0de3f0b8dbc7e6bf295f652f8a
 +} // namespace WebKit
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..0065a109753a5717d6d68801cff7ce42f6d96b27
+index 0000000000000000000000000000000000000000..dc1ff8d3aee1c4945e174427746bf113de2a42ed
 --- /dev/null
 +++ b/Source/WebKit/PlatformHaiku.cmake
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,496 @@
 +include(Headers.cmake)
 +include(Platform/Curl.cmake)
 +
@@ -161836,8 +161857,8 @@ index 0000000000000000000000000000000000000000..0065a109753a5717d6d68801cff7ce42
 +endif ()
 +
 +# main() with the crash handler that reports crashes to the host
-+# (BWebKitCrashReport). Its debugger() replaces libroot's for every library
-+# of the process, so it must be in the executable's dynamic symbols.
++# (BWebKitCrashReport). Export debugger() for ordinary symbol lookup and
++# for the explicit lookup in WebProcessMainHaiku.cpp.
 +list(APPEND WebProcess_SOURCES
 +    WebProcess/EntryPoint/haiku/WebProcessMain.cpp
 +)
@@ -161892,10 +161913,12 @@ index 0000000000000000000000000000000000000000..0065a109753a5717d6d68801cff7ce42
 +# process loads in 111 ms instead of 136 on the X399. The binding changes
 +# only where an image searched before libWebKit defines the same symbol, and
 +# libWebKit comes right after the executable in all three processes; the
-+# executables define only Haiku's ABI markers, the WebCore::Headroom
-+# constants and some libstdc++ shared_ptr type_info objects, none of which
-+# depends on being one object.
-+cmake_language(DEFER CALL target_link_options WebKit PRIVATE -Wl,-Bsymbolic)
++# executables' ABI markers, WebCore::Headroom constants and libstdc++
++# shared_ptr type_info objects do not depend on being one object.
++# Haiku's runtime_loader also skips the executable for undefined symbols
++# from a symbolic image. Route debugger() calls from libWebKit (including
++# WebCore) to the web process's crash handler explicitly (summit#304).
++cmake_language(DEFER CALL target_link_options WebKit PRIVATE -Wl,-Bsymbolic -Wl,--wrap=debugger)
 +
 +add_custom_target(forwarding-headerHaiku
 +    COMMAND ${PERL_EXECUTABLE} ${WEBKIT_DIR}/Scripts/generate-forwarding-headers.pl ${WEBKIT_DIR} ${DERIVED_SOURCES_WEBKIT_DIR}/include haiku
@@ -264977,7 +265000,7 @@ index 0000000000000000000000000000000000000000..a416ba9f74355c9c3c43af38b518bf6d
 +}
 diff --git a/Source/WebKit/WebProcess/EntryPoint/haiku/WebProcessMain.cpp b/Source/WebKit/WebProcess/EntryPoint/haiku/WebProcessMain.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7cba55c95936bc9812568ad7a50177778c50d7a2
+index 0000000000000000000000000000000000000000..d29b178cb0b2a0eab8f82228f7e8e3f2b8e7eedf
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/EntryPoint/haiku/WebProcessMain.cpp
 @@ -0,0 +1,185 @@
@@ -264992,9 +265015,9 @@ index 0000000000000000000000000000000000000000..7cba55c95936bc9812568ad7a5017777
 +// handler, installed before anything else runs, catches SIGSEGV, SIGBUS,
 +// SIGILL, SIGFPE and SIGABRT (abort(), std::terminate). WebKit's CRASH() and
 +// failed release assertions call debugger() before abort(); this executable
-+// defines debugger(), which every library of the process binds to (the
-+// runtime loader looks symbols up in the executable first), so those come
-+// here too. JavaScriptCore installs its own SIGSEGV/SIGBUS handler later (for
++// defines debugger(). The runtime loader finds it here first for ordinary
++// libraries, and WebProcessMainHaiku binds libWebKit to it explicitly.
++// JavaScriptCore installs its own SIGSEGV/SIGBUS handler later (for
 +// WebAssembly memory faults) and passes faults it does not own to the one it
 +// replaced, this one.
 +//
@@ -311432,10 +311455,10 @@ index 0000000000000000000000000000000000000000..b66956bc22c0a65b839bae34604f58c6
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6c548cac23f6fae155c454eeee1e4cb53b43eedc
+index 0000000000000000000000000000000000000000..a4c16d26530dbd4ce0ccc2b882cb3f6945a9e4f1
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,153 @@
 +/*
 + * Copyright 2014,2019 Haiku, Inc.
 + *
@@ -311472,9 +311495,11 @@ index 0000000000000000000000000000000000000000..6c548cac23f6fae155c454eeee1e4cb5
 +
 +#include <Application.h>
 +#include <Clipboard.h>
++#include <atomic>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++#include <image.h>
 +#include <netdb.h>
 +
 +#if USE(SKIA)
@@ -311482,6 +311507,22 @@ index 0000000000000000000000000000000000000000..6c548cac23f6fae155c454eeee1e4cb5
 +#include <skia/core/SkGraphics.h>
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
 +#endif
++
++// Haiku skips the executable when resolving undefined symbols in a
++// -Bsymbolic library. Bind to the WebProcess crash reporter at startup,
++// before starting any worker threads. No loader calls on the crash path.
++using DebuggerFunction = void (*)(const char*);
++static std::atomic<DebuggerFunction> webProcessDebugger { nullptr };
++
++extern "C" void __real_debugger(const char*);
++extern "C" __attribute__((visibility("hidden"))) void __wrap_debugger(const char* message)
++{
++    if (auto handler = webProcessDebugger.load())
++        return handler(message);
++    // The UI and network processes, or an executable without a reporter.
++    __real_debugger(message);
++}
++
 +namespace WebKit {
 +using namespace WebCore;
 +
@@ -311551,6 +311592,17 @@ index 0000000000000000000000000000000000000000..6c548cac23f6fae155c454eeee1e4cb5
 +
 +int WebProcessMain(int argc, char** argv)
 +{
++    int32 cookie = 0;
++    image_info image;
++    while (get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK) {
++        if (image.type != B_APP_IMAGE)
++            continue;
++        void* symbol = nullptr;
++        if (get_image_symbol(image.id, "debugger", B_SYMBOL_TYPE_TEXT, &symbol) == B_OK)
++            webProcessDebugger.store(reinterpret_cast<DebuggerFunction>(symbol));
++        break;
++    }
++
 +    // Haiku's exit() also destroys main-thread pthread data. WebCore keeps
 +    // process-wide timers and caches alive until process termination; their
 +    // TLS teardown can recreate ThreadGlobalData during font destruction.
