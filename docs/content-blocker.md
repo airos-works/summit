@@ -616,6 +616,22 @@ compile: 51 MB at the start, 277 MB at the peak, 57 MB afterwards (one list:
 At later starts the compiled lists are looked up in milliseconds and the
 first page is already blocked (CNN restored at start: 32 requests blocked).
 
+On a warm start (#588) the updater uses the same texts for the shield's
+host index, immediate tracker checks and validation of the compiled keys.
+It drops the texts after validation. If the first page has yet to start on
+WPE, it later reads just the Main and Cname lists for tracker checks.
+Changes during a read invalidate the snapshot. Settings and status remain
+available during file reads, scans and hashing.
+
+With the nine bundled text files and click-to-load enabled, the service
+test platform read 7,751,079 bytes in 9 calls on a warm air/OS start and
+14,279,830 bytes in 17 calls with a deferred first page on Android and
+Linux. Both previously read 22,030,909 bytes in 26 calls through the
+15-second recheck. A cold conversion releases each group's texts before
+compilation, then reads the lists for the index. The host service tests
+check the read counts, tracker names, private sessions and changes
+during a stalled resource read and download.
+
 **Speedometer 3.1** (4 runs each, ABBA, fresh profile copies of the warmed
 #290 profiles): blocker off 10.23 (sd 0.15), Standard 10.23 (sd 0.04),
 uBlock Origin alone 9.90 (sd 0.05). A second set (2 runs each): Standard

@@ -55,7 +55,7 @@ bool ReadFile(const std::filesystem::path& path, std::string& text)
     if (!in) return false;
     std::ostringstream buffer;
     buffer << in.rdbuf();
-    text = buffer.str();
+    text = std::move(buffer).str();
     return bool(in) || in.eof();
 }
 
@@ -418,11 +418,12 @@ void ContentBlockerService::AddMyFilter(const std::string& rule)
 
 const contentblocker::Resources& ContentBlockerService::Resources()
 {
-    // Called with fMutex held.
-    if (!fResources) {
-        fResources = std::make_unique<contentblocker::Resources>(
-            contentblocker::ParseResources(BuiltInText("scriptlets"), BuiltInText("redirects"), BuiltInText("procedural"), BuiltInText("generic")));
-    }
+    std::call_once(fResourcesOnce, [this] {
+        const auto scriptlets = BuiltInText("scriptlets"), redirects = BuiltInText("redirects");
+        const auto procedural = BuiltInText("procedural"), generic = BuiltInText("generic");
+        fResourcesKey = contentblocker::ConversionKey({ scriptlets, redirects, procedural, generic });
+        fResources = std::make_unique<contentblocker::Resources>(contentblocker::ParseResources(scriptlets, redirects, procedural, generic));
+    });
     return *fResources;
 }
 
@@ -430,10 +431,7 @@ std::vector<std::pair<size_t, std::string>> ContentBlockerService::Problems(cons
 {
     auto& service = Shared();
     contentblocker::Options options = contentblocker::OptionsForLevel(Level::Standard);
-    {
-        std::lock_guard lock(service.fMutex);
-        options.resources = &service.Resources();
-    }
+    options.resources = &service.Resources();
     std::vector<std::pair<size_t, std::string>> problems;
     size_t number = 0;
     for (size_t at = 0; at <= text.size();) {
@@ -599,13 +597,7 @@ std::string ContentBlockerService::RuleFor(const std::string& name, const std::s
         list = *found;
     else
         list.name = name;
-    std::string source;
-    std::string text;
-    {
-        std::lock_guard lock(fMutex);
-        text = ListText(list, source);
-    }
-    return contentblocker::MatchingRule(text, url);
+    return contentblocker::MatchingRule(ListText(list), url);
 }
 
 ContentBlockerService::Status ContentBlockerService::CurrentStatus() const
@@ -729,32 +721,26 @@ void ContentBlockerService::SaveSettings()
     WriteFile(fDirectory / "settings.json", settings.dump(2) + "\n");
 }
 
-std::string ContentBlockerService::ListText(const FilterList& list, std::string& source) const
+std::string ContentBlockerService::ListText(const FilterList& list) const
 {
-    std::string text;
-    // Summit's own (#469): made from the sites allowed.
+    // The directory and platform are fixed at startup. Only generated
+    // lists need a snapshot of mutable settings. All reads, including
+    // the platform resource callbacks, run without the service mutex.
     if (list.generated) {
-        source = "built-in";
-        return list.name == contentblocker::kEmbedsList
-            ? contentblocker::EmbedRules({ fEmbedSites.begin(), fEmbedSites.end() }, { fEmbedFrames.begin(), fEmbedFrames.end() })
-            : std::string();
+        if (list.name != contentblocker::kEmbedsList) return { };
+        std::unique_lock lock(fMutex);
+        std::vector<std::string> sites(fEmbedSites.begin(), fEmbedSites.end());
+        std::vector<std::pair<std::string, std::string>> frames(fEmbedFrames.begin(), fEmbedFrames.end());
+        lock.unlock();
+        return contentblocker::EmbedRules(sites, frames);
     }
-    // SUMMIT_CONTENT_BLOCKER_LISTS=folder: lists from there (tests).
+    std::string text;
     if (const char* folder = std::getenv("SUMMIT_CONTENT_BLOCKER_LISTS"); folder && *folder) {
-        if (ReadFile(std::filesystem::path(folder) / (list.name + ".txt"), text)) {
-            source = "test";
-            return text;
-        }
+        if (ReadFile(std::filesystem::path(folder) / (list.name + ".txt"), text)) return text;
     }
-    if (ReadFile(fDirectory / "Lists" / (list.name + ".txt"), text) && contentblocker::LooksLikeFilterList(text, !list.bundled)) {
-        source = "downloaded";
+    if (ReadFile(fDirectory / "Lists" / (list.name + ".txt"), text) && contentblocker::LooksLikeFilterList(text, !list.bundled))
         return text;
-    }
-    text.clear();
-    source = "built-in";
-    if (list.bundled) text = BuiltInText(list.name);
-    if (text.empty()) source = "none";
-    return text;
+    return list.bundled ? BuiltInText(list.name) : std::string();
 }
 
 void ContentBlockerService::EngineAnswered(uint64_t request, const std::string& error, int64_t size, double seconds)
@@ -805,68 +791,76 @@ void ContentBlockerService::Apply()
 }
 
 bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, const std::string& prefix, const std::vector<FilterList>& lists,
-    bool myFilters, const contentblocker::Options& baseOptions, std::string& pageExceptions)
+    bool myFilters, const contentblocker::Options& baseOptions, std::string& pageExceptions, ListTexts* checked)
 {
-    std::vector<std::string> texts;
+    // The worker alone clears fListsChanged. If settings change while we
+    // read, throw the snapshot away and let Run take the next one.
+    lock.unlock();
+    ListTexts local;
+    auto& storage = checked ? *checked : local;
+    std::vector<std::string_view> views;
     std::vector<bool> trusted;
     std::map<std::string, contentblocker::ListInfo> info;
     std::map<std::string, size_t> rules;
     for (const auto& list : lists) {
-        std::string source;
-        std::string text = ListText(list, source);
+        if (fStopping) break;
+        auto [it, inserted] = storage.try_emplace(list.name);
+        if (inserted) it->second = ListText(list);
+        const auto& text = it->second;
         if (text.empty()) continue;
         info[list.name] = contentblocker::ParseListInfo(text);
         rules[list.name] = CountRules(text);
-        texts.push_back(std::move(text));
+        views.push_back(text);
         trusted.push_back(list.trusted);
     }
-    if (const std::string_view own = contentblocker::SummitRules(prefix); !own.empty() && !texts.empty()) {
-        texts.emplace_back(own);
+    if (const auto own = contentblocker::SummitRules(prefix); !own.empty() && !views.empty()) {
+        views.push_back(own);
         trusted.push_back(false);
     }
+    std::string filters;
     if (myFilters) {
-        std::string text;
-        if (ReadFile(fDirectory / "my-filters.txt", text) && !text.empty()) {
-            texts.push_back(std::move(text));
+        if (ReadFile(fDirectory / "my-filters.txt", filters) && !filters.empty()) {
+            views.push_back(filters);
             trusted.push_back(false);
         }
         pageExceptions.clear();
-        for (const auto& list : texts) pageExceptions += contentblocker::PageExceptions(list);
-    } else if (!texts.empty() && !pageExceptions.empty()) {
-        texts.push_back(pageExceptions);
+        for (auto text : views) pageExceptions += contentblocker::PageExceptions(text);
+    } else if (!views.empty() && !pageExceptions.empty()) {
+        views.push_back(pageExceptions);
         trusted.push_back(false);
     }
+    contentblocker::Options options = baseOptions;
+    std::string key;
+    if (!views.empty()) {
+        options.resources = &Resources();
+        std::vector<std::string_view> keyParts { prefix, options.genericHiding ? "generic" : "", fResourcesKey };
+        keyParts.insert(keyParts.end(), views.begin(), views.end());
+        key = contentblocker::ConversionKey(keyParts);
+    }
+    lock.lock();
+    if (fStopping || fListsChanged) return false;
     for (auto& [name, value] : info) fInfo[name] = std::move(value);
     for (auto& [name, value] : rules) fListRules[name] = value;
-    Compiled& current = fCompiled[prefix];
-    const std::vector<std::string> previous = current.identifiers;
-    if (texts.empty()) {
-        // Nothing on in this group: its lists go.
-        current = Compiled();
-        fCompiled.erase(prefix);
+    const auto current = fCompiled.find(prefix);
+    if (views.empty() && current == fCompiled.end()) return true;
+    if (current != fCompiled.end() && !key.empty() && key == current->second.key && !current->second.identifiers.empty()) return true;
+    if (checked) return false;
+    std::vector<std::string> previous;
+    if (current != fCompiled.end()) previous = current->second.identifiers;
+    if (views.empty()) {
+        fCompiled.erase(current);
         Apply();
         for (const auto& old : previous) fPlatform->Remove((fDirectory / "Store").string(), old);
         return true;
     }
-    contentblocker::Options options = baseOptions;
-    options.resources = &Resources();
-    // Everything the conversion depends on: the group, the converter's
-    // resources and the lists.
-    if (fResourcesKey.empty())
-        fResourcesKey = contentblocker::ConversionKey(
-            { BuiltInText("scriptlets"), BuiltInText("redirects"), BuiltInText("procedural"), BuiltInText("generic") });
-    std::vector<std::string_view> keyParts { prefix, options.genericHiding ? "generic" : "", fResourcesKey };
-    for (const auto& text : texts) keyParts.push_back(text);
-    const std::string key = contentblocker::ConversionKey(keyParts);
-    if (key == current.key && !current.identifiers.empty()) return true;
 
     fActivity = "Converting the lists…";
     lock.unlock();
     const auto start = std::chrono::steady_clock::now();
-    std::vector<std::string_view> views(texts.begin(), texts.end());
     contentblocker::Converted converted = contentblocker::Convert(views, options, trusted);
-    texts.clear();
     views.clear();
+    local.clear();
+    filters = std::string();
     const double convertSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::fprintf(stderr, "Summit: content blocker (%s): %zu network rules, %zu hiding, %zu aggressive, %zu csp, %zu scriptlets, %zu left out, converted in %.2f s\n",
         prefix.c_str(), converted.NetworkRules(), converted.hiding.rules, converted.aggressive.rules, converted.csp.rules,
@@ -891,6 +885,14 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
         part.list->json = std::string();
     }
     lock.lock();
+    if (fListsChanged || fStopping) {
+        for (const auto& part : parts) {
+            std::error_code code;
+            std::filesystem::remove(part.path, code);
+        }
+        fActivity.clear();
+        return false;
+    }
     if (!error.empty()) {
         fError = error;
         fActivity.clear();
@@ -947,13 +949,14 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
     return true;
 }
 
-bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
+bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock, ListTexts* checkOnly)
 {
+    if (fStopping || (checkOnly && fListsChanged)) return false;
     fListsChanged = false;
     const uint64_t embedChanges = fEmbedChanges;
     const std::vector<FilterList> enabled = EnabledLists();
     bool succeeded = true;
-    fConvertSeconds = fCompileSeconds = 0;
+    if (!checkOnly) fConvertSeconds = fCompileSeconds = 0;
     // The main group comes first (kGroups): its page exceptions go to the others.
     std::string pageExceptions;
     for (const auto& spec : kGroups) {
@@ -963,8 +966,21 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
             if (contentblocker::GroupOf(list.category) == spec.group) lists.push_back(list);
         contentblocker::Options options = contentblocker::OptionsForLevel(Level::Standard);
         options.genericHiding = spec.genericHiding;
-        if (!RebuildGroup(lock, contentblocker::GroupPrefix(spec.group), lists, spec.group == Group::Main, options, pageExceptions))
+        if (!RebuildGroup(lock, contentblocker::GroupPrefix(spec.group), lists, spec.group == Group::Main, options, pageExceptions, checkOnly))
             succeeded = false;
+        if (fStopping || fListsChanged) return false;
+    }
+    if (checkOnly) {
+        // A missing optional list still gets its delayed first download
+        // even if the rest of its group matches what was compiled.
+        for (const auto& list : enabled) {
+            if (!list.bundled && !list.urls.empty() && checkOnly->at(list.name).empty()) return false;
+        }
+        if (succeeded) {
+            fEmbedApplied = embedChanges;
+            fWake.notify_all();
+        }
+        return succeeded;
     }
     // Turning blocking back on can reuse every group without compiling any
     // of them. The engine still needs the identifiers removed by Off.
@@ -975,65 +991,78 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
     fWake.notify_all();
     if (succeeded) fError.clear();
     SaveSettings();
-    IndexLists(lock);
+    IndexLists(lock, enabled);
     return succeeded;
 }
 
-void ContentBlockerService::IndexLists(std::unique_lock<std::mutex>& lock)
+static bool ForTrackers(const FilterList& list)
 {
-    // Once per set of compiled lists (their keys cover the texts).
-    std::string key;
+    const Group group = contentblocker::GroupOf(list.category);
+    return group == Group::Main || group == Group::Cname;
+}
+
+void ContentBlockerService::IndexLists(std::unique_lock<std::mutex>& lock, const std::vector<FilterList>& enabled, ListTexts* keep)
+{
+    // Identical rules from a different list still change WhyBlocked.
+    std::string key = "lists:";
+    for (const auto& list : enabled) key += list.name + ';';
     for (const auto& [prefix, compiled] : fCompiled) key += prefix + '=' + compiled.key + ';';
-    if (key == fIndexedKey) return;
-    fIndexedKey = key;
-    const std::vector<FilterList> enabled = EnabledLists();
-    // What the shield panel and the network process need from the texts.
-    std::vector<std::string> texts;
-    std::vector<std::pair<std::string, std::string_view>> named;
-    for (const auto& list : enabled) {
-        std::string source;
-        texts.push_back(ListText(list, source));
-    }
+    if (!keep && key == fIndexedKey) return;
     lock.unlock();
+    // On a warm start reuse these same buffers for the key check. On a
+    // cold start release them before sending the tracker hosts.
+    ListTexts local;
+    auto& texts = keep ? *keep : local;
+    std::vector<std::pair<std::string, std::string_view>> named;
     std::vector<std::string_view> views;
-    for (size_t i = 0; i < enabled.size(); ++i) {
-        named.emplace_back(enabled[i].name, texts[i]);
-        if (contentblocker::GroupOf(enabled[i].category) == Group::Main || contentblocker::GroupOf(enabled[i].category) == Group::Cname)
-            views.push_back(texts[i]);
+    for (const auto& list : enabled) {
+        if (fStopping) break;
+        const auto& text = texts.emplace(list.name, ListText(list)).first->second;
+        named.emplace_back(list.name, text);
+        if (ForTrackers(list)) views.push_back(text);
     }
     contentblocker::HostIndex index;
     index.Build(named);
-    std::fprintf(stderr, "Summit: content blocker: ready (%zu lists)\n", enabled.size());
+    const bool uncloaks = fPlatform->UncloaksTrackers();
+    const bool defer = uncloaks && fPlatform->TrackerHostsAfterFirstLoad() && !fPageLoadStarted.load();
     lock.lock();
+    if (fStopping || fListsChanged || !ListsWanted()) return;
+    fIndexedKey = std::move(key);
     fHosts = std::move(index);
-    if (fPlatform->UncloaksTrackers()) {
-        if (fPlatform->TrackerHostsAfterFirstLoad() && !fPageLoadStarted.load())
-            fTrackerHostsPending = true;
-        else
-            SendTrackerHosts(lock);
-    }
+    std::fprintf(stderr, "Summit: content blocker: ready (%zu lists)\n", enabled.size());
+    fTrackerHostsPending = uncloaks;
+    if (uncloaks && !defer) SendTrackerHosts(lock, views, local);
 }
 
-void ContentBlockerService::SendTrackerHosts(std::unique_lock<std::mutex>& lock)
+void ContentBlockerService::SendDeferredTrackerHosts(std::unique_lock<std::mutex>& lock)
 {
-    fTrackerHostsPending = false;
-    std::vector<std::string> texts;
-    if (ListsWanted()) {
-        for (const auto& list : EnabledLists()) {
-            const Group group = contentblocker::GroupOf(list.category);
-            if (group != Group::Main && group != Group::Cname)
-                continue;
-            std::string source;
-            texts.push_back(ListText(list, source));
-        }
+    const auto enabled = EnabledLists();
+    lock.unlock();
+    ListTexts texts;
+    std::vector<std::string_view> views;
+    for (const auto& list : enabled) {
+        if (fStopping) break;
+        if (ForTrackers(list))
+            views.push_back(texts.emplace(list.name, ListText(list)).first->second);
     }
+    lock.lock();
+    if (!fStopping && !fListsChanged && ListsWanted()) SendTrackerHosts(lock, views, texts);
+}
+
+void ContentBlockerService::SendTrackerHosts(std::unique_lock<std::mutex>& lock, const std::vector<std::string_view>& views, ListTexts& discard)
+{
     lock.unlock();
     const auto started = std::chrono::steady_clock::now();
-    const std::vector<std::string_view> views(texts.begin(), texts.end());
-    const std::vector<std::string> trackerHosts = texts.empty() ? std::vector<std::string>() : contentblocker::BlockedHosts(views);
-    fPlatform->SetCloakedTrackerHosts(trackerHosts);
-    std::fprintf(stderr, "Summit: content blocker: %zu tracker hosts for CNAME uncloaking (%.0f ms)\n", trackerHosts.size(),
+    auto hosts = contentblocker::BlockedHosts(views);
+    discard.clear();
+    lock.lock();
+    if (fStopping || fListsChanged || !ListsWanted()) return;
+    fTrackerHostsPending = false;
+    lock.unlock();
+    fPlatform->SetCloakedTrackerHosts(hosts);
+    std::fprintf(stderr, "Summit: content blocker: %zu tracker hosts for CNAME uncloaking (%.0f ms)\n", hosts.size(),
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+    hosts.clear();
     lock.lock();
 }
 
@@ -1217,7 +1246,12 @@ void ContentBlockerService::Run()
         if (restorePending && ListsWanted()) {
             restorePending = false;
             if (UseCompiled(lock)) {
-                IndexLists(lock);
+                // Get protection and the shield index in place first.
+                // Check the very same inputs before releasing them.
+                ListTexts texts;
+                IndexLists(lock, EnabledLists(), &texts);
+                rebuild = !Rebuild(lock, &texts);
+                if (rebuild) fIndexedKey.clear();
                 rebuildAt = Now() + kStartRebuildDelay;
             }
         }
@@ -1245,25 +1279,25 @@ void ContentBlockerService::Run()
             }
             if (fStopping) break;
         }
-        if (fTrackerHostsPending && fPageLoadStarted.load()) {
-            SendTrackerHosts(lock);
+        if (fTrackerHostsPending && fPageLoadStarted.load() && !fListsChanged && ListsWanted()) {
+            SendDeferredTrackerHosts(lock);
             if (fStopping) break;
         }
         const int64_t wakeAt = rebuild ? std::min(next, rebuildAt) : next;
         // PageLoadStarted takes no lock: while hosts wait, look every second.
-        const int64_t waitFor = fTrackerHostsPending ? 1 : std::clamp<int64_t>(wakeAt - Now(), 1, 3600);
+        const bool waiting = fTrackerHostsPending && ListsWanted();
+        const int64_t waitFor = waiting ? 1 : std::clamp<int64_t>(wakeAt - Now(), 1, 3600);
         fWake.wait_for(lock, std::chrono::seconds(waitFor), [&] {
-            return fStopping || fUpdateRequested || fListsChanged || Now() >= wakeAt || (fTrackerHostsPending && fPageLoadStarted.load());
+            return fStopping || fUpdateRequested || fListsChanged || Now() >= wakeAt || (waiting && fPageLoadStarted.load());
         });
         if (fStopping) break;
-        if (fTrackerHostsPending && fPageLoadStarted.load())
-            continue;
         if (fListsChanged) {
             fListsChanged = false;
             rebuild = true;
             rebuildAt = Now();
             continue;
         }
+        if (waiting && fPageLoadStarted.load()) continue;
         if (!fUpdateRequested && Now() < next) continue;
         const bool requested = std::exchange(fUpdateRequested, false);
         const std::string only = std::exchange(fUpdateOnly, std::string());

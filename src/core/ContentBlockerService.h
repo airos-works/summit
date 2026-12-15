@@ -244,24 +244,26 @@ private:
     // Brings the enabled lists that ask for it up to date (all of them, or
     // the one named); true when one changed.
     bool UpdateLists(bool all, const std::string& only);
-    // Converts each group whose lists changed and has it compiled; false
-    // (and fError) when one failed. Then applies them all.
-    bool Rebuild(std::unique_lock<std::mutex>&);
+    // On a warm start, check the keys while reading the lists for the
+    // index. Defer actual conversion and compilation if any key changed.
+    using ListTexts = std::map<std::string, std::string>;
+    bool Rebuild(std::unique_lock<std::mutex>&, ListTexts* checkOnly = nullptr);
     // The main group (myFilters) sets pageExceptions to its lists' page-wide
     // exceptions; the other groups convert them as one more list of theirs
     // (contentblocker::PageExceptions()).
     bool RebuildGroup(std::unique_lock<std::mutex>&, const std::string& prefix, const std::vector<contentblocker::FilterList>& lists,
-        bool myFilters, const contentblocker::Options&, std::string& pageExceptions);
+        bool myFilters, const contentblocker::Options&, std::string& pageExceptions, ListTexts* checked);
     // Builds the host index (WhyBlocked) and gives the engine the tracker
     // hosts for CNAME uncloaking (#341), from the texts of the lists in use.
-    void IndexLists(std::unique_lock<std::mutex>&);
-    // The hosts of the tracker rules for CNAME uncloaking, to the platform.
-    void SendTrackerHosts(std::unique_lock<std::mutex>&);
+    void IndexLists(std::unique_lock<std::mutex>&, const std::vector<contentblocker::FilterList>&, ListTexts* keep = nullptr);
+    // Deferred on WPE until the first page. Only Main and Cname are needed.
+    void SendDeferredTrackerHosts(std::unique_lock<std::mutex>&);
+    void SendTrackerHosts(std::unique_lock<std::mutex>&, const std::vector<std::string_view>&, ListTexts& discard);
     // Looks up the lists compiled before (this or an earlier start) and
     // applies them; false when one is missing.
     bool UseCompiled(std::unique_lock<std::mutex>&);
     // The text of a list: the downloaded copy, else the built-in one.
-    std::string ListText(const contentblocker::FilterList&, std::string& source) const;
+    std::string ListText(const contentblocker::FilterList&) const;
     std::vector<contentblocker::FilterList> EnabledLists() const;
     const contentblocker::Resources& Resources();
     // Waits for the engine's answer to request; false when it failed.
@@ -310,6 +312,7 @@ private:
     uint64_t fEmbedChanges = 0, fEmbedApplied = 0;
     bool fRegionalAnswered = false;
     std::set<std::string> fSitesOff;
+    std::once_flag fResourcesOnce;
     std::unique_ptr<contentblocker::Resources> fResources;
     // The conversion key of the resources the converter uses.
     std::string fResourcesKey;

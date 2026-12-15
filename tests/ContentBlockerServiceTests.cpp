@@ -8,7 +8,10 @@
 //     the same profile again: the lists compiled before are looked up and put
 //     in use, and nothing is compiled.
 //   summit_content_blocker_service_tests RESOURCES STATE start-off
-//     the cached profile starts with blocking off, then enables Aggressive.
+//     the cached profile starts with blocking off, opens a private session,
+//     then enables Aggressive.
+//   summit_content_blocker_service_tests RESOURCES STATE race
+//     change settings during a list read and a download.
 // RESOURCES is resources/content-blocker; STATE a directory the test owns.
 
 #include "core/ContentBlockerService.h"
@@ -42,6 +45,10 @@ struct Record {
     std::vector<std::string> compiled, lookedUp, removed;
     std::vector<std::vector<std::string>> active;
     std::vector<std::string> fetched;
+    std::map<std::string, size_t> reads;
+    std::vector<std::string> hosts;
+    size_t publications = 0;
+    bool defer = false, stallRead = false, reading = false, downloading = false, timedOut = false;
 };
 
 // The engine's side: compiles into a marker file per list (the source's size
@@ -94,9 +101,29 @@ public:
         fRecord.changed.notify_all();
     }
 
+    bool UncloaksTrackers() const override { return true; }
+    bool TrackerHostsAfterFirstLoad() const override { return fRecord.defer; }
+    void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
+    {
+        std::lock_guard lock(fRecord.lock);
+        fRecord.hosts = hosts;
+        ++fRecord.publications;
+        fRecord.changed.notify_all();
+    }
+
     // As Android's assets: NAME.txt, .json or .js.
     std::string BuiltInText(const std::string& name) override
     {
+        {
+            std::unique_lock lock(fRecord.lock);
+            ++fRecord.reads[name];
+            if (name == "easylist" && fRecord.stallRead) {
+                fRecord.reading = true;
+                fRecord.changed.notify_all();
+                if (!fRecord.changed.wait_for(lock, std::chrono::seconds(10), [&] { return !fRecord.stallRead; }))
+                    fRecord.timedOut = true;
+            }
+        }
         for (const char* extension : { ".txt", ".json", ".js" }) {
             std::ifstream file(fResources / (name + extension), std::ios::binary);
             if (!file) continue;
@@ -111,8 +138,15 @@ public:
 
     Download Fetch(const std::string& url, const std::string&, const std::string&, bool, const std::atomic<bool>&, std::string& error) override
     {
-        std::lock_guard lock(fRecord.lock);
+        std::unique_lock lock(fRecord.lock);
         fRecord.fetched.push_back(url);
+        if (url == "https://lists.example/custom") {
+            fRecord.downloading = true;
+            fRecord.changed.notify_all();
+            if (!fRecord.changed.wait_for(lock, std::chrono::seconds(10), [&] { return !fRecord.downloading; }))
+                fRecord.timedOut = true;
+            return { 200, "||download.example^\n", "", "" };
+        }
         error = "offline (test)";
         return { };
     }
@@ -148,12 +182,93 @@ bool WaitForActive(Record& record, bool withLists, size_t after, std::chrono::se
     if (came) lists = record.active.back();
     return came;
 }
+
+void CheckHosts(Record& record, const fs::path& resources, bool deferred)
+{
+    auto& service = ContentBlockerService::Shared();
+    // Wait through the key check of the last group, so a second read
+    // during validation would be observed too.
+    const auto checked = [&] {
+        for (const auto& state : service.Lists())
+            if (state.list.name == contentblocker::kEmbedsList) return state.rules != 0;
+        return false;
+    };
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!checked() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    Expect(checked(), "warm list metadata ready");
+    if (deferred) {
+        {
+            std::lock_guard lock(record.lock);
+            Expect(record.publications == 0, "no tracker hosts before the first page");
+        }
+        service.PageLoadStarted();
+    }
+    std::vector<std::string> texts;
+    std::unique_lock lock(record.lock);
+    Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.publications != 0; }), "tracker hosts sent");
+    for (const auto& list : contentblocker::Catalogue()) {
+        if (!list.defaultOn || !list.bundled) continue;
+        const auto group = contentblocker::GroupOf(list.category);
+        const bool tracker = group == contentblocker::Group::Main || group == contentblocker::Group::Cname;
+        Expect(record.reads[list.name] == (deferred && tracker ? 2 : 1), "warm reads of " + list.name);
+        if (tracker) {
+            std::ifstream file(resources / (list.name + ".txt"), std::ios::binary);
+            texts.emplace_back(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+    }
+    Expect(record.hosts == contentblocker::BlockedHosts({ texts.begin(), texts.end() }), "all and only Main and Cname tracker hosts");
+    lock.unlock();
+    Expect(service.WhyBlocked("https://google-analytics.com/a", "summit-network-1").list == "easyprivacy", "warm host index");
+}
+
+void CheckRace(Record& record, const fs::path& state)
+{
+    auto& service = ContentBlockerService::Shared();
+    record.stallRead = true;
+    service.Start(state, contentblocker::Level::Standard);
+    std::unique_lock lock(record.lock);
+    Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.reading; }), "warm read in progress");
+    lock.unlock();
+    Expect(service.CurrentStatus().active, "compiled protection active while a list read is stalled");
+    service.SetMyFilters("||mine.example^\n");
+    lock.lock();
+    record.stallRead = false;
+    record.changed.notify_all();
+    Expect(record.changed.wait_for(lock, std::chrono::seconds(60), [&] { return record.publications > 0; }), "rebuilt after edit");
+    Expect(record.publications == 1 && Has(record.compiled, "summit-network-"), "discarded stale read and compiled My filters");
+    lock.unlock();
+    std::string error;
+    const auto custom = service.AddList("https://lists.example/custom", error);
+    Expect(!custom.empty(), "custom download scheduled");
+    lock.lock();
+    Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.downloading; }), "download in progress");
+    lock.unlock();
+    const auto path = state / "local.txt";
+    std::ofstream(path) << "||local.example^\n";
+    const auto file = service.AddListFile(path, error);
+    service.SetListEnabled("easyprivacy", false);
+    service.AddMyFilter("@@||except.example^$document");
+    lock.lock();
+    record.downloading = false;
+    record.changed.notify_all();
+    Expect(record.changed.wait_for(lock, std::chrono::seconds(60), [&] { return record.publications > 1; }), "updated lists indexed");
+    Expect(!record.timedOut, "settings and status stayed responsive during reads and downloads");
+    for (const auto* host : { "local.example", "download.example" })
+        Expect(std::binary_search(record.hosts.begin(), record.hosts.end(), host), std::string("tracker hosts include ") + host);
+    lock.unlock();
+    Expect(!file.empty() && service.WhyBlocked("https://local.example/a", "summit-network-1").list == file, "file list identified");
+    Expect(service.WhyBlocked("https://download.example/a", "summit-network-1").list == custom, "downloaded list identified");
+    Expect(service.WhyBlocked("https://google-analytics.com/a", "summit-network-1").list != "easyprivacy", "disabled list removed");
+    Expect(service.MyFilters() == "||mine.example^\n@@||except.example^$document\n", "both edits preserved");
+    service.Stop();
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 4) {
-        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off\n";
+        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off|race\n";
         return 2;
     }
     const fs::path resources = argv[1], state = argv[2];
@@ -170,11 +285,24 @@ int main(int argc, char** argv)
     Record record;
     auto& service = ContentBlockerService::Shared();
     service.SetPlatform(std::make_unique<FakePlatform>(resources, record));
+    if (phase == "race") {
+        auto copy = fs::path(state.string() + "-race");
+        fs::remove_all(copy);
+        fs::copy(state, copy, fs::copy_options::recursive);
+        CheckRace(record, copy);
+        return failures ? 1 : 0;
+    }
     const auto started = std::chrono::steady_clock::now();
     std::vector<std::string> lists;
     if (phase == "start-off") {
+        record.defer = true;
         service.Start(state, contentblocker::Level::Off);
         Expect(WaitForActive(record, false, 0, std::chrono::seconds(30), lists), "start-off: no active lists");
+        service.SetPrivateSessions(true);
+        Expect(WaitForActive(record, true, 1, std::chrono::seconds(30), lists), "Off with a private session uses lists");
+        CheckHosts(record, resources, true);
+        service.SetPrivateSessions(false);
+        Expect(WaitForActive(record, false, 2, std::chrono::seconds(30), lists), "closing last private session stops blocking");
         service.SetLevel(contentblocker::Level::Aggressive);
     } else
         service.Start(state, contentblocker::Level::Standard);
@@ -208,6 +336,7 @@ int main(int argc, char** argv)
     const auto status = service.CurrentStatus();
     Expect(status.active, phase + ": status says active");
     Expect(status.networkRules > 10000, phase + ": the network rules are counted");
+    if (phase == "second") CheckHosts(record, resources, false);
 
     if (phase == "first") {
         // Off: nothing in use; Standard again: the same lists, not compiled again.
