@@ -20,7 +20,7 @@ SOURCE = pathlib.Path('/boot/home/summit-webkit')
 ENGINE = SOURCE / 'WebKitBuild/Modern'
 ICU = pathlib.Path('/boot/home/summit-deps/icu78')
 LIBZIP = pathlib.Path('/boot/home/summit-deps/libzip-1.11.4')
-IMAGE_CODECS = pathlib.Path('/boot/home/summit-deps/image-codecs-20261216')
+IMAGE_CODECS = pathlib.Path('/boot/home/summit-deps/image-codecs-20261216-2')
 FFMPEG_HEADERS = pathlib.Path('/boot/home/summit-deps/ffmpeg-6.1.2-headers')
 # The browser's developer tools show text with the system's Scintilla and
 # Lexilla. They are copied into the bundle, so that it runs where those
@@ -126,7 +126,7 @@ def engine_inputs(inputs):
                 raise RuntimeError('Private libzip differs from its locked input: ' + relative)
             paths.append(path)
     if any(cache.get(feature) == 'ON' for feature in ('USE_JPEGXL', 'USE_HEIF', 'USE_JPEGXR')):
-        if inputs['image_codecs']['revision'] != '20261216':
+        if inputs['image_codecs']['revision'] != '20261216-2':
             raise RuntimeError('Update the private codec prefix for the new locked revision')
         report_path = IMAGE_CODECS / 'summit-dependency-manifest.json'
         report = json.loads(report_path.read_text())
