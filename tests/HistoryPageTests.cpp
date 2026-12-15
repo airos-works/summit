@@ -1,0 +1,75 @@
+// History's window of visits and the requests from the built-in page (#594).
+#include "core/InternalPages.h"
+
+#include <cstdlib>
+#include <ctime>
+#include <iostream>
+
+using namespace summit;
+
+static void Check(bool test, const char* what)
+{
+    if (test) return;
+    std::cerr << "FAIL " << what << '\n';
+    std::exit(1);
+}
+
+int main()
+{
+    setenv("TZ", "UTC", 1);
+    tzset();
+    constexpr int64_t now = 1797000000;
+    std::vector<PageRecord> history;
+    for (int i = 0; i < 2000; ++i) {
+        PageRecord page{"https://site" + std::to_string(i) + ".example/post", "Article " + std::to_string(i), now - i};
+        for (size_t day = 1; day <= kMaxEarlierVisits; ++day) page.earlier.push_back(page.visited - day * 86400);
+        history.push_back(std::move(page));
+    }
+    size_t calls = 0;
+    const auto html = RenderHistoryPage(history, now, [&](const std::string&) {
+        ++calls;
+        return std::string();
+    });
+    Check(calls == kHistoryPageSize && html.size() < 50000 && html.find("site100.example") == std::string::npos,
+        "first document and icon work are bounded");
+    Check(html.find("data-total=\"122000\"") != std::string::npos && html.find("data-start=\"100\"") != std::string::npos
+        && html.find("Today") != std::string::npos, "full count and next page");
+    Check(html.find("default-src 'none'") != std::string::npos && html.find("script-src 'nonce-") != std::string::npos
+        && html.find("<script>") == std::string::npos, "page policy and no untrusted scripts");
+    auto other = SelectHistoryPage(history, {2000, {}});
+    Check(other.rows.size() == kHistoryPageSize && other.rows.front().url == history.front().url
+        && other.rows.front().visited == now - 86400 && other.rows.back().visited == now - 86400 - 99
+        && RenderHistoryResults(other, now, {}).find("Yesterday") != std::string::npos, "next day in order");
+    auto end = SelectHistoryPage(history, {122000, {}});
+    Check(end.start == 121900 && end.rows.back().url == history.back().url
+        && end.rows.back().visited == history.back().earlier.back(), "clamp to last page after deletion");
+    Check(SelectHistoryPage(history, {99, {}}).start == 0, "align the offset before rendering page links");
+    auto query = ParseHistoryPageQuery("0\nSiTe1999.ExAmPlE");
+    Check(query && query->start == 0 && query->filter == "SiTe1999.ExAmPlE", "parse a search");
+    auto hits = SelectHistoryPage(history, *query);
+    Check(hits.total == 61 && hits.rows.size() == 61 && hits.rows.front().visited == history.back().visited
+        && hits.rows.back().visited == history.back().earlier.back(), "all visits to an initially unseen URL");
+    Check(SelectHistoryPage(history, {100, "aRTiCle 19"}).start == 100, "second page of title results");
+    Check(RenderHistoryResults(SelectHistoryPage(history, {0, "no matches"}), now, {}).find("Nothing matches") != std::string::npos,
+        "empty search results");
+    for (auto request : {"", "1", "-100\n", "10\n", "100x\n", "10000000000000000000000000\n", "\ntext"})
+        Check(!ParseHistoryPageQuery(request), "reject malformed offset");
+    Check(!ParseHistoryPageQuery("0\n" + std::string(65537, 'x')), "oversized search");
+
+    std::vector<PageRecord> ties;
+    for (size_t i = 0; i < 220; ++i) ties.push_back({"https://t.test/" + std::to_string(i), "Equal", 1710043200});
+    ties.push_back({"javascript:ignored", "<script>alert('x')</script>"});
+    ties.push_back({"https://quote.test/\"&", "Quote"});
+    auto final = SelectHistoryPage(ties, {200, {}});
+    Check(final.total == 222 && final.rows.size() == 22 && final.rows.front().url == "https://t.test/200"
+        && final.rows[19].url == "https://t.test/219", "stable ties, untimed entries last");
+    const auto fragment = RenderHistoryResults(final, now, {});
+    Check(fragment.find("Earlier") != std::string::npos && fragment.find("href=\"javascript:") == std::string::npos
+        && fragment.find("&lt;script&gt;") != std::string::npos && fragment.find("&quot;&amp;") != std::string::npos,
+        "later pages escape labels and addresses and omit links for unsupported schemes");
+    Check(SelectHistoryPage(ties, {0, "04:00"}).total == 220, "search local time");
+    const auto middle = RenderHistoryResults(SelectHistoryPage(ties, {100, {}}), now, {});
+    Check(middle.find("data-start=\"0\">Newer") != std::string::npos
+        && middle.find("data-start=\"200\">Older") != std::string::npos, "both directions on a middle page");
+    Check(SelectHistoryPage({}, {100, "Equal"}).rows.empty(), "cleared while filtering");
+}

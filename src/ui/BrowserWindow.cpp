@@ -5882,8 +5882,9 @@ void BrowserWindow::InternalPageResource(const BMessage& message)
     const std::string url = message.GetString("url", "");
     const std::string name = url.rfind("summit-page:///", 0) == 0 ? url.substr(15, url.find_first_of("?#", 15) - 15) : std::string();
     const auto found = fInternalPageHTML.find(name);
+    const bool history = url == InternalPageLocation(kHistoryPage);
     if (message.FindMessenger("view", &view) != B_OK || !FindTab(view) || !message.GetBool("main_frame", false)
-        || std::strcmp(message.GetString("method", ""), "GET") || found == fInternalPageHTML.end()) {
+        || std::strcmp(message.GetString("method", ""), "GET") || (!history && found == fInternalPageHTML.end())) {
         BWebKitView::FailURLSchemeRequest(identifier, "This page is no longer available.");
         return;
     }
@@ -5893,7 +5894,16 @@ void BrowserWindow::InternalPageResource(const BMessage& message)
         headers.AddString("name", name);
         headers.AddString("value", value);
     }
-    BWebKitView::RespondToURLSchemeRequest(identifier, 200, "text/html; charset=utf-8", &headers, found->second.data(), found->second.size());
+    // Recreate History for every main-frame request, including reload and
+    // back/forward. No copy survives in the window when the tab closes.
+    std::string generated;
+    if (history) {
+        const auto page = fShared->Read([](const Profile& profile) { return SelectHistoryPage(profile.history); });
+        generated = RenderHistoryDocument(page, std::time(nullptr),
+            [this](const std::string& url) { return fFavicons->DataURL(url); });
+    }
+    const auto& html = history ? generated : found->second;
+    BWebKitView::RespondToURLSchemeRequest(identifier, 200, "text/html; charset=utf-8", &headers, html.data(), html.size());
 }
 #endif
 bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuery, unsigned section)
@@ -5901,8 +5911,14 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
     const auto icons = [this](const std::string& page) { return fFavicons->DataURL(page); };
     std::string html;
     if (url == kHistoryPage) {
-        const auto pages = fShared->Read([](const Profile& profile) { return profile.history; });
-        html = RenderHistoryPage(pages, std::time(nullptr), icons);
+#if SUMMIT_MODERN_WEBKIT
+        std::error_code ignored;
+        std::filesystem::remove(InternalPagePath(url), ignored);
+        return true; // InternalPageResource renders the selected visits.
+#else
+        const auto page = fShared->Read([](const Profile& profile) { return SelectHistoryPage(profile.history); });
+        html = RenderHistoryDocument(page, std::time(nullptr), icons);
+#endif
     } else if (url == kPrivacyReportPage) {
         html = PrivacyReportPageHTML();
 #if SUMMIT_MODERN_WEBKIT

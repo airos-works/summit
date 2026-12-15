@@ -158,6 +158,45 @@ Pages::Pages(Browser& browser)
     fToken = RandomHex(16);
 }
 
+void Pages::installHistoryScript(WebKitWebView* view)
+{
+    // The handler is only visible in this isolated world. Its sole script
+    // runs in the top frame and checks the History address before use.
+    auto* manager = webkit_web_view_get_user_content_manager(view);
+    constexpr auto world = "summit-history";
+    if (!manager || g_object_get_data(G_OBJECT(manager), world)
+        || !webkit_user_content_manager_register_script_message_handler_with_reply(manager, "summitHistory", world))
+        return;
+    g_object_set_data(G_OBJECT(manager), world, GINT_TO_POINTER(1));
+    auto* script = webkit_user_script_new_for_world(kHistoryPageScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, world, nullptr, nullptr);
+    webkit_user_content_manager_add_script(manager, script);
+    webkit_user_script_unref(script);
+    g_signal_connect(manager, "script-message-with-reply-received::summitHistory",
+        G_CALLBACK(+[](WebKitUserContentManager* manager, JSCValue* value, WebKitScriptMessageReply* reply, Pages* self) -> gboolean {
+            g_autofree char* text = jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
+            auto query = text ? ParseHistoryPageQuery(text) : std::nullopt;
+            if (query) {
+                for (const auto& window : self->fBrowser.windows()) {
+                    for (const auto& tab : window->tabs()) {
+                        if (!tab->view() || webkit_web_view_get_user_content_manager(tab->view()) != manager
+                            || !Shows(*tab, kHistoryPage)) continue;
+                        const auto page = SelectHistoryPage(self->fBrowser.profile().history, *query, [](const std::string& text) {
+                            g_autofree char* folded = g_utf8_strdown(text.c_str(), text.size());
+                            return std::string(folded);
+                        });
+                        const auto html = RenderHistoryResults(page, std::time(nullptr), NoIcon);
+                        g_autoptr(JSCValue) answer = jsc_value_new_string(jsc_value_get_context(value), html.c_str());
+                        webkit_script_message_reply_return_value(reply, answer);
+                        return TRUE;
+                    }
+                }
+            }
+            webkit_script_message_reply_return_error_message(reply, "History is unavailable.");
+            return TRUE;
+        }), this);
+}
+
 std::optional<std::string> Pages::page(const std::string& url)
 {
     auto& profile = fBrowser.profile();

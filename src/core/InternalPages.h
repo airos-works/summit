@@ -8,8 +8,7 @@
 #include <vector>
 
 namespace summit {
-// Built-in pages. The browser writes each one to a file in the profile and
-// shows it under its summit: address; links in them open in the same tab.
+// Built-in pages use summit: addresses. Links open in the same tab.
 constexpr const char* kHistoryPage = "summit:history";
 constexpr const char* kBookmarksPage = "summit:bookmarks";
 
@@ -36,7 +35,26 @@ using IconSource = std::function<std::string(const std::string& pageURL)>;
 // loaded from anywhere (images: data: only), forms go to http(s) only.
 // Escaping stays the first defence; this is the second.
 std::string WithPagePolicy(std::string page, std::initializer_list<const char*> scripts = {});
+
+// History's native handler takes an offset and the filter text. Only the
+// selected visits leave the profile lock. Icon lookups happen afterwards.
+constexpr size_t kHistoryPageSize = 100;
+struct HistoryPageQuery {
+    size_t start = 0;
+    std::string filter;
+};
+struct HistoryPage {
+    size_t start = 0, total = 0;
+    std::vector<PageRecord> rows;
+};
+using HistoryLowercase = std::string (*)(const std::string&);
+std::optional<HistoryPageQuery> ParseHistoryPageQuery(std::string_view message);
+HistoryPage SelectHistoryPage(const std::vector<PageRecord>& history, const HistoryPageQuery& = {}, HistoryLowercase = nullptr);
+std::string RenderHistoryResults(const HistoryPage&, int64_t now, const IconSource&);
+std::string RenderHistoryDocument(const HistoryPage&, int64_t now, const IconSource&);
 std::string RenderHistoryPage(const std::vector<PageRecord>& history, int64_t now, const IconSource& icons);
+// Installed at document end in the browser's isolated world, main frame only.
+extern const char kHistoryPageScript[];
 // Both folders of bookmarks with their folders, to open, edit, delete and
 // drag around. The page asks the browser for changes by navigating to
 // summit-bookmarks: links carrying token (ParseBookmarkPageLink), which no

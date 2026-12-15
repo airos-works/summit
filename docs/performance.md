@@ -1,5 +1,40 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 15 December 2026 — History with up to 122,000 visits
+
+[Issue #594](https://github.com/airos-works/summit/issues/594) gives the
+2,000 URLs, titles and daily UTC timestamps. Compared with 0c796387,
+the initial page now contains at most 100 visits. Search checks the entire
+profile. Only the selected rows get icons, markup and DOM nodes.
+
+On Linux x86_64, each case ran five calls to `RenderHistoryPage` without
+icons in a fresh Release process. Peak RSS includes the input profile.
+
+| Days per URL | Visits | HTML bytes before → after | Peak KiB before → after |
+| ---: | ---: | ---: | ---: |
+| 1 | 2,000 | 679,409 → 36,532 | 7,336 → 5,164 |
+| 7 | 14,000 | 4,739,883 → 36,535 | 22,392 → 5,248 |
+| 61 | 122,000 | 41,284,304 → 36,538 | 133,732 → 8,704 |
+
+In air/OS x86_64 QEMU, open time runs from the request for a new History
+tab through load and two animation frames, a proxy for usability. Search
+time runs from the input event for `site1999.example` through the results
+and two frames. The browser process reported its RSS three seconds after
+closing the tab. These are individual runs, including startup variation.
+
+| Visits | Open ms before → after | Search ms before → after | Closed MiB before → after |
+| ---: | ---: | ---: | ---: |
+| 2,000 | 1,827 → 396 | 128 → 40 | 32.4 → 28.5 |
+| 14,000 | 5,467 → 610 | 659 → 59 | 67.5 → 28.4 |
+| 122,000 | 39,167 → 600 | 6,518 → 98 | 87.0 → 32.1 |
+
+With 122,000 visits on GNOME under headless Wayland with software rendering,
+the same timings went from 49,994 to 2,045 ms and 5,738 to 95 ms. The sum
+of WPE web process RSS sampled every 120 ms peaked at 3,209,668 KiB before
+and 290,628 KiB after. In both cases those processes exited within three
+seconds of closing History. On KDE the new page took 1,553 ms to open and
+99 ms to find the same 61 visits.
+
 ## 2 December 2026: Instagram's grid icons again (filter bounds through the clip rects cache)
 
 A logged-in Instagram profile (https://www.instagram.com/tenlives.com.au/) held

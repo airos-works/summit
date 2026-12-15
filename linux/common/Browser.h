@@ -196,6 +196,7 @@ private:
     uint32_t fContainer = 0;
     WebKitWebView* fView = nullptr;
     std::string fUrl, fTitle, fHoveredLink;
+    std::string fAwaitingHistoryTitle;
     bool fLoading = false, fCanGoBack = false, fCanGoForward = false;
     bool fPlayingAudio = false, fMuted = false, fCrashed = false, fSecure = false, fPinned = false;
     int64_t fGroup = 0;

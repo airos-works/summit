@@ -14,6 +14,7 @@
 #include "Chrome.h"
 #include "DownloadList.h"
 #include "ExtensionInstaller.h"
+#include "FaviconCache.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include "NoticeBar.h"
@@ -29,6 +30,7 @@
 #include "core/Address.h"
 #include "core/Bookmarks.h"
 #include "core/HistoryVisits.h"
+#include "core/InternalPages.h"
 #include "core/Protocol.h"
 #include "CrashReporter.h"
 #include <Alert.h>
@@ -49,6 +51,7 @@
 #include <Screen.h>
 #include <StringView.h>
 #include <TextControl.h>
+#include <UnicodeChar.h>
 #include <WebKit/WebKitEmbedding.h>
 #include <WebKit/WebKitInfo.h>
 #include <nlohmann/json.hpp>
@@ -206,6 +209,8 @@ void BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
     // own script world: the page's scripts cannot post to their handlers,
     // read the replies or change the built-ins they use. (Those above stand
     // in for page APIs, so they must be in the page's world.)
+    view->AddScriptMessageHandler("summitHistory", BMessenger(this), true);
+    view->AddUserScript(kHistoryPageScript, false, false, true);
     // Private windows neither save nor fill passwords.
     if (!unrecorded && fShared->Read([](const Profile& profile) { return SavePasswordsInForce(profile, false); })) {
         view->AddScriptMessageHandler("summitPasswords", BMessenger(this), true);
@@ -239,6 +244,30 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
     BMessenger messenger;
     auto* tab = message.FindMessenger("view", &messenger) == B_OK ? FindTab(messenger) : nullptr;
     const std::string name = message.GetString("name", "");
+    if (name == "summitHistory") {
+        if (token && tab && message.GetBool("main_frame", false)
+            && InternalPageLocation(kHistoryPage) == message.GetString("frame_url", "")) {
+            if (auto query = ParseHistoryPageQuery(message.GetString("body", ""))) {
+                const auto page = fShared->Read([&](const Profile& profile) {
+                    return SelectHistoryPage(profile.history, *query, [](const std::string& text) {
+                        std::string folded;
+                        folded.reserve(text.size());
+                        for (const char* at = text.c_str(); *at;) {
+                            char bytes[4];
+                            char* end = bytes;
+                            BUnicodeChar::ToUTF8(BUnicodeChar::ToLower(BUnicodeChar::FromUTF8(&at)), &end);
+                            folded.append(bytes, end);
+                        }
+                        return folded;
+                    });
+                });
+                reply = RenderHistoryResults(page, std::time(nullptr),
+                    [this](const std::string& url) { return fFavicons->DataURL(url); });
+            }
+        }
+        if (token) BWebKitView::ReplyToScriptMessage(token, reply.c_str());
+        return;
+    }
     // Follower mode (#336): a link clicked in the first tile.
     if (name == "summitFollow") {
         if (tab) FollowerLink(*tab, message.GetString("body", ""));

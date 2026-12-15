@@ -5031,6 +5031,7 @@ void Browser::configurePage(Tab& tab)
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
     fPictureInPicture->pageCreated(view);
+    fPages->installHistoryScript(view);
     addFollowerScript(view);
     addSelectionScript(view);
     updateFollowers();
@@ -5049,6 +5050,7 @@ void Browser::configurePage(Tab& tab)
             // CNAME uncloaking's hosts are looked for once a load started (#484).
             summit::ContentBlockerService::Shared().PageLoadStarted();
             tab->fLoading = true;
+            tab->fAwaitingHistoryTitle.clear();
             tab->fCrashed = false;
             browser.fExtensions->readerPageChanged(*tab, false);
             tab->fProtections.Clear();
@@ -5095,8 +5097,11 @@ void Browser::configurePage(Tab& tab)
                 summit::PageRecord page;
                 page.url = uri;
                 page.title = tab->fTitle;
-                if (browser.fProfile.Visit(page, NowSeconds()))
+                if (browser.fProfile.Visit(page, NowSeconds())) {
+                    if (page.title.empty() || page.title == uri)
+                        tab->fAwaitingHistoryTitle = uri;
                     browser.saveSoon();
+                }
                 browser.fExtensions->historyVisited(uri);
             }
             browser.fExtensions->readerPageChanged(*tab, true);
@@ -5136,6 +5141,19 @@ void Browser::configurePage(Tab& tab)
     connect("notify::title", G_CALLBACK(+[](WebKitWebView* view, GParamSpec*, Tab* tab) {
         const char* title = webkit_web_view_get_title(view);
         tab->fTitle = title ? title : "";
+        // A short load can finish before notify::title. Returning to
+        // filtered History should still find the page by its title.
+        if (!tab->fAwaitingHistoryTitle.empty() && !tab->unrecorded() && tab->fUrl == tab->fAwaitingHistoryTitle
+            && !tab->fTitle.empty() && tab->fTitle != tab->fUrl && tab->fTitle.size() <= 65536) {
+            tab->fAwaitingHistoryTitle.clear();
+            for (auto& page : Browser::shared().fProfile.history) {
+                if (page.url != tab->fUrl)
+                    continue;
+                if (page.title.empty() || page.title == page.url)
+                    page.title = tab->fTitle;
+                break;
+            }
+        }
         Browser::shared().changed(*tab, TitleChanged);
         Browser::shared().saveSoon();
         // The store card names the extension after the page's title.

@@ -33,6 +33,7 @@ public:
     // The page for a summit: address (summit:history, summit:bookmarks,
     // summit:bookmarks?query=ID[&section=N], summit:reading-list), or nullopt.
     std::optional<std::string> page(const std::string& url);
+    void installHistoryScript(WebKitWebView*);
     // A main-frame navigation of the tab's page to target: true when target
     // is one of the pages' own links (summit-bookmarks:, summit-reading-list:),
     // which is then acted on, or refused when it did not come from its page.
