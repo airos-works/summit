@@ -129,6 +129,7 @@ struct WinSync::Impl {
     std::shared_ptr<Pending> pending;
     std::vector<uint64_t> rejected;
     bool prompting = false;
+    bool settingsOpen = false;
     uint32_t installed = 0;
 
     explicit Impl(Application& application)
@@ -222,6 +223,7 @@ struct WinSync::Impl {
             task->listener.reset(listener);
         }
         self.pending = std::move(task);
+        self.app.setSyncTimer(USER_TIMER_MINIMUM);
         if (self.pending->offer.Saving()) reply(listener);
     }
 
@@ -235,6 +237,7 @@ struct WinSync::Impl {
             return;
         }
         // Defer the answer until the engine has finished posting the request.
+        self.app.setSyncTimer(USER_TIMER_MINIMUM);
         if (self.pending || request->conditional || request->exists || !self.active(tab.page)
             || (*request->topOrigin && std::string_view(request->topOrigin) != request->origin)
             || request->origin != ProtocolOrigin(committed(tab.page))
@@ -338,7 +341,11 @@ void WinSync::detach(Tab& tab)
 
 void WinSync::settings(HWND owner)
 {
+    impl->settingsOpen = true;
+    impl->app.setSyncTimer(250);
     auto url = syncDialog(owner, *impl->service, impl->hello);
+    impl->settingsOpen = false;
+    impl->app.setSyncTimer(USER_TIMER_MINIMUM);
     impl->refreshScripts();
     if (url.empty()) return;
     for (auto& window : impl->app.windows) {
@@ -360,6 +367,11 @@ void WinSync::tick()
     auto& app = impl->app;
     if (app.restoring) return;
     auto changed = impl->service->Process(app.profile, app.writer, app.path);
+    // Keep polling only while the dialog or worker needs the UI thread.
+    // Otherwise sleep until the next sync, user action or site prompt.
+    auto delay = impl->service->NextPulseDelay();
+    app.setSyncTimer(impl->settingsOpen ? 250 : !delay ? 0
+        : static_cast<UINT>(std::clamp<int64_t>(delay->count(), 250, USER_TIMER_MAXIMUM)));
     if (changed & sync::Preferences) {
         SetSearchEngine(app.profile.searchEngine, app.profile.searchEngineFallback);
         app.setBlocker();

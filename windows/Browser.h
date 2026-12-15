@@ -150,12 +150,14 @@ struct Application {
     Owned<WKWebsiteDataStoreRef> store, privateStore;
     std::unique_ptr<WinSync> sync;
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
+    UINT syncInterval = 0;
     Application();
     ~Application();
     Owned<WKPageConfigurationRef> configuration(bool);
     Window* open(bool privateMode, const WindowSession* = nullptr);
     void closed(Window*);
     void schedule();
+    void setSyncTimer(UINT interval);
     void save();
     void check();
     void startBlocker();

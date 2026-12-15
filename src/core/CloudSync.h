@@ -1,8 +1,10 @@
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -126,6 +128,9 @@ public:
 
     // True when the worker needs the profile, or an automatic sync is due.
     bool NeedsPulse() const;
+    // On the profile thread, after Process(). Zero means keep servicing
+    // a live operation. No value means stop until the next user action.
+    std::optional<std::chrono::milliseconds> NextPulseDelay() const;
     // Returns changed profile categories. Save the profile as for local
     // edits, then call Saved(success) to commit the sync checkpoint.
     uint32_t Pulse(Profile&);

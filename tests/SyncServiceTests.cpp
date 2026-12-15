@@ -85,6 +85,7 @@ struct Browser {
             return true;
         };
         service = std::make_unique<Service>(root, helper, std::move(stores));
+        CHECK(!service->NextPulseDelay());
     }
     Status Wait(bool success = true, Write output = Normal)
     {
@@ -122,6 +123,8 @@ static void Nextcloud(const fs::path& helper, const fs::path& root, const fs::pa
     a.profile.bookmarks.Add({"https://example.org/a", "personal bookmark"}, 1);
     a.service->Connect(setup);
     CHECK(a.Wait().provider == "nextcloud");
+    auto delay = a.service->NextPulseDelay();
+    CHECK(delay && *delay > 14min && *delay <= 15min);
     const auto vault = drive / folder / "Summit Sync" / "v1" / VaultID(setup.username);
     CHECK(fs::exists(vault / "vault"));
     for (const auto& item : fs::directory_iterator(vault)) Confidential(item.path());
@@ -202,6 +205,7 @@ static void ConcurrentWriters(const fs::path& helper, const fs::path& root, cons
         CHECK(std::chrono::steady_clock::now() < limit);
         std::this_thread::sleep_for(10ms);
     }
+    CHECK(a.service->NextPulseDelay() == 0ms && b.service->NextPulseDelay() == 0ms);
     a.Wait();
     b.Wait();
     setup.categories = Bookmarks;
@@ -346,8 +350,10 @@ int main(int argc, char** argv)
 
     b.service->Pause(true);
     CHECK(b.Wait().paused);
+    CHECK(!b.service->NextPulseDelay());
     b.service->Lock();
     CHECK(b.Wait().locked);
+    CHECK(!b.service->NextPulseDelay());
     b.service->Unlock("alice", "wrong password");
     CHECK(b.Wait(false).locked);
     b.service->Unlock("alice", "cloud phrase alice");
@@ -357,9 +363,12 @@ int main(int argc, char** argv)
     b.locked = true;
     b.service->SyncNow();
     CHECK(b.Wait(false).connected && file() == second);
+    const auto retry = b.service->NextPulseDelay();
+    CHECK(retry && *retry > 59min && *retry <= 60min);
     const auto count = b.reads;
     b.service->Configure(Bookmarks, false);
     CHECK(!b.Wait().automatic && b.reads == count);
+    CHECK(!b.service->NextPulseDelay());
     // A failed settings write cannot opt the user into password sync or
     // resume automatic updates. Simulate the account path being unwritable.
     const auto config = b.root / "sync-account.bin";

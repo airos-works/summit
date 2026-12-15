@@ -569,6 +569,14 @@ bool Service::NeedsPulse() const
         || (!fImpl->status.busy && fImpl->due <= Clock::now());
 }
 
+std::optional<std::chrono::milliseconds> Service::NextPulseDelay() const
+{
+    std::lock_guard lock(fImpl->mutex);
+    if (fPendingSave || fImpl->status.busy) return 0ms;
+    if (fImpl->due == Clock::time_point::max()) return std::nullopt;
+    return std::max(0ms, std::chrono::ceil<std::chrono::milliseconds>(fImpl->due - Clock::now()));
+}
+
 uint32_t Service::Pulse(Profile& live)
 {
     std::unique_lock lock(fImpl->mutex);

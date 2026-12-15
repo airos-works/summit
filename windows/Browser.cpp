@@ -170,13 +170,18 @@ Application::Application()
         WKPreferencesSetExperimentalFeatureForKey(preferences.get(), false, wkString(L"UseGPUProcessForDOMRenderingEnabled").get());
     }
     startBlocker();
-    if (writable) {
-        sync = std::make_unique<WinSync>(*this);
-        syncTimer = SetTimer(nullptr, 0, 250, [](HWND, UINT, UINT_PTR timer, DWORD) {
-            if (application && application->syncTimer == timer && application->sync)
-                application->sync->tick();
-        });
-    }
+    if (writable) sync = std::make_unique<WinSync>(*this);
+}
+
+void Application::setSyncTimer(UINT interval)
+{
+    if (interval == syncInterval) return;
+    if (syncTimer) KillTimer(nullptr, syncTimer);
+    syncTimer = interval ? SetTimer(nullptr, 0, interval, [](HWND, UINT, UINT_PTR timer, DWORD) {
+        if (application && application->syncTimer == timer && application->sync)
+            application->sync->tick();
+    }) : 0;
+    syncInterval = syncTimer ? interval : 0;
 }
 
 Application::~Application()
