@@ -43,7 +43,8 @@ object SummitCore {
   @JvmStatic external fun stepRecentTab(order: LongArray, eligible: LongArray, current: Long, reverse: Boolean): Long
   @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean, tabs: String, privateMode: Boolean,
     tor: Boolean): String
-  @JvmStatic external fun visit(url: String, title: String)
+  @JvmStatic external fun visit(url: String, title: String): Long
+  @JvmStatic external fun setVisitTitle(url: String, time: Long, title: String)
   @JvmStatic external fun history(limit: Int): String
   @JvmStatic external fun removeHistory(url: String)
   @JvmStatic external fun clearHistory(since: Long): Int

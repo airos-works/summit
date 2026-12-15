@@ -13,6 +13,7 @@
 #include "core/DownloadText.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/Fingerprinting.h"
+#include "core/HistoryVisits.h"
 #include "core/LoadError.h"
 #include "core/NetworkSettings.h"
 #include "core/PageLanguage.h"
@@ -288,13 +289,20 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
     return ToJava(env, result.dump());
 }
 
-SUMMIT_JNI(void, visit)(JNIEnv* env, jclass, jstring url, jstring title)
+SUMMIT_JNI(jlong, visit)(JNIEnv* env, jclass, jstring url, jstring title)
 {
     std::lock_guard lock(gLock);
     summit::PageRecord page;
     page.url = ToString(env, url);
     page.title = ToString(env, title);
-    gProfile.Visit(page);
+    const auto time = summit::HistoryNowMicroseconds();
+    return gProfile.VisitWithTransitionAt(page, 0, time) ? time : 0;
+}
+
+SUMMIT_JNI(void, setVisitTitle)(JNIEnv* env, jclass, jstring url, jlong time, jstring title)
+{
+    std::lock_guard lock(gLock);
+    summit::SetVisitTitle(gProfile.history, ToString(env, url), time, ToString(env, title));
 }
 
 // History, newest first: [{"url", "title", "visited"}].

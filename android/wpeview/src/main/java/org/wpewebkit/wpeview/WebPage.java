@@ -498,6 +498,9 @@ public final class WebPage {
      */
     public @NonNull String getTitle() { return reportedTitle != null ? reportedTitle : ""; }
 
+    /** Whether the document has supplied a title of its own. */
+    public boolean hasDocumentTitle() { return !title.isEmpty(); }
+
     /** Returns how far the page has loaded, from 0 to 100. */
     public int getProgress() { return progress; }
 

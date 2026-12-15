@@ -55,6 +55,37 @@ struct Client {
     }
 };
 
+static void LateHistoryTitle()
+{
+    Archive archive;
+    Client phone, desktop;
+    phone.groups = desktop.groups = History;
+    auto& profile = phone.data.profile;
+    const auto now = summit::HistoryNowMicroseconds();
+    const std::string url = "https://example.org/test";
+    CHECK(profile.VisitWithTransitionAt({url, "example.org/test"}, 0, now));
+    phone.run(archive);
+    desktop.run(archive);
+    CHECK(!summit::SetVisitTitle(profile.history, "https://unrelated.example/", now, "Other page"));
+    CHECK(!summit::SetVisitTitle(profile.history, url, now, ""));
+    CHECK(!summit::SetVisitTitle(profile.history, url, now, std::string(65537, 'a')));
+    CHECK(summit::SetVisitTitle(profile.history, url, now, "Final title"));
+    CHECK(phone.run(archive).sent == 1);
+    CHECK(desktop.run(archive).received == 1);
+    const auto& history = desktop.data.profile.history;
+    CHECK(history.size() == 1 && history.front().title == "Final title");
+    CHECK(summit::HistoryVisitCount(history.front()) == 1 && history.front().visitTimes.front() == now);
+    CHECK(profile.VisitWithTransitionAt({url, "Later visit"}, 0, now + 1));
+    CHECK(!summit::SetVisitTitle(profile.history, url, now, "Stale title"));
+    CHECK(profile.history.front().title == "Later visit");
+    profile.history.clear();
+    CHECK(!summit::SetVisitTitle(profile.history, url, now + 1, "Forgotten page"));
+    CHECK(profile.history.empty());
+    phone.run(archive);
+    desktop.run(archive);
+    CHECK(desktop.data.profile.history.empty());
+}
+
 static void PhoneAndWindowsStore()
 {
     const auto path = std::filesystem::temp_directory_path() / ("sign-ins-" + Hex(RandomBytes(16)));
@@ -250,6 +281,7 @@ int main()
 {
     MultipleHeads();
     CompetingPasswords();
+    LateHistoryTitle();
     PhoneAndWindowsStore();
     IndependentSites();
     // Refuse to publish a version the next device would reject.

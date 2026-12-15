@@ -15,6 +15,17 @@ int64_t HistoryMicroseconds(int64_t seconds)
 {
     return seconds > 0 && seconds <= INT64_MAX / 1000000 ? seconds * 1000000 : 0;
 }
+bool SetVisitTitle(std::vector<PageRecord>& history, const std::string& url, int64_t micros, const std::string& title)
+{
+    if (micros <= 0 || title.empty() || title.size() > 65536 || title.find('\0') != title.npos) return false;
+    for (auto& page : history) {
+        if (page.url != url) continue;
+        if (page.visitTimes.empty() || page.visitTimes.front() != micros || page.title == title) return false;
+        page.title = title;
+        return true;
+    }
+    return false;
+}
 int HistoryVisitCount(const PageRecord& page)
 {
     return std::clamp(page.visits, page.visitCountKnown ? 0 : 1, 1000000);

@@ -811,8 +811,12 @@ class Browser private constructor(private val appContext: Context) {
     page.setScrollListener { _, y -> pageScrolled(tab, y) }
     // From its first layout the page knows what the toolbars cover.
     giveCover(page)
+    // WPE can finish loading before sending the document's title. Replace
+    // the URL placeholder once, without recording a second history visit.
+    var visitAwaitingTitle = 0L
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
+        visitAwaitingTitle = 0L
         translation.invalidate(tab)
         offTheRecord.navigationStarted(tab, url)
         tab.awaitingResponse = url.startsWith("https://")
@@ -832,11 +836,13 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onPageFinished(page: WebPage, url: String) {
+        visitAwaitingTitle = 0L
         tab.connection = Connection.parse(page.getTLSInfo())
         tab.loading = false
         tab.progress = 100
         if (!tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http")) {
-          SummitCore.visit(url, tab.title)
+          val time = SummitCore.visit(url, tab.title)
+          if (!page.hasDocumentTitle() && page.url == url) visitAwaitingTitle = time
           hardened.refreshFamiliarHosts()
           extensions.historyVisited(url)
         }
@@ -927,6 +933,11 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onReceivedTitle(page: WebPage, title: String) {
+        if (visitAwaitingTitle != 0L && page.hasDocumentTitle()) {
+          if (tab.page === page && !tab.private && !page.isDestroyed)
+            SummitCore.setVisitTitle(page.url, visitAwaitingTitle, title)
+          visitAwaitingTitle = 0L
+        }
         tab.title = title
         // The document is committed: the lock can show before the page has finished loading.
         if (tab.connection == null) tab.connection = Connection.parse(page.getTLSInfo())
