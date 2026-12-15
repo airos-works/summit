@@ -150,10 +150,19 @@ def collect(airos_ci, cerbero):
         if name.endswith("-patches"):
             continue
         add(name, source["version"], "engine/image-codecs.lock.json")
-    recipes = glob.glob(os.path.join(ROOT, "tools/android/cerbero-recipes/*.recipe"))
+    android = os.path.join(ROOT, "tools/android")
+    recipes = glob.glob(os.path.join(android, "cerbero-recipes/*.recipe"))
     if cerbero:
-        own = {os.path.basename(path) for path in recipes}
-        recipes += [path for path in glob.glob(os.path.join(cerbero, "recipes/*.recipe")) if os.path.basename(path) not in own]
+        skip = {os.path.basename(path) for path in recipes}
+        # Cerbero's wpewebkit recipe depends on OpenJPEG. Summit builds
+        # WebKit itself. Count the external recipe again if either the
+        # explicit dependency or the GStreamer plugin returns (#505).
+        with open(os.path.join(android, "build-deps.sh")) as build, \
+                open(os.path.join(android, "cerbero-recipes/gst-plugins-bad-1.0.recipe")) as gst:
+            disabled = any(line.lstrip().startswith("self.disable_plugin('openjpeg',") for line in gst)
+            if "openjpeg" not in build.read() and disabled:
+                skip.add("openjpeg.recipe")
+        recipes += [path for path in glob.glob(os.path.join(cerbero, "recipes/*.recipe")) if os.path.basename(path) not in skip]
     for path in recipes:
         name = os.path.basename(path)[: -len(".recipe")]
         if name not in KNOWN:

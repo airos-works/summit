@@ -91,7 +91,10 @@ build produces one APK per staged ABI.
   the old `libicu*` moved out of `build-tools/lib/x86_64-linux-gnu` and
   `dist/android_<arch>/lib` first (ICU's own build links against them), then
   `cerbero buildone` ICU, harfbuzz and libpsl, and rebuild the engine. The dependencies are built with cerbero's NDK (r29)
-  for API 31; the engine and the app target API 33 (minSdk).
+  for API 31. The engine and the app target API 33 (minSdk).
+  Summit disables GStreamer's OpenJPEG plugin and omits its native
+  JPEG 2000 dependency from the build. Earlier APKs also omitted both
+  from staging (#505). This is separate from PDF.js's bundled decoder.
 - `build-engine.sh` builds `SUMMIT_ENGINE_SOURCE` (default `.cache/WebKit`)
   out of tree, with ccache. Options follow cerbero's `wpewebkit` recipe, with
   OpenSSL as the crypto backend (as on air/OS) and WebXR off. arm64 builds

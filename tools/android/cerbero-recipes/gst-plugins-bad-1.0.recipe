@@ -641,8 +641,10 @@ class Recipe(custom.GStreamer):
         if Platform.is_apple(self.config.target_platform):
             self.meson_options['applemedia'] = 'enabled'
             self.deps += ['moltenvk']
-        if self.config.target_platform in (Platform.ANDROID):
+        if self.config.target_platform == Platform.ANDROID:
             self.deps += ['vulkan-android']
+            # Summit doesn't stage this plugin or use its JPEG 2000 codec (#505).
+            self.disable_plugin('openjpeg', 'codecs', dep='openjpeg')
             self.enable_plugin('tinyalsa', 'sys', dep='tinyalsa')
 
         # TODO: Vulkan support on Linux and Windows

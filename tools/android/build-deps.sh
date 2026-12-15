@@ -64,7 +64,7 @@ fi
 # images, colour management and WOFF2 web fonts (as air/OS has them).
 summit_cerbero build "${build_options[@]}" -j "$SUMMIT_ANDROID_JOBS" \
     icu freetype gettext gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-good-1.0 gst-plugins-bad-1.0 \
-    harfbuzz libepoxy libjpeg-turbo libpng libsoup libxslt libwebp openjpeg openssl xkbcommon \
+    harfbuzz libepoxy libjpeg-turbo libpng libsoup libxslt libwebp openssl xkbcommon \
     curl nghttp2 nghttp3 ngtcp2 sqlite3 libzip libavif lcms2 brotli woff2
 
 cp "$config" "$stamp"
