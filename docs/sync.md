@@ -85,6 +85,10 @@ payment cards, extension data and developer access stay local. A setting
 such as **Offer to save passwords** can sync as a preference without the
 passwords themselves.
 
+Hardened mode syncs as a single preference. Each device decides which
+sites are familiar from the bookmarks and history it has locally. Syncing
+the preference alone never uploads a list of visited sites.
+
 On air/OS, Haiku and Linux, website sign-ins use the OS user's Summit
 keyrings. These categories are offered only for the default profile, so a
 secondary profile cannot silently pick up the same keyring. Approve any

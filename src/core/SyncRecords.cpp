@@ -74,7 +74,6 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(crossSiteCookieSites);
     FIELD(httpsFirst);
     FIELD(httpsOnly);
-    FIELD(hardenedEverywhere);
     FIELD(preloadPages);
     FIELD(webrtcIPPolicy);
     FIELD(contentBlocking);
@@ -126,16 +125,19 @@ void CollectSetting(Rows& rows, const std::string& field, const Json& value)
     }
 }
 
-void RestoreSetting(Json& doc, const std::set<std::string>& names, const std::string& key, const Json& value)
+void RestoreSetting(Json& doc, const std::string& key, const Json& value)
 {
     const auto slash = key.find('/');
     const auto field = key.substr(0, slash);
-    Require(names.contains(field));
     const auto kind = SettingKind(field);
     if (kind == Setting::Single) {
         Require(slash == key.npos);
         if (field == "gpc" || field == "partition") Require(value.is_boolean());
-        else doc[field] = value;
+        else if (field == "hardenedMode") {
+            Require(value == "everywhere" || value == "unfamiliar" || value == "chosen");
+            doc["hardenedEverywhere"] = value == "everywhere";
+            doc["hardenUnfamiliar"] = value == "unfamiliar";
+        } else doc[field] = value;
         return;
     }
     Require(slash != key.npos);
@@ -156,12 +158,15 @@ void CopyPreferences(const Profile& from, Profile& to)
     to.translation.history = std::move(history);
     to.network.partition = from.network.partition;
     to.network.gpc = from.network.gpc;
+    to.hardenedEverywhere = from.hardenedEverywhere;
+    to.hardenUnfamiliar = from.hardenUnfamiliar;
     VisitPreferences(from, to, [](const char*, auto& src, auto& dst) { dst = src; });
 }
 
 bool EqualPreferences(const Profile& a, const Profile& b)
 {
     bool equal = a.translation == b.translation && a.network.gpc == b.network.gpc && a.network.partition == b.network.partition;
+    equal &= a.hardenedEverywhere == b.hardenedEverywhere && a.hardenUnfamiliar == b.hardenUnfamiliar;
     VisitPreferences(a, b, [&](const char*, auto& lhs, auto& rhs) { equal &= lhs == rhs; });
     return equal;
 }
@@ -279,6 +284,10 @@ Rows Collect(const Snapshot& source, uint32_t categories, Checkpoint& state)
         rows["s/translation"] = std::move(translation);
         rows["s/gpc"] = profile.network.gpc;
         rows["s/partition"] = profile.network.partition;
+        // One choice, one revision. Two independent booleans could let
+        // concurrent changes select both modes.
+        rows["s/hardenedMode"] = profile.hardenedEverywhere ? "everywhere"
+            : profile.hardenUnfamiliar ? "unfamiliar" : "chosen";
     }
     if (categories & Bookmarks) {
         for (const auto* root : {"bar", "other"})
@@ -423,13 +432,11 @@ void Materialize(MergeResult& result, const Snapshot& input, const Rows& rows, u
     auto doc = EmptyProfile();
     auto& out = result.snapshot;
     auto forms = Json::array();
-    std::set<std::string> names{"translation", "translationSites", "partition", "gpc"};
-    VisitPreferences(input.profile, input.profile, [&](const char* name, auto&, auto&) { names.insert(name); });
     for (const auto& [id, value] : rows) {
         const auto key = id.substr(2);
         switch (id[0]) {
             case 's':
-                RestoreSetting(doc, names, key, value);
+                RestoreSetting(doc, key, value);
                 break;
             case 'b':
                 break;
@@ -698,8 +705,20 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
     }
     archive.concurrent.clear();
 
+    // Releases can reach the platforms at different times. Carry settings
+    // from newer clients through compaction without applying or erasing
+    // them, including after a downgrade with a newer local checkpoint.
+    std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode"};
+    VisitPreferences(input.profile, input.profile, [&](const char* name, auto&, auto&) { names.insert(name); });
+    const auto selected = [&](const std::string& id) {
+        const auto group = Group(id);
+        if (!(group & categories)) return false;
+        if (group != Preferences) return true;
+        const auto key = std::string_view(id).substr(2);
+        return names.contains(key.substr(0, key.find('/')));
+    };
     for (const auto& [id, digest] : checkpoint.baseline) {
-        if (!(Group(id) & categories)) continue;
+        if (!selected(id)) continue;
         result.next.baseline.erase(id);
         if (!local.contains(id) && archive.rows.contains(id) && !archive.rows.at(id).value.is_null())
             publish(id, nullptr);
@@ -740,7 +759,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
         }
     }
     for (const auto& [id, row] : archive.rows) {
-        if (!(Group(id) & categories)) continue;
+        if (!selected(id)) continue;
         if (row.value.is_null()) {
             if (local.contains(id)) ++result.received;
             continue;

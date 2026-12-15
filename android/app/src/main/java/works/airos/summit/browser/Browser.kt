@@ -280,6 +280,8 @@ class Browser private constructor(private val appContext: Context) {
     override fun run() {
       val state = SummitCore.syncTick()
       savedDetails.enabled(state ushr 12)
+      // Familiarity depends on the mode, bookmarks and retained history.
+      if (state and (1 or 2 or 4) != 0) hardened.refreshFamiliarHosts()
       if (state and 1 != 0) {
         syncedSettings++
         contentBlocker.refreshPolicies()

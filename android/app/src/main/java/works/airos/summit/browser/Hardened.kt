@@ -15,6 +15,8 @@ import works.airos.summit.core.SummitCore
 class Hardened {
   private val contexts = mutableMapOf<WebContext, Boolean>()
   private var familiar = emptySet<String>()
+  // Sync can remove an exception that was last applied in this session.
+  private val given = mutableSetOf<String>()
 
   fun contextCreated(context: WebContext, persistent: Boolean = true) {
     if (persistent) refreshFamiliarHosts()
@@ -30,7 +32,7 @@ class Hardened {
 
   fun refreshPolicies() {
     given.toList().forEach { applyShieldPolicy(it, -1) }
-    contexts.forEach(::give)
+    contexts.keys.forEach(::give)
   }
 
   private fun give(context: WebContext) {
@@ -40,11 +42,15 @@ class Hardened {
       val entry = policies.getJSONArray(i)
       if (entry.getString(1) != "hardened") continue
       FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, entry.getString(0), entry.getInt(2))
+      given += entry.getString(0)
     }
   }
 
   /** A site's choice from the shields (core ShieldSitePolicies "hardened": 1 on, 0 off, -1 the default). */
   fun applyShieldPolicy(site: String, value: Int) {
+    if (site != "*") {
+      if (value >= 0) given += site else given -= site
+    }
     for (context in contexts.keys) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, site, value)
   }
 

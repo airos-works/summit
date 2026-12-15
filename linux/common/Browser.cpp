@@ -2359,6 +2359,7 @@ void Browser::serviceSync()
         applyCrossSiteCookies();
     }
     if (changes & (sync::Bookmarks | sync::Preferences)) bookmarksEdited();
+    else if (changes & sync::History) updateFamiliarHosts();
     if (changes & sync::History) fPages->refresh(summit::kHistoryPage);
     if (changes & sync::ReadingList) fPages->refresh(summit::kReadingListPage);
 }

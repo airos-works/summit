@@ -141,12 +141,37 @@ static void PhoneAndWindowsStore()
     CHECK(!store.Read(Logins | Passkeys, existing));
 }
 
+static void DifferentVersions()
+{
+    Archive drive;
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    a.run(drive);
+    // A build lacking a setting must preserve the encrypted row but
+    // never feed an arbitrary field to Profile's JSON decoder.
+    const std::string name = "s/mcpEnabled";
+    drive.rows[name] = {drive.clock, a.id, true};
+    a.checkpoint.baseline[name] = Hash("true");
+    CHECK(!b.run(drive).received);
+    CHECK(!b.data.profile.mcpEnabled);
+    b.data.profile.homeURL = "https://staggered.test/";
+    CHECK(b.run(drive).sent == 1);
+    auto result = a.run(drive);
+    CHECK(result.received == 1 && !result.sent);
+    CHECK(!a.data.profile.mcpEnabled && a.data.profile.homeURL == b.data.profile.homeURL);
+    CHECK(drive.rows.at(name).value == true);
+    CHECK(a.checkpoint.baseline.at(name) == Hash("true"));
+}
+
 static void IndependentSites()
 {
     Client a, b;
     a.groups = b.groups = Preferences;
     auto& pa = a.data.profile;
     auto& pb = b.data.profile;
+    pa.hardenUnfamiliar = true;
+    pa.bookmarks.Add({"https://local-only.test/news", "News"}, summit::kBookmarksBarFolder);
+    pb.bookmarks.Add({"https://other-only.test/sport", "Sport"}, summit::kBookmarksBarFolder);
     pa.siteZoom["first.test"] = 1.25;
     pb.siteZoom["second.test"] = 1.5;
     pa.siteShields["first.test"].scriptsOff = true;
@@ -164,6 +189,12 @@ static void IndependentSites()
     b.run(drive);
     a.run(drive);
     CHECK(pa.siteZoom == pb.siteZoom && pa.siteZoom.size() == 2);
+    CHECK(pb.hardenUnfamiliar && !pb.hardenedEverywhere);
+    CHECK(pa.FamiliarHosts() == std::set<std::string>{"local-only.test"});
+    CHECK(pb.FamiliarHosts() == std::set<std::string>{"other-only.test"});
+    CHECK(drive.Encode().dump().find("-only.test") == std::string::npos);
+    pb.hardenUnfamiliar = false;
+    pb.hardenedEverywhere = true;
     CHECK(pa.siteShields == pb.siteShields && pa.siteShields.size() == 2);
     CHECK(pa.crossSiteCookieSites == pb.crossSiteCookieSites && pa.crossSiteCookieSites.size() == 2);
     CHECK(pa.passwordNever == pb.passwordNever && pa.passwordNever.size() == 2);
@@ -182,6 +213,7 @@ static void IndependentSites()
     a.run(drive);
     b.run(drive);
     CHECK(pa.siteZoom == pb.siteZoom && pa.siteZoom.size() == 1 && pa.siteZoom.at("second.test") == 2);
+    CHECK(pa.hardenedEverywhere && !pa.hardenUnfamiliar && pa.FamiliarHosts().empty());
     CHECK(pa.passwordNever == pb.passwordNever && pa.passwordNever.size() == 2);
     CHECK(!pa.passwordNever.contains("https://first.test") && pa.passwordNever.contains("https://third.test"));
     CHECK(pa.translation.neverSites == pb.translation.neverSites && pa.translation.neverSites.size() == 2);
@@ -284,6 +316,7 @@ int main()
     LateHistoryTitle();
     PhoneAndWindowsStore();
     IndependentSites();
+    DifferentVersions();
     // Refuse to publish a version the next device would reject.
     Archive full;
     for (int i = 0; i <= 1024; ++i) full.seen[Hash(std::to_string(i)).substr(0, 32)] = 1;
