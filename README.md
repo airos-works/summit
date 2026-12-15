@@ -319,8 +319,12 @@ make check
 ./build-modern-haiku/Summit
 ```
 
-Portable tests also run on Linux. Install a C++ compiler, CMake, and OpenSSL
-development headers/libraries, then run:
+For [Summit Sync](docs/sync.md#build-and-test) in a native development
+build, put the Haiku helper next to `Summit` or supply it to the VM
+bundle script with `SUMMIT_SYNC_HELPER`. Release packages include it.
+
+Portable tests also run on Linux. Install a C++ compiler, CMake, and
+OpenSSL 3.2 or later with Argon2id support and development headers.
 
 ```sh
 cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Debug

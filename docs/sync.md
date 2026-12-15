@@ -199,7 +199,7 @@ Large histories or long-lived deletion records can reach these limits.
 
 ## Build and test
 
-Use Go 1.26 or newer, the package's OpenSSL with Argon2id support, and the
+Use Go 1.26 or newer, [OpenSSL 3.2 or later with Argon2id support](https://docs.openssl.org/3.5/man7/EVP_KDF-ARGON2/), and the
 normal Summit build prerequisites. The helper script uses a pinned Git
 archive, `go.sum` and the fork's vendoring patches. `SUMMIT_GO` selects
 the toolchain, `SUMMIT_RCLONE_CACHE` the cache. For Haiku, use the air/OS
@@ -212,6 +212,21 @@ cmake -S . -B build-sync/host -DSUMMIT_SYNC_BIN="$PWD/build-sync"
 cmake --build build-sync/host
 ctest --test-dir build-sync/host -R 'summit_sync_|summit_saved_details' --output-on-failure
 ```
+
+Release builds include the helper and notices. For a native Haiku
+development bundle, build the helper on Linux with air/OS Go and pass
+its path to the [VM build](VM.md). Use the architecture of the test system.
+
+```sh
+export SUMMIT_SYNC_HELPER="$PWD/build-sync/haiku/summit-rclone"
+SUMMIT_GO=/path/to/go-haiku/bin/go tools/sync/build-rclone.sh haiku x86_64 "$SUMMIT_SYNC_HELPER"
+tools/build-modern-browser-in-vm.sh --browser --bundle --modern-extensions
+```
+
+For a direct Makefile build on Haiku, copy `summit-rclone` and
+`summit-rclone.notices.txt` to `build-modern-haiku/` next to `Summit`
+and keep the helper executable. `make package` also accepts
+`SUMMIT_SYNC_HELPER` with the path to the helper on that system.
 
 The service test starts a disposable loopback WebDAV drive and uses the
 same helper as a release. It exercises joining, independent household

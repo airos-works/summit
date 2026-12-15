@@ -54,7 +54,7 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-python3 - "$SUMMIT_STAGE" "$SUMMIT_TARGET" "$SUMMIT_VARIANT" <<'PY'
+python3 - "$SUMMIT_STAGE" "$SUMMIT_TARGET" "$SUMMIT_VARIANT" "$SUMMIT_MODE" <<'PY'
 import hashlib, json, os, pathlib, shutil, sys
 root = pathlib.Path.cwd()
 stage = pathlib.Path(sys.argv[1])
@@ -80,6 +80,9 @@ files = {'tests/ModernBrowser.cpp': 'tests/ModernBrowser.cpp',
          'engine/image-codecs.lock.json': 'engine/image-codecs.lock.json',
          'engine/ffmpeg-headers.lock.json': 'engine/ffmpeg-headers.lock.json'}
 if target == 'browser':
+    # The full browser bundle includes these notices under licenses/Translation.
+    for path in ['docs/bergamot-license.txt', 'docs/translation-runtime-notices.txt']:
+        files[path] = path
     for directory in ['src', 'vendor', 'resources']:
         for source in sorted((root / directory).rglob('*')):
             if source.is_file():
@@ -106,6 +109,18 @@ inputs = {
 }
 if sys.argv[3] == 'modern-extensions':
     inputs['libzip'] = json.loads((root / 'engine/libzip.lock.json').read_text())
+helper = os.environ.get('SUMMIT_SYNC_HELPER')
+if target == 'browser' and sys.argv[4] == '--bundle' and helper:
+    # The Go cross toolchain runs on the host. Transfer the same two files
+    # that tools/package-haiku.sh uses, separately from the source archive.
+    inputs['sync_helper'] = {}
+    for suffix in ('', '.notices.txt'):
+        source = pathlib.Path(helper + suffix)
+        if not source.is_file() or not source.stat().st_size:
+            raise SystemExit(f'Missing Summit Sync build output: {source}')
+        destination = stage / ('summit-rclone' + suffix)
+        shutil.copyfile(source, destination)
+        inputs['sync_helper'][destination.name] = hashlib.sha256(destination.read_bytes()).hexdigest()
 (stage / 'inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
 PY
 SUMMIT_REMOTE_STAGE=$(bash "$SUMMIT_REMOTE_SHELL" "mkdir -p '$SUMMIT_NATIVE_BUILD_ROOT' '$SUMMIT_NATIVE_BUILD_ROOT/tmp' && mktemp -d '$SUMMIT_NATIVE_BUILD_ROOT/modern-preview-inputs.XXXXXXXX'")

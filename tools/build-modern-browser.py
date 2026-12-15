@@ -185,6 +185,22 @@ def verify_hashes(hashes):
             raise RuntimeError(f'Build input changed while creating the app: {path}')
 
 
+def bundle_sync_helper(bundle, hashes):
+    # A self-contained Haiku executable, independent of the engine's
+    # private library paths. Keep its original bytes and the matching notices.
+    assets = []
+    for name, target in [('summit-rclone', 'summit-rclone'),
+                         ('summit-rclone.notices.txt', 'licenses/summit-rclone-notices.txt')]:
+        destination = bundle / target
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, destination)
+        if digest(destination) != hashes[name]:
+            raise RuntimeError(f'Staged sync helper input changed: {name}')
+        assets.append(target)
+    (bundle / 'summit-rclone').chmod(0o755)
+    return assets
+
+
 def freeze(work, inputs, commands, before, configuration, build, executable_name, browser):
     require_idle()
     verify_hashes(before)
@@ -234,6 +250,8 @@ def freeze(work, inputs, commands, before, configuration, build, executable_name
         shutil.copy2(ROOT / 'LICENSE-Summit', bundle / 'LICENSE-Summit')
         assets = []
         if browser:
+            if 'sync_helper' in inputs:
+                assets.extend(bundle_sync_helper(bundle, inputs['sync_helper']))
             (bundle / 'licenses/Scintilla').mkdir(parents=True)
             shutil.copy2(TEXT_LICENSE, bundle / 'licenses/Scintilla/License.txt')
             (bundle / 'licenses/FontAwesome').mkdir(parents=True)
@@ -330,7 +348,8 @@ def freeze(work, inputs, commands, before, configuration, build, executable_name
                if 'libzip' in inputs else '')
             + ('Private image codec libraries are in lib; notices and licenses are in licenses/image-codecs.\n' if with_codecs else '') +
             'The app source and build inputs are preserved in source.\n')
-        shutil.copytree(ROOT, bundle / 'source')
+        shutil.copytree(ROOT, bundle / 'source',
+                        ignore=shutil.ignore_patterns('summit-rclone', 'summit-rclone.notices.txt'))
         for name, expected in inputs['sha256'].items():
             if digest(bundle / 'source' / name) != expected:
                 raise RuntimeError(f'Staged input changed while creating the bundle: {name}')
