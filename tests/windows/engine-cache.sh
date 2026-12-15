@@ -6,6 +6,10 @@ repo=$(cd "$(dirname "$0")/../.." && pwd -P)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export SUMMIT_WINDOWS_ROOT="$work/cache" SUMMIT_BUILD_LOCK="$work/test.lock"
+if command -v ccache >/dev/null && command -v clang-cl-20 >/dev/null; then
+    real_clang=$(command -v clang-cl-20)
+    export real_clang
+fi
 export PATH="$work/bin:$PATH"
 mkdir -p "$work"/{bin,tools,engine/patches}
 cp -r "$repo/tools/windows" "$work/tools/"
@@ -13,7 +17,30 @@ cp -r "$repo/engine/windows" "$work/engine/"
 touch "$work/engine/sources.lock.json" "$work/engine/patches/test.patch"
 cd "$work"
 
-# The only toolchain command used for the cache key.
+# Use the real compiler when available on the Windows builder. Changing only
+# a definition leaves the preprocessed stub unchanged. A stale PCH can then
+# silently restore a feature's old value even when both headers are the same size.
+cat >bin/compile-fixture <<'EOF'
+#!/bin/bash
+set -eu
+if flock -n "$SUMMIT_BUILD_LOCK" true; then exit 1; fi
+[[ $CCACHE_DEPEND == 1 && -n $CCACHE_NAMESPACE ]]
+if [[ -n ${real_clang:-} ]]; then
+    echo '#include "config.h"' >prefix.h
+    echo '#include "prefix.h"' >stub.cpp
+    for flag in 0 1 100 0; do
+        echo "#define FEATURE $flag" >config.h
+        ccache "$real_clang" /nologo -TP -Xclang -fno-pch-timestamp /Ycprefix.h /Fptest.pch \
+            /FIprefix.h /showIncludes /Fostub.obj -c -- stub.cpp
+        echo "static_assert(FEATURE == $flag, \"stale feature\");" >check.cpp
+        "$real_clang" /nologo -TP /Yuprefix.h /Fptest.pch /FIprefix.h /Zs -- check.cpp
+    done
+fi
+echo compile >>../../steps
+touch "$@"
+EOF
+
+# Stub the version check so the locking tests also run without clang-cl.
 printf '#!/bin/bash\necho test-compiler\n' >bin/clang-cl-20
 cat >bin/cmake <<'EOF'
 #!/bin/bash
@@ -24,7 +51,7 @@ echo configure >>steps
 mkdir -p "$SUMMIT_WINDOWS_ROOT/engine"
 cat >"$SUMMIT_WINDOWS_ROOT/engine/build.ninja" <<'NINJA'
 rule compile
-    command = bash -c 'if flock -n "$$SUMMIT_BUILD_LOCK" true; then exit 1; fi; echo compile >>../../steps; touch $out'
+    command = compile-fixture $out
 build WebKit WebProcess NetworkProcess GPUProcess: compile
 NINJA
 EOF
