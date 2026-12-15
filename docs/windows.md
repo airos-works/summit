@@ -43,6 +43,9 @@ that directory. Quit Summit before uninstalling.
 * Ctrl+L selects the address bar. Type a URL or a search, or choose a
   suggestion from your bookmarks and history. The toolbar menu lets you
   change search engines.
+* Opening a link from another Windows application sends it to the running
+  browser. The launcher can do this without loading WebKit again. If the
+  front window is private, the link opens in a regular window.
 * Ctrl+T opens a tab, Ctrl+W closes it and Ctrl+Shift+T reopens it. Turn
   on **Settings → Restore tabs on startup** to remember windows between runs.
   Restored background tabs wait until you select them to create a WebKit view.
@@ -134,10 +137,13 @@ and attempt. Each build performs these steps.
    Summit twice on a loopback page that checks layout, canvas, WebAssembly
    and persistence across restarts with software graphics. Play the same
    H.264 clip as a file and via Media Source and sample the decoded colour
-   with canvas. Uninstall and check that the profile is unchanged.
+   with canvas. Pass a third link through the launcher to the open
+   browser and check that it sees the existing tab's storage. Uninstall
+   and check that the profile is unchanged.
    Each successful Windows test job reports download and installation
    sizes, Setup duration, both launch times to the second animation
-   frame, and scaling timings on CPUs with SSSE3. It also records the
+   frame, the time to open a link in the running browser, and scaling
+   timings on CPUs with SSSE3. It also records the
    memory used to create isolated WebKit and JavaScript contexts and
    times a JavaScript workload with a known checksum. The job checks
    pixels and functional results. Times in the run summary vary with

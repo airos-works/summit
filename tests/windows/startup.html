@@ -55,16 +55,21 @@ requestAnimationFrame(() => requestAnimationFrame(async () => {
         }
         localStorage.setItem(run, String(index));
         document.title = title;
-        try {
-            value.video = await Promise.race([checkVideo(index === 2), new Promise((_, reject) =>
-                setTimeout(() => reject(Error('Video timeout')), 15000))]);
-        } catch (error) {
-            value.failure = String(error);
+        if (index <= 2) {
+            try {
+                value.video = await Promise.race([checkVideo(index === 2), new Promise((_, reject) =>
+                    setTimeout(() => reject(Error('Video timeout')), 15000))]);
+            } catch (error) {
+                value.failure = String(error);
+            }
         }
+        if (query.has('waitForLink')) addEventListener('storage', event => {
+            if (event.key === run && event.newValue === '3') window.close();
+        });
     }
     document.querySelector('p').textContent = 'Ready in ' + frames + ' ms';
     fetch('/result', {method:'POST', body:JSON.stringify({run, test:'launch', value})}).then(response => {
-        if (smoke && response.ok) setTimeout(() => window.close(), 1200);
+        if (smoke && response.ok) setTimeout(() => window.close(), query.has('waitForLink') ? 20000 : 1200);
     });
 }));
 </script>

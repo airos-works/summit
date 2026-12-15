@@ -342,7 +342,7 @@ static int launch()
     std::wstring argument = count == 2 ? args[1] : L"";
     LocalFree(args);
     std::unique_ptr<void, decltype(&CloseHandle)> lock(
-        CreateMutexW(nullptr, FALSE, L"Local\\SummitBrowser"), CloseHandle);
+        CreateMutexW(nullptr, FALSE, browserMutex), CloseHandle);
     if (!lock) return 1;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND existing = nullptr;
@@ -350,14 +350,7 @@ static int launch()
             existing = FindWindowW(windowClass, nullptr);
             if (!existing) Sleep(30);
         }
-        if (!existing) return 1;
-        DWORD id = 0;
-        GetWindowThreadProcessId(existing, &id);
-        AllowSetForegroundWindow(id);
-        COPYDATASTRUCT data { 1, static_cast<DWORD>(argument.size() * sizeof(wchar_t)), argument.data() };
-        DWORD_PTR result = 0;
-        return SendMessageTimeoutW(existing, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data),
-            SMTO_ABORTIFHUNG, 5000, &result) && result ? 0 : 1;
+        return existing && forwardLaunch(existing, argument.c_str()) ? 0 : 1;
     }
     std::unique_ptr<void, decltype(&CloseHandle)> inUse(
         CreateMutexW(nullptr, FALSE, L"Local\\SummitUsing-app-" SUMMIT_WVERSION), CloseHandle);

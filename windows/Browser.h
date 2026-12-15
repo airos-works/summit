@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Instance.h"
 #include "core/Address.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
@@ -34,7 +35,6 @@ std::wstring windowText(HWND);
 std::wstring label(const PageRecord&);
 bool update(HWND, bool automatic);
 
-constexpr wchar_t windowClass[] = L"SummitBrowserWindow";
 constexpr UINT closePage = WM_APP + 1;
 constexpr UINT refreshPage = WM_APP + 2;
 enum Command : unsigned {

@@ -1,6 +1,7 @@
 // This stable, per-user launcher uses only Windows APIs. The installed
 // runtimes are in the versioned directory alongside the actual browser.
-#include <windows.h>
+#include "Instance.h"
+#include <shellapi.h>
 
 namespace {
 constexpr DWORD capacity = 32768;
@@ -51,6 +52,20 @@ bool launch()
 
 extern "C" __declspec(noreturn) void WINAPI SummitLaunch()
 {
+    // Avoid starting another copy of the engine just to pass a link to
+    // an open window. The browser still handles simultaneous cold starts.
+    using namespace summit::win;
+    if (HANDLE running = OpenMutexW(SYNCHRONIZE, FALSE, browserMutex)) {
+        CloseHandle(running);
+        if (HWND window = FindWindowW(windowClass, nullptr)) {
+            int count = 0;
+            if (auto args = CommandLineToArgvW(GetCommandLineW(), &count)) {
+                bool sent = forwardLaunch(window, count == 2 ? args[1] : L"");
+                LocalFree(args);
+                ExitProcess(sent ? 0 : 1);
+            }
+        }
+    }
     if (launch()) ExitProcess(0);
     MessageBoxW(nullptr, L"Summit could not start. Run the installer again to repair this copy.",
         L"Summit", MB_ICONERROR);

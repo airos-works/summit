@@ -80,6 +80,7 @@ try {
     foreach ($i in 1..2) {
         $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $url = "$server/startup.html?run=$run&iteration=$i&launched=$start&smoke=1"
+        if ($i -eq 2) { $url += '&waitForLink=1' }
         Start-Process "$install\Summit.exe" -ArgumentList ('"' + $url + '"')
         $browser = $null
         for ($attempt = 0; !$browser -and $attempt -lt 100; ++$attempt) {
@@ -91,6 +92,22 @@ try {
         # Keep the process handle open so Windows PowerShell can read the
         # exit code after this child of the launcher has gone away.
         $null = $browser.Handle
+        if ($i -eq 2) {
+            # Open a link through the stable launcher while the browser is
+            # already running. The new tab must see the first tab's storage.
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 300 -and !$browser.HasExited; ++$attempt) {
+                if (Select-String -Path $log -Pattern '"index": 2,' -Quiet) { $ready = $true; break }
+                Start-Sleep -Milliseconds 100
+            }
+            if (!$ready) { throw 'The running browser did not report its second launch.' }
+            $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $url = "$server/startup.html?run=$run&iteration=3&launched=$start&smoke=1"
+            $link = Start-Process "$install\Summit.exe" -ArgumentList ('"' + $url + '"') -PassThru
+            if (!$link.WaitForExit(10000) -or $link.ExitCode -ne 0 -or $browser.HasExited) {
+                throw 'The launcher failed to pass a link to the running browser.'
+            }
+        }
         if (!$browser.WaitForExit(45000) -or $browser.ExitCode -ne 0) {
             Get-Process -Name 'Summit*','WebKit*' -ErrorAction SilentlyContinue | Format-Table Id,Name,MainWindowTitle | Out-Host
             throw "Launch $i failed to render or close."
@@ -102,6 +119,12 @@ try {
         if ($result.value.video -ne $expected) { throw "Video check failed ($expected) $($result.value.failure)" }
         $summary += "| Launch $i to second animation frame | $($result.value.frames) ms |"
         "Launch $i rendered in $($result.value.frames) ms and played H.264 ($expected)."
+        if ($i -eq 2) {
+            $linked = Get-Content $log | ConvertFrom-Json |
+                Where-Object { $_.run -eq $run -and $_.test -eq 'launch' -and $_.value.index -eq 3 }
+            if (!$linked) { throw 'The forwarded link did not render.' }
+            $summary += "| External link to second animation frame | $($linked.value.frames) ms |"
+        }
     }
 } finally {
     $env:PATH = $path
