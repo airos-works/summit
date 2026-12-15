@@ -122,8 +122,9 @@ and attempt. Each build performs these steps.
 5. On a GitHub-hosted Windows runner, verify the checksum, install the
    artifact and run the native tests against the installed DLLs. Launch
    Summit twice on a loopback page that checks layout, canvas, WebAssembly
-   and persistence across restarts with software graphics. Uninstall and
-   check that the profile is unchanged.
+   and persistence across restarts with software graphics. Play the same
+   H.264 clip as a file and via Media Source and sample the decoded colour
+   with canvas. Uninstall and check that the profile is unchanged.
 6. On main, download the same tested artifact on the build server,
    sign SHA256SUMS and check it against the browser's public
    keys before publishing the rolling **latest-windows** release. CI
@@ -192,6 +193,15 @@ Python 3 on the path. In PowerShell run
 `./tests/windows/Install.ps1 -BuildDirectory C:\build -Version 0.1.0.1`,
 substituting the build's actual path and version. The test leaves its user
 profile in place and refuses to replace an existing installation or profile.
+
+The installation test includes a one-second solid red clip with no
+audio. To regenerate it from the repository root, run
+
+```sh
+ffmpeg -f lavfi -i color=red:size=160x90:rate=10 -t 1 -an -pix_fmt yuv420p \
+  -c:v libx264 -threads 1 -g 5 -profile:v baseline -level 3.0 \
+  -movflags +empty_moov+default_base_moof+frag_keyframe tests/windows/red.mp4
+```
 
 Generate short synthetic clips with an FFmpeg installation that includes
 x264, x265, VP9 and AV1 encoders. The test server binds to loopback and

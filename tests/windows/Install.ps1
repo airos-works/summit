@@ -74,7 +74,9 @@ try {
         $result = Get-Content $log | ConvertFrom-Json |
             Where-Object { $_.run -eq $run -and $_.test -eq 'launch' -and $_.value.index -eq $i }
         if (!$result) { throw "Missing page result for launch $i." }
-        "Launch $i rendered in $($result.value.frames) ms."
+        $expected = if ($i -eq 1) { 'file' } else { 'mse' }
+        if ($result.value.video -ne $expected) { throw "Video check failed ($expected) $($result.value.failure)" }
+        "Launch $i rendered in $($result.value.frames) ms and played H.264 ($expected)."
     }
 } finally {
     $env:PATH = $path

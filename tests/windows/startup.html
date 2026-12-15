@@ -11,7 +11,34 @@ const start = Number(query.get('launched')), loaded = Date.now() - start;
 const title = 'Summit startup ' + run + ' ' + index;
 const smoke = query.has('smoke');
 if (!smoke) document.title = title;
-requestAnimationFrame(() => requestAnimationFrame(() => {
+
+async function checkVideo(useMediaSource) {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    document.body.append(video);
+    const once = (target, type) => new Promise(resolve => target.addEventListener(type, resolve, {once:true}));
+    const ended = once(video, 'ended');
+    if (useMediaSource) {
+        const media = new MediaSource();
+        video.src = URL.createObjectURL(media);
+        await once(media, 'sourceopen');
+        const source = media.addSourceBuffer('video/mp4; codecs="avc1.42c01e"');
+        source.appendBuffer(await (await fetch('red.mp4')).arrayBuffer());
+        await once(source, 'updateend');
+        media.endOfStream();
+    } else video.src = 'red.mp4';
+    await video.play();
+    await ended;
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.drawImage(video, 0, 0, 1, 1);
+    const [r,g,b] = canvas.getImageData(0, 0, 1, 1).data;
+    if (video.videoWidth !== 160 || video.videoHeight !== 90 || r < 220 || g > 25 || b > 25)
+        throw Error('Wrong decoded video size or colour');
+    return useMediaSource ? 'mse' : 'file';
+}
+
+requestAnimationFrame(() => requestAnimationFrame(async () => {
     const frames = Date.now() - start;
     const value = {index, loaded, frames};
     if (smoke) {
@@ -28,6 +55,12 @@ requestAnimationFrame(() => requestAnimationFrame(() => {
         }
         localStorage.setItem(run, String(index));
         document.title = title;
+        try {
+            value.video = await Promise.race([checkVideo(index === 2), new Promise((_, reject) =>
+                setTimeout(() => reject(Error('Video timeout')), 15000))]);
+        } catch (error) {
+            value.failure = String(error);
+        }
     }
     document.querySelector('p').textContent = 'Ready in ' + frames + ' ms';
     fetch('/result', {method:'POST', body:JSON.stringify({run, test:'launch', value})}).then(response => {
