@@ -100072,10 +100072,10 @@ index 0000000000000000000000000000000000000000..de87da3050935c21365e9cf23bf47cf5
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/haiku/PasteboardHaiku.cpp b/Source/WebCore/platform/haiku/PasteboardHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d40c251dd4e112600de7ebfe834ec889458ff7f9
+index 0000000000000000000000000000000000000000..17f8bf0b9c795d4bc350faf137ac7827024ffe18
 --- /dev/null
 +++ b/Source/WebCore/platform/haiku/PasteboardHaiku.cpp
-@@ -0,0 +1,715 @@
+@@ -0,0 +1,732 @@
 +/*
 + * Copyright (C) 2006 Zack Rusin <zack@kde.org>
 + * Copyright (C) 2007 Ryan Leavengood <leavengood@gmail.com>
@@ -100134,7 +100134,6 @@ index 0000000000000000000000000000000000000000..d40c251dd4e112600de7ebfe834ec889
 +#include <DataIO.h>
 +#include <Message.h>
 +#include <String.h>
-+#include <TranslationUtils.h>
 +#include <TranslatorFormats.h>
 +#include <TranslatorRoster.h>
 +#include <wtf/text/CString.h>
@@ -100302,10 +100301,28 @@ index 0000000000000000000000000000000000000000..d40c251dd4e112600de7ebfe834ec889
 +static RefPtr<SharedBuffer> bitmapForPNG(std::span<const uint8_t> png)
 +{
 +    BMemoryIO input(png.data(), png.size());
-+    std::unique_ptr<BBitmap> bitmap { BTranslationUtils::GetBitmap(&input) };
-+    if (!bitmap || bitmap->InitCheck() != B_OK)
++    // Older air/OS icon translators also claim small PNGs, with higher
++    // priority, and rescale them to a square icon (summit#516). A format
++    // hint alone still lets them win. Select a PNG translator explicitly.
++    auto* roster = BTranslatorRoster::Default();
++    translator_info* matches = nullptr;
++    int32 count = 0;
++    if (!roster || roster->GetTranslators(&input, nullptr, &matches, &count, B_PNG_FORMAT, nullptr, B_TRANSLATOR_BITMAP) != B_OK)
 +        return nullptr;
-+    return packBitmap(*bitmap);
++    std::unique_ptr<translator_info[]> translators(matches);
++    for (int32 i = 0; i < count; ++i) {
++        if (translators[i].type != B_PNG_FORMAT)
++            continue;
++        BBitmapStream stream;
++        BBitmap* detached = nullptr;
++        if (roster->Translate(&input, &translators[i], nullptr, &stream, B_TRANSLATOR_BITMAP) != B_OK
++            || stream.DetachBitmap(&detached) != B_OK)
++            continue;
++        std::unique_ptr<BBitmap> bitmap(detached);
++        if (bitmap && bitmap->InitCheck() == B_OK)
++            return packBitmap(*bitmap);
++    }
++    return nullptr;
 +}
 +
 +static RefPtr<SharedBuffer> encodePNG(BBitmap* bitmap)

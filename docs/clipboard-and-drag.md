@@ -146,6 +146,36 @@ choosing it gave the text; a private window copied and pasted rich text; the
 its offscreen document. Every clipboard request in the log came through the
 UI process and no web process crashed (its `be_clipboard` is null).
 
+### PNG dimensions in the native clipboard (#516)
+
+Older air/OS builds let the HVIF icon translator identify small PNGs.
+It outranked the PNG translator and rendered a 64×48 image as a 64×64
+icon. The air/OS [translator fix](https://github.com/airos-works/haiku/commit/649617b2e016e78399197fcc4034b32d3574bf7a)
+requires the HVIF signature. The PNG icon support that caused this was
+specific to air/OS. Upstream Haiku's `BIconUtils::GetVectorIcon` reads
+vector icon formats only.
+
+For older installations, `bitmapForPNG` in `PasteboardHaiku.cpp` asks the
+Translation Kit for the matching translators and selects a PNG decoder.
+A format hint alone still lets the icon translator win. If no PNG decoder
+succeeds, the original PNG remains available on the clipboard.
+
+Open `tests/fixtures/clipboard.html` in Summit, click **write(image)** and
+run the following on air/OS before copying anything else.
+
+```sh
+g++ -std=c++17 tests/ClipboardBitmapTests.cpp -o /tmp/check-clipboard -ltranslation -lbe
+/tmp/check-clipboard
+```
+
+The check reports the system's default translation separately and tests
+the dimensions and every pixel of the clipboard archive. In x86_64 QEMU
+the older HVIF translator reproduced the square bitmap before the change.
+With both old and current translators the archive now matches the 64×48
+fixture, and pasting back into the page preserves the PNG. Additional
+32×79, 129×15, 64×64, 1×17 and 301×259 canvases retained their dimensions
+and last pixel with both translator versions.
+
 ## Native page drags (#90)
 
 The Haiku drag client now starts a native drag for HTML draggable elements,
