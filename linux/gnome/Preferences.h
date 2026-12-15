@@ -27,6 +27,8 @@ void AddPasswordsGroup(AdwPreferencesPage*);
 void AddAutoFillGroup(AdwPreferencesPage*);
 // Preferences › Privacy › Tor: bridges for Tor windows (#556, #332).
 void AddTorGroup(AdwPreferencesPage*);
+// The requests Summit makes by itself (#417), as air/OS's Privacy lists them.
+void AddOwnConnectionsGroup(AdwPreferencesPage*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);
 void AddNetworkPage(AdwPreferencesDialog*);
 void AddUpdateCheckRow(AdwPreferencesGroup*);

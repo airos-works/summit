@@ -684,6 +684,7 @@ void ShowPreferences(GtkApplication* application)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(compatibility), agent);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(compatibility));
+    summit::gnome::AddOwnConnectionsGroup(ADW_PREFERENCES_PAGE(privacy));
     adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(privacy));
     summit::gnome::AddSitePermissionsPage(ADW_PREFERENCES_DIALOG(dialog));
     summit::gnome::AddNetworkPage(ADW_PREFERENCES_DIALOG(dialog));

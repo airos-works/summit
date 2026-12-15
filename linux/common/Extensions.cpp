@@ -3216,6 +3216,20 @@ void Extensions::setAllowedInPrivate(const std::string& identifier, bool allowed
     refreshActions();
 }
 
+void Extensions::setAutoUpdate(const std::string& identifier, bool automatic)
+{
+    auto* extension = findInstalled(identifier);
+    if (!fReady || !extension || extension->entry.autoUpdate == automatic)
+        return;
+    std::string error;
+    if (!fCatalog->Modify(identifier, [automatic](summit::InstalledExtension& entry) { entry.autoUpdate = automatic; }, error)) {
+        setStatus(extension->name + ": " + error);
+        return;
+    }
+    extension->entry.autoUpdate = automatic;
+    notifyChanged();
+}
+
 // ---------------------------------------------------------------- tabs, sessions, downloads
 
 void Extensions::tabPinnedChanged(Tab&)

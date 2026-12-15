@@ -418,6 +418,11 @@ void BrowserWindow::showExtensions()
     // Whether the chosen extension runs in private windows.
     auto* inPrivate = new QCheckBox(QStringLiteral("Run in private windows"), dialog);
     inPrivate->setEnabled(false);
+    // Whether new versions from its store install by themselves (as air/OS's);
+    // one added from a file has no store.
+    auto* autoUpdate = new QCheckBox(QStringLiteral("Update automatically"), dialog);
+    autoUpdate->setToolTip(QStringLiteral("Install new versions from its store as they come out. Versions that ask for more access wait for you."));
+    autoUpdate->setEnabled(false);
     // A newer version that asks for more access waits for Update (#481).
     auto* update = new QPushButton(QStringLiteral("Update"), dialog);
     update->setEnabled(false);
@@ -426,11 +431,15 @@ void BrowserWindow::showExtensions()
     row->addWidget(add);
     row->addWidget(remove);
     row->addWidget(update);
-    row->addWidget(turnedOn);
-    row->addWidget(inPrivate);
     row->addStretch(1);
     row->addWidget(check);
     layout->addLayout(row);
+    auto* switches = new QHBoxLayout;
+    switches->addWidget(turnedOn);
+    switches->addWidget(inPrivate);
+    switches->addWidget(autoUpdate);
+    switches->addStretch(1);
+    layout->addLayout(switches);
 
     auto* siteBox = new QGroupBox(QStringLiteral("Site access"), dialog);
     siteBox->setObjectName(QStringLiteral("siteAccess"));
@@ -481,7 +490,7 @@ void BrowserWindow::showExtensions()
         m_model->newTab(link.toStdString(), true);
         dialog->close();
     });
-    connect(m_extensionsList, &QListWidget::currentItemChanged, remove, [remove, inPrivate, turnedOn, update, dialog](QListWidgetItem* item) {
+    connect(m_extensionsList, &QListWidget::currentItemChanged, remove, [remove, inPrivate, turnedOn, autoUpdate, update, dialog](QListWidgetItem* item) {
         bool chosen = item && !item->data(Qt::UserRole).toString().isEmpty();
         remove->setEnabled(chosen);
         turnedOn->setEnabled(chosen);
@@ -490,6 +499,13 @@ void BrowserWindow::showExtensions()
             turnedOn->setChecked(chosen && item->data(Qt::UserRole + 4).toBool());
         }
         inPrivate->setEnabled(chosen && !item->data(Qt::UserRole + 3).toBool());
+        {
+            // Role 6: it came from a store; role 5: it updates by itself.
+            const bool fromStore = chosen && item->data(Qt::UserRole + 6).toBool();
+            autoUpdate->setEnabled(fromStore);
+            QSignalBlocker blocker(autoUpdate);
+            autoUpdate->setChecked(fromStore && item->data(Qt::UserRole + 5).toBool());
+        }
         std::string identifier = chosen ? item->data(Qt::UserRole).toString().toStdString() : std::string();
         update->setEnabled(chosen && browser().extensions().waitingUpdate(identifier));
         FillSiteAccess(dialog, identifier);
@@ -536,6 +552,11 @@ void BrowserWindow::showExtensions()
     connect(turnedOn, &QCheckBox::toggled, this, [this, chosen](bool on) {
         if (auto identifier = chosen(); !identifier.empty())
             QTimer::singleShot(0, this, [identifier, on] { browser().extensions().setEnabledByPerson(identifier, on); });
+    });
+    connect(autoUpdate, &QCheckBox::toggled, this, [this, chosen](bool automatic) {
+        // Later: the list is rebuilt when the extension changes.
+        if (auto identifier = chosen(); !identifier.empty())
+            QTimer::singleShot(0, this, [identifier, automatic] { browser().extensions().setAutoUpdate(identifier, automatic); });
     });
     connect(inPrivate, &QCheckBox::toggled, this, [this](bool allowed) {
         auto* item = m_extensionsList ? m_extensionsList->currentItem() : nullptr;
@@ -675,6 +696,8 @@ void BrowserWindow::fillExtensionsList()
         item->setData(Qt::UserRole + 2, extension.entry.allowPrivateBrowsing);
         item->setData(Qt::UserRole + 3, extension.entry.restrictPrivateBrowsing.value_or(false));
         item->setData(Qt::UserRole + 4, extension.entry.enabled);
+        item->setData(Qt::UserRole + 5, extension.entry.autoUpdate);
+        item->setData(Qt::UserRole + 6, !extension.entry.source.empty());
         if (!current.isEmpty() && current == qt(extension.identifier))
             m_extensionsList->setCurrentItem(item);
     }

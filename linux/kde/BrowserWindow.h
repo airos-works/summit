@@ -55,6 +55,8 @@ QGroupBox* passwordsGroup(QWidget* parent);
 QGroupBox* autoFillGroup(QWidget* parent);
 // Preferences › Privacy › Tor (#556).
 QGroupBox* torGroup(QWidget* parent);
+// The requests Summit makes by itself (#417), as air/OS's Privacy lists them.
+QGroupBox* ownConnectionsGroup(QWidget* parent);
 // Preferences › General › Profiles: open or delete one (#157).
 QGroupBox* profilesGroup(QWidget* parent);
 void showClearDataDialog(QWidget* parent);

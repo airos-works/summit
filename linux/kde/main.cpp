@@ -387,6 +387,7 @@ void showPreferences(QWidget* parent)
     privacyLayout->addWidget(summit::kde::passwordsGroup(privacyPage));
     privacyLayout->addWidget(summit::kde::autoFillGroup(privacyPage));
     privacyLayout->addWidget(summit::kde::torGroup(privacyPage));
+    privacyLayout->addWidget(summit::kde::ownConnectionsGroup(privacyPage));
     privacyLayout->addStretch();
     layout->addStretch();
     tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));

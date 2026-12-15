@@ -3,6 +3,7 @@
 // (#481) and Clear History and Website Data.
 #include "BrowserWindow.h"
 #include "common/Fingerprint.h"
+#include "common/OwnConnections.h"
 #include "common/Passkeys.h"
 #include "common/Passwords.h"
 #include "common/Secrets.h"
@@ -567,6 +568,41 @@ QGroupBox* profilesGroup(QWidget* parent)
             QMessageBox::warning(group, QStringLiteral("Delete Profile"), qt(error));
         fill();
     });
+    return group;
+}
+
+// Preferences › Privacy › Summit's Own Connections (#417), as air/OS's.
+QGroupBox* ownConnectionsGroup(QWidget* parent)
+{
+    auto* group = new QGroupBox(QStringLiteral("Summit's Own Connections"), parent);
+    auto* layout = new QVBoxLayout(group);
+    auto* hint = new QLabel(QStringLiteral("Requests Summit makes by itself, not for a page you opened. None carries an "
+        "install id or usage data; all use a generic user agent and your proxy."), group);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    QString html;
+    for (const auto& connection : summit::desktop::OwnConnections()) {
+        html += QStringLiteral("<p><b>%1</b><br>To: %2<br>When: %3<br>Turned off by: %4</p>")
+                    .arg(QString::fromUtf8(connection.name).toHtmlEscaped(), QString::fromUtf8(connection.destination).toHtmlEscaped(),
+                        QString::fromUtf8(connection.when).toHtmlEscaped(), QString::fromUtf8(connection.control).toHtmlEscaped());
+    }
+    auto* list = new QLabel(html, group);
+    list->setObjectName(QStringLiteral("ownConnections"));
+    list->setTextFormat(Qt::RichText);
+    list->setWordWrap(true);
+    list->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    list->setVisible(false);
+    auto* show = new QPushButton(QStringLiteral("Show What Summit Connects To"), group);
+    show->setCheckable(true);
+    QObject::connect(show, &QPushButton::toggled, list, [list, show](bool on) {
+        list->setVisible(on);
+        show->setText(on ? QStringLiteral("Hide the List") : QStringLiteral("Show What Summit Connects To"));
+    });
+    auto* row = new QHBoxLayout;
+    row->addWidget(show);
+    row->addStretch(1);
+    layout->addLayout(row);
+    layout->addWidget(list);
     return group;
 }
 

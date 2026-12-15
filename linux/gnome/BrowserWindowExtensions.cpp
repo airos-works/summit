@@ -778,6 +778,23 @@ void BrowserWindow::fillExtensionsList()
             }, new std::pair<std::string, bool>(identifier, allowed));
         }), nullptr);
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(fExtensionsGroup), privateRow);
+        // Whether new versions from its store install by themselves (as
+        // air/OS's); one added from a file has no store.
+        auto* updateSwitch = adw_switch_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(updateSwitch), "Update automatically");
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(updateSwitch), extension.entry.source.empty()
+            ? "Added from a file: there is no store to update it from."
+            : "Versions that ask for more access wait for you.");
+        adw_switch_row_set_active(ADW_SWITCH_ROW(updateSwitch), extension.entry.autoUpdate && !extension.entry.source.empty());
+        gtk_widget_set_sensitive(updateSwitch, !extension.entry.source.empty());
+        SetIdentifier(updateSwitch, extension.identifier);
+        g_signal_connect(updateSwitch, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+            std::string identifier = Identifier(row);
+            bool automatic = adw_switch_row_get_active(row);
+            // Later: the list is rebuilt when the extension changes.
+            Later([identifier, automatic] { browser().extensions().setAutoUpdate(identifier, automatic); });
+        }), nullptr);
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(fExtensionsGroup), updateSwitch);
         // A newer version that asks for more access waits for Update (#481).
         if (auto* waiting = extensions.waitingUpdate(extension.identifier)) {
             auto* updateRow = adw_action_row_new();

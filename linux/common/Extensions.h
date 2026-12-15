@@ -114,6 +114,10 @@ public:
     // (#447) and turned on again by the person stays on, as on air/OS.
     void setEnabledByPerson(const std::string& identifier, bool enabled);
     void setAllowedInPrivate(const std::string& identifier, bool allowed);
+    // Whether a store extension installs its new versions by itself (the
+    // list's "Update automatically", as air/OS's): off, it is updated only
+    // by Check for Updates. One added from a file has no store to ask.
+    void setAutoUpdate(const std::string& identifier, bool automatic);
 
     const ExtensionTheme& defaultTheme() const { return fDefaultTheme; }
     const std::vector<Installed>& installed() const { return fInstalled; }

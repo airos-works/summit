@@ -7,6 +7,7 @@
 
 #include "common/Browser.h"
 #include "common/Fingerprint.h"
+#include "common/OwnConnections.h"
 #include "common/Passkeys.h"
 #include "common/Passwords.h"
 #include "common/Secrets.h"
@@ -1316,6 +1317,31 @@ void AddTorGroup(AdwPreferencesPage* page)
         : tor + (transport.empty() ? " (no lyrebird or obfs4proxy: bridges with a transport need one)" : ", transports: " + transport);
     adw_action_row_set_subtitle(ADW_ACTION_ROW(program), where.c_str());
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), program);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+}
+
+void AddOwnConnectionsGroup(AdwPreferencesPage* page)
+{
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Summit's Own Connections");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group), "Requests Summit makes by itself, not for a page "
+        "you opened. None carries an install id or usage data; all use a generic user agent and your proxy.");
+    auto* expander = adw_expander_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(expander), "What Summit connects to");
+    for (const auto& connection : summit::desktop::OwnConnections()) {
+        auto* row = adw_action_row_new();
+        gchar* title = g_markup_escape_text(connection.name, -1);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        g_free(title);
+        const std::string text = std::string("To: ") + connection.destination + "\nWhen: " + connection.when
+            + "\nTurned off by: " + connection.control;
+        gchar* subtitle = g_markup_escape_text(text.c_str(), -1);
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
+        g_free(subtitle);
+        adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(row), 0);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), row);
+    }
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), expander);
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 }
 

@@ -523,6 +523,13 @@ certificate exceptions and bounce tracking protection.
   addresses all protected; the font check reported the installed DejaVu
   families with the mirror's engine, which predates the Linux font filter
   (35603edf, #568).
+- **Summit's own connections** (#417): Preferences › Privacy ends with the
+  requests Summit makes by itself, as air/OS's list them: where each goes,
+  when, and what turns it off (`linux/common/OwnConnections.h`, air/OS's
+  `core/OwnConnections.h` with the Linux differences). The update check
+  only asks GitHub, there is no captive portal check, and sites' location
+  requests go to the system's location service (GeoClue), not to a server
+  of Summit's.
 
 ## History, bookmarks, the reading list and tabs
 
@@ -1408,7 +1415,10 @@ messages.
   keeps its storage and grants). A version asking for more access waits: a
   desktop notification says so, and the extension list offers *Update*, which
   installs it with its new access. The Extensions dialog's *Check for Updates*
-  looks now.
+  looks now. Each store extension has *Update automatically* (as air/OS's
+  Extensions window; `auto_update` in the catalog): off, only *Check for
+  Updates* updates it. One added from a file has no store, and the switch is
+  off and greyed out.
 - Extensions can open a readable article with `tabs.toggleReaderMode`.
   GNOME and KDE use the same article extraction and sanitization as air/OS.
   Toggling again returns to the original page.
