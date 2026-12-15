@@ -151,17 +151,17 @@ and attempt. Each build performs these steps.
    for incremental rebuilds. The engine lock is released before packaging.
 4. Build the native shell, launcher, updater, rclone helper and diagnostics.
    Stage the transitive x64 DLL imports, WebKit resources, filter lists
-   and notices. A missing non-system DLL fails the build. NSIS creates
-   one compressed offline installer.
+   and notices. A missing non-system DLL or writable ICU data section
+   fails the build. NSIS creates one compressed offline installer.
 5. On a GitHub-hosted Windows runner, verify the checksum, install the
    artifact and run the native tests against the installed DLLs. Exercise
    the installed sync helper on a disposable loopback WebDAV server. Launch
-   Summit twice on a loopback page that checks layout, canvas, WebAssembly
-   and persistence across restarts with software graphics. Play the same
-   H.264 clip as a file and via Media Source and sample the decoded colour
-   with canvas. Pass a third link through the launcher to the open
-   browser and check that it sees the existing tab's storage. Uninstall
-   and check that the profile is unchanged.
+   Summit twice on a loopback page that checks layout, canvas, WebAssembly,
+   locale data and persistence across restarts with software graphics.
+   Play the same H.264 clip as a file and via Media Source and sample
+   the decoded colour with canvas. Pass a third link through the launcher
+   to the open browser and check that it sees the existing tab's storage.
+   Uninstall and check that the profile is unchanged.
    Each successful Windows test job reports download and installation
    sizes, Setup duration, both launch times to the second animation
    frame, the time to open a link in the running browser, and scaling
@@ -402,6 +402,20 @@ reports milliseconds from launch to inline script execution (`loaded`) and
 to the second animation frame (`frames`). This includes the local HTTP
 request. It does not measure when pixels reached the display. The PowerShell
 table sums working sets across processes, including shared pages in each.
+For a multi-tab sample, run `./Startup.ps1 -Samples 3 -Tabs 8`. Each run
+starts Summit once, opens seven more links in that process and waits
+for each tab's second animation frame before moving on. The server
+numbers these pages consecutively, so iterations 1, 9 and 17 include
+startup. `PrivateMiB` sums private commit across the browser and WebKit
+processes. It includes memory Windows has promised but may never have
+to page in.
+
+When testing display scaling, leave a normal window near the bottom
+right of the desktop. Switch between 100% and 125% in Windows Display
+settings and restore the session. Check that the window controls and
+the bottom of the page are accessible. Repeat in F11 mode. The viewport
+should fill the screen at each scale, and a click on a button near the
+edge of the page should still reach that button.
 
 To test the decoder separately, copy the **DecoderBench.exe** built in
 `$SUMMIT_WINDOWS_ROOT/app` to a test directory with the staged DLLs and clips.
@@ -545,3 +559,18 @@ compact heap change, private commit at WebKit context creation fell from
 (about 39 MiB and 43 MiB respectively). These are single-process startup
 measurements. A loaded browser has several processes and also allocates
 memory for page content, graphics and decoded media.
+
+The ICU data DLL contains about 30 MiB of constant locale data. Marking
+its data section read-only avoids a private commitment for this table
+in each process. To isolate that change, we ran the same browser from
+the same folder in QEMU, replacing only `icudt77.dll`. The two copies of
+the locale table had identical SHA-256 hashes. These are medians in MiB
+from three runs of the eight-tab test above, with ten processes per run.
+
+| Guest | Private commit before | Private commit after | Summed working sets before | Summed working sets after |
+| --- | ---: | ---: | ---: | ---: |
+| Windows 10 | 1,175 | 861 | 783 | 783 |
+| Windows 11 | 1,195 | 892 | 819 | 819 |
+
+The benefit is a lower charge against the system commit limit. The
+physical working sets barely changed.

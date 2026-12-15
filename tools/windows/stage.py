@@ -49,6 +49,12 @@ def stage(root, dest, commit):
         pe = subprocess.check_output(["llvm-readobj-20", "--coff-imports", "--coff-exports", binary], text=True)
         if "Format: COFF-x86-64" not in pe:
             raise SystemExit(f"Wrong architecture: {binary}")
+        # This DLL contains only constant data. A writable section costs
+        # every WebKit process about 30 MiB of private commit on Windows.
+        if re.fullmatch(r"icudt\d+\.dll", binary.name, re.I):
+            sections = subprocess.check_output(["llvm-readobj-20", "--sections", binary], text=True)
+            if "IMAGE_SCN_MEM_WRITE" in sections:
+                raise SystemExit(f"Writable ICU data in {binary.name}. Check the ICU linker options.")
         if binary != launcher:
             shutil.copy2(binary, dest)
         # Check the export table in the actual DLL. A port can build a

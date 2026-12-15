@@ -2443,25 +2443,30 @@ index b0ce3c7e07..9f03d5dd06 100644
  
 diff --git a/WebKitLibraries/toolchains/SummitICU.cmake b/WebKitLibraries/toolchains/SummitICU.cmake
 new file mode 100644
-index 0000000000..542ed99c5f
+index 0000000000..6d0c7cf565
 --- /dev/null
 +++ b/WebKitLibraries/toolchains/SummitICU.cmake
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,9 @@
 +# The data-only DLL uses an assembler object with no .drectve section.
 +# The import library built against stubdata expects this exact data export.
-+# Restrict the option to the data target, never the native ICU host tools.
++# ICU generates the table in a .rodata section without COFF flags. Clang
++# gives that section write access by default, charging every process for
++# a private copy of the entire data file. Only icudt links that object.
 +if (WIN32)
 +    add_link_options("$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,icudt>:/EXPORT:icudt77_dat,DATA>")
++    add_link_options("$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,icudt>:/SECTION:.rodata,R>")
 +endif ()
 diff --git a/WebKitLibraries/triplets/x64-windows-webkit.cmake b/WebKitLibraries/triplets/x64-windows-webkit.cmake
-index 2b7d6b778a..0dd84f5fcf 100644
+index 2b7d6b778a..4d1a1672f4 100644
 --- a/WebKitLibraries/triplets/x64-windows-webkit.cmake
 +++ b/WebKitLibraries/triplets/x64-windows-webkit.cmake
-@@ -47,4 +47,11 @@ if (CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+@@ -47,4 +47,13 @@ if (CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
      find_program(HOST_NINJA_EXECUTABLE NAMES ninja ninja-build REQUIRED)
      set(VCPKG_CMAKE_CONFIGURE_OPTIONS -DCMAKE_MAKE_PROGRAM=${HOST_NINJA_EXECUTABLE} -DCMAKE_AR=/usr/bin/llvm-lib-20 -DCMAKE_LINKER=/usr/bin/lld-link-20 -DCMAKE_MT=/usr/bin/llvm-mt-20 -DCMAKE_RC_COMPILER=/usr/bin/llvm-rc-20 "-DCMAKE_RC_FLAGS=-I ${CRT_INC} -I ${SDK_INC}/ucrt -I ${SDK_INC}/um -I ${SDK_INC}/shared")
 +    if (PORT STREQUAL "icu")
-+        list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS "-DCMAKE_PROJECT_INCLUDE=${CMAKE_CURRENT_LIST_DIR}/../toolchains/SummitICU.cmake")
++        set(icu_options "${CMAKE_CURRENT_LIST_DIR}/../toolchains/SummitICU.cmake")
++        list(APPEND VCPKG_HASH_ADDITIONAL_FILES "${icu_options}")
++        list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS "-DCMAKE_PROJECT_INCLUDE=${icu_options}")
 +    endif ()
 +    # aom.pc lists -lm as a private dependency. MSVC has math in the CRT.
 +    if (PORT STREQUAL "libavif")

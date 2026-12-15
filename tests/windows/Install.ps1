@@ -139,7 +139,7 @@ try {
         if (!$result) { throw "Missing page result for launch $i." }
         $expected = if ($i -eq 1) { 'file' } else { 'mse' }
         if ($result.value.video -ne $expected -or ($i -eq 1 -and $result.value.audio -ne 'flac')) {
-            throw "Media check failed ($expected) $($result.value.failure)"
+            throw "Locale or media check failed ($expected) $($result.value.failure)"
         }
         $summary += "| Launch $i to second animation frame | $($result.value.frames) ms |"
         "Launch $i rendered in $($result.value.frames) ms and played H.264 ($expected)."

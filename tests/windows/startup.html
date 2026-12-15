@@ -10,7 +10,16 @@ const run = query.get('run'), index = Number(query.get('iteration'));
 const start = Number(query.get('launched')), loaded = Date.now() - start;
 const title = 'Summit startup ' + run + ' ' + index;
 const smoke = query.has('smoke');
-if (!smoke) document.title = title;
+
+// Exercise several independent ICU tables from the installed data DLL.
+function checkLocales() {
+    if (new Intl.Collator('sv').compare('ä', 'z') <= 0
+        || new Intl.NumberFormat('de').format(12345.6) !== '12.345,6'
+        || new Intl.PluralRules('ar').select(2) !== 'two'
+        || new Intl.DateTimeFormat('en-GB', {timeZone:'Australia/Hobart', hour:'2-digit',
+            minute:'2-digit', hourCycle:'h23'}).format(Date.UTC(2025, 0, 2)) !== '11:00')
+        throw Error('Language or time zone data missing');
+}
 
 async function checkAudio() {
     // Windows may map the suffix to audio/x-flac before the server
@@ -65,7 +74,8 @@ async function checkVideo(useMediaSource) {
 requestAnimationFrame(() => requestAnimationFrame(async () => {
     const frames = Date.now() - start;
     const value = {index, loaded, frames};
-    if (smoke) {
+    if (!smoke) document.title = title;
+    else {
         // Report success only after a real render and a storage check.
         const canvas = document.createElement('canvas').getContext('2d');
         canvas.fillStyle = '#123456';
@@ -81,6 +91,7 @@ requestAnimationFrame(() => requestAnimationFrame(async () => {
         document.title = title;
         if (index <= 2) {
             try {
+                checkLocales();
                 const media = Promise.all([checkVideo(index === 2), index === 1 ? checkAudio() : null]);
                 [value.video, value.audio] = await Promise.race([media, new Promise((_, reject) =>
                     setTimeout(() => reject(Error('Media timeout')), 15000))]);
