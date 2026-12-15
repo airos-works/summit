@@ -242,6 +242,16 @@ MediaSource open for 4.2 seconds after appending data. It checks
 that the browser does not report a network stall while the page
 controls when to append the next segment.
 
+To check sustained playback while segments arrive, use
+`?run=stream&stream=1&play=av1,mp4,webm&timing=1`. The page fetches
+another segment when at most 21 seconds remain buffered. Each clip
+plays for at least 105 seconds in Media Source sequence mode.
+Run this separately from the seek test.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl stream --stream --play av1,mp4,webm
+```
+
 To check GPU power and Back navigation, start Summit with just one
 playing tab at `http://10.0.2.2:18993/resume.html?run=resume`. It
 pauses, navigates away for 15 seconds and returns via Back. A

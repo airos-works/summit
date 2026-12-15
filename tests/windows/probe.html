@@ -27,9 +27,17 @@ function check(name, test) {
 }
 function once(target, event, limit = 10000) {
     return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(Error(event + ' timeout')), limit);
-        target.addEventListener(event, () => { clearTimeout(timer); resolve(); }, {once:true});
-        target.addEventListener('error', () => { clearTimeout(timer); reject(Error('error waiting for ' + event)); }, {once:true});
+        const controller = new AbortController();
+        const options = {signal:controller.signal};
+        const timer = setTimeout(() => done(Error(event + ' timeout')), limit);
+        function done(error) {
+            clearTimeout(timer);
+            controller.abort();
+            if (error) reject(error);
+            else resolve();
+        }
+        target.addEventListener(event, () => done(), options);
+        target.addEventListener('error', () => done(Error('error waiting for ' + event)), options);
     });
 }
 async function capabilities() {
@@ -180,9 +188,26 @@ function measureIntervals(name) {
         report(name + '-intervals', {animation:summary(animation), video:summary(media), fullscreen:dimensions});
     };
 }
+// Fetch successive segments during playback instead of giving the
+// decoder the whole stream at once. Sequence mode offsets the timestamps.
+async function streamSegments(media, source, file) {
+    for (let part = 1; part < 60; ++part) {
+        const end = source.buffered.end(source.buffered.length - 1);
+        if (end >= 105) {
+            media.endOfStream();
+            return;
+        }
+        while (end - video.currentTime > 21) await once(video, 'timeupdate');
+        const response = await fetch(file + '?part=' + part);
+        if (!response.ok) throw Error('Media segment ' + part + ' failed');
+        source.appendBuffer(await response.arrayBuffer());
+        await once(source, 'updateend');
+    }
+    throw Error('Stream did not reach 105 seconds');
+}
 async function play(name) {
     const [file,mime] = clips[name];
-    let url, stopMeasurement;
+    let url, stopMeasurement, stream;
     video.muted = !query.has('sound');
     try {
         if (mime) {
@@ -192,6 +217,10 @@ async function play(name) {
             video.src = url;
             await once(media,'sourceopen');
             const source = media.addSourceBuffer(mime);
+            if (query.has('stream') && ['mp4', 'av1', 'webm', 'hevc'].includes(name)) {
+                source.mode = 'sequence';
+                stream = () => streamSegments(media, source, file);
+            }
             const bytes = await (await fetch(file)).arrayBuffer();
             source.appendBuffer(bytes);
             await once(source,'updateend');
@@ -205,7 +234,7 @@ async function play(name) {
                 video.removeEventListener('stalled', onStall);
                 if (stalled) throw Error('False network stall on open MediaSource');
             }
-            media.endOfStream();
+            if (!stream) media.endOfStream();
         } else video.src = file;
         if (fullscreenVideo) {
             if (video.readyState < 2) await once(video, 'loadeddata', 20000);
@@ -215,12 +244,13 @@ async function play(name) {
             await once(full, 'click', 90000);
             full.disabled = true;
         }
-        const ended = once(video, 'ended', name === 'long' ? 62000 : 17000);
+        const ended = once(video, 'ended', stream ? 145000 : name === 'long' ? 62000 : 17000);
         const now = performance.now();
         const started = video.play().then(async () => {
             report(name + '-start', {...quality(), ms:performance.now()-now});
             if (query.has('timing') || name === 'long' || fullscreenVideo) stopMeasurement = measureIntervals(name);
-            if (query.has('seek') && video.duration > 2) {
+            if (stream) await stream();
+            else if (query.has('seek') && video.duration > 2) {
                 await once(video, 'timeupdate');
                 const target = video.duration * 0.6;
                 const seeked = once(video, 'seeked', 5000);
