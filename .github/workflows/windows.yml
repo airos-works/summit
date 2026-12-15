@@ -12,6 +12,10 @@ on:
       - 'linux/**'
       - 'tools/linux/**'
       - '.github/workflows/linux.yml'
+      # Manual ARM64 and Haiku VM build scripts don't affect Windows x64.
+      - 'engine/arm64/**'
+      - 'tools/pi/**'
+      - 'tools/haiku-vm/**'
       - 'legacy/**'
       - 'src/ui/**'
       - 'src/main.cpp'
