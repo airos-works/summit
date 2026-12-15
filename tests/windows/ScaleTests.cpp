@@ -56,7 +56,8 @@ static bool comparePlanes(SummitMedia::VideoPicture& picture, AVPixelFormat layo
     std::vector<uint8_t> original(width * height * 4), scratch;
     if (!picture.copyBGRA(original))
         return false;
-    for (auto [w, h] : { std::pair { 128, 72 }, { 127, 71 }, { 96, 54 }, { 95, 54 }, { 66, 37 }, { 46, 23 }, { 3, 2 }, { 2, 1 } }) {
+    for (auto [w, h] : { std::pair { 128, 72 }, { 127, 71 }, { 96, 54 }, { 95, 54 }, { 66, 37 },
+             { 64, 36 }, { 48, 27 }, { 46, 23 }, { 32, 18 }, { 21, 12 }, { 16, 9 }, { 3, 2 }, { 2, 1 } }) {
         std::vector<uint8_t> expected(w * h * 4), actual(expected.size());
         if (!downsample(original, width, height, expected, w, h)
             || !picture.downsample(actual, w, h, scratch) || expected != actual
@@ -134,7 +135,8 @@ int main(int argc, char** argv)
         if (downsample(edge, 4096, 7, narrow, 4095, 5))
             return 1;
         for (auto layout : { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_P010LE, AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_YUVJ420P }) {
-            if (!comparePlanes(picture, layout, 192, 108, false) || !comparePlanes(picture, layout, 193, 113, true))
+            if (!comparePlanes(picture, layout, 192, 108, false)
+                || !comparePlanes(picture, layout, 193, 113, true) || !comparePlanes(picture, layout, 189, 108, true))
                 return 1;
         }
         if (!compare(1920, 1080, 1280, 720, benchmark) || !compare(3840, 2160, 1920, 1080, benchmark)
@@ -151,6 +153,17 @@ int main(int argc, char** argv)
                     return 1;
             }
         }
+        // Integer reductions can land on a single pixel or exactly
+        // between four pixels. Include odd widths and non-exact inverses.
+        for (int step : { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 16, 31 }) {
+            for (int w : { 2, 3, 4, 7, 41, 64, 475 }) {
+                if (!compare(step * w, step, w, 1) || !compare(step * w, step * 3, w, 3))
+                    return 1;
+            }
+        }
+        if (!compare(3840, 2160, 1280, 720, benchmark) || !compare(3840, 2160, 960, 540, benchmark)
+            || !compare(3840, 2160, 640, 360) || !compare(1920, 1080, 384, 216))
+            return 1;
         for (int i = 3; i < 160; ++i) {
             if (!compare(i, 163 - i, (i - 1) / 2 * 2, 1 + i * 31 % (162 - i)))
                 return 1;

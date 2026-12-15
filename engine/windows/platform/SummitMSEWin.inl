@@ -418,11 +418,23 @@ private:
         if (transform.isRotateOrShear() || transform.a() <= 0 || transform.d() <= 0)
             return { };
         auto bounds = transform.mapRect(rect);
-        // Leave subpixel sampling to Skia. Keep each intermediate under 8 MiB.
-        if (!(bounds.width() >= 1 && bounds.height() >= 1 && bounds.area() <= 2 * 1024 * 1024)
-            || !bounds.isExpressibleAsIntRect() || FloatRect(roundedIntRect(bounds)) != bounds)
+        // Leave subpixel sampling to Skia. Limit each intermediate to 8 MiB.
+        if (!bounds.isExpressibleAsIntRect())
             return { };
-        return IntSize(static_cast<int>(bounds.width()), static_cast<int>(bounds.height()));
+        auto pixels = roundedIntRect(bounds);
+        if (pixels.isEmpty() || static_cast<int64_t>(pixels.width()) * pixels.height() > 2 * 1024 * 1024)
+            return { };
+        FloatRect snapped(pixels);
+        if (snapped != bounds) {
+            // At fractional DPI a snapped CSS coordinate like 565.6 has
+            // no exact float representation. Accept it only if both pixel
+            // corners map back to exactly the supplied coordinates.
+            auto inverse = transform.inverse();
+            if (!inverse || inverse->mapPoint(snapped.location()) != rect.location()
+                || inverse->mapPoint(snapped.maxXMaxYCorner()) != rect.maxXMaxYCorner())
+                return { };
+        }
+        return pixels.size();
     }
 
     static std::span<uint8_t> buffer(sk_sp<SkData>& pixels, size_t bytes)

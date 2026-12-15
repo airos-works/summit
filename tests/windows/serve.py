@@ -23,7 +23,7 @@ class Handler(BaseHTTPRequestHandler):
         ext = Path(name).suffix
         if not re.fullmatch(r'[a-zA-Z0-9._-]+', name) or ext not in TYPES:
             return self.send_error(404)
-        fixture = name in ('probe.html', 'startup.html', 'resume.html', 'red.mp4', 'tone.flac')
+        fixture = name in ('probe.html', 'startup.html', 'resume.html', 'alignment.html', 'red.mp4', 'tone.flac')
         path = Path(__file__).with_name(name) if fixture else clips / name
         if not path.is_file():
             return self.send_error(404)

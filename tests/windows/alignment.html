@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Summit video alignment</title>
+<style>
+body { margin:0; background:#1e3445; color:white; font:17px "Segoe UI", sans-serif }
+#origin { width:8px; height:8px; background:#11f3c7 }
+video { background:#fb6340; position:absolute; left:32px; top:48px; width:384px; height:216px }
+/* Both rectangles round to the same physical size at 100% through 200%.
+   Only the second one starts its dirty region a CSS pixel earlier. */
+#fractional { left:447.828125px; top:47.828125px }
+p { position:absolute; left:32px; top:292px }
+</style>
+<div id="origin"></div>
+<video src="grid.mp4" autoplay loop muted playsinline></video>
+<video src="grid.mp4" autoplay loop muted playsinline id="fractional"></video>
+<p>Starting both copies of the video…</p>
+<script>
+const fit = new URLSearchParams(location.search).get('fit') || 'fill';
+const statusLine = document.querySelector('p');
+async function start(video) {
+    if (!['fill', 'cover', 'contain'].includes(fit)) throw Error('Unknown fit mode');
+    video.style.objectFit = fit;
+    if (fit !== 'fill') video.style.height = '144px';
+    await video.play();
+    // Wait for repeated partial repaints of the same detailed picture.
+    await new Promise(resolve => {
+        video.ontimeupdate = () => { if (video.currentTime > 1) resolve(); };
+    });
+}
+Promise.all(Array.from(document.querySelectorAll('video'), start)).then(() => {
+    statusLine.textContent = 'Ready to compare both images at ' + devicePixelRatio * 100 + '% (' + fit + ')';
+}).catch(error => { statusLine.textContent = String(error); });
+</script>

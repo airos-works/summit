@@ -1664,6 +1664,33 @@ index 6544e30b4e..3bb013fbd4 100644
 +#endif
      if (!usesCompositing())
          return false;
+diff --git a/Source/WebCore/rendering/RenderVideo.cpp b/Source/WebCore/rendering/RenderVideo.cpp
+index 47e24227ca..6bfcb2b4f9 100644
+--- a/Source/WebCore/rendering/RenderVideo.cpp
++++ b/Source/WebCore/rendering/RenderVideo.cpp
+@@ -403,10 +403,20 @@ void RenderVideo::paintReplaced(PaintInfo& paintInfo, const LayoutPoint& paintOf
+     contentRect.moveBy(paintOffset);
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // As in RenderImage, snap after adding the paint offset. Otherwise
++    // even an integral videoBox can land between device pixels and make
++    // the Windows software painter resample a full frame on the UI thread.
++    auto scale = document().pixelSnappingScaleFactor();
++    auto clipRect = snapRectToDevicePixels(contentRect, scale);
++    auto paintRect = snapRectToDevicePixels(computePaintRectForObjectViewBox(rect, posterAwareIntrinsicSize()), scale);
++#else
++    const auto& clipRect = contentRect;
+     LayoutRect paintRect = computePaintRectForObjectViewBox(rect, posterAwareIntrinsicSize());
++#endif
+ 
+-    bool clip = !contentRect.contains(paintRect);
++    bool clip = !clipRect.contains(paintRect);
+     GraphicsContextStateSaver stateSaver(context, clip);
+     if (clip)
+-        context.clip(contentRect);
++        context.clip(clipRect);
+ 
+     if (paintInfo.phase == PaintPhase::Foreground) {
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 index f8d2fbad1d..dbe119c435 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
@@ -2248,10 +2275,18 @@ index 7c55b5c1a6..9c7158e982 100644
  #include "StartupTraceHaiku.h"
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
-index c0c6a216fb..b0368df4d9 100644
+index c0c6a216fb..1a68d9cbe3 100644
 --- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
-@@ -58,4 +58,7 @@ DrawingAreaWC::DrawingAreaWC(WebPage& webPage, const WebPageCreationParameters&
+@@ -49,4 +49,7 @@
+ #include <wtf/Borrow.h>
+ #include <wtf/text/MakeString.h>
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include <cmath>
++#endif
+ 
+ namespace WebKit {
+@@ -58,4 +61,7 @@ DrawingAreaWC::DrawingAreaWC(WebPage& webPage, const WebPageCreationParameters&
      , m_layerFactory(*this)
      , m_updateRenderingTimer(*this, &DrawingAreaWC::updateRendering)
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -2259,7 +2294,7 @@ index c0c6a216fb..b0368df4d9 100644
 +#endif
      , m_commitQueue(WorkQueue::create("DrawingAreaWC CommitQueue"_s))
  {
-@@ -122,5 +125,9 @@ void DrawingAreaWC::updatePreferences(const WebPreferencesStore& store)
+@@ -122,5 +128,9 @@ void DrawingAreaWC::updatePreferences(const WebPreferencesStore& store)
  {
      Settings& settings = m_webPage->corePage()->settings();
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -2269,7 +2304,7 @@ index c0c6a216fb..b0368df4d9 100644
 +#endif
      settings.setForceCompositingMode(store.getBoolValueForKey(WebPreferencesKey::siteIsolationEnabledKey()));
  }
-@@ -335,4 +342,11 @@ static bool shouldPaintBoundsRect(const IntRect& bounds, const Vector<IntRect, 1
+@@ -335,4 +345,11 @@ static bool shouldPaintBoundsRect(const IntRect& bounds, const Vector<IntRect, 1
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -2281,7 +2316,7 @@ index c0c6a216fb..b0368df4d9 100644
 +
  void DrawingAreaWC::sendUpdateNonAC()
  {
-@@ -346,5 +360,21 @@ void DrawingAreaWC::sendUpdateNonAC()
+@@ -346,5 +363,36 @@ void DrawingAreaWC::sendUpdateNonAC()
      IntSize bitmapSize = bounds.size();
      float deviceScaleFactor = webPage->corePage()->deviceScaleFactor();
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -2289,6 +2324,21 @@ index c0c6a216fb..b0368df4d9 100644
 +    // acknowledging it. m_waitDidUpdate prevents a second writer until then.
 +    // Repeated video frames need only one shared memory allocation.
 +    bool local = !WebProcess::singleton().shouldUseRemoteRenderingFor(RenderingPurpose::DOM);
++    // A bitmap beginning at (1,1) CSS pixels is offset by a quarter
++    // of a device pixel at 125%. Partial paints must use the same
++    // pixel grid as full-window paints. Move the origin out by at most
++    // three CSS pixels to align it at the standard Windows DPI settings.
++    if (local && deviceScaleFactor != std::floor(deviceScaleFactor)) {
++        for (int step : { 2, 3, 4 }) {
++            float pixels = step * deviceScaleFactor;
++            if (pixels != std::floor(pixels))
++                continue;
++            bounds.shiftXEdgeBy(-(bounds.x() % step));
++            bounds.shiftYEdgeBy(-(bounds.y() % step));
++            bitmapSize = bounds.size();
++            break;
++        }
++    }
 +    RefPtr<ImageBuffer> image = std::exchange(m_localUpdateBuffer, nullptr);
 +    if (local && image && image->logicalSize() == FloatSize(bitmapSize) && image->resolutionScale() == deviceScaleFactor)
 +        image->context().clearRect(FloatRect({ }, bitmapSize));
@@ -2303,7 +2353,7 @@ index c0c6a216fb..b0368df4d9 100644
 +#endif
      auto rects = m_dirtyRegion.rects();
      if (shouldPaintBoundsRect(bounds, rects)) {
-@@ -365,7 +395,30 @@ void DrawingAreaWC::sendUpdateNonAC()
+@@ -365,7 +413,30 @@ void DrawingAreaWC::sendUpdateNonAC()
  
      auto& graphicsContext = image->context();
 +#if USE(SUMMIT) && PLATFORM(WIN)

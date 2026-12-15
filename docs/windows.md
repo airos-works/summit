@@ -244,11 +244,27 @@ baseline on a newer CPU. During local software painting the decoder can
 also prepare a smaller copy at the display size, up to 2,097,152 pixels,
 while retaining the original frame for canvas. On CPUs with SSSE3, the
 worker uses fixed weights for exact half and two-thirds reductions,
-including 4K to 1080p and 1080p to 720p. For 4:2:0 video, it can
-convert rows in small blocks as it scales them. It keeps the original
+including 4K to 1080p and 1080p to 720p. At one third size, such as
+4K to 720p, each output pixel lines up with a source pixel. The worker
+can sample just the middle row of each three and copy the centre pixel
+of each group. At one quarter size it averages the middle four pixels
+in each 4×4 block. The tests compare these results with Skia's linear
+filter byte for byte.
+
+For 4:2:0 video, the worker can convert rows in small blocks as it
+scales them. At less than half height it converts only the one or two
+rows needed for each output row, including when a pair straddles two
+different rows of colour samples. It keeps the original
 CPU planes for resizes and snapshots. If a canvas requests frames
 repeatedly, the worker returns to preparing full-size images ahead of
 time. Use `SUMMIT_VIDEO_SCALE=0` to disable the reduced copy.
+
+The browser snaps the displayed video and its clip to device pixels
+after layout. A caption, for example, can place a video partway down
+a CSS pixel. Snapping the final position lets the worker prepare the
+display size in that case too. At 125% or 150% display scaling, partial
+repaints start on the same pixel grid as a full-window repaint. Rotated,
+skewed and subpixel transforms still use Skia to sample the original.
 
 For repeated paints the browser can reuse a read-only view of the web
 process's shared buffer. It checks that the two handles refer to the
@@ -341,6 +357,15 @@ playback so a frozen picture still fails the check.
 python3 tests/windows/results.py /tmp/summit-results.jsonl uhd --uhd --play uhd,main10 --max-gap-ms 500 --max-drop-percent 10
 ```
 
+Host load matters, particularly when decoding 4K video in software.
+In one run the four-vCPU Windows 10 guest dropped 13 of 720 H.264
+frames and 6 of 360 HEVC frames. With 16 compilers busy on the host,
+the same guest dropped 99 H.264 frames playing the clip at 960×540.
+The eight-vCPU Windows 11 guest with the Tesla P4 dropped 18 H.264
+and 6 HEVC frames in a separate run. These samples include display
+and scheduling costs. See the decoder-only comparison below for CPU
+time on the same hardware.
+
 To stress the decoder at double speed, open
 `?run=fast&uhd=long&play=uhd&rate=2`. A 60 Hz display cannot show every
 frame at 120 fps. Check that the clip finishes in about six seconds
@@ -361,6 +386,20 @@ five seconds for the seek to finish before reading the image.
 
 ```sh
 python3 tests/windows/results.py /tmp/summit-results.jsonl canvas --capture
+```
+
+To check the pixels on screen, use the same clips and open
+`/alignment.html?fit=fill` on the test server. Reset page zoom, press F11
+and wait for the ready message. Capture a lossless screenshot of the
+whole desktop at its native resolution, with the pointer away from the
+two videos. The checker needs Pillow and at least 840 CSS pixels of
+viewport width. It compares every displayed pixel and checks for paint
+outside the boxes. Repeat with `fit=cover` and `fit=contain`, passing the
+same mode to the checker. Test at both 100% and 125% Windows display
+scaling to cover fractional layout and partial repaints.
+
+```sh
+python3 tests/windows/check-alignment.py desktop.png fill
 ```
 
 For a tab visibility test open `?run=hidden&background=1`. When the

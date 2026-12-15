@@ -220,14 +220,18 @@ bool VideoPicture::downsample(std::span<uint8_t> output, int w, int h, std::vect
     // keep the converted block hot for the scaler. At smaller sizes the
     // skipped rows can dominate, so only convert the requested pairs.
     bool blocks = h >= height / 2;
-    scratch.resize(stride * (blocks ? 12 : 3));
+    scratch.resize(stride * (blocks ? 12 : 2));
     int first = 0, end = 0;
-    return Scale::downsampleRows([&](int y) -> const uint8_t* {
-        if (y < first || y + 1 >= end) {
-            // Start on a chroma boundary, including on odd heights.
-            first = y & ~1;
-            end = blocks ? std::min(first + 12, height) : y + 2;
-            if (!rows(scratch.data(), first, end - first))
+    return Scale::downsampleRows([&](int y, int count) -> const uint8_t* {
+        if (y < first || y + count > end) {
+            first = blocks ? (y & ~1) : y;
+            end = blocks ? std::min(first + 12, height) : y + count;
+            if ((first & 1) && count == 2) {
+                // This pair straddles two chroma rows. Convert each row
+                // separately to avoid converting an unused third line.
+                if (!rows(scratch.data(), first, 1) || !rows(scratch.data() + stride, first + 1, 1))
+                    return nullptr;
+            } else if (!rows(scratch.data(), first, end - first))
                 return nullptr;
         }
         return scratch.data() + (y - first) * stride;

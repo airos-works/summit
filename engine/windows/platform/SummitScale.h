@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <libyuv/cpu_id.h>
 #include <span>
 #include <tmmintrin.h>
@@ -49,7 +50,7 @@ __attribute__((target("ssse3"))) static inline bool reduce(Rows rows, int width,
         offsets[x] = samplePoint(x, dx);
     for (int y = 0; y < h; ++y) {
         uint32_t row = samplePoint(y, dy);
-        auto* top = rows(row >> 16);
+        auto* top = rows(row >> 16, 2);
         if (!top)
             return false;
         auto* bottom = top + width * 4;
@@ -105,7 +106,7 @@ __attribute__((target("ssse3"))) static inline bool fixedRatio(Rows rows, int wi
     auto minor = _mm_set1_epi16(half ? 0x0101 : 0x0103);
     auto rounding = _mm_set1_epi16(half ? 2 : 8);
     for (int y = 0; y < h; ++y) {
-        auto* a = rows(y * inputPixels / 2);
+        auto* a = rows(y * inputPixels / 2, 2);
         if (!a)
             return false;
         auto* b = a + width * 4;
@@ -127,7 +128,47 @@ __attribute__((target("ssse3"))) static inline bool fixedRatio(Rows rows, int wi
     return true;
 }
 
-// Supply pairs of consecutive opaque BGRA rows. Decoders can produce the
+// At an exact integer reduction each centre is either a source
+// pixel (odd step) or the midpoint between four of them (even step).
+// Only read the samples that contribute to the result.
+__attribute__((target("ssse3"))) static inline __m128i midpointPairs(const uint8_t* src, int stride)
+{
+    auto a = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(src));
+    auto b = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(src + stride));
+    auto channels = _mm_setr_epi8(0, 4, 1, 5, 2, 6, 3, 7, 8, 12, 9, 13, 10, 14, 11, 15);
+    auto pairs = _mm_shuffle_epi8(_mm_unpacklo_epi64(a, b), channels);
+    return _mm_maddubs_epi16(pairs, _mm_set1_epi8(1));
+}
+
+template<typename Rows>
+__attribute__((target("ssse3"))) static inline bool integerRatio(Rows rows, int width, uint8_t* dst, int w, int h, int step)
+{
+    int offset = (step - 1) / 2;
+    for (int y = 0; y < h; ++y) {
+        auto* src = rows(y * step + offset, step & 1 ? 1 : 2);
+        if (!src)
+            return false;
+        src += offset * 4;
+        if (step & 1) {
+            for (int x = 0; x < w; ++x)
+                std::memcpy(dst + x * 4, src + x * step * 4, 4);
+        } else {
+            for (int i = 0; i < w; i += 2) {
+                int x = std::min(i, w - 2);
+                auto* p = src + x * step * 4;
+                auto top = midpointPairs(p, step * 4);
+                auto bottom = midpointPairs(p + width * 4, step * 4);
+                auto sum = _mm_add_epi16(_mm_add_epi16(top, bottom), _mm_set1_epi16(2));
+                auto pixels = _mm_srli_epi16(sum, 2);
+                _mm_storel_epi64(reinterpret_cast<__m128i*>(dst + x * 4), _mm_packus_epi16(pixels, pixels));
+            }
+        }
+        dst += w * 4;
+    }
+    return true;
+}
+
+// Supply one or two consecutive opaque BGRA rows. Decoders can produce the
 // rows actually sampled without writing a full image on every frame.
 template<typename Rows>
 inline bool downsampleRows(Rows rows, int width, int height, std::span<uint8_t> dst, int w, int h)
@@ -140,6 +181,12 @@ inline bool downsampleRows(Rows rows, int width, int height, std::span<uint8_t> 
         return fixedRatio<4>(rows, width, dst.data(), w, h);
     if (!(w % 4) && 2 * width == 3 * w && 2 * height == 3 * h)
         return fixedRatio<3>(rows, width, dst.data(), w, h);
+    // Match the reciprocal in reduce(). At some ratios the float
+    // inverse lands just short of the integer step.
+    int step = width / w;
+    if (step >= 3 && width == step * w && height == step * h
+        && 1.0f / (static_cast<float>(w) / width) == step)
+        return integerRatio(rows, width, dst.data(), w, h, step);
     return reduce(rows, width, height, dst.data(), w, h);
 }
 
@@ -147,7 +194,7 @@ inline bool downsample(std::span<const uint8_t> src, int width, int height, std:
 {
     if (width <= 0 || height <= 0 || src.size() < static_cast<size_t>(width) * height * 4)
         return false;
-    return downsampleRows([&](int y) { return src.data() + y * width * 4; }, width, height, dst, w, h);
+    return downsampleRows([&](int y, int) { return src.data() + y * width * 4; }, width, height, dst, w, h);
 }
 
 } // namespace SummitMedia::Scale
