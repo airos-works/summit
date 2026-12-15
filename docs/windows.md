@@ -135,6 +135,13 @@ and attempt. Each build performs these steps.
    and persistence across restarts with software graphics. Play the same
    H.264 clip as a file and via Media Source and sample the decoded colour
    with canvas. Uninstall and check that the profile is unchanged.
+   Each successful Windows test job reports download and installation
+   sizes, Setup duration, both launch times to the second animation
+   frame, and scaling timings on CPUs with SSSE3. It also records the
+   memory used to create isolated WebKit and JavaScript contexts and
+   times a JavaScript workload with a known checksum. The job checks
+   pixels and functional results. Times in the run summary vary with
+   runner load and CPU features.
 6. On main, download the same tested artifact on the build server,
    sign SHA256SUMS and check it against the browser's public
    keys before publishing the rolling **latest-windows** release. CI

@@ -65,6 +65,7 @@ mv "$work/$installer" "$work/SHA256SUMS" "$destination/"
 # installer and source archives go to the release.
 mkdir -p "$destination/Tests"
 cp "$root/app/"{Profile,History,Update,Signature,CompactHeap,Scale}Tests.exe "$destination/Tests/"
+cp "$root/app/ContextBench.exe" "$destination/Tests/"
 cp "$root/app/"{SyncVault,SyncRecords,SyncPanel,SyncService,SavedDetails}Tests.exe "$root/app/sync-webdav.exe" "$destination/Tests/"
 # Unmodified upstream tarballs and the configure command accompany the DLLs.
 cp "$root/media/ffmpeg.tar.xz" "$destination/ffmpeg-9.1.tar.xz"

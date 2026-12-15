@@ -17,20 +17,40 @@ $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
 if ((Get-Content (Join-Path $BuildDirectory SHA256SUMS) -Raw).Trim() -ne "$hash  $name") {
     throw 'Unexpected setup checksum or version.'
 }
+$watch = [Diagnostics.Stopwatch]::StartNew()
 $process = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+$watch.Stop()
 if ($process.ExitCode -ne 0 -or (Get-ItemProperty $key).Version -ne $Version) {
     throw "Setup failed ($($process.ExitCode))."
 }
+$installed = (Get-ChildItem -LiteralPath $install -File -Recurse -Force | Measure-Object Length -Sum).Sum
+$summary = @(
+    "### Summit $Version on Windows x64"
+    ''
+    '| Measurement | Result |'
+    '| --- | ---: |'
+    ('| Download | {0:N1} MiB |' -f ((Get-Item $setup).Length / 1MB))
+    ('| Installed files | {0:N1} MiB |' -f ($installed / 1MB))
+    ('| Setup | {0:N1} s |' -f $watch.Elapsed.TotalSeconds)
+)
 $path = $env:PATH
 $mode = $env:SUMMIT_GRAPHICS_MODE
 $web = $null
 try {
     $env:PATH = "$install\app-$Version;$path"
-    foreach ($test in 'ProfileTests','HistoryTests','UpdateTests','SignatureTests','ScaleTests',
+    foreach ($test in 'ProfileTests','HistoryTests','UpdateTests','SignatureTests',
                         'SyncVaultTests','SyncRecordsTests','SyncPanelTests','SavedDetailsTests') {
         & (Join-Path $BuildDirectory "Tests\$test.exe")
         if ($LASTEXITCODE -ne 0) { throw "$test failed." }
     }
+    $measurements = @(& (Join-Path $BuildDirectory 'Tests\ScaleTests.exe') --bench)
+    if ($LASTEXITCODE -ne 0) { throw 'ScaleTests failed.' }
+    # Keep each context isolated so its commit and working set stay comparable.
+    foreach ($context in 'webkit','jsc') {
+        $measurements += & (Join-Path $BuildDirectory 'Tests\ContextBench.exe') $context
+        if ($LASTEXITCODE -ne 0) { throw "ContextBench failed for $context." }
+    }
+    $measurements
     & python (Join-Path $PSScriptRoot '..\sync\run.py') (Join-Path $BuildDirectory 'Tests\SyncServiceTests.exe') `
         "$install\app-$Version\summit-rclone.exe" (Join-Path $BuildDirectory 'Tests\sync-webdav.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Installed Summit Sync helper failed.' }
@@ -80,6 +100,7 @@ try {
         if (!$result) { throw "Missing page result for launch $i." }
         $expected = if ($i -eq 1) { 'file' } else { 'mse' }
         if ($result.value.video -ne $expected) { throw "Video check failed ($expected) $($result.value.failure)" }
+        $summary += "| Launch $i to second animation frame | $($result.value.frames) ms |"
         "Launch $i rendered in $($result.value.frames) ms and played H.264 ($expected)."
     }
 } finally {
@@ -95,3 +116,15 @@ if ($process.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path "$install\Summit
     throw 'Uninstall failed or the profile changed.'
 }
 "Validated $name ($hash)"
+if ($env:GITHUB_STEP_SUMMARY) {
+    $summary += @(
+        ''
+        'Launch times include a loopback page load. The first launch creates a profile and the second reuses it.'
+        'These measurements depend on runner load and CPU features.'
+        ''
+        '~~~text'
+    )
+    $summary += $measurements
+    $summary += '~~~'
+    $summary | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+}
