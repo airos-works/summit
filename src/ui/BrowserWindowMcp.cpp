@@ -144,10 +144,10 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         const bigtime_t now = system_time();
         for (const auto& item : fTabs) {
             if (item.offTheRecord && hideOffTheRecord) {
-                tabs.push_back({{"id", tabName(item)}, {"offTheRecord", true}, {"selected", item.id == fSelected}});
+                tabs.push_back({{"id", tabName(item)}, {"offTheRecord", true}, {"selected", item.id == SelectedTabID()}});
                 continue;
             }
-            json entry = {{"id", tabName(item)}, {"url", item.url}, {"title", item.title}, {"selected", item.id == fSelected},
+            json entry = {{"id", tabName(item)}, {"url", item.url}, {"title", item.title}, {"selected", item.id == SelectedTabID()},
                 {"loading", item.loading}, {"progress", item.progress}, {"canGoBack", item.back}, {"canGoForward", item.forward},
                 {"pageZoom", item.pageZoom}, {"loadOutcome", item.loadOutcome}, {"webProcess", item.processID},
                 {"pageIdentifier", item.pageIdentifier}, {"softwareRendering", item.softwareRendering}};
@@ -200,6 +200,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             {"status", fStatus->Text()},
             {"downloads", fDownloads.size()}, {"closing", fClosingWindow}, {"tabs", tabs},
             {"softwareRenderingNoticePending", fSoftwareRenderingNoticePending}};
+        if (fPreviewPage) window["preview"] = tabName(*fPreviewPage);
         // Tor windows (#330): tor's state as the window last heard it.
         if (fTor) {
             window["tor"] = true;

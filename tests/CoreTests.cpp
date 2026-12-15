@@ -8,6 +8,7 @@
 #include "core/InternalPages.h"
 #include "core/Zoom.h"
 #include "core/TabSelection.h"
+#include "core/LinkPreview.h"
 #include "core/Suggest.h"
 #include "core/DownloadText.h"
 #include "core/DownloadHistory.h"
@@ -532,11 +533,22 @@ int main()
     }
 
     {
+        const LinkPreview idle;
+        CHECK(idle.Target("HTTPS://example.org/article", 7, 7, true) == "https://example.org/article");
+        CHECK(idle.Target("http://a/", 7, 6, true).empty());
+        CHECK(idle.Target("http://a/", 7, 7, false).empty());
+        CHECK(idle.Target("http://a/", 0, 0, true).empty());
+        CHECK(!idle.Finish(0, true));
+        const LinkPreview preview { 7, 12 };
+        CHECK(preview.Target("http://b/", 12, 12, true).empty());
+        CHECK(!preview.Finish(11, true) && !preview.Finish(11, false));
+        CHECK(preview.Finish(12, true) == 12);
+        CHECK(preview.Finish(12, false) == 7);
         CHECK(WebActionURL(std::string_view("https://h\0x", 11)).empty());
         CHECK(WebActionURL("  HTTPS://docs.example/a%20b?x=1#here  ") == "https://docs.example/a%20b?x=1#here");
         for (const auto* text : {"", "two words", "kw", "javascript:alert(1)", "tel:123", "/tmp/test", "file:///x",
                 "summit:history", "https://user:pass@host", "https://", "https://a\nhttps://b", "https://a b"})
-            CHECK(WebActionURL(text).empty());
+            CHECK(WebActionURL(text).empty() && idle.Target(text, 7, 7, true).empty());
         SetSearchEngine("duckduckgo");
         CHECK(SearchOnce("bing", "C++ café & tea", false) == "https://www.bing.com/search?q=C%2B%2B%20caf%C3%A9%20%26%20tea");
         CHECK(CurrentSearchEngine().id == "duckduckgo");

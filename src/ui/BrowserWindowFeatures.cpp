@@ -514,6 +514,7 @@ void BrowserWindow::TabDraggedOut(int64 id, BPoint where)
 
 void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, uint64 command)
 {
+    if (id == fPreview.source) FinishLinkPreview(fPreview.page, false);
     auto found = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == id; });
     if (found == fTabs.end() || fClosingWindow || found->closeQueued || found->closeRequested || found->closeApproved) {
         if (command) RespondToCommand(command, B_BUSY, { }, "The tab is closing.");
@@ -947,8 +948,8 @@ void BrowserWindow::ReportCaptureTabs()
     BMessage report(kCaptureTabsChanged);
     report.AddMessenger("window", BMessenger(this));
     std::string key;
-    for (const auto& tab : fTabs) {
-        if (!tab.capturingCamera && !tab.capturingMicrophone && !tab.capturingScreen) continue;
+    auto include = [&](const Tab& tab) {
+        if (!tab.capturingCamera && !tab.capturingMicrophone && !tab.capturingScreen) return;
         const bool paused = (!tab.capturingCamera || tab.cameraMuted) && (!tab.capturingMicrophone || tab.microphoneMuted)
             && (!tab.capturingScreen || tab.screenMuted);
         const std::string title = DisplayText(tab.ShownTitle(), 60), site = DisplayText(HostOf(tab.url), 60);
@@ -963,7 +964,9 @@ void BrowserWindow::ReportCaptureTabs()
         report.AddMessage("tab", &entry);
         key += std::to_string(tab.id) + '\x1f' + title + '\x1f' + site + '\x1f' + char('0' + tab.capturingCamera)
             + char('0' + tab.capturingMicrophone) + char('0' + tab.capturingScreen) + char('0' + paused) + '\x1e';
-    }
+    };
+    for (const auto& tab : fTabs) include(tab);
+    if (fPreviewPage) include(*fPreviewPage);
     if (key == fCaptureReport) return;
     fCaptureReport = std::move(key);
     be_app->PostMessage(&report);

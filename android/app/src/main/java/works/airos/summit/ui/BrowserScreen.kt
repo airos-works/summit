@@ -110,7 +110,8 @@ private enum class Panel { Page, Tabs, Library, Settings, Extensions }
  */
 @Composable
 fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) -> Unit, onPrivateShown: (Boolean) -> Unit = {}) {
-  val tab = browser.selected
+  val preview = browser.preview
+  val tab = preview ?: browser.selected
   val fullscreen = browser.fullscreen
   LaunchedEffect(fullscreen) { onFullscreen(fullscreen) }
   // Private tabs on screen: no screenshots, screen recording or Recents picture (#479).
@@ -127,7 +128,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   var menuOpen by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf(false) }
   // The toolbars slide away as the page scrolls down (Browser.toolbarsHidden), unless something needs them.
-  val barsHidden = browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null && browser.pickingElement == null &&
+  val barsHidden = preview == null && browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null && browser.pickingElement == null &&
     tab != null && !tab.crashed
   var barsMoving by remember { mutableStateOf(false) }
   // What can cover the page in this composition; dialogs and the popup sheet are windows of their own. While the
@@ -144,6 +145,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       browser.pickingElement != null -> browser.pickingElement = null
       browser.findMatches != null -> browser.endFind()
       panel != Panel.Page -> panel = Panel.Page
+      preview != null -> browser.finishPreview(preview)
       tab?.canGoBack == true -> tab.page?.goBack()
       tab != null && browser.closeToOpener(tab) -> Unit
       else -> onExit()
@@ -201,7 +203,9 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               onPageTouchable = { browser.pageTouchableHeight = it },
               onMoving = { barsMoving = it },
               top = {
-                ExtensionToolbarTheme(browser, tab, header = true) {
+                if (preview != null) {
+                  if (!(preview.private && browser.privateLocked)) PreviewBar(browser, preview)
+                } else ExtensionToolbarTheme(browser, tab, header = true) {
                   Column {
                     Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
                       onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
@@ -212,7 +216,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 }
               },
               bottom = {
-                ExtensionToolbarTheme(browser, tab) {
+                if (preview == null) ExtensionToolbarTheme(browser, tab) {
                   // Opaque: the page's view goes on under it.
                   Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
                     if (tab != null && browser.pickingElement === tab) ElementPickerBar(browser, tab, wide)
@@ -227,7 +231,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 }
               },
               sidebar = {
-                if (vertical && !(browser.privateLocked && tab?.private == true)) {
+                if (vertical && preview == null && !(browser.privateLocked && tab?.private == true)) {
                   Box(Modifier.width(tabWidth).fillMaxHeight()) {
                     ExtensionToolbarTheme(browser, tab) {
                       VerticalTabs(browser, collapsed) { collapsed = !collapsed }
@@ -241,7 +245,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                   else {
                     PageHost(browser)
                     if (tab?.crashed == true) Crashed(tab)
-                    else PrivacyStatsCard(browser, tab)
+                    else if (preview == null) PrivacyStatsCard(browser, tab)
                   }
                 }
               },
@@ -376,6 +380,22 @@ private fun SlidingBars(
         y += it.height
       }
     }
+  }
+}
+
+@Composable
+private fun PreviewBar(browser: Browser, tab: Tab) {
+  val address = remember(tab.url) { SummitCore.previewAddress(tab.url) }
+  Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+    Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+      ToolIcon(SummitIcons.Close, "Close preview") { browser.finishPreview(tab) }
+      Column(Modifier.weight(1f)) {
+        Text("Preview", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Text(address, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      }
+      TextButton(onClick = { browser.finishPreview(tab, keep = true) }) { Text("Open as Tab") }
+    }
+    Progress(tab)
   }
 }
 
@@ -1079,6 +1099,7 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
     if (menu.linkUrl.isNotEmpty()) {
       val url = menu.linkUrl
       add("Open in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
+      if (browser.previewTarget(tab, url).isNotEmpty()) add("Preview Link" to { browser.previewLink(tab, url) })
       if (!tab.private) add("Open in private tab" to { browser.newTab(url, private = true, select = true); Unit })
       if (!tab.tor && browser.torAvailable) add("Open in Tor tab" to { browser.newTorTab(url); Unit })
       add("Copy link" to { copy("Link", url) })

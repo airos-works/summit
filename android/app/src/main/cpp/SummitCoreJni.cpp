@@ -7,6 +7,7 @@
 #include "core/Address.h"
 #include "core/BrowserProfiles.h"
 #include "core/TabSelection.h"
+#include "core/LinkPreview.h"
 #include "core/ContentBlocker.h"
 #include "core/DownloadText.h"
 #include "core/ExtensionBrowserData.h"
@@ -221,6 +222,21 @@ SUMMIT_JNI(jstring, resolveExternalAddress)(JNIEnv* env, jclass, jstring input)
 SUMMIT_JNI(jstring, webActionURL)(JNIEnv* env, jclass, jstring text)
 {
     return ToJava(env, summit::WebActionURL(ToString(env, text)));
+}
+
+SUMMIT_JNI(jstring, previewTarget)(JNIEnv* env, jclass, jstring link, jlong from, jlong selected, jlong current, jboolean canShare)
+{
+    return ToJava(env, summit::LinkPreview { selected, current }.Target(ToString(env, link), from, selected, canShare));
+}
+
+SUMMIT_JNI(jlong, finishPreview)(JNIEnv*, jclass, jlong source, jlong current, jlong requested, jboolean keep)
+{
+    return summit::LinkPreview { source, current }.Finish(requested, keep);
+}
+
+SUMMIT_JNI(jstring, previewAddress)(JNIEnv* env, jclass, jstring url)
+{
+    return ToJava(env, summit::DisplayAddress(ToString(env, url)));
 }
 
 SUMMIT_JNI(jstring, searchOnce)(JNIEnv* env, jclass, jstring id, jstring text, jboolean privateMode)

@@ -1732,6 +1732,18 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fStatusProgress->Hide();
 #if SUMMIT_MODERN_WEBKIT
     fNoticeBar = new NoticeBar();
+    fPreviewBar = new BGroupView(B_HORIZONTAL, B_USE_DEFAULT_SPACING);
+    fPreviewSite = new BStringView("preview-site", "Preview");
+    fPreviewSite->SetExplicitMinSize(BSize(50, B_SIZE_UNSET));
+    fPreviewSite->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    fPreviewSite->SetTruncation(B_TRUNCATE_MIDDLE);
+    fKeepPreview = new BButton("preview-keep", "Open as Tab", nullptr);
+    fDismissPreview = new BButton("preview-close", "Close", nullptr);
+    fDismissPreview->SetToolTip("Close preview (Escape)");
+    BLayoutBuilder::Group<>(fPreviewBar).SetInsets(B_USE_DEFAULT_SPACING, B_USE_HALF_ITEM_SPACING,
+            B_USE_DEFAULT_SPACING, B_USE_HALF_ITEM_SPACING)
+        .Add(fPreviewSite, 1).Add(fKeepPreview).Add(fDismissPreview);
+    fPreviewBar->Hide();
     // An installed Summit started with --testing keeps the environment's
     // test switches (#411): every window says so until dismissed.
     if (const auto& switches = summit::testing::ActiveSwitches(); !switches.empty()) {
@@ -1759,7 +1771,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
         .Add(menu).Add(fToolbar).Add(fBookmarksRow).Add(fTabRow).Add(fProgress)
 #if SUMMIT_MODERN_WEBKIT
-        .Add(fNoticeBar).Add(fResponsiveBar)
+        .Add(fPreviewBar).Add(fNoticeBar).Add(fResponsiveBar)
 #endif
 #if SUMMIT_MODERN_WEBKIT
         .AddSplit(B_HORIZONTAL, 0, 1.0f).GetSplitView(&fTabSplit)
@@ -2065,6 +2077,7 @@ BrowserWindow::~BrowserWindow()
 BrowserWindow::Tab* BrowserWindow::FindTab(const BMessenger& view)
 {
     if (!view.IsValid()) return nullptr;
+    if (fPreviewPage && fPreviewPage->messenger == view) return &*fPreviewPage;
     for (auto& tab : fTabs) if (tab.messenger == view) return &tab;
     return nullptr;
 }
@@ -2077,8 +2090,7 @@ BrowserWindow::Tab* BrowserWindow::FindTab(BWebView* view)
 #endif
 BrowserWindow::Tab* BrowserWindow::ActiveTab()
 {
-    for (auto& tab : fTabs) if (tab.id == fSelected) return &tab;
-    return nullptr;
+    return FindTabByID(fSelected);
 }
 // Posts the burst from its own thread: the window thread has to stay free to
 // draw the frames whose pacing is being measured.
@@ -2278,7 +2290,78 @@ std::string BrowserWindow::StoredURL(const BString& url) const
     return value;
 }
 #if SUMMIT_MODERN_WEBKIT
-void BrowserWindow::CreateTab(const std::string& input, bool select, const char* extensionIdentifier, int32 index, uint64 command, int64 replaces, uint64 newPage, uint32 container, bool withOpener)
+std::string BrowserWindow::PreviewTarget(const Tab& source, std::string_view link) const
+{
+    // An off-the-record visit can only stay in its store on the same
+    // site. It cannot follow arbitrary redirects in a temporary view.
+    const bool canShare = !fPopup && fWebApp.empty() && !fClosingWindow && !fFullScreenTab && fTabs.size() < 512
+        && !source.offTheRecord && source.offTheRecordPending.empty() && source.extensionViewOrigin.empty()
+        && !source.closeQueued && !source.closeRequested && !source.closeApproved;
+    return fPreview.Target(link, source.id, fSelected, canShare);
+}
+
+void BrowserWindow::ShowLinkPreview(Tab&& page, int64 source)
+{
+    fPreview = { source, page.id };
+    auto& preview = fPreviewPage.emplace(std::move(page));
+    fSelected = preview.id;
+    fHoveredLink.clear();
+    HideSuggestions();
+    CloseAutoFill();
+    ClosePasskeyAutofill();
+    for (auto* button : { fKeepPreview, fDismissPreview }) {
+        auto* action = new BMessage(button == fKeepPreview ? kKeepLinkPreview : kCloseLinkPreview);
+        action->AddInt64("page", fSelected);
+        button->SetMessage(action);
+    }
+    fPreviewBar->Show();
+    fAddress->SetText(DisplayURL(preview.url).c_str());
+    ShowCard(preview.view);
+    preview.view->MakeFocus();
+    ShowTabStatus(preview);
+    RefreshNoticeBar();
+    RefreshChrome();
+    preview.view->LoadURL(LoadableURL(preview.url).c_str());
+}
+
+void BrowserWindow::FinishLinkPreview(int64 page, bool keep, bool select)
+{
+    const auto next = fPreview.Finish(page, keep);
+    if (!next || !fPreviewPage) return;
+    if (fFullScreenTab == page) ExitPageFullScreen();
+    fPreviewBar->Hide();
+    fPreview = {};
+    fSelected = next;
+    if (keep) {
+        // Keep the current card and its live page, including its navigation
+        // state, scroll position and any outstanding load.
+        fTabs.push_back(std::move(*fPreviewPage));
+    } else ReleasePage(*fPreviewPage);
+    fPreviewPage.reset();
+    if (select) {
+        std::set<int64> highlighted;
+        if (!keep)
+            for (const auto& tab : fTabs) if (tab.highlighted) highlighted.insert(tab.id);
+        SelectTab(next, false, highlighted);
+    }
+    if (keep) SaveSession();
+}
+
+void BrowserWindow::ReleasePage(Tab& tab)
+{
+    tab.view->RemoveSelf();
+    CancelTranslation(tab);
+    DropTabAuthentications(tab.id);
+    CloseDeveloperTools(tab);
+    RemoveCrashView(tab);
+    RemoveLoadErrorView(tab, false);
+    RemoveSafetyWarning(tab, false);
+    if (fPictureInPictureTab == tab.id && fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
+    delete tab.view;
+}
+
+void BrowserWindow::CreateTab(const std::string& input, bool select, const char* extensionIdentifier, int32 index, uint64 command,
+    int64 replaces, uint64 newPage, uint32 container, bool withOpener, int64 previewOf)
 #else
 void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* adopted)
 #endif
@@ -2309,7 +2392,11 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
         return;
     }
 #endif
-    if (fTabs.size() >= 512) { fail("The session has reached its 512-tab limit."); return; }
+    size_t count = fTabs.size();
+#if SUMMIT_MODERN_WEBKIT
+    if (fPreviewPage) ++count;
+#endif
+    if (count >= 512) { fail("The session has reached its 512-tab limit."); return; }
 #if SUMMIT_MODERN_WEBKIT
     // The engine loads a page another page opened; its address is only shown.
     const auto address = newPage ? Address { input, "", false } : ResolveAddress(input);
@@ -2411,6 +2498,10 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     created.pageZoom = fShared->SiteZoom(created.zoomKey, fPrivate);
     if (!IsDefaultZoom(created.pageZoom)) webView->SetZoomFactor(created.pageZoom);
     const int64 createdID = created.id;
+    if (previewOf) {
+        ShowLinkPreview(std::move(created), previewOf);
+        return;
+    }
     // A tab opened next to a tab of a group from a page of that group (a
     // link) joins the group, as in Chrome.
     if (const auto* opener = ActiveTab(); index >= 0 && opener && opener->group && position > 0
@@ -2476,6 +2567,9 @@ void BrowserWindow::ShowCard(BView* view)
     if (index < 0) return;
 #if SUMMIT_MODERN_WEBKIT
     // The tab's card now; it is shown alone or as a tile (#336).
+    if (fPreviewPage && (fPreviewPage->view == view || fPreviewPage->crashView == view
+        || fPreviewPage->errorView == view || fPreviewPage->safetyView == view))
+        fPreviewPage->card = view;
     for (auto& tab : fTabs)
         if (tab.view == view || tab.crashView == view || tab.errorView == view || tab.safetyView == view) {
             tab.card = view;
@@ -2570,7 +2664,7 @@ std::string BrowserWindow::DiscardTab(int64 id)
     if (!tab) return "The tab is not in this window.";
     if (!tab->deferredURL.empty()) return { };
     // What a page would lose, or the user would notice, stays loaded.
-    if (TabOnScreen(id)) return "The tab is shown.";
+    if (TabOnScreen(id) || fPreview.source == id) return "The tab is shown.";
     if (tab->playingAudio || tab->capturingCamera || tab->capturingMicrophone || tab->capturingScreen || tab->keepScreenAwake)
         return "The tab plays sound, captures or keeps the screen on.";
     if (tab->url.empty() || tab->url.starts_with("summit:") || summit::IsExtensionPageURL(tab->url) || !Bookmarkable(tab->url))
@@ -2680,7 +2774,8 @@ BrowserWindow::Tab* BrowserWindow::LeastRecentlyUsedTab()
 {
     Tab* chosen = nullptr;
     for (auto& tab : fTabs) {
-        if (TabOnScreen(tab.id) || !tab.deferredURL.empty() || tab.playingAudio || tab.url.starts_with("summit:") || !tab.autoDiscardable || tab.offTheRecord) continue;
+        if (TabOnScreen(tab.id) || tab.id == fPreview.source || !tab.deferredURL.empty() || tab.playingAudio
+            || tab.url.starts_with("summit:") || !tab.autoDiscardable || tab.offTheRecord) continue;
         if (!chosen || tab.lastSelected < chosen->lastSelected) chosen = &tab;
     }
     return chosen;
@@ -2864,6 +2959,8 @@ void BrowserWindow::SelectAfterRemoval(int64 fallback)
 void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& highlighted)
 {
 #if SUMMIT_MODERN_WEBKIT
+    if (fPreviewPage && id != fPreview.page && FindTabByID(id))
+        FinishLinkPreview(fPreview.page, false, false);
     if (fFullScreenTab && fFullScreenTab != id) ExitPageFullScreen();
 #endif
 #if !SUMMIT_MODERN_WEBKIT
@@ -3011,6 +3108,10 @@ void BrowserWindow::CloseTab(int64 id)
 {
 #if SUMMIT_MODERN_WEBKIT
     if (fClosingWindow) return;
+    if (fPreviewPage && id == fPreview.page) {
+        FinishLinkPreview(id, false);
+        return;
+    }
     for (auto& tab : fTabs) {
         if (tab.id != id || tab.closeRequested || tab.closeQueued || tab.closeApproved) continue;
         tab.closeQueued = true;
@@ -3097,6 +3198,7 @@ void BrowserWindow::BeginWindowClose()
     if (fExtensionMenuCancelled) *fExtensionMenuCancelled = true;
     *fMenusCancelled = true;
     if (fClosingWindow) return;
+    if (fPreviewPage) FinishLinkPreview(fPreview.page, false);
     if (fCloseCommitPending) { fWindowCloseQueued = true; return; }
     fWindowCloseQueued = false;
     fWindowCloseInvalidated = false;
@@ -3263,6 +3365,10 @@ void BrowserWindow::WebKitCloseResult(const BMessage& message)
     if (message.FindMessenger("view", &sender) != B_OK) return;
     auto* tab = FindTab(sender);
     if (!tab) return;
+    if (tab->id == fPreview.page) {
+        if (message.what == B_WEBKIT_CLOSE_REQUESTED) FinishLinkPreview(tab->id, false);
+        return;
+    }
     SUMMIT_QUIT_TRACE("tab %lld %s", static_cast<long long>(tab->id), message.what == B_WEBKIT_CLOSE_CANCELLED ? "stays" : "may close");
     if (message.what == B_WEBKIT_CLOSE_CANCELLED) {
         if (!tab->closeRequested) return;
@@ -3292,12 +3398,12 @@ void BrowserWindow::WebKitCloseResult(const BMessage& message)
 
 void BrowserWindow::FinishCloseTab(int64 id)
 {
+    if (id == fPreview.source) FinishLinkPreview(fPreview.page, false);
     if (fFullScreenTab == id) ExitPageFullScreen();
 #endif
     for (size_t i = 0; i < fTabs.size(); ++i) {
         if (fTabs[i].id != id) continue;
         const bool selected = id == fSelected;
-        auto* webView = fTabs[i].view;
 #if SUMMIT_MODERN_WEBKIT
         // A tile's neighbour takes its focus (#336).
         const int64 nextTile = UntileTab(id, false);
@@ -3311,20 +3417,12 @@ void BrowserWindow::FinishCloseTab(int64 id)
             RecordClosedSession({fClosedTabs.back()}, false, i);
 #endif
         }
-#if !SUMMIT_MODERN_WEBKIT
-        if (selected) SetCurrentWebView(nullptr);
-#endif
-        webView->RemoveSelf();
 #if SUMMIT_MODERN_WEBKIT
-        CancelTranslation(fTabs[i]);
-        DropTabAuthentications(id);
-        CloseDeveloperTools(fTabs[i]);
-        RemoveCrashView(fTabs[i]);
-        RemoveLoadErrorView(fTabs[i], false);
-        RemoveSafetyWarning(fTabs[i], false);
-        if (fPictureInPictureTab == id && fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
-        delete webView;
+        ReleasePage(fTabs[i]);
 #else
+        auto* webView = fTabs[i].view;
+        if (selected) SetCurrentWebView(nullptr);
+        webView->RemoveSelf();
         webView->Shutdown();
 #endif
         fTabs.erase(fTabs.begin() + i);
@@ -3799,7 +3897,7 @@ void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
         if (tab.highlighted)
             highlightedViews.push_back(tab.view);
     }
-    auto* active = ActiveTab();
+    auto* active = FindTabByID(SelectedTabID());
     if (active && active->offTheRecord) active = nullptr;
     // The window's type and state, and its tabs' hidden and split view
     // state, before the tabs: windows.onCreated and tabs.onCreated see them.
@@ -4508,6 +4606,10 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
         ExitPageFullScreen();
         return;
     }
+    if (fPreviewPage && message && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_ESCAPE) {
+        PostMessage(fDismissPreview->Message());
+        return;
+    }
 #endif
     // SUMMIT_INPUT_LAG_TRACE=1: once a second, how late pointer events reach
     // this window after input_server stamped them, which is the time they
@@ -4891,6 +4993,12 @@ void BrowserWindow::SetLocked(bool locked)
 void BrowserWindow::RefreshChrome()
 {
 #if SUMMIT_MODERN_WEBKIT
+    if (fPreviewPage) {
+        const auto& url = fPreviewPage->ShownURL();
+        const auto host = AddressHost(url);
+        fPreviewSite->SetText(("Preview · " + DisplayAddress(host.empty() ? url : host)).c_str());
+        fPreviewSite->SetToolTip(DisplayAddress(url).c_str());
+    }
     // Extensions' Tab.isArticle and isInReaderMode, when they change.
     for (auto& tab : fTabs) {
         // A page in Reader view is still an article.
@@ -4976,7 +5084,7 @@ void BrowserWindow::RefreshChrome()
         }
     RefreshTilingMenu();
 #endif
-    fTabStrip->SetTabs(std::move(labels), fSelected, std::move(groupLabels));
+    fTabStrip->SetTabs(std::move(labels), SelectedTabID(), std::move(groupLabels));
 #if SUMMIT_MODERN_WEBKIT
     // An extension's pop-up window has no tab strip while it has one tab.
     if (fExtensionPopup && fWebApp.empty()) {
@@ -5026,6 +5134,9 @@ void BrowserWindow::RefreshChrome()
 
 BrowserWindow::Tab* BrowserWindow::FindTabByID(int64 id)
 {
+#if SUMMIT_MODERN_WEBKIT
+    if (fPreviewPage && fPreview.page == id) return &*fPreviewPage;
+#endif
     for (auto& tab : fTabs) if (tab.id == id) return &tab;
     return nullptr;
 }
@@ -6611,13 +6722,14 @@ void BrowserWindow::SaveSession()
     // do), nor extensions' popup windows (a wallet's confirmation).
     if (fPrivate || !fWebApp.empty() || fExtensionPopup) return;
     WindowSession session;
+    const int64 selected = SelectedTabID();
     for (size_t i = 0; i < fTabs.size(); ++i) {
         // An onion address a normal window refused (#331) is not written
         // into the session: its tab reopens on the home page.
         // Nor is an off-the-record visit's site (#345).
         if (tor::IsOnionURL(fTabs[i].url) || Unrecorded(fTabs[i])) session.tabs.push_back({"summit:home", "New Tab"});
         else session.tabs.push_back({fTabs[i].url, fTabs[i].title});
-        if (fTabs[i].id == fSelected) session.selected = i;
+        if (fTabs[i].id == selected) session.selected = i;
 #if SUMMIT_MODERN_WEBKIT
         if (fTabs[i].pinned && session.pinned == i) {
             ++session.pinned;
@@ -7089,6 +7201,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kReloadTab: case kDuplicateTab: case kMoveTabToNewWindow: case kCloseOtherTabs: {
             int64 id;
             if (message->FindInt64("id", &id) != B_OK) id = fSelected;
+#if SUMMIT_MODERN_WEBKIT
+            if (id == fPreview.page && message->what != kReloadTab) break;
+#endif
             auto* target = FindTabByID(id);
             if (!target) break;
             if (message->what == kReloadTab) {
@@ -8294,6 +8409,16 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case B_WEBKIT_NEW_PAGE_REQUESTED: NewPageRequested(*message); break;
         case B_WEBKIT_LINK_OPEN_REQUESTED: LinkOpenRequested(*message); break;
         case B_WEBKIT_LINK_HOVERED: LinkHovered(*message); break;
+        case kPreviewLink: {
+            auto* source = FindTabByID(message->GetInt64("source", 0));
+            if (!source) break;
+            const auto target = PreviewTarget(*source, message->GetString("url", ""));
+            if (!target.empty()) CreateTab(target, true, nullptr, -1, 0, 0, 0, source->container, false, source->id);
+            break;
+        }
+        case kCloseLinkPreview: case kKeepLinkPreview:
+            FinishLinkPreview(message->GetInt64("page", 0), message->what == kKeepLinkPreview);
+            break;
         case kOpenLink: case kOpenLinkInNewTab: case kOpenLinkInNewWindow: case kOpenLinkInNewPrivateWindow: case kOpenLinkInNewTorWindow:
         case kDownloadLink: case kSaveLinkAs: case kSearchFor: {
             const char* url = nullptr;
@@ -8643,8 +8768,13 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         tabItem->SetEnabled(!script);
         menu->AddItem(tabItem);
 #if SUMMIT_MODERN_WEBKIT
+        if (!PreviewTarget(*tab, link).empty()) {
+            auto* preview = withURL(kPreviewLink, link);
+            preview->AddInt64("source", tab->id);
+            menu->AddItem(new BMenuItem("Preview Link", preview));
+        }
         // Tab tiling (#336): beside this page, or in its follower.
-        if (!fMobile && (link.starts_with("http://") || link.starts_with("https://"))) {
+        if (!fMobile && !fPreviewPage && (link.starts_with("http://") || link.starts_with("https://"))) {
             auto tiled = [&](const char* label, bool follower) {
                 auto* message = new BMessage(kTileCommand);
                 message->AddString("action", "link");
@@ -9208,7 +9338,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     if (url.empty()) url = "about:blank";
     const int32 modifiers = message.GetInt32("modifiers", 0);
     const int32 button = message.GetInt32("button", 0);
-    if (!opener || fClosingWindow) { BWebKitView::DeclineNewPage(identifier); return; }
+    if (!opener || fClosingWindow || opener->id == fPreview.page) { BWebKitView::DeclineNewPage(identifier); return; }
     // A page of an off-the-record visit (#345) is of the visit's session: a
     // tab of the visit after its opener, pop-ups included (a window of its
     // own would be a window of the normal session).
@@ -9985,8 +10115,8 @@ void BrowserWindow::AskAboutCertificate(Tab& tab)
 void BrowserWindow::CertificateDecision(const BMessage& message)
 {
     const int64 id = message.GetInt64("tab", -1);
-    auto found = std::find_if(fTabs.begin(), fTabs.end(), [id](const Tab& tab) { return tab.id == id; });
-    if (found == fTabs.end() || !found->certificate
+    auto* found = FindTabByID(id);
+    if (!found || !found->certificate
         || found->certificate->generation != message.GetUInt64("generation", 0)) return;
     const auto problem = *found->certificate;
     if (message.GetInt32("which", 0) != 1) {

@@ -286,6 +286,9 @@ constexpr uint32 kUpdateRestart = 'uprs';
 constexpr uint32 kOpenPageInTab = 'optb';
 // Page context menu commands ("url" names the link, image or media).
 constexpr uint32 kOpenLink = 'olnk';
+constexpr uint32 kPreviewLink = 'pLnk';
+constexpr uint32 kCloseLinkPreview = 'pLCl';
+constexpr uint32 kKeepLinkPreview = 'pLTb';
 constexpr uint32 kOpenLinkInNewTab = 'olnt';
 constexpr uint32 kOpenLinkInNewWindow = 'olnw';
 constexpr uint32 kOpenLinkInNewPrivateWindow = 'olnp';

@@ -87,6 +87,11 @@ class Browser private constructor(private val appContext: Context) {
   val tabs = mutableStateListOf<Tab>()
   var selected by mutableStateOf<Tab?>(null)
     private set
+  // The source stays selected (and protected from memory trimming). The
+  // temporary page only joins tabs and the session on Open as Tab.
+  var preview by mutableStateOf<Tab?>(null)
+    private set
+  val visibleTab get() = preview ?: selected
   /** Which list the tab switcher shows. */
   var showingPrivate by mutableStateOf(false)
   /** The shield's panel (the content blocker on the shown page, #346) is open. */
@@ -204,7 +209,7 @@ class Browser private constructor(private val appContext: Context) {
       }
     }
     view = v
-    selected?.let { show(it) }
+    visibleTab?.let { show(it) }
     return v
   }
 
@@ -265,7 +270,7 @@ class Browser private constructor(private val appContext: Context) {
     // Or once Summit was away longer than Settings › Lock private tabs says (#345).
     if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
     updateCheck.checkIfDue()
-    selected?.let { show(it) }
+    visibleTab?.let { show(it) }
   }
 
   fun onTrimMemory(level: Int) {
@@ -389,7 +394,7 @@ class Browser private constructor(private val appContext: Context) {
   }
   private var lastScrollAt = 0L
 
-  private val applyCover = Runnable { selected?.page?.let { giveCover(it) } }
+  private val applyCover = Runnable { visibleTab?.page?.let { giveCover(it) } }
 
   private fun giveCover(page: WebPage) {
     val scale = view?.scale ?: appContext.resources.displayMetrics.density
@@ -480,9 +485,51 @@ class Browser private constructor(private val appContext: Context) {
     }
   }
 
+  fun previewTarget(tab: Tab, url: String): String =
+    SummitCore.previewTarget(url, tab.id, selected?.id ?: 0, preview?.id ?: 0,
+      tab.live && tab.visit == null && !offTheRecord.asking(tab) && !tab.extensionPage &&
+        (!tab.tor || torState.ready) && !(tab.private && privateLocked))
+
+  fun previewLink(source: Tab, url: String) {
+    val target = previewTarget(source, url).ifEmpty { return }
+    val tab = Tab(nextId++, source.private, target, tor = source.tor, container = source.container)
+    tab.desktopSite = source.desktopSite
+    tab.extensionWindow = source.extensionWindow
+    showToolbars()
+    preview = tab
+    show(tab)
+    focusPage()
+  }
+
+  fun finishPreview(tab: Tab, keep: Boolean = false, restore: Boolean = true) {
+    val source = selected ?: return
+    val next = SummitCore.finishPreview(source.id, preview?.id ?: 0, tab.id, keep)
+    if (next == 0L) return
+    if (fullscreen) exitFullscreen()
+    preview = null
+    if (contextMenu?.tab === tab) {
+      contextMenu = null
+      extensions.contextMenuClosed()
+    }
+    if (next == tab.id) {
+      tabs.add((tabs.indexOf(source) + 1).coerceAtLeast(tabs.count { it.pinned }), tab)
+      select(tab)
+      saveSession()
+    } else {
+      if (view?.page === tab.page) view?.setPage(null)
+      offTheRecord.closed(tab)
+      destroyPage(tab, keepState = false)
+      notifications.closeFor(tab.id)
+      Uploads.release(appContext, tab.id)
+      if (restore) show(source)
+    }
+    if (restore) focusPage()
+  }
+
   fun select(tab: Tab, highlighted: Set<Tab> = emptySet(), focusWindow: Boolean = true) {
     markActive(tab, highlighted)
     if (!focusWindow && selected?.let { it.private != tab.private || it.extensionWindow != tab.extensionWindow } == true) return
+    preview?.let { finishPreview(it, restore = false) }
     showToolbars()
     val previous = selected
     if (previous !== tab) {
@@ -502,6 +549,7 @@ class Browser private constructor(private val appContext: Context) {
     val before = tabs.toList()
     val visible = selected
     val closing = requested.toSet()
+    if (visible in closing) preview?.let { finishPreview(it, restore = false) }
     val visits = mutableSetOf<Tab.Visit>()
     var save = false
     for (tab in closing) {
@@ -562,7 +610,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The visit owns its network session independently of the private tab group. */
   fun visitOffTheRecord(tab: Tab, url: String) {
-    if (tab !in tabs || tab.private || tab.extensionPage) return
+    if ((tab !in tabs && tab !== preview) || tab.private || tab.extensionPage) return
     val site = OffTheRecordNative.visitSite(url).ifEmpty { return }
     val context = WebContext(appContext, false, true)
     context.isTrackingPreventionEnabled = true
@@ -570,6 +618,10 @@ class Browser private constructor(private val appContext: Context) {
     hardened.contextCreated(context)
     contentBlocker.contextCreated(context, raiseOnly = true)
     extensions.visitStarted(context.networkSessionHandle)
+    if (tab === preview) {
+      newTab(url, after = selected, visit = Tab.Visit(nextId, site, context))
+      return
+    }
     newTab(url, after = tab, select = tab === selected, visit = Tab.Visit(nextId, site, context))
     if (tab.canGoBack) tab.page?.goBack() else close(tab)
   }
@@ -588,7 +640,7 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   fun navigateResolved(target: Tab, resolved: String) {
-    if (target !in tabs || resolved.isEmpty()) return
+    if ((target !in tabs && target !== preview) || resolved.isEmpty()) return
     if (target.visit != null && OffTheRecordNative.visitSite(resolved) != target.visit.site)
       return leaveVisit(target, resolved)
     // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
@@ -611,7 +663,7 @@ class Browser private constructor(private val appContext: Context) {
     if (page != null) {
       privacy.applyScripts(target, page, url)
       page.loadUrl(url)
-    } else if (target === selected) show(target)
+    } else if (target === visibleTab) show(target)
   }
 
   /** An address or text another app sent (#478): a new tab with the http(s) address or a search, nothing else. */
@@ -669,7 +721,7 @@ class Browser private constructor(private val appContext: Context) {
     val page = tab.page ?: createPage(tab)
     if (v.page !== page) v.setPage(page)
     giveCover(page)
-    translation.selected(tab)
+    if (tab !== preview) translation.selected(tab)
     scheduleTabSync()
   }
 
@@ -809,11 +861,15 @@ class Browser private constructor(private val appContext: Context) {
         tab.loading = false
         // A hidden tab whose process Android ended to free memory just loads
         // again when shown; the shown one says what happened.
-        if (tab === selected) tab.crashed = true else destroyPage(tab, keepState = true)
+        if (tab === visibleTab) tab.crashed = true else destroyPage(tab, keepState = true)
       }
     })
     page.setChromeClient(object : WebPageChromeClient() {
       override fun onContextMenu(page: WebPage, menu: org.wpewebkit.wpeview.WPEContextMenu) {
+        if (tab === preview) {
+          extensions.contextMenuClosed()
+          return
+        }
         // Extensions' items (menus / contextMenus) for what was pressed, as air/OS's context menu has them.
         val extensionMenus = extensions.contextMenuItems()
         if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty() || extensionMenus.isNotEmpty())
@@ -848,10 +904,12 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onCloseWindow(page: WebPage) {
-        close(tab)
+        if (tab === preview) handler.post { finishPreview(tab) } else close(tab)
       }
 
       override fun onCreateWindow(opener: WebPage, request: WindowRequest) {
+        // A transient page cannot be the opener of a lasting window.
+        if (tab === preview) return
         val created = Tab(nextId++, tab.private, "", tor = tab.tor, visit = tab.visit, container = tab.container)
         created.openerId = tab.id
         tabs.add((tabs.indexOf(tab) + 1).coerceAtLeast(tabs.count { it.pinned }), created)
@@ -1233,12 +1291,13 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   private fun discardPages(keepSelected: Boolean) {
+    if (!keepSelected) preview?.let { finishPreview(it, restore = false) }
     discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleTabSync, discard = ::discard)
   }
 
   /** Release a silent page, keeping its history, title and picture. The caller publishes the change. */
   fun discard(tab: Tab): Boolean {
-    if (!tab.live || tab.playingAudio) return false
+    if (!tab.live || tab.playingAudio || (preview != null && tab === selected)) return false
     if (view?.page === tab.page) view?.setPage(null)
     destroyPage(tab, keepState = true)
     return true

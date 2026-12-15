@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
     if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
       val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
       if (kotlin.math.abs(event.rawX - tapStartX) < slop && kotlin.math.abs(event.rawY - tapStartY) < slop)
-        works.airos.summit.browser.Privacy.instanceOrNull()?.interacted(browser.selected)
+        works.airos.summit.browser.Privacy.instanceOrNull()?.interacted(browser.visibleTab)
     }
     if (event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
       touchToPage = null
@@ -156,6 +156,12 @@ class MainActivity : ComponentActivity() {
   override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
     if (::browser.isInitialized) browser.extensions.noteUserActivity()
     if (::browser.isInitialized && cycleTabs(event)) return true
+    if (::browser.isInitialized && event.keyCode == KeyEvent.KEYCODE_ESCAPE && !browser.fullscreen) {
+      browser.preview?.let {
+        if (event.action == KeyEvent.ACTION_DOWN) browser.finishPreview(it)
+        return true
+      }
+    }
     return super.dispatchKeyEvent(event)
   }
 
@@ -240,7 +246,7 @@ class MainActivity : ComponentActivity() {
     // without WebDriver or the inspector, which change how it runs:
     // am start -n works.airos.summit/.ui.MainActivity --es summit.evaluateJavascript 'document.title'
     if (works.airos.summit.BuildConfig.DEBUG) intent.getStringExtra("summit.evaluateJavascript")?.let { script ->
-      browser.selected?.page?.evaluateJavascript(script) { result -> android.util.Log.i("SummitEval", result) }
+      browser.visibleTab?.page?.evaluateJavascript(script) { result -> android.util.Log.i("SummitEval", result) }
       return
     }
     handleIntent(intent)

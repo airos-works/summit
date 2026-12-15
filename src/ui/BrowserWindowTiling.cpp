@@ -625,6 +625,10 @@ void BrowserWindow::RestoreTilings(const std::vector<WindowSession::Tiling>& til
 
 void BrowserWindow::TilingCommand(BMessage* message)
 {
+    if (fPreviewPage) {
+        fStatus->SetText("Open the preview as a tab before tiling.");
+        return;
+    }
     const std::string action = message->GetString("action", "");
     const int64 id = message->GetInt64("id", fSelected);
     std::string error;

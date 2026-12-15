@@ -639,7 +639,7 @@ void BrowserWindow::RefreshMobileChrome()
             if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New Tab" : HostOf(tab.url);
             ui.tabBar->AddTab(tab.id, title.c_str(), tab.errorView ? nullptr : fFavicons->Icon(tab.url).get());
         }
-        ui.tabBar->SetSelected(fSelected);
+        ui.tabBar->SetSelected(SelectedTabID());
     }
     RefreshMobileEditing();
 }
@@ -699,7 +699,7 @@ void BrowserWindow::RefreshMobileTabs()
         ui.cards = std::move(cards);
         ui.iconChanges = fFavicons->Changes();
     }
-    ui.grid->SetSelected(fSelected);
+    ui.grid->SetSelected(SelectedTabID());
     ui.closeAll->SetEnabled(!fTabs.empty());
 }
 

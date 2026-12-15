@@ -210,6 +210,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
 
   /** A page that goes (its tab closed or discarded). */
   fun pageClosed(id: Long) {
+    tabOfPage.remove(id)
     if (id != 0L && started) ContentBlockerNative.pageStarted(id, "")
     PrivacyReport.instanceOrNull()?.pageClosed(id)
   }
@@ -223,7 +224,8 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     // Its page's id still being this one is the check (a closed tab's page is gone); browser.tabs is a snapshot
     // list, whose every read costs more than the lookup.
     val known = tabOfPage[page]?.takeIf { browser.extensions.pageIdOf(it) == page }
-    val tab = known ?: browser.tabs.firstOrNull { browser.extensions.pageIdOf(it) == page }
+    val tab = known ?: browser.preview?.takeIf { browser.extensions.pageIdOf(it) == page }
+      ?: browser.tabs.firstOrNull { browser.extensions.pageIdOf(it) == page }
     if (tab == null) {
       tabOfPage.remove(page)
       return

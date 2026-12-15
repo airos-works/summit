@@ -5,6 +5,7 @@
 #include "core/TabTiling.h"
 #include "core/Suggest.h"
 #include "core/TabSelection.h"
+#include "core/LinkPreview.h"
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitView.h>
 #include "AutoFillStore.h"
@@ -181,7 +182,8 @@ public:
     // A nonzero container opens the tab in that container (Containers.h): its
     // cookies and site storage are the container's.
     void CreateTab(const std::string& url, bool select = true, const char* extensionIdentifier = nullptr,
-        int32 index = -1, uint64 command = 0, int64 replaces = 0, uint64 newPage = 0, uint32 container = 0, bool withOpener = false);
+        int32 index = -1, uint64 command = 0, int64 replaces = 0, uint64 newPage = 0, uint32 container = 0,
+        bool withOpener = false, int64 previewOf = 0);
     void WindowActivated(bool active) override;
     // The MCP server's requests (BrowserWindowMcp.cpp): JSON text in and out,
     // with the window locked (a kMcpRequest message, or McpService's lock).
@@ -1694,6 +1696,16 @@ private:
     std::vector<Tab> fTabs;
     std::vector<PageRecord> fClosedTabs;
 #if SUMMIT_MODERN_WEBKIT
+    std::string PreviewTarget(const Tab&, std::string_view link) const;
+    void ShowLinkPreview(Tab&&, int64 source);
+    void FinishLinkPreview(int64 page, bool keep, bool select = true);
+    void ReleasePage(Tab&);
+    summit::LinkPreview fPreview;
+    std::optional<Tab> fPreviewPage;
+    BGroupView* fPreviewBar = nullptr;
+    BStringView* fPreviewSite = nullptr;
+    BButton* fKeepPreview = nullptr;
+    BButton* fDismissPreview = nullptr;
     std::vector<TabGroup> fTabGroups;
     // The group whose tabs DetachTab is moving to another window with them.
     std::optional<std::pair<TabGroup, std::vector<int64>>> fMovingTabGroup;
@@ -1715,6 +1727,15 @@ private:
 #endif
     int64 fNextID = 1;
     int64 fSelected = 0;
+    // A preview has focus and receives page events, but the underlying
+    // list, session and extension registry keep the source selected.
+    int64 SelectedTabID() const
+    {
+#if SUMMIT_MODERN_WEBKIT
+        if (fPreviewPage) return fPreview.source;
+#endif
+        return fSelected;
+    }
     BView* fTabRow;
     BView* fBookmarksRow;
     TabStrip* fTabStrip;
