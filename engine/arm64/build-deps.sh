@@ -75,9 +75,9 @@ webp() { cm libwebp-1.4.0 -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DW
 
 lcms2() { ac lcms2-2.20 --without-jpeg --without-tiff; }
 
-brotli() { cm brotli-1.1.0 -DBROTLI_DISABLE_TESTS=ON; }
+brotli() { cm brotli-1.2.1 -DBROTLI_DISABLE_TESTS=ON; }
 
-woff2() { cm woff2-1.0.2 -DCANONICAL_PREFIXES=ON -DNOISY_LOGGING=OFF; }
+woff2() { cm woff2-1.0.2 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCANONICAL_PREFIXES=ON -DNOISY_LOGGING=OFF; }
 
 libzip() { cm libzip-1.11.4 -DENABLE_COMMONCRYPTO=OFF -DENABLE_GNUTLS=OFF -DENABLE_MBEDTLS=OFF -DENABLE_OPENSSL=OFF \
     -DENABLE_BZIP2=OFF -DENABLE_LZMA=OFF -DENABLE_ZSTD=OFF -DBUILD_TOOLS=OFF -DBUILD_REGRESS=OFF -DBUILD_OSSFUZZ=OFF \
@@ -104,7 +104,7 @@ step jpeg jpeg
 step png-1.6.59 png
 step webp webp
 step lcms2-2.20 lcms2
-step brotli brotli
+step brotli-1.2.1 brotli
 step woff2 woff2
 step libzip libzip
 step icu icu

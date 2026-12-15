@@ -5,15 +5,15 @@
 
 class Recipe(recipe.Recipe):
     name = 'brotli'
-    version = '028fb5a23661f123017c060daa546b55cf4bde29'
+    version = '1.2.1'
     licenses = [{License.MIT: ['LICENSE']}]
     stype = SourceType.TARBALL
     btype = BuildType.CMAKE
     cmake_generator = 'ninja'
-    url = 'https://github.com/google/brotli/archive/%(version)s.tar.gz'
+    url = 'https://github.com/google/brotli/archive/refs/tags/v%(version)s.tar.gz'
     tarball_name = 'brotli-%(version)s.tar.gz'
     tarball_dirname = 'brotli-%(version)s'
-    tarball_checksum = '0afe09a53c8bad9861c8dd1fc1284308d54f19d2979ba3541cfdcc9b05fe360f'
+    tarball_checksum = '98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f'
     configure_options = [
         '-DBROTLI_DISABLE_TESTS=ON',
         '-DBROTLI_BUILD_TOOLS=OFF',

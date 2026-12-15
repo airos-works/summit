@@ -66,8 +66,8 @@ webp() { cm libwebp-1.4.0 -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DW
     -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF \
     -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF; }
 lcms2() { ac lcms2-2.20 --without-jpeg --without-tiff; }
-brotli() { cm brotli-1.1.0 -DBROTLI_DISABLE_TESTS=ON; }
-woff2() { cm woff2-1.0.2 -DCANONICAL_PREFIXES=ON -DNOISY_LOGGING=OFF; }
+brotli() { cm brotli-1.2.1 -DBROTLI_DISABLE_TESTS=ON; }
+woff2() { cm woff2-1.0.2 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCANONICAL_PREFIXES=ON -DNOISY_LOGGING=OFF; }
 libzip() { cm libzip-1.11.4 -DENABLE_COMMONCRYPTO=OFF -DENABLE_GNUTLS=OFF -DENABLE_MBEDTLS=OFF -DENABLE_OPENSSL=OFF \
     -DENABLE_BZIP2=OFF -DENABLE_LZMA=OFF -DENABLE_ZSTD=OFF -DBUILD_TOOLS=OFF -DBUILD_REGRESS=OFF -DBUILD_OSSFUZZ=OFF \
     -DBUILD_EXAMPLES=OFF -DBUILD_DOC=OFF; }
@@ -131,7 +131,7 @@ INI
 
 step zlib zlib; step openssl-3.5.10 openssl; step nghttp2-1.71.0 nghttp2; step libpsl libpsl; step curl-8.24.0 curl
 step sqlite sqlite; step libxml2 libxml2; step libxslt libxslt; step jpeg jpeg; step png-1.6.59 png
-step webp webp; step lcms2-2.20 lcms2; step brotli brotli; step woff2 woff2; step libzip libzip
+step webp webp; step lcms2-2.20 lcms2; step brotli-1.2.1 brotli; step woff2 woff2; step libzip libzip
 step icu icu; step execinfo execinfo
 step freetype-2.15.0 freetype; step expat-2.11.0 expat; step fontconfig fontconfig; step harfbuzz-15.2.0 harfbuzz; step epoxy epoxy
 echo ALL DEPS DONE $(date +%T)
