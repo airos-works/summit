@@ -3,8 +3,10 @@
 Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
-SetCompressor /SOLID lzma
-SetCompressorDictSize 32
+; Compress files individually so Setup writes them straight to the version
+; directory. A solid archive also unpacks the whole browser to a temp file.
+SetCompressor lzma
+SetCompressorDictSize 16
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "WinVer.nsh"
