@@ -453,7 +453,7 @@ public:
             GiveSessionSettings(context, false, container);
         });
         GiveNetworkSettings();
-        WatchVpnForNetworkLock();
+        WatchVpn();
         initialization = ListenForDownloads(fWebKitContext, false);
         if (initialization != B_OK) {
             StartupError("Could not initialize downloads: " + std::string(std::strerror(initialization)));
@@ -644,7 +644,7 @@ public:
     {
 #if SUMMIT_MODERN_WEBKIT
         if (message->what == summit::VpnService::kVpnChanged) {
-            VpnChangedForNetworkLock(*message);
+            VpnChanged(*message);
             return;
         }
         if (message->what == kNetworkLockContinue) {
@@ -1121,6 +1121,25 @@ public:
             }
             return;
         }
+        if (message->what == summit::kCheckProxyTimeZone) {
+            BMessenger target;
+            if (message->FindMessenger("target", &target) != B_OK || !target.IsTargetLocal()) return;
+            const auto container = message->GetUInt32("container", 0);
+            summit::network::ProxySettings proxy;
+            if (fShared && fNetworkPaused.empty() && !fExtensionProxy) {
+                proxy = fShared->Read([&](const summit::Profile& profile) {
+                    auto it = profile.containerProxies.find(container);
+                    return it == profile.containerProxies.end() ? profile.network.proxy : it->second;
+                });
+            }
+            BMessage reply(summit::kCheckProxyTimeZone);
+            reply.AddUInt32("generation", message->GetUInt32("generation", 0));
+            std::thread([target, proxy, reply]() mutable {
+                reply.AddString("zone", summit::network::CheckProxyTimeZone(proxy).c_str());
+                target.SendMessage(&reply);
+            }).detach();
+            return;
+        }
         if (message->what == summit::kPreferencesChanged) {
             const char* home = nullptr;
             const char* style = nullptr;
@@ -1316,7 +1335,7 @@ public:
             if (hasPreventTracking || hasFingerprinting || hasBlendIn) ApplyExtensionPrivacy();
             GiveLinkPrivacyChoices();
             if (networkChange) GiveNetworkSettings();
-            if (hasVpnLock) WatchVpnForNetworkLock();
+            if (hasVpnLock || hasBlendIn) WatchVpn();
             if ((hasHttpsOnly || message->HasBool("hardened_everywhere") || hasBlendIn || hasFingerprinting) && !networkChange) GiveNetworkSettings();
             if (hasContentBlocking) {
                 ApplyExtensionPrivacy();
@@ -2729,8 +2748,13 @@ private:
         // Accept-Language), as Tor windows do. Translation stays per page.
         if (fShared->Read([&](const summit::Profile& profile) {
                 return profile.fingerprintingBlendIn && summit::FingerprintingProtectionInForce(profile, privateSession);
-            }))
+            })) {
             json["blendIn"] = true;
+            if (choices.proxy.mode != "pac") {
+                const auto zone = choices.proxy.Manual() ? summit::network::ProxyTimeZone(choices.proxy.exitLocation) : fVpnTimeZone;
+                if (!zone.empty()) json["timeZone"] = zone;
+            }
+        }
         context.SetNetworkSettings(json.dump().c_str());
         context.SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(privateSession));
         // HTTPS-Only mode (#343): every site's pages, unless the user went on
@@ -2786,31 +2810,39 @@ private:
     // The network lock (#419): Proton VPN went down while the lock is on, so
     // every session but Tor's stops loading until it is back, or the user
     // goes on without it (kNetworkLockContinue).
-    void WatchVpnForNetworkLock()
+    void WatchVpn()
     {
-        const bool lock = fShared && fShared->Read([](const summit::Profile& profile) { return profile.vpnNetworkLock; });
-        if (lock == fWatchingVpn) {
-            if (!lock && !fNetworkPaused.empty()) SetNetworkPaused({});
-            return;
-        }
-        fWatchingVpn = lock;
-        if (lock) summit::VpnService::Default().AddListener(BMessenger(this));
+        if (!fShared) return;
+        auto [lock, blendIn] = fShared->Read([](const summit::Profile& profile) {
+            return std::pair { profile.vpnNetworkLock, profile.fingerprintingBlendIn };
+        });
+        if (!lock && !fNetworkPaused.empty()) SetNetworkPaused({});
+        const bool watch = lock || blendIn;
+        if (watch == fWatchingVpn) return;
+        fWatchingVpn = watch;
+        if (watch) summit::VpnService::Default().AddListener(BMessenger(this));
         else {
             summit::VpnService::Default().RemoveListener(BMessenger(this));
-            SetNetworkPaused({});
+            fVpnTimeZone.clear();
         }
     }
-    void VpnChangedForNetworkLock(const BMessage& message)
+    void VpnChanged(const BMessage& message)
     {
         if (!fWatchingVpn) return;
         const auto state = summit::VpnService::Default().State();
+        auto zone = state.Up() ? summit::network::VpnTimeZone(state.exitCountry, state.city) : std::string();
+        if (state.Up() && state.exitCountry.empty()) zone = summit::network::ProtonServerTimeZone(state.server);
+        const bool changed = zone != fVpnTimeZone;
+        fVpnTimeZone = std::move(zone);
+        const auto wasPaused = fNetworkPaused;
         if (state.Up()) {
             fNetworkLockWaived = false;
             if (!fNetworkPaused.empty()) SetNetworkPaused({});
-            return;
-        }
-        if (message.GetBool("exit_changed", false) && !fNetworkLockWaived)
+        } else if (message.GetBool("exit_changed", false) && !fNetworkLockWaived
+            && fShared->Read([](const summit::Profile& profile) { return profile.vpnNetworkLock; }))
             SetNetworkPaused("Proton VPN is off: Summit paused loading pages until it is connected again.");
+        if (changed && wasPaused == fNetworkPaused && fShared->Read([](const summit::Profile& profile) { return profile.fingerprintingBlendIn; }))
+            GiveNetworkSettings();
     }
     void SetNetworkPaused(const std::string& reason)
     {
@@ -2874,6 +2906,7 @@ private:
             for (auto [name, field] : { std::pair { "proxy_http", &summit::network::ProxySettings::http },
                      std::pair { "proxy_https", &summit::network::ProxySettings::https },
                      std::pair { "proxy_socks", &summit::network::ProxySettings::socks },
+                     std::pair { "proxy_exit", &summit::network::ProxySettings::exitLocation },
                      std::pair { "proxy_bypass", &summit::network::ProxySettings::bypass } })
                 if (message.FindString(name, &text) == B_OK && text && std::strlen(text) < 4096) proxy.*field = summit::Trim(text);
             if (message.FindBool("proxy_socks_resolves", &flag) == B_OK) proxy.socksResolves = flag;
@@ -3250,7 +3283,7 @@ private:
     bool fHSTSPreloadChecked = false;
     std::string fCTLogList;
     bool fCTLogListChecked = false;
-    std::string fNetworkPaused;
+    std::string fNetworkPaused, fVpnTimeZone;
     bool fWatchingVpn = false, fNetworkLockWaived = false;
     std::string fExtensionProxyName;
     // windows: 0 normal windows, 1 private ones, -1 Tor windows: those
@@ -3938,6 +3971,7 @@ private:
                 into.AddString("proxy_https", proxy.https.c_str());
                 into.AddString("proxy_socks", proxy.socks.c_str());
                 into.AddString("proxy_bypass", proxy.bypass.c_str());
+                into.AddString("proxy_exit", proxy.exitLocation.c_str());
                 into.AddBool("proxy_socks_resolves", proxy.socksResolves);
                 into.AddString("proxy_pac", proxy.pacURL.c_str());
             };

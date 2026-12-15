@@ -18,6 +18,10 @@ struct ExitCoordinates {
 // An approximate zone for a VPN exit. An unrecognized country returns
 // empty so the caller can clear an earlier override.
 std::string ExitTimeZone(std::string_view country, std::optional<ExitCoordinates> location = std::nullopt);
+std::string VpnTimeZone(std::string_view country, std::string_view city);
+std::string ProtonServerTimeZone(std::string_view server);
+// A manual proxy's optional two-letter country or IANA time zone.
+std::string ProxyTimeZone(std::string_view location);
 
 struct ProxySettings {
     // "system": libcurl's default (the environment's proxy variables, else
@@ -36,6 +40,7 @@ struct ProxySettings {
     // The HTTP proxies are reached over TLS (Chrome's "https" scheme, as
     // Proton VPN's extension sets its servers, #333).
     bool tls = false;
+    std::string exitLocation;
     bool Manual() const { return mode == "manual" && (!http.empty() || !https.empty() || !socks.empty()); }
     bool operator==(const ProxySettings&) const = default;
 };
@@ -104,6 +109,10 @@ std::string EngineSettingsJSON(const NetworkChoices&, const std::vector<std::str
 // ("socks5h://host:port", "http://host:port"), "" for none, nullopt for the
 // system default (also under a PAC script, which only the engine runs).
 std::optional<std::string> ProxyFor(const ProxySettings&, std::string_view url);
+
+// Only on request, on a worker thread. Return a zone, or empty if we
+// can't check through the manual proxy. No direct fallback.
+std::string CheckProxyTimeZone(const ProxySettings&);
 
 // An extension's proxy.settings value (#329): Chrome's ({"mode": "direct" |
 // "system" | "fixed_servers", "rules": {...}}) or Firefox's ({"proxyType":

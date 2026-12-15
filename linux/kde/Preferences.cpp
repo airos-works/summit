@@ -193,8 +193,8 @@ QWidget* protectionPreferences(QWidget* parent)
         &summit::Profile::fingerprintingProtection));
     // Blend in (#472, as air/OS's).
     form->addRow(flagBox(group, "Blend in: tell protected sites this is Safari on a Mac",
-        "Sites see the browser most WebKit users have, and English (US) as your only language; web apps then expect "
-        "Mac shortcuts, which Ctrl gives. Always on in Tor windows.",
+        "Sites see US English and may expect Mac shortcuts, which Ctrl gives. Web calendars and clocks use the VPN or proxy "
+        "exit time zone when known. Tor windows always use Blend in and UTC.",
         &summit::Profile::fingerprintingBlendIn));
     form->addRow(flagBox(group, "Remove tracking parameters from links", "On the way to another site, as in private windows.",
         &summit::Profile::removeTrackingParameters));
@@ -1217,11 +1217,14 @@ QWidget* networkPage(QWidget* parent)
     form->addRow(QStringLiteral("Connect:"), mode);
     auto field = [&](const char* label, std::string summit::network::ProxySettings::*member) {
         auto* edit = new QLineEdit(qt(proxy.*member), group);
-        if (member != &summit::network::ProxySettings::bypass)
+        if (member == &summit::network::ProxySettings::exitLocation)
+            edit->setPlaceholderText(QStringLiteral("NL or America/Chicago"));
+        else if (member != &summit::network::ProxySettings::bypass)
             edit->setPlaceholderText(QStringLiteral("host:port"));
         QObject::connect(edit, &QLineEdit::editingFinished, group, [edit, member] {
             std::string text = summit::Trim(edit->text().toStdString());
-            bool valid = member == &summit::network::ProxySettings::bypass || text.empty() || summit::network::ValidHostPort(text);
+            bool valid = text.empty() || member == &summit::network::ProxySettings::bypass
+                || (member == &summit::network::ProxySettings::exitLocation ? !summit::network::ProxyTimeZone(text).empty() : summit::network::ValidHostPort(text));
             edit->setStyleSheet(valid ? QString() : QStringLiteral("color: red"));
             if (!valid)
                 return;
@@ -1230,11 +1233,34 @@ QWidget* networkPage(QWidget* parent)
             Browser::shared().saveSoon();
         });
         form->addRow(QString::fromUtf8(label), edit);
+        return edit;
     };
     field("HTTP proxy:", &summit::network::ProxySettings::http);
     field("HTTPS proxy:", &summit::network::ProxySettings::https);
     field("SOCKS 5 proxy:", &summit::network::ProxySettings::socks);
     field("No proxy for:", &summit::network::ProxySettings::bypass);
+    auto* location = field("Exit country or zone for Blend in:", &summit::network::ProxySettings::exitLocation);
+    auto* check = new QPushButton(QStringLiteral("Check with Proton"), group);
+    auto* status = new QLabel(QStringLiteral("Uses the applied HTTPS or SOCKS proxy."), group);
+    status->setWordWrap(true);
+    form->addRow(check, status);
+    QObject::connect(check, &QPushButton::clicked, group, [location, check, status] {
+        check->setEnabled(false);
+        status->setText(QStringLiteral("Checking…"));
+        Browser::shared().vpn().checkProxyTimeZone([location = QPointer<QLineEdit>(location), before = location->text(), check, status](const std::string& zone) {
+            if (!location)
+                return;
+            check->setEnabled(true);
+            if (zone.empty())
+                status->setText(QStringLiteral("Check failed. Enter a zone above."));
+            else if (location->text() == before) {
+                location->setText(qt(zone));
+                location->editingFinished();
+                status->setText(QStringLiteral("Time zone saved."));
+            } else
+                status->setText(QStringLiteral("Location changed. Check again."));
+        });
+    });
     layout->addWidget(group);
     auto* note = new QLabel(QStringLiteral("An extension that sets a proxy (proxy.settings) takes precedence while it is installed."), page);
     note->setWordWrap(true);

@@ -204,6 +204,36 @@ std::string VpnSummary(const VpnState& state)
     return state.installed ? "Not connected" : "Proton VPN is not installed";
 }
 
+void Vpn::checkProxyTimeZone(std::function<void(std::string)> done)
+{
+    auto proxy = fBrowser.profile().network.proxy;
+    // GIO uses a bare HTTP proxy for http only. Check through the
+    // configured HTTPS proxy or SOCKS fallback, never directly.
+    if (!fBrowser.networkPaused().empty() || fBrowser.extensions().controlsProxy(false)
+        || !proxy.Manual() || (proxy.https.empty() && proxy.socks.empty())) {
+        done({});
+        return;
+    }
+    std::thread([this, alive = fAlive, proxy, done = std::move(done)] {
+        auto route = proxy;
+        route.http.clear();
+        if (!route.https.empty())
+            route.socks.clear();
+        auto zone = summit::network::CheckProxyTimeZone(route);
+        auto deliver = [this, alive, proxy, done, zone] {
+            if (!*alive)
+                return;
+            bool current = fBrowser.profile().network.proxy == proxy && fBrowser.networkPaused().empty()
+                && !fBrowser.extensions().controlsProxy(false);
+            done(current ? zone : std::string());
+        };
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<decltype(deliver)> reply(static_cast<decltype(deliver)*>(data));
+            (*reply)();
+        }, new decltype(deliver)(std::move(deliver)));
+    }).detach();
+}
+
 Vpn::Vpn(Browser& browser)
     : fBrowser(browser)
 {

@@ -11,6 +11,7 @@
 #include <gio/gio.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -50,6 +51,7 @@ public:
     // lock is on (Browser::vpnSettingsChanged).
     void setWatching(bool);
     const VpnState& state() const { return fState; }
+    void checkProxyTimeZone(std::function<void(std::string)>);
     // Activates the saved Proton connection, else opens Proton's app.
     void connect();
     void disconnect();

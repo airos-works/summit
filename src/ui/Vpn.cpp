@@ -182,7 +182,7 @@ void VpnService::SetState(VpnState&& next)
         const VpnState& was = fState;
         changed = was.installed != next.installed || was.running != next.running || was.answered != next.answered
             || was.loggedIn != next.loggedIn || was.connection != next.connection || was.reconnecting != next.reconnecting
-            || was.server != next.server || was.exitCountry != next.exitCountry || was.address != next.address
+            || was.server != next.server || was.exitCountry != next.exitCountry || was.city != next.city || was.address != next.address
             || was.countryChoice != next.countryChoice || was.countries != next.countries;
         // Up, down, or up elsewhere: not the first answer, which only says
         // how things were when Summit started.

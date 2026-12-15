@@ -120135,10 +120135,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc34906479ebdc328a4399a6995288c48d25f57f
+index 0000000000000000000000000000000000000000..315cedd3d39b771c39df24e24f5c17e6f60e9ae4
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,902 @@
+@@ -0,0 +1,904 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -120275,6 +120275,8 @@ index 0000000000000000000000000000000000000000..fc34906479ebdc328a4399a6995288c4
 +    settings->m_partitions = object->getBoolean("partition"_s).value_or(false);
 +    settings->m_sendsGPC = object->getBoolean("gpc"_s).value_or(false);
 +    settings->m_blendIn = object->getBoolean("blendIn"_s).value_or(false);
++    if (settings->m_blendIn)
++        settings->m_exitTimeZone = object->getString("timeZone"_s);
 +    settings->m_isProcessDefault = object->getBoolean("processDefault"_s).value_or(false);
 +    if (RefPtr hsts = object->getObject("hsts"_s)) {
 +        settings->m_hstsStore = hsts->getString("store"_s);
@@ -121043,10 +121045,10 @@ index 0000000000000000000000000000000000000000..fc34906479ebdc328a4399a6995288c4
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..88d43f906a92b6d0b39ebf4e837ab300cfbe281d
+index 0000000000000000000000000000000000000000..cf258bd357ff54f3a5bba005b1aee57992ccb7e4
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,240 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -121161,6 +121163,7 @@ index 0000000000000000000000000000000000000000..88d43f906a92b6d0b39ebf4e837ab300
 +    // Fingerprinting protection's "Blend in" (summit#472): the session's
 +    // pages ask for en-US only, as a Tor session's do.
 +    bool blendsInHaiku() const { return m_blendIn; }
++    const String& exitTimeZone() const { return m_exitTimeZone; }
 +    WEBCORE_EXPORT bool usesProxy(const URL&) const;
 +    // The proxy a connection of the session's own to url's host tunnels
 +    // through (WebRTC's TURN over TCP, #339): "http://", "https://",
@@ -121253,6 +121256,7 @@ index 0000000000000000000000000000000000000000..88d43f906a92b6d0b39ebf4e837ab300
 +    String m_pausedReason;
 +    String m_torSecret;
 +    HashMap<String, String> m_torSites;
++    String m_exitTimeZone;
 +};
 +
 +// The caches one partition's handles share (#327): DNS answers, TLS session
@@ -304958,7 +304962,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b3149552071a32 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..33b40bdca7826b2b495d725c9724cf22592965f5 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -305449,7 +305453,18 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8896,6 +9171,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8879,6 +9154,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+ 
+ void WebPage::didCommitLoad(WebFrame* frame)
+ {
++#if USE(SUMMIT)
++    if (frame->isMainFrame())
++        WebProcess::singleton().updateExitTimeZone();
++#endif
+ #if ENABLE(UI_SIDE_COMPOSITING)
+     // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
+     // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
+@@ -8896,6 +9175,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -305463,7 +305478,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9241,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9245,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -305479,7 +305494,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..7c55b5c1a633bfc55c4add1766b31495
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9771,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9775,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -309705,7 +309720,7 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +
 +#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9cc18946d 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..5198cbe0171a806ddb86a0481323e2295620db47 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,14 @@
@@ -309731,9 +309746,14 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  #include "WebExtensionMatchPattern.h"
  #include "WebFileSystemStorageConnection.h"
  #include "WebFrame.h"
-@@ -141,6 +150,9 @@
+@@ -140,7 +149,14 @@
+ #include <WebCore/NavigatorGamepad.h>
  #include <WebCore/Notification.h>
  #include <WebCore/Page.h>
++#if USE(SUMMIT)
++#include <WebCore/Document.h>
++#include <WebCore/DocumentLoader.h>
++#endif
  #include <WebCore/PageGroup.h>
 +#if USE(SUMMIT) && OS(LINUX) && USE(SKIA)
 +#include <WebCore/PlatformDisplay.h>
@@ -309741,7 +309761,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  #include <WebCore/PermissionController.h>
  #include <WebCore/PlatformKeyboardEvent.h>
  #include <WebCore/PlatformMediaEngineConfigurationFactory.h>
-@@ -171,6 +183,7 @@
+@@ -171,6 +187,7 @@
  #include <wtf/CallbackAggregator.h>
  #include <wtf/CoroutineUtilities.h>
  #include <wtf/DateMath.h>
@@ -309749,7 +309769,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  #include <wtf/Language.h>
  #include <wtf/ProcessPrivilege.h>
  #include <wtf/RunLoop.h>
-@@ -186,6 +199,9 @@
+@@ -186,6 +203,9 @@
  
  #if !OS(WINDOWS)
  #include <unistd.h>
@@ -309759,7 +309779,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  #endif
  
  #if ENABLE(MEDIA_STREAM)
-@@ -317,6 +333,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
+@@ -317,6 +337,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
  static const Seconds nonVisibleProcessMemoryCleanupDelay { 120_s };
  #endif
  
@@ -309810,7 +309830,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  namespace WebKit {
  using namespace WebCore;
  
-@@ -325,10 +385,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+@@ -325,10 +389,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
  #if !PLATFORM(GTK) && !PLATFORM(WPE)
  [[noreturn]] static void callExit(IPC::Connection*)
  {
@@ -309941,7 +309961,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  #if PLATFORM(GTK) || PLATFORM(WPE)
  static void crashAfter10Seconds(IPC::Connection*)
  {
-@@ -414,7 +594,7 @@ WebProcess::WebProcess()
+@@ -414,7 +598,7 @@ WebProcess::WebProcess()
      addSupplement<WebMediaKeyStorageManager>();
  #endif
  
@@ -309950,7 +309970,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
      addSupplementWithoutRefCountedCheck<UserMediaCaptureManager>();
  #endif
  
-@@ -470,6 +650,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
+@@ -470,6 +654,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
      Inspector::IdentifiersFactory::setIdentifierPrefix(String::number(parameters.processIdentifier->toUInt64()));
  }
  
@@ -309980,7 +310000,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  void WebProcess::initializeConnection(IPC::Connection* connection)
  {
      AuxiliaryProcess::initializeConnection(connection);
-@@ -491,6 +694,12 @@ void WebProcess::initializeConnection(IPC::Connection* connection)
+@@ -491,6 +698,12 @@ void WebProcess::initializeConnection(IPC::Connection* connection)
  #endif
  
      protect(eventDispatcher())->initializeConnection(*connection);
@@ -309993,7 +310013,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  #if ENABLE(UI_SIDE_COMPOSITING)
      Ref { m_viewUpdateDispatcher }->initializeConnection(*connection);
  #endif
-@@ -512,6 +721,22 @@ static void scheduleLogMemoryStatistics(LogMemoryStatisticsReason reason)
+@@ -512,6 +725,75 @@ static void scheduleLogMemoryStatistics(LogMemoryStatisticsReason reason)
      });
  }
  
@@ -310006,17 +310026,70 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
 +    return languages;
 +}
 +
-+static String& givenTimeZoneSoup()
++#endif
++
++#if USE(SUMMIT)
++struct SummitTimeZone {
++    String original;
++    String exit;
++    String applied;
++    bool tor { false };
++};
++
++static SummitTimeZone& summitTimeZone()
 +{
-+    static NeverDestroyed<String> zone;
++    static NeverDestroyed<SummitTimeZone> zone;
 +    return zone;
++}
++
++void WebProcess::setExitTimeZone(const String& zone, bool tor)
++{
++    auto& state = summitTimeZone();
++    if (state.tor)
++        return;
++    state.tor = tor;
++    state.exit = zone;
++    updateExitTimeZone();
++}
++
++void WebProcess::updateExitTimeZone()
++{
++    // JavaScriptCore's zone is process-wide. Honour a site's fingerprinting
++    // exception only when all pages here have one. In particular, a pop-up
++    // must not reveal the computer's zone to its protected opener. Default
++    // to the exit before first commit and in worker-only processes.
++    auto& state = summitTimeZone();
++    bool useExit = !state.exit.isEmpty();
++    if (useExit && !state.tor && !m_pageMap.isEmpty()) {
++        useExit = false;
++        for (auto& page : m_pageMap.values()) {
++            RefPtr corePage = page->corePage();
++            RefPtr document = corePage ? corePage->localTopDocument() : nullptr;
++            RefPtr loader = document ? document->loader() : nullptr;
++            if (!loader || !document->url().protocolIsInHTTPFamily()
++                || loader->advancedPrivacyProtections().contains(WebCore::AdvancedPrivacyProtections::FingerprintingProtections)) {
++                useExit = true;
++                break;
++            }
++        }
++    }
++    auto& requested = useExit ? state.exit : state.original;
++    if (requested == state.applied)
++        return;
++    if (setTimeZoneOverride(requested))
++        state.applied = requested;
++    else {
++        setTimeZoneOverride(state.original);
++        state.applied = state.original;
++    }
++    WTF::timeZoneDidChange();
 +}
 +#endif
 +
  void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters, CompletionHandler<void(ProcessIdentity)>&& completionHandler)
  {
      TraceScope traceScope(InitializeWebProcessStart, InitializeWebProcessEnd);
-@@ -522,6 +747,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -522,6 +804,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
  
      m_isPrintProcess = parameters.isPrintProcess;
  
@@ -310027,7 +310100,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
      if (parameters.websiteDataStoreParameters)
          setWebsiteDataStoreParameters(WTF::move(*parameters.websiteDataStoreParameters));
  
-@@ -544,6 +773,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -544,6 +830,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      // Match the QoS of the UIProcess and the scrolling thread but use a slightly lower priority.
      WTF::Thread::setCurrentThreadIsUserInteractive(-1);
  
@@ -310040,7 +310113,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
      m_suppressMemoryPressureHandler = parameters.shouldSuppressMemoryPressureHandler;
      if (!m_suppressMemoryPressureHandler) {
          auto& memoryPressureHandler = MemoryPressureHandler::singleton();
-@@ -551,7 +786,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -551,7 +843,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
              // If this process contains only non-visible content (e.g. only contains background
              // tabs), then treat the memory warning as if it was a critical warning to maximize the
              // amount of memory released for foreground apps to use.
@@ -310053,18 +310126,20 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
                  critical = Critical::Yes;
  
              if (JSC::Options::dumpHeapOnLowMemory()) [[unlikely]]
-@@ -662,6 +902,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -662,6 +959,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      if (!parameters.timeZoneOverride.isEmpty())
          setTimeZoneOverride(parameters.timeZoneOverride);
  
 +#if USE(SOUP) && USE(SUMMIT)
 +    givenLanguagesSoup() = parameters.overrideLanguages;
-+    givenTimeZoneSoup() = parameters.timeZoneOverride;
++#endif
++#if USE(SUMMIT)
++    summitTimeZone().applied = summitTimeZone().original = parameters.timeZoneOverride;
 +#endif
      if (!parameters.overrideLanguages.isEmpty()) {
          LOG_WITH_STREAM(Language, stream << "Web Process initialization is setting overrideLanguages: " << parameters.overrideLanguages);
          overrideUserPreferredLanguages(parameters.overrideLanguages);
-@@ -841,6 +1085,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
+@@ -841,6 +1144,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
  {
      ASSERT(!m_sessionID);
      m_sessionID = parameters.sessionID;
@@ -310075,7 +310150,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  
  #if ENABLE(VIDEO)
      if (!parameters.mediaCacheDirectory.isEmpty())
-@@ -1050,9 +1298,67 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
+@@ -1050,9 +1357,63 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
      WebCore::FontCascade::setDisableFontSubpixelAntialiasingForTesting(disable);
  }
  
@@ -310098,9 +310173,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
 +void WebProcess::setTorProcessSoup()
 +{
 +    isTorProcessSoup = true;
-+    // JavaScriptCore's date caches see the new zone (as setHostTimeZoneForTesting).
-+    setTimeZoneOverride("UTC"_s);
-+    WTF::timeZoneDidChange();
++    setExitTimeZone("UTC"_s, true);
 +    overrideUserPreferredLanguages({ "en-US"_s });
 +    WebCore::setPerformanceTimePrecisionHaiku(100_ms);
 +    // Fingerprinting protection, always on in Tor windows, sends the page's
@@ -310122,9 +310195,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
 +
 +    // Switching exits can change only the zone. Invalidate the Date and
 +    // Intl caches even when no languagechange event is needed.
-+    if (!blendIn || timeZone.isEmpty() || !setTimeZoneOverride(timeZone))
-+        setTimeZoneOverride(givenTimeZoneSoup());
-+    WTF::timeZoneDidChange();
++    setExitTimeZone(blendIn ? timeZone : String { });
 +    if (blendIn == isBlendInProcessSoup)
 +        return;
 +    isBlendInProcessSoup = blendIn;
@@ -310143,7 +310214,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
      overrideUserPreferredLanguages(languages);
  }
  
-@@ -1105,6 +1411,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -1105,6 +1466,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -310156,7 +310227,16 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1136,6 +1448,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1130,12 +1497,21 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+ #endif
+ 
+         // Balanced by an enableTermination in removeWebPage.
++#if USE(SUMMIT)
++        updateExitTimeZone();
++#endif
+         disableTermination();
+         updateCPULimit();
+         updateIsBroadcastChannelEnabled();
  
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -310169,7 +310249,17 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1169,6 +1487,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1162,6 +1538,9 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+ 
+     pageWillLeaveWindow(pageID);
+     m_pageMap.remove(pageID);
++#if USE(SUMMIT)
++    updateExitTimeZone();
++#endif
+ 
+     enableTermination();
+     updateCPULimit();
+@@ -1169,6 +1548,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -310182,7 +310272,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  #endif
  }
  
-@@ -1939,8 +2263,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1939,8 +2324,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
          updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -310202,10 +310292,21 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1820a190dc4c4632b791e4b1204929c9
  
  void WebProcess::releaseMemory(CompletionHandler<void()>&& completionHandler)
 diff --git a/Source/WebKit/WebProcess/WebProcess.h b/Source/WebKit/WebProcess/WebProcess.h
-index 8a43c71db19a1116bf050ebe32d1a87c1528f520..edab3a70700ebb9c386a4537c1957971cda508b6 100644
+index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1c92efc4d6216fd3ff359751f7aaaa75c7ebc604 100644
 --- a/Source/WebKit/WebProcess/WebProcess.h
 +++ b/Source/WebKit/WebProcess/WebProcess.h
-@@ -264,6 +264,14 @@ public:
+@@ -251,6 +251,10 @@ public:
+     void createWebPage(WebCore::PageIdentifier, WebPageCreationParameters&&);
+     Awaitable<unsigned> countWebPagesForTesting();
+     void removeWebPage(WebCore::PageIdentifier);
++#if USE(SUMMIT)
++    void setExitTimeZone(const String&, bool tor = false);
++    void updateExitTimeZone();
++#endif
+     NODELETE WebPage* focusedWebPage() const;
+     bool hasEverHadAnyWebPages() const { return m_hasEverHadAnyWebPages; }
+     bool isBroadcastChannelEnabled() const { return m_isBroadcastChannelEnabled; }
+@@ -264,6 +268,14 @@ public:
      bool fullKeyboardAccessEnabled() const { return m_fullKeyboardAccessEnabled; }
  
      void contentWorldDestroyed(ContentWorldIdentifier);
@@ -310220,7 +310321,7 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..edab3a70700ebb9c386a4537c1957971
  #if ENABLE(OFFSCREEN_CANVAS) && ENABLE(GPU_PROCESS)
      void commitOffscreenCanvasPlaceholderFrame(WebCore::PlaceholderRenderingContextIdentifier, WebCore::ImageBufferTransferHandle&&, WebCore::PlaceholderFrameIdentifier, bool originClean, bool opaque, CompletionHandler<void(bool)>&&);
      // For a transferred buffer this process owns but has no use for; it is otherwise kept until this
-@@ -588,6 +596,10 @@ public:
+@@ -588,6 +600,10 @@ public:
  #endif
  
  private:
@@ -310231,7 +310332,7 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..edab3a70700ebb9c386a4537c1957971
      WebProcess();
      ~WebProcess();
  
-@@ -618,6 +630,10 @@ private:
+@@ -618,6 +634,10 @@ private:
      NODELETE void setHasSuspendedPageProxy(bool);
      void setIsInProcessCache(bool, CompletionHandler<void()>&&);
      void markIsNoLongerPrewarmed();
@@ -310804,10 +310905,10 @@ index 0000000000000000000000000000000000000000..a150bd67553ae6f1864c655cd04be661
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..edacff7d70b3e516d8248c48154da9e67e077529
+index 0000000000000000000000000000000000000000..b66956bc22c0a65b839bae34604f58c64c1ba326
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,330 @@
 +/*
 + * Copyright (C) 2014,2019 Haiku, Inc.
 + *
@@ -311112,7 +311213,7 @@ index 0000000000000000000000000000000000000000..edacff7d70b3e516d8248c48154da9e6
 +    static bool blendsIn = false;
 +    if (settings && settings->isTorHaiku()) {
 +        isTorProcess = true;
-+        setTimeZoneOverride("UTC"_s);
++        setExitTimeZone("UTC"_s, true);
 +        overrideUserPreferredLanguages({ "en-US"_s });
 +        WebCore::setPerformanceTimePrecisionHaiku(100_ms);
 +    } else if (!isTorProcess) {
@@ -311122,6 +311223,7 @@ index 0000000000000000000000000000000000000000..edacff7d70b3e516d8248c48154da9e6
 +        // languages again when it is turned off. Pages that are open get a
 +        // languagechange event.
 +        bool blendIn = settings && settings->blendsInHaiku();
++        setExitTimeZone(blendIn ? settings->exitTimeZone() : String { });
 +        if (blendIn != blendsIn) {
 +            blendsIn = blendIn;
 +            overrideUserPreferredLanguages(blendIn ? Vector<String> { "en-US"_s } : Vector<String> { });

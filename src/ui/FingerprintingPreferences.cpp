@@ -52,9 +52,8 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
         .Add(hint("fingerprinting-hint2", "only Summit's fonts, one language and a common processor count and graphics "
             "card, so they cannot tell this computer apart."))
         .Add(fBlendIn)
-        .Add(hint("fingerprinting-blend-hint", "Few browsers say \"Haiku\": with this, sites see the browser most "
-            "WebKit users have, but web apps then expect Mac shortcuts (⌘ rather than Ctrl). "
-            "Always on in Tor windows."))
+        .Add(hint("fingerprinting-blend-hint", "Sites see US English and may expect Mac shortcuts. Tor windows always use this setting."))
+        .Add(hint("fingerprinting-zone-hint", "Web calendars and clocks use the VPN or proxy exit time zone when known. Tor uses UTC."))
         .AddStrut(2)
         .Add(new BStringView("fingerprinting-sites-title", "Sites where it is off:"))
         .Add(fSites)

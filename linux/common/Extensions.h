@@ -265,6 +265,7 @@ public:
     // one controls it, else Preferences' (#484). After a session is made or
     // Preferences change.
     void reapplyProxy();
+    bool controlsProxy(bool isPrivate) const { return !(isPrivate ? fProxyPrivate : fProxyRegular).empty(); }
     // The proxy of one session (the network lock's pause included).
     void applyProxyTo(WebKitNetworkSession*, const std::string& valueJSON);
 

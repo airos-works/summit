@@ -24,6 +24,13 @@ int main()
     Expect(ExitTimeZone("CA", ExitCoordinates { 49.28, -123.12 }) == "America/Vancouver", "same country only");
     Expect(ExitTimeZone("US", ExitCoordinates { 1000, 0 }) == "America/New_York", "ignore invalid coordinates");
     Expect(ExitTimeZone("").empty() && ExitTimeZone("XX").empty(), "unknown exit leaves no override");
+    Expect(VpnTimeZone("US", "Seattle") == "America/Los_Angeles" && VpnTimeZone("us", "dallas") == "America/Chicago", "city names");
+    Expect(VpnTimeZone("CA", "CALGARY") == "America/Edmonton" && VpnTimeZone("au", "Perth") == "Australia/Perth", "city zones");
+    Expect(VpnTimeZone("US", "Unknown") == "America/New_York" && VpnTimeZone("XX", "Seattle").empty(), "city fallback");
+    Expect(ProtonServerTimeZone("US-CA#42") == "America/Los_Angeles" && ProtonServerTimeZone("US-AZ#1") == "America/Phoenix", "US regions");
+    Expect(ProtonServerTimeZone("CH-NL#2") == "Europe/Amsterdam" && ProtonServerTimeZone("unrecognized").empty(), "Secure Core and unknown");
+    Expect(ProxyTimeZone(" ID ") == "Asia/Jakarta" && ProxyTimeZone("America/Denver") == "America/Denver"
+        && ProxyTimeZone("Etc/Missing").empty(), "proxy country or zone");
 
     const auto servers = NameServers("# comment\nnameserver 1.1.1.1\nnameserver   9.9.9.9 # quad9\nsearch lan\nnameserver 2606:4700:4700::1111\n");
     Expect(servers == std::vector<std::string>({ "1.1.1.1", "9.9.9.9", "2606:4700:4700::1111" }), "name servers");
@@ -71,6 +78,7 @@ int main()
 
     NetworkChoices choices;
     choices.proxy = { .mode = "manual", .socks = "127.0.0.1:1080", .bypass = "localhost" };
+    choices.proxy.exitLocation = "Australia/Perth";
     const auto json = nlohmann::json::parse(EngineSettingsJSON(choices, { "1.1.1.1" }, false));
     Expect(json["proxy"]["mode"] == "manual" && json["proxy"]["socks"] == "127.0.0.1:1080" && json["gpc"] == true
         && json["partition"] == true && json["dns"]["mode"] == "automatic", "engine JSON");

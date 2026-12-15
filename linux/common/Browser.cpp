@@ -2995,6 +2995,17 @@ std::vector<std::string> Browser::systemNameServers()
     return { };
 }
 
+void Browser::refreshNetworkSettings()
+{
+    auto sessions = profileSessions();
+    if (fPrivateSession)
+        sessions.push_back(fPrivateSession);
+    for (auto* visit : offTheRecordSessions())
+        sessions.push_back(visit);
+    for (auto* session : sessions)
+        applyNetworkSettings(session);
+}
+
 void Browser::applyNetworkSettings(WebKitNetworkSession* session)
 {
     // Secure DNS (#484): Preferences › Network, as air/OS's (core
@@ -3021,6 +3032,15 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
         auto settings = nlohmann::json::parse(json, nullptr, false);
         if (settings.is_object()) {
             settings["blendIn"] = true;
+            // An extension's proxy supersedes Preferences. Off-the-record
+            // visits use the profile's proxy and have no extensions.
+            const bool extension = fExtensions && (!isPrivate || session == fPrivateSession) && fExtensions->controlsProxy(isPrivate);
+            const auto& proxy = fProfile.network.proxy;
+            if (!extension) {
+                auto zone = proxy.Manual() ? summit::network::ProxyTimeZone(proxy.exitLocation) : fVpnTimeZone;
+                if (!zone.empty())
+                    settings["timeZone"] = zone;
+            }
             json = settings.dump();
         }
     }
@@ -3028,13 +3048,7 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
     if (!fWatchingNetwork) {
         fWatchingNetwork = true;
         g_signal_connect(g_network_monitor_get_default(), "network-changed", G_CALLBACK(+[](GNetworkMonitor*, gboolean, Browser* browser) {
-            auto sessions = browser->profileSessions();
-            if (browser->fPrivateSession)
-                sessions.push_back(browser->fPrivateSession);
-            for (auto* visit : browser->offTheRecordSessions())
-                sessions.push_back(visit);
-            for (auto* session : sessions)
-                browser->applyNetworkSettings(session);
+            browser->refreshNetworkSettings();
         }), this);
     }
 }
@@ -6110,7 +6124,10 @@ void Browser::vpnSettingsChanged()
 {
     if (!fVpn)
         return;
-    fVpn->setWatching(fProfile.showVpnButton || fProfile.vpnNetworkLock);
+    const bool watch = fProfile.showVpnButton || fProfile.vpnNetworkLock || fProfile.fingerprintingBlendIn;
+    fVpn->setWatching(watch);
+    if (!watch)
+        fVpnTimeZone.clear();
     if (!fProfile.vpnNetworkLock)
         setNetworkPaused({});
     for (auto& window : fWindows) {
@@ -6122,6 +6139,9 @@ void Browser::vpnSettingsChanged()
 void Browser::vpnChanged(bool exitChanged)
 {
     const VpnState& state = fVpn->state();
+    auto zone = state.up() && state.proton ? summit::network::ProtonServerTimeZone(state.server) : std::string();
+    const bool zoneChanged = zone != fVpnTimeZone;
+    fVpnTimeZone = std::move(zone);
     if (fProfile.vpnNetworkLock) {
         if (state.up()) {
             fNetworkLockWaived = false;
@@ -6130,6 +6150,8 @@ void Browser::vpnChanged(bool exitChanged)
             setNetworkPaused(std::string(state.proton || state.name.empty() ? "Proton VPN" : "The VPN")
                 + " is off: Summit paused loading pages until it is connected again.");
     }
+    if (zoneChanged && fProfile.fingerprintingBlendIn)
+        refreshNetworkSettings();
     std::string notice;
     if (exitChanged && state.up())
         // The network process sees the new route for new connections; a

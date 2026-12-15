@@ -223,7 +223,9 @@ certificate exceptions and bounce tracking protection.
   private session gets English (US) as its only language
   (`navigator.languages` and `Accept-Language: en-US,en;q=0.9`, the network
   settings' `"blendIn"`), a site with protection off included, so the
-  language does not change from site to site. Pages told they run on a Mac
+  language does not change from site to site. Protected pages also
+  [match a known VPN or manual proxy time zone](vpn.md#match-the-exit-time-zone-520).
+  Pages told they run on a Mac
   get Control as `metaKey` and Super as `ctrlKey` (`WebPage::keyEvent`,
   `SummitMacModifiersWPE.h`), so web apps' Mac shortcuts come from Ctrl, and
   editing keys still work (Ctrl+A, Ctrl+B: the editor swaps them back). A

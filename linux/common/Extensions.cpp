@@ -3730,6 +3730,8 @@ void Extensions::applyProxy(const json& fields)
         applyProxyTo(session, fProxyRegular);
     if (fPrivateSession)
         applyProxyTo(fPrivateSession, fProxyPrivate);
+    if (fBrowser.profile().fingerprintingBlendIn)
+        fBrowser.refreshNetworkSettings();
     if (!fProxyRegular.empty())
         g_message("Summit: the proxy is set by %s", Text(fields, "regular_extension").c_str());
 }

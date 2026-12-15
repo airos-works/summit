@@ -394,7 +394,8 @@ nlohmann::json ToJSON(const NetworkChoices& choices)
     return {
         { "proxy", { { "mode", choices.proxy.mode }, { "http", choices.proxy.http }, { "https", choices.proxy.https },
             { "socks", choices.proxy.socks }, { "socksResolves", choices.proxy.socksResolves }, { "bypass", choices.proxy.bypass },
-            { "tls", choices.proxy.tls }, { "pacURL", choices.proxy.pacURL }, { "pacScript", choices.proxy.pacScript } } },
+            { "tls", choices.proxy.tls }, { "pacURL", choices.proxy.pacURL }, { "pacScript", choices.proxy.pacScript },
+            { "exitLocation", choices.proxy.exitLocation } } },
         { "secureDNS", { { "mode", choices.dns.mode }, { "provider", choices.dns.provider }, { "nextDNSId", choices.dns.nextDNSId },
             { "customURL", choices.dns.customURL } } },
         { "partition", choices.partition },
@@ -427,6 +428,8 @@ NetworkChoices FromJSON(const nlohmann::json& value)
         choices.proxy.socksResolves = flag(*proxy, "socksResolves", true);
         choices.proxy.tls = flag(*proxy, "tls", false);
         choices.proxy.bypass = text(*proxy, "bypass", choices.proxy.bypass);
+        const auto location = Trim(text(*proxy, "exitLocation", ""));
+        if (!ProxyTimeZone(location).empty()) choices.proxy.exitLocation = location;
     }
     if (const auto dns = value.find("secureDNS"); dns != value.end() && dns->is_object()) {
         choices.dns.mode = text(*dns, "mode", "automatic");
@@ -441,14 +444,16 @@ NetworkChoices FromJSON(const nlohmann::json& value)
     return choices;
 }
 
+static constexpr struct {
+    std::string_view country, zone;
+    double latitude, longitude;
+    std::string_view cities = {};
+} zones[] = {
+#include "ExitTimeZones.inc"
+};
+
 std::string ExitTimeZone(std::string_view country, std::optional<ExitCoordinates> location)
 {
-    static constexpr struct {
-        std::string_view country, zone;
-        double latitude, longitude;
-    } zones[] = {
-#include "ExitTimeZones.inc"
-    };
     const auto code = Lower(Trim(country));
     if (code.size() != 2) return {};
     if (location && !(std::abs(location->latitude) <= 90 && std::abs(location->longitude) <= 180))
@@ -472,6 +477,54 @@ std::string ExitTimeZone(std::string_view country, std::optional<ExitCoordinates
         }
     }
     return std::string(nearest);
+}
+
+std::string VpnTimeZone(std::string_view country, std::string_view city)
+{
+    const auto code = Lower(Trim(country));
+    std::string name = Lower(Trim(city));
+    if (!name.empty() && name.find('|') == std::string::npos) {
+        name.erase(std::remove_if(name.begin(), name.end(), [](char c) { return std::string_view(" ._'-").find(c) != std::string_view::npos; }), name.end());
+        const auto key = "|" + name + "|";
+        for (const auto& entry : zones)
+            if (entry.country == code && entry.cities.find(key) != std::string_view::npos) return std::string(entry.zone);
+    }
+    return ExitTimeZone(code);
+}
+
+std::string ProtonServerTimeZone(std::string_view server)
+{
+    // NetworkManager has the server label (NL#42, US-CA#12, CH-US#1
+    // for Secure Core), without a city. Use a state's main zone if known.
+    const auto hash = server.find('#');
+    if (hash == std::string_view::npos || hash + 1 == server.size()) return {};
+    auto label = Lower(std::string(server.substr(0, hash)));
+    if (label.rfind("ch-", 0) == 0 || label.rfind("is-", 0) == 0 || label.rfind("se-", 0) == 0)
+        label.erase(0, 3);
+    if (label.size() > 2 && label[2] != '-') return {};
+    if (label.rfind("us-", 0) == 0) {
+        auto state = label.substr(3);
+        if (state.size() == 2) {
+            if (std::string_view(" ca nv or wa ").find(" " + state + " ") != std::string_view::npos) return "America/Los_Angeles";
+            if (std::string_view(" co id mt nm ut wy ").find(" " + state + " ") != std::string_view::npos) return "America/Denver";
+            if (std::string_view(" al ar ia il ks la mn mo ms nd ne ok sd tn tx wi ").find(" " + state + " ") != std::string_view::npos)
+                return "America/Chicago";
+            if (state == "az") return "America/Phoenix";
+            if (state == "ak") return "America/Anchorage";
+            if (state == "hi") return "Pacific/Honolulu";
+        }
+    }
+    return ExitTimeZone(label.substr(0, 2));
+}
+
+std::string ProxyTimeZone(std::string_view location)
+{
+    const auto name = Trim(location);
+    if (name.size() == 2) return ExitTimeZone(name);
+    if (name.size() < 3 || name.size() > 64) return {};
+    for (const auto& entry : zones)
+        if (entry.zone == name) return name;
+    return {};
 }
 
 } // namespace summit::network

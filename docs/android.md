@@ -451,7 +451,9 @@ profile format matches the compiler's.
     through that VPN. Proton sees the VPN's public address. Only the
     estimated zone stays in memory. The app never asks for the device's
     location for this. It skips sessions using a proxy and keeps the
-    device zone when no VPN or no result is available.
+    device zone when no VPN or no result is available. A site excepted
+    from fingerprinting protection gets the device zone on reload unless
+    it shares a web process with a protected page.
   - The country and nearest reference city give an estimate. Near a zone
     boundary this may differ from the server's clock. Use *Check VPN exit
     again* after switching servers if Android kept the same VPN connection.

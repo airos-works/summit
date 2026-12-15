@@ -425,8 +425,8 @@ for installed font names (#565–572).
 - Glyphs that none of a page's fonts has still come from any installed font
   (system fallback), as in Safari. A script that measures rare characters can
   still learn something about the fonts installed.
-- `devicePixelRatio`, the time zone and the window size are real values, as in
-  Brave and Safari.
+- `devicePixelRatio` and the window size are real values. The time zone
+  follows the system except in Tor or with a known exit and Blend in.
 - Summit's own user agent says Haiku. **Blend in** (#465, off by default,
   under the protection switch; always in Tor windows) gives protected pages
   Safari's user agent on macOS instead, and `platform` (`MacIntel`) follows
@@ -459,9 +459,18 @@ for installed font names (#565–572).
   `WebProcess::setNetworkSettingsHaiku`, `CurlRequest`). Turning it off gives
   open pages a `languagechange` event and the user's languages back. Pages
   are not translated automatically: the per-page translation offer stays as
-  it is (#521, future). The exit country's time zone with the VPN is #520
-  (desktop). Linux has Blend in too (#472, docs/linux.md "Blend in").
+  it is (#521, future). Linux has Blend in too (#472, docs/linux.md "Blend in").
   Android keeps its mobile user agent and can match an active VPN (#549).
+- **[Exit time zone](vpn.md#match-the-exit-time-zone-520)** (#520).
+  The session gives its web processes the zone at startup and after
+  changes. At main document commit and when pages leave,
+  `WebProcess::updateExitTimeZone` checks each loaded document's
+  fingerprinting policy. It restores the original process setting when
+  all pages are excepted, or when the session clears the override.
+  `WTF::timeZoneDidChange()` invalidates JavaScriptCore's zone caches.
+  Test with `tests/privacy/blend-in.py`. Compare the first sample with
+  fresh `Intl.DateTimeFormat().resolvedOptions().timeZone` and
+  `new Date().getTimezoneOffset()` reads after an exit change.
 - **Blend in hides what Safari lacks** (#539): a page that blends in has no
   WebUSB, WebHID or Web Bluetooth (`navigator.usb`, `.hid`, `.bluetooth`
   and every `USB*`, `HID*`, `Bluetooth*` interface) and no Generic Sensor

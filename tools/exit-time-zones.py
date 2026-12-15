@@ -53,12 +53,24 @@ def generate(directory, archive):
     with zipfile.ZipFile(archive) as data:
         date = data.getinfo('cities15000.txt').date_time[:3]
         cities = [line.split('\t') for line in data.read('cities15000.txt').decode().splitlines()]
+    # Desktop VPNs report a city rather than coordinates. Keep just the
+    # larger cities outside the default zone. For ambiguous names the
+    # largest city wins. Also include the tzdb representative's name.
+    names = collections.defaultdict(set)
+    seen = set()
     for city in sorted(cities, key=lambda row: -int(row[14])):
-        rows = zones.get(city[8].lower(), [])
+        code = city[8].lower()
+        rows = zones.get(code, [])
         if len(rows) < 2 or (int(city[14]) < 100000 and city[7] != 'PPLC'):
             continue
         point = float(city[4]), float(city[5])
         zone = city[17]
+        if int(city[14]) >= 200000 or city[7] in ('PPLC', 'PPLA'):
+            for name in (city[1], city[2]):
+                name = re.sub(r"[ ._'-]", '', name.lower() if name.isascii() else name)
+                if (code, name) not in seen and zone != rows[0][0]:
+                    names[code, zone].add(name)
+                seen.add((code, name))
         if any(row[0] == zone for row in rows) and max(rows, key=lambda row: similarity(point, row))[0] != zone:
             rows.append((zone, *point, city[2]))
 
@@ -70,7 +82,11 @@ def generate(directory, archive):
     for code, rows in sorted(zones.items()):
         for zone, lat, lon, city in rows:
             label = f' // {city}' if city else ''
-            print(f'    {{ "{code}", "{zone}", {lat:.4f}, {lon:.4f} }},{label}')
+            aliases = names.pop((code, zone), set())
+            if len(rows) > 1 and not city:
+                aliases.add(re.sub(r"[ ._'-]", '', zone.split('/')[-1].lower()))
+            cities = ', "|' + '|'.join(sorted(aliases)) + '|"' if aliases else ''
+            print(f'    {{ "{code}", "{zone}", {lat:.4f}, {lon:.4f}{cities} }},{label}')
 
 
 if __name__ == '__main__':

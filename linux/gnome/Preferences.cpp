@@ -170,7 +170,7 @@ void FillCertificates(AdwPreferencesGroup* group)
     }
 }
 
-void AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summit::network::ProxySettings::*field)
+GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summit::network::ProxySettings::*field)
 {
     auto* row = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
@@ -182,8 +182,9 @@ void AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summ
     g_signal_connect(row, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
         auto field = *static_cast<std::string summit::network::ProxySettings::**>(g_object_get_data(G_OBJECT(row), "summit-field"));
         std::string text = summit::Trim(gtk_editable_get_text(GTK_EDITABLE(row)));
-        // host:port, or nothing (the bypass list is free text).
-        if (field != &summit::network::ProxySettings::bypass && !text.empty() && !summit::network::ValidHostPort(text)) {
+        bool valid = field == &summit::network::ProxySettings::exitLocation ? !summit::network::ProxyTimeZone(text).empty()
+            : field == &summit::network::ProxySettings::bypass || summit::network::ValidHostPort(text);
+        if (!text.empty() && !valid) {
             gtk_widget_add_css_class(GTK_WIDGET(row), "error");
             return;
         }
@@ -193,6 +194,7 @@ void AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summ
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(group, row);
+    return row;
 }
 
 } // namespace
@@ -292,8 +294,8 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
         "Pages read canvas, WebGL and audio with a little noise, and see fewer details of this computer.", &Profile::fingerprintingProtection);
     // Blend in (#472, as air/OS's).
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Blend in: tell protected sites this is Safari on a Mac",
-        "Sites see the browser most WebKit users have, and English (US) as your only language; web apps then expect "
-        "Mac shortcuts, which Ctrl gives. Always on in Tor windows.", &Profile::fingerprintingBlendIn);
+        "Sites see US English and may expect Mac shortcuts, which Ctrl gives. Web calendars and clocks use the VPN or proxy "
+        "exit time zone when known. Tor windows always use Blend in and UTC.", &Profile::fingerprintingBlendIn);
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Remove tracking parameters from links",
         "On the way to another site, as in private windows.", &Profile::removeTrackingParameters);
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Skip tracking redirects", "Links through known redirectors go straight to where they lead.",
@@ -1663,6 +1665,39 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "HTTPS proxy (host:port)", &summit::network::ProxySettings::https);
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "SOCKS 5 proxy (host:port)", &summit::network::ProxySettings::socks);
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "No proxy for", &summit::network::ProxySettings::bypass);
+    auto* location = AddProxyRow(ADW_PREFERENCES_GROUP(group), "Exit country or zone for Blend in (NL or America/Chicago)",
+        &summit::network::ProxySettings::exitLocation);
+    auto* check = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(check), "Check the exit time zone");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(check), "Ask Proton through the applied HTTPS or SOCKS proxy.");
+    auto* button = gtk_button_new_with_label("Check with Proton");
+    gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(check), button);
+    adw_action_row_set_activatable_widget(ADW_ACTION_ROW(check), button);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), check);
+    g_signal_connect_object(button, "clicked", G_CALLBACK((+[](GtkWidget* button, GtkWidget* location) {
+        auto* row = ADW_ACTION_ROW(gtk_widget_get_ancestor(button, ADW_TYPE_ACTION_ROW));
+        gtk_widget_set_sensitive(button, FALSE);
+        adw_action_row_set_subtitle(row, "Checking…");
+        std::string before = gtk_editable_get_text(GTK_EDITABLE(location));
+        g_object_ref(location);
+        g_object_ref(row);
+        Browser::shared().vpn().checkProxyTimeZone([location, row, before](const std::string& zone) {
+            if (gtk_widget_get_root(location)) {
+                gtk_widget_set_sensitive(adw_action_row_get_activatable_widget(row), TRUE);
+                if (zone.empty())
+                    adw_action_row_set_subtitle(row, "Could not check. Apply an HTTPS or SOCKS proxy, or enter the location above.");
+                else if (before == gtk_editable_get_text(GTK_EDITABLE(location))) {
+                    gtk_editable_set_text(GTK_EDITABLE(location), zone.c_str());
+                    g_signal_emit_by_name(location, "apply");
+                    adw_action_row_set_subtitle(row, "Saved the time zone reported through the proxy.");
+                } else
+                    adw_action_row_set_subtitle(row, "The location was edited. Check again to replace it.");
+            }
+            g_object_unref(location);
+            g_object_unref(row);
+        });
+    })), location, G_CONNECT_DEFAULT);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(group));
     AddSecureDNSGroup(ADW_PREFERENCES_PAGE(page));
     // Proton VPN (#333, #419), as air/OS's.

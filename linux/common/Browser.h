@@ -1355,6 +1355,7 @@ private:
     void applyCrossSiteCookies();
     // Secure DNS and the rest of the session's network settings (#484).
     void applyNetworkSettings(WebKitNetworkSession*);
+    void refreshNetworkSettings();
     std::string ctLogListFile();
     bool fWatchingNetwork = false;
     std::set<std::string> fHardenedSites;
@@ -1413,6 +1414,7 @@ private:
     std::unique_ptr<Passwords> fPasswords;
     std::unique_ptr<Passkeys> fPasskeys;
     std::unique_ptr<Vpn> fVpn;
+    std::string fVpnTimeZone;
     std::string fNetworkPaused;
     bool fNetworkLockWaived = false;
     void setNetworkPaused(const std::string&);

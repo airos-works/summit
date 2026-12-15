@@ -72,6 +72,7 @@ constexpr uint32 kClearHistory = 'clhi';
 constexpr uint32 kClearHistoryReply = 'clhr';
 constexpr uint32 kShowPreferences = 'pref';
 constexpr uint32 kPreferencesChanged = 'prch';
+constexpr uint32 kCheckProxyTimeZone = 'pzck';
 constexpr uint32 kPreferencesUseCurrentPage = 'prcp';
 constexpr uint32 kPreferencesState = 'prst';
 constexpr uint32 kPreferencesClosed = 'prcl';

@@ -66,6 +66,40 @@ The network process reacts to any route, VPN or not, without asking the app
 (engine, below): new loads never reuse a connection or a DNS answer from
 before the change.
 
+### Match the exit time zone (#520)
+
+Turn on **Blend in** under fingerprinting protection to use the exit
+time zone on protected pages. This starts off. A calendar or mail app
+may show different times. On air/OS, the VPN app supplies a country
+and, where available, a city. On Linux, NetworkManager supplies the
+Proton server name. Summit uses the exit country and a US state if
+one is present. Neither needs a location request. The mapping is an
+estimate from [tzdb and GeoNames](../tools/exit-time-zones.py). An
+unknown city falls back to the country's usual capital zone.
+
+For a manual proxy, enter a two-letter country such as `NL` or a zone
+such as `America/Chicago` in Preferences › Network. Or apply the proxy
+and choose **Check with Proton**. This sends one HTTPS request to
+[Proton's location service](https://github.com/ProtonVPN/android-app/blob/master/app/src/main/java/com/protonvpn/android/api/ProtonVPNRetrofit.kt)
+through that proxy. Proton sees its exit IP. The country and approximate
+coordinates select a zone locally. Summit saves just the zone in the
+proxy settings. On air/OS click Apply to save the result. On Linux use
+an HTTPS or SOCKS proxy for the check. No direct retries or automatic
+lookups. Check again after changing proxies.
+
+The manual setting wins over a VPN and applies to the whole session,
+including hosts on the proxy bypass list. A manual proxy with a blank
+location, PAC, an extension proxy or an unknown exit leaves the computer's
+zone in place. Android has a [separate VPN option](android.md).
+
+Changing or disconnecting the VPN updates new Date and Intl reads in
+open pages. Already formatted times and existing Intl formatters can
+keep the old zone until a reload. To use the computer's zone on one
+site, turn off fingerprinting protection in its shield and reload.
+JavaScriptCore shares the zone within a web process. If an excepted
+page shares one with a protected page, for example through its opener,
+both retain the exit zone. Tor stays on UTC.
+
 ## How it works
 
 **The app's tray protocol** (`src/ui/Messages.h` of the app): Summit sends
