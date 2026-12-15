@@ -17,6 +17,7 @@ import org.wpewebkit.wpeview.WebPage
 import org.wpewebkit.wpeview.WebPageChromeClient
 import org.wpewebkit.wpeview.WebsiteDataType
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.Profiles
 import works.airos.summit.browser.Tab
 import works.airos.summit.browser.VpnTimeZone
 import works.airos.summit.core.SummitCore
@@ -276,8 +277,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
     normalSession = sessionHandle
     applyProxy(sessionHandle, proxyRegular, "")
     reapplyNetwork()
-    val storage = File(context.filesDir, "extensions/storage").apply { mkdirs() }
-    val catalog = File(context.filesDir, "extensions/catalog").apply { mkdirs() }
+    val storage = File(Profiles.files(context), "extensions/storage").apply { mkdirs() }
+    val catalog = File(Profiles.files(context), "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
     updateWebRTCPolicy()
@@ -751,7 +752,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun installFromStore(pageUrl: String) {
     if (!ready) return
     status = "Downloading the extension…"
-    val temporary = File(context.cacheDir, "extension-downloads").absolutePath
+    val temporary = File(Profiles.cache(context), "extension-downloads").absolutePath
     storeWorker.execute {
       val staged = JSONObject(ExtensionsNative.downloadStoreItem(pageUrl, temporary))
       Log.i(TAG, "store download of $pageUrl: ${staged.toString().take(300)}")
@@ -924,6 +925,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private var privateSession = 0L
   // Visits follow private network choices without attaching to the shared private session.
   private val visits = mutableSetOf<Long>()
+  private val containers = mutableSetOf<Long>()
   // proxy.settings: the controlling extensions' values (JSON; "" for none), as the engine last gave them.
   private var proxyRegular = ""
   private var proxyPrivate = ""
@@ -939,6 +941,12 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun visitStarted(session: Long) {
     visits += session
     applyProxy(session, proxyPrivate, "")
+    reapplyNetwork()
+  }
+
+  fun containerStarted(session: Long) {
+    containers += session
+    applyProxy(session, proxyRegular, "")
     reapplyNetwork()
   }
 
@@ -987,6 +995,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       if (session != 0L) SummitCore.applyNetworkSettings(session, privateTab, servers, ctLogList, if (useZone) zone else "")
     }
     give(normalSession, false)
+    for (container in containers) give(container, false)
     give(privateSession, true)
     for (visit in visits) give(visit, true)
     if (watchingNetwork) return
@@ -1043,6 +1052,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** Settings › Proxy changed (#484): the sessions an extension's proxy.settings does not control follow it. */
   fun reapplyProxy() {
     applyProxy(normalSession, proxyRegular, "")
+    for (container in containers) applyProxy(container, proxyRegular, "")
     applyProxy(privateSession, proxyPrivate, "")
     applyWebRTCPolicy()
     for (visit in visits) applyProxy(visit, proxyPrivate, "")
@@ -1227,7 +1237,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }
     updating = true
     if (manual && only == null) updateStatus = "Looking for updates…"
-    val temporary = File(context.cacheDir, "extension-updates").path
+    val temporary = File(Profiles.cache(context), "extension-updates").path
     val list = candidates.map { it.identifier to it.name }
     Thread {
       val results = list.map { (identifier, name) -> Triple(identifier, name, JSONObject(ExtensionsNative.checkUpdate(identifier, temporary))) }
@@ -1553,29 +1563,29 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }
     if (downloads) browser.downloads.clearFinished()
     if (types.isEmpty() && !timedCookies) return done()
-    val webContext = browser.normalWebContext()
     var pending = 1
     fun finished() { if (--pending == 0) done() }
-    if (timedCookies) {
-      pending++
-      webContext.clearWebsiteData(setOf(WebsiteDataType.Cookies), sinceMillis.toLong().coerceAtLeast(1)) { finished() }
-    }
-    if (types.isEmpty()) return finished()
     val sites = when {
       hosts.isNotEmpty() -> hosts
       since > 0 -> visited
       else -> null
     }
-    if (sites == null) {
-      webContext.clearWebsiteData(types) { finished() }
-      return
-    }
     // A site (registrable domain) once, whichever of its hosts were named.
-    val urls = sites.map { "https://$it/" }.filter { org.wpewebkit.wpeview.WebContext.getWebsiteDataSite(it).isNotEmpty() }
-      .distinctBy { org.wpewebkit.wpeview.WebContext.getWebsiteDataSite(it) }
-    for (url in urls) {
-      pending++
-      runCatching { webContext.clearWebsiteDataForSite(url, types) { finished() } }.onFailure { finished() }
+    val urls = sites?.map { "https://$it/" }?.filter { org.wpewebkit.wpeview.WebContext.getWebsiteDataSite(it).isNotEmpty() }
+      ?.distinctBy { org.wpewebkit.wpeview.WebContext.getWebsiteDataSite(it) }
+    for (webContext in browser.persistentContexts()) {
+      if (timedCookies) {
+        pending++
+        webContext.clearWebsiteData(setOf(WebsiteDataType.Cookies), sinceMillis.toLong().coerceAtLeast(1)) { finished() }
+      }
+      if (types.isEmpty()) continue
+      if (urls == null) {
+        pending++
+        webContext.clearWebsiteData(types) { finished() }
+      } else for (url in urls) {
+        pending++
+        runCatching { webContext.clearWebsiteDataForSite(url, types) { finished() } }.onFailure { finished() }
+      }
     }
     finished()
   }
@@ -1745,6 +1755,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
           proxyRegular = fields.string("regular")
           proxyPrivate = fields.string("private")
           applyProxy(normalSession, proxyRegular, fields.string("regular_extension"))
+          for (container in containers) applyProxy(container, proxyRegular, fields.string("regular_extension"))
           applyProxy(privateSession, proxyPrivate, fields.string("private_extension"))
           for (visit in visits) applyProxy(visit, proxyPrivate, fields.string("private_extension"))
           reapplyNetwork()

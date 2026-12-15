@@ -153,6 +153,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, onOpen: () -> 
       .clickable(onClick = onOpen),
   ) {
     Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+      tab.container?.let { ContainerBadge(it) }
       if (tab.tor) {
         Text("Tor", style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White,
           modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(6.dp))

@@ -14,10 +14,15 @@ import org.wpewebkit.wpeview.WebPage
  * Summit unloads tabs when memory is low. A discarded tab loads again when it
  * is shown.
  */
-class Tab(val id: Long, val private: Boolean, url: String, title: String = "", val tor: Boolean = false, val visit: Visit? = null) {
+class Tab(val id: Long, val private: Boolean, url: String, title: String = "", val tor: Boolean = false,
+  val visit: Visit? = null, container: Container? = null) {
   /** Shared only by the tabs opened within one off-the-record visit. */
   class Visit(val id: Long, val site: String, val context: org.wpewebkit.wpeview.WebContext)
-  val isolated get() = tor || visit != null
+  // A private link opened from a container must never inherit a persistent store.
+  val container = container.takeUnless { private || tor || visit != null }
+  // Tabs in a separate store must never be reported as the extension's
+  // default cookie store, including when they have been discarded.
+  val isolated get() = tor || visit != null || container != null
   /** HTTPS can still ask for an off-the-record visit until the response commits. */
   var awaitingResponse = false
   /** The previous page is still safe to restore if Android stops us during that load. */

@@ -5,6 +5,7 @@
 // static natives of works.airos.summit.core.SummitCore; structured results are
 // JSON strings.
 #include "core/Address.h"
+#include "core/BrowserProfiles.h"
 #include "core/TabSelection.h"
 #include "core/ContentBlocker.h"
 #include "core/DownloadText.h"
@@ -87,6 +88,39 @@ int64_t Now()
 } // namespace
 
 #define SUMMIT_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_core_SummitCore_##name
+
+// Profile names come as ordinary UTF-8 so a non-BMP character survives
+// the shared 40-byte name limit and the trip through profiles.json.
+SUMMIT_JNI(jstring, browserProfiles)(JNIEnv* env, jclass, jstring directory, jbyteArray add)
+{
+    using summit::BrowserProfiles;
+    const auto base = std::filesystem::path(ToString(env, directory));
+    const auto length = env->GetArrayLength(add);
+    std::string error;
+    if (length) {
+        std::string text(length, '\0');
+        env->GetByteArrayRegion(add, 0, length, reinterpret_cast<jbyte*>(text.data()));
+        const auto name = BrowserProfiles::CleanName(text);
+        BrowserProfiles::Update(base, [&](auto& profiles) {
+            if (name.empty()) {
+                error = "Enter a profile name.";
+                return false;
+            }
+            for (const auto& entry : profiles.entries) {
+                if (entry.name == name) {
+                    error = "A profile already has this name.";
+                    return false;
+                }
+            }
+            profiles.Add(name, profiles.UnusedColor());
+            return true;
+        }, error);
+    }
+    json entries = json::object();
+    for (const auto& profile : BrowserProfiles::Load(base).entries)
+        entries[profile.id] = profile.name;
+    return ToJava(env, json({{"profiles", entries}, {"error", error}}).dump());
+}
 
 // Opens (or restores from its backups) <dir>/profile.json. Returns JSON
 // {"error": "...", "restoredFrom": "...", "writable": bool}.
@@ -359,6 +393,7 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
             auto page = PageJson(window.tabs[i]);
             page["pinned"] = i < window.pinned;
             page["pinTarget"] = window.PinTarget(i);
+            if (i < window.containers.size()) page["container"] = window.containers[i];
             tabs.push_back(std::move(page));
         }
         selected = gProfile.windows.front().selected;
@@ -384,6 +419,7 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
             window.pinTargets.push_back(summit::WebActionURL(tab.value("pinTarget", "")));
         }
         window.tabs.push_back(page);
+        window.containers.push_back(tab.value("container", 0u));
     }
     window.selected = session.value("selected", 0u);
     if (window.selected >= window.tabs.size())

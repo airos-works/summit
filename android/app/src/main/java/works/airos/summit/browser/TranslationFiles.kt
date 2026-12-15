@@ -16,7 +16,7 @@ import org.json.JSONObject
 /** Only the pinned registry compiled into Summit supplies a digest, size and URL.
  * Automatic requests can read verified files but have no path to a download. */
 internal class TranslationFiles(private val context: Context) {
-  val directory = context.noBackupFilesDir.resolve("translation")
+  val directory = Profiles.noBackup(context).resolve("translation")
   private val cache = directory.resolve("models")
   private val writing = Mutex()
   private var installed = false

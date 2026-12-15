@@ -547,6 +547,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
           .padding(horizontal = 6.dp, vertical = 2.dp))
       Spacer(Modifier.width(6.dp))
     }
+    if (!focused) tab?.container?.let { ContainerBadge(it) }
     if (tab?.tor == true && !focused) {
       // The Tor badge, as air/OS's Tor windows have.
       Text("Tor", style = MaterialTheme.typography.labelMedium, color = Color.White,
@@ -697,7 +698,7 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
     derivedStateOf {
       if (tab == null || typed.isBlank()) "[]" else JSONArray().apply {
         browser.peers(tab).forEachIndexed { index, other ->
-          if (other !== tab) put(JSONObject().put("id", other.id).put("url", other.url).put("title", other.title)
+          if (other !== tab && other.container == tab.container) put(JSONObject().put("id", other.id).put("url", other.url).put("title", other.title)
             .put("label", "Tab ${index + 1}"))
         }
       }.toString()
@@ -828,6 +829,7 @@ private fun VerticalTabs(browser: Browser, collapsed: Boolean, toggle: () -> Uni
         Row(
           Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp))
             .background(tabColor(tab, current))
+            .containerMark(tab.container)
             .selectable(current, role = Role.Tab) { browser.select(tab) },
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -892,6 +894,7 @@ private fun TabStrip(browser: Browser) {
           Modifier.width(tabWidth).padding(horizontal = 2.dp).height(30.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(tabColor(tab, current))
+            .containerMark(tab.container)
             .clickable { browser.select(tab) }
             .padding(start = 10.dp),
           verticalAlignment = Alignment.CenterVertically,
@@ -912,6 +915,14 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
   onLibrary: () -> Unit) {
   val context = LocalContext.current
   val bookmarked = remember(tab.url) { SummitCore.isBookmarked(tab.url) }
+  var choosingContainer by remember(tab) { mutableStateOf(false) }
+  if (choosingContainer) {
+    ContainerPicker(link = false, outside = false, dismiss = onDismiss) { container ->
+      browser.newTab(container = container)
+      onDismiss()
+    }
+    return
+  }
   ActionSheet(onDismiss, Modifier.verticalScroll(rememberScrollState())) {
     browser.updateOffer?.let { offer ->
       // #481: a newer build was published; its release page has the APKs.
@@ -975,6 +986,7 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
       browser.newTab()
       onDismiss()
     }
+    SheetAction("New Container Tab…") { choosingContainer = true }
     SheetAction("New Private Tab") {
       browser.newTab(private = true)
       onDismiss()
@@ -1047,6 +1059,14 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
     browser.contextMenu = null
     browser.extensions.contextMenuClosed()
   }
+  var choosingContainer by remember(request) { mutableStateOf(false) }
+  if (choosingContainer) {
+    ContainerPicker(link = true, outside = tab.container != null, dismiss = done) { container ->
+      done()
+      if (tab in browser.tabs) browser.newTab(menu.linkUrl, after = tab, container = container)
+    }
+    return
+  }
   fun copy(label: String, text: String) {
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
     clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
@@ -1089,9 +1109,14 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
       style = MaterialTheme.typography.titleSmall) },
     text = {
       Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-        for ((label, action) in actions) {
+        val canChooseContainer = !tab.private && (menu.linkUrl.startsWith("https://") || menu.linkUrl.startsWith("http://"))
+        for ((index, item) in actions.withIndex()) {
+          val (label, action) = item
           Text(label, Modifier.fillMaxWidth().clickable { done(); action() }.padding(vertical = 14.dp),
             style = MaterialTheme.typography.bodyLarge)
+          if (index == 0 && canChooseContainer)
+            Text("Open in container…", Modifier.fillMaxWidth().clickable { choosingContainer = true }.padding(vertical = 14.dp),
+              style = MaterialTheme.typography.bodyLarge)
         }
         // Extensions' items, under each extension's name, as in air/OS's context menu.
         for (extensionMenu in request.extensionMenus) {

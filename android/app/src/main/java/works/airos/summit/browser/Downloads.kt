@@ -64,7 +64,7 @@ class Downloads(private val context: Context) {
 
   fun start(download: WPEDownload, private: Boolean = false, tor: Boolean = false, referrer: String = "") {
     val name = safeName(download.suggestedFileName.ifBlank { download.url.lastPathSegment ?: "download" })
-    val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
+    val dir = File(Profiles.cache(context), "downloads").apply { mkdirs() }
     val partial = File(dir, "${System.nanoTime()}-$name")
     val item = Item(name, (download.requestedUrl ?: download.url).toString())
     item.id = nextId++

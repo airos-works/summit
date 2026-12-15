@@ -52,7 +52,7 @@ class OffTheRecord private constructor(private val appContext: Context, private 
     val builtIn = runCatching { appContext.assets.open("request-otr/request-otr.json").use { it.readBytes().decodeToString() } }
       .getOrDefault("")
     var count = OffTheRecordNative.addList(builtIn)
-    val own = appContext.filesDir.resolve("profile").resolve("request-otr.json")
+    val own = Profiles.directory(appContext).resolve("request-otr.json")
     if (own.isFile) count += OffTheRecordNative.addList(runCatching { own.readText() }.getOrDefault(""))
     loaded = true
     Log.i(TAG, "off-the-record list: $count sites")

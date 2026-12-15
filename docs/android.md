@@ -411,6 +411,32 @@ profile format matches the compiler's.
   cross-origin frame, a frame without a form, a window opened by script and a
   script-only sign-in). Passkeys (WebAuthn through Credential Manager) are not
   done: see #487.
+- **Containers and profiles** (#548). In the page menu choose **New
+  Container Tab…**, or hold a link and choose **Open in container…**.
+  Personal, Work, Banking and Shopping each have their own cookies, storage,
+  cache and HSTS. The address field and tab cards show the name and colour.
+  Popups and links opened in a new tab inherit the container. Choose
+  **Outside containers** for a link to open with the profile's regular
+  cookies. Private tabs, including Tor and off-the-record visits, never use
+  a container's persistent store. History, bookmarks, permissions and
+  network settings belong to the profile. Clear Browsing Data, Forget and
+  clear on quit cover every store in it, including unopened containers.
+  - In **Settings › Profile › Manage**, create another profile or choose
+    one to switch to. **Switch and quit** saves the old profile, applies
+    its clear-on-quit choices and closes private tabs. Reopen Summit to
+    start with the chosen profile. The active profile stays fixed for the
+    lifetime of the process so pending writes always go to the same place.
+    The default profile retains its existing paths. Other profiles use
+    `files/profile/Profiles/<id>`, with a separate Android data directory,
+    cache, extensions and preferences. The shared `BrowserProfiles` registry
+    supplies the identifiers. Android downloads published to the system's
+    Downloads folder and device permissions remain shared.
+  - For a manual test, write different persistent cookies and local storage
+    values on the same site outside containers and in Work and Banking.
+    Check a popup, discard and reopen a tab, restart Summit and verify all
+    three. Switch to a new profile and repeat in Work. Switch back, clear
+    all website data before selecting Work and check all three stores.
+    The second profile should still have its own values.
 - **Private tabs** (#479): while a private tab or the private tab list is
   shown the window is `FLAG_SECURE` (no screenshots or screen recording, a
   blank picture in Recents) unless Settings › Security allows screenshots.
@@ -826,8 +852,10 @@ How it fits together on WPE:
     tab groups and developer tools pages.
   - `runtime.getPlatformInfo().os` is `"android"` (the engine's
     `OS(ANDROID)`), so extensions take their mobile layouts.
-  - `contextualIdentities` stays refused ("disabled"): the app has no
-    containers, nor has Firefox for Android.
+  - `contextualIdentities` stays disabled. Android container tabs stay out
+    of the extension tab list and recently closed sessions. This avoids
+    reporting them under the default cookie store. Browsing data removal
+    still reaches all persistent stores belonging to the profile.
   - `browser_specific_settings.gecko_android`: the approval dialog says
     whether a Firefox package was made for Firefox for Android too (it has
     `gecko_android`) or only for Firefox on computers (only `gecko`). Its

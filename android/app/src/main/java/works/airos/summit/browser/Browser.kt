@@ -144,6 +144,7 @@ class Browser private constructor(private val appContext: Context) {
   private var host: Activity? = null
   private var taskBeforeAttention: ActivityManager.TaskDescription? = null
   private var normalContext: WebContext? = null
+  private val containers = mutableMapOf<Container, WebContext>()
   private var privateContext: WebContext? = null
   private var torContext: WebContext? = null
   private var nextId = 1L
@@ -178,7 +179,7 @@ class Browser private constructor(private val appContext: Context) {
         "Files of this kind can install or run programs, or open as web pages with access to your device's files.",
         "Open", "Cancel") { if (it) open() })
     }
-    val result = JSONObject(SummitCore.open(appContext.filesDir.resolve("profile").absolutePath))
+    val result = JSONObject(SummitCore.open(Profiles.directory(appContext).absolutePath))
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
     // Before the network process starts: it reads the file once (#480).
     UserCertificates.update(appContext)
@@ -307,15 +308,21 @@ class Browser private constructor(private val appContext: Context) {
     val session = JSONObject(SummitCore.session())
     if (session.optBoolean("restore", true)) {
       val list = session.optJSONArray("tabs") ?: JSONArray()
+      var selectedIndex = 0
       for (i in 0 until list.length()) {
         val t = list.getJSONObject(i)
-        tabs += Tab(nextId++, false, t.optString("url"), t.optString("title")).also {
+        val id = t.optInt("container")
+        val container = Container.find(id)
+        // Never reopen a tab from an unknown store with the profile's cookies.
+        if (id != 0 && container == null) continue
+        if (i == session.optInt("selected")) selectedIndex = tabs.size
+        tabs += Tab(nextId++, false, t.optString("url"), t.optString("title"), container = container).also {
           it.lastCommittedUrl = it.url
           it.pinned = t.optBoolean("pinned")
           it.pinTarget = t.optString("pinTarget")
         }
       }
-      tabs.getOrNull(session.optInt("selected"))?.let { select(it) }
+      tabs.getOrNull(selectedIndex)?.let { select(it) }
     }
     if (tabs.isEmpty() && openHome) newTab(homeUrl())
   }
@@ -327,6 +334,7 @@ class Browser private constructor(private val appContext: Context) {
       for (tab in normal) {
         val url = if (tab.awaitingResponse) tab.lastCommittedUrl else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
+          .put("container", tab.container?.id ?: 0)
           .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
       }
     })
@@ -338,11 +346,14 @@ class Browser private constructor(private val appContext: Context) {
 
   fun homeUrl(): String = SummitCore.setting("homeURL").ifBlank { "about:blank" }
 
-  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, visit: Tab.Visit? = null): Tab {
+  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false,
+    openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, visit: Tab.Visit? = null,
+    container: Container? = after?.container): Tab {
     // A Tor tab is private: no history, no session, nothing kept after the last one closes.
     val source = after?.visit?.takeIf { private && !tor }
     val session = visit ?: source?.takeIf { OffTheRecordNative.visitSite(url) == it.site }
-    val tab = Tab(nextId++, tor || session != null || (private && source == null), url, tor = tor, visit = session)
+    val unrecorded = tor || session != null || (private && source == null)
+    val tab = Tab(nextId++, unrecorded, url, tor = tor, visit = session, container = container)
     tab.openerCommand = openerCommand
     tab.extensionWindow = extensionWindow
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
@@ -498,8 +509,8 @@ class Browser private constructor(private val appContext: Context) {
       if (index < 0) continue
       // Keep the order and the index at the time of each removal for chrome.sessions.
       if (!tab.private) {
-        if (!tab.awaitingResponse && !offTheRecord.asking(tab))
-          extensions.tabClosed(tab, tabs.subList(0, index).count { !it.private })
+        if (!tab.isolated && !tab.awaitingResponse && !offTheRecord.asking(tab))
+          extensions.tabClosed(tab, tabs.subList(0, index).count { !it.private && !it.isolated })
         save = true
       }
       if (view?.page === tab.page && tab.live) view?.setPage(null)
@@ -667,7 +678,7 @@ class Browser private constructor(private val appContext: Context) {
     // extension's configuration in the tab's own session.
     val openerCommand = tab.openerCommand
     tab.openerCommand = ""
-    val context = tab.visit?.context ?: contextFor(tab.private, tab.tor)
+    val context = tab.visit?.context ?: tab.container?.let { containerContext(it) } ?: contextFor(tab.private, tab.tor)
     tab.extensionPage = extensions.preparePage(if (tab.isolated) "" else tab.url, openerCommand = openerCommand, privateTab = tab.private)
     // The placeholder is a normal page: an extension's page needs one made for it.
     val placeholder = tab.placeholder
@@ -841,7 +852,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onCreateWindow(opener: WebPage, request: WindowRequest) {
-        val created = Tab(nextId++, tab.private, "", tor = tab.tor, visit = tab.visit)
+        val created = Tab(nextId++, tab.private, "", tor = tab.tor, visit = tab.visit, container = tab.container)
         created.openerId = tab.id
         tabs.add((tabs.indexOf(tab) + 1).coerceAtLeast(tabs.count { it.pinned }), created)
         configure(created, request.createPage())
@@ -912,6 +923,8 @@ class Browser private constructor(private val appContext: Context) {
     // Private tabs always have it (#463, as air/OS's private windows).
     val preventTracking = SummitCore.flag("preventCrossSiteTracking")
     normalContext?.let { if (it.isTrackingPreventionEnabled != preventTracking) it.isTrackingPreventionEnabled = preventTracking }
+    for (context in containers.values)
+      if (context.isTrackingPreventionEnabled != preventTracking) context.isTrackingPreventionEnabled = preventTracking
     privateContext?.let { if (!it.isTrackingPreventionEnabled) it.isTrackingPreventionEnabled = true }
     val page = tab.page ?: return
     if (!tab.tor) page.settings.setWebRTCIPPolicy(SummitCore.webRTCPolicy(tab.private))
@@ -956,6 +969,28 @@ class Browser private constructor(private val appContext: Context) {
   private fun desktopUserAgent(): String = presetAgent("chrome-macos")
     ?: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
+  private fun containerData(container: Container) = Profiles.files(appContext).resolve("Containers/${container.id}")
+  private fun containerCache(container: Container) = Profiles.cache(appContext).resolve("Containers/${container.id}")
+
+  private fun containerContext(container: Container): WebContext = containers.getOrPut(container) {
+    // Start the profile services first, including when a container is the restored selected tab.
+    normalWebContext()
+    val data = containerData(container).apply { mkdirs() }
+    val cache = containerCache(container).apply { mkdirs() }
+    WebContext(appContext, false, false, data.path, cache.path).also {
+      it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
+      fingerprinting.containerCreated(container, it)
+      hardened.contextCreated(it)
+      contentBlocker.contextCreated(it, raiseOnly = false)
+      extensions.containerStarted(it.networkSessionHandle)
+    }
+  }
+
+  /** A clear includes data from a previous run, even before any container tabs are reopened. */
+  fun persistentContexts() = listOf(normalWebContext()) + Container.entries
+    .filter { it in containers || containerData(it).isDirectory || containerCache(it).isDirectory }
+    .map { containerContext(it) }
+
   private fun contextFor(private: Boolean, tor: Boolean = false): WebContext {
     if (tor) return torContext ?: createTorContext()
     if (private) return privateContext ?: WebContext(appContext, false, true).also {
@@ -972,7 +1007,8 @@ class Browser private constructor(private val appContext: Context) {
     }
     // Normal tabs keep their cookies and storage (wpeview would make an
     // emulator's session ephemeral by default).
-    return normalContext ?: WebContext(appContext, false, false).also {
+    return normalContext ?: WebContext(appContext, false, false, Profiles.files(appContext).apply { mkdirs() }.path,
+      Profiles.cache(appContext).apply { mkdirs() }.path).also {
       normalContext = it
       it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
       fingerprinting.contextCreated(it, isPrivate = false)
@@ -1007,7 +1043,7 @@ class Browser private constructor(private val appContext: Context) {
   private var torSecret = ""
   private val torGenerations = mutableMapOf<String, Int>()
   private var torCircuitCounter = 0
-  private val torPreferences by lazy { appContext.getSharedPreferences("tor", Context.MODE_PRIVATE) }
+  private val torPreferences by lazy { appContext.getSharedPreferences(Profiles.preferenceName(appContext, "tor"), Context.MODE_PRIVATE) }
   /** Opens Settings › Tor (the Tor page's Tor Settings button). Set by BrowserScreen. */
   var showTorSettings: (() -> Unit)? = null
   private var torSupported: Boolean? = null

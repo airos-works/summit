@@ -86,7 +86,7 @@ class Privacy private constructor(private val appContext: Context, private val b
   }
 
   private val handler = Handler(Looper.getMainLooper())
-  private val profileDir = appContext.filesDir.resolve("profile")
+  private val profileDir = Profiles.directory(appContext)
   private val profileJson = profileDir.resolve("profile.json").absolutePath
   private val bouncesFile = profileDir.resolve("bounce-sites.json").absolutePath
   private val linkListDir = profileDir.resolve("link-privacy").absolutePath
@@ -161,20 +161,21 @@ class Privacy private constructor(private val appContext: Context, private val b
       saveAndScrub("history", since.toString())
     }
     if (choices.downloads) browser.downloads.clearFinished()
-    val context = browser.normalWebContext()
     val pending = AtomicInteger(1)
     val finished = { if (pending.decrementAndGet() == 0) done() }
-    if (choices.history && since == 0L) {
-      context.clearFavicons()
-      pending.incrementAndGet()
-      context.clearTrackingPreventionData { finished() }
-    }
     val types = dataTypes(choices.cookies, choices.cache)
-    if (types.isNotEmpty()) {
-      pending.incrementAndGet()
-      context.clearWebsiteData(types, sinceMillis) { cleared ->
-        if (!cleared) Log.w(TAG, "clearing website data did not finish")
-        finished()
+    for (context in browser.persistentContexts()) {
+      if (choices.history && since == 0L) {
+        context.clearFavicons()
+        pending.incrementAndGet()
+        context.clearTrackingPreventionData { finished() }
+      }
+      if (types.isNotEmpty()) {
+        pending.incrementAndGet()
+        context.clearWebsiteData(types, sinceMillis) { cleared ->
+          if (!cleared) Log.w(TAG, "clearing website data did not finish")
+          finished()
+        }
       }
     }
     finished()
@@ -204,7 +205,10 @@ class Privacy private constructor(private val appContext: Context, private val b
     saveAndScrub("site", site)
     browser.downloads.items.removeAll { it.state != "active" && PrivacyNative.domainOf(it.url) == site }
     val all = EnumSet.allOf(WebsiteDataType::class.java)
-    browser.normalWebContext().clearWebsiteDataForSite("https://$site/", all) {
+    val sessions = browser.persistentContexts()
+    val pending = AtomicInteger(sessions.size)
+    for (context in sessions) context.clearWebsiteDataForSite("https://$site/", all) {
+      if (pending.decrementAndGet() != 0) return@clearWebsiteDataForSite
       // Sooner, its pages read the old cookies and storage, and a page that writes as it loads stores them again.
       for (tab in browser.tabs.toList()) {
         if (!tab.private && !tab.tor && PrivacyNative.domainOf(tab.url) == site) tab.page?.reload()
@@ -292,17 +296,19 @@ class Privacy private constructor(private val appContext: Context, private val b
 
   private fun runQuitClearing(types: Set<WebsiteDataType>, trackingRecords: Boolean, keptUrls: Set<String>,
     pending: AtomicInteger, failed: java.util.concurrent.atomic.AtomicBoolean, finish: () -> Unit) {
-    val context = browser.normalWebContext()
-    if ("history" in quitChoices()) context.clearFavicons()
-    if (trackingRecords) {
-      pending.incrementAndGet()
-      context.clearTrackingPreventionData { finish() }
-    }
-    if (types.isNotEmpty()) {
-      pending.incrementAndGet()
-      context.clearWebsiteDataExcept(types, keptUrls) { cleared ->
-        if (cleared != true) failed.set(true)
-        finish()
+    val clearIcons = "history" in quitChoices()
+    for (context in browser.persistentContexts()) {
+      if (clearIcons) context.clearFavicons()
+      if (trackingRecords) {
+        pending.incrementAndGet()
+        context.clearTrackingPreventionData { finish() }
+      }
+      if (types.isNotEmpty()) {
+        pending.incrementAndGet()
+        context.clearWebsiteDataExcept(types, keptUrls) { cleared ->
+          if (cleared != true) failed.set(true)
+          finish()
+        }
       }
     }
     finish()
@@ -352,11 +358,11 @@ class Privacy private constructor(private val appContext: Context, private val b
     val due = JSONArray(PrivacyNative.dueBounces(open.toString()))
     if (due.length() > 0) {
       val all = EnumSet.allOf(WebsiteDataType::class.java)
-      val context = browser.normalWebContext()
+      val contexts = browser.persistentContexts()
       for (i in 0 until due.length()) {
         val site = due.getString(i)
         Log.i(TAG, "forgetting $site (a site only bounced through)")
-        context.clearWebsiteDataForSite("https://$site/", all, null)
+        for (context in contexts) context.clearWebsiteDataForSite("https://$site/", all, null)
       }
     }
     PrivacyNative.saveBounces(bouncesFile)

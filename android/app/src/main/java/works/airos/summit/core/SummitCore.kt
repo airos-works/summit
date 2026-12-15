@@ -13,6 +13,7 @@ object SummitCore {
     System.loadLibrary("summit")
   }
 
+  @JvmStatic external fun browserProfiles(directory: String, add: ByteArray): String
   /** Opens <directory>/profile.json, restoring a backup when it is damaged. */
   @JvmStatic external fun open(directory: String): String
   /** Queues a snapshot. Wait for disk and report write errors at durability boundaries. */
