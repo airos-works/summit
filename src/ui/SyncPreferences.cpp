@@ -223,7 +223,15 @@ private:
                 if (row.id == "automatic") label = "Sync every 15 minutes";
                 fSwitches.emplace(row.id, fForm->AddSwitch(label, nullptr, row.value == "1"));
             } else {
+                if (row.id == "mailbox") {
+                    fForm->AddNote("Leave the mailbox password blank unless you set a separate one.");
+                    label = "Mailbox password";
+                }
                 auto* field = fForm->AddTextField(label, "", nullptr, row.value.c_str());
+                // The default three-target minimum plus a long provider
+                // label can push every switch past the edge of a phone.
+                // Allow the single-line editor to scroll within its row.
+                field->SetExplicitMinSize(BSize(2 * TargetSize(), TargetSize()));
                 KeyboardTraits traits;
                 traits.autocorrect = false;
                 traits.capitalize = B_CAPITALIZE_NONE;
