@@ -55983,6 +55983,28 @@ index 4850b84c7a3d2088cd464489fb2fbf47b4a4cca6..ee8c98e87f0b553674a742484bc031a6
  #endif
  
      virtual String languageOfPrimaryAudioTrack() const { return emptyString(); }
+diff --git a/Source/WebCore/platform/graphics/MediaSourcePrivate.cpp b/Source/WebCore/platform/graphics/MediaSourcePrivate.cpp
+index ebdfd2535ba1b1423a0c96c6abd429492bedf034..e60f0d2d361a30fec2310c124f721695ea7782c9 100644
+--- a/Source/WebCore/platform/graphics/MediaSourcePrivate.cpp
++++ b/Source/WebCore/platform/graphics/MediaSourcePrivate.cpp
+@@ -66,6 +66,17 @@ bool MediaSourcePrivate::hasFutureTime(const MediaTime& currentTime, const Media
+         return false;
+ 
+     MediaTime localEnd = ranges.end(found);
++#if USE(SUMMIT)
++    // At a frame-rate change the clock can land in a small gap,
++    // closer to the range it just left. Stopping there would prevent
++    // the clock from ever reaching the next frame. Follow the same
++    // gap policy as nextStallTime(), without changing buffered().
++    while (found + 1 < ranges.length() && localEnd - currentTime <= threshold) {
++        if (ranges.start(found + 1) - localEnd > gapToleranceAtTime(localEnd))
++            break;
++        localEnd = ranges.end(++found);
++    }
++#endif
+ 
+     if (localEnd == duration())
+         return true;
 diff --git a/Source/WebCore/platform/graphics/NativeImage.cpp b/Source/WebCore/platform/graphics/NativeImage.cpp
 index bb47c45bca24b53e8d70e4381d1bdd252a2b2005..cc00b61b8a6a961837751a338a097efb19efe4ee 100644
 --- a/Source/WebCore/platform/graphics/NativeImage.cpp
@@ -56535,7 +56557,7 @@ index 288b830b043d386ba270ec96b66653423da41ae2..f596de99ae79858f3eae46c93bf01348
      // Take ownership of the memory for process memory accounting purposes.
      WEBCORE_EXPORT void takeOwnershipOfMemory(MemoryLedger) const;
 diff --git a/Source/WebCore/platform/graphics/SourceBufferPrivate.cpp b/Source/WebCore/platform/graphics/SourceBufferPrivate.cpp
-index 678be9d658c2e86861ec03dc9cdd3e04db857053..30270b0882c0b1283dc3d01445d7303a73beefea 100644
+index 678be9d658c2e86861ec03dc9cdd3e04db857053..7ec876d0d583a7eedf35a61f9f82323c4b951121 100644
 --- a/Source/WebCore/platform/graphics/SourceBufferPrivate.cpp
 +++ b/Source/WebCore/platform/graphics/SourceBufferPrivate.cpp
 @@ -108,7 +108,7 @@ MediaTime SourceBufferPrivate::mediaSourceDuration() const
@@ -56724,7 +56746,25 @@ index 678be9d658c2e86861ec03dc9cdd3e04db857053..30270b0882c0b1283dc3d01445d7303a
          if (presentationTimestamp.isInvalid() || presentationTimestamp < appendWindowStart || frameEndTimestamp > appendWindowEnd) {
              // 1.8 Note.
              // Some implementations MAY choose to collect some of these coded frames with presentation
-@@ -1671,8 +1726,10 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
+@@ -1547,6 +1602,17 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
+ 
+                 MediaTime highestBufferedTime = trackBuffer.maximumBufferedTime();
+                 MediaTime eraseBeginTime = trackBuffer.highestPresentationTimestamp();
++#if USE(SUMMIT)
++                // The previous erase ended one tolerance before this
++                // boundary. For consecutive video frames, start where
++                // it stopped or a rounded timestamp can leave a frame
++                // from the old codec in the middle of the replacement.
++                if (highestBufferedTime > eraseBeginTime
++                    && presentationTimestamp - eraseBeginTime <= contiguousFrameTolerance
++                    && trackBuffer.lastFrameDuration() > contiguousFrameTolerance
++                    && trackBuffer.description() && trackBuffer.description()->isVideo())
++                    eraseBeginTime -= contiguousFrameTolerance;
++#endif
+                 MediaTime eraseEndTime = frameEndTimestamp - contiguousFrameTolerance;
+ 
+                 // If the incoming sample is the **presentation tail for this track** AND a
+@@ -1671,8 +1737,10 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
  
          // 1.21 If generate timestamps flag equals true, then set timestampOffset equal to frame end timestamp.
          if (m_shouldGenerateTimestamps) {

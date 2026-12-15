@@ -327,6 +327,16 @@ MediaSource open for 4.2 seconds after appending data. It checks
 that the browser does not report a network stall while the page
 controls when to append the next segment.
 
+To test adaptive playback, set `SUMMIT_SPLICE=1` when generating the clips
+and open `?run=splice&splice=1`. The first test replaces the end of an
+H.264 track with VP9 at a different resolution. The next two tests
+check that the video clock crosses a 110 ms gap, waits at a 500 ms
+gap and continues after a seek into the second range.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl splice --splice
+```
+
 To check sustained playback while segments arrive, use
 `?run=stream&stream=1&play=av1,mp4,webm&timing=1`. The page fetches
 another segment when at most 21 seconds remain buffered. Each clip

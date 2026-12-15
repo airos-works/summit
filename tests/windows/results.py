@@ -10,7 +10,7 @@ UHD = {'uhd': (3840, 2160), 'main10': (3840, 2160)}
 
 
 def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=False, stream=False,
-             background=False, network=False, capture=False, rate=None):
+             background=False, network=False, capture=False, rate=None, splice=False):
     errors = []
 
     def check(name, predicate):
@@ -37,6 +37,12 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
         check('raf', lambda v: v['seconds'] > 0)
     if capture:
         check('capture', lambda v: v.get('count') == 49 and v.get('pixels') == 49 * 1728 * 972 and not v.get('failure'))
+    if splice:
+        check('splice-switch', lambda v: 2.9 < v['time'] < 3.1 and v['frames'] >= 48
+              and v['sizes'] == [320, 384])
+        check('splice-gap', lambda v: 0.10 < v['gap'] < 0.12 and v['time'] > 4.1 and v['frames'] >= 80)
+        check('splice-wait', lambda v: 0.49 < v['gap'] < 0.51 and 1.93 < v['stopped'] < 2.24
+              and v['time'] > 4.5 and v['frames'] >= 70)
     if background:
         def active(sample):
             return sample['ms'] >= 1000 and min(sample['ticks'], sample['frames']) > sample['ms'] / 100
@@ -111,6 +117,7 @@ def main():
     parser.add_argument('--background', action='store_true')
     parser.add_argument('--network', action='store_true')
     parser.add_argument('--capture', action='store_true')
+    parser.add_argument('--splice', action='store_true')
     parser.add_argument('--bench', action='store_true')
     parser.add_argument('--uhd', action='store_true')
     parser.add_argument('--long', action='store_true')
@@ -137,12 +144,12 @@ def main():
         clips = clips | {'long': (1920, 1080)}
     if args.play:
         clips = {name: clips[name] for name in args.play.split(',')}
-    elif args.background or args.network or args.capture:
+    elif args.background or args.network or args.capture or args.splice:
         clips = {}
     if args.seek and args.stream:
         parser.error('--stream and --seek are separate tests')
     errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms,
-                      args.video_fullscreen, args.stream, args.background, args.network, args.capture, args.rate)
+                      args.video_fullscreen, args.stream, args.background, args.network, args.capture, args.rate, args.splice)
     if errors:
         raise SystemExit('Failed checks\n' + '\n'.join(errors))
     print(f'{args.run} passed with {len(clips)} clips.' if clips else f'{args.run} passed.')

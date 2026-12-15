@@ -52,3 +52,15 @@ if [[ ${SUMMIT_CAPTURE:-0} == 1 ]]; then
     "$ffmpeg" -hide_banner -loglevel error -nostdin -y -stream_loop 191 -i grid-first.mp4 \
         -c copy -movflags +faststart grid.mp4
 fi
+
+# Segments for video-only SourceBuffer.changeType and gap tests. The
+# H.264 frames are reordered, WebM rounds timestamps to milliseconds.
+if [[ ${SUMMIT_SPLICE:-0} == 1 ]]; then
+    "$ffmpeg" -hide_banner -loglevel error -nostdin -y \
+        -f lavfi -i testsrc2=size=320x240:rate=24 -t 2 -an -pix_fmt yuv420p \
+        -c:v libx264 -threads 2 -profile:v main -level 1.3 -bf 2 -g 8 -sc_threshold 0 \
+        -movflags "$fragmented" splice.mp4
+    "$ffmpeg" -hide_banner -loglevel error -nostdin -y \
+        -f lavfi -i testsrc2=size=384x216:rate=24 -t 2 -an -pix_fmt yuv420p \
+        -c:v libvpx-vp9 -threads 2 -speed 5 -g 8 -cluster_time_limit 1000 splice.webm
+fi
