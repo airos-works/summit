@@ -11,7 +11,7 @@ inputs=$(
     cd "$repo"
     export LC_ALL=C
     {
-        sha256sum engine/sources.lock.json engine/patches/*.patch engine/windows/port.patch \
+        sha256sum engine/sources.lock.json engine/patches/*.patch engine/windows/port.patch engine/windows/sync.patch \
             engine/windows/platform/* tools/windows/{bootstrap,build-engine,build-media,env,prepare}.sh \
             tools/windows/{sdk*.json,sdk-cache.py,toolchain.cmake} tools/windows/ports/*/*
         clang-cl-20 --version
@@ -40,7 +40,7 @@ cmake -G Ninja -S "$src" -B "$out" \
     -DPORT=Win -DCMAKE_BUILD_TYPE=Release \
     -DSUMMIT_WINDOWS_PORT="$root/port" -DSUMMIT_DEPS="$deps" -DSUMMIT_MEDIA_ROOT="$root/media/prefix" \
     -DENABLE_MEDIA_SOURCE=ON -DENABLE_MEDIA_SOURCE_IN_WORKERS=ON -DENABLE_WEB_AUDIO=ON \
-    -DENABLE_PDFJS=ON -DENABLE_CONTENT_EXTENSIONS=ON -DENABLE_OFFSCREEN_CANVAS=ON -DENABLE_OFFSCREEN_CANVAS_IN_WORKERS=ON \
+    -DENABLE_WEB_AUTHN=ON -DENABLE_PDFJS=ON -DENABLE_CONTENT_EXTENSIONS=ON -DENABLE_OFFSCREEN_CANVAS=ON -DENABLE_OFFSCREEN_CANVAS_IN_WORKERS=ON \
     -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
     -DENABLE_API_TESTS=OFF -DENABLE_LAYOUT_TESTS=OFF -DENABLE_MINIBROWSER=OFF \
     -DENABLE_BACK_FORWARD_LIST_SWIFT=OFF -DENABLE_POINTER_RAW_UPDATE=ON \

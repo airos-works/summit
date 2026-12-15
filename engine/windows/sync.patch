@@ -1,0 +1,368 @@
+diff --git a/Source/WebCore/Modules/webauthn/apdu/ApduResponse.h b/Source/WebCore/Modules/webauthn/apdu/ApduResponse.h
+index 77bad16..686d898 100644
+--- a/Source/WebCore/Modules/webauthn/apdu/ApduResponse.h
++++ b/Source/WebCore/Modules/webauthn/apdu/ApduResponse.h
+@@ -52,7 +52,7 @@ public:
+     };
+ 
+     // Create a APDU response from the serialized message.
+-    WEBCORE_EXPORT static std::optional<ApduResponse> createFromMessage(Vector<uint8_t>&& data);
++    static std::optional<ApduResponse> createFromMessage(Vector<uint8_t>&& data);
+ 
+     ApduResponse(Vector<uint8_t>&& data, Status);
+     ApduResponse(ApduResponse&& that) = default;
+diff --git a/Source/WebCore/PlatformWin.cmake b/Source/WebCore/PlatformWin.cmake
+index 9983bd5..b693cf5 100644
+--- a/Source/WebCore/PlatformWin.cmake
++++ b/Source/WebCore/PlatformWin.cmake
+@@ -5,6 +5,12 @@ include(platform/Curl.cmake)
+ if (USE_SUMMIT)
+     list(REMOVE_ITEM WebCore_LIBRARIES ssl)
+     list(APPEND WebCore_LIBRARIES OpenSSL::SSL)
++    if (USE_SUMMIT_PASSKEYS)
++        list(APPEND WebCore_SOURCES
++            Modules/webauthn/AuthenticationExtensionsClientInputs.cpp
++            Modules/webauthn/AuthenticationExtensionsClientOutputs.cpp
++        )
++    endif ()
+     list(APPEND WebCore_SOURCES
+         platform/network/curl/CurlCacheEntry.cpp
+         platform/network/curl/CurlCacheManager.cpp
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+index 879c77e..45ee5d8 100644
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -7,6 +7,10 @@ include(Headers.cmake)
+ include(Platform/Curl.cmake)
+ include(Platform/WC.cmake)
+ 
++if (USE_SUMMIT AND SUMMIT_WINDOWS_PORT)
++    include("${SUMMIT_WINDOWS_PORT}/Sync.cmake")
++endif ()
++
+ if (USE_SUMMIT)
+     # The shared patch marks these interfaces UseCPPAPI. Declaring .mm
+     # outputs that the generator never emits forces a relink every build.
+diff --git a/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp b/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
+index e59e5e6..a8c7639 100644
+--- a/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
+@@ -34,6 +34,9 @@
+ #include "APIUserScript.h"
+ #include "InjectUserScriptImmediately.h"
+ #include "JavaScriptEvaluationResult.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "PageLoadState.h"
++#endif
+ #include "WKAPICast.h"
+ #include "WebPageProxy.h"
+ #include "WebScriptMessageHandler.h"
+@@ -89,9 +92,9 @@ public:
+         , m_callback(callback)
+         , m_context(context) { }
+ private:
+-    void didPostMessage(WebPageProxy& page, FrameInfoData&& frameInfo, API::ContentWorld&, JavaScriptEvaluationResult&& result, CompletionHandler<void(std::expected<JavaScriptEvaluationResult, String>&&)>&& completionHandler) override
++    void didPostMessage(WebPageProxy& page, FrameInfoData&& frameInfo, API::ContentWorld& world, JavaScriptEvaluationResult&& result, CompletionHandler<void(std::expected<JavaScriptEvaluationResult, String>&&)>&& completionHandler) override
+     {
+-        Ref message = API::ScriptMessage::create(result.toAPI(), page, API::FrameInfo::create(WTF::move(frameInfo)), m_name, API::ContentWorld::pageContentWorldSingleton());
++        Ref message = API::ScriptMessage::create(result.toAPI(), page, API::FrameInfo::create(WTF::move(frameInfo)), m_name, world);
+         Ref listener = API::CompletionListener::create([completionHandler = WTF::move(completionHandler)] (WKTypeRef reply) mutable {
+             if (auto result = JavaScriptEvaluationResult::extract(protect(toImpl(reply)).get()))
+                 return completionHandler(WTF::move(*result));
+@@ -119,3 +122,24 @@ void WKUserContentControllerRemoveAllUserMessageHandlers(WKUserContentController
+ {
+     protect(toImpl(userContentController))->removeAllUserMessageHandlers();
+ }
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// The page and extensions have no reference to this isolated world.
++// Register the handler and its top-frame script in the same world.
++extern "C" WK_EXPORT void WKSummitAddDetailsScript(WKUserContentControllerRef controller, WKStringRef handlerName,
++    WKStringRef source, WKScriptMessageHandlerCallback callback, const void* context)
++{
++    Ref world = API::ContentWorld::createNamelessWorld(API::ContentWorld::defaultOptions());
++    auto name = toWTFString(handlerName);
++    auto handler = WebScriptMessageHandler::create(makeUnique<WebScriptMessageClient>(name, callback, context), name, world);
++    protect(toImpl(controller))->addUserScriptMessageHandler(handler);
++    auto script = API::UserScript::create(WebCore::UserScript { toWTFString(source), { }, { }, { },
++        WebCore::UserScriptInjectionTime::DocumentStart, WebCore::UserContentInjectedFrames::InjectInTopFrameOnly }, world);
++    protect(toImpl(controller))->addUserScript(script, InjectUserScriptImmediately::No);
++}
++
++extern "C" WK_EXPORT bool WKSummitHasSecureContent(WKPageRef page)
++{
++    return page && toImpl(page)->pageLoadState().hasOnlySecureContent();
++}
++#endif
+diff --git a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp b/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
+index 5e7ce78..d11327a 100644
+--- a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
++++ b/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
+@@ -28,7 +28,7 @@
+ 
+ #if ENABLE(WEB_AUTHN)
+ 
+-#if PLATFORM(HAIKU) || USE(SUMMIT_PASSKEYS)
++#if PLATFORM(HAIKU) || (USE(SUMMIT_PASSKEYS) && !PLATFORM(WIN))
+ #include "HidService.h"
+ #include "MockHidService.h"
+ #elif PLATFORM(COCOA)
+@@ -50,7 +50,7 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(AuthenticatorTransportService);
+ 
+ Ref<AuthenticatorTransportService> AuthenticatorTransportService::create(WebCore::AuthenticatorTransport transport, AuthenticatorTransportServiceObserver& observer)
+ {
+-#if PLATFORM(HAIKU) || USE(SUMMIT_PASSKEYS)
++#if PLATFORM(HAIKU) || (USE(SUMMIT_PASSKEYS) && !PLATFORM(WIN))
+     // KunanyiOS has USB HID security keys only (HidService over the WebHID
+     // device code); its platform authenticator is the coordinator's own
+     // (WebAuthenticatorCoordinatorProxyHaiku.cpp), and there is no NFC or smart
+@@ -80,7 +80,7 @@ Ref<AuthenticatorTransportService> AuthenticatorTransportService::create(WebCore
+ 
+ Ref<AuthenticatorTransportService> AuthenticatorTransportService::createMock(WebCore::AuthenticatorTransport transport, AuthenticatorTransportServiceObserver& observer, const WebCore::MockWebAuthenticationConfiguration& configuration)
+ {
+-#if PLATFORM(HAIKU) || USE(SUMMIT_PASSKEYS)
++#if PLATFORM(HAIKU) || (USE(SUMMIT_PASSKEYS) && !PLATFORM(WIN))
+     ASSERT_UNUSED(transport, transport == WebCore::AuthenticatorTransport::Usb);
+     return MockHidService::create(observer, configuration);
+ #elif PLATFORM(COCOA)
+diff --git a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
+index c7f1fa0..0842b27 100644
+--- a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
++++ b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
+@@ -55,7 +55,9 @@
+ #include "Connection.h"
+ #include "NetworkProcessProxy.h"
+ #include "FrameInfoData.h"
++#if !PLATFORM(WIN)
+ #include "SecurityKeysHaiku.h"
++#endif
+ #include "ValidationProcedures.h"
+ #include "WebAuthenticationRequestData.h"
+ #include "WebAuthenticatorCoordinatorProxyMessages.h"
+@@ -868,7 +870,9 @@ struct PasskeyRequestHaiku {
+     // The request's security keys, looked for while the host asks (#111):
+     // started with the prompt, stopped when the request ends or the user
+     // chose one of Summit's passkeys.
++#if !PLATFORM(WIN)
+     RefPtr<SecurityKeyRequestHaiku> securityKeys;
++#endif
+ };
+ 
+ std::unordered_map<uint64_t, PasskeyRequestHaiku>& passkeyRequestsHaiku()
+@@ -957,7 +961,9 @@ void askHostHaiku(uint64_t identifier)
+         message.AddString("top_origin", request.topOrigin.c_str());
+     // A security key may answer too ("security_key"); "platform" false: only
+     // a security key may (no passkey of Summit's is offered or made).
++#if !PLATFORM(WIN)
+     message.AddBool("security_key", !!request.securityKeys);
++#endif
+     message.AddBool("platform", request.platform);
+     if (request.create) {
+         message.AddString("user_name", request.userName.c_str());
+@@ -982,8 +988,10 @@ void askHostHaiku(uint64_t identifier)
+     request.asked = true;
+     // The keys are asked while the prompt shows: a key answers only once it
+     // is touched (or its PIN given), so the user chooses by using it.
++#if !PLATFORM(WIN)
+     if (request.securityKeys)
+         protect(request.securityKeys)->start();
++#endif
+ }
+ 
+ // The request's work is done: it leaves the table, to be answered.
+@@ -1236,7 +1244,12 @@ bool takesPasskeyRequestsHaiku(WebPageProxy* page)
+ // Security keys are offered for the view.
+ bool takesSecurityKeysHaiku(WebPageProxy* page)
+ {
++#if PLATFORM(WIN)
++    UNUSED_PARAM(page);
++    return false;
++#else
+     return SecurityKeyRequestHaiku::enabled() && hostAsksHaiku(page);
++#endif
+ }
+ 
+ // What may answer a get(), from its allow list, as upstream's
+@@ -1323,6 +1336,7 @@ void runSignalHaiku(WebPageProxy* page, std::string rpID, Work&& work)
+ 
+ } // namespace
+ 
++#if !PLATFORM(WIN)
+ // ---- Security keys -------------------------------------------------------
+ 
+ namespace {
+@@ -1443,6 +1457,8 @@ void answerSecurityKeyHaiku(uint64_t identifier, const String& pin, int32_t acco
+         securityKeys->chooseAccount(account);
+ }
+ 
++#endif
++
+ // Main thread only (BWebKitView::AnswerPasskeyRequest): the user's answer to
+ // a B_WEBKIT_PASSKEY_REQUESTED. account is the passkey chosen (get), 0 to
+ // create one, or negative to decline.
+@@ -1469,7 +1485,9 @@ void answerPasskeyRequestHaiku(uint64_t identifier, int32_t account, bool userVe
+     request.userVerified = userVerified;
+     // The user chose Summit's passkey: the keys stop (they are told to
+     // cancel what they were asked).
++#if !PLATFORM(WIN)
+     request.securityKeys = nullptr;
++#endif
+     if (request.create) {
+         // The user agreed before learning the passkey existed; the site
+         // learns it only now, as the spec asks.
+@@ -1570,8 +1588,10 @@ static void startCreateHaiku(const WebAuthenticatorCoordinatorProxy* owner, WebP
+     request.platform = platform;
+     auto hash = buildClientDataJsonHash(*request.clientDataJSON);
+     auto identifier = addPasskeyRequestHaiku(WTF::move(request), passkeyTimeoutHaiku(options.timeout));
++#if !PLATFORM(WIN)
+     if (securityKeys)
+         passkeyRequestsHaiku()[identifier].securityKeys = securityKeysForHaiku(identifier, WTF::move(options), hash, mediation);
++#endif
+     // A security key only: nothing to look up in the key store.
+     if (!platform)
+         return askHostHaiku(identifier);
+@@ -1672,8 +1692,10 @@ static void startGetHaiku(const WebAuthenticatorCoordinatorProxy* owner, WebPage
+     request.platform = platform;
+     auto hash = request.clientDataHash;
+     auto identifier = addPasskeyRequestHaiku(WTF::move(request), timeout);
++#if !PLATFORM(WIN)
+     if (securityKeys)
+         passkeyRequestsHaiku()[identifier].securityKeys = securityKeysForHaiku(identifier, WTF::move(options), hash, mediation);
++#endif
+     // A security key only: nothing to look up in the key store.
+     if (!platform)
+         return askHostHaiku(identifier);
+@@ -2016,7 +2038,11 @@ void WebAuthenticatorCoordinatorProxy::cancel(CompletionHandler<void()>&& handle
+ 
+ #if USE(SUMMIT)
+ // Optional C entry point shared by the Haiku and WPE browser hosts.
++#if PLATFORM(WIN)
++extern "C" __declspec(dllexport) void webkit_summit_passkeys_set_backup_enabled(int enabled)
++#else
+ extern "C" __attribute__((visibility("default"))) void webkit_summit_passkeys_set_backup_enabled(int enabled)
++#endif
+ {
+     WebKit::backupEnabledHaiku.store(enabled);
+ }
+diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h
+index 0c78db0..b805b3b 100644
+--- a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h
++++ b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h
+@@ -24,7 +24,12 @@
+ #include <WebCore/FrameIdentifier.h>
+ #include <cstddef>
+ #include <cstdint>
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include <chrono>
++using ssize_t = std::ptrdiff_t;
++#else
+ #include <glib.h>
++#endif
+ #include <string>
+ #include <utility>
+ #include <variant>
+@@ -62,7 +67,11 @@ typedef bool (*BWebKitSecretSealer)(bool seal, const void* data, size_t size, co
+ 
+ inline int64_t real_time_clock_usecs()
+ {
++#if USE(SUMMIT) && PLATFORM(WIN)
++    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
++#else
+     return g_get_real_time();
++#endif
+ }
+ 
+ class BMallocIO {
+@@ -90,6 +99,8 @@ private:
+     size_t m_size;
+ };
+ 
++namespace WebKit { class PasskeyViewWPE; }
++
+ class BMessage {
+ public:
+     explicit BMessage(uint32_t what = 0)
+@@ -125,8 +136,12 @@ public:
+     status_t Flatten(BMallocIO*) const;
+     status_t Unflatten(BMemoryIO*);
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    friend class WebKit::PasskeyViewWPE;
++#else
+     // A floating a{sv}: a name given more than once is an array.
+     GVariant* toGVariant() const;
++#endif
+ 
+ private:
+     using Value = std::variant<bool, int32_t, int64_t, uint64_t, std::string, std::vector<uint8_t>>;
+diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
+index 4a1ddc3..9191dd9 100644
+--- a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
++++ b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
+@@ -9,7 +9,9 @@
+ 
+ #if ENABLE(WEB_AUTHN) && USE(SUMMIT_PASSKEYS)
+ 
++#if !PLATFORM(WIN)
+ #include "WebKitWebViewPrivate.h"
++#endif
+ #include "WebPageProxy.h"
+ #include <atomic>
+ #include <cstring>
+@@ -19,7 +21,9 @@
+ #include <wtf/HashMap.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/RunLoop.h>
++#if !PLATFORM(WIN)
+ #include <wtf/glib/GRefPtr.h>
++#endif
+ #include <wtf/text/CString.h>
+ 
+ // ---- BMessage ----------------------------------------------------------------
+@@ -85,6 +89,7 @@ void BMessage::MakeEmpty()
+     m_fields.clear();
+ }
+ 
++#if !PLATFORM(WIN)
+ static GVariant* variantForValue(const std::variant<bool, int32_t, int64_t, uint64_t, std::string, std::vector<uint8_t>>& value)
+ {
+     return std::visit([](auto& value) -> GVariant* {
+@@ -200,6 +205,8 @@ PasskeyStoreWPE currentStoreWPE()
+ 
+ } // namespace
+ 
++#endif
++
+ BKey::BKey(int, const char* identifier, const char* secondaryIdentifier, const uint8_t* data, size_t length)
+     : m_identifier(identifier ? identifier : "")
+     , m_secondary(secondaryIdentifier ? secondaryIdentifier : "")
+@@ -212,6 +219,7 @@ BKey::~BKey()
+     OPENSSL_cleanse(m_data.data(), m_data.size());
+ }
+ 
++#if !PLATFORM(WIN)
+ status_t BKeyStore::GetNextKey(const char* keyring, int, int, uint32_t& cookie, BKey& key)
+ {
+     if (!m_listed || !cookie) {
+@@ -472,4 +480,5 @@ WEBKIT_API void webkit_summit_passkeys_fetched(guint64 token, guint status, cons
+ 
+ } // extern "C"
+ 
++#endif // !PLATFORM(WIN)
+ #endif // ENABLE(WEB_AUTHN) && USE(SUMMIT_PASSKEYS)
+diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
+index 15562a8..fdb655d 100644
+--- a/Source/cmake/OptionsWin.cmake
++++ b/Source/cmake/OptionsWin.cmake
+@@ -120,8 +120,11 @@ SET_AND_EXPOSE_TO_BUILD(ENABLE_WEBDRIVER_MOUSE_INTERACTIONS ON)
+ WEBKIT_OPTION_END()
+ 
+ # Share Summit's web behaviour, rendering and performance work on Windows.
+ SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT ON)
++if (ENABLE_WEB_AUTHN AND SUMMIT_WINDOWS_PORT)
++    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_PASSKEYS ON)
++endif ()
+ 
+ set(USE_ANGLE_EGL ON)
+ 
+ SET_AND_EXPOSE_TO_BUILD(USE_ANGLE ON)

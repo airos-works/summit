@@ -46,6 +46,8 @@ configure "$repo/windows" "$root/app" \
     -DDEPS="$deps" -DENGINE="$out" -DHEADERS="$out/WebKit/Headers" \
     -DSUMMIT_VERSION="$version" -DSUMMIT_COMMIT="$commit"
 ninja -C "$root/app" -j "$jobs"
+SUMMIT_SYNC_TESTS=1 SUMMIT_RCLONE_CACHE="${SUMMIT_RCLONE_CACHE:-$root/rclone}" \
+    "$repo/tools/sync/build-rclone.sh" windows x86_64 "$root/app/summit-rclone.exe"
 
 work=$(mktemp -d "$root/package.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -63,6 +65,7 @@ mv "$work/$installer" "$work/SHA256SUMS" "$destination/"
 # installer and source archives go to the release.
 mkdir -p "$destination/Tests"
 cp "$root/app/"{Profile,History,Update,Signature,CompactHeap,Scale}Tests.exe "$destination/Tests/"
+cp "$root/app/"{SyncVault,SyncRecords,SyncPanel,SyncService,SavedDetails}Tests.exe "$root/app/sync-webdav.exe" "$destination/Tests/"
 # Unmodified upstream tarballs and the configure command accompany the DLLs.
 cp "$root/media/ffmpeg.tar.xz" "$destination/ffmpeg-9.1.tar.xz"
 cp "$root/media/nv.tar.gz" "$destination/nv-codec-headers-13.0.19.1.tar.gz"

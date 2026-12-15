@@ -320,6 +320,11 @@ void Window::menu(unsigned kind)
         for (const auto& item : UserAgentPresets())
             add(compatibility, agent++, wide(item.name).c_str(), true, profile.userAgent == item.id);
         auto settings = submenu(L"S&ettings");
+        if (!privateMode) {
+            add(settings, CloudSync, L"Summit &Sync…", !!app.sync);
+            add(settings, SavedSignIns, L"Saved sign-ins…", !!app.sync);
+            separator(settings);
+        }
         add(settings, RestoreSession, L"Restore tabs on startup", true, profile.restoreSession);
         add(settings, AutoUpdate, L"Automatically install updates", true, profile.checkForUpdates);
         add(settings, DefaultBrowser, L"Choose default browser…");

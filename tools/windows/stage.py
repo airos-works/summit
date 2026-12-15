@@ -32,7 +32,7 @@ def stage(root, dest, commit):
         for library in folder.glob("*.dll"):
             runtime[library.name.lower()] = library
 
-    required = [app / "Summit.exe", app / "SummitUpdate.exe",
+    required = [app / "Summit.exe", app / "SummitUpdate.exe", app / "summit-rclone.exe",
                 engine / "WebKitWebProcess.exe", engine / "WebKitNetworkProcess.exe",
                 engine / "WebKitGPUProcess.exe", engine / "libEGL.dll", engine / "libGLESv2.dll"]
     # The launcher sits one directory above the payload and uses only the OS.
@@ -81,6 +81,7 @@ def stage(root, dest, commit):
     shutil.copytree(repo / "resources/content-blocker", dest / "content-blocker")
     licenses = dest / "Licenses"
     licenses.mkdir()
+    shutil.copy2(app / "summit-rclone.exe.notices.txt", licenses / "SummitSync.txt")
     source = root / "webkit/Source"
     shutil.copy2(repo / "LICENSE", licenses / "Summit.txt")
     shutil.copy2(repo / "vendor/nanosvg/LICENSE.txt", licenses / "NanoSVG.txt")

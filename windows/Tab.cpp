@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Sync.h"
 #include "core/UserAgent.h"
 #include "core/ContentBlockerService.h"
 #include "core/Zoom.h"
@@ -32,6 +33,7 @@ Tab::~Tab()
 void Tab::release()
 {
     if (!page) return;
+    if (window.app.sync && !window.privateMode) window.app.sync->detach(*this);
     WKPageSetPageStateClient(page, nullptr);
     WKPageSetPageNavigationClient(page, nullptr);
     WKPageSetPageUIClient(page, nullptr);
@@ -53,6 +55,7 @@ void Tab::create(WKPageConfigurationRef popup)
     view = adopt(WKViewCreate(window.pageRect, popup ? popup : config.get(), window.hwnd));
     child = WKViewGetWindow(view.get());
     page = WKViewGetPage(view.get());
+    if (window.app.sync && !window.privateMode) window.app.sync->attach(*this);
     WKViewSetFullScreenCallback(view.get(), [](bool enter, const void* info) {
         auto& tab = from(info);
         return tab.window.pageFullscreen(tab, enter);
@@ -80,6 +83,7 @@ void Tab::create(WKPageConfigurationRef popup)
         ContentBlockerService::Shared().PageLoadStarted();
         auto& tab = from(info);
         if (tab.window.fullscreenTab == &tab) tab.window.toggleFullscreen();
+        if (tab.window.app.sync && !tab.window.privateMode) tab.window.app.sync->navigation(tab);
         tab.loading = true;
         tab.awaitingTitle.clear();
         tab.failed = false;

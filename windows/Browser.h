@@ -43,9 +43,10 @@ enum Command : unsigned {
     ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrev, EndFind, Fullscreen,
     BookmarksMenu, HistoryMenu, Downloads, ClearHistory, RestoreSession, AutoUpdate, BlockOff, BlockStandard, BlockAggressive,
     CheckUpdates, Inspect, About, Exit, DefaultBrowser, RefreshFromOrigin,
-    AddressField, FindField, TabList, SearchProvider = 1000, AgentProvider = 1500, ChooseTab = 2000,
+    AddressField, FindField, TabList, CloudSync, SavedSignIns, SearchProvider = 1000, AgentProvider = 1500, ChooseTab = 2000,
     ChoosePage = 10000
 };
+class WinSync;
 struct Application;
 struct Window;
 struct Tab {
@@ -147,7 +148,8 @@ struct Application {
     Owned<WKContextRef> context;
     Owned<WKPreferencesRef> preferences;
     Owned<WKWebsiteDataStoreRef> store, privateStore;
-    UINT_PTR saveTimer = 0, updateTimer = 0;
+    std::unique_ptr<WinSync> sync;
+    UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
     Application();
     ~Application();
     Owned<WKPageConfigurationRef> configuration(bool);

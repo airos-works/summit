@@ -1,0 +1,386 @@
+#include "Sync.h"
+
+#include "PasskeysWin.h"
+#include "core/Protocol.h"
+#include "core/SavedDetails.h"
+#include "core/SyncRecords.h"
+#include "core/SyncVault.h"
+#include "ui/PageScripts.h"
+#include <WebKit/WKFrameInfoRef.h>
+#include <WebKit/WKPageConfigurationRef.h>
+#include <WebKit/WKPageFullScreenClient.h>
+#include <WebKit/WKScriptMessageRef.h>
+#include <WebKit/WKString.h>
+#include <WebKit/WKURL.h>
+#include <WebKit/WKUserContentControllerRef.h>
+#include <wincrypt.h>
+#include <utility>
+
+namespace summit::win {
+namespace {
+bool protect(bool seal, std::string_view in, std::string& out)
+{
+    if (in.empty() || in.size() > MAXDWORD) return false;
+    DATA_BLOB source { static_cast<DWORD>(in.size()), reinterpret_cast<BYTE*>(const_cast<char*>(in.data())) };
+    DATA_BLOB result {};
+    // Current user only. Do not fall back to machine-wide protection, or
+    // continue with an empty store after a failed DPAPI operation.
+    BOOL ok = seal ? CryptProtectData(&source, L"Summit sign-ins", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &result)
+                   : CryptUnprotectData(&source, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &result);
+    if (!ok) return false;
+    if (result.pbData) {
+        out.assign(reinterpret_cast<char*>(result.pbData), result.cbData);
+        SecureZeroMemory(result.pbData, result.cbData);
+        LocalFree(result.pbData);
+    }
+    return result.cbData > 0;
+}
+
+bool list(void* context, WinEmitPasskey emit, void* target)
+{
+    std::vector<sync::LocalPasskey> items;
+    if (!static_cast<sync::LocalSignIns*>(context)->List(items)) return false;
+    auto bytes = [](const std::string& value) { return WinPasskeyBytes {value.data(), value.size()}; };
+    bool ok = true;
+    for (auto& item : items) {
+        auto& p = item.data;
+        WinPasskey value { bytes(p.id), bytes(p.handle), bytes(p.key), bytes(p.prf), bytes(p.blob),
+            p.user.c_str(), p.display.c_str(), p.created, p.hidden, item.eligible, item.backedUp };
+        if (ok) ok = emit(target, p.site.c_str(), sync::Hex(p.id).c_str(), &value);
+        sync::Erase(p.key);
+        sync::Erase(p.prf);
+        sync::Erase(p.blob);
+    }
+    return ok;
+}
+
+bool add(void* context, const char* site, const char* id, const WinPasskey* value)
+{
+    if (!site || !id || !value) return false;
+    auto copy = [](WinPasskeyBytes data) { return std::string(data.data, data.size); };
+    sync::LocalPasskey item { { site, copy(value->id), copy(value->handle), value->user, value->display, copy(value->key),
+        copy(value->prf), copy(value->blob), value->created, value->hidden }, value->eligible, value->backedUp };
+    bool ok = id == sync::Hex(item.data.id) && static_cast<sync::LocalSignIns*>(context)->Put(item);
+    sync::Erase(item.data.key);
+    sync::Erase(item.data.prf);
+    sync::Erase(item.data.blob);
+    return ok;
+}
+
+bool removeKey(void* context, const char* site, const char* id)
+{
+    if (!site || !id || !sync::IsHex(id, 32)) return false;
+    auto nibble = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+    std::string binary;
+    for (size_t i = 0; i < 32; i += 2)
+        binary.push_back(static_cast<char>(nibble(id[i]) * 16 + nibble(id[i + 1])));
+    return static_cast<sync::LocalSignIns*>(context)->Remove(site, binary);
+}
+
+struct Engine {
+    template<typename T> static T symbol(const char* name)
+    {
+        return reinterpret_cast<T>(GetProcAddress(GetModuleHandleW(L"WebKit2.dll"), name));
+    }
+    using Install = void (*)(WKUserContentControllerRef, WKStringRef, WKStringRef, WKScriptMessageHandlerCallback, const void*);
+    Install install = symbol<Install>("WKSummitAddDetailsScript");
+    bool (*secure)(WKPageRef) = symbol<decltype(secure)>("WKSummitHasSecureContent");
+    void (*store)(const WinPasskeyStore*) = symbol<decltype(store)>("WKSummitSetPasskeyStore");
+    void (*bind)(WKPageRef, WinPasskeyPrompt, void*, bool) = symbol<decltype(bind)>("WKSummitBindPasskeys");
+    void (*answer)(uint64_t, int32_t, bool) = symbol<decltype(answer)>("WKSummitAnswerPasskey");
+    void (*backup)(int) = symbol<decltype(backup)>("webkit_summit_passkeys_set_backup_enabled");
+    bool details() const { return install && secure; }
+    bool passkeys() const { return store && bind && answer && backup; }
+};
+
+std::string committed(WKPageRef page)
+{
+    return urlString(adopt(WKPageCopyCommittedURL(page)).get());
+}
+
+void reply(WKCompletionListenerRef listener, const std::string& response = {})
+{
+    if (listener) WKCompletionListenerComplete(listener, adopt(WKStringCreateWithUTF8CString(response.c_str())).get());
+}
+
+struct Pending {
+    WKPageRef page = nullptr;
+    ChoiceDialog dialog;
+    sync::DetailOffer offer;
+    Owned<WKCompletionListenerRef> listener;
+    uint64_t request = 0;
+    std::string origin;
+    ~Pending()
+    {
+        if (listener) reply(listener.get());
+        sync::Erase(offer.login.password);
+    }
+};
+}
+
+struct WinSync::Impl {
+    Application& app;
+    Engine engine;
+    WindowsHello hello;
+    sync::LocalSignIns store;
+    FormHistory forms;
+    Owned<WKUserContentControllerRef> scripts;
+    std::unique_ptr<sync::Service> service;
+    std::shared_ptr<Pending> pending;
+    std::vector<uint64_t> rejected;
+    bool prompting = false;
+    uint32_t installed = 0;
+
+    explicit Impl(Application& application)
+        : app(application)
+        , store(app.path.parent_path() / L"sign-ins.bin", protect)
+        , forms(app.path.parent_path() / L"form-history.json", true)
+        , scripts(adopt(WKUserContentControllerCreate()))
+    {
+        sync::Stores stores;
+        if (engine.details()) {
+            stores.forms = &forms;
+            stores.available = sync::Logins;
+        }
+        if (engine.passkeys()) {
+            stores.available |= sync::Passkeys;
+            stores.enablePasskeyBackup = [this](bool on) { engine.backup(on); };
+        }
+        stores.read = [this](uint32_t groups, sync::Secrets& out) { return store.Read(groups, out); };
+        stores.save = [this](uint32_t groups, const sync::Secrets& before, const sync::Secrets& after) {
+            return store.Replace(groups, before, after);
+        };
+        wchar_t path[32768];
+        auto size = GetModuleFileNameW(nullptr, path, std::size(path));
+        auto helper = fs::path(std::wstring(path, size)).replace_filename(L"summit-rclone.exe");
+        service = std::make_unique<sync::Service>(app.path.parent_path(), helper, std::move(stores));
+        if (engine.passkeys()) {
+            const WinPasskeyStore hooks {list, add, removeKey, &store};
+            engine.store(&hooks);
+        }
+    }
+    ~Impl()
+    {
+        if (engine.passkeys()) engine.store(nullptr);
+        if (scripts) WKUserContentControllerRemoveAllUserMessageHandlers(scripts.get());
+        pending.reset();
+        service.reset();
+    }
+
+    Window* active(WKPageRef page)
+    {
+        if (!page) return nullptr;
+        for (const auto& window : app.windows) {
+            if (window->privateMode || window->closing || window->minimized || window->hwnd != GetForegroundWindow()) continue;
+            auto* tab = window->tab();
+            if (tab && tab->page == page && !tab->failed) return window.get();
+        }
+        return nullptr;
+    }
+
+    uint32_t enabled() const
+    {
+        auto state = service->GetStatus();
+        return state.connected && !state.locked ? state.categories & (sync::Forms | sync::Logins) : 0;
+    }
+
+    void refreshScripts()
+    {
+        uint32_t groups = enabled();
+        if (!engine.details() || groups == installed) return;
+        installed = groups;
+        WKUserContentControllerRemoveAllUserScripts(scripts.get());
+        WKUserContentControllerRemoveAllUserMessageHandlers(scripts.get());
+        auto install = [&](bool passwords, WKScriptMessageHandlerCallback callback) {
+            auto script = adopt(WKStringCreateWithUTF8CString(SavedDetailsScript(passwords).c_str()));
+            auto name = wkString(passwords ? L"summitPasswords" : L"summitAutoFill");
+            engine.install(scripts.get(), name.get(), script.get(), callback, this);
+        };
+        if (groups & sync::Logins) install(true, message<true>);
+        if (groups & sync::Forms) install(false, message<false>);
+    }
+
+    template<bool passwords> static void message(WKScriptMessageRef message, WKCompletionListenerRef listener, const void* ctx)
+    {
+        auto& self = *static_cast<Impl*>(const_cast<void*>(ctx));
+        auto frame = WKScriptMessageGetFrameInfo(message);
+        auto page = frame && WKFrameInfoGetIsMainFrame(frame) ? WKFrameInfoGetPage(frame) : nullptr;
+        auto body = WKScriptMessageGetBody(message);
+        auto groups = self.enabled();
+        if (self.pending || !self.active(page) || !(groups & (passwords ? sync::Logins : sync::Forms))
+            || !body || WKGetTypeID(body) != WKStringGetTypeID()) return reply(listener);
+        auto text = static_cast<WKStringRef>(body);
+        if (WKStringGetLength(text) > 131072) return reply(listener);
+        auto json = sync::Json::parse(utf8(string(text)), nullptr, false);
+        if (!json.is_object()) return reply(listener);
+        auto task = std::make_shared<Pending>();
+        task->page = page;
+        task->offer = sync::Details(self.app.profile, self.forms, groups, committed(page), self.engine.secure(page), passwords, json);
+        if (task->offer.kind == sync::DetailOffer::None) return reply(listener);
+        if (!task->offer.Saving()) {
+            WKRetain(listener);
+            task->listener.reset(listener);
+        }
+        self.pending = std::move(task);
+        if (self.pending->offer.Saving()) reply(listener);
+    }
+
+    static void passkey(void* context, const WinPasskeyRequest* request)
+    {
+        auto& tab = *static_cast<Tab*>(context);
+        auto& self = *tab.window.app.sync->impl;
+        const auto id = request->identifier;
+        if (request->withdrawn) {
+            if (self.pending && self.pending->request == id) self.pending->dialog.cancel();
+            return;
+        }
+        // Defer the answer until the engine has finished posting the request.
+        if (self.pending || request->conditional || request->exists || !self.active(tab.page)
+            || (*request->topOrigin && std::string_view(request->topOrigin) != request->origin)
+            || request->origin != ProtocolOrigin(committed(tab.page))
+            || (!request->create && !request->accountCount)) {
+            self.rejected.push_back(id);
+            return;
+        }
+        auto task = std::make_shared<Pending>();
+        task->page = tab.page;
+        task->request = id;
+        task->origin = request->origin;
+        auto& dialog = task->dialog;
+        dialog.site = wide(task->origin);
+        if (request->create) {
+            dialog.title = request->replaces ? L"Replace Summit passkey?" : L"Create a Summit passkey?";
+            dialog.action = request->replaces ? L"Replace" : L"Create";
+            dialog.rows.push_back(wide(DisplayText(request->user, 120)));
+            dialog.site += self.service->GetStatus().BacksUpPasskeys()
+                ? L"\nThis passkey can sync through your encrypted vault." : L"\nThis passkey will stay on this device.";
+        } else {
+            dialog.title = L"Sign in with a Summit passkey";
+            dialog.action = L"Sign in";
+            for (size_t i = 0; i < request->accountCount; ++i)
+                dialog.rows.push_back(wide(DisplayText(request->accounts[i], 120)));
+        }
+        self.pending = std::move(task);
+    }
+
+    void ask(Pending& task, HWND owner)
+    {
+        auto& dialog = task.dialog;
+        if (task.request) {
+            int choice = dialog.run(owner);
+            bool useHello = hello.available();
+            bool verified = choice >= 0 && useHello && hello.verify(owner, L"Use this Summit passkey");
+            if (dialog.canceled || (useHello && !verified) || !active(task.page)
+                || task.origin != ProtocolOrigin(committed(task.page))) choice = -1;
+            engine.answer(task.request, choice, verified && choice >= 0);
+            return;
+        }
+        auto& offer = task.offer;
+        auto current = [&] {
+            return !dialog.canceled && active(task.page) && (enabled() & (offer.SignIn() ? sync::Logins : sync::Forms))
+                && (offer.Saving() || offer.Matches(committed(task.page), engine.secure(task.page)));
+        };
+        if (!current() || (offer.SignIn() && !sync::PopulateSignIns(offer, store))) return;
+        dialog.site = wide(offer.origin);
+        if (offer.Saving()) {
+            dialog.title = offer.SignIn() ? (offer.update ? L"Update saved password?" : L"Save password?") : L"Save address?";
+            dialog.action = offer.update ? L"Update" : L"Save";
+            dialog.rows.push_back(offer.summary.empty() ? L"Account without a username" : wide(DisplayText(offer.summary, 240)));
+        } else {
+            dialog.title = offer.SignIn() ? L"Choose a saved sign-in" : L"Choose saved details";
+            dialog.action = L"Fill";
+            for (const auto& entry : offer.entries)
+                dialog.rows.push_back(wide(DisplayText(entry.label + (entry.detail.empty() ? "" : "  ·  " + entry.detail), 240)));
+        }
+        int choice = dialog.run(owner);
+        if (choice < 0 || !current()) return;
+        if (offer.SignIn() && hello.available() && !hello.verify(owner, L"Use saved Summit sign-ins")) return;
+        if (!current()) return;
+        if (offer.Saving()) {
+            bool ok = offer.SignIn() ? store.Save(offer.login) : sync::SaveAddress(offer, app.profile);
+            if (ok && !offer.SignIn()) app.schedule();
+            if (!ok) MessageBoxW(owner, L"Couldn’t save these details.", L"Summit", MB_ICONWARNING);
+        } else {
+            auto answer = sync::FillDetail(offer, choice, store);
+            if (current()) {
+                reply(task.listener.get(), answer);
+                task.listener.reset();
+            }
+            sync::Erase(answer);
+        }
+    }
+};
+
+WinSync::WinSync(Application& app) : impl(std::make_unique<Impl>(app)) { }
+WinSync::~WinSync() = default;
+
+void WinSync::configure(WKPageConfigurationRef config)
+{
+    WKPageConfigurationSetUserContentController(config, impl->scripts.get());
+}
+
+void WinSync::attach(Tab& tab)
+{
+    if (impl->engine.passkeys()) impl->engine.bind(tab.page, Impl::passkey, &tab, impl->hello.available());
+}
+
+void WinSync::navigation(Tab& tab)
+{
+    if (impl->pending && impl->pending->page == tab.page && !impl->pending->offer.Saving())
+        impl->pending->dialog.cancel();
+}
+
+void WinSync::detach(Tab& tab)
+{
+    if (impl->pending && impl->pending->page == tab.page) impl->pending->dialog.cancel();
+    if (impl->engine.passkeys()) impl->engine.bind(tab.page, nullptr, nullptr, false);
+}
+
+void WinSync::settings(HWND owner)
+{
+    auto url = syncDialog(owner, *impl->service, impl->hello);
+    impl->refreshScripts();
+    if (url.empty()) return;
+    for (auto& window : impl->app.windows) {
+        if (window->hwnd == owner && !window->privateMode && !window->closing) {
+            window->open({ std::move(url) });
+            return;
+        }
+    }
+    impl->service->Cancel();
+}
+
+void WinSync::signIns(HWND owner)
+{
+    signInsDialog(owner, impl->store, impl->hello);
+}
+
+void WinSync::tick()
+{
+    auto& app = impl->app;
+    if (app.restoring) return;
+    auto changed = impl->service->Process(app.profile, app.writer, app.path);
+    if (changed & sync::Preferences) {
+        SetSearchEngine(app.profile.searchEngine, app.profile.searchEngineFallback);
+        app.setBlocker();
+    }
+    if (changed & sync::kProfileData) {
+        for (auto& window : app.windows) {
+            if (changed & sync::Preferences)
+                for (auto& tab : window->tabs) if (tab->page) tab->applyUserAgent();
+            window->dismiss();
+            window->invalidate();
+        }
+    }
+    impl->refreshScripts();
+    for (auto id : std::exchange(impl->rejected, {})) impl->engine.answer(id, -1, false);
+    if (impl->prompting || !impl->pending) return;
+    impl->prompting = true;
+    auto& task = *impl->pending;
+    auto* window = impl->active(task.page);
+    if (window && !task.dialog.canceled) impl->ask(task, window->hwnd);
+    else if (task.request) impl->engine.answer(task.request, -1, false);
+    impl->pending.reset();
+    impl->prompting = false;
+}
+}

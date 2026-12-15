@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Sync.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
 #include <commctrl.h>
@@ -404,6 +405,12 @@ void Window::command(unsigned id)
         app.setBlocker();
         app.schedule();
         if (page) WKPageReload(page);
+        break;
+    case CloudSync:
+        if (!privateMode && app.sync) app.sync->settings(hwnd);
+        break;
+    case SavedSignIns:
+        if (!privateMode && app.sync) app.sync->signIns(hwnd);
         break;
     case RestoreSession: profile.restoreSession = !profile.restoreSession; app.schedule(); break;
     case AutoUpdate: profile.checkForUpdates = !profile.checkForUpdates; app.schedule(); break;

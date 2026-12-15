@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Sync.h"
 #include "core/ContentBlockerService.h"
 #include "core/UpdateCheck.h"
 #include <commctrl.h>
@@ -169,6 +170,13 @@ Application::Application()
         WKPreferencesSetExperimentalFeatureForKey(preferences.get(), false, wkString(L"UseGPUProcessForDOMRenderingEnabled").get());
     }
     startBlocker();
+    if (writable) {
+        sync = std::make_unique<WinSync>(*this);
+        syncTimer = SetTimer(nullptr, 0, 250, [](HWND, UINT, UINT_PTR timer, DWORD) {
+            if (application && application->syncTimer == timer && application->sync)
+                application->sync->tick();
+        });
+    }
 }
 
 Application::~Application()
@@ -176,7 +184,9 @@ Application::~Application()
     ContentBlockerService::Shared().Stop();
     if (saveTimer) KillTimer(nullptr, saveTimer);
     if (updateTimer) KillTimer(nullptr, updateTimer);
+    if (syncTimer) KillTimer(nullptr, syncTimer);
     windows.clear();
+    sync.reset();
     if (auto error = writer.Flush(); !error.empty())
         MessageBoxW(nullptr, wide(error).c_str(), L"Summit profile", MB_ICONWARNING);
     application = nullptr;
@@ -205,6 +215,7 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode)
     WKPageConfigurationSetWebsiteDataStore(config.get(), privateMode ? privateStore.get() : store.get());
     WKPageConfigurationSetContext(config.get(), context.get());
     WKPageConfigurationSetPreferences(config.get(), preferences.get());
+    if (sync && !privateMode) sync->configure(config.get());
     return config;
 }
 

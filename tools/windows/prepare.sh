@@ -8,7 +8,7 @@ cd "$repo"
 pin=$(python3 -c 'import json; print(json.load(open("engine/sources.lock.json"))["upstream"]["commit"])')
 [[ "$pin" =~ ^[a-f0-9]{40}$ ]] || exit 1
 windows="$repo/engine/windows/port.patch"
-fingerprint=$(sha256sum engine/sources.lock.json engine/patches/*.patch engine/windows/port.patch \
+fingerprint=$(sha256sum engine/sources.lock.json engine/patches/*.patch engine/windows/port.patch engine/windows/sync.patch \
     tools/windows/prepare.sh | sha256sum | cut -d' ' -f1)
 # Never reset or synchronize over an existing developer's tree.
 if [[ -L "$src" || ( -e "$src" && ! -f "$root/.summit-windows-source" ) ]]; then
@@ -38,6 +38,7 @@ fi
 git -C "$checkout" sparse-checkout add WebKitLibraries/toolchains WebKitLibraries/triplets
 git -C "$checkout" apply --check "$windows"
 git -C "$checkout" apply "$windows"
+git -C "$checkout" apply "$repo/engine/windows/sync.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"

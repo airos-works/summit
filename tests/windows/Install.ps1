@@ -26,10 +26,14 @@ $mode = $env:SUMMIT_GRAPHICS_MODE
 $web = $null
 try {
     $env:PATH = "$install\app-$Version;$path"
-    foreach ($test in 'ProfileTests','HistoryTests','UpdateTests','SignatureTests','ScaleTests') {
+    foreach ($test in 'ProfileTests','HistoryTests','UpdateTests','SignatureTests','ScaleTests',
+                        'SyncVaultTests','SyncRecordsTests','SyncPanelTests','SavedDetailsTests') {
         & (Join-Path $BuildDirectory "Tests\$test.exe")
         if ($LASTEXITCODE -ne 0) { throw "$test failed." }
     }
+    & python (Join-Path $PSScriptRoot '..\sync\run.py') (Join-Path $BuildDirectory 'Tests\SyncServiceTests.exe') `
+        "$install\app-$Version\summit-rclone.exe" (Join-Path $BuildDirectory 'Tests\sync-webdav.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Installed Summit Sync helper failed.' }
     foreach ($layout in 0..3) {
         & (Join-Path $BuildDirectory 'Tests\CompactHeapTests.exe') $layout
         if ($LASTEXITCODE -ne 0) { throw "Compact heap layout $layout failed." }
