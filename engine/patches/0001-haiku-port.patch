@@ -149376,7 +149376,7 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe449e836df 100644
+index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..8272376802357083064ee0ec3f8e4f22d5b4a8b4 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -149675,7 +149675,66 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -635,6 +830,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -497,6 +692,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+     m_networkLoadMetrics.failsTAOCheck = true;
+ }
+ 
++#if USE(SUMMIT)
++// Our got-headers callback is connected before the message is queued.
++// Soup connects its jar at queue time. Keep the prompting response's
++// cookies out of that jar until the UI accepts this main document.
++static void holdOffTheRecordCookies(SoupMessage* message)
++{
++    auto* headers = soup_message_get_response_headers(message);
++    if (g_strcmp0(soup_message_headers_get_one(headers, "Request-OTR"), "1")
++        || g_strcmp0(g_uri_get_scheme(soup_message_get_uri(message)), "https")
++        || !soup_message_headers_get_one(headers, "Set-Cookie"))
++        return;
++    // A redirect is followed without a document response policy decision.
++    const char* location = soup_message_headers_get_one(headers, "Location");
++    if (SOUP_STATUS_IS_REDIRECTION(soup_message_get_status(message)) && location && *location)
++        return;
++
++    auto* cookies = soup_cookies_from_response(message);
++    soup_message_headers_remove(headers, "Set-Cookie");
++    // Ignoring or cancelling the load destroys the cookies with the message.
++    g_object_set_data_full(G_OBJECT(message), "summit-otr-cookies", cookies, [](gpointer data) {
++        soup_cookies_free(static_cast<GSList*>(data));
++    });
++}
++
++static void acceptOffTheRecordCookies(SoupMessage* message, SoupSession* session)
++{
++    auto* cookies = static_cast<GSList*>(g_object_steal_data(G_OBJECT(message), "summit-otr-cookies"));
++    if (!cookies)
++        return;
++    auto* feature = soup_session_get_feature_for_message(session, SOUP_TYPE_COOKIE_JAR, message);
++    if (!feature || soup_cookie_jar_get_accept_policy(SOUP_COOKIE_JAR(feature)) == SOUP_COOKIE_JAR_ACCEPT_NEVER) {
++        soup_cookies_free(cookies);
++        return;
++    }
++    for (auto* item = cookies; item; item = item->next)
++        soup_cookie_jar_add_cookie_full(SOUP_COOKIE_JAR(feature), static_cast<SoupCookie*>(item->data),
++            soup_message_get_uri(message), soup_message_get_first_party(message));
++    g_slist_free(cookies);
++}
++#endif
++
+ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+ {
+     ASSERT(!m_response.isNull());
+@@ -510,6 +746,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+             return;
+         }
+ 
++#if USE(SUMMIT)
++        if (isTopLevelNavigation() && m_soupMessage && (policyAction == PolicyAction::Use || policyAction == PolicyAction::Download))
++            acceptOffTheRecordCookies(m_soupMessage.get(), soupSession());
++#endif
+         switch (policyAction) {
+         case PolicyAction::Use:
+             if (m_inputStream)
+@@ -635,6 +875,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -149692,7 +149751,18 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f3a74f40711e064b100bbede8e7abe4
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1543,6 +1748,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1093,6 +1343,10 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+         return;
+     }
+     ASSERT(task->m_soupMessage.get() == soupMessage);
++#if USE(SUMMIT)
++    if (task->isTopLevelNavigation() && !task->m_isBlockingCookies)
++        holdOffTheRecordCookies(soupMessage);
++#endif
+     task->didGetHeaders();
+ }
+ 
+@@ -1543,6 +1797,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {

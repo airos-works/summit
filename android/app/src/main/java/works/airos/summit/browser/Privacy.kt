@@ -385,7 +385,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     gesture: Boolean, redirect: Boolean): Boolean {
     if (httpsPageAction(tab, url)) return true
     val offTheRecord = OffTheRecord.get(browser, appContext)
-    if (offTheRecord.pageAction(tab, url)) return true
+    if (mainFrame && offTheRecord.pageAction(tab, page, url)) return true
     if (!mainFrame || !url.startsWith("http")) return false
     // A site on the Request-OTR list asks first (#345).
     if (offTheRecord.intercept(tab, page, url)) return true

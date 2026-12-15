@@ -14,21 +14,18 @@ import works.airos.summit.core.SummitCore
  * profile.json). Private sessions get the same choices but do not change them, as on Linux.
  */
 class Hardened {
-  private var normal: WebContext? = null
-  private var private: WebContext? = null
+  private val contexts = mutableSetOf<WebContext>()
   // The sites given a choice of their own, so a forgotten one can be given -1.
   private val given = mutableSetOf<String>()
 
-  fun contextCreated(context: WebContext, isPrivate: Boolean) {
-    if (isPrivate) private = context else normal = context
+  fun contextCreated(context: WebContext) {
+    contexts += context
     give(context)
   }
 
-  fun privateContextEnded() {
-    private = null
+  fun contextEnded(context: WebContext) {
+    contexts -= context
   }
-
-  private fun contexts() = listOfNotNull(normal, private)
 
   private fun give(context: WebContext) {
     FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "*", if (everywhere()) 1 else -1)
@@ -44,7 +41,7 @@ class Hardened {
   /** A site's choice from the shields (core ShieldSitePolicies "hardened": 1 on, 0 off, -1 the default). */
   fun applyShieldPolicy(site: String, value: Int) {
     if (value >= 0) given += site else given -= site
-    for (context in contexts()) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, site, value)
+    for (context in contexts) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, site, value)
   }
 
   /** Settings › Privacy › Hardened mode on every site. From each page's next load. */
@@ -53,7 +50,7 @@ class Hardened {
   fun setEverywhere(on: Boolean) {
     if (!SummitCore.setSetting("hardenedEverywhere", on.toString())) return
     SummitCore.save()
-    for (context in contexts()) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "*", if (on) 1 else -1)
+    for (context in contexts) FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "*", if (on) 1 else -1)
   }
 
   /** Whether the shield offers the switch: normal tabs' http(s) pages. */

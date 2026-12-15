@@ -39,6 +39,11 @@ SUMMIT_OTR_JNI(jint, addList)(JNIEnv* env, jclass, jstring text)
     return static_cast<jint>(hosts.size());
 }
 
+SUMMIT_OTR_JNI(jstring, visitSite)(JNIEnv* env, jclass, jstring url)
+{
+    return env->NewStringUTF(summit::requestotr::VisitSite(ToString(env, url)).c_str());
+}
+
 // The site an off-the-record visit of url keeps to when url's host (or a
 // domain above it) is listed, else "".
 SUMMIT_OTR_JNI(jstring, listedSite)(JNIEnv* env, jclass, jstring urlString)

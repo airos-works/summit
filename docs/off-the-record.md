@@ -102,12 +102,17 @@ of the same site included, is unaffected: their cookies stay.
     when the response arrived, before the policy answer. For a top-level https
     response with `Request-OTR: 1` they are now held until the answer and
     stored only if the response is used, so the prompt's page leaves no
-    cookie in the normal session. The WPE port uses libsoup and is unaffected.
+    cookie in the normal session.
+  - `NetworkProcess/soup/NetworkDataTaskSoup.cpp` does the same on WPE
+    (#546). The top-level response handler takes the cookies before libsoup
+    fills its jar. An accepted response passes them to that session's jar
+    under its normal cookie policy. An ignored response releases them.
+    Intermediate redirects and subresources keep their usual behaviour.
   - `BWebKitContext::SetSitePermission` accepts `"request-otr"`.
 
 ## Ports
 
-**Linux (WPE)** has it, in the app alone (`linux/common/OffTheRecord.cpp`,
+**Linux (WPE)** uses the shared cookie handling above (`linux/common/OffTheRecord.cpp`,
 `Browser.cpp`): the list (built in, plus `~/.config/summit/request-otr.json`)
 and `decide-policy`'s navigation action ask before a listed host is
 requested; its response policy asks for `Request-OTR: 1` on https. The
@@ -123,16 +128,55 @@ zoom, the Privacy Report, bounce tracking, passwords, feeds, the Reading
 List, web apps, remembered permissions). The mask is a header-bar button
 (GNOME) or a toolbar button (KDE), with the site and End Off-the-Record Visit;
 Reload Off the Record and End Off-the-Record Visit are in the tab and page
-menus. Not done on Linux: holding the cookies of a header-prompted response
-(libsoup stores them in the normal session's jar before the policy runs, so
-the prompting response's cookies stay there; listed sites are asked before
-any request and are unaffected). Test: `kit/ui/steps/otr.txt` (GNOME),
+menus. See `kit/ui/steps/otr.txt` (GNOME),
 `otr-kde.txt`, with `PRE_SH` writing a `request-otr.json` that lists
 127.0.0.1.
 
-**Android** has the prompt for listed sites, in a shared private tab (see
-docs/android.md, #546). It would still need a session per visit, the header,
-and Reload Off the Record.
+**Android (WPE)** uses the list and a wpeview response-policy callback
+before committing a marked HTTPS document. Either choice opens the URL
+with a fresh GET, even after a form submission. The original request,
+including any submitted data and existing cookies, has already reached
+the server when the header arrives. Reload Off the Record also leaves
+the original normal visit in history.
+
+A visit owns an ephemeral `WebContext` and network session. Same-site
+tabs, including popups, share it across page discards. Its tabs appear in
+the private tab switcher and stay out of session restore and extension
+tab lists. Leaving the site by link, typed address or redirect opens the
+destination normally. Summit stops cross-site form submissions in a visit
+and asks the user to end the visit first. The page menu starts or ends
+the visit for this tab. The address field identifies the visit.
+
+### WPE checks (#546, December 2026)
+
+Run `python3 tests/privacy/request-otr.py CERT KEY` with a certificate
+trusted by the test browser and valid for the test host. Open
+`https://127.0.0.1:8931/` in a fresh profile (Android emulator via
+`adb reverse tcp:8931 tcp:8931`). The page reports a storage identifier
+and fixture cookie names, including those set with HttpOnly.
+
+1. Choose **Ask for a visit**, then **Visit Off the Record**. Expect
+   empty previous storage and one pair of cookies, both from the retry.
+2. Open the sibling tab. It should see that visit's identifier and pair.
+   Close both and reopen the root normally. Expect the original identifier
+   and no fixture cookies. Another visit should start empty.
+3. Choose **Visit Normally** at the prompt. Expect the original storage
+   and just the pair from the new response.
+
+Tested both choices on GNOME, KDE and an API 36 x86_64 emulator. The
+emulator also covered list interception, subframes, forms, session saves,
+discard and restore, same-site siblings, redirects and ordinary private
+tabs during a visit.
+
+With a normal tab open, two ordinary private tabs used 501–502 MiB total
+PSS versus 567–568 MiB for two separate visits on that emulator. Each
+case ran twice, summing median PSS over three samples per process after
+loading small local pages with blocking off. There was one network
+process in both cases. The visit runs had two extra web processes,
+including spares. Opening visits via Reload also loads each page normally
+first. After closing the private tabs or visits, the respective totals
+were 316 and 354 MiB with one extra spare in the latter case. These are
+whole-app observations, including the different load paths.
 
 ## Verified (X399, 11 December 2026, engine otr-e1, app otr-a1)
 

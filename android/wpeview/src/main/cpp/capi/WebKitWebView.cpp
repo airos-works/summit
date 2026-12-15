@@ -392,6 +392,8 @@ public:
         , m_onScriptDialog(getMethod<void(jlong, jint, jstring, jstring, jstring)>("onScriptDialog"))
         , m_onWebProcessTerminated(getMethod<void(jint)>("onWebProcessTerminated"))
         , m_onCreateWindow(getMethod<jlong(jboolean)>("onCreateWindow"))
+        , m_onRequestOffTheRecord(getMethod<jboolean(jstring)>("onRequestOffTheRecord"))
+        , m_shouldCancelMainFrameNavigation(getMethod<jboolean(jstring, jstring)>("shouldCancelMainFrameNavigation"))
         , m_shouldOverrideUrlLoading(
               getMethod<jboolean(jstring, jstring, jboolean, jboolean, jboolean)>("shouldOverrideUrlLoading"))
         , m_onDownloadStarted(
@@ -494,6 +496,8 @@ public:
     const JNI::Method<void(jlong, jint, jstring, jstring, jstring)> m_onScriptDialog;
     const JNI::Method<void(jint)> m_onWebProcessTerminated;
     const JNI::Method<jlong(jboolean)> m_onCreateWindow;
+    const JNI::Method<jboolean(jstring)> m_onRequestOffTheRecord;
+    const JNI::Method<jboolean(jstring, jstring)> m_shouldCancelMainFrameNavigation;
     const JNI::Method<jboolean(jstring, jstring, jboolean, jboolean, jboolean)> m_shouldOverrideUrlLoading;
     const JNI::Method<void(jlong, jstring, jstring, jstring, jlong, jboolean, jstring)> m_onDownloadStarted;
     const JNI::Method<void(jstring, jint, jstring)> m_onDownloadFailedBeforeResponse;
@@ -1173,6 +1177,22 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
             bridge->m_windowLoadUri.clear();
             bridge->m_windowLoadGesture = false;
         }
+        // A site-bound session must also check redirects, form submissions
+        // and history loads that shouldOverrideUrlLoading does not handle.
+        // A new window will decide on its own main frame.
+        if (isMainFrame && !isNewWindow && uri && (g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://"))) {
+            const char* method = webkit_uri_request_get_http_method(request);
+            auto jUri = JNI::String(uri);
+            auto jMethod = JNI::String(method ? method : "GET");
+            if (getJNIWebKitWebViewCache().m_shouldCancelMainFrameNavigation.invoke(bridge->m_javaRef.get(),
+                    static_cast<jstring>(jUri), static_cast<jstring>(jMethod))) {
+                webkit_policy_decision_ignore(decision);
+                return TRUE;
+            }
+            bridge = webViewBridge(webView);
+            if (!bridge)
+                return FALSE;
+        }
         if (shouldOverrideUrlLoading(bridge, action, isMainFrame, isAppLoad)) {
             webkit_policy_decision_ignore(decision);
             return TRUE;
@@ -1214,6 +1234,23 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
     auto* responseDecision = WEBKIT_RESPONSE_POLICY_DECISION(decision);
     auto* uriResponse = webkit_response_policy_decision_get_response(responseDecision);
     guint statusCode = webkit_uri_response_get_status_code(uriResponse);
+    // Discard a prompting response before commit. The app opens the URL
+    // afresh after a choice, without resubmitting a form body.
+    auto* headers = webkit_uri_response_get_http_headers(uriResponse);
+    if (headers && webkit_response_policy_decision_is_main_frame_main_resource(responseDecision)
+        && !g_strcmp0(soup_message_headers_get_one(headers, "Request-OTR"), "1")) {
+        const char* address = webkit_uri_response_get_uri(uriResponse);
+        if (address && g_str_has_prefix(address, "https://")) {
+            auto uri = JNI::String(address);
+            if (getJNIWebKitWebViewCache().m_onRequestOffTheRecord.invoke(bridge->m_javaRef.get(), static_cast<jstring>(uri))) {
+                webkit_policy_decision_ignore(decision);
+                return TRUE;
+            }
+            bridge = webViewBridge(webView);
+            if (!bridge)
+                return FALSE;
+        }
+    }
     if (statusCode < 400) {
         // WebKit saves a response sent as an attachment, but does nothing with a page of a type it cannot show, such
         // as an archive, in the main frame or in a frame: save that too, unless it is an error, which WebKit does not

@@ -1263,6 +1263,16 @@ public final class WebPage {
         }
 
         @Override
+        public boolean shouldCancelMainFrameNavigation(@NonNull String uri, @NonNull String method) {
+            return client.shouldCancelMainFrameNavigation(WebPage.this, uri, method);
+        }
+
+        @Override
+        public boolean onRequestOffTheRecord(@NonNull String uri) {
+            return client.onRequestOffTheRecord(WebPage.this, uri);
+        }
+
+        @Override
         public boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
                                                 boolean hasGesture, boolean isRedirect) {
             return client.shouldOverrideUrlLoading(

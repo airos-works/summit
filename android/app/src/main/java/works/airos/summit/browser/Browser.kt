@@ -148,6 +148,7 @@ class Browser private constructor(private val appContext: Context) {
   private var nextId = 1L
   private var selectionOrder = 0L
   private val handler = Handler(Looper.getMainLooper())
+  private val offTheRecord by lazy { OffTheRecord.get(this, appContext) }
   private val backgroundDiscard = Runnable {
     pictures.clear()
     discardPages(keepSelected = false)
@@ -302,6 +303,7 @@ class Browser private constructor(private val appContext: Context) {
       for (i in 0 until list.length()) {
         val t = list.getJSONObject(i)
         tabs += Tab(nextId++, false, t.optString("url"), t.optString("title")).also {
+          it.lastCommittedUrl = it.url
           it.pinned = t.optBoolean("pinned")
           it.pinTarget = t.optString("pinTarget")
         }
@@ -312,11 +314,14 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   fun saveSession(wait: Boolean = false) {
-    val normal = tabs.filter { !it.private && !it.tor }
+    val normal = tabs.filter { !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty()) }
     val session = JSONObject()
     session.put("tabs", JSONArray().apply {
-      for (tab in normal) put(JSONObject().put("url", tab.url).put("title", tab.title)
-        .put("pinned", tab.pinned).put("pinTarget", tab.pinTarget))
+      for (tab in normal) {
+        val url = if (tab.awaitingResponse) tab.lastCommittedUrl else tab.url
+        put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
+          .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
+      }
     })
     session.put("selected", normal.indexOf(selected).coerceAtLeast(0))
     SummitCore.setSession(session.toString())
@@ -326,9 +331,11 @@ class Browser private constructor(private val appContext: Context) {
 
   fun homeUrl(): String = SummitCore.setting("homeURL").ifBlank { "about:blank" }
 
-  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true): Tab {
+  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, visit: Tab.Visit? = null): Tab {
     // A Tor tab is private: no history, no session, nothing kept after the last one closes.
-    val tab = Tab(nextId++, private || tor, url, tor = tor)
+    val source = after?.visit?.takeIf { private && !tor }
+    val session = visit ?: source?.takeIf { OffTheRecordNative.visitSite(url) == it.site }
+    val tab = Tab(nextId++, tor || session != null || (private && source == null), url, tor = tor, visit = session)
     tab.openerCommand = openerCommand
     tab.extensionWindow = extensionWindow
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
@@ -477,16 +484,20 @@ class Browser private constructor(private val appContext: Context) {
     val before = tabs.toList()
     val visible = selected
     val closing = requested.toSet()
+    val visits = mutableSetOf<Tab.Visit>()
     var save = false
     for (tab in closing) {
       val index = tabs.indexOf(tab)
       if (index < 0) continue
       // Keep the order and the index at the time of each removal for chrome.sessions.
       if (!tab.private) {
-        extensions.tabClosed(tab, tabs.subList(0, index).count { !it.private })
+        if (!tab.awaitingResponse && !offTheRecord.asking(tab))
+          extensions.tabClosed(tab, tabs.subList(0, index).count { !it.private })
         save = true
       }
       if (view?.page === tab.page && tab.live) view?.setPage(null)
+      offTheRecord.closed(tab)
+      tab.visit?.let { visits += it }
       destroyPage(tab, keepState = false)
       tabs.removeAt(index)
       if (tab === visible) selected = null
@@ -506,7 +517,14 @@ class Browser private constructor(private val appContext: Context) {
       if (next != null) select(next, highlighted) else newTab(homeUrl())
     }
     if (tabs.none { it.private }) privateLocked = false
-    if (tabs.none { it.private && !it.tor }) endPrivateBrowsing()
+    for (visit in visits) {
+      if (tabs.any { it.visit === visit }) continue
+      extensions.visitEnded(visit.context.networkSessionHandle)
+      contentBlocker.contextEnded(visit.context)
+      hardened.contextEnded(visit.context)
+      visit.context.destroy()
+    }
+    if (tabs.none { it.private && !it.isolated }) endPrivateBrowsing()
     if (tabs.none { it.tor }) endTorBrowsing()
     // A selection posts a sync. Publish the final state here, before answering an extension.
     handler.removeCallbacks(syncTabState)
@@ -524,6 +542,26 @@ class Browser private constructor(private val appContext: Context) {
 
   // ---------------------------------------------------------------- navigation
 
+  /** The visit owns its network session independently of the private tab group. */
+  fun visitOffTheRecord(tab: Tab, url: String) {
+    if (tab !in tabs || tab.private || tab.extensionPage) return
+    val site = OffTheRecordNative.visitSite(url).ifEmpty { return }
+    val context = WebContext(appContext, false, true)
+    context.isTrackingPreventionEnabled = true
+    FingerprintingNative.setSitePolicy(context.networkSessionHandle, "*", 1)
+    hardened.contextCreated(context)
+    contentBlocker.contextCreated(context, raiseOnly = true)
+    extensions.visitStarted(context.networkSessionHandle)
+    newTab(url, after = tab, select = tab === selected, visit = Tab.Visit(nextId, site, context))
+    if (tab.canGoBack) tab.page?.goBack() else close(tab)
+  }
+
+  fun leaveVisit(tab: Tab, url: String = homeUrl()) {
+    if (tab.visit == null || tab !in tabs) return
+    newTab(url, after = tab, select = tab === selected)
+    close(tab)
+  }
+
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
   fun go(text: String, tab: Tab? = selected) {
     val target = tab ?: newTab()
@@ -533,6 +571,8 @@ class Browser private constructor(private val appContext: Context) {
 
   fun navigateResolved(target: Tab, resolved: String) {
     if (target !in tabs || resolved.isEmpty()) return
+    if (target.visit != null && OffTheRecordNative.visitSite(resolved) != target.visit.site)
+      return leaveVisit(target, resolved)
     // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
     val url = privacy.appNavigation(target, resolved)
     target.focusAddress = false
@@ -540,6 +580,7 @@ class Browser private constructor(private val appContext: Context) {
     if (target.tor && !torState.ready) return waitForTor(target, url)
     pictures.invalidate(target)
     target.url = url
+    target.awaitingResponse = url.startsWith("https://")
     target.state = null
     var page = target.page
     // Pages made for an extension show only its pages, and only they can: going
@@ -618,8 +659,8 @@ class Browser private constructor(private val appContext: Context) {
     // extension's configuration in the tab's own session.
     val openerCommand = tab.openerCommand
     tab.openerCommand = ""
-    val context = contextFor(tab.private, tab.tor)
-    tab.extensionPage = extensions.preparePage(if (tab.tor) "" else tab.url, openerCommand = openerCommand, privateTab = tab.private)
+    val context = tab.visit?.context ?: contextFor(tab.private, tab.tor)
+    tab.extensionPage = extensions.preparePage(if (tab.isolated) "" else tab.url, openerCommand = openerCommand, privateTab = tab.private)
     // The placeholder is a normal page: an extension's page needs one made for it.
     val placeholder = tab.placeholder
     tab.placeholder = null
@@ -630,6 +671,7 @@ class Browser private constructor(private val appContext: Context) {
     configure(tab, page)
     val state = tab.state
     tab.state = null
+    if (offTheRecord.restoreQuestion(tab, page)) return page
     if (tab.tor && (!torState.ready || tab.url.isEmpty() || tab.url == "about:blank" || tab.url == TOR_PAGE)) {
       // The Tor page: tor's progress, then its search; an address waits there for tor.
       val wanted = tab.torPending ?: tab.url.takeIf { it.startsWith("http") }
@@ -640,6 +682,7 @@ class Browser private constructor(private val appContext: Context) {
     } else if (tab.url.isNotEmpty() && tab.url != "about:blank") {
       // A new tab's address (a link opened in a new tab, a restored tab): as go()'s (#529).
       if (!tab.extensionPage) tab.url = privacy.appNavigation(tab, tab.url)
+      tab.awaitingResponse = tab.url.startsWith("https://")
       privacy.applyScripts(tab, page, tab.url)
       page.loadUrl(tab.url)
     }
@@ -659,6 +702,8 @@ class Browser private constructor(private val appContext: Context) {
     giveCover(page)
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
+        offTheRecord.navigationStarted(tab, url)
+        tab.awaitingResponse = url.startsWith("https://")
         if (pickingElement === tab) pickingElement = null
         if (tab === selected) showToolbars()
         pictures.invalidate(tab)
@@ -676,13 +721,30 @@ class Browser private constructor(private val appContext: Context) {
         tab.connection = Connection.parse(page.getTLSInfo())
         tab.loading = false
         tab.progress = 100
-        if (!tab.private && url.startsWith("http")) {
+        if (!tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http")) {
           SummitCore.visit(url, tab.title)
           extensions.historyVisited(url)
         }
         tab.storeOfferShown = false
         extensions.updateStoreOffer(tab)
         onionLocationReceived(tab, page, url)
+      }
+
+      override fun onRequestOffTheRecord(page: WebPage, uri: String) =
+        offTheRecord.interceptResponse(tab, page, uri)
+
+      override fun shouldCancelMainFrameNavigation(page: WebPage, uri: String, method: String): Boolean {
+        val visit = tab.visit ?: return false
+        if (OffTheRecordNative.visitSite(uri) == visit.site) return false
+        // A policy callback must return before the view can be destroyed.
+        // Never replay a form submission into another session.
+        handler.post {
+          if (tab.page !== page || tab !in tabs) return@post
+          if (method == "GET") leaveVisit(tab, uri)
+          else android.widget.Toast.makeText(appContext, "End the off-the-record visit before submitting to another site",
+            android.widget.Toast.LENGTH_LONG).show()
+        }
+        return true
       }
 
       // The stores' card's links (summit-extension:…) and the Tor and onion pages' buttons are the browser's to act on.
@@ -699,6 +761,8 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun doUpdateVisitedHistory(page: WebPage, url: String, isReload: Boolean) {
+        tab.awaitingResponse = false
+        if (!tab.private && !offTheRecord.asking(tab)) tab.lastCommittedUrl = url
         if (tab.url != url) pictures.invalidate(tab)
         tab.url = url
         tab.canGoBack = page.canGoBack()
@@ -766,7 +830,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onCreateWindow(opener: WebPage, request: WindowRequest) {
-        val created = Tab(nextId++, tab.private, "", tor = tab.tor)
+        val created = Tab(nextId++, tab.private, "", tor = tab.tor, visit = tab.visit)
         created.openerId = tab.id
         tabs.add((tabs.indexOf(tab) + 1).coerceAtLeast(tabs.count { it.pinned }), created)
         configure(created, request.createPage())
@@ -888,7 +952,7 @@ class Browser private constructor(private val appContext: Context) {
       it.isTrackingPreventionEnabled = true
       // Its own noise secret and choices, from the profile's (a new private session reads other values).
       fingerprinting.contextCreated(it, isPrivate = true)
-      hardened.contextCreated(it, isPrivate = true)
+      hardened.contextCreated(it)
       // The proxy an extension set for private windows (proxy.settings).
       extensions.privateSessionCreated(it.networkSessionHandle)
       // The blocker covers private tabs too, with only the sites' choices that raise protection (#463, #558).
@@ -900,7 +964,7 @@ class Browser private constructor(private val appContext: Context) {
       normalContext = it
       it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
       fingerprinting.contextCreated(it, isPrivate = false)
-      hardened.contextCreated(it, isPrivate = false)
+      hardened.contextCreated(it)
       // Before any page is made with the session: pages get the extensions when made.
       extensions.start(it.networkSessionHandle)
       // The blocker's lists compiled at an earlier start, from the first page on (every context), and the sites' choices.
@@ -911,10 +975,10 @@ class Browser private constructor(private val appContext: Context) {
   private fun endPrivateBrowsing() {
     if (privateContext != null) extensions.privateSessionCreated(0)
     privateContext?.let { contentBlocker.contextEnded(it) }
+    privateContext?.let { hardened.contextEnded(it) }
     privateContext?.destroy()
     privateContext = null
     fingerprinting.privateContextEnded()
-    hardened.privateContextEnded()
     if (showingPrivate && selected?.private != true) showingPrivate = false
   }
 
@@ -1134,7 +1198,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The tab's placeholder page (see Tab.placeholder), for a tab without a live page. */
   fun ensurePlaceholder(tab: Tab) {
-    if (tab.page != null || tab.placeholder != null || tab.tor) return
+    if (tab.page != null || tab.placeholder != null || tab.isolated) return
     extensions.preparePage("")
     tab.placeholder = WebPage(contextFor(tab.private))
   }

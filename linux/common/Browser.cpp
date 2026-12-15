@@ -5357,8 +5357,8 @@ void Browser::configurePage(Tab& tab)
                     return TRUE;
                 }
                 // Request-OTR: 1 (#345) on an https page of a normal tab: the
-                // prompt before the page is shown. (libsoup has stored the
-                // response's cookies already: docs/off-the-record.md.)
+                // prompt before the page is shown. Ignoring this response
+                // drops its held cookies in NetworkDataTaskSoup.
                 const char* otr = headers ? soup_message_headers_get_one(headers, "Request-OTR") : nullptr;
                 if (otr && !strcmp(otr, "1") && page && g_str_has_prefix(page, "https://") && !tab->unrecorded()
                     && tab->window().webApp().empty() && !browser.fOtrVisitedNormally.count(WebHost(page))) {

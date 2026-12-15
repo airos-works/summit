@@ -539,6 +539,13 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
       .padding(horizontal = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
+    if (tab?.visit != null && !focused) {
+      Text("Off the record", style = MaterialTheme.typography.labelSmall, maxLines = 1,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.secondaryContainer)
+          .padding(horizontal = 6.dp, vertical = 2.dp))
+      Spacer(Modifier.width(6.dp))
+    }
     if (tab?.tor == true && !focused) {
       // The Tor badge, as air/OS's Tor windows have.
       Text("Tor", style = MaterialTheme.typography.labelMedium, color = Color.White,
@@ -935,8 +942,16 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
         ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", privacy.cleanLink(tab.url)))
       onDismiss()
     }
+    if (tab.visit != null) SheetAction("End Off-the-Record Visit") {
+      browser.leaveVisit(tab)
+      onDismiss()
+    }
     if (!tab.private && !tab.tor && !tab.extensionPage && tab.live && !tab.loading &&
         (tab.url.startsWith("https://") || tab.url.startsWith("http://"))) {
+      SheetAction("Reload Off the Record") {
+        browser.visitOffTheRecord(tab, tab.url)
+        onDismiss()
+      }
       if (browser.contentBlocker.canPick()) SheetAction("Block Element…") {
         browser.endFind()
         browser.pickingElement = tab

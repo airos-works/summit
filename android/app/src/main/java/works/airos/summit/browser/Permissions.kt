@@ -60,6 +60,7 @@ class Permissions private constructor(private val browser: Browser) {
    */
   fun durations(tab: Tab, permissions: List<String>): List<Duration> = when {
     !rememberable(permissions) -> emptyList()
+    tab.visit != null -> listOf(Duration.VISIT)
     tab.private -> listOf(Duration.VISIT, Duration.SESSION)
     else -> listOf(Duration.VISIT, Duration.DAY, Duration.WEEK, Duration.ALWAYS)
   }
@@ -76,6 +77,7 @@ class Permissions private constructor(private val browser: Browser) {
   private val sweep = Runnable { sweep() }
 
   private fun kind(tab: Tab) = when {
+    tab.visit != null -> "visit-" + tab.visit.id
     tab.tor -> "tor"
     tab.private -> "private"
     else -> "normal"

@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.Html
 import android.util.Log
+import org.wpewebkit.wpeview.WebPage
 
 /** Native side: android/app/src/main/cpp/OffTheRecordJni.cpp. */
 object OffTheRecordNative {
@@ -13,16 +14,13 @@ object OffTheRecordNative {
 
   @JvmStatic external fun addList(text: String): Int
   @JvmStatic external fun listedSite(url: String): String
+  @JvmStatic external fun visitSite(url: String): String
 }
 
 /**
- * Off-the-record visits (#345, Request-OTR, as air/OS's): a normal tab's navigation to a site on Brave's list (help
- * lines for people who may need to hide the visit from someone with access to the device) first asks, before its
- * request is made, whether to visit it off the record. Off the record opens it in a private tab, which Summit records
- * nowhere (no history, session, closed tab, permissions or statistics) and whose cookies and data go when the last
- * private tab closes; Visit Normally goes on and does not ask again for the site until Summit's process ends. Private
- * and Tor tabs never ask. The response header `Request-OTR: 1` is not looked at: wpeview gives the app no say between
- * a response and its commit (issue filed). One per process, made by [get].
+ * Request-OTR (#345, #546). Listed sites ask before the request. A main-frame HTTPS response can
+ * also ask before commit. A prompt and its choice live only in memory. Visit Normally applies
+ * to this host for the life of the app. Each off-the-record visit gets a fresh network session.
  */
 class OffTheRecord private constructor(private val appContext: Context, private val browser: Browser) {
   companion object {
@@ -36,77 +34,91 @@ class OffTheRecord private constructor(private val appContext: Context, private 
   }
 
   private val handler = Handler(Looper.getMainLooper())
-  /** The question's token: its links act only for the page Summit made. */
-  private val token = java.util.UUID.randomUUID().toString().replace("-", "")
-  /** Visit Normally's sites, until the process ends (not saved, as on air/OS). */
+  private class Question(val target: String, val site: String) {
+    val token = java.util.UUID.randomUUID().toString().replace("-", "")
+  }
+
   private val declined = HashSet<String>()
-  /** The address each tab's question is about. */
-  private val pending = HashMap<Long, String>()
+  private val pending = HashMap<Long, Question>()
   @Volatile private var loaded = false
 
   init {
-    // Off the main thread: the built-in list, then the profile's own (both Brave's format).
-    Thread({
-      val builtIn = runCatching { appContext.assets.open("request-otr/request-otr.json").use { it.readBytes().decodeToString() } }
-        .getOrDefault("")
-      var count = OffTheRecordNative.addList(builtIn)
-      val own = appContext.filesDir.resolve("profile").resolve("request-otr.json")
-      if (own.isFile) count += OffTheRecordNative.addList(runCatching { own.readText() }.getOrDefault(""))
-      loaded = true
-      Log.i(TAG, "off-the-record list: $count sites")
-    }, "Request-OTR list").start()
+    Thread({ loadList() }, "Request-OTR list").start()
   }
 
-  /**
-   * A normal tab's main-frame navigation to url (Privacy.pageNavigation): true when it was turned down for the question.
-   */
-  fun intercept(tab: Tab, page: org.wpewebkit.wpeview.WebPage, url: String): Boolean {
-    if (tab.private || tab.tor || tab.extensionPage || !loaded) return false
-    val site = OffTheRecordNative.listedSite(url).ifEmpty { return false }
-    if (site in declined) return false
-    pending[tab.id] = url
-    Log.i(TAG, "tab ${tab.id}: asking whether to visit a listed site off the record")
-    // After this navigation is turned down; under an about: address, so that neither history nor the address field
-    // names the site before the answer.
-    handler.post { page.loadAlternateHtml(question(site), QUESTION_URL, null) }
-    return true
+  // A navigation at startup must not outrun the list read.
+  @Synchronized private fun loadList() {
+    if (loaded) return
+    val builtIn = runCatching { appContext.assets.open("request-otr/request-otr.json").use { it.readBytes().decodeToString() } }
+      .getOrDefault("")
+    var count = OffTheRecordNative.addList(builtIn)
+    val own = appContext.filesDir.resolve("profile").resolve("request-otr.json")
+    if (own.isFile) count += OffTheRecordNative.addList(runCatching { own.readText() }.getOrDefault(""))
+    loaded = true
+    Log.i(TAG, "off-the-record list: $count sites")
   }
 
-  /**
-   * An address Summit loads in a normal tab itself (typed, from another app, a new tab's: Privacy.appNavigation): the
-   * question's address instead when url's site is listed (the question replaces it once the load started), else null.
-   */
-  fun interceptApp(tab: Tab, url: String): String? {
-    if (tab.private || tab.tor || tab.extensionPage || !loaded) return null
-    val site = OffTheRecordNative.listedSite(url).ifEmpty { return null }
-    if (site in declined) return null
-    pending[tab.id] = url
-    Log.i(TAG, "tab ${tab.id}: asking whether to visit a listed site off the record")
-    handler.post { tab.page?.loadAlternateHtml(question(site), QUESTION_URL, null) }
-    return QUESTION_URL
-  }
+  private fun host(url: String) = android.net.Uri.parse(url).host.orEmpty().lowercase()
 
-  /** The question's links: true when url is one of them. */
-  fun pageAction(tab: Tab, url: String): Boolean {
-    if (!url.startsWith("summit-otr:")) return false
-    val target = pending.remove(tab.id) ?: return true
-    when (url) {
-      "summit-otr:normal?token=$token" -> {
-        OffTheRecordNative.listedSite(target).takeIf { it.isNotEmpty() }?.let { declined += it }
-        handler.post { tab.page?.loadUrl(target) }
-      }
-      "summit-otr:private?token=$token" -> handler.post {
-        browser.newTab(target, private = true, after = tab)
-        // The normal tab goes back to where it was, or closes when it was opened for this.
-        if (tab.canGoBack) tab.page?.goBack() else browser.close(tab)
-      }
-      else -> pending[tab.id] = target
+  private fun ask(tab: Tab, page: WebPage?, url: String, header: Boolean): Boolean {
+    if (tab.private || tab.extensionPage || (page != null && page !== tab.page)) return false
+    if (!loaded) loadList()
+    val site = if (header) OffTheRecordNative.visitSite(url) else OffTheRecordNative.listedSite(url)
+    if (site.isEmpty() || host(url) in declined) return false
+    val request = Question(url, site)
+    pending[tab.id] = request
+    tab.url = QUESTION_URL
+    tab.title = ""
+    // Let WebKit cancel the load before replacing the page. Another navigation
+    // or a closed tab can already have superseded this question by then.
+    handler.post {
+      if (pending[tab.id] === request && (page == null || page === tab.page))
+        tab.page?.loadAlternateHtml(question(request), QUESTION_URL, null)
     }
     return true
   }
 
-  private fun question(site: String): String {
-    val s = Html.escapeHtml(site)
+  fun intercept(tab: Tab, page: WebPage, url: String) = ask(tab, page, url, header = false)
+
+  fun interceptResponse(tab: Tab, page: WebPage, url: String) = ask(tab, page, url, header = true)
+
+  fun interceptApp(tab: Tab, url: String) =
+    if (ask(tab, tab.page, url, header = false)) QUESTION_URL else null
+
+  fun asking(tab: Tab) = pending.containsKey(tab.id)
+
+  fun navigationStarted(tab: Tab, url: String) {
+    if (url != QUESTION_URL) pending.remove(tab.id)
+  }
+
+  fun closed(tab: Tab) { pending.remove(tab.id) }
+
+  fun restoreQuestion(tab: Tab, page: WebPage): Boolean {
+    val request = pending[tab.id] ?: return false
+    page.loadAlternateHtml(question(request), QUESTION_URL, null)
+    return true
+  }
+
+  /** Only a link in this tab's current prompt can settle it. */
+  fun pageAction(tab: Tab, page: WebPage, url: String): Boolean {
+    if (!url.startsWith("summit-otr:")) return false
+    val request = pending[tab.id] ?: return true
+    val normal = url == "summit-otr:normal?token=${request.token}"
+    if (!normal && url != "summit-otr:private?token=${request.token}") return true
+    handler.post {
+      if (tab.page !== page || tab.url != QUESTION_URL || pending[tab.id] !== request) return@post
+      if (normal) {
+        pending.remove(tab.id)
+        declined += host(request.target)
+        browser.navigateResolved(tab, request.target)
+      } else browser.visitOffTheRecord(tab, request.target)
+    }
+    return true
+  }
+
+  private fun question(request: Question): String {
+    val token = request.token
+    val s = Html.escapeHtml(request.site)
     return """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Visit Off the Record?</title>
 <style>
@@ -119,10 +131,9 @@ a{display:inline-block;font:inherit;padding:10px 20px;border-radius:20px;margin:
 a.otr{background:#6b3fa0;color:#fff}
 a.normal{border:1px solid #888;color:inherit}
 </style></head><body><h1>Visit $s off the record?</h1>
-<p>$s may be visited by people who need to keep the visit from someone with access to this device. Off the record, it
-opens in a private tab: Summit keeps no history, session or other record of it, and its cookies and data go when you
-close your private tabs.</p>
-<p>Off the record is not invisible: your network, and the site, can still see the visit.</p>
+<p>Summit will open $s in a separate session and leave this visit out of history. When the last tab for this visit
+closes or leaves $s, Summit discards its cookies and site data.</p>
+<p>Your network and the site can still see the visit.</p>
 <a class="otr" href="summit-otr:private?token=$token">Visit Off the Record</a>
 <a class="normal" href="summit-otr:normal?token=$token">Visit Normally</a></body></html>"""
   }

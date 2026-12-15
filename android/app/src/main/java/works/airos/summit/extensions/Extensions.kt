@@ -148,7 +148,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   fun themeFor(tab: Tab?): ToolbarTheme {
     val window = tab?.windowTarget ?: WINDOW
-    return if (tab?.tor == true) globalTheme else windowThemes[window] ?: globalTheme
+    return if (tab?.isolated == true) globalTheme else windowThemes[window] ?: globalTheme
   }
 
   var removalPrompt by mutableStateOf<RemovalPrompt?>(null)
@@ -605,7 +605,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * Tells the engine which regular, private and popup window owns each tab.
    */
   fun syncTabs(moved: Tab? = null) {
-    windowThemes.keys.removeAll { id -> id != WINDOW && browser.tabs.none { !it.tor && it.windowTarget == id } }
+    windowThemes.keys.removeAll { id -> id != WINDOW && browser.tabs.none { !it.isolated && it.windowTarget == id } }
     if (!ready) return
     val windows = LinkedHashMap<Long, JSONArray>().apply { put(WINDOW, JSONArray()) }
     val active = HashMap<Long, Long>()
@@ -614,7 +614,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     var focused = WINDOW
     var movedWindow = 0L
     var movedPage = 0L
-    for (tab in browser.tabs.filter { !it.tor }) {
+    for (tab in browser.tabs.filter { !it.isolated }) {
       // Tabs without a live page are tabs too (Tab.placeholder).
       browser.ensurePlaceholder(tab)
       val id = pageIdOf(tab)
@@ -889,7 +889,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       .put("json", JSONObject().put("isOnToolbar", false).toString()))
   }
 
-  private fun selectedActionWindow(): Long = browser.selected?.takeUnless { it.tor }?.windowTarget ?: 0L
+  private fun selectedActionWindow(): Long = browser.selected?.takeUnless { it.isolated }?.windowTarget ?: 0L
 
   fun refreshActions() {
     if (!ready) return
@@ -909,7 +909,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   fun activate(action: Action) {
-    val tab = browser.selected?.takeUnless { it.tor } ?: return
+    val tab = browser.selected?.takeUnless { it.isolated } ?: return
     val page = pageIdOf(tab)
     call(JSONObject().put("op", "activateAction").put("extension", action.extension).put("window", tab.windowTarget.toString())
       .put("load", action.loadIdentifier).put("page", page.toString())) { }
@@ -919,6 +919,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   private var normalSession = 0L
   private var privateSession = 0L
+  // Visits follow private network choices without attaching to the shared private session.
+  private val visits = mutableSetOf<Long>()
   // proxy.settings: the controlling extensions' values (JSON; "" for none), as the engine last gave them.
   private var proxyRegular = ""
   private var proxyPrivate = ""
@@ -930,6 +932,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
     if (sessionHandle != 0L) applyProxy(sessionHandle, proxyPrivate, "")
     if (sessionHandle != 0L) reapplyNetwork()
   }
+
+  fun visitStarted(session: Long) {
+    visits += session
+    applyProxy(session, proxyPrivate, "")
+    reapplyNetwork()
+  }
+
+  fun visitEnded(session: Long) { visits -= session }
 
   private var watchingNetwork = false
 
@@ -949,6 +959,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val ctLogList = works.airos.summit.browser.CertificateTransparency.logListFile(context)
     if (normalSession != 0L) SummitCore.applyNetworkSettings(normalSession, false, servers, ctLogList)
     if (privateSession != 0L) SummitCore.applyNetworkSettings(privateSession, true, servers, ctLogList)
+    for (visit in visits) SummitCore.applyNetworkSettings(visit, true, servers, ctLogList)
     if (watchingNetwork) return
     watchingNetwork = true
     val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -986,6 +997,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun reapplyProxy() {
     applyProxy(normalSession, proxyRegular, "")
     applyProxy(privateSession, proxyPrivate, "")
+    for (visit in visits) applyProxy(visit, proxyPrivate, "")
   }
 
   private fun applyProxy(session: Long, value: String, extension: String) {
@@ -1671,6 +1683,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
           proxyPrivate = fields.string("private")
           applyProxy(normalSession, proxyRegular, fields.string("regular_extension"))
           applyProxy(privateSession, proxyPrivate, fields.string("private_extension"))
+          for (visit in visits) applyProxy(visit, proxyPrivate, fields.string("private_extension"))
         }
       }
     }
@@ -1686,7 +1699,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       call(request)
     }
     val privateAllowed = installed.any { it.identifier == fields.string("extension_identifier") && it.allowPrivateBrowsing }
-    fun accessible(tab: Tab) = !tab.tor && (!tab.private || privateAllowed)
+    fun accessible(tab: Tab) = !tab.isolated && (!tab.private || privateAllowed)
     fun tabsNamed(field: String): List<Tab> {
       val ids = fields.optJSONArray("${field}_identifier")?.let { a -> (0 until a.length()).map { a.optString(it).toLongOrNull() ?: 0 } }
         ?: emptyList()

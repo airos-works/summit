@@ -456,6 +456,9 @@ public final class WebKitWebView {
         @Nullable
         WebKitWebView onCreateWindow(boolean isUserGesture);
 
+        default boolean onRequestOffTheRecord(@NonNull String uri) { return false; }
+        default boolean shouldCancelMainFrameNavigation(@NonNull String uri, @NonNull String method) { return false; }
+
         boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
                                          boolean hasGesture, boolean isRedirect);
         void onDownloadStarted(@NonNull WebKitDownload download);
@@ -625,6 +628,18 @@ public final class WebKitWebView {
         Listener currentListener = listener;
         WebKitWebView newView = currentListener != null ? currentListener.onCreateWindow(isUserGesture) : null;
         return newView != null && newView.mNativePtr != 0 ? newView.getWebKitWebViewPtr() : 0;
+    }
+
+    @Keep
+    private boolean shouldCancelMainFrameNavigation(String uri, String method) {
+        Listener currentListener = listener;
+        return currentListener != null && currentListener.shouldCancelMainFrameNavigation(uri, method);
+    }
+
+    @Keep
+    private boolean onRequestOffTheRecord(String uri) {
+        Listener currentListener = listener;
+        return currentListener != null && currentListener.onRequestOffTheRecord(uri);
     }
 
     // WebKit waits for the answer, so it is given right away, on the main thread, where WebKit runs.

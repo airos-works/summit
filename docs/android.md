@@ -613,12 +613,16 @@ profile format matches the compiler's.
   another app) to a site on Brave's Request-OTR list (`resources/request-otr`
   as assets, plus `profile/request-otr.json`) shows *Visit Off the Record?*
   before its request, under `about:blank#off-the-record` so that nothing
-  records the site. *Visit Off the Record* opens it in a private tab (the
-  normal tab goes back, or closes when it was opened for it); *Visit
-  Normally* goes on and does not ask again for the site until the process
-  ends. Not done: the `Request-OTR` response header, a session per visit
-  (private tabs share one) and Reload Off the Record: #546. Local-network
-  prompts (#340) need the engine: #544.
+  records the site. A main-frame HTTPS response with `Request-OTR: 1`
+  asks before commit. Summit discards that response and its cookies.
+  *Visit Normally* opens the URL and stops asking for that host until
+  the process ends. *Visit Off the Record* and the page menu's *Reload
+  Off the Record* open a fresh private session for this visit. The address
+  field says *Off the record*. The session ends when its last tab closes
+  or leaves the site, including through *End Off-the-Record Visit*.
+  See [Off-the-record visits](off-the-record.md) for the network limits,
+  test fixture and cost (#546).
+- Local-network prompts (#340) need the engine (#544).
 - **Updates** (#481): side-loaded release builds look at the
   `latest-android` release once a day (Settings › Security › *Check for
   updates*) and offer a newer build in the page menu, which opens the

@@ -29,6 +29,16 @@ import org.wpewebkit.wpe.WebKitWebView;
  * the constants of {@link WPEResourceError}.
  */
 public class WebPageClient {
+    /** Check the site's session boundary for all HTTP(S) main-frame loads, including form submissions. */
+    public boolean shouldCancelMainFrameNavigation(@NonNull WebPage page, @NonNull String uri, @NonNull String method) {
+        return false;
+    }
+
+    /** Return true to discard this main-frame HTTPS response while asking the user about Request-OTR. */
+    public boolean onRequestOffTheRecord(@NonNull WebPage page, @NonNull String uri) {
+        return false;
+    }
+
     // The reasons of onWebProcessTerminated.
 
     /**
