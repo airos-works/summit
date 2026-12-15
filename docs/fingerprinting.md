@@ -107,7 +107,7 @@ has a Vulkan driver; Hardened mode turns it off, as it does WebGL.
 
 | Value | Protected page sees |
 | --- | --- |
-| Fonts | only the Noto families of Haiku's own font packages (`/boot/system/data/fonts`) and Summit's emoji fonts, plus the generic families, which resolve to their Noto candidates (never the user's interface font, #535), and the common web and Mac names (Arial, Helvetica, Verdana, Tahoma, Trebuchet MS, Geneva, Times New Roman, Georgia, Palatino, Courier New, Menlo, Monaco, Andale Mono, `-apple-system`, `BlinkMacSystemFont`), which resolve to the generic family they look like (#532; also unprotected, after the font itself where one is installed). Applies to CSS, `local()` in `@font-face`, `document.fonts.check()` and canvas text (also on canvases outside the document and in workers). Web fonts work as before. |
+| Fonts | Haiku’s system Noto families, Summit’s bundled emoji and three [Liberation families](emoji.md), plus generic families. Arial and Helvetica use Liberation Sans, Times and Times New Roman use Liberation Serif, and Courier and Courier New use Liberation Mono (#532). Other common aliases including Verdana, Tahoma, Georgia, Menlo and Monaco use their Noto generic equivalents (#535). Applies to CSS, `local()`, `document.fonts.check()` and canvas text, including workers. Web fonts continue to work. |
 | `navigator.hardwareConcurrency` | 8 |
 | `AudioContext.sampleRate` (unless the page asks for a rate) | 48000; the output is resampled to the device's own rate (192 kHz on the X399's card) |
 | `screen.*`, `outerWidth/Height`, `screenX/Y`, `availLeft/Top`, `device-width` media queries | the page's window: the screen is the window's size, at 0,0 (WebKit's screen fingerprinting protections), in frames too (#537: WebKit answered a frame with its own size, 0 x 0 in a frame just inserted) |
@@ -239,8 +239,10 @@ reaches three different features. Only the daily count is saved.
   means "not limited by fingerprinting protection" (WebKit's Cocoa meaning,
   user-installed fonts, does not apply). It is `No` only on protected pages,
   set where WebKit reads the setting (style resolution, `@font-face`,
-  `FontFaceSet`, canvas), and FontCacheSkia then matches only the shared Noto
-  families, with its own cache key bit.
+  `FontFaceSet`, canvas). FontCacheSkia then limits named fonts to the shared
+  Noto and bundled Liberation families, with a separate cache key. It opens
+  Liberation directly from the profile so an installed copy with the same
+  family name cannot change the protected metrics.
 
 ## Android (#350)
 

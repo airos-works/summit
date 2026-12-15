@@ -42,7 +42,27 @@ canvas { display: block; width: 160px; height: 100px; }
     }
     result[name] = { colored, visible, width: ctx.measureText(text).width };
   }
-  const report = { dpr: devicePixelRatio, samples: result };
+  // Measure the bundled faces as well as the aliases. Noto Sans Mono has
+  // almost the same advances as Liberation Mono, so compare ink bounds too.
+  const metrics = {};
+  const sample = 'iW0123456789abcdefghijmno@xyz.PQR';
+  const span = document.body.appendChild(document.createElement('span'));
+  span.style.cssText = 'position:absolute; white-space:pre; visibility:hidden';
+  span.textContent = sample;
+  const pen = document.createElement('canvas').getContext('2d');
+  for (const family of ['Liberation Sans', 'Arial', 'Helvetica', 'Helvetica Neue',
+    'Liberation Serif', 'Times New Roman', 'Times', 'Liberation Mono', 'Courier New', 'Courier']) {
+    metrics[family] = [];
+    for (const style of ['', 'bold ', 'italic ', 'italic bold ']) {
+      pen.font = span.style.font = style + '72px "' + family + '"';
+      pen.fontKerning = span.style.fontKerning = 'none';
+      const m = pen.measureText(sample);
+      metrics[family].push([span.offsetWidth, m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent]);
+    }
+    await new FontFace('SummitLocalProbe', 'local("' + family + '")').load();
+  }
+  span.remove();
+  const report = { dpr: devicePixelRatio, samples: result, metrics };
   document.title = 'EMOJI ' + JSON.stringify(report);
   const key = new URLSearchParams(location.search).get('report');
   if (key) await fetch('/report?key=' + encodeURIComponent(key), { method: 'POST', body: JSON.stringify(report) });

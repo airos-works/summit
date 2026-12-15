@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check bundled emoji through real native Canvas rendering and browser restarts.
+"""Check bundled emoji and web font metrics through native rendering and restarts.
 
 Use the browser's usual graphics/engine environment on the remote shell. Only
 the launched team and a new isolated profile are controlled by this test.
@@ -16,6 +16,27 @@ import uuid
 from urllib.parse import parse_qs, urlparse
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def check_metrics(metrics):
+    # Sum of the unkerned advances in the pinned fonts at 72 CSS px,
+    # rounded to offsetWidth. Allow subpixel hinting and canvas protection.
+    groups = [
+        ('Liberation Sans', ('Arial', 'Helvetica', 'Helvetica Neue'), [1310, 1363, 1310, 1363]),
+        ('Liberation Serif', ('Times', 'Times New Roman'), [1208, 1253, 1184, 1206]),
+        ('Liberation Mono', ('Courier', 'Courier New'), [1426] * 4),
+    ]
+    for family, aliases, expected in groups:
+        measures = metrics[family]
+        assert len(measures) == len(expected)
+        for style, (layout, advance, ascent, descent) in enumerate(measures):
+            assert abs(layout - expected[style]) <= 1 and abs(advance - layout) <= 1, (family, style, measures)
+            assert ascent > 0 and descent > 0, (family, style, measures)
+        for alias in aliases:
+            assert len(metrics[alias]) == len(measures)
+            for actual, reference in zip(metrics[alias], measures):
+                assert len(actual) == len(reference) and all(abs(a - b) < 0.1 for a, b in zip(actual, reference)), (
+                    alias, actual, reference)
 
 
 def main():
@@ -105,6 +126,7 @@ def main():
         # individually colored symbols. The font gives these equal advances.
         for name in ('skin', 'profession', 'family', 'flag', 'keycap'):
             assert abs(samples[name]['width'] - samples['face']['width']) < 1, (key, name, samples[name])
+        check_metrics(report['metrics'])
         record['passed'] = True
         print(f'PASS {key}: emoji color, joined sequences, plain text and text presentation; dpr={report["dpr"]}', flush=True)
 

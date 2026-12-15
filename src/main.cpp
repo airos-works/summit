@@ -372,8 +372,8 @@ public:
         // The debugging server (Preferences › Developer) starts before the
         // engine, so that its log has the engine processes' output.
         ApplyMcpSettings();
-        if (!PrepareEmojiFont())
-            std::fputs("Summit: could not prepare bundled emoji; using the installed fonts\n", stderr);
+        if (!PrepareBundledFonts())
+            std::fputs("Summit: could not prepare bundled fonts, using the installed fonts\n", stderr);
         status_t initialization = BWebKitInitialize();
         if (initialization != B_OK) {
             StartupError("Could not initialize WebKit: " + std::string(std::strerror(initialization)));
@@ -2517,10 +2517,10 @@ private:
         }
         return result;
     }
-    // Keep fontconfig's system/user configuration and add Summit's own color
-    // font. FONTCONFIG_FILE is inherited by WebProcess, before Skia creates
+    // Keep fontconfig's system/user configuration and add Summit's emoji and
+    // metric-compatible fonts. FONTCONFIG_FILE is inherited by WebProcess, before Skia creates
     // its font manager. No system font installation or configuration changes.
-    bool PrepareEmojiFont()
+    bool PrepareBundledFonts()
     {
         app_info info;
         if (GetAppInfo(&info) != B_OK) return false;
@@ -2552,14 +2552,27 @@ private:
             std::remove(temporary.c_str());
             return false;
         };
-        // The fonts (7 MB) were read from the executable and compared with
+        // The fonts (11 MB) were read from the executable and compared with
         // the profile's copies at every launch, before the engine started
         // (0.4 s or more from an SD card when cold, #219). The copies are
         // checked the whole way only when this executable (by its time and
         // size) is not the one that wrote them, or a copy's size is wrong.
         constexpr std::pair<const char*, const char*> fonts[] = { { "emoji-font", "Noto-COLRv1.ttf" },
             { "emoji-license", "OFL.txt" }, { "emoji-text-font", "NotoEmoji.ttf" },
-            { "emoji-text-license", "NotoEmoji-OFL.txt" } };
+            { "emoji-text-license", "NotoEmoji-OFL.txt" },
+            { "Liberation-OFL", "Liberation-OFL.txt" },
+            { "LiberationMono-Bold", "LiberationMono-Bold.ttf" },
+            { "LiberationMono-BoldItalic", "LiberationMono-BoldItalic.ttf" },
+            { "LiberationMono-Italic", "LiberationMono-Italic.ttf" },
+            { "LiberationMono-Regular", "LiberationMono-Regular.ttf" },
+            { "LiberationSans-Bold", "LiberationSans-Bold.ttf" },
+            { "LiberationSans-BoldItalic", "LiberationSans-BoldItalic.ttf" },
+            { "LiberationSans-Italic", "LiberationSans-Italic.ttf" },
+            { "LiberationSans-Regular", "LiberationSans-Regular.ttf" },
+            { "LiberationSerif-Bold", "LiberationSerif-Bold.ttf" },
+            { "LiberationSerif-BoldItalic", "LiberationSerif-BoldItalic.ttf" },
+            { "LiberationSerif-Italic", "LiberationSerif-Italic.ttf" },
+            { "LiberationSerif-Regular", "LiberationSerif-Regular.ttf" } };
         std::string stamp;
         {
             struct stat status;

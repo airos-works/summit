@@ -1,4 +1,4 @@
-# Bundled emoji
+# Bundled emoji and web fonts
 
 Summit carries Noto Color Emoji in the scalable COLRv1 format and Noto Emoji
 for monochrome text presentation. Pages can render emoji without installing a
@@ -6,10 +6,29 @@ font package. Faces, skin tones, flags, keycaps and joined sequences use the
 same fonts in DOM text and Canvas. The text variation selector (U+FE0E) can
 select the monochrome font; U+FE0F requests emoji presentation.
 
+Summit on air/OS and Haiku also includes [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts)
+2.1.5 in regular, bold, italic and bold italic. These preserve common web font
+metrics when the requested font is missing (#532).
+
+| Requested family | Bundled face |
+| --- | --- |
+| Arial, Helvetica, Helvetica Neue | Liberation Sans |
+| Times, Times New Roman | Liberation Serif |
+| Courier, Courier New | Liberation Mono |
+
+With fingerprinting protection on, the aliases and the three Liberation
+family names use Summit's own files, even if a different version is installed.
+With protection off, a matching installed face can be used first. Generic CSS
+families such as `sans-serif` retain their existing system and Noto choices.
+The [Liberation licence](../resources/fonts/Liberation-OFL.txt) accompanies
+the fonts in the profile. All 12 files and their source package are pinned
+in the same manifest as the emoji fonts.
+
 The unmodified fonts and their licenses are embedded in `Summit.rdef`, so both
 native packages and standalone builds carry them. Before initializing WebKit,
-Summit verifies copies in the profile's `Fonts` directory against its embedded
-resources and atomically repairs missing or corrupted files. It writes a local
+Summit checks the executable stamp and the file sizes in the profile's
+`Fonts` directory. A changed executable or a missing or resized file triggers
+a full comparison and atomic replacement of mismatched files. It writes a local
 fontconfig configuration that includes the system or inherited configuration
 and adds this font directory. WebKit's helper processes inherit it. System font
 files and settings are unchanged, and existing user fontconfig aliases remain
@@ -65,7 +84,8 @@ with the engine bundle's usual graphics and library environment.
 
 The test checks 12 samples on initial launch, in a private window, after
 repairing a deliberately corrupted cached font, and with an inherited
-fontconfig configuration. It verifies all four embedded font/license hashes,
+fontconfig configuration. It checks the web aliases in layout, canvas and
+`local()`, including all four styles. It verifies the embedded file hashes,
 XML escaping in profile paths, preservation of custom font aliases, normal
 browser shutdown and no fresh native debugger events. It also saves a native
 PNG screenshot in the test profile.

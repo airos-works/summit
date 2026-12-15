@@ -50,7 +50,7 @@ pkgman install ./summit_webkit-*.hpkg ./summit-*.hpkg
 `lexilla` (the developer tools' text views). Summit then appears in Deskbar's
 Applications menu. The packages need Haiku R1/beta6 (hrev59866_79) or later.
 
-Summit bundles [color and monochrome emoji fonts](emoji.md). For pages in
+Summit bundles [color and monochrome emoji and Liberation fonts](emoji.md). For pages in
 scripts beyond the fonts installed with Haiku, install more Noto fonts from
 HaikuDepot, as you would for WebPositive.
 
