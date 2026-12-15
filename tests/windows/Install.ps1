@@ -23,6 +23,28 @@ $watch.Stop()
 if ($process.ExitCode -ne 0 -or (Get-ItemProperty $key).Version -ne $Version) {
     throw "Setup failed ($($process.ExitCode))."
 }
+# Verify the shell integration without making Summit the user's default.
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Summit.lnk'
+$appsKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Summit'
+$entry = Get-ItemProperty $appsKey
+if (!(Test-Path $shortcut) -or $entry.DisplayVersion -ne $Version -or
+    $entry.InstallLocation -ne $install -or $entry.QuietUninstallString -ne ('"' + $install + '\Uninstall.exe" /S')) {
+    throw 'Start menu or Installed Apps registration failed.'
+}
+$handler = 'HKCU:\Software\Classes\SummitHTML'
+$capabilities = (Get-ItemProperty 'HKCU:\Software\RegisteredApplications').Summit
+$files = Get-ItemProperty "HKCU:\$capabilities\FileAssociations"
+$urls = Get-ItemProperty "HKCU:\$capabilities\URLAssociations"
+if ($files.'.htm' -ne 'SummitHTML' -or $files.'.html' -ne 'SummitHTML' -or
+    $urls.http -ne 'SummitHTML' -or $urls.https -ne 'SummitHTML' -or
+    (Get-Item "$handler\shell\open\command").GetValue('') -ne ('"' + $install + '\Summit.exe" "%1"')) {
+    throw 'The HTML or web link registration does not use the launcher.'
+}
+foreach ($exe in 'Summit.exe', "app-$Version\Summit.exe", "app-$Version\SummitUpdate.exe") {
+    if ((Get-Item (Join-Path $install $exe)).VersionInfo.FileVersion -ne $Version) {
+        throw "Wrong executable version for $exe."
+    }
+}
 $installed = (Get-ChildItem -LiteralPath $install -File -Recurse -Force | Measure-Object Length -Sum).Sum
 $summary = @(
     "### Summit $Version on Windows x64"
@@ -135,6 +157,8 @@ $profileFile = Join-Path $profileRoot 'Profile.json'
 $before = (Get-FileHash $profileFile).Hash
 $process = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
 if ($process.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path "$install\Summit.exe") -or
+    (Test-Path $appsKey) -or (Test-Path $shortcut) -or (Test-Path $handler) -or
+    (Test-Path "HKCU:\$capabilities") -or (Get-ItemProperty 'HKCU:\Software\RegisteredApplications').Summit -or
     (Test-Path "$install\app-$Version") -or (Get-FileHash $profileFile).Hash -ne $before) {
     throw 'Uninstall failed or the profile changed.'
 }
