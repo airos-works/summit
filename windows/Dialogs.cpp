@@ -1,6 +1,11 @@
 #include "Browser.h"
 #include <commdlg.h>
 #include <shlobj.h>
+#include <atomic>
+#include <deque>
+#include <system_error>
+#include <thread>
+#include <utility>
 #include <WebKit/WKArray.h>
 #include <WebKit/WKDownloadClient.h>
 #include <WebKit/WKDownloadRef.h>
@@ -82,10 +87,18 @@ struct Download {
     std::wstring source;
 };
 
-std::map<WKDownloadRef, Download> downloads;
+struct Transfer {
+    Owned<WKDownloadRef> handle;
+    Download file;
+};
+
+std::map<WKDownloadRef, Transfer> downloads;
+bool quitting;
+size_t cancellations;
 
 WKStringRef chooseDestination(WKDownloadRef key, WKURLResponseRef response, WKStringRef suggested, const void*)
 {
+    if (quitting) return nullptr;
     std::wstring name = string(suggested).substr(0, 200);
     for (auto& c : name)
         if (c < 32 || wcschr(L"\\/:*?\"<>|", c) || (c >= 0x202a && c <= 0x202e)
@@ -103,8 +116,11 @@ WKStringRef chooseDestination(WKDownloadRef key, WKURLResponseRef response, WKSt
     panel.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_EXPLORER | OFN_NOCHANGEDIR;
     auto ok = GetSaveFileNameW(&panel);
     CoTaskMemFree(folder);
-    if (!ok) return nullptr;
-    auto& item = downloads[key];
+    if (!ok || quitting) return nullptr;
+    auto& transfer = downloads[key];
+    WKRetain(key);
+    transfer.handle.reset(key);
+    auto& item = transfer.file;
     item.target = name.c_str();
     item.source = wide(urlString(adopt(WKURLResponseCopyURL(response)).get()));
     GUID id {};
@@ -117,7 +133,7 @@ WKStringRef chooseDestination(WKDownloadRef key, WKURLResponseRef response, WKSt
     return wkString(item.partial.wstring()).release();
 }
 
-bool finishDownload(const Download& item)
+bool finishDownload(const Download& item, const std::stop_token& stop = {})
 {
     // Use Windows Attachment Services before making the finished file visible.
     // The name supplied to policy includes the final extension.
@@ -129,7 +145,62 @@ bool finishDownload(const Download& item)
         && SUCCEEDED(attachment->SetSource(item.source.c_str()))
         && SUCCEEDED(attachment->Save());
     attachment->Release();
-    return ok && MoveFileExW(item.partial.c_str(), item.target.c_str(), MOVEFILE_REPLACE_EXISTING);
+    return ok && !stop.stop_requested()
+        && MoveFileExW(item.partial.c_str(), item.target.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+// Attachment Services can take seconds even after the last byte arrives.
+// Keep checks in order and run just one at a time. Only the UI thread
+// touches the queue and WebKit. The worker owns a copy of the paths.
+std::deque<Download> saves;
+std::jthread worker;
+enum class SaveStatus { Checking, Saved, Failed };
+std::atomic<SaveStatus> status;
+UINT_PTR saveTimer;
+
+void handleSaves()
+{
+    bool failed = false;
+    while (!saves.empty()) {
+        auto& item = saves.front();
+        bool saved = false;
+        if (worker.joinable()) {
+            if (status == SaveStatus::Checking) return;
+            worker.join();
+            saved = status == SaveStatus::Saved;
+        } else {
+            if (!saveTimer)
+                saveTimer = SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR timer, DWORD) {
+                    if (timer == saveTimer) handleSaves();
+                });
+            if (saveTimer) {
+                try {
+                    status = SaveStatus::Checking;
+                    worker = std::jthread([item](std::stop_token stop) {
+                        bool ok = false;
+                        if (SUCCEEDED(OleInitialize(nullptr))) {
+                            ok = finishDownload(item, stop);
+                            OleUninitialize();
+                        }
+                        status = ok ? SaveStatus::Saved : SaveStatus::Failed;
+                    });
+                    break;
+                } catch (const std::system_error&) {
+                    // Use the calling apartment if no thread is available.
+                }
+            }
+            saved = finishDownload(item);
+        }
+        if (!saved) {
+            DeleteFileW(item.partial.c_str());
+            failed = true;
+        }
+        saves.pop_front();
+    }
+    if (saves.empty() && saveTimer)
+        KillTimer(nullptr, std::exchange(saveTimer, 0));
+    if (failed)
+        MessageBoxW(GetActiveWindow(), L"Windows could not save the downloaded file.", L"Summit", MB_ICONWARNING);
 }
 }
 
@@ -167,7 +238,49 @@ void Tab::configureDialogs(WKPageUIClientV13& ui)
     };
 }
 
-bool downloading() { return !downloads.empty(); }
+bool downloading() { return !downloads.empty() || !saves.empty(); }
+
+void quitAfterDownloads()
+{
+    quitting = true;
+    if (saveTimer)
+        KillTimer(nullptr, std::exchange(saveTimer, 0));
+    if (worker.joinable()) worker.request_stop();
+    if (downloads.empty()) {
+        PostQuitMessage(0);
+        return;
+    }
+
+    // Keep WebKit's run loop alive until the network process has closed
+    // its file handles. Do not wait indefinitely if that process failed.
+    auto timeout = SetTimer(nullptr, 0, 5000, [](HWND, UINT, UINT_PTR timer, DWORD) {
+        KillTimer(nullptr, timer);
+        PostQuitMessage(0);
+    });
+    cancellations = downloads.size();
+    for (auto& [key, transfer] : downloads) {
+        WKDownloadClientV0 empty {};
+        WKDownloadSetClient(key, &empty.base);
+        WKDownloadCancel(key, nullptr, [](WKDataRef, const void*) {
+            if (!--cancellations) PostQuitMessage(0);
+        });
+    }
+    if (!timeout) PostQuitMessage(0);
+}
+
+void cleanUpDownloads()
+{
+    if (worker.joinable()) {
+        worker.request_stop();
+        worker.join();
+    }
+    for (auto& [key, transfer] : downloads)
+        DeleteFileW(transfer.file.partial.c_str());
+    downloads.clear();
+    for (auto& item : saves)
+        DeleteFileW(item.partial.c_str());
+    saves.clear();
+}
 
 void startDownload(WKDownloadRef download)
 {
@@ -176,16 +289,13 @@ void startDownload(WKDownloadRef download)
     client.didFinish = [](WKDownloadRef key, const void*) {
         auto entry = downloads.extract(key);
         if (entry.empty()) return;
-        auto& item = entry.mapped();
-        if (!finishDownload(item)) {
-            DeleteFileW(item.partial.c_str());
-            MessageBoxW(GetActiveWindow(), L"Windows could not save the downloaded file.", L"Summit", MB_ICONWARNING);
-        }
+        saves.push_back(std::move(entry.mapped().file));
+        handleSaves();
     };
     client.didFailWithError = [](WKDownloadRef key, WKErrorRef error, WKDataRef, const void*) {
         auto entry = downloads.extract(key);
         if (entry.empty()) return;
-        DeleteFileW(entry.mapped().partial.c_str());
+        DeleteFileW(entry.mapped().file.partial.c_str());
         auto message = string(adopt(WKErrorCopyLocalizedDescription(error)).get());
         MessageBoxW(GetActiveWindow(), message.c_str(), L"Download failed", MB_ICONWARNING);
     };

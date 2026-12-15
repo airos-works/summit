@@ -181,6 +181,7 @@ Application::Application()
 
 Application::~Application()
 {
+    cleanUpDownloads();
     ContentBlockerService::Shared().Stop();
     if (saveTimer) KillTimer(nullptr, saveTimer);
     if (updateTimer) KillTimer(nullptr, updateTimer);
@@ -240,7 +241,7 @@ void Application::closed(Window* window)
         privateStore.reset();
         ContentBlockerService::Shared().SetPrivateSessions(false);
     }
-    if (windows.empty()) PostQuitMessage(0);
+    if (windows.empty()) quitAfterDownloads();
     else schedule();
 }
 

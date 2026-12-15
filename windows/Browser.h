@@ -164,4 +164,6 @@ struct Application {
 };
 void startDownload(WKDownloadRef);
 bool downloading();
+void quitAfterDownloads();
+void cleanUpDownloads();
 }

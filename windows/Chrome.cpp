@@ -297,7 +297,7 @@ void Window::menu(unsigned kind)
         separator(root);
         pages(submenu(L"&Bookmarks"), profile.bookmarks.Pages(), 1000);
         history(submenu(L"&History"));
-        add(root, Downloads, L"&Downloads folder\tCtrl+J");
+        add(root, Downloads, downloading() ? L"&Downloads in progress…\tCtrl+J" : L"&Downloads folder\tCtrl+J");
         separator(root);
         auto zoom = submenu((L"&Zoom   " + wide(ZoomLabel(tab()->zoom))).c_str());
         add(zoom, ZoomIn, L"Zoom in\tCtrl++");
