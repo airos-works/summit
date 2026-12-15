@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generic hiding and page exceptions</title>
+<div class="ADBAR">Ad bar</div>
+<div id="AD_300">Ad 300</div>
+<div class="ADBox">Ad box</div>
+<div id="control">Control</div>
+<pre id="report"></pre>
+<script>
+// Compare the same file at Aggressive on a host name, a numeric address
+// and an EasyList $generichide exception. See docs/content-blocker.md.
+addEventListener('load', () => setTimeout(() => {
+    const selectors = ['.ADBAR', '#AD_300', '.ADBox', '#control'];
+    const result = { host: location.hostname };
+    for (const selector of selectors)
+        result[selector] = getComputedStyle(document.querySelector(selector)).display;
+    document.getElementById('report').textContent = JSON.stringify(result, null, 2);
+    window.result = result;
+}, 500));
+</script>

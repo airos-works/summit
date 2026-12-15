@@ -51,7 +51,9 @@ any. A private window's choices last for its session only. The MCP tool
     rules by Brave's first-party rule (an element a generic selector matches
     is hidden only if it loads or links to another site, or is empty).
   - *Aggressive*: the network rules apply to first-party requests too, and
-    the generic hiding rules hide what they match on every site.
+    generic hiding also covers first-party content. Filter list exceptions
+    still apply. For example, EasyList exempts some local addresses from
+    generic hiding even with shields up.
   - *Off*: nothing is blocked in normal windows; extensions are not
     affected. Private and Tor windows still block at Standard (#463): at Off
     the lists are looked up, or compiled, when the first private or Tor
@@ -738,6 +740,24 @@ github.io by EasyList's own `$generichide`, as in uBlock Origin.
 of generic rules): those holding the page's own link or text, also text
 filled in after load, stay; those holding a third-party link, image or frame
 (also one added later) are hidden. Aggressive hides all of them.
+
+**Testing generic hiding on local pages** (#527). Serve
+[generic-hiding.html](../tools/bench/pages/generic-hiding.html) from the
+same server under different names and use Aggressive with the bundled lists.
+After load, compare the three selectors and the control in the page's report.
+
+| Host used in the URL | `.ADBAR`, `#AD_300`, `.ADBox` | Control |
+|---|---|---|
+| A test name such as `bench.example` mapped to the server | hidden | visible |
+| An address outside the exceptions, such as the Android emulator's `10.0.2.2` | hidden | visible |
+| `192.168.1.200`, `127.0.0.1` or `localhost` | visible | visible |
+
+EasyList's `@@://192.168.$generichide` matches the top URL even with a
+port number. The bundled list also has exceptions for `10.0.0.`, `10.1.1.`,
+`127.0.0.1` and `localhost`. These rules leave network blocking and
+site-specific hiding in place. Check the active list when testing after
+an update. The matched URL depends on the address in the browser, even
+when the host name resolves to the very same IP.
 
 **Cookie notices** (Hide cookie notices on, first visit, fresh profile):
 none shown on elpais.com, zalando.de, decathlon.fr, ikea.com, otto.de,

@@ -347,6 +347,21 @@ int main(int argc, char** argv)
             "generichide in the aggressive list: " + aggressive);
         Expect(GenericMap(byRule) == GenericMap(converted), "the same lookup either way");
     }
+    {
+        // EasyList deliberately exempts some local pages even at Aggressive
+        // (#527). The exception is a literal substring of the top URL.
+        const json rule = One("@@://192.168.$generichide", Aggressive());
+        const json filters = rule.at("trigger").value("if-top-url", json::array());
+        Expect(rule["action"]["type"] == "ignore-previous-rules" && filters.size() == 1,
+            "local generic hiding exception " + rule.dump());
+        if (filters.size() == 1) {
+            const std::regex pattern(filters.front().get<std::string>());
+            Expect(std::regex_search("http://192.168.1.200:8765/hide.html", pattern), "EasyList local test address");
+            Expect(!std::regex_search("http://10.0.2.2:8765/hide.html", pattern), "other IP addresses remain eligible");
+            Expect(!std::regex_search("http://192x168.example/hide.html", pattern), "literal dots in a local exception");
+            Expect(!std::regex_search("http://bench.example/192.168.1.200", pattern), "address in the path");
+        }
+    }
     // Element hiding.
     {
         const json specific = One("example.com,news.example.org##.ad-banner");
