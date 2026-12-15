@@ -68,25 +68,76 @@ index 1fc2051a5f..7c661af392 100644
      return memoryFootprintFromWorkingSetList();
  }
 diff --git a/Source/WTF/wtf/win/RunLoopWin.cpp b/Source/WTF/wtf/win/RunLoopWin.cpp
-index b51e97f817..ac06ef84d5 100644
+index b51e97f817..675dac6fc4 100644
 --- a/Source/WTF/wtf/win/RunLoopWin.cpp
 +++ b/Source/WTF/wtf/win/RunLoopWin.cpp
-@@ -78,4 +78,7 @@ void RunLoop::run()
+@@ -28,4 +28,7 @@
+ 
+ #include <wtf/WindowsExtras.h>
++#if USE(SUMMIT)
++#include <wtf/win/Win32Handle.h>
++#endif
+ 
+ namespace WTF {
+@@ -75,7 +78,51 @@ LRESULT RunLoop::wndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+ }
+ 
++#if USE(SUMMIT)
++// Rounding a short positive wait down to zero spins until the next
++// deadline. Reuse one one-shot timer so input and IPC can interrupt the
++// wait. The caller retains the ordinary message wait on older Windows.
++static bool waitForShortTimer(Win32Handle& timer, Seconds delay)
++{
++    if (!timer) {
++        auto handle = ::CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, SYNCHRONIZE | TIMER_MODIFY_STATE);
++        if (!handle)
++            return false;
++        timer = Win32Handle::adopt(handle);
++    }
++    LARGE_INTEGER due;
++    due.QuadPart = -static_cast<LONGLONG>(std::ceil(delay.microseconds() * 10));
++    auto handle = timer.get();
++    if (!::SetWaitableTimer(handle, &due, 0, nullptr, nullptr, FALSE))
++        return false;
++    auto result = ::MsgWaitForMultipleObjectsEx(1, &handle, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
++    if (result != WAIT_OBJECT_0)
++        ::CancelWaitableTimer(handle);
++    return result != WAIT_FAILED;
++}
++#endif
++
+ void RunLoop::run()
  {
      auto& runLoop = RunLoop::currentSingleton();
 +#if USE(SUMMIT)
++    Win32Handle timer;
++    bool usePreciseWait = true;
 +    while (cycle() == CycleResult::Continue) {
++        auto next = [&] {
++            Locker locker { runLoop.m_loopLock };
++            return runLoop.m_timers.isEmpty() ? MonotonicTime::infinity() : runLoop.m_timers.last()->m_nextFireDate;
++        }();
++        auto delay = next - MonotonicTime::now();
++        if (delay <= 0_s)
++            continue;
++        if (usePreciseWait && delay < 15_ms) {
++            if (waitForShortTimer(timer, delay))
++                continue;
++            usePreciseWait = false;
++        }
++        auto timeout = std::clamp(delay, 1_ms, 1_h).millisecondsAs<DWORD>();
++        ::MsgWaitForMultipleObjectsEx(0, nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
++    }
 +#else
      while (true) {
          runLoop.fireTimers();
-@@ -88,5 +91,5 @@ void RunLoop::run()
-             runLoop.dispatchMessage(message);
-         }
--
+@@ -93,4 +140,5 @@ void RunLoop::run()
+             ::MsgWaitForMultipleObjectsEx(0, nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+     }
 +#endif
-         DWORD timeout = runLoop.msTillNextTimer();
-         if (timeout > 0)
-@@ -124,6 +127,14 @@ void RunLoop::fireTimers()
+ }
+ 
+@@ -124,6 +172,14 @@ void RunLoop::fireTimers()
          if (timer->m_nextFireDate > now)
              return;
 +#if USE(SUMMIT)
@@ -101,7 +152,7 @@ index b51e97f817..ac06ef84d5 100644
 +#endif
          m_timers.removeLast();
      }
-@@ -224,4 +235,16 @@ RunLoop::CycleResult RunLoop::cycle(RunLoopMode)
+@@ -224,4 +280,16 @@ RunLoop::CycleResult RunLoop::cycle(RunLoopMode)
          runLoop.dispatchMessage(message);
      }
 +#if USE(SUMMIT)
@@ -118,7 +169,7 @@ index b51e97f817..ac06ef84d5 100644
 +#endif
      return CycleResult::Continue;
  }
-@@ -279,4 +302,11 @@ void RunLoop::TimerBase::start(Seconds interval, bool repeat)
+@@ -279,4 +347,11 @@ void RunLoop::TimerBase::start(Seconds interval, bool repeat)
              return this == t;
          });
 +#if USE(SUMMIT)
@@ -130,7 +181,7 @@ index b51e97f817..ac06ef84d5 100644
 +#endif
      }
  
-@@ -288,6 +318,13 @@ void RunLoop::TimerBase::start(Seconds interval, bool repeat)
+@@ -288,6 +363,13 @@ void RunLoop::TimerBase::start(Seconds interval, bool repeat)
          return m_nextFireDate > otherTimer->m_nextFireDate;
      });
 +#if USE(SUMMIT)
@@ -279,6 +330,30 @@ index 341685abc1..207c859558 100644
 +#if USE(SUMMIT) && ENABLE(PDFJS) && (PLATFORM(HAIKU) || PLATFORM(WIN))
      void loadPDFJSResourceHaiku();
  #endif
+diff --git a/Source/WebCore/page/DOMTimer.cpp b/Source/WebCore/page/DOMTimer.cpp
+index c4296cced0..ac6cc676b3 100644
+--- a/Source/WebCore/page/DOMTimer.cpp
++++ b/Source/WebCore/page/DOMTimer.cpp
+@@ -32,4 +32,7 @@
+ #include "InspectorInstrumentation.h"
+ #include "Logging.h"
++#if USE(SUMMIT)
++#include "Microtasks.h"
++#endif
+ #include "OpportunisticTaskScheduler.h"
+ #include "Page.h"
+@@ -61,5 +64,11 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(DOMTimer);
+ DOMTimer::DOMTimer(ScriptExecutionContext& context, Function<void(ScriptExecutionContext&)>&& action, Seconds interval, Type type)
+     : ActiveDOMObject(&context)
++#if USE(SUMMIT)
++    // A microtask does not inherit timer nesting, even when the timer
++    // callback that queued it is still on the C++ stack.
++    , m_nestingLevel(context.eventLoop().microtaskQueue().isPerformingCheckpoint() ? 0 : context.timerNestingLevel())
++#else
+     , m_nestingLevel(context.timerNestingLevel())
++#endif
+     , m_action(WTF::move(action))
+     , m_originalInterval(interval)
 diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
 index bd9044f786..f4675af73e 100644
 --- a/Source/WebCore/page/EventHandler.cpp
@@ -1685,6 +1760,65 @@ index caf903be56..8657ef6ba5 100644
 +#if OS(WINDOWS) && !USE(SUMMIT)
  
  void ResourceHandle::setHostAllowsAnyHTTPSCertificate(const String& host)
+diff --git a/Source/WebCore/platform/win/MainThreadSharedTimerWin.cpp b/Source/WebCore/platform/win/MainThreadSharedTimerWin.cpp
+index 04d438390b..d0dbdad79e 100644
+--- a/Source/WebCore/platform/win/MainThreadSharedTimerWin.cpp
++++ b/Source/WebCore/platform/win/MainThreadSharedTimerWin.cpp
+@@ -27,4 +27,49 @@
+ #include "MainThreadSharedTimer.h"
+ 
++#if USE(SUMMIT)
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <mmsystem.h>
++
++namespace WebCore {
++
++// The normal WebKit run loop already drives this thread. Using the same
++// timer queue for DOM callbacks avoids creating a Windows timer queue
++// entry and posting another message for every reschedule.
++static RunLoop::Timer& mainThreadTimer()
++{
++    static NeverDestroyed<RunLoop::Timer> timer { RunLoop::mainSingleton(), "MainThreadSharedTimer::timer"_s, [] {
++        MainThreadSharedTimer::singleton().fired();
++    } };
++    return timer;
++}
++
++void MainThreadSharedTimer::setFireInterval(Seconds interval)
++{
++    ASSERT(m_firedFunction);
++    // Keep the port's short-lived resolution request for worker and
++    // fallback waits. Release it after 300 ms without a short timer.
++    if (interval < 16_ms) {
++        static NeverDestroyed<RunLoop::Timer> release { RunLoop::mainSingleton(), "MainThreadSharedTimer::release"_s, [] {
++            timeEndPeriod(1);
++        } };
++        if (release->isActive() || timeBeginPeriod(1) == TIMERR_NOERROR)
++            release->startOneShot(300_ms);
++    }
++    mainThreadTimer().startOneShot(interval);
++}
++
++void MainThreadSharedTimer::stop()
++{
++    mainThreadTimer().stop();
++}
++
++void MainThreadSharedTimer::invalidate()
++{
++}
++
++}
++
++#else
+ #include "DeprecatedGlobalSettings.h"
+ #include "WebCoreInstanceHandle.h"
+@@ -193,2 +238,4 @@ void MainThreadSharedTimer::invalidate()
+ 
+ }
++
++#endif
 diff --git a/Source/WebCore/platform/win/UserAgentWin.cpp b/Source/WebCore/platform/win/UserAgentWin.cpp
 index 7daf80a856..97ee90b578 100644
 --- a/Source/WebCore/platform/win/UserAgentWin.cpp

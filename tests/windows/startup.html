@@ -21,6 +21,39 @@ function checkLocales() {
         throw Error('Language or time zone data missing');
 }
 
+// Once a chain of nested timers is clamped, a timer installed by a
+// microtask should be able to overtake a directly nested timer. Check
+// the order over several pairs so a late wakeup cannot fail the test.
+function checkTimers() {
+    return new Promise(resolve => {
+        const delays = [];
+        let depth = 0, earlier = 0;
+        function schedule() {
+            if (++depth <= 12) {
+                setTimeout(schedule, 1);
+                return;
+            }
+            let nestedRan = false;
+            setTimeout(() => {
+                nestedRan = true;
+                if (depth < 24) schedule();
+            }, 1);
+            queueMicrotask(() => {
+                const start = performance.now();
+                setTimeout(() => {
+                    delays.push(performance.now() - start);
+                    if (!nestedRan) ++earlier;
+                    if (delays.length === 12) {
+                        delays.sort((a, b) => a - b);
+                        resolve({earlier, median:delays[6]});
+                    }
+                }, 1);
+            });
+        }
+        schedule();
+    });
+}
+
 async function checkAudio() {
     // Windows may map the suffix to audio/x-flac before the server
     // supplies audio/flac. Exercise that path and the decoded samples.
@@ -92,9 +125,9 @@ requestAnimationFrame(() => requestAnimationFrame(async () => {
         if (index <= 2) {
             try {
                 checkLocales();
-                const media = Promise.all([checkVideo(index === 2), index === 1 ? checkAudio() : null]);
-                [value.video, value.audio] = await Promise.race([media, new Promise((_, reject) =>
-                    setTimeout(() => reject(Error('Media timeout')), 15000))]);
+                const checks = Promise.all([checkVideo(index === 2), index === 1 ? checkAudio() : null, checkTimers()]);
+                [value.video, value.audio, value.timers] = await Promise.race([checks, new Promise((_, reject) =>
+                    setTimeout(() => reject(Error('Media or timer timeout')), 15000))]);
             } catch (error) {
                 value.failure = String(error);
             }

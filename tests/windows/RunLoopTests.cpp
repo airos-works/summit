@@ -5,6 +5,7 @@
 #include <wtf/RunLoop.h>
 #include <JavaScriptCore/JavaScript.h>
 #include <windows.h>
+#include <chrono>
 #include <cstdio>
 #include <thread>
 
@@ -59,12 +60,34 @@ static bool busyQueue(RunLoop& loop)
     return work == 1 && ticks == 1;
 }
 
+static bool wakeAndWait(RunLoop& loop)
+{
+    // An earlier cross-thread timer must interrupt the wait, and a
+    // near deadline must still be honored when the queue drains.
+    bool fired = false;
+    auto watchdog = loop.scheduleTimer(5_s, [&] { loop.stop(); });
+    std::thread submit([&] {
+        Sleep(1);
+        auto start = std::chrono::steady_clock::now();
+        loop.dispatchAfter(8_ms, [&, start] {
+            fired = std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(8);
+            loop.stop();
+        });
+    });
+    RunLoop::run();
+    submit.join();
+    watchdog->stop();
+    if (!fired)
+        std::puts("Missed the short timer or delivered it before its deadline");
+    return fired;
+}
+
 int main()
 {
     auto context = JSGlobalContextCreate(nullptr);
     auto& loop = RunLoop::currentSingleton();
     RunLoop::cycle();
-    bool ok = rearm(loop) && busyQueue(loop);
+    bool ok = rearm(loop) && busyQueue(loop) && wakeAndWait(loop);
     JSGlobalContextRelease(context);
     return ok ? 0 : 1;
 }
