@@ -41,29 +41,19 @@ zlib() { # the sysroot has zlib 1.2.13; expose it in the prefix for every consum
     printf 'prefix=%s\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\nName: zlib\nDescription: zlib\nVersion: 1.2.13\nLibs: -L${libdir} -lz\nCflags: -I${includedir}\n' $P > $P/lib/pkgconfig/zlib.pc; }
 
 openssl() {
-    cd $B/openssl-3.3.2
-    cat > Configurations/60-haiku-aarch64.conf <<'EOF'
-my %targets = (
-    "haiku-aarch64" => {
-        inherit_from     => [ "haiku-common" ],
-        bn_ops           => "SIXTY_FOUR_BIT_LONG RC4_CHAR",
-        asm_arch         => 'aarch64',
-        perlasm_scheme   => 'linux64',
-    },
-);
-EOF
+    cd $B/openssl-3.5.10
     make distclean >/dev/null 2>&1 || true
     CC=${X}gcc AR=${X}ar RANLIB=${X}ranlib CFLAGS="--sysroot=$SYSROOT -O2 -fPIC" LDFLAGS="--sysroot=$SYSROOT" \
         ./Configure haiku-aarch64 shared no-tests no-docs --prefix=$P --libdir=lib --openssldir=/boot/system/data/ssl
     make -j$J; make install_sw; }
 
-nghttp2() { cm nghttp2-1.64.0 -DENABLE_LIB_ONLY=ON -DBUILD_STATIC_LIBS=OFF -DENABLE_DOC=OFF; }
+nghttp2() { cm nghttp2-1.71.0 -DENABLE_LIB_ONLY=ON -DBUILD_STATIC_LIBS=OFF -DENABLE_DOC=OFF; }
 
 # The Public Suffix List built in: PublicSuffixStoreCurl asks psl_builtin(), and
 # without it every domain is a public suffix and no cookie is ever stored.
 libpsl() { ac libpsl-0.21.5 --disable-runtime --enable-builtin --disable-man --disable-gtk-doc LIBS=-lnetwork; }
 
-curl() { ac curl-8.10.1 --enable-websockets --with-openssl=$P --with-nghttp2=$P --with-zlib=$P --without-libpsl \
+curl() { ac curl-8.24.0 --enable-websockets --with-openssl=$P --with-nghttp2=$P --with-zlib=$P --without-libpsl \
     --without-brotli --without-zstd --without-libidn2 --disable-ldap --disable-manual --disable-docs \
     --with-ca-bundle=/boot/system/non-packaged/data/ssl/CARootCertificates.pem --without-ca-path LIBS=-lnetwork; }
 
@@ -103,10 +93,10 @@ icu() { # native tools first, then cross build against them
     make -j$J; make install; }
 
 step zlib zlib
-step openssl openssl
-step nghttp2 nghttp2
+step openssl-3.5.10 openssl
+step nghttp2-1.71.0 nghttp2
 step libpsl libpsl
-step curl-websockets curl
+step curl-8.24.0 curl
 step sqlite sqlite
 step libxml2 libxml2
 step libxslt libxslt

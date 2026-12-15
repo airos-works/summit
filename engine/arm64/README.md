@@ -4,8 +4,14 @@ These are the scripts, CMake toolchain and patches that built Summit's arm64
 WebKit engine and its third-party libraries on the Linux workstation
 (`/mnt/HaikuWork/build/summit-arm64`), committed so nothing the arm64 build
 depends on lives outside git. They still assume the workstation layout
-(`/mnt/HaikuWork/...`); the air/OS CI (jmgasper/airos-ci) drives the same
-steps from its own paths, building the libraries from jmgasper's forks.
+(`/mnt/HaikuWork/...`). The air/OS CI builds the engine's dependencies
+with [its own recipes](https://github.com/airos-works/airos-ci/blob/main/summit/build-deps.sh).
+
+For the manual build, unpack the OpenSSL, nghttp2 and curl archives from
+`dependency-sources.txt` in `depbuild/`. Apply `patches/deps-haiku-arm64.patch`
+with `patch -p1` from that directory before running either build script.
+This supplies the OpenSSL target and keeps curl compatible with the older
+Pi kernels that require `fcntl` to set nonblocking mode.
 
 | File | What it is |
 |---|---|

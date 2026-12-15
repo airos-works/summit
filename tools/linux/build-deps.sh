@@ -63,10 +63,12 @@ unpack() { # TARBALL DIR
 # Keep the version in the stamp on persistent builders, so a source update
 # rebuilds the static archives even when the compiler flags haven't changed.
 OPENSSL_VERSION=3.5.10
+CURL_VERSION=8.24.0
 stamp() {
     local value="$CFLAGS | $LDFLAGS"
     case "$1" in
         openssl) value+=" | $OPENSSL_VERSION" ;;
+        curl) value+=" | $CURL_VERSION | $OPENSSL_VERSION" ;;
     esac
     echo "$value"
 }
@@ -194,8 +196,8 @@ fi
 # libcurl (static, with the OpenSSL above; the trusted roots are the system's,
 # chosen at run time: core/ExtensionStoreDownload)
 if ! built curl; then
-    tarball=$(fetch https://curl.se/download/curl-8.23.0.tar.xz \
-        8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5)
+    tarball=$(fetch https://curl.se/download/curl-$CURL_VERSION.tar.xz \
+        fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174)
     unpack "$tarball" "$WORK/curl"
     cmake_lib "$WORK/curl" "$WORK/curl/b" -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CURL_EXE=OFF \
         -DBUILD_TESTING=OFF -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF -DENABLE_CURL_MANUAL=OFF \

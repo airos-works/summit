@@ -1,17 +1,28 @@
---- a/openssl-3.3.2/crypto/armcap.c
-+++ b/openssl-3.3.2/crypto/armcap.c
+--- a/openssl-3.5.10/Configurations/60-haiku-aarch64.conf
++++ b/openssl-3.5.10/Configurations/60-haiku-aarch64.conf
+@@ -0,0 +1,8 @@
++my %targets = (
++    "haiku-aarch64" => {
++        inherit_from     => [ "haiku-common" ],
++        bn_ops           => "SIXTY_FOUR_BIT_LONG RC4_CHAR",
++        asm_arch         => 'aarch64',
++        perlasm_scheme   => 'linux64',
++    },
++);
+--- a/openssl-3.5.10/crypto/armcap.c
++++ b/openssl-3.5.10/crypto/armcap.c
 @@ -253,6 +253,10 @@
- # if !defined(__APPLE__) && !defined(OSSL_IMPLEMENT_GETAUXVAL)
+ #if !defined(__APPLE__) && !defined(OSSL_IMPLEMENT_GETAUXVAL)
      struct sigaction ill_oact, ill_act;
      sigset_t oset;
-+#  if defined(__HAIKU__)
-+    /* Haiku arm64 reports undefined instructions as SIGBUS, not SIGILL. */
++# if defined(__HAIKU__)
++    /* Haiku arm64 reported undefined instructions as SIGBUS, not SIGILL. */
 +    struct sigaction bus_oact;
-+#  endif
- # endif
++# endif
+ #endif
      static int trigger = 0;
  
-@@ -370,6 +374,9 @@
+@@ -367,6 +371,9 @@
  
      sigprocmask(SIG_SETMASK, &ill_act.sa_mask, &oset);
      sigaction(SIGILL, &ill_act, &ill_oact);
@@ -21,7 +32,7 @@
  
      OPENSSL_armcap_P |= arm_probe_for(_armv7_neon_probe, ARMV7_NEON);
  
-@@ -403,6 +410,9 @@
+@@ -400,6 +407,9 @@
       */
  
      sigaction(SIGILL, &ill_oact, NULL);
@@ -30,9 +41,9 @@
 +#  endif
      sigprocmask(SIG_SETMASK, &oset, NULL);
  
- # endif /* __APPLE__, OSSL_IMPLEMENT_GETAUXVAL */
---- a/openssl-3.3.2/os-dep/haiku.h
-+++ b/openssl-3.3.2/os-dep/haiku.h
+ #endif /* __APPLE__, OSSL_IMPLEMENT_GETAUXVAL */
+--- a/openssl-3.5.10/os-dep/haiku.h
++++ b/openssl-3.5.10/os-dep/haiku.h
 @@ -7,5 +7,7 @@
   * https://www.openssl.org/source/license.html
   */
@@ -41,18 +52,11 @@
  #include <sys/select.h>
  #include <sys/time.h>
 +#endif
---- a/curl-8.10.1/lib/cf-socket.c
-+++ b/curl-8.10.1/lib/cf-socket.c
-@@ -24,6 +24,12 @@
- 
- #include "curl_setup.h"
- 
-+#ifdef __HAIKU__
-+/* Haiku accepts SOCK_NONBLOCK in socket() and reports O_NONBLOCK, but the
-+   socket still blocks in connect() and recv(); use fcntl() instead. */
-+#undef SOCK_NONBLOCK
-+#endif
-+
- #ifdef HAVE_NETINET_IN_H
- #include <netinet/in.h> /* <netinet/tcp.h> may need it */
- #endif
+--- a/curl-8.24.0/lib/curl_setup.h
++++ b/curl-8.24.0/lib/curl_setup.h
+@@ -1649,3 +1649,4 @@
+ /* NetBSD before 6.1 did not set SS_NBIO for SOCK_NONBLOCK. */
+-#if defined(SOCK_NONBLOCK) && \
++/* Older Haiku kernels require fcntl to make sockets nonblocking. */
++#if defined(SOCK_NONBLOCK) && !defined(__HAIKU__) && \
+   (!defined(__NetBSD__) || (__NetBSD_Version__ >= 601000000))
