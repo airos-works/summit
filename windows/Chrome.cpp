@@ -311,11 +311,11 @@ void Window::menu(unsigned kind)
         unsigned engine = SearchProvider;
         for (const auto& item : SearchEngines())
             add(engines, engine++, wide(item.name).c_str(), true, profile.searchEngine == item.id);
-        auto blocker = submenu(L"Block ads and &trackers");
+        auto blocker = submenu(L"Bloc&k ads and trackers");
         add(blocker, BlockOff, L"Off in regular windows", true, profile.contentBlocking == "off");
         add(blocker, BlockStandard, L"Standard", true, profile.contentBlocking == "standard");
         add(blocker, BlockAggressive, L"Aggressive", true, profile.contentBlocking == "aggressive");
-        auto compatibility = submenu(L"Compatibility (user agent)");
+        auto compatibility = submenu(L"&Compatibility (user agent)");
         unsigned agent = AgentProvider;
         for (const auto& item : UserAgentPresets())
             add(compatibility, agent++, wide(item.name).c_str(), true, profile.userAgent == item.id);
