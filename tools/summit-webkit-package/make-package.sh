@@ -5,7 +5,7 @@
 #
 # The package installs the engine for programs other than Summit (Aurora and
 # the Electron apps built on it) under /boot/system/lib/summit-webkit:
-#   WebProcess, NetworkProcess     the engine's processes
+#   WebProcess, NetworkProcess and GPUProcess when the bundle includes it
 #   lib/                           libWebKit, libJavaScriptCore, ICU, libzip
 #   mesa/lib, mesa/egl_vendor.d    a Mesa with EGL (stock Haiku's has none);
 #                                  the process launcher points the engine's
@@ -24,6 +24,7 @@ mkdir -p "$E/lib" "$E/mesa/lib" "$E/mesa/egl_vendor.d" "$S/develop/headers/summi
     "$S/documentation/packages/summit_webkit"
 cp -a "$B/lib/." "$E/lib/"
 cp -a "$B/WebProcess" "$B/NetworkProcess" "$E/"
+if test -x "$B/GPUProcess"; then cp -a "$B/GPUProcess" "$E/"; fi
 for l in libEGL libEGL_mesa libGLESv2 libGLdispatch libGL libOpenGL; do
     cp -a "$M/lib/$l".so* "$E/mesa/lib/"
 done
@@ -46,7 +47,7 @@ cp "$B/build-manifest.json" "$S/documentation/packages/summit_webkit/"
 # Requirements: every library the package's programs and libraries need that
 # the package does not carry itself. Haiku's own libraries come with haiku.
 own=$(cd "$E" && find . -name '*.so*' | sed 's|.*/||')
-needed=$(find "$E" -type f \( -name '*.so*' -o -name WebProcess -o -name NetworkProcess \) -exec readelf -d {} \; 2>/dev/null \
+needed=$(find "$E" -type f \( -name '*.so*' -o -name WebProcess -o -name NetworkProcess -o -name GPUProcess \) -exec readelf -d {} \; 2>/dev/null \
     | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort -u)
 requires=""
 # Stock Haiku advertises lib:libssl = 3 even for OpenSSL 3.5. Its package

@@ -81,6 +81,13 @@ def require_idle():
         raise RuntimeError('An engine or ICU build is active in the VM: ' + active[0].strip())
 
 
+def engine_processes(configuration):
+    processes = ['WebProcess', 'NetworkProcess']
+    if configuration.get('ENABLE_GPU_PROCESS') == 'ON':
+        processes.append('GPUProcess')
+    return processes
+
+
 def engine_inputs(inputs):
     require_idle()
     manifest = SOURCE / '.summit-source-manifest.json'
@@ -99,18 +106,19 @@ def engine_inputs(inputs):
     for name, relative in inputs['public_headers'].items():
         if digest(SOURCE / 'Source/WebKit' / relative) != inputs['sha256']['include/WebKit/' + name]:
             raise RuntimeError(f'Public header {name} differs from the engine source')
-    missing = [name for name in ['bin/WebProcess', 'bin/NetworkProcess', 'lib/libWebKit.so']
+    processes = engine_processes(cache)
+    missing = [name for name in ['bin/' + process for process in processes] + ['lib/libWebKit.so']
                if not (ENGINE / name).is_file()]
     if missing:
         raise RuntimeError('Modern engine is not fully linked; missing: ' + ', '.join(missing))
     # A matching source manifest alone does not prove these executables were rebuilt.
-    dry_run = run(['ninja', '-C', ENGINE, '-n', 'WebProcess', 'NetworkProcess'])
+    dry_run = run(['ninja', '-C', ENGINE, '-n', *processes])
     work = [line for line in dry_run.splitlines()
             if line and not line.startswith('ninja: Entering directory') and line != 'ninja: no work to do.']
     if work or 'ninja: no work to do.' not in dry_run:
-        raise RuntimeError('Complete both modern process targets before freezing: ' + '\n'.join(work[:10]))
+        raise RuntimeError('Complete the modern process targets before freezing: ' + '\n'.join(work[:10]))
     paths = [manifest, cache_path, ENGINE / 'build.ninja', ENGINE / '.ninja_log']
-    paths += [ENGINE / 'bin/WebProcess', ENGINE / 'bin/NetworkProcess']
+    paths += [ENGINE / 'bin' / name for name in processes]
     paths += [(ENGINE / 'lib' / name).resolve(strict=True)
               for name in ['libWebKit.so', 'libJavaScriptCore.so']]
     paths += [(ICU / 'lib' / name).resolve(strict=True)
@@ -164,7 +172,7 @@ def engine_inputs(inputs):
     for key in ('USE_MIMALLOC', 'USE_SYSTEM_MALLOC', 'USE_SKIA',
                 'USE_HAIKU_GL_COMPOSITING', 'ENABLE_ASYNC_SCROLLING', 'CMAKE_CXX_FLAGS',
                 'ENABLE_MEDIA_SOURCE', 'ENABLE_FULLSCREEN_API', 'ENABLE_CANVAS_HIT_REGIONS', 'ENABLE_OFFSCREEN_CANVAS',
-                'ENABLE_OFFSCREEN_CANVAS_IN_WORKERS', 'ENABLE_WEBGL', 'USE_JPEGXL', 'USE_HEIF', 'USE_JPEGXR'):
+                'ENABLE_OFFSCREEN_CANVAS_IN_WORKERS', 'ENABLE_WEBGL', 'ENABLE_GPU_PROCESS', 'USE_JPEGXL', 'USE_HEIF', 'USE_JPEGXR'):
         configuration[key] = cache.get(key)
     return configuration, paths
 
@@ -219,8 +227,8 @@ def freeze(work, inputs, commands, before, configuration, build, executable_name
             # JPEG XR glue), with both link-time aliases and runtime SONAMEs.
             libraries += [library(path.name, IMAGE_CODECS / 'lib')
                           for path in sorted((IMAGE_CODECS / 'lib').glob('*.so'))]
-        files = {executable_name: work / executable_name, 'WebProcess': ENGINE / 'bin/WebProcess',
-                 'NetworkProcess': ENGINE / 'bin/NetworkProcess'}
+        files = {executable_name: work / executable_name}
+        files.update({name: ENGINE / 'bin' / name for name in engine_processes(configuration)})
         files.update({'lib/' + source.name: source for _, _, source in libraries})
         if browser:
             files.update({'lib/' + name: (SYSTEM_LIBRARIES / name).resolve(strict=True) for name in TEXT_LIBRARIES})
@@ -340,7 +348,7 @@ def freeze(work, inputs, commands, before, configuration, build, executable_name
              if browser else
              'Summit modern WebKit native preview for Haiku/KunanyiOS.\n'
              'Run ./run-preview.sh [URL], or --smoke with tools/serve-fixtures.py on the host.\n') +
-            'WebProcess and NetworkProcess are resolved beside the app executable.\n'
+            'The engine processes are resolved beside the app executable.\n'
             'Private WebKit, JavaScriptCore and ICU libraries are in lib with relative runtime paths.\n'
             + ('Scintilla and Lexilla, which the developer tools show text with, are copies of the\n'
                'system\'s libraries; their license is in licenses/Scintilla.\n' if browser else '')

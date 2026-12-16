@@ -26,6 +26,9 @@ SUMMIT_ENGINE_TARGET=${1:-all}
 # stable one: SUMMIT_ENGINE_BUILD_NAME=ModernGL SUMMIT_ENGINE_CMAKE_EXTRA="-DUSE_MIMALLOC=ON ...".
 SUMMIT_ENGINE_BUILD_NAME=${SUMMIT_ENGINE_BUILD_NAME:-Modern}
 SUMMIT_ENGINE_CMAKE_EXTRA=${SUMMIT_ENGINE_CMAKE_EXTRA:-}
+if [[ $SUMMIT_ENGINE_TARGET == GPUProcess && " $SUMMIT_ENGINE_CMAKE_EXTRA " != *" -DENABLE_GPU_PROCESS="* ]]; then
+    SUMMIT_ENGINE_CMAKE_EXTRA+=" -DENABLE_GPU_PROCESS=ON"
+fi
 # CMake preserves old OFF cache entries even when port defaults change. Migrate
 # existing modern builds too; explicit feature overrides still take precedence.
 if [[ $SUMMIT_ENGINE_MODE != legacy ]]; then
@@ -71,9 +74,9 @@ if [[ ! $SUMMIT_WEBKIT_JOBS =~ ^[1-9][0-9]?$ ]] || (( SUMMIT_WEBKIT_JOBS > 64 ))
 fi
 case "$SUMMIT_ENGINE_MODE:$SUMMIT_ENGINE_TARGET" in
     legacy:all|legacy:JavaScriptCore|legacy:jsc|legacy:WebCore|legacy:WebKitLegacy) ;;
-    modern:all|modern:JavaScriptCore|modern:jsc|modern:WebCore|modern:WebKit|modern:WebProcess|modern:NetworkProcess) ;;
-    extensions:all|extensions:JavaScriptCore|extensions:jsc|extensions:WebCore|extensions:WebKit|extensions:WebProcess|extensions:NetworkProcess|extensions:Skia) ;;
-    *) echo 'Usage: build-webkit-in-vm.sh [--modern|--modern-extensions] [all|JavaScriptCore|jsc|WebCore|WebKitLegacy|WebKit|WebProcess|NetworkProcess|Skia]' >&2; exit 2 ;;
+    modern:all|modern:JavaScriptCore|modern:jsc|modern:WebCore|modern:WebKit|modern:WebProcess|modern:NetworkProcess|modern:GPUProcess) ;;
+    extensions:all|extensions:JavaScriptCore|extensions:jsc|extensions:WebCore|extensions:WebKit|extensions:WebProcess|extensions:NetworkProcess|extensions:GPUProcess|extensions:Skia) ;;
+    *) echo 'Usage: build-webkit-in-vm.sh [--modern|--modern-extensions] [all|JavaScriptCore|jsc|WebCore|WebKitLegacy|WebKit|WebProcess|NetworkProcess|GPUProcess|Skia]' >&2; exit 2 ;;
 esac
 if (( $# > 1 )); then
     echo 'Only one engine target can be selected.' >&2

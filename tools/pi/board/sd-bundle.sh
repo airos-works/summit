@@ -14,6 +14,7 @@ else
   for f in "$@"; do cp $src/$f $dst/$f || exit 1; done
 fi
 chmod 755 $dst/Summit $dst/WebProcess $dst/NetworkProcess
+if [ -f "$dst/GPUProcess" ]; then chmod 755 "$dst/GPUProcess"; fi
 ln -sf libWebKit.so.1 $dst/lib/libWebKit.so
 sync
 echo "$dst ready"
