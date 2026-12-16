@@ -133,6 +133,12 @@ inline constexpr const char* kBackgroundUserAgent = "Mozilla/5.0 (Macintosh; Int
 void SetCurlHook(CurlHook);
 void ApplyToCurl(void* curl, const std::string& url);
 
+// Lists, store requests and browser updates can require a separate route
+// (#417). A failed setup cancels the transfer, including any mirror fallback.
+using UpdateCurlHook = bool (*)(void* curl);
+void SetUpdateCurlHook(UpdateCurlHook);
+bool ApplyToUpdateCurl(void* curl, const std::string& url);
+
 nlohmann::json ToJSON(const NetworkChoices&);
 NetworkChoices FromJSON(const nlohmann::json&);
 

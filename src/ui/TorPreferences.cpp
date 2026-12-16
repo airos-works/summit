@@ -67,6 +67,8 @@ TorPreferences::TorPreferences(BMessenger owner)
     fCustomStatus = new BStringView("tor-custom-status", "");
     fCustomStatus->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fOnion = new BCheckBox("tor-open-onion", "Open sites' .onion addresses automatically in Tor windows", new BMessage(kOnionChanged));
+    fUpdates = new BCheckBox("tor-updates", "Use Tor for lists, updates and extension downloads", new BMessage(kOnionChanged));
+    fUpdates->SetEnabled(false);
     fStatus = new BStringView("tor-status", "Tor is not running: it starts with the first Tor window.");
     fInstall = new BButton("tor-install", "Install the Tor Component", new BMessage(kInstall));
     fInstall->Hide();
@@ -87,6 +89,9 @@ TorPreferences::TorPreferences(BMessenger owner)
         .End()
         .Add(fOnion)
         .Add(hint("tor-onion-hint", "Otherwise the address field offers a site's onion address (Onion-Location) when it has one."))
+        .Add(fUpdates)
+        .Add(hint("tor-updates-hint", "Keeps Tor running while Summit is open. These requests use Tor even with a profile proxy. "
+            "If Tor cannot connect, lists and updates wait."))
         .AddGroup(B_HORIZONTAL, 8)
             .Add(fStatus)
             .AddGlue()
@@ -100,6 +105,7 @@ void TorPreferences::AttachedToWindow()
     fBridges->Menu()->SetTargetForItems(this);
     fUseCustom->SetTarget(this);
     fOnion->SetTarget(this);
+    fUpdates->SetTarget(this);
     fInstall->SetTarget(this);
     // The settings and tor's state, from the application.
     BMessage request(kTorPageAction);
@@ -124,6 +130,7 @@ void TorPreferences::Send()
     settings.bridges = fChoice;
     settings.customBridges = fCustomText;
     settings.openOnionAutomatically = fOnion->Value() == B_CONTROL_ON;
+    settings.updatesThroughTor = fUpdates->Value() == B_CONTROL_ON;
     BMessage changed(kPreferencesChanged);
     changed.AddString("tor_settings", tor::ToJSON(settings).dump().c_str());
     fOwner.SendMessage(&changed);
@@ -173,11 +180,13 @@ void TorPreferences::ShowTorState(const nlohmann::json& state)
             item->SetMarked(item->Message() && fChoice == item->Message()->GetString("id", ""));
         if (std::string(fCustom->Text()) != fCustomText) fCustom->SetText(fCustomText.c_str());
         fOnion->SetValue(chosen.openOnionAutomatically ? B_CONTROL_ON : B_CONTROL_OFF);
+        fUpdates->SetValue(chosen.updatesThroughTor ? B_CONTROL_ON : B_CONTROL_OFF);
         CheckCustom();
     }
     const auto phase = state.value("phase", std::string("stopped"));
     const auto installing = state.value("installing", std::string());
     const bool installed = state.value("installed", true);
+    fUpdates->SetEnabled(installed || fUpdates->Value() == B_CONTROL_ON);
     std::string text;
     if (!installing.empty()) text = installing;
     else if (!installed || state.value("missing", false))

@@ -327,6 +327,7 @@ void Window::menu(unsigned kind)
         }
         add(settings, RestoreSession, L"Restore tabs on startup", true, profile.restoreSession);
         add(settings, AutoUpdate, L"Automatically install updates", true, profile.checkForUpdates);
+        add(settings, OwnConnections, L"Summit’s own &connections…");
         add(settings, DefaultBrowser, L"Choose default browser…");
         add(root, CheckUpdates, L"Check for &updates…");
         add(root, About, L"&About Summit");

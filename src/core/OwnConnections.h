@@ -48,8 +48,12 @@ inline constexpr std::array kOwnConnections {
         "as each feed is set to (hourly by default)", "Unfollow the feed (Bookmarks › Show Feeds)" },
     OwnConnection { "Secure DNS", "the provider chosen in Network",
         "for the names Summit looks up", "Network › Secure DNS" },
+    OwnConnection { "Proxy time zone", "vpn-api.proton.me through the selected proxy",
+        "only when you choose Check with Proton", "Network › Proxy" },
+    OwnConnection { "Sync", "the storage provider you connect to your vault",
+        "while sync is connected", "Disconnect in Sync" },
     OwnConnection { "Tor", "the Tor network",
-        "only while a Tor window is open", "Privacy › Tor" },
+        "while a Tor window is open or Tor is enabled for updates", "Privacy › Tor" },
 };
 
 } // namespace summit

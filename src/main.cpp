@@ -399,6 +399,10 @@ public:
             if (!std::filesystem::exists(helper, error)) helper = resources / "summit-rclone";
             fShared->StartSync(helper, std::move(stores));
         }
+        // Install the route before any subscription worker can run. No
+        // direct fallback, even while Tor is starting or missing (#417).
+        fUpdatesThroughTor = TorSettings().updatesThroughTor;
+        if (fUpdatesThroughTor) StartTor();
         // Fraudulent and malicious website warnings (#150): the block lists
         // check navigations from the first page on.
         summit::SafeBrowsingService::Shared().Start(fProfile / "SafeBrowsing");
@@ -977,7 +981,7 @@ public:
                     [](const WindowRecord& window) { return window.privateBrowsing && !window.tor; }))
                 EndPrivateSession();
 #if SUMMIT_MODERN_WEBKIT
-            // The last Tor window ends the Tor session and stops tor (#330).
+            // The last Tor window ends the browsing session (#330).
             if (torWindow && std::none_of(fWindows.begin(), fWindows.end(), [](const WindowRecord& window) { return window.tor; }))
                 EndTorSession();
 #endif
@@ -1105,8 +1109,7 @@ public:
             return;
         }
 #if SUMMIT_MODERN_WEBKIT
-        // Preferences › Privacy › Tor (#330-#332): saved, and tor restarts
-        // with them while Tor windows are open.
+        // Reconnect after a change of bridges (#330-#332, #417).
         if (message->what == summit::kPreferencesChanged && message->HasString("tor_settings")) {
             auto json = nlohmann::json::parse(message->GetString("tor_settings", "{}"), nullptr, false);
             if (!json.is_object()) return;
@@ -1114,8 +1117,14 @@ public:
             const auto settings = summit::tor::FromJSON(json);
             SaveTorSettings(settings);
             const bool connection = before.bridges != settings.bridges || before.customBridges != settings.customBridges;
-            if (connection && HasTorWindows()) StartTor();
-            else ForwardTorState();
+            fUpdatesThroughTor = settings.updatesThroughTor;
+            if (!fUpdatesThroughTor) summit::SetAppUpdateTor(false);
+            if (HasTorWindows() || fUpdatesThroughTor) {
+                if (connection || !fTor || (fUpdatesThroughTor && !before.updatesThroughTor && !HasTorWindows()))
+                    StartTor();
+                else GiveUpdateNetworkSettings();
+            } else if (fTor) fTor->Stop();
+            ForwardTorState();
             return;
         }
 #endif
@@ -1365,7 +1374,7 @@ public:
         if (message->what == summit::kTorStateChanged) { TorStateReceived(*message); return; }
         if (message->what == summit::kTorPageAction) {
             const std::string action = message->GetString("action", "");
-            if (action == "retry" && HasTorWindows()) StartTor();
+            if (action == "retry" && (HasTorWindows() || fUpdatesThroughTor)) StartTor();
             else if (action == "state") ForwardTorState();
             else if (action == "install" && fTorInstalling.empty()) {
                 fTorInstalling = "Starting…";
@@ -1383,7 +1392,7 @@ public:
         if (message->what == summit::kTorInstallDone) {
             fTorInstalling.clear();
             fTorInstallError = message->GetString("error", "");
-            if (fTorInstallError.empty() && HasTorWindows()) StartTor();
+            if (fTorInstallError.empty() && (HasTorWindows() || fUpdatesThroughTor)) StartTor();
             else ForwardTorState();
             return;
         }
@@ -1965,6 +1974,10 @@ public:
                 return false;
             }
             SaveBounces();
+            if (fUpdatesThroughTor) {
+                summit::SetAppUpdateTor(true); // Wake workers before joining them.
+                if (fTor) fTor->Stop();
+            }
             summit::LinkPrivacyService::Shared().Stop();
             fForgettingRunner.reset();
             be_roster->StopWatching(BMessenger(this));
@@ -2443,15 +2456,24 @@ private:
         }
         std::rename(temporary.c_str(), TorSettingsPath().c_str());
     }
+    void GiveUpdateNetworkSettings()
+    {
+        if (!fUpdatesThroughTor || !fTor) return;
+        using Phase = summit::TorService::Phase;
+        const auto state = fTor->Current();
+        summit::SetAppUpdateTor(true, state.phase == Phase::Ready ? state.socksPort : 0,
+            state.phase == Phase::Starting || state.phase == Phase::Connecting);
+    }
     void StartTor()
     {
+        if (fUpdatesThroughTor) summit::SetAppUpdateTor(true, 0, true);
         if (!fTor) fTor = std::make_unique<summit::TorService>(fProfile, BMessenger(this));
         fTor->Start(TorSettings());
         GiveTorNetworkSettings();
     }
     void EndTorSession()
     {
-        if (fTor) fTor->Stop();
+        if (fTor && !fUpdatesThroughTor) fTor->Stop();
         fShared->ClearTorSession();
         if (!fTorContext) return;
         // Its cookies, cache and storage were only in memory.
@@ -2492,6 +2514,7 @@ private:
     }
     void TorStateReceived(const BMessage&)
     {
+        GiveUpdateNetworkSettings();
         // The engine uses tor's port before any window loads again.
         GiveTorNetworkSettings();
         ForwardTorState();
@@ -5115,6 +5138,7 @@ private:
     // installation (what it does now, its error).
     std::shared_ptr<BWebKitContext> fTorContext;
     std::unique_ptr<summit::TorService> fTor;
+    bool fUpdatesThroughTor = false;
     std::string fTorSecret;
     std::map<std::string, int> fTorGenerations;
     int fTorCircuitCounter = 0;

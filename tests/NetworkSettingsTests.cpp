@@ -16,6 +16,18 @@ void Expect(bool condition, const std::string& what)
 
 int main()
 {
+    int used = 0;
+    SetCurlHook([](void* value, const char*) { ++*static_cast<int*>(value); });
+    Expect(ApplyToUpdateCurl(&used, "https://example.org/") && used == 1, "default route for updates");
+    SetUpdateCurlHook([](void*) { return false; });
+    Expect(!ApplyToUpdateCurl(&used, "https://example.org/") && used == 1, "no fallback when Tor is unavailable");
+    ApplyToCurl(&used, "https://example.org/");
+    Expect(used == 2, "other requests keep the profile route");
+    SetUpdateCurlHook([](void*) { return true; });
+    Expect(ApplyToUpdateCurl(&used, "https://example.org/") && used == 2, "separate update route");
+    SetUpdateCurlHook(nullptr);
+    SetCurlHook(nullptr);
+
     Expect(ExitTimeZone(" NL ") == "Europe/Amsterdam", "VPN country");
     Expect(ExitTimeZone("au") == "Australia/Sydney", "country default without coordinates");
     Expect(ExitTimeZone("au", ExitCoordinates { -31.95, 115.86 }) == "Australia/Perth", "Western Australia");

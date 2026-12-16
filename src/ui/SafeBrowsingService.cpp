@@ -108,11 +108,14 @@ Download Fetch(const std::string& url, const std::string& etag, const std::strin
     auto* handle = curl.get();
     const char* protocols = plainHTTP ? "http,https" : "https";
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    summit::network::ApplyToCurl(handle, url);
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
     curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
+    if (!summit::network::ApplyToUpdateCurl(handle, url)) {
+        error = "Waiting for Tor to connect.";
+        return download;
+    }
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 20L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 256L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 60L);

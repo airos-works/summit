@@ -5,6 +5,8 @@
 #include <WebKit/WebKitContext.h>
 #endif
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -17,6 +19,32 @@ namespace {
 std::mutex gMutex;
 network::NetworkChoices gChoices;
 network::ResolvedDNS gDNS;
+std::condition_variable gUpdateReady;
+uint16_t gUpdatePort = 0;
+std::chrono::steady_clock::time_point gBootstrapDeadline;
+
+bool ApplyTorToUpdate(void* handle)
+{
+    // Only download workers wait here. Share one bootstrap deadline
+    // between all subscriptions and wake them on failure or shutdown.
+    std::unique_lock lock(gMutex);
+    while (!gUpdatePort && std::chrono::steady_clock::now() < gBootstrapDeadline) {
+        const auto deadline = gBootstrapDeadline;
+        gUpdateReady.wait_until(lock, deadline);
+    }
+    if (!gUpdatePort) return false;
+    auto proxy = "socks5h://127.0.0.1:" + std::to_string(gUpdatePort);
+    lock.unlock();
+    auto* curl = static_cast<CURL*>(handle);
+    // IsolateSOCKSAuth gives this traffic its own circuit, separate from
+    // any Tor tab. Tor resolves the names, including redirect targets.
+    return curl_easy_setopt(curl, CURLOPT_PROXY, proxy.c_str()) == CURLE_OK
+        && curl_easy_setopt(curl, CURLOPT_NOPROXY, "") == CURLE_OK
+        && curl_easy_setopt(curl, CURLOPT_PROXYUSERNAME, "summit-updates") == CURLE_OK
+        && curl_easy_setopt(curl, CURLOPT_PROXYPASSWORD, "updates") == CURLE_OK
+        && curl_easy_setopt(curl, CURLOPT_USERAGENT, network::kBackgroundUserAgent) == CURLE_OK
+        && curl_easy_setopt(curl, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2)) == CURLE_OK;
+}
 
 void Apply(void* handle, const char* url)
 {
@@ -75,6 +103,19 @@ void Apply(void* handle, const char* url)
         }
     }
 }
+}
+
+void SetAppUpdateTor(bool enabled, uint16_t port, bool connecting)
+{
+    {
+        std::lock_guard lock(gMutex);
+        gUpdatePort = enabled ? port : 0;
+        if (!enabled || !connecting) gBootstrapDeadline = {};
+        else if (gBootstrapDeadline == std::chrono::steady_clock::time_point())
+            gBootstrapDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        network::SetUpdateCurlHook(enabled ? ApplyTorToUpdate : nullptr);
+    }
+    gUpdateReady.notify_all();
 }
 
 void SetAppNetwork(const network::NetworkChoices& choices, const std::vector<std::string>& systemNameServers)

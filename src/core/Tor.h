@@ -78,6 +78,9 @@ struct Settings {
     // A site's Onion-Location opens its onion address in a Tor window
     // without asking (off: the address field offers it).
     bool openOnionAutomatically = false;
+    // On air/OS this keeps the installed component running for checks
+    // even after the last Tor window closes.
+    bool updatesThroughTor = false;
     bool operator==(const Settings&) const = default;
 };
 nlohmann::json ToJSON(const Settings&);

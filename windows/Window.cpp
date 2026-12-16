@@ -458,6 +458,17 @@ void Window::command(unsigned id)
         break;
     case RestoreSession: profile.restoreSession = !profile.restoreSession; app.schedule(); break;
     case AutoUpdate: profile.checkForUpdates = !profile.checkForUpdates; app.schedule(); break;
+    case OwnConnections:
+        MessageBoxW(hwnd,
+            L"Summit checks github.com for signed updates once a day while a regular window is open. "
+            L"Turn off Automatically install updates in Settings to stop these checks.\n\n"
+            L"Filter lists refresh on each list’s schedule. Summit gets signed lists from github.com. "
+            L"Publishers supply lists without a hosted copy and fallback downloads. "
+            L"Choose Block ads and trackers → Off in regular windows. Private windows still use protection.\n\n"
+            L"If you connect a Sync vault, Summit checks the storage provider you chose for encrypted changes. "
+            L"Disconnect the vault in Settings → Summit Sync to stop.",
+            L"Summit’s own connections", MB_ICONINFORMATION);
+        break;
     case CheckUpdates: update(hwnd, false); break;
     case DefaultBrowser: ShellExecuteW(hwnd, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); break;
     case Inspect: if (page) WKInspectorShow(WKPageGetInspector(page)); break;

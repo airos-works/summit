@@ -270,7 +270,8 @@ std::optional<BuiltInBridges> ParseBuiltInBridges(std::string_view json, std::st
 nlohmann::json ToJSON(const Settings& settings)
 {
     return { { "bridges", settings.bridges }, { "customBridges", settings.customBridges },
-        { "openOnionAutomatically", settings.openOnionAutomatically } };
+        { "openOnionAutomatically", settings.openOnionAutomatically },
+        { "updatesThroughTor", settings.updatesThroughTor } };
 }
 
 Settings FromJSON(const nlohmann::json& json)
@@ -286,6 +287,8 @@ Settings FromJSON(const nlohmann::json& json)
     if (auto it = json.find("customBridges"); it != json.end() && it->is_string()) settings.customBridges = it->get<std::string>();
     if (auto it = json.find("openOnionAutomatically"); it != json.end() && it->is_boolean())
         settings.openOnionAutomatically = it->get<bool>();
+    if (auto it = json.find("updatesThroughTor"); it != json.end() && it->is_boolean())
+        settings.updatesThroughTor = it->get<bool>();
     return settings;
 }
 

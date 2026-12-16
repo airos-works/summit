@@ -33,6 +33,10 @@ updates…** to see progress and the result of a manual check. Choosing
 finish silently. **Settings → Automatically install updates** controls
 background checks.
 
+**Settings → Summit’s own connections** lists the destinations and controls
+for browser updates, filter lists and Sync. Automatic requests for updates
+and lists use Summit’s shared generic user agent (#417).
+
 The separate update process checks the
 minisign signature, compares all four version numbers, downloads a newer
 installer over HTTPS and verifies its SHA-256 on disk. Setup activates the

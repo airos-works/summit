@@ -229,6 +229,7 @@ std::string EngineSettingsJSON(const NetworkChoices& choices, const std::vector<
 
 namespace {
 std::atomic<CurlHook> gCurlHook { nullptr };
+std::atomic<UpdateCurlHook> gUpdateCurlHook { nullptr };
 }
 
 void SetCurlHook(CurlHook hook)
@@ -239,6 +240,19 @@ void SetCurlHook(CurlHook hook)
 void ApplyToCurl(void* curl, const std::string& url)
 {
     if (auto hook = gCurlHook.load(); hook && curl) hook(curl, url.c_str());
+}
+
+void SetUpdateCurlHook(UpdateCurlHook hook)
+{
+    gUpdateCurlHook.store(hook);
+}
+
+bool ApplyToUpdateCurl(void* curl, const std::string& url)
+{
+    if (!curl) return false;
+    if (auto hook = gUpdateCurlHook.load()) return hook(curl);
+    ApplyToCurl(curl, url);
+    return true;
 }
 
 namespace {

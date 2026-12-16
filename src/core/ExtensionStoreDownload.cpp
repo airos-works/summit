@@ -52,16 +52,15 @@ void Get(const std::string& url, Transfer& transfer)
     if (!curl) throw std::runtime_error("Could not start the extension download.");
     auto* handle = curl.get();
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    summit::network::ApplyToCurl(handle, url);
-    // Store downloads and update checks are Summit's own requests (#417):
-    // the same generic user agent and TLS 1.2 at least, on every port (the
-    // hook above sets them on air/OS only).
+    // Store downloads and update checks are Summit's own requests (#417).
     curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
     curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 8L);
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
     curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    if (!summit::network::ApplyToUpdateCurl(handle, url))
+        throw std::runtime_error("Waiting for Tor to connect.");
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(handle, CURLOPT_TIMEOUT, 180L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1024L);

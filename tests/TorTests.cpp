@@ -71,6 +71,7 @@ int main()
     Expect(FromJSON(ToJSON(settings)) == settings, "settings round trip");
     settings.bridges = "snowflake";
     settings.openOnionAutomatically = true;
+    settings.updatesThroughTor = true;
     Expect(FromJSON(ToJSON(settings)) == settings, "settings round trip 2");
     Expect(FromJSON({ { "bridges", "teleport" } }).bridges == "none", "unknown bridge choice");
     Expect(DescribeConnection(Settings {}, nullptr) == "the public Tor network", "describe none");

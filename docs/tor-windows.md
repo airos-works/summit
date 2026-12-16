@@ -63,7 +63,8 @@ Android has Tor tabs (#357) and Linux has Tor windows (#556): both are described
 
 Summit never uses or disturbs a tor of the system. It starts its own from
 the `summit_tor` package (`lib/summit-tor/tor`; `SUMMIT_TOR_DIR` names
-another folder) when the first Tor window opens:
+another folder) when the first Tor window opens or when the air/OS user
+chooses Tor for updates (#417).
 
 - data directory `<profile>/Tor/Data` (0700), a torrc Summit writes there;
 - `SocksPort 127.0.0.1:auto IsolateSOCKSAuth` and `ControlPort
@@ -77,8 +78,25 @@ another folder) when the first Tor window opens:
 
 It follows bootstrap with `SETEVENTS STATUS_CLIENT` and `GETINFO
 status/bootstrap-phase`, and gives up after 60 s without progress following
-a warning, or 180 s in all. The last Tor window closing stops tor (its owning control connection
-closed, SIGTERM, SIGKILL after 2 s) and releases the session.
+a warning, or 180 s in all. Closing the last Tor window releases the browsing
+session. By default it also stops tor (its owning control connection closes,
+then SIGTERM and SIGKILL after 2 s if needed).
+
+### Tor for updates on air/OS
+
+After installing the component, choose **Preferences › Privacy › Tor › Use
+Tor for lists, updates and extension downloads**. The component starts with
+Summit and stays running until you quit or turn the option off and close
+all Tor windows. The setting is off by default.
+
+This choice routes list downloads, store requests, browser update checks
+and packages through the component’s SOCKS port, even with a profile proxy.
+Tor looks up the names. The update requests have their own SOCKS identity
+for circuit isolation from tabs. Pages, feeds and other requests keep
+their usual settings. Update workers can wait up to a minute for Tor to
+connect. Without Tor they report a failure and keep existing lists. A
+fallback to the publisher still requires Tor. If you remove the component,
+turn the option off before using the built-in component installer again.
 
 ### The session (`main.cpp` TorContext, engine)
 

@@ -340,11 +340,14 @@ void Fetch(const std::string& url, bool api, Transfer& transfer)
     // A test server named by SUMMIT_UPDATE_API may be plain HTTP; GitHub never is.
     const char* protocols = std::getenv("SUMMIT_UPDATE_API") ? "http,https" : "https";
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    summit::network::ApplyToCurl(handle, url);
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 8L);
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
     curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
+    if (!summit::network::ApplyToUpdateCurl(handle, url)) {
+        response.error = "Tor is unavailable. Check the connection in Preferences › Privacy › Tor.";
+        return;
+    }
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 20L);
     if (api) curl_easy_setopt(handle, CURLOPT_TIMEOUT, 60L);
     // A download may take a while on a slow line, but not stall.

@@ -35,6 +35,7 @@ private:
     BButton* fUseCustom = nullptr;
     BStringView* fCustomStatus = nullptr;
     BCheckBox* fOnion = nullptr;
+    BCheckBox* fUpdates = nullptr;
     BStringView* fStatus = nullptr;
     BButton* fInstall = nullptr;
     std::string fChoice = "none";

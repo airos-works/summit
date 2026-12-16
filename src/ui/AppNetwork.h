@@ -9,6 +9,9 @@
 #include <vector>
 
 namespace summit {
+// A zero port with the option enabled means no transfer can leave yet.
+void SetAppUpdateTor(bool enabled, uint16_t port = 0, bool connecting = false);
+
 // Sets the settings that the next requests use and installs the hook. Any thread.
 void SetAppNetwork(const network::NetworkChoices&, const std::vector<std::string>& systemNameServers);
 // The system's name servers (resolv.conf), for automatic secure DNS.

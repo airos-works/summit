@@ -34,6 +34,8 @@ inline const std::vector<summit::OwnConnection>& OwnConnections()
                                          "answers, with its own provider";
             } else if (name == "Feeds") {
                 connection.control = "Unfollow the feed (Feeds in the main menu)";
+            } else if (name == "Tor") {
+                connection.when = "only while a Tor window is open";
             }
             connections.push_back(connection);
         }
