@@ -129271,7 +129271,7 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..6fc521ca97e2acef7ffd17413ea6f1b7
      auto* responseHeaders = soup_message_get_response_headers(soupMessage);
      updateFromSoupMessageHeaders(responseHeaders);
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ce4621f8f1a4474b481ef41738c7d9bd957fc530 100644
+index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ef807be271856cd7a02f9dc9bdadb64adab00df6 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 @@ -38,6 +38,8 @@
@@ -129313,7 +129313,7 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ce4621f8f1a4474b481ef41738c7d9bd
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +166,463 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +166,477 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -129441,6 +129441,8 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ce4621f8f1a4474b481ef41738c7d9bd
 +    GRefPtr<SoupSession> session;
 +    String host;
 +    Vector<Function<void()>> waiting;
++    SoupNetworkSession::BlockResolvedHost blockResolvedHost { nullptr };
++    GRefPtr<GCancellable> cancellable;
 +    GRefPtr<GIOStream> connection;
 +    bool connected { false };
 +    bool checking { false };
@@ -129527,7 +129529,7 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ce4621f8f1a4474b481ef41738c7d9bd
 +        send();
 +}
 +
-+void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession* session, SoupMessage* message, Function<void()>&& send)
++void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession* session, SoupMessage* message, BlockResolvedHost blockResolvedHost, Function<void()>&& send)
 +{
 +    GUri* uri = soup_message_get_uri(message);
 +    const char* hostName = uri ? g_uri_get_host(uri) : nullptr;
@@ -129582,7 +129584,19 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ce4621f8f1a4474b481ef41738c7d9bd
 +        static_cast<CertificateGateSummit*>(g_object_get_data(G_OBJECT(preconnect), "summit-ct-gate"))->wantsClientCertificate = true;
 +        return FALSE;
 +    }), nullptr);
-+    soup_session_preconnect_async(session, preconnect.get(), RunLoopSourcePriority::AsyncIONetwork, nullptr, [](GObject* session, GAsyncResult* result, gpointer data) {
++    // This preconnection can be the only message to see the DNS result.
++    // Stop before TLS if it resolved to a cloaked tracker. Each waiting
++    // request checks the result against its own page's policy on release.
++    if (blockResolvedHost) {
++        gate->blockResolvedHost = blockResolvedHost;
++        gate->cancellable = adoptGRef(g_cancellable_new());
++        g_signal_connect(preconnect.get(), "network-event", G_CALLBACK(+[](SoupMessage*, GSocketClientEvent event, GIOStream*, CertificateGateSummit* gate) {
++            if (event == G_SOCKET_CLIENT_RESOLVED && gate->session && gate->blockResolvedHost(gate->session.get(), gate->host))
++                g_cancellable_cancel(gate->cancellable.get());
++        }), gate.ptr());
++    }
++    auto* cancellable = gate->cancellable.get();
++    soup_session_preconnect_async(session, preconnect.get(), RunLoopSourcePriority::AsyncIONetwork, cancellable, [](GObject* session, GAsyncResult* result, gpointer data) {
 +        Ref gate = adoptRef(*static_cast<CertificateGateSummit*>(data));
 +        // An error (no connection) is the requests' to report, on their own.
 +        soup_session_preconnect_finish(SOUP_SESSION(session), result, nullptr);
@@ -129778,10 +129792,10 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ce4621f8f1a4474b481ef41738c7d9bd
  {
      soup_session_abort(m_soupSession.get());
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.h b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
-index e80851eec48b53019340b533b8e82d25c020c70c..b4b79a2b924cb0ee3b3a550ea9cca8aa9a8d4de2 100644
+index e80851eec48b53019340b533b8e82d25c020c70c..96ef1534bef5306d102260932422c6396ac8e04d 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.h
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
-@@ -77,6 +77,26 @@ public:
+@@ -77,6 +77,27 @@ public:
      void deleteHSTSCacheForHostNames(const Vector<String>&);
      void clearHSTSCache(WallTime);
  
@@ -129802,7 +129816,8 @@ index e80851eec48b53019340b533b8e82d25c020c70c..b4b79a2b924cb0ee3b3a550ea9cca8aa
 +    // a host, once a connection to it is open and its certificate has been
 +    // checked on a worker thread, so that a page's cold connections are
 +    // checked in parallel and the network thread does not wait for them.
-+    WEBCORE_EXPORT static void sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, Function<void()>&& send);
++    using BlockResolvedHost = bool (*)(SoupSession*, const String&);
++    WEBCORE_EXPORT static void sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, BlockResolvedHost, Function<void()>&& send);
 +#endif
 +
  private:
@@ -148139,6 +148154,73 @@ index 4aed5e1f468e3190eb35996e1854f4a7fe0c9b00..6b3bb672739bb58791426943f6a5135a
  
  } // namespace WebKit
  
+diff --git a/Source/WebKit/NetworkProcess/glib/WebKitCachedResolver.cpp b/Source/WebKit/NetworkProcess/glib/WebKitCachedResolver.cpp
+index d79cce4d96bd7859e03619ac87417749e1f77ffc..26540f610f1dac8d313d7a38e4cb9126d308f677 100644
+--- a/Source/WebKit/NetworkProcess/glib/WebKitCachedResolver.cpp
++++ b/Source/WebKit/NetworkProcess/glib/WebKitCachedResolver.cpp
+@@ -27,6 +27,10 @@
+ #include "WebKitCachedResolver.h"
+ 
+ #include "DNSCache.h"
++#if USE(SOUP) && USE(SUMMIT)
++#include "SummitSecureDNSSoup.h"
++#include <wtf/text/MakeString.h>
++#endif
+ #include <wtf/glib/GUniquePtr.h>
+ #include <wtf/glib/WTFGType.h>
+ 
+@@ -71,10 +75,23 @@ struct LookupAsyncData {
+ };
+ WEBKIT_DEFINE_ASYNC_DATA_STRUCT(LookupAsyncData)
+ 
++static UTF8CString dnsCacheKey(const char* hostname, GCancellable* cancellable)
++{
++#if USE(SOUP) && USE(SUMMIT)
++    // Keep the partition in WebKit's one-minute cache too, including the
++    // keys retained until asynchronous lookups finish. Only the resolver
++    // receives the unmodified hostname.
++    return makeUTF8CString(makeString(SummitSecureDNS::partitionForLookup(cancellable), ' ', String::fromUTF8(hostname)));
++#else
++    UNUSED_PARAM(cancellable);
++    return UTF8CString::unsafeFromUTF8(hostname);
++#endif
++}
++
+ static GList* webkitCachedResolverLookupByName(GResolver* resolver, const char* hostname, GCancellable* cancellable, GError** error)
+ {
+     auto* priv = WEBKIT_CACHED_RESOLVER(resolver)->priv;
+-    auto host = UTF8CString::unsafeFromUTF8(hostname);
++    auto host = dnsCacheKey(hostname, cancellable);
+     auto addressList = priv->cache->lookup(host);
+     if (addressList)
+         return addressListVectorToGList(addressList.value());
+@@ -89,7 +106,7 @@ static void webkitCachedResolverLookupByNameAsync(GResolver* resolver, const cha
+ {
+     GRefPtr<GTask> task = adoptGRef(g_task_new(resolver, cancellable, callback, userData));
+     auto* priv = WEBKIT_CACHED_RESOLVER(resolver)->priv;
+-    auto host = UTF8CString::unsafeFromUTF8(hostname);
++    auto host = dnsCacheKey(hostname, cancellable);
+     auto addressList = priv->cache->lookup(host);
+     if (addressList) {
+         g_task_return_pointer(task.get(), addressListVectorToGList(addressList.value()), reinterpret_cast<GDestroyNotify>(g_resolver_free_addresses));
+@@ -135,7 +152,7 @@ static GList* webkitCachedResolverLookupByNameWithFlags(GResolver* resolver, con
+ {
+     auto* priv = WEBKIT_CACHED_RESOLVER(resolver)->priv;
+     auto cacheType = dnsCacheType(flags);
+-    auto host = UTF8CString::unsafeFromUTF8(hostname);
++    auto host = dnsCacheKey(hostname, cancellable);
+     auto addressList = priv->cache->lookup(host, cacheType);
+     if (addressList)
+         return addressListVectorToGList(addressList.value());
+@@ -151,7 +168,7 @@ static void webkitCachedResolverLookupByNameWithFlagsAsync(GResolver* resolver,
+     GRefPtr<GTask> task = adoptGRef(g_task_new(resolver, cancellable, callback, userData));
+     auto* priv = WEBKIT_CACHED_RESOLVER(resolver)->priv;
+     auto cacheType = dnsCacheType(flags);
+-    auto host = UTF8CString::unsafeFromUTF8(hostname);
++    auto host = dnsCacheKey(hostname, cancellable);
+     auto addressList = priv->cache->lookup(host, cacheType);
+     if (addressList) {
+         g_task_return_pointer(task.get(), addressListVectorToGList(addressList.value()), reinterpret_cast<GDestroyNotify>(g_resolver_free_addresses));
 diff --git a/Source/WebKit/NetworkProcess/haiku/NetworkProcessHaiku.cpp b/Source/WebKit/NetworkProcess/haiku/NetworkProcessHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..4c21c1bdf92f8107cf0f7452833e81b170b26c85
@@ -149803,7 +149885,7 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233022837c5 100644
+index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..5ba3bc1800e10a21943d797aa8793f078c4373d2 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -149875,7 +149957,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
      if (request.url().protocolIsInHTTPFamily()) {
          auto url = request.url();
          if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
-@@ -169,16 +210,64 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -169,16 +210,61 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -149919,28 +150001,25 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
 +    // resolved (networkEventCallbackSummit). Not top documents, preconnects,
 +    // nor pages whose blocker is off.
 +    m_cloakedBySummit = { };
-+    bool checksCloakSummit = m_shouldPreconnectOnly == PreconnectOnly::No && !m_currentRequest.isTopSite() && SummitSecureDNS::uncloakingEnabled()
++    m_checksCloakSummit = m_shouldPreconnectOnly == PreconnectOnly::No && !m_currentRequest.isTopSite()
 +        && NetworkProcess::singleton().checksCloakedTrackersSoup(m_webPageProxyID.asOptional());
-+    if (checksCloakSummit) {
-+        if (auto tracker = SummitSecureDNS::cloakedTrackerFor(m_currentRequest.url().host().toString()); !tracker.isNull()) {
-+            m_cloakedBySummit = WTF::move(tracker);
-+            sendCloakedEventSummit();
-+            RunLoop::mainSingleton().dispatch([weakThis = ThreadSafeWeakPtr { *this }, error = blockedByContentBlockerError(m_currentRequest)] {
-+                RefPtr protectedThis = weakThis.get();
-+                if (!protectedThis || protectedThis->state() == State::Canceling || protectedThis->state() == State::Completed)
-+                    return;
-+                protectedThis->clearRequest();
-+                if (RefPtr client = protectedThis->m_client.get())
-+                    client->didCompleteWithError(error);
-+            });
-+            return;
-+        }
++    if (m_checksCloakSummit && checkResolvedNameSummit()) {
++        sendCloakedEventSummit();
++        RunLoop::mainSingleton().dispatch([weakThis = ThreadSafeWeakPtr { *this }, error = blockedByContentBlockerError(m_currentRequest)] {
++            RefPtr protectedThis = weakThis.get();
++            if (!protectedThis || protectedThis->state() == State::Canceling || protectedThis->state() == State::Completed)
++                return;
++            protectedThis->clearRequest();
++            if (RefPtr client = protectedThis->m_client.get())
++                client->didCompleteWithError(error);
++        });
++        return;
 +    }
 +#endif
  
      m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
      if (!m_soupMessage) {
-@@ -186,6 +275,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -186,6 +272,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -149957,12 +150036,23 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
  #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
      // libsoup writes Available-Dictionary and Dictionary-ID, extends Accept-Encoding, and asks for
      // the dictionary itself only if the server answers with dcb or dcz.
-@@ -244,10 +343,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -220,6 +316,10 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+     if (blockCookies)
+         soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
+     m_isBlockingCookies = blockCookies;
++#if USE(SUMMIT)
++    if (!blockCookies && m_checksCloakSummit && RegistrableDomain(m_currentRequest.firstPartyForCookies()).matches(m_currentRequest.url()))
++        SummitSecureDNS::limitCloakedCookies(soupSession(), m_soupMessage.get());
++#endif
+ 
+     if ((m_currentRequest.url().protocolIs("https"_s) && !shouldAllowHSTSPolicySetting()) || (m_currentRequest.url().protocolIs("http"_s) && !shouldAllowHSTSProtocolUpgrade()))
+         soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_HSTS_ENFORCER);
+@@ -244,10 +344,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      g_signal_connect(m_soupMessage.get(), "request-certificate-password", G_CALLBACK(requestCertificatePasswordCallback), this);
      g_signal_connect(m_soupMessage.get(), "restarted", G_CALLBACK(restartedCallback), this);
      g_signal_connect(m_soupMessage.get(), "starting", G_CALLBACK(startingCallback), this);
 +#if USE(SUMMIT)
-+    if (checksCloakSummit)
++    if (m_checksCloakSummit)
 +        g_signal_connect(m_soupMessage.get(), "network-event", G_CALLBACK(networkEventCallbackSummit), this);
 +#if OS(ANDROID)
 +    if (summitNetTraceOn() && isTopLevelNavigation()) {
@@ -149988,7 +150078,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +410,26 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +411,37 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -150002,12 +150092,23 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
 +#if USE(SUMMIT)
 +            // Certificate Transparency (#408): the first request to a host
 +            // waits until its connection's certificate has been checked.
-+            SoupNetworkSession::sendWhenCertificateCheckedSummit(soupSession(), m_soupMessage.get(), [this, protectedThis = WTF::move(protectedThis), message = m_soupMessage]() mutable {
++            SoupNetworkSession::BlockResolvedHost blockResolvedHost = nullptr;
++            if (m_checksCloakSummit) {
++                blockResolvedHost = [](SoupSession* session, const String& host) {
++                    return !SummitSecureDNS::cloakedTrackerFor(session, host).isNull();
++                };
++            }
++            SoupNetworkSession::sendWhenCertificateCheckedSummit(soupSession(), m_soupMessage.get(), blockResolvedHost, [this, protectedThis = WTF::move(protectedThis), message = m_soupMessage]() mutable {
 +                // Cleared (or another request) meanwhile. A request cancelled
 +                // meanwhile is still sent, at once ended by its cancellable,
 +                // so that its callback clears it as usual.
 +                if (!m_soupMessage || m_soupMessage != message)
 +                    return;
++                if (m_checksCloakSummit && state() == State::Running && checkResolvedNameSummit()) {
++                    sendCloakedEventSummit();
++                    didFail(blockedByContentBlockerError(m_currentRequest));
++                    return;
++                }
 +#endif
              GRefPtr<GCancellable> protectCancellable(m_cancellable);
 -            soup_session_send_async(static_cast<NetworkSessionSoup&>(*m_session).soupSession(), m_soupMessage.get(), RunLoopSourcePriority::AsyncIONetwork, m_cancellable.get(),
@@ -150017,7 +150118,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -305,6 +437,9 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +449,9 @@ void NetworkDataTaskSoup::resume()
                  if (!m_networkLoadMetrics.redirectStart)
                      m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
              }
@@ -150027,7 +150128,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
          }
          return;
      }
-@@ -324,7 +459,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +471,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -150036,7 +150137,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -416,12 +551,81 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +563,85 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -150066,11 +150167,15 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
 +    if (event != G_SOCKET_CLIENT_RESOLVED || task->m_soupMessage.get() != soupMessage || !task->m_cloakedBySummit.isNull()
 +        || task->state() == State::Canceling || task->state() == State::Completed)
 +        return;
-+    auto tracker = SummitSecureDNS::cloakedTrackerFor(task->m_currentRequest.url().host().toString());
-+    if (tracker.isNull())
-+        return;
-+    task->m_cloakedBySummit = WTF::move(tracker);
-+    g_cancellable_cancel(task->m_cancellable.get());
++    if (task->checkResolvedNameSummit())
++        g_cancellable_cancel(task->m_cancellable.get());
++}
++
++bool NetworkDataTaskSoup::checkResolvedNameSummit()
++{
++    if (m_cloakedBySummit.isNull())
++        m_cloakedBySummit = SummitSecureDNS::cloakedTrackerFor(soupSession(), m_currentRequest.url().host().toString());
++    return !m_cloakedBySummit.isNull();
 +}
 +
 +// The type of request the shield and the Privacy Report name (air/OS's
@@ -150118,7 +150223,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -466,11 +670,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+@@ -466,11 +686,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
      return std::nullopt;
  }
  
@@ -150148,7 +150253,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +719,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +735,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -150196,7 +150301,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +773,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +789,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
@@ -150207,7 +150312,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
          switch (policyAction) {
          case PolicyAction::Use:
              if (m_inputStream)
-@@ -635,6 +902,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +918,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -150224,7 +150329,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1093,6 +1370,10 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -1093,6 +1386,10 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -150235,11 +150340,17 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
      task->didGetHeaders();
  }
  
-@@ -1472,6 +1753,19 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +1769,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
 +#if USE(SUMMIT)
++    // A pooled connection, including one taken over from another message,
++    // need not emit a resolution event on this request.
++    if (task->m_checksCloakSummit && task->checkResolvedNameSummit()) {
++        g_cancellable_cancel(task->m_cancellable.get());
++        return;
++    }
 +    // Soup emits starting after choosing the connection (including a reused
 +    // one), before writing HTTP headers or the request body. Stop this send
 +    // and let NetworkResourceLoader check the origin and retry on permission.
@@ -150255,7 +150366,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
      task->didStartRequest();
  }
  
-@@ -1543,6 +1837,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1859,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -150271,7 +150382,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..79b5acb59f7e9a5c7aeac6708f74f233
      auto* metrics = soup_message_get_metrics(m_soupMessage.get());
      m_networkLoadMetrics.fetchStart = MonotonicTime::fromRawSeconds(Seconds::fromMicroseconds(soup_message_metrics_get_fetch_start(metrics)).seconds());
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
-index 0a7e52d01dd56d51e8436587c304e53f72d738f6..714812166b574d58b3b9679923ccde552c1f68e9 100644
+index 0a7e52d01dd56d51e8436587c304e53f72d738f6..5e7eebdeb87e0179be97a5911a9cefd9af234f4e 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 @@ -68,6 +68,7 @@ private:
@@ -150282,19 +150393,20 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..714812166b574d58b3b9679923ccde55
  
      struct SendRequestData {
          WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(SendRequestData);
-@@ -138,6 +139,11 @@ private:
+@@ -138,6 +139,12 @@ private:
  #endif
  
      static void startingCallback(SoupMessage*, NetworkDataTaskSoup*);
 +#if USE(SUMMIT)
 +    // CNAME uncloaking (#484): the request's name was resolved.
 +    static void networkEventCallbackSummit(SoupMessage*, GSocketClientEvent, GIOStream*, NetworkDataTaskSoup*);
++    bool checkResolvedNameSummit();
 +    void sendCloakedEventSummit();
 +#endif
      bool shouldAllowHSTSPolicySetting() const;
      bool shouldAllowHSTSProtocolUpgrade() const;
      void protocolUpgradedViaHSTS(SoupMessage*);
-@@ -160,6 +166,16 @@ private:
+@@ -160,6 +167,17 @@ private:
      WebCore::ContentSniffingPolicy m_shouldContentSniff;
      PreconnectOnly m_shouldPreconnectOnly { PreconnectOnly::No };
      GRefPtr<SoupMessage> m_soupMessage;
@@ -150304,6 +150416,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..714812166b574d58b3b9679923ccde55
 +    // The tracker the request's host is an alias of, when it was stopped as
 +    // a cloaked tracker (#484).
 +    String m_cloakedBySummit;
++    bool m_checksCloakSummit { false };
 +    WebCore::IPAddressSpace m_localNetworkGuardSummit { WebCore::IPAddressSpace::Loopback };
 +    std::optional<WebCore::IPAddressSpace> m_localNetworkAllowedSummit;
 +    std::optional<WebCore::IPAddressSpace> m_localNetworkStopSummit;
@@ -150422,7 +150535,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..7ddcb94e840e819ffcce054e6fa81150
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516718a873c 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..1b61ab0eeb394dea6467575f62736faa3428f357 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,6 +26,9 @@
@@ -150457,7 +150570,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516
  
  namespace WebKit {
  using namespace WebCore;
-@@ -65,6 +82,24 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+@@ -65,6 +82,26 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
  
      if (!parameters.hstsStorageDirectory.isEmpty())
          m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
@@ -150476,13 +150589,15 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516
 +        setNetworkSettingsSummit(json);
 +    }
 +    // TLS sessions resume per top-level site (#515), never in a Tor session.
-+    if (!m_torSummit.enabled)
++    if (!m_torSummit.enabled) {
++        SummitSecureDNS::partitionSession(soupSession());
 +        SummitTLSSessions::attach(soupSession());
++    }
 +#endif
  }
  
  NetworkSessionSoup::~NetworkSessionSoup() = default;
-@@ -74,6 +109,20 @@ SoupSession* NetworkSessionSoup::soupSession() const
+@@ -74,6 +111,20 @@ SoupSession* NetworkSessionSoup::soupSession() const
      return m_networkSession->soupSession();
  }
  
@@ -150503,7 +150618,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516
  void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, SoupCookiePersistentStorageType storageType)
  {
      CheckedPtr storageSession = networkStorageSession();
-@@ -86,6 +135,10 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -86,6 +137,10 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
          jar = adoptGRef(soup_cookie_jar_text_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
          break;
      case SoupCookiePersistentStorageType::SQLite:
@@ -150514,7 +150629,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516
          jar = adoptGRef(soup_cookie_jar_db_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
          break;
      }
-@@ -96,7 +149,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -96,7 +151,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
  
  void NetworkSessionSoup::clearCredentials(WallTime)
  {
@@ -150528,7 +150643,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516
  }
  
  bool NetworkSessionSoup::hasCompressionDictionarySupport() const
-@@ -108,8 +167,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +169,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
@@ -150550,19 +150665,23 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +199,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +201,15 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
 +#if USE(SUMMIT)
-+    return WebSocketTask::create(channel, request, soupSessionForSummit(request.url(), topURL), soupMessage.get(), protocol);
++    auto* session = soupSessionForSummit(request.url(), topURL);
++    if (!shouldBlockCookies && SummitSecureDNS::uncloakingEnabled() && NetworkProcess::singleton().checksCloakedTrackersSoup(webPageProxyID)
++        && RegistrableDomain(topURL).matches(request.url()))
++        SummitSecureDNS::limitCloakedCookies(session, soupMessage.get());
++    return WebSocketTask::create(channel, request, session, soupMessage.get(), protocol);
 +#else
      return WebSocketTask::create(channel, request, soupSession(), soupMessage.get(), protocol);
 +#endif
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +218,327 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +224,325 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -150573,20 +150692,18 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516
 +#endif
      m_networkSession->setProxySettings(settings);
 +#if USE(SUMMIT)
++    SummitSecureDNS::partitionSession(soupSession());
 +    SummitSecureDNS::sessionProxyChanged(m_sessionID, soupSession());
 +    // The sites' SoupSessions take the session's proxy, and drop what they
 +    // had open (as setProxySettings does).
-+    auto* resolver = soup_session_get_proxy_resolver(soupSession());
 +    for (auto& entry : m_siteSessionsSummit.values()) {
 +        auto* session = entry.session->soupSession();
-+        if (soup_session_get_proxy_resolver(session) == resolver)
-+            continue;
-+        soup_session_set_proxy_resolver(session, resolver);
-+        soup_session_abort(session);
++        if (SummitSecureDNS::partitionSession(session, soupSession()))
++            soup_session_abort(session);
 +    }
 +#endif
-+}
-+
+ }
+ 
 +#if USE(SUMMIT)
 +// A loopback port nothing listens on: a Tor session's requests fail there
 +// while tor is not ready, and anything that would use the session's own
@@ -150705,8 +150822,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516
 +static unsigned queuedMessagesSummit(SoupSession* session)
 +{
 +    return GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(session), "summit-site-queued"));
- }
- 
++}
++
 +static void countQueuedMessagesSummit(SoupSession* session)
 +{
 +    g_signal_connect(session, "request-queued", G_CALLBACK(+[](SoupSession* session, SoupMessage*, gpointer) {
@@ -150746,7 +150863,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1d2d6b40b6945e3d79e1b996ae24c516
 +        siteSession->setProxySettings(torProxySummit(m_torSummit.port, site, makeString(m_torSummit.secret, '-', generation.isEmpty() ? "0"_s : generation)));
 +        siteSession->setAcceptLanguages(torAcceptLanguagesSummit());
 +    } else {
-+        soup_session_set_proxy_resolver(session, soup_session_get_proxy_resolver(own));
++        SummitSecureDNS::partitionSession(session, own);
 +        SummitTLSSessions::attach(session);
 +    }
 +    countQueuedMessagesSummit(session);
@@ -151156,10 +151273,10 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
      completionHandler();
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e20b125047
+index 0000000000000000000000000000000000000000..cdf4f6481e565962e77fcb538ebda7f1a56c5401
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
-@@ -0,0 +1,1157 @@
+@@ -0,0 +1,1324 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -151203,6 +151320,90 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +namespace WebKit::SummitSecureDNS {
 +
 +namespace {
++
++// GResolver is process-wide. GIO passes the address enumeration's own
++// cancellable through proxy selection and both name lookups, even if the
++// proxy says "direct". Tag that operation, never the hostname or the thread.
++// This also works for simultaneous resolutions of one host under two sites.
++constexpr auto partitionKey = "summit-dns-partition";
++
++struct SummitPoolResolver {
++    GObject parent;
++    GProxyResolver* delegate;
++    unsigned partition;
++};
++struct SummitPoolResolverClass {
++    GObjectClass parentClass;
++};
++void poolResolverInterfaceInit(GProxyResolverInterface*);
++G_DEFINE_TYPE_WITH_CODE(SummitPoolResolver, summit_pool_resolver, G_TYPE_OBJECT,
++    G_IMPLEMENT_INTERFACE(G_TYPE_PROXY_RESOLVER, poolResolverInterfaceInit))
++
++void summit_pool_resolver_init(SummitPoolResolver*)
++{
++}
++
++void summit_pool_resolver_class_init(SummitPoolResolverClass* klass)
++{
++    G_OBJECT_CLASS(klass)->finalize = [](GObject* object) {
++        g_clear_object(&reinterpret_cast<SummitPoolResolver*>(object)->delegate);
++        G_OBJECT_CLASS(summit_pool_resolver_parent_class)->finalize(object);
++    };
++}
++
++GProxyResolver* tagLookup(GProxyResolver* proxy, GCancellable* cancellable)
++{
++    auto* pool = reinterpret_cast<SummitPoolResolver*>(proxy);
++    if (cancellable)
++        g_object_set_data(G_OBJECT(cancellable), partitionKey, GUINT_TO_POINTER(pool->partition));
++    return pool->delegate;
++}
++
++void poolResolverInterfaceInit(GProxyResolverInterface* interface)
++{
++    interface->is_supported = [](GProxyResolver* proxy) {
++        return g_proxy_resolver_is_supported(reinterpret_cast<SummitPoolResolver*>(proxy)->delegate);
++    };
++    interface->lookup = [](GProxyResolver* proxy, const char* uri, GCancellable* cancellable, GError** error) {
++        return g_proxy_resolver_lookup(tagLookup(proxy, cancellable), uri, cancellable, error);
++    };
++    interface->lookup_async = [](GProxyResolver* proxy, const char* uri, GCancellable* cancellable, GAsyncReadyCallback callback, gpointer data) {
++        auto* task = g_task_new(proxy, cancellable, callback, data);
++        g_proxy_resolver_lookup_async(tagLookup(proxy, cancellable), uri, cancellable, [](GObject* source, GAsyncResult* result, gpointer data) {
++            GRefPtr<GTask> task = adoptGRef(G_TASK(data));
++            GUniqueOutPtr<GError> error;
++            if (auto** proxies = g_proxy_resolver_lookup_finish(G_PROXY_RESOLVER(source), result, &error.outPtr()))
++                g_task_return_pointer(task.get(), proxies, reinterpret_cast<GDestroyNotify>(g_strfreev));
++            else
++                g_task_return_error(task.get(), error.release());
++        }, task);
++    };
++    interface->lookup_finish = [](GProxyResolver*, GAsyncResult* result, GError** error) {
++        return static_cast<char**>(g_task_propagate_pointer(G_TASK(result), error));
++    };
++}
++
++SummitPoolResolver* poolResolver(SoupSession* session)
++{
++    auto* proxy = soup_session_get_proxy_resolver(session);
++    if (!proxy || !G_TYPE_CHECK_INSTANCE_TYPE(proxy, summit_pool_resolver_get_type()))
++        return nullptr;
++    return reinterpret_cast<SummitPoolResolver*>(proxy);
++}
++
++GProxyResolver* proxyForSession(SoupSession* session)
++{
++    if (auto* pool = poolResolver(session))
++        return pool->delegate;
++    return soup_session_get_proxy_resolver(session);
++}
++
++unsigned partitionForSession(SoupSession* session)
++{
++    if (auto* pool = poolResolver(session))
++        return pool->partition;
++    return 0;
++}
 +
 +constexpr uint16_t typeA = 1;
 +constexpr uint16_t typeCNAME = 5;
@@ -151274,9 +151475,9 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +    return runLoop.get().get();
 +}
 +
-+String cacheKey(const String& host, uint16_t type)
++String cacheKey(unsigned partition, const String& host, uint16_t type)
 +{
-+    return makeString(type == typeA ? "4 "_s : "6 "_s, host);
++    return makeString(partition, type == typeA ? " 4 "_s : " 6 "_s, host);
 +}
 +
 +// Names the hosts file gives: looked up there, not over DNS (as air/OS).
@@ -151634,9 +151835,9 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +
 +// On the client's thread: the answer for host's type, from the cache, the
 +// query in flight or a new one.
-+void query(const String& host, uint16_t type, Completion&& completion)
++void query(unsigned partition, const String& host, uint16_t type, Completion&& completion)
 +{
-+    auto key = cacheKey(host, type);
++    auto key = cacheKey(partition, host, type);
 +    if (auto answer = cachedAnswer(key)) {
 +        completion(*answer);
 +        return;
@@ -151677,6 +151878,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +// A lookup of the resolver's: the name, the record types to ask (A, AAAA)
 +// and the families to return.
 +struct Lookup {
++    unsigned partition { 0 };
 +    UTF8CString hostname;
 +    String host;
 +    Mode mode { Mode::System };
@@ -151727,7 +151929,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +{
 +    Vector<Answer> answers;
 +    for (auto type : lookup.types) {
-+        auto answer = cachedAnswer(cacheKey(lookup.host, type));
++        auto answer = cachedAnswer(cacheKey(lookup.partition, lookup.host, type));
 +        if (!answer)
 +            return std::nullopt;
 +        answers.append(WTF::move(*answer));
@@ -151754,7 +151956,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +        auto host = lookup.host;
 +        gather->lookup = WTF::move(lookup);
 +        for (size_t index = 0; index < types.size(); ++index) {
-+            query(host, types[index], [gather, index](const Answer& answer) {
++            query(gather->lookup.partition, host, types[index], [gather, index](const Answer& answer) {
 +                gather->answers[index] = answer;
 +                if (!--gather->remaining)
 +                    gather->completion(combine(gather->lookup, gather->answers));
@@ -151856,7 +152058,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +    return host;
 +}
 +
-+void recordCanonicalName(const String& host, String&& canonicalName)
++void recordCanonicalName(unsigned partition, const String& host, String&& canonicalName)
 +{
 +    auto& u = uncloaking();
 +    Locker locker { u.lock };
@@ -151868,13 +152070,13 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +        if (u.canonicalNames.size() >= maximumCanonicalNames)
 +            u.canonicalNames.clear();
 +    }
-+    u.canonicalNames.set(host, std::make_pair(canonicalName == host ? String(emptyString()) : WTF::move(canonicalName), now + canonicalNameLifetime));
++    u.canonicalNames.set(makeString(partition, ' ', host), std::make_pair(canonicalName == host ? String(emptyString()) : WTF::move(canonicalName), now + canonicalNameLifetime));
 +}
 +
 +// The system's resolver, as GIO's GThreadedResolver asks it, but with the
 +// canonical name (AI_CANONNAME: the end of the alias chain, from the same
 +// answer; no other question goes out).
-+GList* systemLookupWithCanonicalName(const char* hostname, GResolverNameLookupFlags flags, GError** error)
++GList* systemLookupWithCanonicalName(unsigned partition, const char* hostname, GResolverNameLookupFlags flags, GError** error)
 +{
 +    addrinfo hints { };
 +    hints.ai_flags = AI_CANONNAME;
@@ -151916,7 +152118,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +            list = g_list_prepend(list, address);
 +    }
 +    freeaddrinfo(result);
-+    recordCanonicalName(normalizedName(hostname), WTF::move(canonicalName));
++    recordCanonicalName(partition, normalizedName(hostname), WTF::move(canonicalName));
 +    if (!list)
 +        g_set_error(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND, "Error resolving “%s”: Name or service not known", hostname);
 +    return g_list_reverse(list);
@@ -151934,7 +152136,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +        return;
 +    auto* lookup = static_cast<SystemLookup*>(g_task_get_task_data(task.get()));
 +    GError* error = nullptr;
-+    if (GList* list = systemLookupWithCanonicalName(lookup->hostname.legacyCStringPointer(), lookup->flags, &error))
++    if (GList* list = systemLookupWithCanonicalName(partitionForLookup(g_task_get_cancellable(task.get())), lookup->hostname.legacyCStringPointer(), lookup->flags, &error))
 +        g_task_return_pointer(task.get(), list, reinterpret_cast<GDestroyNotify>(g_resolver_free_addresses));
 +    else
 +        g_task_return_error(task.get(), error);
@@ -152019,7 +152221,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +{
 +    if (!uncloakingEnabled())
 +        return g_resolver_lookup_by_name_with_flags(system, hostname, flags, cancellable, error);
-+    return systemLookupWithCanonicalName(hostname, flags, error);
++    return systemLookupWithCanonicalName(partitionForLookup(cancellable), hostname, flags, error);
 +}
 +
 +static void returnAnswer(GTask* task, GResolver* system, GResolverNameLookupFlags flags, const Lookup& lookup, const Answer& answer)
@@ -152040,6 +152242,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +    GRefPtr<GTask> task = adoptGRef(g_task_new(resolver, cancellable, callback, userData));
 +    GResolver* system = systemResolver(resolver);
 +    Lookup lookup;
++    lookup.partition = partitionForLookup(cancellable);
 +    Vector<GRefPtr<GInetAddress>> bootstrap;
 +    switch (route(hostname, flags, lookup, bootstrap)) {
 +    case Route::System:
@@ -152074,6 +152277,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +{
 +    GResolver* system = systemResolver(resolver);
 +    Lookup lookup;
++    lookup.partition = partitionForLookup(cancellable);
 +    Vector<GRefPtr<GInetAddress>> bootstrap;
 +    switch (route(hostname, flags, lookup, bootstrap)) {
 +    case Route::System:
@@ -152172,6 +152376,27 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +    return adoptGRef(G_RESOLVER(resolver));
 +}
 +
++unsigned partitionForLookup(GCancellable* cancellable)
++{
++    return cancellable ? GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(cancellable), partitionKey)) : 0;
++}
++
++bool partitionSession(SoupSession* session, SoupSession* owner)
++{
++    auto* proxy = proxyForSession(owner ? owner : session);
++    if (auto* existing = poolResolver(session); existing && existing->delegate == proxy)
++        return false;
++    // Only on the network process's main loop. Never reuse a key when an
++    // idle session is evicted, a private window closes or the proxy changes.
++    static unsigned nextPartition;
++    auto* pool = static_cast<SummitPoolResolver*>(g_object_new(summit_pool_resolver_get_type(), nullptr));
++    pool->partition = ++nextPartition;
++    pool->delegate = proxy ? G_PROXY_RESOLVER(g_object_ref(proxy)) : g_simple_proxy_resolver_new(nullptr, nullptr);
++    soup_session_set_proxy_resolver(session, G_PROXY_RESOLVER(pool));
++    g_object_unref(pool);
++    return true;
++}
++
 +static void forgetCachedAnswers()
 +{
 +    // WebKitCachedResolver keeps answers a minute: the new choice applies now.
@@ -152225,7 +152450,7 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +        s.bootstrap = WTF::move(bootstrap);
 +        if (soupSession) {
 +            s.proxyKnown = true;
-+            s.proxy = soup_session_get_proxy_resolver(soupSession);
++            s.proxy = proxyForSession(soupSession);
 +            s.tlsDatabase = soup_session_get_tls_database(soupSession);
 +        }
 +        ++s.generation;
@@ -152233,6 +152458,11 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +            s.cache.clear();
 +    }
 +    if (changed) {
++        {
++            auto& u = uncloaking();
++            Locker locker { u.lock };
++            u.canonicalNames.clear();
++        }
 +        RELEASE_LOG(Network, "Summit: secure DNS %" PUBLIC_LOG_STRING " for session %" PRIu64, mode == Mode::System ? "off" : mode == Mode::Automatic ? "automatic" : "on", sessionID.toUInt64());
 +        forgetCachedAnswers();
 +    }
@@ -152245,18 +152475,23 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +    if (s.owner != sessionID || !soupSession)
 +        return;
 +    s.proxyKnown = true;
-+    s.proxy = soup_session_get_proxy_resolver(soupSession);
++    s.proxy = proxyForSession(soupSession);
 +    s.tlsDatabase = soup_session_get_tls_database(soupSession);
 +    ++s.generation;
 +}
 +
-+Vector<String> aliasesOf(const String& host)
++static Vector<String> aliasesOf(unsigned partition, const String& host)
 +{
++    Vector<String> names;
 +    for (uint16_t type : { typeA, typeAAAA }) {
-+        if (auto answer = cachedAnswer(cacheKey(host, type)); answer && !answer->aliases.isEmpty())
-+            return answer->aliases;
++        if (auto answer = cachedAnswer(cacheKey(partition, host, type)))
++            names.appendVector(answer->aliases);
 +    }
-+    return { };
++    auto& u = uncloaking();
++    Locker locker { u.lock };
++    if (auto entry = u.canonicalNames.find(makeString(partition, ' ', host)); entry != u.canonicalNames.end() && entry->value.second >= MonotonicTime::now() && !entry->value.first.isEmpty())
++        names.append(entry->value.first);
++    return names;
 +}
 +
 +void setCloakedTrackerHosts(Vector<uint64_t>&& sortedHashes)
@@ -152283,17 +152518,18 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +    return domain.isEmpty() ? host : domain;
 +}
 +
-+String cloakedTrackerFor(const String& requestHost)
++String cloakedTrackerFor(SoupSession* session, const String& requestHost)
 +{
-+    if (!uncloakingEnabled() || requestHost.isEmpty())
++    auto partition = partitionForSession(session);
++    if (!partition || !uncloakingEnabled() || requestHost.isEmpty())
 +        return { };
 +    auto host = requestHost.convertToASCIILowercase();
++    if (host.endsWith('.'))
++        host = host.left(host.length() - 1);
 +    // The provider's alias chain (secure DNS), else the system's canonical name.
-+    auto names = aliasesOf(host);
++    auto names = aliasesOf(partition, host);
 +    auto& u = uncloaking();
 +    Locker locker { u.lock };
-+    if (auto entry = u.canonicalNames.find(host); entry != u.canonicalNames.end() && entry->value.second >= MonotonicTime::now() && !entry->value.first.isEmpty())
-+        names.append(entry->value.first);
 +    for (auto& name : names) {
 +        if (name == host)
 +            continue;
@@ -152312,6 +152548,54 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +    return { };
 +}
 +
++static void capResponseCookies(SoupMessage* message, gpointer data)
++{
++    auto* uri = soup_message_get_uri(message);
++    auto host = normalizedName(g_uri_get_host(uri));
++    auto names = aliasesOf(GPOINTER_TO_UINT(data), host);
++    if (!names.containsIf([&](auto& name) { return siteOf(name) != siteOf(host); }))
++        return;
++
++    // Parse each Set-Cookie separately with the jar's parser. Preserve the
++    // original bytes and attributes, including session and deletion cookies.
++    constexpr int week = 7 * 24 * 60 * 60;
++    auto limit = g_get_real_time() / G_USEC_PER_SEC + week;
++    auto* headers = soup_message_get_response_headers(message);
++    SoupMessageHeadersIter iter;
++    soup_message_headers_iter_init(&iter, headers);
++    const char* name;
++    const char* value;
++    Vector<GUniquePtr<char>> lines;
++    bool changed = false;
++    while (soup_message_headers_iter_next(&iter, &name, &value)) {
++        if (g_ascii_strcasecmp(name, "Set-Cookie"))
++            continue;
++        bool cap = false;
++        if (auto* cookie = soup_cookie_parse(value, uri)) {
++            if (auto* expires = soup_cookie_get_expires(cookie))
++                cap = g_date_time_to_unix(expires) > limit;
++            soup_cookie_free(cookie);
++        }
++        changed |= cap;
++        lines.append(GUniquePtr<char>(cap ? g_strdup_printf("%s; Max-Age=%d", value, week) : g_strdup(value)));
++    }
++    if (!changed)
++        return;
++    soup_message_headers_remove(headers, "Set-Cookie");
++    for (auto& line : lines)
++        soup_message_headers_append(headers, "Set-Cookie", line.get());
++}
++
++void limitCloakedCookies(SoupSession* session, SoupMessage* message)
++{
++    if (auto partition = partitionForSession(session)) {
++        // Install before SoupCookieJar queues the message. Its two handlers
++        // will still apply the session's ordinary acceptance policy.
++        soup_message_add_header_handler(message, "got-headers", "Set-Cookie", G_CALLBACK(capResponseCookies), GUINT_TO_POINTER(partition));
++        soup_message_add_status_code_handler(message, "got-informational", SOUP_STATUS_SWITCHING_PROTOCOLS, G_CALLBACK(capResponseCookies), GUINT_TO_POINTER(partition));
++    }
++}
++
 +} // namespace WebKit::SummitSecureDNS
 +
 +WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
@@ -152319,10 +152603,10 @@ index 0000000000000000000000000000000000000000..afcc755fcf3f5abc763686f5d54e60e2
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4c6e12b3c32ce8af44da649063fe3d21fc67c51
+index 0000000000000000000000000000000000000000..3ee583b107852fd58db4468ff8255df6adbf2f30
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,107 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -152336,6 +152620,8 @@ index 0000000000000000000000000000000000000000..a4c6e12b3c32ce8af44da649063fe3d2
 +#include <wtf/glib/GRefPtr.h>
 +
 +typedef struct _GResolver GResolver;
++typedef struct _GCancellable GCancellable;
++typedef struct _SoupMessage SoupMessage;
 +typedef struct _SoupSession SoupSession;
 +
 +// DNS over HTTPS for the libsoup ports (Linux, Android; Summit #484, as
@@ -152364,10 +152650,9 @@ index 0000000000000000000000000000000000000000..a4c6e12b3c32ce8af44da649063fe3d2
 +// system's resolver.
 +//
 +// Answers are kept for their TTL (at least a minute, at most an hour),
-+// lookups of one name at once share one query, A and AAAA are asked at once
-+// (no AAAA without an IPv6 route, as AI_ADDRCONFIG), and DNS prefetching
-+// (WebCore::prefetchDNS) goes through the same resolver, so a prefetched name
-+// costs a navigation nothing.
++// lookups of one name in the same connection pool share one query, and A and
++// AAAA are asked at once (no AAAA without an IPv6 route, as AI_ADDRCONFIG).
++// A speculative lookup without a session cannot populate a page's cache.
 +
 +namespace WebKit::SummitSecureDNS {
 +
@@ -152382,9 +152667,10 @@ index 0000000000000000000000000000000000000000..a4c6e12b3c32ce8af44da649063fe3d2
 +// The session's proxy settings changed: the provider is reached through them.
 +void sessionProxyChanged(PAL::SessionID, SoupSession*);
 +
-+// The CNAME chain of host as the provider last answered it (empty when it
-+// had none or was not asked): for CNAME uncloaking.
-+Vector<String> aliasesOf(const String& host);
++// Give a connection pool its own DNS cache keys. With an owner, use the
++// owner's proxy settings for this pool. Returns true when they changed.
++bool partitionSession(SoupSession*, SoupSession* owner = nullptr);
++unsigned partitionForLookup(GCancellable*);
 +
 +// CNAME uncloaking (#341 on the libsoup ports, #484), as air/OS's
 +// CurlCloakedTrackersHaiku. Some trackers hide behind a name of the site
@@ -152421,7 +152707,9 @@ index 0000000000000000000000000000000000000000..a4c6e12b3c32ce8af44da649063fe3d2
 +}
 +// The tracker's name when host is an alias of a listed tracker host on
 +// another site; null when it is not, or its aliases are not known (yet).
-+String cloakedTrackerFor(const String& host);
++String cloakedTrackerFor(SoupSession*, const String& host);
++// For same-site responses only, before the cookie jar processes the headers.
++void limitCloakedCookies(SoupSession*, SoupMessage*);
 +
 +} // namespace WebKit::SummitSecureDNS
 +

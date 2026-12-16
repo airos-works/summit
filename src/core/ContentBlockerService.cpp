@@ -764,7 +764,19 @@ void ContentBlockerService::EngineAnswered(uint64_t request, const std::string& 
 
 bool ContentBlockerService::WaitForEngine(std::unique_lock<std::mutex>& lock, uint64_t request, std::string& error, int64_t* size, double* seconds)
 {
-    const bool answered = fWake.wait_for(lock, kEngineTimeout, [&] { return fStopping || fAnswers.count(request); });
+    const auto deadline = std::chrono::steady_clock::now() + kEngineTimeout;
+    // The first compile can take tens of seconds. Once the first page
+    // starts, give the resolver the tracker hosts while WebKit compiles.
+    // PageLoadStarted signals without holding fMutex, as in Run().
+    while (!fStopping && !fAnswers.count(request) && fTrackerHostsPending && !fListsChanged && ListsWanted()) {
+        if (fPageLoadStarted.load()) {
+            SendDeferredTrackerHosts(lock);
+            break;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) break;
+        fWake.wait_for(lock, std::chrono::seconds(1));
+    }
+    const bool answered = fWake.wait_until(lock, deadline, [&] { return fStopping || fAnswers.count(request); });
     if (fStopping) {
         error = "stopped";
         return false;
@@ -962,6 +974,12 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock, ListText
     const uint64_t embedChanges = fEmbedChanges;
     const std::vector<FilterList> enabled = EnabledLists();
     bool succeeded = true;
+    const bool cold = !checkOnly && fIndexedKey.empty() && fPlatform->UncloaksTrackers() && fPlatform->TrackerHostsAfterFirstLoad();
+    if (cold) {
+        fTrackerHostsPending = true;
+        if (fPageLoadStarted.load()) SendDeferredTrackerHosts(lock);
+        if (fStopping || fListsChanged) return false;
+    }
     if (!checkOnly) fConvertSeconds = fCompileSeconds = 0;
     // The main group comes first (kGroups): its page exceptions go to the others.
     std::string pageExceptions;
@@ -997,7 +1015,7 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock, ListText
     fWake.notify_all();
     if (succeeded) fError.clear();
     SaveSettings();
-    IndexLists(lock, enabled);
+    IndexLists(lock, enabled, nullptr, cold && !fTrackerHostsPending);
     return succeeded;
 }
 
@@ -1007,7 +1025,7 @@ static bool ForTrackers(const FilterList& list)
     return group == Group::Main || group == Group::Cname;
 }
 
-void ContentBlockerService::IndexLists(std::unique_lock<std::mutex>& lock, const std::vector<FilterList>& enabled, ListTexts* keep)
+void ContentBlockerService::IndexLists(std::unique_lock<std::mutex>& lock, const std::vector<FilterList>& enabled, ListTexts* keep, bool sentTrackerHosts)
 {
     // Identical rules from a different list still change WhyBlocked.
     std::string key = "lists:";
@@ -1029,7 +1047,7 @@ void ContentBlockerService::IndexLists(std::unique_lock<std::mutex>& lock, const
     }
     contentblocker::HostIndex index;
     index.Build(named);
-    const bool uncloaks = fPlatform->UncloaksTrackers();
+    const bool uncloaks = !sentTrackerHosts && fPlatform->UncloaksTrackers();
     const bool defer = uncloaks && fPlatform->TrackerHostsAfterFirstLoad() && !fPageLoadStarted.load();
     lock.lock();
     if (fStopping || fListsChanged || !ListsWanted()) return;

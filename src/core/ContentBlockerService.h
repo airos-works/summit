@@ -255,7 +255,7 @@ private:
         bool myFilters, const contentblocker::Options&, std::string& pageExceptions, ListTexts* checked);
     // Builds the host index (WhyBlocked) and gives the engine the tracker
     // hosts for CNAME uncloaking (#341), from the texts of the lists in use.
-    void IndexLists(std::unique_lock<std::mutex>&, const std::vector<contentblocker::FilterList>&, ListTexts* keep = nullptr);
+    void IndexLists(std::unique_lock<std::mutex>&, const std::vector<contentblocker::FilterList>&, ListTexts* keep = nullptr, bool sentTrackerHosts = false);
     // Deferred on WPE until the first page. Only Main and Cname are needed.
     void SendDeferredTrackerHosts(std::unique_lock<std::mutex>&);
     void SendTrackerHosts(std::unique_lock<std::mutex>&, const std::vector<std::string_view>&, ListTexts& discard);

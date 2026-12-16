@@ -431,23 +431,38 @@ question of their own: with secure DNS the provider's CNAME chain, which it
 keeps anyway; with the system's resolver, while uncloaking is on, the
 resolver asks `getaddrinfo` with `AI_CANONNAME` in place of GIO's own lookup
 (the same A/AAAA question; the canonical name comes with the answer),
-kept ten minutes. `NetworkDataTaskSoup` checks a request when it starts
-(the alias known) and otherwise when its name has been resolved
-(`G_SOCKET_CLIENT_RESOLVED`), before the connection is made: the request is
-never sent, nor is a TLS handshake made. It fails as blocked by the content
-blocker and the page gets a "cloaked" event with the tracker's name (the
-shield and the Privacy Report). Not top documents, preconnects, pages whose
-blocker is off (the main frame's navigation tells the network process), nor
-requests a proxy resolves (the name is never looked up there). The hosts
+kept ten minutes. `NetworkDataTaskSoup` checks aliases in the request's
+DNS partition when the request starts and again when its name resolves
+(`G_SOCKET_CLIENT_RESOLVED`). The certificate transparency preconnection
+can receive the only resolution event. It checks the alias before TLS,
+and each waiting request checks again under its own page's policy.
+The final check runs before writing to a reused connection.
+A stopped request fails as blocked by the content blocker. The shield
+and Privacy Report count a “cloaked” event under the tracker's name.
+The check excludes top documents, speculative preconnections, pages
+with blocking off and names a proxy resolves. The hosts
 travel and are kept as sorted 64-bit hashes of their names: the network
 process holds 0.3-1 MB more with the 96,000 hosts of the default lists (as
 names, 6.5 MB). The app finds the hosts in the lists' texts (BlockedHosts,
 65-95 ms on the .93 server) once per set of lists, on the blocker's own
 thread, and on these ports only once the first page's load has started
 (`TrackerHostsAfterFirstLoad`, `ContentBlockerService::PageLoadStarted`
-from the load's start), so never on the start's path; requests before that
-are not checked. Not
-done on libsoup: the 7-day cap of cookies from cloaked names.
+from the load's start). On a cold profile it sends the hosts while WebKit
+compiles the filters. Requests made before the hosts arrive still miss
+tracker matching.
+
+For a same-site subresource with a cross-site alias, a response cookie
+lasting more than seven days gets a seven-day Max-Age before the cookie
+jar reads it. This also covers unlisted aliases. Shorter lifetimes,
+session cookies, deletions and other attributes are preserved. The
+Linux and Android builds store expiry as signed 64-bit seconds so an
+uncapped date beyond January 2038 survives the database write.
+
+The local fixture in `linux/tests/dns-privacy.py` checks simultaneous and
+cached requests to a two-hop tracker alias. On GNOME, KDE and the Android
+API 36 emulator the three requests made one DNS lookup, zero TLS handshakes
+and zero HTTP requests to the tracker. The fixture also checks stored
+lifetimes and cookie flags against a same-site alias.
 
 Cost (12 December 2026, 10 news pages, fresh processes, rounds alternating
 on and off, system resolver, container on the .93 server; 3 rounds with the
@@ -599,8 +614,8 @@ WebCore side (`SummitContentBlocker.cpp`, `USE(SUMMIT)`). What differs:
   under Settings › Trackers and Ads › Filter Lists, then reload the page.
 - **CNAME uncloaking on Android and Linux** (#484, the libsoup ports; see
   "CNAME uncloaking on libsoup" above).
-- Android still lacks the 7-day cap on cookies from cloaked names, the
-  panel's cross-site cookie counts and the regional list prompt. Filter
+- Android still lacks the panel's cross-site cookie counts and the
+  regional list prompt. Filter
   Lists offers regional lists for the system's languages.
 
 ## Measurements (2 December 2026)

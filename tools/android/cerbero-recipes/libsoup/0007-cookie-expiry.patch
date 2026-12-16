@@ -1,0 +1,38 @@
+Store cookie expiry as a signed 64-bit Unix timestamp (#484).
+
+SQLite's %d truncated the expiry of a same-site cookie past January 2038
+to a negative value. Reading with strtoul then revived it as a very long
+cookie. Use signed seconds on both sides, as for the jar's write dates.
+--- a/libsoup/cookies/soup-cookie-jar-db.c
++++ b/libsoup/cookies/soup-cookie-jar-db.c
+@@ -139,5 +139,5 @@
+  * touches the row on reads. Record the write time there to keep the
+  * on-disk layout compatible with earlier releases. */
+-#define QUERY_INSERT "INSERT INTO moz_cookies VALUES(NULL, %Q, %Q, %Q, %Q, %d, %lld, %d, %d, %d);"
++#define QUERY_INSERT "INSERT INTO moz_cookies VALUES(NULL, %Q, %Q, %Q, %Q, %lld, %lld, %d, %d, %d);"
+ #define QUERY_DELETE "DELETE FROM moz_cookies WHERE name=%Q AND host=%Q COLLATE NOCASE AND path IS %Q;"
+ 
+@@ -163,5 +163,5 @@
+ 
+ 	char *name, *value, *host, *path;
+-	gulong expire_time;
++	gint64 expire_time;
+ 	time_t now;
+ 	int max_age;
+@@ -175,5 +175,5 @@
+ 	host = argv[COL_HOST];
+ 	path = argv[COL_PATH];
+-	expire_time = strtoul (argv[COL_EXPIRY], NULL, 10);
++	expire_time = g_ascii_strtoll (argv[COL_EXPIRY], NULL, 10);
+ 
+ 	if (now >= expire_time)
+@@ -307,7 +307,7 @@
+ 
+ 	if (new_cookie && soup_cookie_get_expires (new_cookie)) {
+-		gulong expires;
++		sqlite3_int64 expires;
+ 		
+-		expires = (gulong)g_date_time_to_unix (soup_cookie_get_expires (new_cookie));
++		expires = g_date_time_to_unix (soup_cookie_get_expires (new_cookie));
+ 		query = sqlite3_mprintf (QUERY_INSERT, 
+ 					 soup_cookie_get_name (new_cookie),

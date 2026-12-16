@@ -87,7 +87,7 @@ cmake_lib() { # SRC BUILD options...
 # OpenSSL at every job beside an engine build of air/OS's once left the server
 # without memory. With every library built, nothing waits.
 if [ -z "${SUMMIT_DEPS_LOCKED:-}" ] && [ -n "$SUMMIT_BUILD_LOCK" ] && [ -d "$(dirname "$SUMMIT_BUILD_LOCK")" ]; then
-    for lib in icu openssl nghttp3 ngtcp2 curl libjpeg libxml2 libxslt libzip libsoup-3.6.6-2; do
+    for lib in icu openssl nghttp3 ngtcp2 curl libjpeg libxml2 libxslt libzip libsoup-3.6.6-3; do
         if ! built "$lib"; then
             echo "waiting for $SUMMIT_BUILD_LOCK (another engine build)" >&2
             SUMMIT_DEPS_LOCKED=1 exec flock "$SUMMIT_BUILD_LOCK" "$0" "$@"
@@ -97,11 +97,11 @@ fi
 
 # SoupMessage::starting must be able to stop even a reused HTTP/2 connection
 # before any headers go out. Use the Android patches for that (#544) and cookie dates (#541).
-if ! built libsoup-3.6.6-2; then
+if ! built libsoup-3.6.6-3; then
     tarball=$(fetch https://download.gnome.org/sources/libsoup/3.6/libsoup-3.6.6.tar.xz \
         51ed0ae06f9d5a40f401ff459e2e5f652f9a510b7730e1359ee66d14d4872740)
     unpack "$tarball" "$WORK/soup-src"
-    for fix in "$SUMMIT_REPO"/tools/android/cerbero-recipes/libsoup/000[1-6]-*.patch; do
+    for fix in "$SUMMIT_REPO"/tools/android/cerbero-recipes/libsoup/000[1-7]-*.patch; do
         patch -d "$WORK/soup-src" -p1 < "$fix"
     done
     rm -rf "$WORK/soup"
@@ -128,7 +128,7 @@ CROSSFILE
         --buildtype release --wrap-mode=nofallback -Dtests=false -Dtls_check=false \
         -Dintrospection=disabled -Dvapi=disabled -Ddocs=disabled
     ninja -C "$WORK/soup" -j "$SUMMIT_LINUX_JOBS" install
-    done_ libsoup-3.6.6-2
+    done_ libsoup-3.6.6-3
 fi
 
 # ICU

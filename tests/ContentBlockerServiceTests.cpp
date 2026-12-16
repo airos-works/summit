@@ -48,6 +48,7 @@ struct Record {
     std::map<std::string, size_t> reads;
     std::vector<std::string> hosts;
     size_t publications = 0;
+    bool holdCompile = false;
     bool defer = false, stallRead = false, reading = false, downloading = false, timedOut = false;
 };
 
@@ -65,8 +66,14 @@ public:
         {
             std::lock_guard lock(fRecord.lock);
             fRecord.compiled.push_back(identifier);
+            fRecord.changed.notify_all();
         }
-        std::thread([=] {
+        std::thread([=, &record = fRecord] {
+            {
+                std::unique_lock lock(record.lock);
+                if (!record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return !record.holdCompile; }))
+                    record.timedOut = true;
+            }
             std::error_code code;
             const auto size = fs::file_size(sourcePath, code);
             std::ofstream(fs::path(store) / identifier) << size;
@@ -309,6 +316,17 @@ int main(int argc, char** argv)
         service.SetPrivateSessions(false);
         Expect(WaitForActive(record, false, 2, std::chrono::seconds(30), lists), "closing last private session stops blocking");
         service.SetLevel(contentblocker::Level::Aggressive);
+    } else if (phase == "first") {
+        record.defer = record.holdCompile = true;
+        service.Start(state, contentblocker::Level::Standard);
+        std::unique_lock lock(record.lock);
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(60), [&] { return !record.compiled.empty(); }), "cold compilation started");
+        Expect(!record.publications, "defer the cold tracker list until a page starts");
+        service.PageLoadStarted();
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(15), [&] { return record.publications; }), "publish during the first compile");
+        Expect(!record.timedOut && std::binary_search(record.hosts.begin(), record.hosts.end(), "2o7.net"), "cold list includes CNAME targets");
+        record.holdCompile = false;
+        record.changed.notify_all();
     } else
         service.Start(state, contentblocker::Level::Standard);
 
@@ -349,6 +367,7 @@ int main(int argc, char** argv)
         {
             std::lock_guard lock(record.lock);
             before = record.active.size();
+            Expect(record.publications == 1, "cold tracker list published once");
             compiledBefore = record.compiled.size();
         }
         service.SetLevel(contentblocker::Level::Off);

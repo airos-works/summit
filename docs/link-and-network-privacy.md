@@ -348,15 +348,27 @@ settings above reach them differently:
   session's proxy and TLS database; the provider's name from its known
   addresses (the custom address's from the system). Answers are kept for
   their TTL (one minute to one hour; names that do not exist a minute),
-  lookups of one name at once share one query, A and AAAA are asked side by
-  side (no AAAA without an IPv6 route, as `AI_ADDRCONFIG`), and DNS
-  prefetching goes through the same resolver, so a prefetched name costs the
-  navigation nothing. The names that go to the system's resolver are
+  simultaneous lookups within one connection pool share one query, and A
+  and AAAA are asked side by side (no AAAA without an IPv6 route, as
+  `AI_ADDRCONFIG`). The names that go to the system's resolver are
   air/OS's (single labels, addresses, `localhost`, `.local`, `.internal`,
   `.home.arpa`, `.lan`, the hosts file). Automatic falls back to the system's
   resolver when the provider fails or knows no such name; a chosen provider
   fails the load with *Secure DNS is unavailable* (domain `SummitSecureDNS`).
   `SUMMIT_SECURE_DNS_LOG=1` logs each query and its time.
+- **DNS partitioning** (#484) follows the connection pools below. Each
+  `SoupSession` gets a fresh number. A `GProxyResolver` wraps the session's
+  proxy choice and puts that number on GIO's address enumeration, which
+  passes its `GCancellable` through proxy selection and A and AAAA lookups.
+  WebKit's one-minute cache, the provider cache, pending queries and CNAME
+  records all include that number in their keys. Replacing the proxy or
+  recreating a pool gives it a new number. Speculative lookups without a
+  session go through the same resolver in a separate cache. System and
+  upstream resolvers can still have caches outside Summit.
+  With `linux/tests/dns-privacy.py` on GNOME, KDE and Android API 36,
+  six requests to one third party under A, B and A again made two DoH
+  queries. In a separate GNOME test with a manual proxy, the six requests
+  used the proxy and made no DoH query for the third party's name.
 - **HTTP cache**: third-party entries are kept per top-level site
   (`ResourceRequestBase::cachePartition`, 6aaae2dc).
 - **HSTS**: only the top-level site's own requests set or use it. Checked
@@ -517,15 +529,7 @@ settings above reach them differently:
   p90 11-18 ms) for its check; the median fetch was 420-448 ms against
   379-423 ms without CT. `SUMMIT_CT_TRACE=1` prints each check, its time,
   each handshake's and, for a worker's check, how long the request waited.
-- **Not on Linux and Android yet**: connections kept
-  per top-level site. libsoup 3 pools connections per SoupSession and host
-  only (its connection manager is private), so a pool per site needs a
-  SoupSession per site, as Tor tabs have; for every session that means
-  copying each session setting (cookie jar, HSTS store, proxy, TLS database
-  and errors, languages, authentication) to each site's session, following
-  their changes, and evicting idle ones without aborting loads. On 10 news
-  pages it would have separated 8 of 1036 connections. Alt-Svc has nothing
-  to partition (libsoup 3.4 and 3.6 have no HTTP/3).
+- Summit's libsoup 3.6.6 has no Alt-Svc cache or HTTP/3 connection pool.
 
 ### Extension proxy API (#329)
 
