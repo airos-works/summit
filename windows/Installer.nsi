@@ -95,6 +95,17 @@ Section "Summit"
     SetOutPath "$INSTDIR\app-${VERSION}"
     SetOverwrite on
     File /r "${PAYLOAD}/*"
+    ${If} ${Errors}
+        Abort "Setup could not write the browser files."
+    ${EndIf}
+    ; Check the actual program and its imports before switching Version.
+    ; Windows can then reuse the mapped engine pages on the first launch.
+    DetailPrint "Checking the new browser and its libraries..."
+    ExecWait '"$OUTDIR\Summit.exe" --check-runtime' $0
+    ${If} ${Errors}
+    ${OrIf} $0 != 0
+        Abort "Summit could not load its browser engine. Run Setup again to repair this copy."
+    ${EndIf}
     FileOpen $0 "$OUTDIR\.summit-install" w
     FileWrite $0 "Summit"
     FileClose $0

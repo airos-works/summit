@@ -23,6 +23,24 @@ $watch.Stop()
 if ($process.ExitCode -ne 0 -or (Get-ItemProperty $key).Version -ne $Version) {
     throw "Setup failed ($($process.ExitCode))."
 }
+# Exercise the quoted argument and trailing space Windows PowerShell can supply.
+function Test-Runtime([int]$Expected) {
+    $runtime = Start-Process "$install\app-$Version\Summit.exe" -ArgumentList '"--check-runtime" ' -PassThru
+    if (!$runtime.WaitForExit(150000)) {
+        $runtime.Kill()
+        throw 'The runtime check did not exit.'
+    }
+    if ($runtime.ExitCode -ne $Expected) { throw "Unexpected runtime status $($runtime.ExitCode)." }
+    if (Test-Path $profileRoot) { throw 'The runtime check opened a profile.' }
+}
+$helper = "$install\app-$Version\WebKitNetworkProcess.exe"
+Move-Item $helper "$helper.hold"
+try {
+    Test-Runtime 1
+} finally {
+    Move-Item "$helper.hold" $helper
+}
+Test-Runtime 0
 # Verify the shell integration without making Summit the user's default.
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Summit.lnk'
 $appsKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Summit'

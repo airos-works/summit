@@ -184,11 +184,21 @@ requestAnimationFrame(() => requestAnimationFrame(async () => {
         const canvas = document.createElement('canvas').getContext('2d');
         canvas.fillStyle = '#123456';
         canvas.fillRect(0, 0, 1, 1);
+        // A policy lookup on the initial connection no longer opens the
+        // cookie database. Check the actual jar across a restart and a link
+        // forwarded to a running browser.
+        const cookie = 'startup-' + encodeURIComponent(run);
+        const hasCookie = n => document.cookie.split(/;\s*/).includes(cookie + '=' + n);
         if (canvas.getImageData(0, 0, 1, 1).data.join() !== '18,52,86,255'
             || document.querySelector('h1').offsetHeight <= 0
             || !WebAssembly.validate(Uint8Array.of(0,97,115,109,1,0,0,0))
-            || (index > 1 && localStorage.getItem(run) !== String(index - 1))) {
+            || (index > 1 && (localStorage.getItem(run) !== String(index - 1) || !hasCookie(index - 1)))) {
             document.title = 'Summit render or storage failure';
+            return;
+        }
+        document.cookie = cookie + '=' + index + '; Path=/; Max-Age=' + (index === 3 ? 0 : 600);
+        if (index < 3 && !hasCookie(index)) {
+            document.title = 'Summit cookie write failure';
             return;
         }
         localStorage.setItem(run, String(index));

@@ -5,11 +5,13 @@
 #include <commctrl.h>
 #include <ctime>
 #include <dxgi1_2.h>
+#include <fstream>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <stdexcept>
 #include <WebKit/WKContext.h>
+#include <WebKit/WKContextPrivate.h>
 #include <WebKit/WKContextConfigurationRef.h>
 #include <WebKit/WKPageConfigurationRef.h>
 #include <WebKit/WKPreferencesRef.h>
@@ -21,6 +23,27 @@
 
 namespace summit::win {
 static Application* application;
+
+// Startup.ps1 compares these FILETIMEs with the process creation times.
+// DLL loading and CRT initialization precede even the first mark. Only
+// emit timings on request, once the initial page has been scheduled.
+static struct StartupTimes {
+    uint64_t entry {}, profile {}, context {}, services {}, window {};
+
+    static uint64_t now()
+    {
+        FILETIME time;
+        GetSystemTimePreciseAsFileTime(&time);
+        return uint64_t(time.dwHighDateTime) << 32 | time.dwLowDateTime;
+    }
+
+    void record(const fs::path& directory)
+    {
+        window = now();
+        auto file = directory / (L"Startup-" + std::to_wstring(GetCurrentProcessId()) + L".txt");
+        std::ofstream(file) << entry << ' ' << profile << ' ' << context << ' ' << services << ' ' << window << '\n';
+    }
+} startup;
 
 std::wstring wide(std::string_view text)
 {
@@ -158,6 +181,7 @@ Application::Application()
         MessageBoxW(nullptr, wide(loaded.error).c_str(), L"Summit profile", MB_ICONWARNING);
     SetSearchEngine(profile.searchEngine, profile.searchEngineFallback);
     application = this;
+    if (startup.entry) startup.profile = startup.now();
     context = adopt(WKContextCreateWithConfiguration(adopt(WKContextConfigurationCreate()).get()));
     preferences = adopt(WKPreferencesCreate());
     WKPreferencesSetDeveloperExtrasEnabled(preferences.get(), true);
@@ -169,8 +193,10 @@ Application::Application()
         WKPreferencesSetAcceleratedDrawingEnabled(preferences.get(), false);
         WKPreferencesSetExperimentalFeatureForKey(preferences.get(), false, wkString(L"UseGPUProcessForDOMRenderingEnabled").get());
     }
+    if (startup.entry) startup.context = startup.now();
     startBlocker();
     if (writable) sync = std::make_unique<WinSync>(*this);
+    if (startup.entry) startup.services = startup.now();
 }
 
 void Application::setSyncTimer(UINT interval)
@@ -198,7 +224,7 @@ Application::~Application()
     application = nullptr;
 }
 
-Owned<WKPageConfigurationRef> Application::configuration(bool privateMode)
+WKWebsiteDataStoreRef Application::dataStore(bool privateMode)
 {
     if (privateMode && !privateStore)
         privateStore = adopt(WKWebsiteDataStoreCreateNonPersistentDataStore());
@@ -217,8 +243,13 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode)
         WKWebsiteDataStoreConfigurationSetResourceLoadStatisticsDirectory(options.get(), location(L"ResourceLoadStatistics").get());
         store = adopt(WKWebsiteDataStoreCreateWithConfiguration(options.get()));
     }
+    return privateMode ? privateStore.get() : store.get();
+}
+
+Owned<WKPageConfigurationRef> Application::configuration(bool privateMode)
+{
     auto config = adopt(WKPageConfigurationCreate());
-    WKPageConfigurationSetWebsiteDataStore(config.get(), privateMode ? privateStore.get() : store.get());
+    WKPageConfigurationSetWebsiteDataStore(config.get(), dataStore(privateMode));
     WKPageConfigurationSetContext(config.get(), context.get());
     WKPageConfigurationSetPreferences(config.get(), preferences.get());
     if (sync && !privateMode) sync->configure(config.get());
@@ -227,6 +258,18 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode)
 
 Window* Application::open(bool privateMode, const WindowSession* session)
 {
+    // Start the selected page's processes while Win32 creates the first
+    // window. Home is native and the other tabs have no views yet.
+    if (restoring && windows.empty() && !privateMode && session && session->selected < session->tabs.size()) {
+        const auto& url = session->tabs[session->selected].url;
+        if (!url.empty() && url != "summit:home")
+            WKContextWarmInitialProcess(context.get());
+        // Asking the configured store for its process starts it. Otherwise
+        // it waits for the web process to initialize and request a connection.
+        // The first navigation still owns DNS and the actual request.
+        if (url.starts_with("https://") || url.starts_with("http://"))
+            WKWebsiteDataStoreGetNetworkProcessIdentifier(dataStore(false));
+    }
     auto window = std::make_unique<Window>(*this, privateMode);
     auto* result = window.get();
     windows.push_back(std::move(window));
@@ -325,6 +368,7 @@ int Application::run(std::wstring_view argument)
         }
     }
     if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
+    if (startup.entry) startup.record(path.parent_path());
     restoring = false;
     schedule();
     updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(true) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
@@ -340,12 +384,55 @@ int Application::run(std::wstring_view argument)
     return 0;
 }
 
+// Keep the browser's engine pages mapped while all three helpers check
+// their imports in parallel. Setup waits for the whole set before it
+// switches the launcher to this version.
+static bool checkRuntime()
+{
+    auto value = adopt(WKStringCreateWithUTF8CString("Summit"));
+    if (!value || WKStringGetLength(value.get()) != 6) return false;
+    wchar_t path[32768];
+    DWORD length = GetModuleFileNameW(nullptr, path, std::size(path));
+    if (!length || length >= std::size(path)) return false;
+    auto directory = fs::path(path).parent_path();
+    constexpr const wchar_t* programs[] = {
+        L"WebKitWebProcess.exe", L"WebKitNetworkProcess.exe", L"WebKitGPUProcess.exe"
+    };
+    HANDLE children[std::size(programs)] {};
+    DWORD count = 0;
+    for (auto* name : programs) {
+        auto executable = directory / name;
+        std::wstring command = L"\"" + executable.wstring() + L"\" --check-runtime";
+        STARTUPINFOW info { sizeof(info) };
+        PROCESS_INFORMATION process {};
+        if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+                CREATE_NO_WINDOW, nullptr, directory.c_str(), &info, &process))
+            break;
+        CloseHandle(process.hThread);
+        children[count++] = process.hProcess;
+    }
+    bool finished = count && WaitForMultipleObjects(count, children, TRUE, 120000) == WAIT_OBJECT_0;
+    bool valid = finished && count == std::size(programs);
+    for (DWORD i = 0; i < count; ++i) {
+        DWORD status;
+        if (!GetExitCodeProcess(children[i], &status) || status) valid = false;
+        if (!finished && WaitForSingleObject(children[i], 0) == WAIT_TIMEOUT)
+            TerminateProcess(children[i], 1);
+        CloseHandle(children[i]);
+    }
+    return valid;
+}
+
 static int launch()
 {
     int count = 0;
     auto args = CommandLineToArgvW(GetCommandLineW(), &count);
     std::wstring argument = count == 2 ? args[1] : L"";
     LocalFree(args);
+    // Setup invokes the versioned executable directly. Check the loader
+    // and a WebKit call before opening the profile, taking the instance
+    // mutex or forwarding a launch to an older, still-running browser.
+    if (argument == L"--check-runtime") return checkRuntime() ? 0 : 1;
     std::unique_ptr<void, decltype(&CloseHandle)> lock(
         CreateMutexW(nullptr, FALSE, browserMutex), CloseHandle);
     if (!lock) return 1;
@@ -366,6 +453,9 @@ static int launch()
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
+    wchar_t trace[2] {};
+    if (GetEnvironmentVariableW(L"SUMMIT_STARTUP_TRACE", trace, 2) == 1 && *trace == L'1')
+        summit::win::startup.entry = summit::win::startup.now();
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     OleInitialize(nullptr);
     INITCOMMONCONTROLSEX controls { sizeof(controls), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES };

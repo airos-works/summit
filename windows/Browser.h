@@ -153,6 +153,7 @@ struct Application {
     UINT syncInterval = 0;
     Application();
     ~Application();
+    WKWebsiteDataStoreRef dataStore(bool privateMode);
     Owned<WKPageConfigurationRef> configuration(bool);
     Window* open(bool privateMode, const WindowSession* = nullptr);
     void closed(Window*);

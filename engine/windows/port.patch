@@ -2066,6 +2066,50 @@ index 47e24227ca..6bfcb2b4f9 100644
 +        context.clip(clipRect);
  
      if (paintInfo.phase == PaintPhase::Foreground) {
+diff --git a/Source/WebKit/GPUProcess/EntryPoint/win/GPUProcessMain.cpp b/Source/WebKit/GPUProcess/EntryPoint/win/GPUProcessMain.cpp
+index 3f389a5aac..15908312c7 100644
+--- a/Source/WebKit/GPUProcess/EntryPoint/win/GPUProcessMain.cpp
++++ b/Source/WebKit/GPUProcess/EntryPoint/win/GPUProcessMain.cpp
+@@ -26,7 +26,17 @@
+ #include "config.h"
+ #include "GPUProcessMain.h"
+ 
++#if USE(SUMMIT)
++#include <cstring>
++#endif
++
+ int main(int argc, char** argv)
+ {
++#if USE(SUMMIT)
++    // Setup checks the helper's imports before it activates a new version.
++    // No browser connection or IPC identifiers are needed for this check.
++    if (argc == 2 && !std::strcmp(argv[1], "--check-runtime"))
++        return 0;
++#endif
+     WebKit::GPUProcessMain(argc, argv);
+ }
+diff --git a/Source/WebKit/NetworkProcess/EntryPoint/win/NetworkProcessMain.cpp b/Source/WebKit/NetworkProcess/EntryPoint/win/NetworkProcessMain.cpp
+index 9fbf350fc0..cdbe91e89f 100644
+--- a/Source/WebKit/NetworkProcess/EntryPoint/win/NetworkProcessMain.cpp
++++ b/Source/WebKit/NetworkProcess/EntryPoint/win/NetworkProcessMain.cpp
+@@ -29,7 +29,17 @@
+ #include <stdio.h>
+ #include <windows.h>
+ 
++#if USE(SUMMIT)
++#include <cstring>
++#endif
++
+ int main(int argc, char** argv)
+ {
++#if USE(SUMMIT)
++    // Setup checks the helper's imports before it activates a new version.
++    // No browser connection or IPC identifiers are needed for this check.
++    if (argc == 2 && !std::strcmp(argv[1], "--check-runtime"))
++        return 0;
++#endif
+     WebKit::NetworkProcessMain(argc, argv);
+ }
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 index f8d2fbad1d..dbe119c435 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
@@ -2623,6 +2667,28 @@ index c1f10ebb43..842055c9a2 100644
 +#endif
      HWND m_topLevelParentWindow { nullptr };
      HWND m_toolTipWindow { nullptr };
+diff --git a/Source/WebKit/WebProcess/EntryPoint/win/WebProcessMain.cpp b/Source/WebKit/WebProcess/EntryPoint/win/WebProcessMain.cpp
+index 501f6a06f5..9e9bdd8c0d 100644
+--- a/Source/WebKit/WebProcess/EntryPoint/win/WebProcessMain.cpp
++++ b/Source/WebKit/WebProcess/EntryPoint/win/WebProcessMain.cpp
+@@ -29,7 +29,17 @@
+ #include <stdio.h>
+ #include <windows.h>
+ 
++#if USE(SUMMIT)
++#include <cstring>
++#endif
++
+ int main(int argc, char** argv)
+ {
++#if USE(SUMMIT)
++    // Setup checks the helper's imports before it activates a new version.
++    // No browser connection or IPC identifiers are needed for this check.
++    if (argc == 2 && !std::strcmp(argv[1], "--check-runtime"))
++        return 0;
++#endif
+     WebKit::WebProcessMain(argc, argv);
+ }
 diff --git a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp b/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
 index 351cf5e6e6..aacb261354 100644
 --- a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp

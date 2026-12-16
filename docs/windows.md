@@ -39,9 +39,14 @@ and lists use Summit’s shared generic user agent (#417).
 
 The separate update process checks the
 minisign signature, compares all four version numbers, downloads a newer
-installer over HTTPS and verifies its SHA-256 on disk. Setup activates the
-new directory after unpacking. Open tabs keep using the previous engine
-until you close all Summit windows and launch Summit again.
+installer over HTTPS and verifies its SHA-256 on disk. After unpacking,
+Setup starts the new browser with `--check-runtime`. It checks a WebKit
+call and starts the web, network and GPU helpers together to verify their
+imports while the browser still has the engine mapped. These checks skip
+windows, profile access and connections to a running browser. If any
+check fails, Setup stops before changing the selected version. Open tabs
+keep using the previous engine until you close all Summit windows and
+launch Summit again.
 
 The profile, site data and caches are in `%LOCALAPPDATA%\Summit`, separate
 from the versioned program files. Uninstalling from Installed apps preserves
@@ -538,6 +543,132 @@ numbers these pages consecutively, so iterations 1, 9 and 17 include
 startup. `PrivateMiB` sums private commit across the browser and WebKit
 processes. It includes memory Windows has promised but may never have
 to page in.
+
+#### First launch after an update or restart
+
+For a restored page or an external link, Summit starts the first web
+process while it creates the native window. For HTTP and HTTPS it also
+starts the network process for the same data store the tab will use.
+Navigation still controls when DNS and the page request start. The home
+page needs neither process. Other tabs stay unloaded until selected.
+
+Use a disposable Windows test account with no existing
+`%LOCALAPPDATA%\Summit` directory. Run the local server above and time
+one cold launch followed by five repeats in the same installation.
+Run the following commands separately, each with a fresh test profile.
+
+```powershell
+.\Startup.ps1 -Samples 6 -RestoredTabs 1 -Trace -Run single
+.\Startup.ps1 -Samples 6 -RestoredTabs 8 -Trace -Run restored
+```
+
+These runs seed a saved session and open the browser without a URL.
+The selected tab reports the time to its second animation frame. The
+interval also includes writing the small local session file. Background
+tabs have a different run name ending in `-bg`. Check for zero such
+requests until selecting a background tab. Compare the first sample
+after installing an update with a separate first sample after rebooting.
+Keep the other five samples together for the repeat median.
+
+With `-Trace`, creation times are relative to launch. The five stage
+durations cover DLL loading and C runtime startup before `wWinMain`,
+Windows and profile setup, WebKit context and graphics setup, browser
+services, then restoring windows and starting navigation. The script
+collects the timing file from the test profile and removes it.
+The disk counter measures reads across the whole guest until the test
+title appears. On a shared VM host, record storage activity there too.
+Check `NetworkProcessesObserved` if the network process creation time
+looks high. The script samples processes while waiting for the window
+title. `FirstNetworkCreatedMs` records the earliest one it saw in this
+installation. `WebKitNetworkProcessCreatedMs` reports the surviving
+process, which can be a replacement. A process that exits between
+samples can be missed.
+
+##### Startup measurements (#599)
+
+We found two delays. On Windows 11 with one saved page, the launcher
+created the browser at 670 ms but it spent another 17,179 ms getting to
+`wWinMain`. The web and network processes started at 18,616 and
+18,786 ms. After moving the runtime check into Setup and starting the
+processes earlier, the three creation times were 234, 487 and 519 ms.
+The check adds work to the update and cannot keep DLLs warm across a
+reboot.
+
+On Windows 10 we also traced a network process replacement. The process
+created a connection in 63 ms, but the browser received the reply 7,250 ms
+later, after its six-second timeout. Answering the cookie policy query
+opened SQLite on the reply path. Reading the same policy directly from
+the cookie jar let the network process send the reply in the same clock
+tick as connection creation. Cookie reads and writes still open the
+database. We observed one network process per launch in all 78 tests
+on the updated build.
+
+We used separate QEMU test accounts with 4 vCPUs and 5 GiB on Windows
+10 and 8 vCPUs and 6 GiB on Windows 11. We installed over a copy of
+0.1.68.1 in a test directory, leaving the registered browser alone.
+Each pair shows the baseline and the change. Each first launch has five
+repeats. The update and restart runs use fresh test profiles with seeded
+tabs. The saved-data runs also copy the same existing test data directory
+before each first launch. The installed runs use the same binaries again
+without running Setup or restarting Windows. The solo reboot runs start
+Windows 10 with the Windows 11 guest shut down. Pre-entry includes DLL
+loading and C runtime startup. Host busy is the shared disk array's mean
+busy percentage during the first launch, sampled once a second.
+
+| After | Windows | Tabs | Second frame (ms) | Repeat median (ms) | Pre-entry (ms) | Guest read (MiB) | Host busy (%) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Update | 10 | 1 | 22715 → 20716 | 675 → 2052 | 140 → 103 | 1.0 → 99.1 | 100 → 100 |
+| Update | 10 | 8 | 2512 → 17845 | 614 → 2181 | 1233 → 96 | 0.1 → 138.8 | 98 → 96 |
+| Update | 11 | 1 | 20014 → 1607 | 656 → 627 | 17179 → 82 | 217.3 → 1.7 | 97 → 100 |
+| Update | 11 | 8 | 6132 → 2175 | 681 → 776 | 3900 → 64 | 204.7 → 7.4 | 98 → 95 |
+| Saved data | 10 | 8 | 14012 → 6541 | 876 → 822 | 12662 → 135 | 103.4 → 43.5 | 100 → 100 |
+| Saved data | 11 | 8 | 17209 → 686 | 686 → 595 | 14961 → 77 | 205.9 → 0.6 | 55 → 61 |
+| Restart | 10 | 1 | 15248 → 38206 | 857 → 1862 | 9739 → 17352 | 132.4 → 176.3 | 86 → 100 |
+| Restart | 10 | 8 | 7321 → 26369 | 895 → 807 | 893 → 18260 | 121.5 → 168.3 | 100 → 100 |
+| Restart | 11 | 1 | 7396 → 6390 | 880 → 696 | 3075 → 2573 | 158.3 → 144.2 | 96 → 98 |
+| Restart | 11 | 8 | 5744 → 9940 | 1090 → 594 | 1532 → 4883 | 121.8 → 165.2 | 100 → 100 |
+| Installed | 10 | 8 | 9604 → 1150 | 610 → 651 | 1985 → 48 | 110.6 → 0.0 | 93 → 70 |
+| Installed | 11 | 8 | 3512 → 1290 | 659 → 606 | 1073 → 97 | 107.9 → 0.7 | 95 → 58 |
+| Solo reboot | 10 | 8 | 15773 → 24202 | 932 → 908 | 9336 → 8829 | 153.9 → 253.4 | 89 → 96 |
+
+Checks during Setup took 4.4 to 32.1 seconds with the shared array
+busy 95–100% of the time during the subsequent fresh-profile launches.
+The saved-data comparisons took 6.0 seconds for the check on each guest.
+Total Setup time went from 43.3 to 41.1 seconds on Windows 10 and from
+47.8 to 55.6 seconds on Windows 11. Setup time is outside the launch
+figures.
+
+First launches still vary with storage activity. For example, Windows 10
+read 138.8 MiB across the guest in the slower eight-tab update run
+compared with 0.1 MiB in the original run. Even with the same saved data,
+one repeat on the updated Windows 10 guest took 14.2 seconds. The change
+reduced the delay before browser code ran after an update.
+
+Both eight-tab launches after reboot with the two VMs running were
+slower in the second run. The host array was busy throughout, but its
+mean read throughput fell from 128 to 31 MiB/s during the Windows 10
+test and from 55 to 17 MiB/s during
+the Windows 11 test. On Windows 10 the browser spent 18.3 seconds getting
+to `wWinMain`, before any of the new startup code ran.
+
+For the solo reboot comparison we waited for three consecutive
+five-second intervals with at most 10 MiB read and 12 MiB written by
+the guest in each. The web process started at 10,950 and 10,453 ms,
+but the guest read another 99.5 MiB in the second test. Compiler jobs
+were also running on the host. The tests do not establish a consistent
+speedup after reboot. We have no measurements on a physical Windows PC.
+
+No background URL was requested in the timed launches. In separate
+eight-tab checks, selecting tab two caused the second request and raised
+the process count from three to four. After 15 seconds idle on the first
+tab, total private commit went from 106 to 107 MiB on Windows 10 and
+stayed at 107 MiB on Windows 11. Summed working sets went from 134 to
+135 MiB and from 147 to 148 MiB respectively. An alternating Windows 10
+comparison of process startup alone gave repeat medians of
+639 and 622 ms across ten samples per build. Both used 195.5 MiB of
+private commit and 2.6 CPU seconds at the earlier 1.5-second sample.
+
+#### Display scaling
 
 When testing display scaling, leave a normal window near the bottom
 right of the desktop. Switch between 100% and 125% in Windows Display
