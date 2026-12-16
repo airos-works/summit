@@ -127,6 +127,11 @@ def run(vm, work, packages, server=None):
         for name, path in packages.items():
             with path.open('rb') as package:
                 guest(f'cat > /Data/{name}.hpkg', stdin=package, check=True)
+        # The stock boot volume has about 139 MiB free. pkgman cleanup
+        # retains old states, including an 80 MiB copy of Summit WebKit.
+        # Drop only those inactive packages in this disposable snapshot.
+        guest('rm -f /boot/system/packages/administrative/state_*/summit_webkit-[0-9]*.hpkg',
+              check=True)
         # Install in the disposable overlay so the loader and WebProcess both
         # use the build under test. The VM already has the package dependencies.
         guest('pkgman install -y -R /Data/summit_webkit.hpkg /Data/summit.hpkg', check=True)
