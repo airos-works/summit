@@ -41,7 +41,6 @@
 #include <mutex>
 #include <stdexcept>
 #include <sys/statvfs.h>
-#include <random>
 #include <thread>
 #include <unistd.h>
 
@@ -1221,9 +1220,8 @@ void UpdateChecker::Start()
     // A random while after starting (2 to 60 minutes, so that the check
     // says nothing about when Summit started, #417), then every hour plus up
     // to ten minutes: is the day's check due?
-    std::random_device random;
-    const bigtime_t first = 120000000LL + static_cast<bigtime_t>(random() % 3480) * 1000000LL;
-    const bigtime_t hourly = 3600000000LL + static_cast<bigtime_t>(random() % 600) * 1000000LL;
+    const bigtime_t first = UpdateCheckDelaySeconds(true) * 1000000LL;
+    const bigtime_t hourly = UpdateCheckDelaySeconds(false) * 1000000LL;
     fFirst = std::make_unique<BMessageRunner>(BMessenger(this), BMessage(kTick), first, 1);
     fHourly = std::make_unique<BMessageRunner>(BMessenger(this), BMessage(kTick), hourly);
 }

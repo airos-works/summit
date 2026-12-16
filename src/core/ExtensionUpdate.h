@@ -14,8 +14,8 @@ std::string ExtensionUpdateSource(const nlohmann::json& manifest, const std::str
 // when newer. Dotted parts compare as numbers, then by what follows them
 // ("1.0a1" is older than "1.0").
 int CompareExtensionVersions(const std::string& a, const std::string& b);
-// Google's update service, asked about one extension at a version.
-std::string ChromeUpdateCheckURL(const std::string& identifier, const std::string& version);
+// Ask for the store version by ID. Compare against the installed one locally.
+std::string ChromeUpdateCheckURL(const std::string& identifier);
 // Its answer (XML): the version it offers, or nothing when there is no newer one.
 std::optional<std::string> ChromeUpdateCheckVersion(const std::string& response, const std::string& identifier);
 // What its answer says of the extension itself (#447): "malware" when the

@@ -286,6 +286,9 @@ int main()
     const int64_t day = 24 * 60 * 60, now = 1792389386;
     check(UpdateCheckDue(0, now) && UpdateCheckDue(now - day, now) && UpdateCheckDue(now + 3600, now), "check due");
     check(!UpdateCheckDue(now - day + 60, now) && !UpdateCheckDue(now, now), "checked today");
+    const auto firstDelay = UpdateCheckDelaySeconds(true);
+    const auto laterDelay = UpdateCheckDelaySeconds(false);
+    check(firstDelay >= 120 && firstDelay < 3600 && laterDelay >= 3600 && laterDelay < 4200, "automatic update timers");
 
     // GitHub's refusals.
     check(IsRateLimited(403, "0", "", "") && IsRateLimited(429, "", "60", "") && IsRateLimited(403, "", "", "API rate limit exceeded")

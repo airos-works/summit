@@ -15,9 +15,9 @@ to watch the README's build tables and run `pkgman` by hand.
   shows anything.
 - **Preferences › General › Updates**: "Check for a new build of Summit once a
   day" (on by default), a **Check Now** button and when GitHub last answered.
-  With the box ticked Summit looks half a minute after it starts and then
-  every hour whether a day has passed since the last check; if so it checks
-  quietly. Only a newer build shows anything.
+  Summit waits a random 2 to 60 minutes after startup, then checks the
+  saved time every 60 to 70 minutes. It contacts GitHub only if the last
+  answer is at least a day old. Only a newer build shows anything.
 - **The update window** names the new build ("Summit
   0.1.0~git20261019.0340-1 (15fce3d), built 19 October 2026, for air/OS
   (x86_64)") and yours, and lists what changed: the commits between the two

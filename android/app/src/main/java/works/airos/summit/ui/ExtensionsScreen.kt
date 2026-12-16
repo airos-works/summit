@@ -141,6 +141,12 @@ private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Inst
   val small = MaterialTheme.typography.bodySmall
   val muted = MaterialTheme.colorScheme.onSurfaceVariant
   Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 12.dp)) {
+    if (extension.entry.optString("source").isNotEmpty()) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Update automatically", modifier = Modifier.weight(1f))
+        Switch(checked = extension.autoUpdate, onCheckedChange = { extensions.setAutoUpdate(extension, it) })
+      }
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
       Text("Allow in private tabs", modifier = Modifier.weight(1f))
       Switch(checked = extension.allowPrivateBrowsing, enabled = !extension.entry.optBoolean("restrictPrivateBrowsing"),

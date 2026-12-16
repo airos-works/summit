@@ -123,6 +123,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** An installed extension, as the catalog records it, and whether it runs. */
   class Installed(val identifier: String, val name: String, val version: String, val path: String, val entry: JSONObject) {
+    var autoUpdate by mutableStateOf(entry.optBoolean("autoUpdate", true))
     var allowPrivateBrowsing by mutableStateOf(entry.optBoolean("allowPrivateBrowsing"))
     var startupURL = ""
     var loaded by mutableStateOf(false)
@@ -298,8 +299,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // One turned off (management.setEnabled) stays installed and unloaded.
     startupQueue.addAll(installed.filter { it.enabled })
     loadNextAtStartup()
-    // Updates a minute after start, then every hour for those not checked for a day (#481).
-    handler.postDelayed(updateTick, 60_000)
+    handler.postDelayed(updateTick, SummitCore.updateCheckDelaySeconds(true) * 1000L)
   }
 
   private fun reloadCatalog() {
@@ -1086,8 +1086,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   // ---------------------------------------------------------------- updates (#481)
-  // As air/OS's ExtensionUpdater: the extensions from the Chrome Web Store and Firefox Add-ons look for a newer version a
-  // minute after start, once a day and when asked (core/ExtensionUpdateCheck), which is checked as a store installation
+  // As air/OS's ExtensionUpdater: extensions from the Chrome Web Store and Firefox Add-ons look for a newer version
+  // once a day and when asked (core/ExtensionUpdateCheck), which is checked as a store installation
   // is and installed in place of the running version, keeping its data. A version that asks for more access waits for
   // the person's approval.
 
@@ -1156,6 +1156,16 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   fun revokeSite(identifier: String, origin: String) = changeSiteAccess(identifier, JSONObject().put("revoke", JSONArray().put(origin)))
 
+  fun setAutoUpdate(extension: Installed, enabled: Boolean) {
+    val error = ExtensionsNative.modifyInstalled(extension.identifier, JSONObject().put("autoUpdate", enabled).toString())
+    if (error.isNotEmpty()) {
+      status = error
+      return
+    }
+    extension.autoUpdate = enabled
+    extension.entry.put("autoUpdate", enabled)
+  }
+
   fun setPrivateAccess(extension: Installed, allowed: Boolean) {
     val error = ExtensionsNative.setPrivateAccess(extension.identifier, allowed)
     if (error.isNotEmpty()) {
@@ -1194,7 +1204,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private val updateTick = object : Runnable {
     override fun run() {
       updateRound(manual = false)
-      handler.postDelayed(this, 3_600_000)
+      handler.postDelayed(this, SummitCore.updateCheckDelaySeconds(false) * 1000L)
     }
   }
 
@@ -1232,7 +1242,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val entry = catalogEntry(extension.identifier) ?: return@filter false
       extension.loaded && extension.enabled && entry.optString("source").isNotEmpty() && extension.identifier !in waitingUpdates &&
         (only == null || extension.identifier == only) &&
-        (manual || (entry.optBoolean("autoUpdate", true) && now - entry.optLong("checked") >= 24 * 3600))
+        (manual || (entry.optBoolean("autoUpdate", true) && now - entry.optLong("checked") !in 0 until 24 * 3600L))
     }
     if (candidates.isEmpty()) {
       if (manual && only == null) updateStatus = "No installed extension comes from the Chrome Web Store or Firefox Add-ons."

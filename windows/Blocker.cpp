@@ -3,6 +3,7 @@
 #include "Browser.h"
 #include "WindowsTrust.h"
 #include "core/ContentBlockerService.h"
+#include "core/NetworkSettings.h"
 #include <curl/curl.h>
 #include <fstream>
 
@@ -100,7 +101,8 @@ public:
             return CURLE_OK;
         });
         curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(easy, CURLOPT_USERAGENT, "Summit/Windows");
+        curl_easy_setopt(easy, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
+        curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
         curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
         curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 5L);

@@ -753,7 +753,10 @@ profile format matches the compiler's.
   device. Site Permissions lists both. Android's app-wide network permission
   still applies. See [Local network access](link-and-network-privacy.md).
 - **Updates** (#481). Side-loaded release builds check `latest-android`
-  once a day. Turn this off in Settings › Security › *Check for updates*.
+  once a day while Summit is in use. The first check waits a random 2 to
+  60 minutes. The deadline survives short visits and restarts. Settings ›
+  Security has *Check for updates* and *Check now*. Settings › *Summit’s
+  own connections* lists the background services and their controls (#417).
   Play installs and local builds (version code 1) skip the check.
   Summit verifies the release signature on `SHA256SUMS`, selects the APK
   for the running ABI and compares its UTC commit minute to the installed
@@ -890,10 +893,11 @@ How it fits together on WPE:
     `setUninstallURL`, permission warnings, `requestUpdateCheck` (below).
   - Updates (#481), as air/OS's `ExtensionUpdater`: extensions from the
     Chrome Web Store and Firefox Add-ons (`source`, recorded at install, and
-    for older installs at their first start) look for a newer version a minute
-    after start and then daily (`core/ExtensionUpdateCheck`, on a thread; the
-    Extensions screen's *Check for Updates* does it now, and
-    `runtime.requestUpdateCheck` for one, at most once a minute). The download
+    for older installs at their first start) look for a newer version after a
+    random 2 to 60 minutes if due, then daily. Summit sends the ID and compares
+    versions locally (`core/ExtensionUpdateCheck`). The Extensions screen's
+    *Check for Updates* does it now. An extension can call
+    `runtime.requestUpdateCheck` once a minute. The download
     is checked as a store installation is (identity, the store's signature),
     must be newer, and is loaded in place of the running version (`unload`,
     then `load` with purpose `extensionUpdate`, which keeps its storage and

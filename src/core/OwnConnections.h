@@ -5,9 +5,8 @@
 // the code that makes them (UpdateChecker, ExtensionUpdater,
 // SafeBrowsingService, ContentBlockerService, LinkPrivacyService,
 // PageTranslation, Location, AppNetwork, FeedService) and with the website's
-// privacy page. All of them send the same generic user agent
-// (network::kBackgroundUserAgent), go through the user's proxy and secure
-// DNS, and use TLS 1.2 or later.
+// privacy page. Summit uses network::kBackgroundUserAgent for its HTTP
+// requests. Tor and secure DNS have their own transports.
 #include <array>
 
 namespace summit {
@@ -25,19 +24,18 @@ inline constexpr std::array kOwnConnections {
         "General › \"Check for a new build of Summit once a day\"" },
     OwnConnection { "Extension updates",
         "clients2.google.com (Chrome Web Store extensions), addons.mozilla.org (Firefox add-ons): "
-        "the extension's id and version, one request per extension",
-        "1 minute after starting, then once a day",
+        "one request per extension with its ID. Summit compares versions locally",
+        "2 to 60 minutes after starting if due, then once a day",
         "Extensions › \"Update automatically\" for each extension" },
-    OwnConnection { "Malicious extension list", "github.com (signed lists), raw.githubusercontent.com (chrome-mal-ids)",
+    OwnConnection { "Malicious extension list", "github.com (signed lists), raw.githubusercontent.com as a fallback",
         "once a day while extensions are installed", "none: removing every extension stops it" },
-    OwnConnection { "Site warning lists", "github.com (signed hashes), phishing.army, malware-filter.gitlab.io, curbengh.github.io",
+    OwnConnection { "Site warning lists", "github.com (signed hashes), phishing.army, malware-filter.gitlab.io or curbengh.github.io",
         "every hour",
         "Security › \"Warn about fraudulent and malicious websites\"" },
-    OwnConnection { "Filter lists", "github.com (signed lists) and the publishers of lists in use (easylist.to, secure.fanboy.co.nz, "
-        "raw.githubusercontent.com, filters.adtidy.org, ...)",
+    OwnConnection { "Filter lists", "github.com (signed lists), publishers for lists without a copy, custom lists and fallback downloads",
         "as each list asks: every 4 hours to 14 days",
         "Privacy › Trackers and ads (the blocker and its Filter Lists)" },
-    OwnConnection { "Link privacy lists", "github.com (signed lists), raw.githubusercontent.com (Brave's lists)",
+    OwnConnection { "Link privacy lists", "github.com (signed lists), raw.githubusercontent.com as a fallback",
         "a few minutes after starting, then once a week", "none" },
     OwnConnection { "Translation models", "firefox-settings-attachments.cdn.mozilla.net",
         "once per language pair, the first time a page is translated (pages are translated on this computer)",

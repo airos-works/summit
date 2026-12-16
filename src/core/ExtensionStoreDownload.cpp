@@ -254,7 +254,7 @@ void CheckExtensionStoreUpdate(ExtensionUpdateCheck& check, const ExtensionCatal
     std::string text, error, expected;
     long status = 0;
     if (check.source == "chrome") {
-        if (!FetchStoreText(ChromeUpdateCheckURL(check.identifier, check.version), 256 * 1024, cancelled, text, error))
+        if (!FetchStoreText(ChromeUpdateCheckURL(check.identifier), 256 * 1024, cancelled, text, error))
             check.error = error;
         else {
             check.verdict = ChromeUpdateCheckVerdict(text, check.identifier);

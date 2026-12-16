@@ -8,6 +8,7 @@
 #include "core/ExtensionPackage.h"
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
+#include "core/UpdateCheck.h"
 #include <WebKit/WebKitContext.h>
 #include <MessageRunner.h>
 #include <Notification.h>
@@ -25,7 +26,6 @@
 namespace summit {
 namespace {
 constexpr uint32 tick = 'exut', workDone = 'exuw', applyNow = 'exua';
-constexpr int64_t day = 24 * 60 * 60;
 std::string field(const BMessage& message, const char* name)
 {
     const char* value = nullptr;
@@ -72,10 +72,10 @@ ExtensionUpdater::~ExtensionUpdater()
 void ExtensionUpdater::Changed() { if (fChanged) fChanged(); }
 void ExtensionUpdater::Start()
 {
-    fStarted = system_time();
+    fNextCheck = system_time() + UpdateCheckDelaySeconds(true) * 1000000LL;
     BMessage message(tick);
-    // Every minute: the launch check, the daily ones, and updates waiting
-    // for the extensions to be idle.
+    // Keep applying pending updates and enforcing blocks every minute.
+    // Stop restarting automatic store checks with every browser launch.
     fTimer = std::make_unique<BMessageRunner>(BMessenger(this), &message, 60000000);
 }
 void ExtensionUpdater::Shutdown()
@@ -112,7 +112,7 @@ void ExtensionUpdater::CheckNow()
         Changed();
         return;
     }
-    Round(true, false);
+    Round(true);
 }
 void ExtensionUpdater::Tick()
 {
@@ -121,12 +121,10 @@ void ExtensionUpdater::Tick()
     if (!fController.IsReady()) return;
     EnforceBlocks();
     if (IsChecking() || !fController.IsReady()) return;
-    if (!fLaunchChecked && system_time() - fStarted >= 60000000) {
-        fLaunchChecked = true;
-        Round(false, true);
-        return;
+    if (system_time() >= fNextCheck) {
+        fNextCheck = system_time() + UpdateCheckDelaySeconds(false) * 1000000LL;
+        Round(false);
     }
-    if (fLaunchChecked) Round(false, false);
 }
 void ExtensionUpdater::Respond(const std::string& identifier, const std::string& status, const std::string& version)
 {
@@ -165,10 +163,10 @@ void ExtensionUpdater::RequestCheck(const std::string& identifier, Answer answer
     }
     fRequested[identifier] = now;
     fAnswers[identifier].push_back(std::move(answer));
-    Round(true, false, identifier);
+    Round(true, identifier);
     if (!fWork) Respond(identifier, "no_update");
 }
-void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
+void ExtensionUpdater::Round(bool manual, const std::string& only)
 {
     const int64_t now = std::time(nullptr);
     auto work = std::make_shared<Work>();
@@ -178,7 +176,7 @@ void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
         if (!entry.installed || !entry.loaded || fWaiting.count(installation.identifier)
             || (installation.source.empty() && installation.identifier != test.first)) continue;
         if (!only.empty() && installation.identifier != only) continue;
-        if (!manual && (!installation.autoUpdate || (!launch && now - installation.checked < day))) continue;
+        if (!manual && (!installation.autoUpdate || !UpdateCheckDue(installation.checked, now))) continue;
         work->candidates.push_back({ installation.identifier, installation.name, installation.version, installation.source });
     }
     fManual = manual;

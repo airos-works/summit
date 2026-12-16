@@ -1624,13 +1624,15 @@ std::string Browser::open(WPEDisplay* display)
     fExtensions->reapplyProxy();
     // What the last quit could not finish clearing (#328).
     resumeQuitClearing();
-    checkForUpdates();
+    scheduleUpdateCheck(true);
     return load.error.empty() || load.writable ? std::string() : load.error;
 }
 
 Browser::~Browser()
 {
     fQuitting = true;
+    if (fUpdateSource)
+        g_source_remove(fUpdateSource);
     if (fBudgetSource)
         g_source_remove(fBudgetSource);
     stopSync();
@@ -6216,9 +6218,21 @@ bool Browser::holdDownload(WebKitDownload* download)
     return true;
 }
 
+void Browser::scheduleUpdateCheck(bool first)
+{
+    // Re-read the preference and daily stamp when the timer fires. The user
+    // might have disabled automatic updates or checked manually meanwhile.
+    fUpdateSource = g_timeout_add_seconds(summit::UpdateCheckDelaySeconds(first), [](gpointer data) -> gboolean {
+        auto& browser = *static_cast<Browser*>(data);
+        browser.scheduleUpdateCheck(false);
+        browser.checkForUpdates();
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
 void Browser::checkForUpdates(bool now, Window* asker)
 {
-    if (!now && (!fProfile.checkForUpdates || !summit::UpdateCheckDue(fProfile.lastUpdateCheck, NowSeconds())))
+    if (!now && (fUpdateStatus.checking || !fProfile.checkForUpdates || !summit::UpdateCheckDue(fProfile.lastUpdateCheck, NowSeconds())))
         return;
     const uint64_t askerID = asker ? asker->id() : 0;
     // The asking window, if it is still open.
@@ -6240,45 +6254,35 @@ void Browser::checkForUpdates(bool now, Window* asker)
     fUpdateStatus.checking = true;
     if (askerID)
         tell(askerID, "Checking for updates…");
-    // Not on the start's path: a minute after starting, or at once when asked.
-    struct Check {
-        std::string installed;
-        uint64_t asker;
-    };
-    g_timeout_add_seconds_once(now ? 0 : 60, [](gpointer data) {
-        std::unique_ptr<Check> check(static_cast<Check*>(data));
-        const uint64_t asker = check->asker;
-        const std::string installed = check->installed;
-        CheckForLinuxUpdate(installed, [asker, installed](const std::string& version, const std::string& page, const std::string& error) {
-            if (!sShared)
-                return;
-            auto& browser = *sShared;
-            browser.fUpdateStatus = { false, installed, version, page, error, NowSeconds() };
-            auto tell = [asker](const std::string& text) {
-                for (auto& window : Browser::shared().fWindows) {
-                    if (asker && window->id() == asker && window->delegate())
-                        window->delegate()->notice(text);
-                }
-            };
-            if (!error.empty()) {
-                g_message("Summit: update check: %s", error.c_str());
-                tell("Could not check for updates: " + error);
-                return;
+    CheckForLinuxUpdate(installed, [asker = askerID, installed](const std::string& version, const std::string& page, const std::string& error) {
+        if (!sShared)
+            return;
+        auto& browser = *sShared;
+        browser.fUpdateStatus = { false, installed, version, page, error, NowSeconds() };
+        auto tell = [asker](const std::string& text) {
+            for (auto& window : Browser::shared().fWindows) {
+                if (asker && window->id() == asker && window->delegate())
+                    window->delegate()->notice(text);
             }
-            browser.fProfile.lastUpdateCheck = NowSeconds();
-            browser.saveSoon();
-            if (version.empty()) {
-                tell("Summit " + installed + " is the latest version");
-                return;
-            }
-            g_message("Summit %s is out", version.c_str());
-            Window* window = browser.fFocused;
-            if (!window && !browser.fWindows.empty())
-                window = browser.fWindows.front().get();
-            if (window && window->delegate())
-                window->delegate()->updateAvailable(version, page);
-        });
-    }, new Check { installed, askerID });
+        };
+        if (!error.empty()) {
+            g_message("Summit: update check: %s", error.c_str());
+            tell("Could not check for updates: " + error);
+            return;
+        }
+        browser.fProfile.lastUpdateCheck = NowSeconds();
+        browser.saveSoon();
+        if (version.empty()) {
+            tell("Summit " + installed + " is the latest version");
+            return;
+        }
+        g_message("Summit %s is out", version.c_str());
+        Window* window = browser.fFocused;
+        if (!window && !browser.fWindows.empty())
+            window = browser.fWindows.front().get();
+        if (window && window->delegate())
+            window->delegate()->updateAvailable(version, page);
+    });
 }
 
 // The VPN button and the network lock (#333, #419), as air/OS's.

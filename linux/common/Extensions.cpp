@@ -17,6 +17,7 @@
 #include "core/ExtensionStoreDownload.h"
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
+#include "core/UpdateCheck.h"
 #include "core/NetworkSettings.h"
 #include "core/ReaderScripts.h"
 #include "core/StoreOffer.h"
@@ -434,16 +435,16 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
         static_cast<Extensions*>(self)->checkBlocklist();
         return G_SOURCE_CONTINUE;
     }, this);
-    g_timeout_add_seconds_once(120, [](gpointer) {
+    g_timeout_add_seconds_once(summit::UpdateCheckDelaySeconds(true), [](gpointer) {
         if (sInstance)
             sInstance->checkBlocklist();
     }, nullptr);
-    // Updates (#481): a few minutes after start, then those not checked for a day, hourly.
-    fUpdateSource = g_timeout_add_seconds(3600, +[](gpointer self) -> gboolean {
+    // Spread store contacts over the first hour, then respect the daily stamp.
+    fUpdateSource = g_timeout_add_seconds(summit::UpdateCheckDelaySeconds(false), +[](gpointer self) -> gboolean {
         static_cast<Extensions*>(self)->updateRound(false);
         return G_SOURCE_CONTINUE;
     }, this);
-    g_timeout_add_seconds_once(180, [](gpointer) {
+    g_timeout_add_seconds_once(summit::UpdateCheckDelaySeconds(true), [](gpointer) {
         if (sInstance)
             sInstance->updateRound(false);
     }, nullptr);
@@ -2106,7 +2107,7 @@ void Extensions::updateRound(bool manual, const std::string& only)
         if (!extension.loaded || !entry.enabled || entry.source.empty() || waitingUpdate(extension.identifier)
             || (!only.empty() && extension.identifier != only))
             continue;
-        if (!manual && (!entry.autoUpdate || now - entry.checked < 24 * 3600))
+        if (!manual && (!entry.autoUpdate || !summit::UpdateCheckDue(entry.checked, now)))
             continue;
         summit::ExtensionUpdateCheck check;
         check.identifier = entry.identifier;

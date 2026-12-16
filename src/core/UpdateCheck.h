@@ -195,6 +195,10 @@ std::string OSUpdaterName(bool airos);
 // ago, never happened, or is in the future (the clock went back).
 bool UpdateCheckDue(int64_t lastCheck, int64_t now);
 
+// Spread automatic checks over the first hour and subsequent hourly ticks.
+// No per-installation identifier or stable seed.
+unsigned UpdateCheckDelaySeconds(bool first);
+
 // Why a GitHub request failed, for people: rate limits (status 403 or 429
 // with no requests left, or Retry-After), a missing release, other statuses.
 // reset is X-RateLimit-Reset (seconds since the epoch), 0 if absent.

@@ -43,7 +43,8 @@ std::string CheckProxyTimeZone(const ProxySettings& proxy)
     if (!curl || curl_easy_setopt(curl.get(), CURLOPT_PROXY, via->c_str()) != CURLE_OK
         || curl_easy_setopt(curl.get(), CURLOPT_NOPROXY, "") != CURLE_OK) return {};
     curl_easy_setopt(curl.get(), CURLOPT_URL, url);
-    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "Summit");
+    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, kBackgroundUserAgent);
+    curl_easy_setopt(curl.get(), CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 10L);
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
 #if defined(SUMMIT_LINUX_DESKTOP)

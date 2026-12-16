@@ -288,7 +288,7 @@ void Application::check()
         if (UpdateCheckDue(last, std::time(nullptr)))
             update(nullptr, true);
     }
-    updateTimer = SetTimer(nullptr, 0, 60 * 60 * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
+    updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(false) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
         if (application) application->check();
     });
 }
@@ -327,7 +327,7 @@ int Application::run(std::wstring_view argument)
     if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
     restoring = false;
     schedule();
-    updateTimer = SetTimer(nullptr, 0, 15000, [](HWND, UINT, UINT_PTR, DWORD) {
+    updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(true) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
         if (application) application->check();
     });
     WKViewRunMessageLoop([](MSG* message) {

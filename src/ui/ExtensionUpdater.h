@@ -14,7 +14,7 @@ class BMessageRunner;
 class BWebKitContext;
 namespace summit {
 // Keeps the extensions from the Chrome Web Store and Firefox Add-ons up to
-// date. It looks for new versions a minute after launch, once a day and when
+// date. It looks for new versions at most once a day automatically and when
 // asked, downloads and checks them as an installation from the store does,
 // and installs them in place of the running version, which keeps its
 // settings and data. A version that asks for more access waits for the
@@ -65,7 +65,7 @@ private:
     };
     struct Work;
     void Tick();
-    void Round(bool manual, bool launch, const std::string& only = { });
+    void Round(bool manual, const std::string& only = { });
     void Respond(const std::string& identifier, const std::string& status, const std::string& version = { });
     void Collect();
     void PrepareNext();
@@ -102,9 +102,9 @@ private:
     std::function<void(const std::string&, const std::string&)> fUpdateAvailable;
     std::unique_ptr<BMessageRunner> fApplyLater;
     std::string fStatus;
-    bigtime_t fStarted = 0;
+    bigtime_t fNextCheck = 0;
     uint64 fRequest = 0;
-    bool fLaunchChecked = false, fManual = false, fStopping = false;
+    bool fManual = false, fStopping = false;
     unsigned fUpdated = 0, fFailed = 0;
 };
 }

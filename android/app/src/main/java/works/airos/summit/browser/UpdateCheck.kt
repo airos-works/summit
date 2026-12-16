@@ -32,6 +32,15 @@ class UpdateCheck(private val context: Context, private val activeWindow: () -> 
   companion object {
     private const val DAY_MS = 24 * 60 * 60 * 1000L
     private const val LAST_CHECK = "updateLastCheck"
+    private const val NEXT_CHECK = "updateNextCheck"
+
+    // Persist the first deadline as well. Repeated short visits should
+    // neither contact the store at every launch nor keep moving it away.
+    internal fun deadline(now: Long, last: Long, saved: Long, delay: () -> Int): Long {
+      val earliest = if (last in 1..now) last + DAY_MS else 0L
+      if (last <= now && saved > 0 && saved >= earliest && saved <= maxOf(now, earliest) + 3_600_000) return saved
+      return maxOf(now, earliest) + delay() * 1000L
+    }
     // The side-load certificate also checked by tools/android/ci-sign.sh.
     private const val SIDELOAD_CERT = "a882957347b8cb4d579c68b84fa7f1d348d20543b1c8aa1f78633d4f90f8e458"
     private val versionFormat = Regex("""\d+\.\d+\.\d+\.git(\d{8}\.\d{4})""")
@@ -57,25 +66,52 @@ class UpdateCheck(private val context: Context, private val activeWindow: () -> 
   }
 
   private val main = Handler(Looper.getMainLooper())
-  @Volatile private var running = false
+  private val tick = Runnable { checkIfDue() }
+  var running by mutableStateOf(false)
+    private set
 
-  fun checkIfDue() {
+  fun pause() = main.removeCallbacks(tick)
+
+  fun checkIfDue() = runCheck(manual = false)
+  fun checkNow() = runCheck(manual = true)
+
+  private fun runCheck(manual: Boolean) {
     if (!enabled(context) || running || downloading || sessionId != null) return
+    pause()
     val now = System.currentTimeMillis()
-    if (now - AndroidSettings.long(context, LAST_CHECK) in 0 until DAY_MS) return
+    if (!manual) {
+      val last = AndroidSettings.long(context, LAST_CHECK)
+      val saved = AndroidSettings.long(context, NEXT_CHECK)
+      val next = deadline(now, last, saved) { SummitCore.updateCheckDelaySeconds(true) }
+      if (last > now) AndroidSettings.setLong(context, LAST_CHECK, 0)
+      if (saved != next) AndroidSettings.setLong(context, NEXT_CHECK, next)
+      if (next > now) {
+        main.postDelayed(tick, next - now)
+        return
+      }
+    }
     running = true
     AndroidSettings.setLong(context, LAST_CHECK, now)
+    val next = deadline(now, now, 0) { SummitCore.updateCheckDelaySeconds(true) }
+    AndroidSettings.setLong(context, NEXT_CHECK, next)
+    main.postDelayed(tick, next - now)
     Thread({
-      val offer = runCatching {
+      val result = runCatching {
         // Native code verifies the signed manifest and selects the APK for our ABI.
         val apk = JSONObject(requireNotNull(SummitCore.androidUpdate()))
         val version = apk.getString("version")
         val code = requireNotNull(versionCode(version))
         if (code > BuildConfig.VERSION_CODE) Offer(version, code, apk.getString("name"), apk.getString("sha256")) else null
-      }.onFailure { Log.i("Summit", "Could not verify the Android release") }.getOrNull()
+      }.onFailure { Log.i("Summit", "Could not verify the Android release") }
       main.post {
         running = false
-        offered(offer?.takeIf { enabled(context) })
+        if (!enabled(context)) return@post
+        if (result.isSuccess) offered(result.getOrNull())
+        if (manual) notice(when {
+          result.isFailure -> "Could not verify the latest Summit release."
+          result.getOrNull() == null -> "Summit is up to date."
+          else -> "An update is available. Choose Update Summit in the menu."
+        })
       }
     }, "Summit update check").start()
   }
@@ -203,9 +239,8 @@ class UpdateCheck(private val context: Context, private val activeWindow: () -> 
     // Start in our active task. NEW_TASK can resume a stale Settings screen
     // from an earlier install. In the background, wait for another menu tap.
     val activity = activeWindow() ?: return
-    // The system settings screen for unknown sources can restart the app.
-    // Allow a fresh signed check if that happens.
-    AndroidSettings.setLong(context, LAST_CHECK, 0)
+    // A system settings change can restart the app. Check now remains
+    // available for an immediate retry without clearing the daily stamp.
     runCatching { activity.startActivity(intent) }.onFailure {
       cancelDownload()
       notice("Could not open Android’s installer.")

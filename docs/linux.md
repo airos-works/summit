@@ -1451,8 +1451,9 @@ messages.
 - Updates (#481), as air/OS's `ExtensionUpdater`: extensions from the Chrome
   Web Store and Firefox Add-ons (`source` in the catalog; for one added from a
   file, worked out from its package at install or on first start) look for a newer
-  version three minutes after start and then daily (`core/ExtensionUpdateCheck`
-  on a thread; `runtime.requestUpdateCheck` for one, at most once a minute).
+  version after a random 2 to 60 minutes if due, then daily. Summit sends
+  the extension ID and compares versions locally (`core/ExtensionUpdateCheck`
+  on a thread). An extension can call `runtime.requestUpdateCheck` once a minute.
   The download is checked as a store installation is, must be newer, and is
   loaded in place of the running version (purpose `extensionUpdate`, which
   keeps its storage and grants). A version asking for more access waits: a

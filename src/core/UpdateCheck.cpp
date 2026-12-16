@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 
 namespace summit {
 namespace {
@@ -644,6 +645,13 @@ std::string OSTooOldMessage(bool airos)
 bool UpdateCheckDue(int64_t lastCheck, int64_t now)
 {
     return lastCheck <= 0 || now < lastCheck || now - lastCheck >= 24 * 60 * 60;
+}
+
+unsigned UpdateCheckDelaySeconds(bool first)
+{
+    std::random_device random;
+    return first ? std::uniform_int_distribution<unsigned>(120, 3599)(random)
+                 : std::uniform_int_distribution<unsigned>(3600, 4199)(random);
 }
 
 bool IsRateLimited(long status, std::string_view remaining, std::string_view retryAfter, std::string_view body)

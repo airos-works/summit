@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import works.airos.summit.core.SummitCore
 
 /** Only the pinned registry compiled into Summit supplies a digest, size and URL.
  * Automatic requests can read verified files but have no path to a download. */
@@ -57,7 +58,7 @@ internal class TranslationFiles(private val context: Context) {
       connection.connectTimeout = 15000
       connection.readTimeout = 30000
       connection.useCaches = false
-      connection.setRequestProperty("User-Agent", "Summit")
+      connection.setRequestProperty("User-Agent", SummitCore.backgroundUserAgent())
       check(connection.responseCode == 200)
       connection.inputStream.use { input ->
         temporary.outputStream().use { output ->

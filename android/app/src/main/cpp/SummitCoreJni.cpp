@@ -589,6 +589,16 @@ std::atomic<bool> cancelAndroidDownload { false };
 
 // Use the same bounded, cookie-free HTTPS requests as store updates. The
 // release notes, the API response and redirects cannot choose an APK.
+SUMMIT_JNI(jstring, backgroundUserAgent)(JNIEnv* env, jclass)
+{
+    return ToJava(env, summit::network::kBackgroundUserAgent);
+}
+
+SUMMIT_JNI(jint, updateCheckDelaySeconds)(JNIEnv*, jclass, jboolean first)
+{
+    return static_cast<jint>(summit::UpdateCheckDelaySeconds(first));
+}
+
 SUMMIT_JNI(jstring, androidUpdate)(JNIEnv* env, jclass)
 {
     const std::atomic<bool> cancelled { false };

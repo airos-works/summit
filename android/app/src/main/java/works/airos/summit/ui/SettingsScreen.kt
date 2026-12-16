@@ -1,5 +1,6 @@
 package works.airos.summit.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,11 @@ import works.airos.summit.core.SummitCore
 /** The settings air/OS Mobile's Settings page has; the values are the shared profile's. */
 @Composable
 fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
+  var connections by remember { mutableStateOf(false) }
+  if (connections) {
+    OwnConnectionsScreen { connections = false }
+    return
+  }
   var signIns by remember { mutableStateOf(false) }
   if (signIns) {
     SavedSignInsScreen(browser) { signIns = false }
@@ -108,6 +114,9 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       Toggle("Reopen tabs at start", "restoreSession")
       Toggle("Cycle through recently used tabs with Ctrl+Tab", "recentTabOrder")
       TrackersAndAds(browser, onFilterLists = { filterLists = true })
+      TextButton(onClick = { connections = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+        Text("Summit’s own connections")
+      }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Toggle("Prevent cross-site tracking", "preventCrossSiteTracking")
       Toggle("Tell websites not to sell or share my data", "globalPrivacyControl",
@@ -580,6 +589,45 @@ private fun SecureDnsSettings(browser: Browser) {
     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
+/** The services this Android build contacts independently of an open site (#417). */
+@Composable
+private fun OwnConnectionsScreen(onDone: () -> Unit) {
+  BackHandler(onBack = onDone)
+  Column(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text("Summit’s own connections", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
+      TextButton(onClick = onDone) { Text("Done") }
+    }
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+      if (UpdateCheck.supported(LocalContext.current))
+        Connection("Summit updates", "Summit checks github.com for a signed release once a day while the app is open. " +
+          "Turn this off in Security › Check for updates. Downloading a build takes a separate tap.")
+      Connection("Extension updates", "Once a day Summit sends each enabled store extension’s ID to clients2.google.com " +
+        "or addons.mozilla.org and compares versions on this device. In Extensions, tap the extension and turn off Update automatically.")
+      Connection("Filter lists", "Summit gets signed lists from github.com on each list’s schedule. Publishers supply custom " +
+        "lists, lists without a hosted copy and fallback downloads. Choose Off under Trackers and Ads or change Filter Lists.")
+      Connection("Link privacy lists", "Summit refreshes these rules weekly from github.com, with raw.githubusercontent.com " +
+        "as a fallback. There’s no separate download switch.")
+      Connection("Translation models", "When you approve a language download, Summit gets the files from " +
+        "firefox-settings-attachments.cdn.mozilla.net. Translation runs on this device.")
+      Connection("Sync", "If you connect a vault, Summit checks the storage provider you chose for encrypted changes. " +
+        "Disconnect the vault in Sync to stop.")
+      Connection("VPN time zone", "When Match VPN time zone is on, Summit asks vpn-api.proton.me for the VPN exit location " +
+        "through the VPN. Turn it off under fingerprinting protection.")
+      Connection("Secure DNS", "The provider you select looks up site names. Choose Off in Secure DNS to use system DNS.")
+      Connection("Tor", "Summit connects to the Tor network when you open a Tor tab. Close all Tor tabs to stop.")
+      Connection("Preloading", "Pages can ask Summit to contact sites ahead of time. Turn off Preload pages and connect to sites ahead of time.")
+    }
+  }
+}
+
+@Composable
+private fun Connection(name: String, description: String) {
+  Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+  Text(description, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+  HorizontalDivider()
+}
+
 /** Private tabs' lock and screenshots (#479), and the certificate authorities pages trust (#480). */
 @Composable
 private fun SecuritySettings(browser: Browser) {
@@ -593,14 +641,20 @@ private fun SecuritySettings(browser: Browser) {
   AndroidToggle("Allow screenshots of private tabs", AndroidSettings.PRIVATE_SCREENSHOTS,
     "Off: private tabs cannot be captured and are blank in Recents.")
   if (UpdateCheck.supported(context)) {
+    var enabled by remember { mutableStateOf(UpdateCheck.enabled(context)) }
+    val updates = browser.updateCheck
     AndroidToggle("Check for updates", AndroidSettings.CHECK_FOR_UPDATES,
       "Once a day Summit checks the signed release on GitHub and offers newer builds in the menu.", default = true,
       onChange = {
-        if (it) browser.updateCheck.checkIfDue() else {
-          browser.updateCheck.cancelDownload()
+        enabled = it
+        if (it) updates.checkIfDue() else {
+          updates.pause()
+          updates.cancelDownload()
           browser.updateOffer = null
         }
       })
+    if (enabled) TextButton(onClick = updates::checkNow, enabled = !updates.running && !updates.downloading && !updates.ready,
+      modifier = Modifier.padding(horizontal = 8.dp)) { Text(if (updates.running) "Checking…" else "Check now") }
   }
   val installed = remember { UserCertificates.count() }
   AndroidToggle("Trust certificate authorities you installed", AndroidSettings.TRUST_USER_CAS,

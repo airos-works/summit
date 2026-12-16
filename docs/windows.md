@@ -24,9 +24,10 @@ trusted copy of the [release public key](../src/core/ReleaseSignature.h).
 In PowerShell, compare the output of Get-FileHash -Algorithm SHA256 on Setup
 to the entry for its exact filename.
 
-The browser checks for updates in the background after startup and once a
-day while regular windows are open. If a check fails, Summit tries again
-at the next startup or after an hour. Use the toolbar menu's **Check for
+The browser checks for updates once a day while regular windows are open.
+It waits a random 2 to 60 minutes after startup and checks the saved time
+every 60 to 70 minutes. A failed check can retry at the next interval.
+Use the toolbar menu's **Check for
 updates…** to see progress and the result of a manual check. Choosing
 **Continue in background** or closing the progress window lets the update
 finish silently. **Settings → Automatically install updates** controls

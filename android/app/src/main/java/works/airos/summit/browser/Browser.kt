@@ -255,6 +255,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The app went to the background: save, and let go of pages after a while. */
   fun onBackground() {
+    updateCheck.pause()
     translation.background(true)
     syncForeground = false
     savedDetails.dismiss()

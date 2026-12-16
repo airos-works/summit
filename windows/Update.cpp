@@ -1,6 +1,7 @@
 // A separate process keeps downloads, signature verification and decompression
 // off the UI thread and lets a check finish if the last window closes.
 #include "core/ReleaseSignature.h"
+#include "core/NetworkSettings.h"
 #include "core/UpdateCheck.h"
 #include <windows.h>
 #include <commctrl.h>
@@ -216,7 +217,9 @@ void Check(Progress* progress)
 {
     auto current = InstalledVersion();
     Require(!current.empty(), "Install Summit before checking for updates.");
-    Internet session(WinHttpOpen(L"Summit Windows Update/" SUMMIT_WVERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    constexpr std::string_view agent = summit::network::kBackgroundUserAgent;
+    const std::wstring userAgent(agent.begin(), agent.end());
+    Internet session(WinHttpOpen(userAgent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0), WinHttpCloseHandle);
     Require(session && WinHttpSetTimeouts(session.get(), 15000, 15000, 30000, 60000), "Could not open WinHTTP.");
     Internet connection(WinHttpConnect(session.get(), L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0), WinHttpCloseHandle);

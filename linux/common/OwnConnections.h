@@ -23,10 +23,8 @@ inline const std::vector<summit::OwnConnection>& OwnConnections()
                 continue;
             if (name == "Summit updates") {
                 connection.destination = "api.github.com (the release's page opens only when you choose Download)";
-                connection.when = "a minute after starting, then once a day; only when Summit was installed from a package";
+                connection.when = "2 to 60 minutes after starting if due, then once a day for packaged builds";
                 connection.control = "General › \"Check for updates\"";
-            } else if (name == "Extension updates") {
-                connection.when = "3 minutes after starting, then once a day";
             } else if (name == "Site warning lists") {
                 connection.control = "Privacy › \"Warn about fraudulent and malicious websites\"";
             } else if (name == "Filter lists") {

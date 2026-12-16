@@ -1386,6 +1386,8 @@ private:
     summit::Profile fProfile;
     summit::ProfileWriter fWriter;
     UpdateStatus fUpdateStatus;
+    void scheduleUpdateCheck(bool first);
+    guint fUpdateSource = 0;
     bool fProfileWritable = true;
     std::filesystem::path fConfigDir, fDataDir, fCacheDir, fProfilePath;
     std::string fCTLogList;
