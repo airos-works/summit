@@ -790,7 +790,9 @@ void Extensions::prepareStaged(const json& staged)
         pending.details = reply;
         pending.package = package;
         pending.order = order;
-        pending.source = store == "Chrome Web Store" ? "chrome" : store == "Firefox Add-ons" ? "firefox" : "";
+        // A package added from a file can identify its store too. Use the
+        // same rule here as at startup so the first check works immediately.
+        pending.source = facts.store.empty() ? summit::ExtensionUpdateSource(manifest, identity, facts.verifiedCRX) : facts.store;
         fPending = std::move(pending);
         setStatus({ });
         // Tests (SUMMIT_TEST_INSTALL): added without asking.
@@ -2080,7 +2082,7 @@ void Extensions::checkBlocklist()
 // store's answer and download: core/ExtensionUpdateCheck, on a thread), which
 // is checked as a store installation is and loaded in place of the running
 // version (purpose extensionUpdate keeps its storage and grants). A version
-// that asks for more access is not installed: the person is told.
+// that asks for more access waits for approval before the event or install.
 void Extensions::answerUpdate(const std::string& identifier, const char* status, const std::string& version)
 {
     auto answers = fUpdateAnswers.extract(identifier);
@@ -2101,7 +2103,8 @@ void Extensions::updateRound(bool manual, const std::string& only)
     std::vector<summit::ExtensionUpdateCheck> checks;
     for (auto& extension : fInstalled) {
         const auto& entry = extension.entry;
-        if (!extension.loaded || !entry.enabled || entry.source.empty() || (!only.empty() && extension.identifier != only))
+        if (!extension.loaded || !entry.enabled || entry.source.empty() || waitingUpdate(extension.identifier)
+            || (!only.empty() && extension.identifier != only))
             continue;
         if (!manual && (!entry.autoUpdate || now - entry.checked < 24 * 3600))
             continue;
@@ -2157,7 +2160,7 @@ void Extensions::updateRound(bool manual, const std::string& only)
                     g_message("Summit extension %s: update check failed: %s", check.identifier.c_str(), check.error.c_str());
                 }
                 if (check.package)
-                    fUpdateQueue.push_back({ check.identifier, name, check.newVersion, std::shared_ptr<summit::StagedExtensionPackage>(std::move(check.package)) });
+                    fUpdateQueue.push_back({ check.identifier, name, check.newVersion, std::shared_ptr<summit::StagedExtensionPackage>(std::move(check.package)), { } });
                 else
                     answerUpdate(check.identifier, "no_update");
             }
@@ -2193,9 +2196,9 @@ void Extensions::installNextUpdate()
     call({ { "op", "prepare" }, { "path", path } }, [this, found, finish, path, package](const json& reply) {
         auto discard = [&] { call({ { "op", "discard" }, { "token", Text(reply, "token") } }); };
         auto* extension = findInstalled(found.identifier);
-        if (Error(reply) || !extension) {
+        if (Error(reply) || !extension || !extension->loaded || !extension->entry.enabled) {
             discard();
-            finish(extension ? Describe(reply) : "the extension was removed");
+            finish(Error(reply) ? Describe(reply) : "the extension is no longer running");
             return;
         }
         const auto entry = extension->entry;
@@ -2231,6 +2234,13 @@ void Extensions::installNextUpdate()
             return;
         }
         const auto version = Text(reply, "version");
+        const auto token = Text(reply, "token");
+        const auto fingerprint = Text(reply, "fingerprint");
+        if (token.empty() || fingerprint.size() != 64 || version.empty()) {
+            discard();
+            finish("the prepared package is incomplete");
+            return;
+        }
         if (summit::CompareExtensionVersions(version, entry.version) <= 0) {
             discard();
             finish("it is not newer than version " + entry.version);
@@ -2244,14 +2254,15 @@ void Extensions::installNextUpdate()
         }
         const auto area = summit::ExtensionDefaultActionArea(manifest);
         const auto startupURL = summit::ExtensionStartupURL(manifest);
-        if (auto beyond = summit::ExtensionAccessBeyond(entry, permissions, origins, extension->startupURL, startupURL); !beyond.empty() && !found.approved) {
+        if (auto beyond = summit::ExtensionAccessBeyond(entry, permissions, origins, extension->startupURL, startupURL);
+            !beyond.empty() && found.approvedFingerprint != fingerprint) {
             // It waits in the Extensions list for the person's Update (#481).
             discard();
             std::string list;
             for (auto& item : beyond)
                 list += (list.empty() ? "" : ", ") + item;
             std::erase_if(fWaitingUpdates, [&](auto& waiting) { return waiting.identifier == found.identifier; });
-            fWaitingUpdates.push_back({ found.identifier, found.name, version, beyond, found.staged });
+            fWaitingUpdates.push_back({ found.identifier, found.name, version, beyond, found.staged, fingerprint });
             notifyDesktop("Extension update needs approval", found.name + " " + version + " asks for more access (" + list
                 + "). Open Extensions and choose Update to install it.");
             setStatus(found.name + " " + version + " asks for more access: " + list + ". Choose Update to install it.");
@@ -2263,69 +2274,86 @@ void Extensions::installNextUpdate()
             return;
         }
         answerUpdate(found.identifier, "update_available", version);
-        const auto token = Text(reply, "token");
-        const auto fingerprint = Text(reply, "fingerprint");
+        // Let this extension's current background page save state before
+        // unloading it, for the same three seconds as on air/OS.
+        call({ { "op", "extensionsChanged" }, { "event", "update_available" }, { "extension", found.identifier },
+            { "json", json { { "version", version } }.dump() } });
         const auto name = Text(reply, "name");
         const auto source = summit::ExtensionUpdateSource(manifest, identity, Text(reply, "verified_crx_id"));
-        // The replaced version's grants carry over; only what is new and
-        // approved is added, as its site access now allows (#446).
-        auto grants = std::make_shared<summit::ExtensionUpdateGrants>(summit::ExtensionGrantsForUpdate(entry, permissions, origins, { }));
-        call({ { "op", "setHostAccess" }, { "extension", found.identifier }, { "changes", "{}" } }, [=](const json& access) {
-            if (!Error(access))
-                *grants = summit::ExtensionGrantsForUpdate(entry, permissions, origins, summit::ExtensionGrantedSites(Text(access, "json")));
-        });
-        call({ { "op", "unload" }, { "extension", found.identifier } }, [=, this](const json&) {
-            if (auto* extension = findInstalled(found.identifier))
-                extension->loaded = false;
-            json load = { { "op", "load" }, { "token", token }, { "purpose", "extensionUpdate" }, { "uniqueIdentifier", found.identifier },
-                { "expectedFingerprint", fingerprint }, { "permissions", grants->permissions }, { "origins", grants->origins },
-                { "installation", package }, { "order", std::to_string(entry.installationOrder) },
-                { "allowFileURLs", entry.allowFileURLs }, { "allowPrivateBrowsing", entry.allowPrivateBrowsing } };
-            call(load, [=, this](const json& loaded) {
-                if (Error(loaded)) {
-                    // The installed version runs again.
-                    loadInstalled(found.identifier, [] { });
-                    finish("it did not start (" + Describe(loaded) + ")");
-                    return;
-                }
-                auto record = entry;
-                record.name = name.empty() ? entry.name : name;
-                record.version = version;
-                record.fingerprint = fingerprint;
-                record.source = source.empty() ? entry.source : source;
-                record.updateURL.clear();
-                record.permissions = permissions;
-                record.origins = origins;
-                record.updated = record.checked = static_cast<int64_t>(time(nullptr));
-                std::string error;
-                if (fCatalog->Replace(*found.staged, record, error)) {
-                    std::string ignored;
-                    fCatalog->RemovePackage(entry.package, ignored);
-                } else {
-                    g_warning("Summit extension %s: %s runs until Summit quits, but the update could not be saved: %s",
-                        found.identifier.c_str(), version.c_str(), error.c_str());
-                }
-                reloadCatalog();
-                forgetSiteAccess(found.identifier);
-                if (auto* extension = findInstalled(found.identifier)) {
-                    extension->loaded = true;
-                    extension->error.clear();
-                    extension->setBaseURL(Text(loaded, "base_url"));
-                    extension->sidebarURL = Text(loaded, "sidebar_url");
-                    extension->sidebarTitle = Text(loaded, "sidebar_title");
-                    extension->startupURL = startupURL;
-                    rememberActionArea(found.identifier, area);
-                    reportExtensionChange("installed", *extension);
-                }
-                setStatus(found.name + " was updated to version " + version);
-                // Asking also saves what the update was granted.
-                changeSiteAccess(found.identifier, json::object());
-                notifyChanged();
-                syncTabs();
-                refreshActions();
-                finish({ });
+        auto apply = [=, this](const json& access) {
+            // Re-read the current grants and settings after the event.
+            // Never re-enable an extension removed, replaced or turned off
+            // in the meantime.
+            const auto* current = findInstalled(found.identifier);
+            if (Error(access) || !current || !current->loaded || !current->entry.enabled
+                || current->entry.package != entry.package || current->entry.allowFileURLs != entry.allowFileURLs) {
+                call({ { "op", "discard" }, { "token", token } });
+                finish("the installation or its access changed");
+                return;
+            }
+            const auto grants = summit::ExtensionGrantsForUpdate(current->entry, permissions, origins,
+                summit::ExtensionGrantedSites(Text(access, "json")));
+            call({ { "op", "unload" }, { "extension", found.identifier } }, [=, this, entry = current->entry](const json&) {
+                if (auto* extension = findInstalled(found.identifier))
+                    extension->loaded = false;
+                json load = { { "op", "load" }, { "token", token }, { "purpose", "extensionUpdate" }, { "uniqueIdentifier", found.identifier },
+                    { "expectedFingerprint", fingerprint }, { "permissions", grants.permissions }, { "origins", grants.origins },
+                    { "installation", package }, { "order", std::to_string(entry.installationOrder) },
+                    { "allowFileURLs", entry.allowFileURLs }, { "allowPrivateBrowsing", entry.allowPrivateBrowsing } };
+                call(load, [=, this](const json& loaded) {
+                    if (Error(loaded)) {
+                        // The installed version runs again.
+                        loadInstalled(found.identifier, [] { });
+                        finish("it did not start (" + Describe(loaded) + ")");
+                        return;
+                    }
+                    auto record = entry;
+                    record.name = name.empty() ? entry.name : name;
+                    record.version = version;
+                    record.fingerprint = fingerprint;
+                    record.source = source.empty() ? entry.source : source;
+                    record.updateURL.clear();
+                    record.permissions = permissions;
+                    record.origins = origins;
+                    record.updated = record.checked = static_cast<int64_t>(time(nullptr));
+                    std::string error;
+                    if (fCatalog->Replace(*found.staged, record, error)) {
+                        std::string ignored;
+                        fCatalog->RemovePackage(entry.package, ignored);
+                    } else {
+                        g_warning("Summit extension %s: %s runs until Summit quits, but the update could not be saved: %s",
+                            found.identifier.c_str(), version.c_str(), error.c_str());
+                    }
+                    reloadCatalog();
+                    forgetSiteAccess(found.identifier);
+                    if (auto* extension = findInstalled(found.identifier)) {
+                        extension->loaded = true;
+                        extension->error.clear();
+                        extension->setBaseURL(Text(loaded, "base_url"));
+                        extension->sidebarURL = Text(loaded, "sidebar_url");
+                        extension->sidebarTitle = Text(loaded, "sidebar_title");
+                        extension->startupURL = startupURL;
+                        rememberActionArea(found.identifier, area);
+                        reportExtensionChange("installed", *extension);
+                    }
+                    setStatus(found.name + " was updated to version " + version);
+                    // Asking also saves what the update was granted.
+                    changeSiteAccess(found.identifier, json::object());
+                    notifyChanged();
+                    syncTabs();
+                    refreshActions();
+                    finish({ });
+                });
             });
-        });
+        };
+        auto afterNotice = [this, alive = std::weak_ptr<bool>(fAlive), identifier = found.identifier, apply] {
+            if (!alive.expired())
+                call({ { "op", "setHostAccess" }, { "extension", identifier }, { "changes", "{}" } }, apply);
+        };
+        g_timeout_add_full(G_PRIORITY_DEFAULT, 3000, [](gpointer data) -> gboolean {
+            (*static_cast<std::function<void()>*>(data))();
+            return G_SOURCE_REMOVE;
+        }, new std::function<void()>(std::move(afterNotice)), [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
     });
 }
 
@@ -2342,7 +2370,7 @@ void Extensions::approveUpdate(const std::string& identifier)
     auto it = std::find_if(fWaitingUpdates.begin(), fWaitingUpdates.end(), [&](auto& waiting) { return waiting.identifier == identifier; });
     if (it == fWaitingUpdates.end())
         return;
-    FoundUpdate found { it->identifier, it->name, it->version, it->staged, true };
+    FoundUpdate found { it->identifier, it->name, it->version, it->staged, it->fingerprint };
     fWaitingUpdates.erase(it);
     bool idle = fUpdateQueue.empty() && !fUpdating;
     fUpdateQueue.push_back(std::move(found));
@@ -3693,6 +3721,10 @@ void Extensions::managementCommand(const json& fields, Respond respond)
         const int64_t now = g_get_monotonic_time() / 1000000;
         if (!extension || !extension->loaded || extension->entry.source.empty()) {
             respond("B_OK", json { { "status", "no_update" } }.dump(), { });
+            return;
+        }
+        if (auto* waiting = waitingUpdate(caller)) {
+            respond("B_OK", json { { "status", "update_available" }, { "version", waiting->version } }.dump(), { });
             return;
         }
         auto last = fUpdateRequested.find(caller);

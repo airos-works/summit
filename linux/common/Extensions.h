@@ -130,6 +130,7 @@ public:
         std::string identifier, name, version;
         std::vector<std::string> access;
         std::shared_ptr<summit::StagedExtensionPackage> staged;
+        std::string fingerprint;
     };
     const std::vector<WaitingUpdate>& waitingUpdates() const { return fWaitingUpdates; }
     const WaitingUpdate* waitingUpdate(const std::string& identifier) const;
@@ -291,8 +292,8 @@ private:
     struct FoundUpdate {
         std::string identifier, name, version;
         std::shared_ptr<summit::StagedExtensionPackage> staged;
-        // The person approved its new access (approveUpdate).
-        bool approved = false;
+        // Approval is for the specific package the person reviewed.
+        std::string approvedFingerprint;
     };
     void updateRound(bool manual, const std::string& only = { });
     void installNextUpdate();

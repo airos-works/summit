@@ -878,8 +878,10 @@ How it fits together on WPE:
     then `load` with purpose `extensionUpdate`, which keeps its storage and
     grants); the catalog takes the new package (`replaceInstalled`). A version
     that asks for more access (`core::ExtensionAccessBeyond`) waits for
-    *Update* on the Extensions screen. `runtime.onUpdateAvailable` is not
-    sent.
+    *Update* on the Extensions screen. After verification and any approval,
+    the running version gets `runtime.onUpdateAvailable({version})` and
+    three seconds to save state. Turning it off or removing it cancels
+    the pending switch.
   - Site access (#446), as on air/OS and Linux: tapping an extension on the
     Extensions screen shows when it may read and change the sites it asks for
     (when you tap it, on the sites listed, always or for one day, or on all of

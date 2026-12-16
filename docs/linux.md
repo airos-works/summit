@@ -1439,18 +1439,20 @@ messages.
   uninstalling another extension asks first).
 - Updates (#481), as air/OS's `ExtensionUpdater`: extensions from the Chrome
   Web Store and Firefox Add-ons (`source` in the catalog; for one added from a
-  file, worked out from its package at its first start) look for a newer
+  file, worked out from its package at install or on first start) look for a newer
   version three minutes after start and then daily (`core/ExtensionUpdateCheck`
   on a thread; `runtime.requestUpdateCheck` for one, at most once a minute).
   The download is checked as a store installation is, must be newer, and is
   loaded in place of the running version (purpose `extensionUpdate`, which
   keeps its storage and grants). A version asking for more access waits: a
   desktop notification says so, and the extension list offers *Update*, which
-  installs it with its new access. The Extensions dialog's *Check for Updates*
-  looks now. Each store extension has *Update automatically* (as air/OS's
+  approves that package. Only the extension being updated gets
+  `runtime.onUpdateAvailable({version})`, after verification and any approval.
+  It has three seconds to save state. Turning it off or removing it cancels
+  the switch. The Extensions dialog's *Check for Updates* looks now.
+  Each store extension has *Update automatically* (as air/OS's
   Extensions window; `auto_update` in the catalog): off, only *Check for
-  Updates* updates it. One added from a file has no store, and the switch is
-  off and greyed out.
+  Updates* updates it. For a file with no known store the switch is disabled.
 - Extensions can open a readable article with `tabs.toggleReaderMode`.
   GNOME and KDE use the same article extraction and sanitization as air/OS.
   Toggling again returns to the original page.

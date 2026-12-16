@@ -562,6 +562,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
       if (SummitCore.forgetExtensionSearchEngine(extension.identifier)) SummitCore.save()
       downloadUIHidden.remove(extension.identifier)
+      waitingUpdates.remove(extension.identifier)
+      if (waitingPaths.remove(extension.identifier) != null) ExtensionsNative.discardUpdate(extension.identifier)
+      updateNotes.remove(extension.identifier)
       call(JSONObject().put("op", "extensionsChanged").put("event", "uninstalled").put("extension", extension.identifier)
         .put("json", JSONObject.quote(extension.identifier)))
       if (uninstallURL.startsWith("https://") || uninstallURL.startsWith("http://")) browser.openTab(uninstallURL, true)
@@ -1180,12 +1183,12 @@ class Extensions(private val context: Context, private val browser: Browser) {
   var updateStatus by mutableStateOf<String?>(null)
     private set
 
-  private class FoundUpdate(val identifier: String, val name: String, val version: String, val path: String, val pkg: String)
+  private data class FoundUpdate(val identifier: String, val name: String, val version: String, val path: String, val pkg: String,
+    val approvedFingerprint: String? = null)
 
   private var updating = false
   private val updateQueue = ArrayDeque<FoundUpdate>()
   private val waitingPaths = HashMap<String, FoundUpdate>()
-  private val approvedUpdates = HashSet<String>()
   private val updateAnswers = HashMap<String, MutableList<(String, String) -> Unit>>()
   private val updateRequested = HashMap<String, Long>()
   private val updateTick = object : Runnable {
@@ -1210,7 +1213,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }
     waitingUpdates[identifier]?.let { answer("update_available", it.version); return }
     val now = android.os.SystemClock.uptimeMillis()
-    if (updating || now - (updateRequested[identifier] ?: -60_000L) < 60_000) {
+    if (!ready || updating || updateQueue.isNotEmpty() || now - (updateRequested[identifier] ?: -60_000L) < 60_000) {
       answer("throttled", "")
       return
     }
@@ -1282,7 +1285,6 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun approveUpdate(identifier: String) {
     val found = waitingPaths.remove(identifier) ?: return
     waitingUpdates.remove(identifier)
-    approvedUpdates += identifier
     updateNotes[identifier] = "Installing version ${found.version}…"
     updateQueue.addLast(found)
     if (updateQueue.size == 1 && !updating) installNextUpdate()
@@ -1303,7 +1305,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
       installNextUpdate()
     }
-    if (extension == null || entry == null || !extension.loaded) {
+    if (extension == null || entry == null || !extension.loaded || !extension.enabled) {
       done("Version ${found.version} was not installed: the extension is not running.", "not running")
       return
     }
@@ -1322,6 +1324,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
         reply.string("xpi_signature"), reply.string("xpi_signer"), reply.string("xpi_signature_error"), true)
       if (problem.isNotEmpty()) return@call fail(problem)
       val version = reply.string("version")
+      val fingerprint = reply.string("fingerprint")
+      if (reply.string("token").isEmpty() || fingerprint.length != 64 || version.isEmpty())
+        return@call fail("the prepared package is incomplete.")
+      if (extension !in installed || !extension.loaded || !extension.enabled)
+        return@call fail("the extension is no longer running.")
       if (ExtensionsNative.compareVersions(version, entry.optString("version")) <= 0)
         return@call fail("it is not newer than version ${entry.optString("version")}.")
       val permissions = reply.strings("permission")
@@ -1330,11 +1337,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val startupURL = ExtensionsNative.startupURL(reply.string("manifest_json"))
       val beyond = JSONArray(ExtensionsNative.accessBeyond(found.identifier, JSONArray(permissions).toString(), JSONArray(origins).toString(),
         extension.startupURL, startupURL))
-      if (beyond.length() > 0 && found.identifier !in approvedUpdates) {
+      if (beyond.length() > 0 && found.approvedFingerprint != fingerprint) {
         call(JSONObject().put("op", "discard").put("token", reply.string("token")))
         val access = (0 until beyond.length()).map { beyond.getString(it) }
         waitingUpdates[found.identifier] = WaitingUpdate(version, access)
-        waitingPaths[found.identifier] = found
+        waitingPaths[found.identifier] = found.copy(version = version, approvedFingerprint = fingerprint)
         updateNotes[found.identifier] = "Version $version is ready. It asks for more access: ${access.joinToString(", ")}."
         updateStatus = "${found.name} $version waits for your approval."
         respondUpdate(found.identifier, "update_available", version)
@@ -1342,54 +1349,60 @@ class Extensions(private val context: Context, private val browser: Browser) {
         installNextUpdate()
         return@call
       }
-      approvedUpdates -= found.identifier
       respondUpdate(found.identifier, "update_available", version)
-      // In place of the running version, which keeps its storage and grants (the engine's extensionUpdate load).
-      // Only what is new and approved is added, as its site access now allows (#446).
-      fun grantsFor(access: String) =
-        JSONObject(ExtensionsNative.updateGrants(found.identifier, JSONArray(permissions).toString(), JSONArray(origins).toString(), access))
-      var grants = grantsFor("")
-      call(JSONObject().put("op", "setHostAccess").put("extension", found.identifier).put("changes", "{}")) { access ->
-        if (access.error() == 0) grants = grantsFor(access.string("json"))
-      }
-      if (options?.extension == found.identifier) closeOptions()
-      call(JSONObject().put("op", "unload").put("extension", found.identifier)) {
-        extension.loaded = false
-        ExtensionsNative.updateSearchProvider(extension.identifier, "", "")
-        val load = JSONObject().put("op", "load").put("token", reply.string("token")).put("purpose", "extensionUpdate")
-          .put("uniqueIdentifier", found.identifier).put("expectedFingerprint", reply.string("fingerprint"))
-          .put("permissions", grants.getJSONArray("permissions")).put("origins", grants.getJSONArray("origins"))
-          .put("allowFileURLs", entry.optBoolean("allowFileURLs")).put("allowPrivateBrowsing", entry.optBoolean("allowPrivateBrowsing"))
-          .put("installation", found.pkg).put("order", entry.optLong("installationOrder").toString())
-        call(load) { loaded ->
-          if (loaded.error() != 0) {
-            val reason = loaded.string("description").ifEmpty { "error ${loaded.error()}" }
-            // The installed version runs again.
-            loadInstalled(extension) { refreshActions() }
-            return@call done("Version ${found.version} did not start ($reason). Version ${entry.optString("version")} runs again.", reason)
+      // As on air/OS, only a verified update with all approvals gives
+      // the running extension three seconds to save its state.
+      call(JSONObject().put("op", "extensionsChanged").put("event", "update_available").put("extension", found.identifier)
+        .put("json", JSONObject().put("version", version).toString()))
+      handler.postDelayed({
+        call(JSONObject().put("op", "setHostAccess").put("extension", found.identifier).put("changes", "{}")) access@{ access ->
+          // The person may have changed grants, disabled or removed it during the event.
+          val current = catalogEntry(found.identifier)
+          if (access.error() != 0 || current == null || extension !in installed || !extension.loaded || !extension.enabled ||
+            current.optString("package") != entry.optString("package") || current.optBoolean("allowFileURLs") != entry.optBoolean("allowFileURLs"))
+            return@access fail("the installation or its access changed.")
+          val grants = JSONObject(ExtensionsNative.updateGrants(found.identifier, JSONArray(permissions).toString(),
+            JSONArray(origins).toString(), access.string("json")))
+          if (options?.extension == found.identifier) closeOptions()
+          call(JSONObject().put("op", "unload").put("extension", found.identifier)) {
+            extension.loaded = false
+            ExtensionsNative.updateSearchProvider(extension.identifier, "", "")
+            val load = JSONObject().put("op", "load").put("token", reply.string("token")).put("purpose", "extensionUpdate")
+              .put("uniqueIdentifier", found.identifier).put("expectedFingerprint", fingerprint)
+              .put("permissions", grants.getJSONArray("permissions")).put("origins", grants.getJSONArray("origins"))
+              .put("allowFileURLs", entry.optBoolean("allowFileURLs")).put("allowPrivateBrowsing", current.optBoolean("allowPrivateBrowsing"))
+              .put("installation", found.pkg).put("order", entry.optLong("installationOrder").toString())
+            call(load) loaded@{ loaded ->
+              if (loaded.error() != 0) {
+                val reason = loaded.string("description").ifEmpty { "error ${loaded.error()}" }
+                // The installed version runs again.
+                loadInstalled(extension) { refreshActions() }
+                return@loaded done("Version ${found.version} did not start ($reason). Version ${entry.optString("version")} runs again.", reason)
+              }
+              val previous = entry.optString("version")
+              val error = ExtensionsNative.replaceInstalled(found.identifier, JSONObject().put("name", reply.string("name"))
+                .put("version", version).put("fingerprint", fingerprint)
+                .put("source", ExtensionsNative.updateSource(reply.string("manifest_json"), identity, reply.string("verified_crx_id")).ifEmpty { source })
+                .put("permissions", JSONArray(permissions)).put("origins", JSONArray(origins)).toString())
+              installed.removeAll { it.identifier == found.identifier }
+              reloadCatalog()
+              installed.firstOrNull { it.identifier == found.identifier }?.let {
+                it.loaded = true
+                it.baseURL = loaded.string("base_url")
+                reportActionPlacement(it.identifier)
+                it.startupURL = startupURL
+                ExtensionsNative.updateSearchProvider(it.identifier, reply.string("manifest_json"), it.baseURL)
+                reportExtensionChange("installed", it)
+              }
+              // Asking also saves what the update was granted.
+              changeSiteAccess(found.identifier)
+              refreshActions()
+              updateStatus = "${found.name} was updated to version $version."
+              done(if (error.isEmpty()) "Updated from version $previous." else "Version $version runs until Summit quits, but the update could not be saved: $error")
+            }
           }
-          val previous = entry.optString("version")
-          val error = ExtensionsNative.replaceInstalled(found.identifier, JSONObject().put("name", reply.string("name"))
-            .put("version", version).put("fingerprint", reply.string("fingerprint"))
-            .put("source", ExtensionsNative.updateSource(reply.string("manifest_json"), identity, reply.string("verified_crx_id")).ifEmpty { source })
-            .put("permissions", JSONArray(permissions)).put("origins", JSONArray(origins)).toString())
-          installed.removeAll { it.identifier == found.identifier }
-          reloadCatalog()
-          installed.firstOrNull { it.identifier == found.identifier }?.let {
-            it.loaded = true
-            it.baseURL = loaded.string("base_url")
-            reportActionPlacement(it.identifier)
-            it.startupURL = startupURL
-            ExtensionsNative.updateSearchProvider(it.identifier, reply.string("manifest_json"), it.baseURL)
-            reportExtensionChange("installed", it)
-          }
-          // Asking also saves what the update was granted.
-          changeSiteAccess(found.identifier)
-          refreshActions()
-          updateStatus = "${found.name} was updated to version $version."
-          done(if (error.isEmpty()) "Updated from version $previous." else "Version $version runs until Summit quits, but the update could not be saved: $error")
         }
-      }
+      }, 3_000)
     }
   }
 
