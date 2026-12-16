@@ -359,15 +359,18 @@ SUMMIT_JNI(jboolean, toggleBookmark)(JNIEnv* env, jclass, jstring url, jstring t
 {
     std::lock_guard lock(gLock);
     std::string address = ToString(env, url);
-    if (gProfile.bookmarks.Contains(address)) {
-        gProfile.RemoveBookmark(address);
-        return false;
+    const bool added = !gProfile.bookmarks.Contains(address);
+    if (!added) gProfile.RemoveBookmark(address);
+    else {
+        summit::PageRecord page;
+        page.url = address;
+        page.title = ToString(env, title);
+        gProfile.AddBookmark(page, false);
     }
-    summit::PageRecord page;
-    page.url = address;
-    page.title = ToString(env, title);
-    gProfile.AddBookmark(page, false);
-    return true;
+    // Save as for other bookmark edits. Sync remembers what it sent, so
+    // an edit lost to a crash would later look like the opposite change.
+    if (gOpen && gWritable) gProfileWriter.Schedule(gProfile, gProfilePath);
+    return added;
 }
 
 namespace {
@@ -409,6 +412,7 @@ SUMMIT_JNI(void, addToReadingList)(JNIEnv* env, jclass, jstring url, jstring tit
 {
     std::lock_guard lock(gLock);
     summit::AddToReadingList(gProfile.readingList, ToString(env, url), ToString(env, title), Now());
+    if (gOpen && gWritable) gProfileWriter.Schedule(gProfile, gProfilePath);
 }
 
 // The first window's tabs: {"tabs": [{"url", "title"}], "selected": n}.
