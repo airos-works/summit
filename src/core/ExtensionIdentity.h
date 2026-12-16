@@ -1,5 +1,7 @@
 #pragma once
 #include <nlohmann/json.hpp>
+#include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -15,6 +17,11 @@ std::string ExtensionIdentity(const nlohmann::json& manifest, std::string_view l
 // checks every proof's signature (a package with one that fails is not
 // prepared); this only finds whose keys they are.
 bool CRXHasWebStorePublisherProof(std::string_view crx);
+
+// For a data component with a pinned SHA-256 public key. Returns a view
+// of the signed ZIP only, tied to the lifetime of the input.
+std::optional<std::string_view> VerifiedCRXArchive(std::string_view crx,
+    const std::array<unsigned char, 32>& expectedKey);
 
 // What the engine reported about a prepared package, for the store checks.
 struct ExtensionPackageFacts {

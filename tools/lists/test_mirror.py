@@ -1,9 +1,11 @@
 """Offline checks for the list job. No signing key or network required."""
+import hashlib
 import json
 import pathlib
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import mirror
@@ -34,7 +36,10 @@ class MirrorTests(unittest.TestCase):
         elif command[0] == 'curl':
             if command[-1].endswith('unavailable'):
                 raise subprocess.CalledProcessError(22, command)
-            command[command.index('--output') + 1].write_bytes(self.body)
+            data = self.component if command[-1].endswith('.crx3') else self.body
+            command[command.index('--output') + 1].write_bytes(data)
+        elif command[:2] == ('checker', 'crlset'):
+            output = b'100\n'
         elif command[:2] == ('checker', 'easylist') and self.body.startswith(b'invalid'):
             raise subprocess.CalledProcessError(1, command)
         elif command[0] == 'checker' and command[1] in ('--verify', '--verify-previous'):
@@ -106,6 +111,50 @@ class MirrorTests(unittest.TestCase):
         for path in self.root.rglob('*'):
             if path.is_file():
                 self.assertNotIn(b'shared.example/SignIn', path.read_bytes())
+
+    def component_feed(self, licence=mirror.CRL_LICENSE.read_bytes()):
+        self.sources[0].update(name='crlset', limit=2048)
+        path = self.root / 'fixture.zip'
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.writestr(zipfile.ZipInfo('LICENSE'), licence)
+        self.component = path.read_bytes()
+        self.body = (f'<gupdate xmlns="http://www.google.com/update2/response"><app status="ok" '
+                     f'appid="{mirror.CRL_ID}"><updatecheck status="ok" version="100" '
+                     f'size="{len(self.component)}" hash_sha256="{mirror.digest(path)}" '
+                     f'codebase="http://www.google.com/dl/release2/chrome_component/a/{mirror.CRL_ID}_100.crx3"/>'
+                     f'</app></gupdate>').encode()
+
+    def test_component_published_intact_and_only_over_https(self):
+        self.component_feed()
+        item = self.refresh()
+        self.assertEqual(item['sequence'], 100)
+        self.assertEqual(item['sha256'], hashlib.sha256(self.component).hexdigest())
+        self.assertEqual((self.root / item['file']).read_bytes(), self.component)
+        self.assertTrue(all(cmd[-1].startswith('https://') for cmd in self.commands if cmd[0] == 'curl'))
+        self.body = self.body.replace(b'http://www.google.com/dl/', b'https://edgedl.me.gvt1.com/edgedl/')
+        self.assertEqual(self.refresh(), item)
+
+    def test_reject_wrong_component_metadata(self):
+        self.component_feed()
+        valid = self.body
+        for bad in (valid.replace(b'www.google.com', b'other.example'), b'<!DOCTYPE foo>' + valid, b'<',
+                    valid.replace(mirror.CRL_ID.encode(), b'unknown', 1), valid.replace(b'100"', b'101"'),
+                    valid.replace(b'hash_sha256="', b'hash_sha256="0')):
+            self.body = bad
+            with self.assertRaises(RuntimeError):
+                self.refresh()
+        self.component_feed(b'changed')
+        with self.assertRaises(RuntimeError):
+            self.refresh()
+
+    def test_component_rollback_or_conflict_keeps_previous(self):
+        self.component_feed()
+        old = self.refresh()
+        (self.previous / 'lists.json.minisig').write_text('test')
+        for sequence in (100, 101):
+            old.update(sequence=sequence, sha256='c' * 64, fetched=101)
+            (self.previous / 'lists.json').write_text(json.dumps(dict(issued=102, lists=[old])))
+            self.assertEqual(self.refresh(), old)
 
     def test_empty_release_needs_draft(self):
         with self.assertRaises(RuntimeError):

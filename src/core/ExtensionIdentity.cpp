@@ -1,8 +1,11 @@
 #include "ExtensionIdentity.h"
 #include <openssl/evp.h>
+#include <openssl/x509.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -70,6 +73,7 @@ bool readVarint(std::string_view& bytes, uint64_t& value)
     for (int shift = 0; shift < 64 && !bytes.empty(); shift += 7) {
         const auto byte = static_cast<unsigned char>(bytes.front());
         bytes.remove_prefix(1);
+        if (shift == 63 && byte > 1) return false;
         value |= uint64_t(byte & 0x7f) << shift;
         if (!(byte & 0x80)) return true;
     }
@@ -130,6 +134,69 @@ std::string ExtensionIdentity(const nlohmann::json& manifest, std::string_view l
     }
     if (!validIdentity(identity)) throw std::runtime_error("The extension declares an invalid identity.");
     return identity;
+}
+
+std::optional<std::string_view> VerifiedCRXArchive(std::string_view crx,
+    const std::array<unsigned char, 32>& expectedKey)
+{
+    // Chromium components/crx_file/crx3.proto. Authenticate the component
+    // identity as well as the precise bytes to be passed to the ZIP reader.
+    if (crx.size() < 12 || crx.substr(0, 8) != std::string_view("Cr24\3\0\0\0", 8)) return {};
+    uint32_t size = 0;
+    for (int i = 0; i < 4; ++i) size |= uint32_t(static_cast<uint8_t>(crx[8 + i])) << (8 * i);
+    if (size > 256 * 1024 || size >= crx.size() - 12) return {};
+    const auto header = crx.substr(12, size);
+    const auto archive = crx.substr(12 + size);
+    std::string_view metadata, signature, key;
+    int keyType = 0;
+    bool valid = true;
+    if (!eachField(header, [&](uint64_t number, std::string_view field) {
+        if (number == 10000) {
+            if (!metadata.empty() || field.empty()) valid = false;
+            metadata = field;
+        }
+        if (number != 2 && number != 3) return;
+        std::string_view candidate, proof;
+        if (!eachField(field, [&](uint64_t tag, std::string_view value) {
+            if (tag == 1) candidate = value;
+            if (tag == 2) proof = value;
+        })) {
+            valid = false;
+            return;
+        }
+        std::array<unsigned char, 32> digest;
+        unsigned length = 0;
+        if (!candidate.empty() && EVP_Digest(candidate.data(), candidate.size(), digest.data(), &length, EVP_sha256(), nullptr)
+            && length == digest.size() && digest == expectedKey) {
+            if (!key.empty()) valid = false;
+            keyType = number == 2 ? EVP_PKEY_RSA : EVP_PKEY_EC;
+            key = candidate;
+            signature = proof;
+        }
+    }) || !valid || key.empty() || signature.empty()) return {};
+    std::string_view id;
+    if (!eachField(metadata, [&](uint64_t tag, std::string_view value) {
+        if (tag == 1) {
+            if (!id.empty()) valid = false;
+            id = value;
+        }
+    }) || !valid || id.size() != 16 || std::memcmp(id.data(), expectedKey.data(), 16)) return {};
+    const auto* cursor = reinterpret_cast<const unsigned char*>(key.data());
+    const auto* end = cursor + key.size();
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> publicKey(d2i_PUBKEY(nullptr, &cursor, key.size()), EVP_PKEY_free);
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!context || !publicKey || cursor != end || EVP_PKEY_base_id(publicKey.get()) != keyType) return {};
+    constexpr char prefix[] = "CRX3 SignedData"; // Includes the trailing NUL.
+    unsigned char length[4];
+    for (int i = 0; i < 4; ++i) length[i] = (metadata.size() >> (8 * i)) & 255;
+    auto* ctx = context.get();
+    if (EVP_DigestVerifyInit(ctx, nullptr, EVP_sha256(), nullptr, publicKey.get()) != 1
+        || EVP_DigestVerifyUpdate(ctx, prefix, sizeof(prefix)) != 1
+        || EVP_DigestVerifyUpdate(ctx, length, sizeof(length)) != 1
+        || EVP_DigestVerifyUpdate(ctx, metadata.data(), metadata.size()) != 1
+        || EVP_DigestVerifyUpdate(ctx, archive.data(), archive.size()) != 1
+        || EVP_DigestVerifyFinal(ctx, reinterpret_cast<const unsigned char*>(signature.data()), signature.size()) != 1) return {};
+    return archive;
 }
 
 bool CRXHasWebStorePublisherProof(std::string_view crx)

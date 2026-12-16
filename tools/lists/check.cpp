@@ -1,4 +1,5 @@
 // The publishing job uses the same catalogue and parsers as the browser.
+#include "core/CertificateRevocations.h"
 #include "core/ContentBlocker.h"
 #include "core/ExtensionBlocklist.h"
 #include "core/LinkPrivacy.h"
@@ -39,12 +40,20 @@ int main(int argc, char** argv)
                 "MPL-2.0", "https://github.com/brave/adblock-lists", 8u << 20);
         for (const auto& feed : safebrowsing::Feeds())
             add(std::string("safe-") + feed.name, feed.urls, feed.licence, feed.homepage, 96u << 20);
+        add("crlset", { "https://clients2.google.com/service/update2/crx?tag=force_full&x=id%3Dhfnkpimlhhgieaddgfemjhofmfblmnib%26v%3D%26uc%26acceptformat%3Dcrx3" },
+            "BSD-3-Clause, The Chromium Authors", "https://www.chromium.org/Home/chromium-security/crlsets/", 32u << 20);
         std::cout << lists.dump(2) << '\n';
         return 0;
     }
     if (argc != 3) return 2;
     const std::string name = argv[1], body = Read(argv[2]);
     if (body.empty()) return 1;
+    if (name == "crlset") {
+        auto index = revocations::Verify(body, std::time(nullptr));
+        if (!index) return 1;
+        std::cout << index->sequence << '\n';
+        return 0;
+    }
     linkprivacy::Rules rules;
     if (name == "query-filter.json") return !rules.AddQueryFilter(body) || !rules.QueryRuleCount();
     if (name == "clean-urls.json") return !rules.AddCleanURLs(body) || !rules.CleanRuleCount();

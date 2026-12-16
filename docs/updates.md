@@ -177,6 +177,16 @@ settings and cancellation. Summit can reuse an unchanged filter file or
 Safe Browsing database after checking its source digest. Differential
 patches remain available for custom subscriptions.
 
+The [Chromium CRLSet](https://www.chromium.org/Home/chromium-security/crlsets/)
+has an additional check. The publisher upgrades the component URL to HTTPS,
+matches the size and digest, verifies the CRX3 signature with Chromium's
+pinned component key and parses the full snapshot. Its sequence must match
+the advertised version. The signed manifest records that sequence. An older
+sequence, different bytes at the same sequence, expired snapshot or changed
+licence leaves the previous entry in place. The release carries the original
+component with its notices intact. A browser accepts this list only from
+the signed release and checks Chromium's signature again before indexing it.
+
 The release notes credit the publishers and link to their terms.
 `tools/lists/licences.py` names the sources reviewed for redistribution.
 Other entries have an empty `file` field. Summit verifies those bytes
@@ -206,8 +216,9 @@ directory and makes no release changes.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target summit_list_check summit_lists_tests -j4
+cmake --build build --target summit_list_check summit_lists_tests summit_revocation_tests -j4
 build/summit_lists_tests
+build/summit_revocation_tests
 python3 -B tools/lists/test_mirror.py
 python3 -B tools/lists/mirror.py build/summit_list_check
 ```

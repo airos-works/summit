@@ -209,14 +209,6 @@ uint32_t Little32(const unsigned char* bytes)
     return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (uint32_t(bytes[3]) << 24);
 }
 
-bool ReadAt(std::ifstream& file, uint64_t offset, size_t size, std::vector<unsigned char>& bytes)
-{
-    bytes.resize(size);
-    file.clear();
-    file.seekg(std::streamoff(offset));
-    return file && file.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size)) && size_t(file.gcount()) == size;
-}
-
 // A ZIP archive's central directory, which may follow a CRX3 header: offsets
 // in it are then counted from the archive's own start (base).
 struct ArchiveMember {
@@ -227,23 +219,32 @@ struct ArchiveMember {
 };
 struct Archive {
     std::ifstream file;
+    std::string_view memory;
     uint64_t fileSize = 0, base = 0;
     std::vector<ArchiveMember> members;
+    bool ReadAt(uint64_t offset, size_t size, std::vector<unsigned char>& bytes)
+    {
+        if (offset > fileSize || size > fileSize - offset) return false;
+        if (!memory.empty()) {
+            const auto part = memory.substr(offset, size);
+            bytes.assign(part.begin(), part.end());
+            return true;
+        }
+        bytes.resize(size);
+        file.clear();
+        file.seekg(std::streamoff(offset));
+        return file && file.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size)) && size_t(file.gcount()) == size;
+    }
 };
 
-bool OpenArchive(const fs::path& path, Archive& archive)
+bool ReadDirectory(Archive& archive)
 {
-    auto& file = archive.file;
-    file.open(path, std::ios::binary);
-    if (!file) return false;
-    file.seekg(0, std::ios::end);
-    const uint64_t fileSize = uint64_t(file.tellg());
-    archive.fileSize = fileSize;
+    const uint64_t fileSize = archive.fileSize;
     if (fileSize < 22) return false;
     // The end of central directory record, with a comment of up to 64 KiB.
     const size_t tailSize = size_t(std::min<uint64_t>(fileSize, 22 + 65535));
     std::vector<unsigned char> tail;
-    if (!ReadAt(file, fileSize - tailSize, tailSize, tail)) return false;
+    if (!archive.ReadAt(fileSize - tailSize, tailSize, tail)) return false;
     size_t end = std::string::npos;
     for (size_t i = tailSize - 22 + 1; i-- > 0;)
         if (Little32(&tail[i]) == 0x06054b50) { end = i; break; }
@@ -254,7 +255,7 @@ bool OpenArchive(const fs::path& path, Archive& archive)
         return false;
     archive.base = endOffset - directorySize - directoryOffset;
     std::vector<unsigned char> directory;
-    if (directorySize > 64 * 1024 * 1024 || !ReadAt(file, endOffset - directorySize, directorySize, directory))
+    if (directorySize > 64 * 1024 * 1024 || !archive.ReadAt(endOffset - directorySize, directorySize, directory))
         return false;
     for (size_t at = 0; at + 46 <= directory.size();) {
         if (Little32(&directory[at]) != 0x02014b50) return false;
@@ -276,17 +277,26 @@ bool OpenArchive(const fs::path& path, Archive& archive)
     return true;
 }
 
+bool OpenArchive(const fs::path& path, Archive& archive)
+{
+    auto& file = archive.file;
+    file.open(path, std::ios::binary | std::ios::ate);
+    if (!file) return false;
+    archive.fileSize = uint64_t(file.tellg());
+    return ReadDirectory(archive);
+}
+
 std::optional<std::string> ReadMember(Archive& archive, const ArchiveMember& member, size_t limit)
 {
     if (member.size > limit || (member.method != 0 && member.method != 8) || member.compressedSize == 0xffffffffu)
         return std::nullopt;
     std::vector<unsigned char> local;
-    if (!ReadAt(archive.file, archive.base + member.localOffset, 30, local) || Little32(local.data()) != 0x04034b50)
+    if (!archive.ReadAt(archive.base + member.localOffset, 30, local) || Little32(local.data()) != 0x04034b50)
         return std::nullopt;
     const uint64_t dataOffset = archive.base + member.localOffset + 30 + Little16(&local[26]) + Little16(&local[28]);
     std::vector<unsigned char> data;
     if (member.compressedSize > 128 * 1024 * 1024 || dataOffset + member.compressedSize > archive.fileSize
-        || !ReadAt(archive.file, dataOffset, member.compressedSize, data))
+        || !archive.ReadAt(dataOffset, member.compressedSize, data))
         return std::nullopt;
     std::string contents;
     try {
@@ -397,6 +407,17 @@ static std::optional<std::string> ReadDirectoryMember(const fs::path& package, c
     std::string contents(static_cast<size_t>(info.st_size), '\0');
     if (::fread(contents.data(), 1, contents.size(), stream) != contents.size()) return std::nullopt;
     return contents;
+}
+
+std::optional<std::string> ReadZipMember(std::string_view bytes, std::string_view name, size_t limit)
+{
+    Archive archive;
+    archive.memory = bytes;
+    archive.fileSize = bytes.size();
+    if (!ReadDirectory(archive) || archive.base) return std::nullopt;
+    for (const auto& member : archive.members)
+        if (member.name == name) return ReadMember(archive, member, limit);
+    return std::nullopt;
 }
 
 std::optional<std::string> ReadExtensionPackageFile(const fs::path& package, std::string name, size_t limit)

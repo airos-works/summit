@@ -13,7 +13,7 @@ adguard-ads adguard-tracking adguard-app-banners adguard-chinese adguard-french
 adguard-japanese adguard-dutch adguard-spanish-portuguese adguard-turkish adguard-ukrainian
 liste-ar easylist-czech-slovak estonian finnish greek hufilter abpindo persian
 korean easylist-lithuania latvian romanian ru-adlist slovenian swedish easylist-thailand abpvn
-extensions
+extensions crlset
 """.split())
 
 # Include the verbatim GPL, AGPL, Unlicense, Apache, MPL and Romanian MIT
@@ -44,6 +44,8 @@ Credit goes to each project's authors and contributors, including
 the Hufilter contributors, the RU AdList contributors and ROad Block.
 Extension IOC data sourced from [chrome-mal-ids by The Privacy Commons Institute](https://github.com/The-Privacy-Commons-Institute/chrome-mal-ids),
 © 2021–2026 Mallory Bowes Brown and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The unmodified [CRLSet](https://www.chromium.org/Home/chromium-security/crlsets/) component
+includes the Chromium Authors' copyright, licence and disclaimer in its LICENSE file.
 
 Creative Commons terms apply where indicated below.
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/),

@@ -10,6 +10,8 @@ import re
 import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
+import zipfile
 
 import licences
 
@@ -32,6 +34,56 @@ def download(url, path, limit):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+CRL_ID = 'hfnkpimlhhgieaddgfemjhofmfblmnib'
+CRL_LICENSE = pathlib.Path(__file__).with_name('crlset-LICENSE.txt')
+
+
+def download_crlset(url, path, limit):
+    # The component service responds with an XML update, not the list.
+    # Restrict the second download to this component on Google's CDN.
+    download(url, path, 65536)
+    data = path.read_bytes()
+    if b'<!' in data or b'\0' in data:
+        raise ValueError('unexpected component XML')
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ValueError('invalid component XML') from exc
+    app = root.find('{*}app')
+    if app is None or app.get('appid') != CRL_ID or app.get('status') != 'ok':
+        raise ValueError('unexpected component')
+    update = app.find('{*}updatecheck')
+    if update is None or update.get('status') != 'ok':
+        raise ValueError('component unavailable')
+    location = update.get('codebase', '')
+    if not re.fullmatch(r'https?://(?:www\.google\.com/dl|dl\.google\.com|edgedl\.me\.gvt1\.com/edgedl)'
+                        r'/release2/chrome_component/'
+                        r'[a-zA-Z0-9_-]+/' + CRL_ID + r'_[a-zA-Z0-9._-]+\.crx3', location):
+        raise ValueError('unexpected component location')
+    version = int(update.get('version', ''))
+    expected = int(update.get('size', ''))
+    if version < 1 or not 0 < expected <= limit:
+        raise ValueError('invalid component metadata')
+    size = download(location.replace('http://', 'https://', 1), path, limit)
+    if size != expected or digest(path) != update.get('hash_sha256'):
+        raise ValueError('component metadata mismatch')
+    return size, version
+
+
+def check_crlset(path, sequence, version, old, sha):
+    # Called only after the native checker verified the pinned CRX signature.
+    if sequence != version or (old and (sequence < old['sequence'] or
+                                       (sequence == old['sequence'] and sha != old['sha256']))):
+        raise ValueError('unexpected CRLSet sequence')
+    try:
+        with zipfile.ZipFile(path) as archive:
+            if (archive.getinfo('LICENSE').file_size > 4096 or
+                    archive.read('LICENSE') != CRL_LICENSE.read_bytes()):
+                raise ValueError('changed CRLSet licence')
+    except (KeyError, zipfile.BadZipFile) as exc:
+        raise ValueError('missing CRLSet licence') from exc
 
 
 def publisher_refresh(path, now):
@@ -67,18 +119,25 @@ def refresh(check, output, previous):
         old = saved.get(name)
         for url in source['urls']:
             try:
-                size = download(url, path, source['limit'])
+                if name == 'crlset':
+                    size, version = download_crlset(url, path, source['limit'])
+                else:
+                    size = download(url, path, source['limit'])
                 if old and size < old['size'] * 0.75:
                     raise ValueError(f"shrank from {old['size']} to {size} bytes")
                 # A stuck or crashed parser is a failed update of just this list.
-                run(check, name, path, timeout=120)
+                result = run(check, name, path, timeout=120, stdout=subprocess.PIPE)
                 sha = digest(path)
+                if name == 'crlset':
+                    check_crlset(path, int(result.stdout), version, old, sha)
                 filename = f'list-{name}-{sha[:16]}' if name in licences.HOSTED else ''
                 if filename:
                     path.replace(output / filename)
                 now = int(time.time())
                 item = dict(name=name, file=filename, size=size, url=url, fetched=now,
                             expires=now + 7 * 86400, sha256=sha)
+                if name == 'crlset':
+                    item['sequence'] = version
                 if not filename and (refresh_at := publisher_refresh(path, now)):
                     item['publisherRefresh'] = refresh_at
                 entries.append(item)
@@ -107,6 +166,7 @@ def refresh(check, output, previous):
 def notices(output):
     path = output / 'licence'
     with (output / 'LIST-LICENCES.txt').open('wb') as file:
+        file.write(b'Chromium CRLSet\n\n' + CRL_LICENSE.read_bytes() + b'\n\n')
         for url, sha in licences.TEXTS:
             download(url, path, 128 * 1024)
             if digest(path) != sha:

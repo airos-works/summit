@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace summit {
@@ -16,6 +17,8 @@ namespace summit {
 // limit. Only reads; nothing in the package is run.
 std::optional<std::string> ReadExtensionPackageFile(const std::filesystem::path& package, std::string name,
     size_t limit = 4 * 1024 * 1024);
+// Read just the signed archive bytes from an already verified component.
+std::optional<std::string> ReadZipMember(std::string_view bytes, std::string_view name, size_t limit);
 
 // Resolve a Firefox theme's header image against the applying extension's base URL.
 // The returned name is suitable for ReadExtensionPackageFile.
