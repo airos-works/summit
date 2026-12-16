@@ -36,7 +36,7 @@ on:
 
 jobs:
   airos:
-    uses: airos-works/airos-ci/.github/workflows/summit.yml@main
+    uses: airos-works/airos-ci/.github/workflows/summit.yml@713eb1809479b56412334e0a593cff9f905b9966
     permissions:
       contents: write
     with:

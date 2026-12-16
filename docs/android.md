@@ -240,8 +240,16 @@ Published builds).
 
 Play installs and side-loaded installs cannot update each other: Play
 re-signs with Google's app signing key. The build job has read-only
-repository access. Actions are pinned by commit, and the workflow inputs reach
-the scripts through `env:`, not by interpolation into the script.
+repository access. Actions are pinned by commit. The workflow passes inputs
+to the scripts through `env:` and reads architecture names into Bash arrays.
+
+When updating `airos-works/airos-ci`, review the change from the previous
+pin and replace its full commit ID in `.github/workflows/{airos,android,linux,windows,library-watch}.yml`
+together. The reusable air/OS workflow fetches the scripts at its own
+commit. The website jobs and library inventory use the same revision.
+Run `python3 tests/test_build_inputs.py` to check the pins and the mailbox
+format of the Cerbero patches. Generate those patches with `git format-patch`
+so both Cerbero's `git am` and the Linux build can apply them.
 
 **Gradle dependencies are verified** (#482): `android/gradle/verification-metadata.xml`
 holds the SHA-256 of every plugin and library the build resolves (about 400

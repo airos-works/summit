@@ -59,8 +59,9 @@ jobs:
       - name: Build
         env:
           ARCHITECTURES: ${{ inputs.architectures || 'x86_64 arm64' }}
-        # Not interpolated into the script (#482); unquoted: one argument each.
-        run: tools/linux/ci-build.sh "$RUNNER_TEMP/linux" $ARCHITECTURES
+        run: |
+          read -r -a args <<< "$ARCHITECTURES"
+          tools/linux/ci-build.sh "$RUNNER_TEMP/linux" "${args[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: summit-linux-packages
@@ -76,13 +77,19 @@ jobs:
       # Publishing recreated the release, so the site's links to the build
       # before are dead until this runs. It also runs when publishing failed
       # part-way, to point the site at whatever was published.
-      - name: Update the website's download links
+      - name: Check out website update scripts
+        id: scripts
         if: ${{ !cancelled() && steps.publish.outcome != 'skipped' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: airos-works/airos-ci
+          ref: 713eb1809479b56412334e0a593cff9f905b9966
+          path: .airos-ci
+          persist-credentials: false
+      - name: Update the website's download links
+        if: ${{ !cancelled() && steps.publish.outcome != 'skipped' && steps.scripts.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           WEBSITE_DEPLOY_KEY: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}
           WEBSITE_RELEASE: latest-linux
-        run: |
-          site_ci="$RUNNER_TEMP/linux-site-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          git clone -q --depth 1 https://github.com/airos-works/airos-ci.git "$site_ci"
-          "$site_ci/summit/update-website.sh" airos-works/summit-website
+        run: .airos-ci/summit/update-website.sh airos-works/summit-website

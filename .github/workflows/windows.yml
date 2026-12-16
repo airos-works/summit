@@ -105,15 +105,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SUMMIT_SIGNING_DIR: /data2/signing
         run: tools/windows/ci-publish.sh "$RUNNER_TEMP/windows-publish-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Check out website update scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: airos-works/airos-ci
+          ref: 713eb1809479b56412334e0a593cff9f905b9966
+          path: .airos-ci
+          persist-credentials: false
       - name: Update the website's Windows download
         env:
           GH_TOKEN: ${{ github.token }}
           WEBSITE_DEPLOY_KEY: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}
           WEBSITE_RELEASE: latest-windows
           SUMMIT_WINDOWS_VERSION: 0.1.${{ github.run_number }}.${{ needs.installer.outputs.attempt }}
-        run: |
-          git clone -q --depth 1 https://github.com/airos-works/airos-ci.git "$RUNNER_TEMP/windows-site-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          "$RUNNER_TEMP/windows-site-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/summit/update-website.sh" airos-works/summit-website
+        run: .airos-ci/summit/update-website.sh airos-works/summit-website
       - name: Keep the latest 20 CI installers on the rolling release
         continue-on-error: true
         env:

@@ -16,7 +16,7 @@ summit_android_arch "$1"
 
 # The cerbero revision Summit is tested with (wpe-android-cerbero main, 2026-11-27).
 CERBERO_URL=https://github.com/Igalia/wpe-android-cerbero.git
-CERBERO_REV=ded35792
+CERBERO_REV=ded357926f4168241f49b5f7731df87cda543b04
 
 # cerbero commits each extracted source and applies recipe patches with git am,
 # which needs an identity.
@@ -24,9 +24,15 @@ export GIT_AUTHOR_NAME=cerbero GIT_AUTHOR_EMAIL=cerbero@localhost
 export GIT_COMMITTER_NAME=cerbero GIT_COMMITTER_EMAIL=cerbero@localhost
 
 mkdir -p "$SUMMIT_ANDROID_ROOT"
-if [ ! -d "$SUMMIT_CERBERO_DIR/.git" ]; then
-    git clone "$CERBERO_URL" "$SUMMIT_CERBERO_DIR"
-    git -C "$SUMMIT_CERBERO_DIR" checkout -q "$CERBERO_REV"
+if [ ! -e "$SUMMIT_CERBERO_DIR/.git" ]; then
+    git clone --no-checkout "$CERBERO_URL" "$SUMMIT_CERBERO_DIR"
+    git -C "$SUMMIT_CERBERO_DIR" checkout -q --detach "$CERBERO_REV"
+fi
+# Persistent runners reuse this tree with Summit's recipes overlaid. Check
+# the base before copying anything and leave a mismatched tree untouched.
+if [ "$(git -C "$SUMMIT_CERBERO_DIR" rev-parse HEAD)" != "$CERBERO_REV" ]; then
+    echo "Expected Cerbero $CERBERO_REV in $SUMMIT_CERBERO_DIR. Check out that commit or set SUMMIT_CERBERO_DIR to a fresh directory." >&2
+    exit 1
 fi
 if [ ! -f "$SUMMIT_CERBERO_CONFIG" ]; then
     cat > "$SUMMIT_CERBERO_CONFIG" <<CBC

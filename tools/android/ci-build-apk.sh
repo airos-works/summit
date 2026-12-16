@@ -23,7 +23,7 @@
 # summit-<abi>-release-unsigned.apk, summit-universal-release-unsigned.apk (every
 # ABI, when more than one was built), summit-release-unsigned.aab (the app bundle the
 # Play store takes, with every ABI staged) and build-info.txt (commit, engine patch
-# hash). tools/android/ci-sign.sh signs the release files with the upload key.
+# hash). Separate jobs sign the Play bundle and the side-load APKs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -31,6 +31,10 @@ OUT="${1:-$ROOT/build/android-apk}"
 shift || true
 ABIS=("$@")
 [ ${#ABIS[@]} -gt 0 ] || ABIS=(arm64 x86_64)
+case "${ABIS[*]}" in
+    arm64|x86_64|'arm64 x86_64'|'x86_64 arm64') ;;
+    *) echo 'Specify arm64, x86_64 or both once each' >&2; exit 2 ;;
+esac
 
 # The SDK, NDK tools, JDK and Gradle: ~/android/env.sh, or SUMMIT_ANDROID_SDK_DIR
 # (the same layout, ~/android/README.md) for a CI user without its own copy.

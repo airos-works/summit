@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: airos-works/airos-ci
+          ref: 713eb1809479b56412334e0a593cff9f905b9966
+          persist-credentials: false
           path: airos-ci
       - name: Android's cerbero recipes
         run: |

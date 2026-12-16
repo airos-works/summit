@@ -74,8 +74,9 @@ jobs:
         if: steps.published.outputs.skip != '1'
         env:
           ABIS: ${{ inputs.abis || 'arm64 x86_64' }}
-        # ABIS unquoted on purpose: one argument per ABI.
-        run: tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" $ABIS
+        run: |
+          read -r -a args <<< "$ABIS"
+          tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" "${args[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.published.outputs.skip != '1'
         with:
@@ -165,13 +166,19 @@ jobs:
         run: tools/android/ci-publish.sh "$RUNNER_TEMP/apk"
       # Publishing recreated the release: the site's links to the build before
       # are dead until this runs.
-      - name: Update the website's download links
+      - name: Check out website update scripts
+        id: scripts
         if: ${{ !cancelled() && steps.publish.outcome != 'skipped' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: airos-works/airos-ci
+          ref: 713eb1809479b56412334e0a593cff9f905b9966
+          path: .airos-ci
+          persist-credentials: false
+      - name: Update the website's download links
+        if: ${{ !cancelled() && steps.publish.outcome != 'skipped' && steps.scripts.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           WEBSITE_DEPLOY_KEY: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}
           WEBSITE_RELEASE: latest-android
-        run: |
-          rm -rf "$RUNNER_TEMP/airos-ci"
-          git clone -q --depth 1 https://github.com/airos-works/airos-ci.git "$RUNNER_TEMP/airos-ci"
-          "$RUNNER_TEMP/airos-ci/summit/update-website.sh" airos-works/summit-website
+        run: .airos-ci/summit/update-website.sh airos-works/summit-website
