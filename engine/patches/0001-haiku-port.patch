@@ -125884,7 +125884,7 @@ index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..9878cce0b2dcd5d260ce51a73dbda8f4
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCore/platform/network/curl/CurlStream.cpp
-index e7708fd8bf2a6a759976953050c4ac007c36f06f..0ca8ed048efb5cb8564c9ba85a045cf46eba7080 100644
+index e7708fd8bf2a6a759976953050c4ac007c36f06f..bd27888d20342464a1bad2cfd11f152bf573f0b3 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlStream.cpp
 @@ -27,6 +27,10 @@
@@ -125962,7 +125962,15 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..0ca8ed048efb5cb8564c9ba85a045cf4
  }
  
  CurlStream::~CurlStream()
-@@ -124,7 +163,7 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
+@@ -88,6 +127,7 @@ void CurlStream::send(UniqueArray<uint8_t>&& buffer, size_t length)
+     m_sendBuffers.append(std::make_pair(WTF::move(buffer), length));
+ }
+ 
++#if OS(WINDOWS)
+ void CurlStream::appendMonitoringFd(fd_set& readfds, fd_set& writefds, fd_set& exceptfds, int& maxfd)
+ {
+     ASSERT(!isMainThread());
+@@ -124,36 +164,83 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
          return;
      }
  
@@ -125971,21 +125979,63 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..0ca8ed048efb5cb8564c9ba85a045cf4
          tryToReceive();
  
      if (FD_ISSET(*socket, &writefds))
-@@ -133,27 +172,39 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
- 
- void CurlStream::tryToReceive()
- {
--    if (!m_curlHandle)
--        return;
+         tryToSend();
+ }
 -
+-void CurlStream::tryToReceive()
++#else
++bool CurlStream::appendMonitoringFd(Vector<struct pollfd>& descriptors)
+ {
++    ASSERT(!isMainThread());
++
+     if (!m_curlHandle)
+-        return;
++        return false;
+ 
 -    Vector<uint8_t> receiveBuffer(kReceiveBufferSize);
 -    size_t bytesReceived = 0;
--
++    auto socket = m_curlHandle->getActiveSocket();
++    if (!socket.has_value()) {
++        notifyFailure(socket.error());
++        return false;
++    }
+ 
 -    auto errorCode = m_curlHandle->receive(receiveBuffer.mutableSpan().data(), kReceiveBufferSize, bytesReceived);
 -    if (errorCode != CURLE_OK) {
 -        if (errorCode != CURLE_AGAIN)
 -            notifyFailure(errorCode);
--        return;
++    short events = POLLIN | POLLPRI;
++    if (m_sendBuffers.size())
++        events |= POLLOUT;
++    descriptors.append({ static_cast<int>(*socket), events, 0 });
++    return true;
++}
++
++void CurlStream::tryToTransfer(short events)
++{
++    ASSERT(!isMainThread());
++
++    if (!m_curlHandle)
+         return;
+-    }
+ 
+-    // 0 bytes indicates a closed connection.
+-    if (!bytesReceived)
+-        destroyHandle();
++    if (m_mayHaveReceivedData || (events & (POLLIN | POLLPRI | POLLERR | POLLHUP)))
++        tryToReceive();
+ 
+-    receiveBuffer.resize(bytesReceived);
+-    m_scheduler.callClientOnMainThread(m_streamID, [streamID = m_streamID, buffer = SharedBuffer::create(WTF::move(receiveBuffer))](Client& client) {
+-        client.didReceiveData(streamID, buffer);
+-    });
++    if (m_curlHandle && (events & POLLOUT))
++        tryToSend();
++}
++#endif
++
++void CurlStream::tryToReceive()
++{
 +    // curl reads ahead of what it hands out (a whole TLS record, its socket
 +    // buffer), and data it holds does not make the socket readable again: a
 +    // frame that came with the handshake's answer waited for the next packet,
@@ -126018,24 +126068,15 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..0ca8ed048efb5cb8564c9ba85a045cf4
 +        m_scheduler.callClientOnMainThread(m_streamID, [streamID = m_streamID, buffer = SharedBuffer::create(WTF::move(receiveBuffer))](Client& client) {
 +            client.didReceiveData(streamID, buffer);
 +        });
-     }
--
--    // 0 bytes indicates a closed connection.
--    if (!bytesReceived)
--        destroyHandle();
--
--    receiveBuffer.resize(bytesReceived);
--    m_scheduler.callClientOnMainThread(m_streamID, [streamID = m_streamID, buffer = SharedBuffer::create(WTF::move(receiveBuffer))](Client& client) {
--        client.didReceiveData(streamID, buffer);
--    });
++    }
  }
  
  void CurlStream::tryToSend()
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.h b/Source/WebCore/platform/network/curl/CurlStream.h
-index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..d02294fd77011544d87f051f7cda34b72edad65d 100644
+index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..4bd879e6d3e47849cd10f06927e59f918bf8b112 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.h
 +++ b/Source/WebCore/platform/network/curl/CurlStream.h
-@@ -26,6 +26,9 @@
+@@ -26,13 +26,23 @@
  #pragma once
  
  #include "CurlContext.h"
@@ -126045,7 +126086,10 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..d02294fd77011544d87f051f7cda34b7
  #include <wtf/TZoneMalloc.h>
  #include <wtf/URL.h>
  #include <wtf/UniqueArray.h>
-@@ -33,6 +36,10 @@
+ #include <wtf/Vector.h>
++#if !OS(WINDOWS)
++#include <poll.h>
++#endif
  
  namespace WebCore {
  
@@ -126056,7 +126100,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..d02294fd77011544d87f051f7cda34b7
  class CurlStreamScheduler;
  class SharedBuffer;
  class SocketStreamError;
-@@ -54,14 +61,35 @@ public:
+@@ -54,20 +64,51 @@ public:
          virtual void didSendData(CurlStreamID, size_t) = 0;
          virtual void didReceiveData(CurlStreamID, const SharedBuffer&) = 0;
          virtual void didFail(CurlStreamID, CURLcode, CertificateInfo&&) = 0;
@@ -126095,7 +126139,23 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..d02294fd77011544d87f051f7cda34b7
      virtual ~CurlStream();
  
      void send(UniqueArray<uint8_t>&&, size_t);
-@@ -78,6 +106,8 @@ private:
+ 
++#if OS(WINDOWS)
+     void appendMonitoringFd(fd_set&, fd_set&, fd_set&, int&);
+     void tryToTransfer(const fd_set&, const fd_set&, const fd_set&);
++#else
++    // For poll(), not select(): FD_SET() writes past an fd_set for a socket
++    // numbered FD_SETSIZE (1024) or more, which a network process with many
++    // connections reaches; on Haiku the stack protector then aborted it.
++    // Adds the socket to watch; false when there is none.
++    bool appendMonitoringFd(Vector<struct pollfd>&);
++    // events: what poll() found on that socket.
++    void tryToTransfer(short events);
++#endif
+ 
+ private:
+     void destroyHandle();
+@@ -78,6 +119,8 @@ private:
      void notifyFailure(CURLcode);
  
      static const size_t kReceiveBufferSize = 16 * 1024;
@@ -126104,7 +126164,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..d02294fd77011544d87f051f7cda34b7
  
      CurlStreamScheduler& m_scheduler;
      CurlStreamID m_streamID;
-@@ -86,6 +116,9 @@ private:
+@@ -86,6 +129,9 @@ private:
  
      Vector<std::pair<UniqueArray<uint8_t>, size_t>> m_sendBuffers;
      size_t m_sendBufferOffset { 0 };
@@ -126115,7 +126175,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..d02294fd77011544d87f051f7cda34b7
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp b/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
-index 2bfaac5ae763e24745eb99c41967cde078345355..878cb8d818a6d66e3e2021620abf815453088e21 100644
+index 2bfaac5ae763e24745eb99c41967cde078345355..d204aebcd5e491d7edca7ecf05b2bf1e72b15b2e 100644
 --- a/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
 @@ -25,6 +25,9 @@
@@ -126151,6 +126211,49 @@ index 2bfaac5ae763e24745eb99c41967cde078345355..878cb8d818a6d66e3e2021620abf8154
      });
  
      return streamID;
+@@ -158,11 +164,14 @@ void CurlStreamScheduler::workerThread()
+ {
+     ASSERT(!isMainThread());
+     static const int selectTimeoutMS = 20;
++#if OS(WINDOWS)
+     struct timeval timeout { 0, selectTimeoutMS * 1000};
++#endif
+ 
+     while (m_runThread) {
+         executeTasks();
+ 
++#if OS(WINDOWS)
+         int rc = 0;
+         fd_set readfds;
+         fd_set writefds;
+@@ -184,6 +193,27 @@ void CurlStreamScheduler::workerThread()
+ 
+         for (auto& stream : m_streamList.values())
+             stream->tryToTransfer(readfds, writefds, exceptfds);
++#else
++        // Streams change only in the tasks run above, on this thread.
++        Vector<struct pollfd> descriptors;
++        Vector<CurlStream*> polled;
++        for (auto& stream : m_streamList.values()) {
++            if (stream->appendMonitoringFd(descriptors))
++                polled.append(stream.get());
++        }
++
++        int rc = 0;
++        if (!descriptors.isEmpty()) {
++            do {
++                for (auto& descriptor : descriptors)
++                    descriptor.revents = 0;
++                rc = ::poll(descriptors.mutableSpan().data(), descriptors.size(), selectTimeoutMS);
++            } while (rc == -1 && errno == EINTR);
++        }
++
++        for (size_t i = 0; i < polled.size(); ++i)
++            polled[i]->tryToTransfer(rc > 0 ? descriptors[i].revents : 0);
++#endif
+ 
+         stopThreadIfNoMoreJobRunning();
+     }
 diff --git a/Source/WebCore/platform/network/curl/CurlStreamScheduler.h b/Source/WebCore/platform/network/curl/CurlStreamScheduler.h
 index 4aa8f5e2ad82c59e7dfa4f66e56a83bec94581f6..c3b28d745ad1eee5fca0bd85817086b242ad844e 100644
 --- a/Source/WebCore/platform/network/curl/CurlStreamScheduler.h
