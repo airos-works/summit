@@ -13,10 +13,8 @@ if ((Test-Path $install) -or (Test-Path $key) -or (Test-Path $profileRoot)) {
 }
 $name = "Summit-$Version-x64-Setup.exe"
 $setup = Join-Path $BuildDirectory $name
-$hash = (Get-FileHash $setup -Algorithm SHA256).Hash
-if ((Get-Content (Join-Path $BuildDirectory SHA256SUMS) -Raw).Trim() -ne "$hash  $name") {
-    throw 'Unexpected setup checksum or version.'
-}
+$verified = & "$PSScriptRoot\..\..\tools\windows\Test-Installer.ps1" -BuildDirectory $BuildDirectory -Version $Version
+$hash = $verified.Hash
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $process = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
 $watch.Stop()
@@ -191,6 +189,10 @@ if ($process.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path "$install\Summit
     throw 'Uninstall failed or the profile changed.'
 }
 "Validated $name ($hash)"
+if ($env:GITHUB_OUTPUT) {
+    "sha256=$hash" >> $env:GITHUB_OUTPUT
+    "publisher=$($verified.Publisher)" >> $env:GITHUB_OUTPUT
+}
 if ($env:GITHUB_STEP_SUMMARY) {
     $summary += @(
         ''

@@ -71,6 +71,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      sha256: ${{ steps.install.outputs.sha256 }}
+      publisher: ${{ steps.install.outputs.publisher }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -79,7 +82,10 @@ jobs:
         with:
           name: Summit-Windows-x64-${{ needs.installer.outputs.attempt }}
           path: ${{ runner.temp }}/windows
-      - name: Install, launch, render, restart and uninstall
+      - name: Exercise signed and unsigned installer policies
+        run: ./tests/windows/InstallerPolicy.ps1
+      - name: Verify Setup, install, launch, render, restart and uninstall
+        id: install
         run: |
           ./tests/windows/Install.ps1 -BuildDirectory "$env:RUNNER_TEMP/windows" -Version "0.1.${{ github.run_number }}.${{ needs.installer.outputs.attempt }}"
 
@@ -92,6 +98,8 @@ jobs:
       contents: write
     env:
       SUMMIT_BUILD_ATTEMPT: ${{ needs.installer.outputs.attempt }}
+      SUMMIT_TESTED_INSTALLER_SHA256: ${{ needs.test.outputs.sha256 }}
+      SUMMIT_TESTED_PUBLISHER: ${{ needs.test.outputs.publisher }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

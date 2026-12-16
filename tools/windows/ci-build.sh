@@ -56,6 +56,7 @@ installer="Summit-$version-x64-Setup.exe"
 makensis -V2 -DOUTPUT="$work/$installer" -DVERSION="$version" \
     -DPAYLOAD="$work/runtime" -DLAUNCHER="$root/app/Launcher.exe" "$repo/windows/Installer.nsi"
 test -s "$work/$installer"
+python3 "$repo/tools/windows/authenticode.py" --prepare "$work/$installer"
 # The update client accepts exactly one canonical entry and verifies its
 # minisign signature before trusting either the version or the URL.
 (cd "$work" && sha256sum "$installer" > SHA256SUMS)

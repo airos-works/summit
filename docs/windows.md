@@ -15,10 +15,18 @@ a Start menu shortcut and offers Summit as a handler for web links and HTML
 files in Default apps. You choose whether to make it your default. For an
 unattended installation pass `/S` to Setup.
 
-**Windows can show an unknown publisher warning.** The installer does not
-have an Authenticode signature. CI signs the SHA-256 manifest with the same
-release key as Summit on air/OS. To verify a first download, get SHA256SUMS
-and SHA256SUMS.minisig from the same release. Verify the signature using
+**The current preview is unsigned in Windows.** An unknown publisher
+warning is possible. When a release has an Authenticode signature, the
+[download page](https://summitbrowser.works/download/#windows) and its
+release notes name the expected publisher. Open the installer's
+**Properties → Digital Signatures → Details** before running it. Check
+that Windows considers the signature valid, that it has a timestamp and
+that the signer matches that release. Stop if any check fails. Windows
+can also show a separate [SmartScreen reputation warning](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
+
+CI signs the SHA-256 manifest with the same release key as Summit on
+air/OS. To verify a first download, get SHA256SUMS and SHA256SUMS.minisig
+from the same release. Verify the manifest signature using
 [minisign](https://jedisct1.github.io/minisign/) and an independently
 trusted copy of the [release public key](../src/core/ReleaseSignature.h).
 In PowerShell, compare the output of Get-FileHash -Algorithm SHA256 on Setup
@@ -314,6 +322,51 @@ the graphics process. The browser and network processes can avoid both.
 All these files ship with Setup. The staging step verifies the imports of
 delay-loaded DLLs along with the ordinary imports.
 
+### Installer signing in CI
+
+Public Authenticode signing is pending approval of a publisher, signing
+service and timestamp authority. [Authenticode.json](../windows/Authenticode.json)
+explicitly selects the unsigned preview. A missing policy or unknown
+mode fails the build. The update manifest and rollback checks apply in
+both modes.
+
+To enable signing after approval, provision `summit-authenticode` in the
+Linux runner's signing directory (`/data2/signing` by default). The
+executable takes two paths, the original Setup and a new output file.
+Have the service sign the final NSIS installer with SHA-256 and obtain
+an RFC 3161 timestamp with SHA-256. It must return a nonzero exit code
+on failure. Keep access to the service on the protected release runner.
+No certificate private key belongs in the checkout or artifact.
+
+In the same rollout, set `mode` to `required`, `publisher` to the exact
+simple name of the approved signing certificate and `certificateSha256`
+to the 64 lowercase hexadecimal digits of its DER SHA-256 fingerprint.
+Review certificate renewals with the same care. Update the preview notice
+above once the first signed release has passed the download checks.
+
+The build hashes Setup after signing. Before executing it, the Windows
+job checks the checksum and filename. In signed mode, it also requires
+a valid embedded signature, matching publisher and certificate, a
+timestamp and successful [SignTool verification](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/signtool)
+of every signature. The installer test returns the verified hash and
+publisher. Publication compares them again, signs the manifest and
+verifies it against the browser's release keys. For a signed build, CI
+downloads the public installer, manifest and signature and compares them
+byte for byte before updating the website.
+
+For the initial rollout, test the public download in clean Windows 10
+and 11 x64 accounts. Install SignTool from the Windows SDK, use the
+checkout for that release, verify the minisign signature as described
+above, then run the following with the downloaded version number.
+
+```powershell
+./tools/windows/Test-Installer.ps1 -BuildDirectory C:\Downloads -Version 0.1.0.1
+```
+
+Compare the printed hash and publisher with the download page. Test
+upgrading a previous version with a saved profile. Record the version
+after restart and any reputation warnings separately.
+
 ## Reproducing the Windows tests
 
 On the Linux builder, run `tests/windows/engine-cache.sh` to check that
@@ -321,10 +374,15 @@ a cache hit skips the queue and a missing output or changed configuration
 requires the shared build lock. The test uses a temporary Ninja project.
 Run `tests/windows/publication.sh` to check rollover, rollback protection
 and installer retention with a local temporary key and simulated releases.
+It also checks the order of signing and hashing, a missing or failed
+signer, a publisher mismatch, replacement of the tested file and manifest,
+and differences in files downloaded after publication.
 
 To run the CI installation test manually, copy the build output (including
-the Tests directory), `tests/windows` and `tests/sync/run.py` to a clean
-Windows test account with Python 3 on the path. In PowerShell run
+the Tests directory), `tests/windows`, `tests/sync/run.py`,
+`tools/windows/Test-Installer.ps1` and `windows/Authenticode.json` to a
+clean Windows test account with Python 3 on the path. Keep the repository
+directory structure. In PowerShell run
 `./tests/windows/Install.ps1 -BuildDirectory C:\build -Version 0.1.0.1`,
 substituting the build's actual path and version. The test leaves its user
 profile in place and refuses to replace an existing installation or profile.
