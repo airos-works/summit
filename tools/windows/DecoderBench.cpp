@@ -15,6 +15,8 @@
 
 using namespace SummitMedia;
 
+int listVideoAdapters();
+
 // Exported by JavaScriptCore. Exercise the same periodic query as the
 // web process without importing the engine's private configuration headers.
 namespace WTF {
@@ -126,6 +128,8 @@ static int measure(std::vector<uint8_t>& bytes, std::string_view required, Video
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && !std::strcmp(argv[1], "--adapters"))
+        return listVideoAdapters();
     bool repeat = argc > 2 && !std::strcmp(argv[argc - 1], "--repeat");
     if (repeat)
         --argc;
@@ -143,7 +147,8 @@ int main(int argc, char** argv)
         argc -= 3;
     }
     if (argc < 2 || argc > 3) {
-        std::fprintf(stderr, "Usage: DecoderBench.exe clip [NVDEC|D3D11VA|software] [--paint W H|--eager W H] [--repeat]\n");
+        std::fprintf(stderr, "Usage: DecoderBench.exe --adapters\n"
+            "       DecoderBench.exe clip [NVDEC|D3D11VA|software] [--paint W H|--eager W H] [--repeat]\n");
         return 2;
     }
     std::string_view required = argc == 3 ? argv[2] : "";

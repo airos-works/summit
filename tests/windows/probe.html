@@ -203,6 +203,7 @@ function quality() {
 function measureIntervals(name) {
     const start = performance.now();
     const animation = [], media = [];
+    const sizes = query.has('resize') ? [] : undefined;
     let raf, frame, load;
     // Exercise the handoff from the decoder to a busy page. The timer
     // crosses different phases of a 60 Hz refresh instead of locking to it.
@@ -220,6 +221,14 @@ function measureIntervals(name) {
     function presented(t, metadata) {
         if (!dimensions && document.fullscreenElement === video)
             dimensions = [metadata.width, metadata.height];
+        // Record a new geometry only once playback has produced a frame
+        // there. Window resize events alone could mask a frozen picture.
+        if (sizes) {
+            const last = sizes.at(-1);
+            if (!last || innerWidth !== last.width || innerHeight !== last.height)
+                sizes.push({width:innerWidth, height:innerHeight, videoWidth:video.clientWidth,
+                    videoHeight:video.clientHeight, time:metadata.mediaTime});
+        }
         media.push(t);
         frame = video.requestVideoFrameCallback(presented);
     }
@@ -238,7 +247,7 @@ function measureIntervals(name) {
         clearInterval(load);
         cancelAnimationFrame(raf);
         if (frame !== undefined) video.cancelVideoFrameCallback(frame);
-        report(name + '-intervals', {animation:summary(animation,end), video:summary(media,end), fullscreen:dimensions});
+        report(name + '-intervals', {animation:summary(animation,end), video:summary(media,end), fullscreen:dimensions, sizes});
     };
 }
 // Fetch successive segments during playback instead of giving the
@@ -492,7 +501,8 @@ async function play(name) {
         const now = performance.now();
         const started = video.play().then(async () => {
             report(name + '-start', {...quality(), ms:performance.now()-now});
-            if (query.has('timing') || query.has('rate') || name === 'long' || fullscreenVideo) stopMeasurement = measureIntervals(name);
+            if (query.has('timing') || query.has('resize') || query.has('rate') || name === 'long' || fullscreenVideo)
+                stopMeasurement = measureIntervals(name);
             if (stream) await stream();
             if (query.has('seek') && video.duration > 2) {
                 if (!stream) await once(video, 'timeupdate');

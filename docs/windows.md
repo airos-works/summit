@@ -1121,25 +1121,142 @@ the bottom of the page are accessible. Repeat in F11 mode. The viewport
 should fill the screen at each scale, and a click on a button near the
 edge of the page should still reach that button.
 
-To test the decoder separately, copy the **DecoderBench.exe** built in
-`$SUMMIT_WINDOWS_ROOT/app` to a test directory with the staged DLLs and clips.
-Run the following commands in PowerShell.
+To resize a native window during playback, maximize Summit, reset page
+zoom and open `?run=narrow&play=file&resize=1`. While the clip plays,
+press Win+Down to restore a smaller window. Let it play there for a
+second and press Win+Up to maximize it again. Repeat with `play=hevc`
+and a different run name.
+The probe records the viewport, video box and media timestamp on the
+first video frame at each new size. The checker requires playback to
+advance at the narrower size and again at the original size.
 
-```powershell
-.\DecoderBench.exe h264.mp4
-.\DecoderBench.exe h264.mp4 software
-.\DecoderBench.exe h264.mp4 NVDEC
-.\DecoderBench.exe hevc.mp4 D3D11VA
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl narrow --play file --resize
 ```
 
-The first command uses automatic adapter selection. Append `--repeat` to
-reopen the decoder on the same device as a seek would. A forced backend test
-fails if the frame comes from a different decoder. Throughput and process
-CPU time cover decoding, GPU readback, conversion to BGRA and pixel sampling.
+#### Display adapters and decoder selection
+
+Copy **DecoderBench.exe** from `$SUMMIT_WINDOWS_ROOT/app` to a test directory
+with the staged DLLs and clips. Run it in the interactive desktop session
+that will run Summit. In PowerShell, record the display driver and the
+adapters visible to the decoder.
+
+```powershell
+Get-CimInstance Win32_VideoController | Format-List Name,DriverVersion,VideoModeDescription
+.\DecoderBench.exe --adapters
+```
+
+Find the adapter with an attached output for the test window. Check its
+resolution and scale against Windows Display settings. The tool measures
+the [DPI of a hidden window](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getdpiforwindow)
+on each attached output. It lists software and
+headless adapters too. Where D3D11 video is available, it checks H.264,
+HEVC Main and Main 10, VP9 profile 0 and AV1 profile 0 at 1920×1080
+and 3840×2160. A positive configuration count means the driver advertises
+that combination. Verify the decoder with a clip at the target resolution
+and bit depth.
+
+Use a fresh PowerShell session with `SUMMIT_VIDEO_DECODER` unset. Test
+the same file in each mode, including the reopen after the first pass.
+
+```powershell
+foreach ($clip in 'h264.mp4', 'hevc.mp4') {
+    .\DecoderBench.exe $clip --repeat
+    .\DecoderBench.exe $clip D3D11VA --repeat
+    .\DecoderBench.exe $clip software --repeat
+}
+```
+
+The first command uses automatic adapter selection. `--repeat` reopens
+the decoder on the same device as a seek would. A forced backend test
+exits with code 8 if the frame comes from a different decoder. Check the
+reported backend, frame count and sampled RGB sum on each pass. Repeat with
+a clip the adapter cannot decode and verify automatic fallback.
+Throughput and process CPU time cover decoding, GPU readback, conversion
+to BGRA and pixel sampling.
 Time to first frame also includes decoder and device initialization.
 These measurements exclude network, page layout and painting. For a
 meaningful comparison use the same clip and machine and repeat both tests.
 The browser itself can also be tested with the GPU detached.
+
+##### Virtual display checks (#604)
+
+The Windows 10 and 11 x64 guests ran separately with a 1280×800
+Microsoft Basic Display Adapter. Windows 10 build 19044 used four
+virtual CPUs and driver 10.0.19041.868. Windows 11 build 26300 used
+eight virtual CPUs and driver 10.0.26100.1.
+DXGI listed the Microsoft Basic Render Driver (1414:008c) with one
+attached output and a second software adapter without an output.
+Neither provided a D3D11 video device. The P4 was detached for these
+tests. See [#600](#video-under-load-600) for the separate NVDEC trials.
+
+The decoder benchmark read the same 1080p H.264 (60 fps) and HEVC Main
+(30 fps) files as the page. Automatic selection used software. The
+frame counts and sampled RGB sums agreed with explicit software decoding
+on both passes, including a 90-frame 640×360 AV1 control. Forcing
+D3D11VA returned 8 on each clip. The pairs below give the first pass
+and the reopen, in that order.
+
+| Windows | Clip | Frames | RGB sum | Auto first frame (ms) | Software first frame (ms) | Auto CPU (s) | Software CPU (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | H.264 | 360 | 285861987 | 53.6 / 17.3 | 34.2 / 18.0 | 3.141 / 2.766 | 3.312 / 2.703 |
+| 10 | HEVC | 150 | 118774619 | 62.6 / 21.8 | 38.7 / 20.4 | 1.391 / 1.281 | 1.422 / 1.328 |
+| 11 | H.264 | 360 | 285861987 | 884.3 / 26.2 | 28.3 / 27.0 | 4.094 / 3.516 | 3.109 / 3.406 |
+| 11 | HEVC | 150 | 118774619 | 118.8 / 23.1 | 41.7 / 41.2 | 1.500 / 1.281 | 1.703 / 1.562 |
+
+On Windows 11 the first automatic H.264 open took 884 ms just after
+boot. Repeating the suite after the playback tests took 118 ms to the
+first frame and 34 ms on reopen. Both runs fell back to software.
+The timing varied enough that the initial delay needs more samples.
+
+The browser used the 0.1.96.1 shell and the engine from a67b43ba in a
+fresh profile for each test. With browser zoom reset, the Windows
+100% and 125% settings gave 1280×800 and 1024×640 CSS pixels in
+full screen. The table reports dropped frames out of 360 for H.264
+and 150 for HEVC. Each maximum is the longest video callback gap
+for either clip. There was one run per cell. Background tasks varied.
+
+| Windows | Scale | Window H.264 | Window HEVC | Max (ms) | Full screen H.264 | Full screen HEVC | Max (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 100% | 57 | 23 | 127 | 110 | 6 | 396 |
+| 10 | 125% | 5 | 2 | 108 | 21 | 5 | 199 |
+| 11 | 100% | 7 | 0 | 96 | 26 | 0 | 250 |
+| 11 | 125% | 0 | 0 | 93 | 90 | 0 | 147 |
+
+All 16 clips finished. Four exceeded 10% dropped frames. The longest
+video or animation callback gap was 396 ms. The eight full-screen
+captures contained the six color bars in a centered 1280×720 picture.
+The F11 fill, cover and contain comparisons matched at both scales.
+
+Each completed canvas test checked 49 reads of a 1728×972 picture.
+The first Windows 10 attempt at 125% timed out on the seek after nine
+reads. H.264 then failed to start and HEVC played to the end. A separate
+connection to the guest also timed out. Both retries passed the canvas
+and clip seek checks. We could not isolate the cause of the first stall.
+The separate window resize check observed advancing video timestamps
+at the smaller size and on return to the original size for both clips
+on each system and scale. In these resize runs H.264 lost 69 and 46
+frames on Windows 10 at 100% and 125% respectively. On Windows 11 it
+lost 4 and 8. HEVC lost 2 and 8 on Windows 10 and none on Windows 11.
+
+The [Media Source output check](#media-source-tests-603) showed all
+eight box states and seven pitch changes in each of eight trials,
+including four where the page appended the audio again. We sampled
+the screen about every 180 ms, then checked the corresponding part
+of the virtual audio recording with 160 ms Hann windows. The median
+pitch change relative to the midpoint between neighboring screen
+samples ranged from 59 ms early to 69 ms late across trials.
+This coarse check can reveal missing or badly displaced notes.
+It cannot establish precise audio sync.
+
+To finish the physical check, run these controls on an attached D3D11
+display adapter. Record its supported formats, the selected decoder and
+the same timing and pixel measurements. On the GPU's **Video Decode**
+graph compare the idle baseline, playback and the period after closing
+the last video. Check sound and picture together on the real output.
+These hardware results remain open.
+
+##### Other decoder and scaling benchmarks
 
 To compare automatic selection with a forced device for a small clip,
 generate a six-second preview and run each command in a new process.

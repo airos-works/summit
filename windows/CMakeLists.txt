@@ -80,8 +80,8 @@ target_link_libraries(summit_decoder PUBLIC "${DEPS}/lib/libyuv.lib")
 foreach(library avcodec avformat avutil swscale swresample)
     target_link_libraries(summit_decoder PUBLIC "${media}/lib/${library}.lib")
 endforeach()
-add_executable(DecoderBench "${root}/tools/windows/DecoderBench.cpp")
-target_link_libraries(DecoderBench PRIVATE summit_decoder "${ENGINE}/lib/JavaScriptCore.lib")
+add_executable(DecoderBench "${root}/tools/windows/DecoderBench.cpp" "${root}/tools/windows/VideoAdapters.cpp")
+target_link_libraries(DecoderBench PRIVATE summit_decoder "${ENGINE}/lib/JavaScriptCore.lib" dxgi dxguid d3d11 user32)
 # Guard the video worker's SIMD output against rounding changes when Skia moves.
 add_executable(ScaleTests "${root}/tests/windows/ScaleTests.cpp")
 target_include_directories(ScaleTests PRIVATE "${ENGINE}/Skia/Headers/top"
