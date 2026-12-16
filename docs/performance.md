@@ -1,5 +1,82 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 16 December 2026 — Three SDK profiles compared on the same engine (#280)
+
+The [PGO release](https://github.com/airos-works/summit/releases/tag/pgo-profiles)
+has a first profile for stock Haiku and fresh profiles for both air/OS
+architectures. Each candidate beat its baseline in all four pairs.
+Compare scores **within** a target. Stock ran under KVM with six vCPUs,
+18 GiB and llvmpipe. The X399 used a GTX 1070 with NVK and zink. The
+ROCK 5 ITX used its Mali-G610 with Panfrost.
+
+### Speedometer 3.1
+
+A is the previous profile on air/OS and an unprofiled engine on stock.
+B is the new SDK-specific profile. Run order was A B B A B A A B with
+one Summit at a time, a fresh browser profile for each run and a
+1121 × 538 CSS pixel viewport at scale 1. Stock booted a fresh snapshot
+for each run. The two builds on each machine used the same browser
+executable. The [runner](../tools/bench/pgo-haiku.py) checked the full
+uninstrumented benchmark, 10 iterations of all 20 suites, in a visible,
+cross-origin isolated page. Means and sample standard deviations use
+the underlying scores before display rounding.
+
+| Build | Scores in time order | Mean | SD | Change |
+| --- | --- | ---: | ---: | ---: |
+| stock A | 5.1261, 5.0429, 5.0003, 5.0147 | 5.046 | 0.056 | — |
+| stock B | 6.2778, 6.1936, 6.2124, 6.2186 | 6.226 | 0.036 | +23.38% |
+| X399 A | 12.4522, 12.5017, 12.4329, 12.4481 | 12.459 | 0.030 | — |
+| X399 B | 13.1249, 12.9079, 13.0399, 12.8679 | 12.985 | 0.119 | +4.23% |
+| ROCK 5 A | 4.9707, 5.1194, 5.1748, 5.0802 | 5.086 | 0.086 | — |
+| ROCK 5 B | 6.3867, 6.3324, 6.4348, 6.4035 | 6.389 | 0.043 | +25.62% |
+
+### Scrolling after Speedometer
+
+Median of each run’s median and 95th percentile frame gaps in milliseconds,
+measured at the view. The same wheel sequence moved MDN’s CSS grid page
+3,000 CSS pixels and Python’s asyncio page 2,143 in every run. The small
+changes in these timings do not establish a scrolling speedup.
+
+| Build | MDN p50 / p95 | Python p50 / p95 |
+| --- | ---: | ---: |
+| stock A | 16.50 / 23.65 | 16.65 / 22.65 |
+| stock B | 16.65 / 22.65 | 16.80 / 21.45 |
+| X399 A | 16.70 / 16.80 | 16.70 / 16.80 |
+| X399 B | 16.70 / 17.05 | 16.70 / 17.00 |
+| ROCK 5 A | 16.70 / 20.70 | 16.70 / 20.45 |
+| ROCK 5 B | 16.65 / 20.70 | 16.70 / 20.45 |
+
+### Build and training inputs
+
+All six release builds used Summit `63a376ddd6caa595e0034474e212310fbadf6d8d`,
+WebKit `d36e87a2582f476571668d723734a54bc3955ef4` and patched tree
+`4ab4505c53987ad90bfb618d95e0b35f683b63a6`. Both air/OS SDKs
+(`x86_64`, `arm64`) recorded Haiku
+`cc96312bb611518aa36acfe5968efffa778c6119`. The stock
+`x86_64-r1beta6` SDK recorded `874f0cea9d07c6091817acf8e2cef61f2b2c453f`.
+Each package recorded the following profile inputs.
+
+| Build | Counter files | Profile archive SHA-256 |
+| --- | ---: | --- |
+| stock A | 0 | No profile |
+| stock B | 4,448 | `2cd5424ccf2ddce1535dfcba546309394a65f6f25d71dcb8ea88e953ecc5bd9a` |
+| X399 A | 4,438 | `d3ec7aa04c1ac80db7cef18a647dcc90d3c11afa0b6f3d59669d8f7e64f9c24a` |
+| X399 B | 4,448 | `e96671876be9055da82d24bd06c0abc17af643af3f53466200f78fa1a252cfbf` |
+| ROCK 5 A | 4,263 | `c5a89b9fd6a8ba5ec577883cc2581faa65022e634cf9437747c6444025d985df` |
+| ROCK 5 B | 4,453 | `6e59d40c4c8eafc96e4d8ff25817ea8a93250eb69ec5a4e993cb6c6a5065dfe9` |
+
+[Training](pgo.md) used separate instrumented engines. Each ran
+Speedometer twice and visited the same 14 live URLs with wheel input.
+All returned HTML. Some pages were still loading at the sample and
+some did not scroll. The script recorded movement on 12 sites on the
+X399 and 11 on each other target. Training scores are excluded above.
+
+Each new archive matched 827 of 903 WebCore and 188 of 192 JavaScriptCore
+object paths. This included all 48 CSS, 45 style, 10 layout, 35 rendering,
+61 runtime, 8 JIT, 19 DFG and 5 FTL objects. CI reports this breakdown for
+each engine build. Path coverage does not guarantee GCC can still use every
+function’s counts after a source change.
+
 ## 15 December 2026 — Cookie notice reporting after load (#597)
 
 Serve [cookie-notice.html](../tools/bench/pages/cookie-notice.html) on a
