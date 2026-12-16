@@ -249,6 +249,11 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         if (const auto error = TileTab(tab->id, request.value("with", int64(0)), side->second); !error.empty()) return fail(error);
         return json{{"tiled", tabName(*tab)}}.dump();
     }
+    if (action == "join") {
+        // As a tab dropped onto another in the strip (Split View).
+        if (const auto error = JoinTab(tab->id, request.value("with", int64(0))); !error.empty()) return fail(error);
+        return json{{"joined", tabName(*tab)}}.dump();
+    }
     if (action == "untile") {
         if (!TilingOf(tab->id)) return fail("the tab is not tiled");
         if (const int64 next = UntileTab(tab->id); next && tab->id == fSelected) SelectTab(next);
@@ -314,6 +319,79 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         if (tab->id != fSelected) SelectTab(tab->id);
         ShowDeveloperTools(request.value("panel", "").empty() ? nullptr : request.value("panel", "").c_str());
         return json{{"tab", tabName(*tab)}, {"developerTools", "open"}}.dump();
+    }
+    if (action == "splitter_drag") {
+        // Testing Split View: a splitter grabbed in the middle of its gap
+        // and dragged to position (as splitter takes it), through the page
+        // area's own mouse handling.
+        const auto splitters = TileSplittersOnScreen();
+        const size_t index = request.value("splitter", size_t(0));
+        if (index >= splitters.size() || !TabOnScreen(tab->id)) return fail("no such splitter on screen");
+        const auto& splitter = splitters[index];
+        const BPoint start((splitter.rect.left + splitter.rect.right) / 2, (splitter.rect.top + splitter.rect.bottom) / 2);
+        const float position = request.value("position", 0.0f);
+        const BPoint end = splitter.Horizontal() ? BPoint(start.x, position + (start.y - splitter.rect.top))
+            : BPoint(position + (start.x - splitter.rect.left), start.y);
+        auto post = [this](uint32 what, BPoint at, int32 buttons) {
+            BMessage event(what);
+            event.AddInt64("when", system_time());
+            const BPoint screen = fPages->ConvertToScreen(at);
+            event.AddPoint("screen_where", screen);
+            event.AddPoint("where", ConvertFromScreen(screen));
+            event.AddPoint("be:view_where", at);
+            event.AddInt32("buttons", buttons);
+            event.AddInt32("modifiers", 0);
+            if (what == B_MOUSE_DOWN) event.AddInt32("clicks", 1);
+            if (what == B_MOUSE_MOVED) event.AddInt32("be:transit", B_INSIDE_VIEW);
+            event.AddInt32("_view_token", _get_object_token_(fPages));
+            PostMessage(&event, fPages);
+        };
+        post(B_MOUSE_MOVED, start, 0);
+        post(B_MOUSE_DOWN, start, B_PRIMARY_MOUSE_BUTTON);
+        for (int step = 1; step <= 10; ++step)
+            post(B_MOUSE_MOVED, start + BPoint((end.x - start.x) * step / 10, (end.y - start.y) * step / 10), B_PRIMARY_MOUSE_BUTTON);
+        post(B_MOUSE_UP, end, 0);
+        return json{{"from", {start.x, start.y}}, {"to", {end.x, end.y}}}.dump();
+    }
+    if (action == "strip_drag" || action == "strip_release") {
+        // Testing Split View: a drag along the tab strip, synthesized as
+        // app_server delivers it (the pointer does not move): from the
+        // middle of the tab to the point share of the way along tab with
+        // (in its middle across the strip), the button held down until
+        // strip_release when hold is set.
+        static BPoint held;
+        auto post = [this](uint32 what, BPoint at, int32 buttons) {
+            BMessage event(what);
+            event.AddInt64("when", system_time());
+            const BPoint screen = fTabStrip->ConvertToScreen(at);
+            event.AddPoint("screen_where", screen);
+            event.AddPoint("where", ConvertFromScreen(screen));
+            event.AddPoint("be:view_where", at);
+            event.AddInt32("buttons", buttons);
+            event.AddInt32("modifiers", 0);
+            if (what == B_MOUSE_DOWN) event.AddInt32("clicks", 1);
+            if (what == B_MOUSE_MOVED) event.AddInt32("be:transit", B_INSIDE_VIEW);
+            event.AddInt32("_view_token", _get_object_token_(fTabStrip));
+            PostMessage(&event, fTabStrip);
+        };
+        if (action == "strip_release") {
+            post(B_MOUSE_UP, held, 0);
+            return json{{"released", {held.x, held.y}}}.dump();
+        }
+        const BRect from = fTabStrip->TabFrame(tab->id);
+        const BRect to = fTabStrip->TabFrame(request.value("with", int64(0)));
+        if (!from.IsValid() || !to.IsValid()) return fail("both tabs must be in sight in the tab strip");
+        const float share = std::clamp(request.value("share", 0.5f), -0.5f, 1.5f);
+        const BPoint start((from.left + from.right) / 2, (from.top + from.bottom) / 2);
+        const BPoint end = fTabStrip->Vertical() ? BPoint((to.left + to.right) / 2, to.top + share * to.Height())
+            : BPoint(to.left + share * to.Width(), (to.top + to.bottom) / 2);
+        post(B_MOUSE_MOVED, start, 0);
+        post(B_MOUSE_DOWN, start, B_PRIMARY_MOUSE_BUTTON);
+        for (int step = 1; step <= 12; ++step)
+            post(B_MOUSE_MOVED, start + BPoint((end.x - start.x) * step / 12, (end.y - start.y) * step / 12), B_PRIMARY_MOUSE_BUTTON);
+        held = end;
+        if (!request.value("hold", false)) post(B_MOUSE_UP, end, 0);
+        return json{{"from", {start.x, start.y}}, {"to", {end.x, end.y}}, {"held", request.value("hold", false)}}.dump();
     }
     if (action == "input") {
         // Synthesized input, posted to the page view as app_server would

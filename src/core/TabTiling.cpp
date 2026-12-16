@@ -154,10 +154,17 @@ void NormalizeTiling(TabTiling& tiling)
         tiling.leader = tiling.follower = 0;
 }
 
+bool TileArrangementFits(TileArrangement arrangement, size_t count)
+{
+    if (arrangement == TileArrangement::SideBySide || arrangement == TileArrangement::Stacked) return count <= kMaxTileLine;
+    return count <= kMaxTiles;
+}
+
 void SetTileArrangement(TabTiling& tiling, TileArrangement arrangement)
 {
     if (arrangement == TileArrangement::Custom) return;
     const auto tabs = tiling.Tabs();
+    if (!TileArrangementFits(arrangement, tabs.size())) arrangement = TileArrangement::Grid;
     tiling.lines.clear();
     tiling.columns = arrangement == TileArrangement::Stacked;
     if (arrangement == TileArrangement::Grid) {
@@ -236,8 +243,10 @@ bool MoveTileSplitter(TabTiling& tiling, const TileSplitter& splitter, float pos
     const float total = (first.second - first.first + 1) + (second.second - second.first + 1);
     if (total <= 0) return false;
     float size = std::round(position - first.first);
-    if (total < 2 * minimum) size = std::round(total / 2);
-    else size = std::clamp(size, minimum, total - minimum);
+    // Tiles too small for minimum (many lines in a short window) still trade
+    // space, keeping a quarter of the two each.
+    if (total < 2 * minimum) minimum = std::floor(total / 4);
+    size = std::clamp(size, minimum, total - minimum);
     auto& list = *shares;
     const double together = list[index] + list[index + 1];
     const double now = together * double(size) / double(total);
@@ -289,6 +298,10 @@ bool AddTile(TabTiling& tiling, int64_t tab, int64_t anchor, TileSide side)
     // Along the line (left or right in a row, above or below in a column):
     // into the line beside the anchor.
     bool along = tiling.columns ? !across : across;
+    // At most kMaxTileLine tiles in a line and lines in the tiling (4 x 4);
+    // splitting one line the other way makes as many lines as it had tiles.
+    if (along && tiling.lines[size_t(line)].size() >= kMaxTileLine) return false;
+    if (!along && tiling.lines.size() > 1 && tiling.lines.size() >= kMaxTileLine) return false;
     if (!along && tiling.lines.size() == 1) {
         // One line split the other way: each tile becomes a line of its own,
         // and the anchor's is split along.
@@ -339,6 +352,74 @@ int64_t NextTile(const TabTiling& tiling, int64_t tab, int direction)
     const auto count = int64_t(tabs.size());
     const auto index = ((at - tabs.begin()) + (direction < 0 ? count - 1 : 1)) % count;
     return tabs[size_t(index)];
+}
+
+bool JoinTiles(TabTiling& tiling, int64_t tab, int64_t anchor)
+{
+    if (!tab || !anchor || tab == anchor || tiling.Contains(tab) || tiling.Count() >= kMaxTiles) return false;
+    if (tiling.lines.empty()) {
+        tiling.lines = { { anchor, tab } };
+        tiling.columns = false;
+        ResetShares(tiling);
+        tiling.arrangement = TileArrangement::SideBySide;
+        return true;
+    }
+    if (!tiling.Contains(anchor)) return false;
+    if (tiling.arrangement == TileArrangement::Custom) {
+        // Beside the anchor where its line has room: right, below, left, above.
+        for (const auto side : { TileSide::Right, TileSide::Bottom, TileSide::Left, TileSide::Top }) {
+            TabTiling copy = tiling;
+            if (AddTile(copy, tab, anchor, side)) {
+                tiling = std::move(copy);
+                return true;
+            }
+        }
+    }
+    auto tabs = tiling.Tabs();
+    tabs.insert(std::find(tabs.begin(), tabs.end(), anchor) + 1, tab);
+    auto arrangement = tiling.arrangement;
+    if (arrangement == TileArrangement::Custom || tabs.size() > 3) arrangement = TileArrangement::Grid;
+    tiling.lines = { tabs };
+    tiling.columns = false;
+    SetTileArrangement(tiling, arrangement);
+    return true;
+}
+
+TileCells StripCells(const TabTiling& given)
+{
+    TabTiling tiling = given;
+    NormalizeTiling(tiling);
+    TileCells result;
+    if (tiling.lines.empty()) return result;
+    // Shares to fractions: where each part starts and ends.
+    auto edges = [](const std::vector<double>& shares) {
+        std::vector<double> edges { 0 };
+        for (const double share : shares) edges.push_back(edges.back() + share);
+        edges.back() = 1;
+        return edges;
+    };
+    if (!tiling.columns) {
+        result.rows = int(tiling.lines.size());
+        for (size_t line = 0; line < tiling.lines.size(); ++line) {
+            const auto across = edges(tiling.tileShares[line]);
+            for (size_t place = 0; place < tiling.lines[line].size(); ++place)
+                result.cells.push_back({ tiling.lines[line][place], across[place], across[place + 1], int(line), int(line) + 1 });
+        }
+        return result;
+    }
+    size_t longest = 1;
+    for (const auto& line : tiling.lines) longest = std::max(longest, line.size());
+    result.rows = int(longest);
+    const auto across = edges(tiling.lineShares);
+    for (size_t line = 0; line < tiling.lines.size(); ++line) {
+        const size_t count = tiling.lines[line].size();
+        for (size_t place = 0; place < count; ++place) {
+            const int top = int(std::lround(double(place * longest) / double(count)));
+            const int bottom = int(std::lround(double((place + 1) * longest) / double(count)));
+            result.cells.push_back({ tiling.lines[line][place], across[line], across[line + 1], top, std::max(top + 1, bottom) });
+        }
+    }
+    return result;
 }
 
 int64_t FollowerOf(const TabTiling& tiling, int64_t tab)

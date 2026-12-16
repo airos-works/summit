@@ -11,12 +11,13 @@
 #include <vector>
 
 namespace summit {
-// At most this many tabs in one tiling: four 960x540 tiles fill a 1080p
-// screen, and four pages composited at once still scroll at the display's
-// rate (docs/tab-tiling.md).
-constexpr size_t kMaxTiles = 4;
+// At most this many tabs in one tiling, in at most kMaxTileLine lines of at
+// most kMaxTileLine tiles each: a grid of up to 4 x 4 (docs/tab-tiling.md).
+constexpr size_t kMaxTileLine = 4;
+constexpr size_t kMaxTiles = kMaxTileLine * kMaxTileLine;
 // Pixels between tiles and around them (where the focused tile's mark is
-// drawn), and the smallest a splitter makes a tile.
+// drawn), and the smallest a splitter makes a tile (less when the two tiles
+// beside it have less room than twice that: see MoveTileSplitter).
 constexpr float kTileGap = 6, kTileMargin = 3, kTileMinimum = 160;
 
 // Custom: what dragging tabs onto tiles' edges made.
@@ -56,8 +57,13 @@ struct TabTiling {
 
 // Arranges the tiles (in their order) side by side (one row), stacked (one
 // column) or in a grid (rows of ceil(sqrt(n)) tiles: three make two above
-// one); the shares are reset. Custom keeps the lines.
+// one, sixteen four rows of four); the shares are reset. Custom keeps the
+// lines. More than kMaxTileLine tiles do not fit in one line: side by side
+// and stacked make a grid of them.
 void SetTileArrangement(TabTiling&, TileArrangement);
+// Whether count tiles can be arranged so (side by side and stacked take at
+// most kMaxTileLine).
+bool TileArrangementFits(TileArrangement, size_t count);
 // Makes the shares fit the shape and sum to 1 (equal where they did not),
 // drops empty lines, and keeps follower mode only between two tiles.
 void NormalizeTiling(TabTiling&);
@@ -81,7 +87,9 @@ std::vector<TileSplitter> TileSplitters(const TabTiling&, const TileRect& area, 
 std::optional<TileSplitter> TileSplitterAt(const TabTiling&, const TileRect& area, float gap, float x, float y);
 // Moves a splitter so that its gap starts at position (x for a vertical
 // one, y for a horizontal one): the two parts beside it trade space and
-// neither becomes smaller than minimum. False when nothing changed.
+// neither becomes smaller than minimum, or than a quarter of the two when
+// they have less than twice minimum (small tiles of a 4 x 4 grid still
+// resize). False when nothing changed.
 bool MoveTileSplitter(TabTiling&, const TileSplitter&, float position, const TileRect& area, float gap, float minimum);
 
 // Where a tab dropped on a tile goes: the side of the tile nearest the point.
@@ -94,8 +102,17 @@ TileRect TileDropRect(const TileRect& tile, TileSide side);
 // none yet) on side, splitting the anchor's place: dropped below the left
 // one of two tiles side by side, the tab goes under it and the right one
 // keeps the whole height. Shares are reset. False when the tab is tiled
-// already, is anchor, or the tiling is full.
+// already, is anchor, the tiling is full, or that line (or the lines) would
+// get more than kMaxTileLine tiles.
 bool AddTile(TabTiling&, int64_t tab, int64_t anchor, TileSide side);
+// A tab dropped onto another tab in the tab strip (Split View): with an
+// untiled anchor the two go side by side; into a tiling the tab goes after
+// the anchor, the tiling staying side by side or stacked up to three tiles
+// and becoming a grid from four (up to 4 x 4). A layout made by dropping
+// tabs on tiles' edges takes it beside the anchor where there is room, else
+// becomes a grid. False when the tab is tiled already, is anchor, or the
+// tiling is full.
+bool JoinTiles(TabTiling&, int64_t tab, int64_t anchor);
 // Takes tab out; the shares are reset. False when it was not a tile.
 bool RemoveTile(TabTiling&, int64_t tab);
 // Swaps two tiles' places.
@@ -105,4 +122,21 @@ bool SwapTiles(TabTiling&, int64_t a, int64_t b);
 int64_t NextTile(const TabTiling&, int64_t tab, int direction = 1);
 // The tab links clicked in tab load in: its follower in follower mode, else 0.
 int64_t FollowerOf(const TabTiling&, int64_t tab);
+
+// A tiling's entry in a vertical tab strip is a small map of it: each tile
+// has a cell, across the entry from left to right (fractions of its width,
+// following the shares) and down it in whole rows (top to bottom, bottom
+// excluded) of rows. Rows of tiles are its rows; columns of tiles share the
+// rows out, the longest column one row a tile.
+struct TileCell {
+    int64_t tab = 0;
+    double left = 0, right = 1;
+    int top = 0, bottom = 1;
+    bool operator==(const TileCell&) const = default;
+};
+struct TileCells {
+    int rows = 1;
+    std::vector<TileCell> cells;
+};
+TileCells StripCells(const TabTiling&);
 }

@@ -788,9 +788,11 @@ Speaking ends it. The voices are eSpeak NG's, loaded at run time
 ## Tab tiling
 
 Tab tiling (#336) works as it does on air/OS. It uses core `TabTiling`, and
-docs/tab-tiling.md describes the feature. A window shows up to four of its
-tabs at once: side by side, stacked, in a grid, or in a layout made by tiling
-a tab beside one side of another.
+docs/tab-tiling.md describes the feature. A window shows several of its tabs
+at once (up to 16, four rows of four): side by side, stacked, in a grid, or
+in a layout made by tiling a tab beside one side of another. air/OS's Split
+View strip (a tab dropped onto another tab, a tiling shown as one entry) is
+not in the GNOME and KDE strips yet.
 
 - **Menus.** Making and changing tilings:
   - The tab menu has **Tile with ▸** (the window's other tabs) and **Untile
@@ -849,7 +851,7 @@ a tab beside one side of another.
   - Test: `kit/ui/steps/tiledrag.txt` (GNOME) and `tiledrag-kde.txt`, with
     the kit's `vptr` (a pointer for cage through wlroots' virtual pointer
     protocol: the `ptr` step) dragging the tab.
-- **Tile Group** (a grouped tab's group menu): the group's first four tabs
+- **Tile Group** (a grouped tab's group menu): the group's first 16 tabs
   in one tiling, side by side for two, else a grid.
 
 ## Tor windows

@@ -593,7 +593,7 @@ public:
     Tab* newTabInGroup(int64_t id);
     // Moves a group's tabs to index (-1: the end), not into another group.
     void moveGroup(int64_t id, int index);
-    // Tile Group (as air/OS's): the group's first four tabs in one tiling.
+    // Tile Group (as air/OS's): the group's first 16 tabs in one tiling.
     // Empty, or what happened instead.
     std::string tileGroup(int64_t id);
     // The session's form, and back (after the tabs are restored).

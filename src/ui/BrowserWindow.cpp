@@ -5081,6 +5081,16 @@ void BrowserWindow::RefreshChrome()
         if (const auto* tiling = TilingOf(label.id)) {
             label.tiling = tiling->id;
             label.tileShown = TabOnScreen(label.id);
+            // Its cell in the tiling's entry of a vertical strip (Split View).
+            const auto cells = StripCells(*tiling);
+            for (const auto& cell : cells.cells)
+                if (cell.tab == label.id) {
+                    label.cellLeft = float(cell.left);
+                    label.cellRight = float(cell.right);
+                    label.cellTop = cell.top;
+                    label.cellBottom = cell.bottom;
+                    label.cellRows = cells.rows;
+                }
         }
     RefreshTilingMenu();
 #endif
@@ -7494,6 +7504,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // The strip's index: hidden tabs are not in it.
             MoveTabTo(message->GetInt64("id", 0), TabIndexForStrip(static_cast<size_t>(std::max<int32>(0, message->GetInt32("index", 0))), message->GetInt64("id", 0)),
                 message->HasInt64("group") ? std::optional<int64>(message->GetInt64("group", 0)) : std::nullopt);
+#if SUMMIT_MODERN_WEBKIT
+            // Split View: a tile dragged away from its entry leaves its tiling.
+            if (TabMovedInStrip(message->GetInt64("id", 0))) {
+                SyncBrowserWindow();
+                RefreshChrome();
+                SaveSession();
+            }
+#endif
             break;
         case kTabGroupMenu: ShowTabGroupMenu(*message); break;
         case kToggleTabGroup: case kAddTabToGroup: case kRemoveTabFromGroup: case kTabGroupAction: TabGroupMessage(*message); break;

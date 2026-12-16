@@ -1,8 +1,11 @@
-# Tab tiling (#336)
+# Tab tiling (#336) and Split View
 
-A Summit window can show up to four of its tabs at once, side by side,
-stacked, in a grid, or in a layout made by dropping tabs onto tiles' edges.
-One toolbar serves them all: it follows the focused tile.
+A Summit window can show up to 16 of its tabs at once (a grid of up to four
+rows of four), side by side, stacked, in a grid, or in a layout made by
+dropping tabs onto tiles' edges. One toolbar serves them all: it follows the
+focused tile. Split View (as Orbit's) is the tab strip's side of it: a tab
+dropped onto another tab shows the two together, and a tiling's tabs are one
+entry in the strip until they are separated.
 
 ## What the user sees
 
@@ -14,6 +17,19 @@ One toolbar serves them all: it follows the focused tile.
   side for two and in a grid for three or four.
 - **Window › Tiling › Tile with Previous Tab**: the selected tab with the
   one before it in the strip (Vivaldi's Page Tiling button).
+- **Dragging a tab onto another tab in the strip** (Split View), in the
+  horizontal strip or the vertical one: while the pointer is over the middle
+  half of another tab, that tab is marked (a wash and an outline of the
+  accent colour); dropping there shows the two side by side, focused on the
+  dragged tab. Dropped onto a tab of a tiling, the tab joins it after that
+  tile: a tiling stays side by side (or stacked) up to three tiles and
+  becomes a grid from four (two by two, then three and two, up to four by
+  four). A layout made by dropping tabs on tiles' edges keeps its shape: the
+  tab goes beside the tile, on the right, below, on the left or above,
+  wherever that row or column has room, else the tiling becomes a grid.
+  Dropped onto another tile of its own tiling, the two change places. Only
+  past the far quarter of a tab does the dragged one take its place, as it
+  always did; pinned tabs are not dropped onto.
 - **Dragging a tab from the strip onto the page**: while the pointer is
   over the page area, a "Drop to tile" panel covers the half of the tile
   under the pointer where the tab would go: the side of that tile nearest
@@ -25,20 +41,25 @@ One toolbar serves them all: it follows the focused tile.
   right of the page; **Open Link in Tiled Follower Tab** does too and turns
   on follower mode.
 
-A tiling has at most four tabs (see Measurements). Pinned tabs, tabs of
-containers and private windows tile like any others. A tab can be in one
+A tiling has at most 16 tabs, in at most four rows (or columns) of at most
+four (see Measurements). Pinned tabs, tabs of containers and private windows
+tile like any others. A tab can be in one
 tiling only; tiling it elsewhere takes it out of the first.
 
 ### Layouts
 
 **Window › Tiling** (and **Tab menu › Tiling Layout**): **Side by Side**,
 **Stacked** and **Grid** (two above one for three tiles, two by two for
-four). Layouts made by dropping are kept as they are until one of these is
-chosen.
+four, rows of ceil(√n) up to four by four for 16). Side by Side and Stacked
+are for up to four tiles. Layouts made by dropping are kept as they are
+until one of these is chosen.
 
 The gaps between tiles are splitters: the pointer becomes a resize arrow
-over them and dragging moves them (no tile becomes smaller than 160
-pixels). Tiles keep their proportions when the window is resized.
+over them and dragging moves them. No tile becomes smaller than 160 pixels,
+or than a quarter of the two tiles beside the splitter when they have less
+than 320 together (the rows of a four by four grid in a small window), so
+that every splitter can be moved. Tiles keep their proportions when the
+window is resized.
 
 ### Focus and the toolbar
 
@@ -56,15 +77,33 @@ own tiling); the tiling comes back when one of its tabs is selected again.
 
 ### In the tab strip
 
-Tiled tabs keep their own entries in the strip. Tiling moves a tab next to
-its neighbour in the strip (unless that would take it out of a tab group or
-the pinned tabs). A bar along the top of tiled tabs joins a tiling's tabs:
-in the accent colour for the tiling on screen, dimmer for others.
+A tiling's tabs are next to each other in the strip, in the tiling's order
+(left to right, then top to bottom), and the strip shows them as one entry:
+
+- **The horizontal strip**: one tab made of the tiling's tabs, with a line
+  between them. While the tiling is on screen the entry is the front tab,
+  and the bar along its top is in the accent colour over the focused tile,
+  dimmer over the others.
+- **The vertical strip**: a small map of the tiling. Two tiles side by side
+  share a row, as in Orbit; a grid is rows of cells, a stacked tiling cells
+  one above the other, and the cells' widths follow the splitters. The
+  entry is outlined in the accent colour while its tiling is on screen, and
+  the focused tile's cell is lit. Cells too narrow for it show their close
+  box only when selected. A collapsed strip stacks the cells.
+
+Each cell or part is its tab: clicking it selects (focuses) it, its menu
+is the tab's menu. A tab of another tab group, or a pinned one when the
+first tile is not, stays where it is in the strip, with the old bar along
+its top. Sessions from before Split View put their tiles together when they
+are restored.
 
 ### Untiling
 
 **Tab menu › Untile Tab** takes one tab out; **Window › Tiling › Untile**
-ends the selected tab's tiling. A tiling of one tab ends by itself.
+ends the selected tab's tiling. Dragging a tile along the strip away from
+its entry (past the far quarter of a tab outside it) separates it: it
+leaves the tiling and stays where it was dropped. Another tab dragged along
+the strip moves past a tiling's entry as a whole, never into it. A tiling of one tab ends by itself.
 Closing a tile focuses the tile beside it. Dragging a tile out of the
 window takes it out of its tiling (into another window or a new one).
 
@@ -107,6 +146,9 @@ column), the grid (rows of ceil(sqrt(n)) tiles) and every layout two drops
 can make with four tiles but one (a tile split inside an already split
 line).
 
+- `kMaxTiles` is 16 and `kMaxTileLine` 4: `AddTile` refuses a fifth tile in
+  a line and a fifth line, `SetTileArrangement` makes a grid of more than
+  four tiles asked to go side by side or stacked (`TileArrangementFits`).
 - `AddTile(tab, anchor, side)` puts the tab into the anchor's line when the
   side runs along it, turns a single line into lines of one tile the other
   way when it does not (that is how "below the left tile" splits only the
@@ -118,6 +160,13 @@ line).
   trades space between the two parts beside a gap.
 - `TileDropSide` picks the side of a tile nearest the pointer, measured as a
   share of the tile's size, so that wide tiles do not favour top and bottom.
+  The drop target on the page appears only where `AddTile` has room.
+- `JoinTiles(tab, anchor)` is a tab dropped onto another in the strip (the
+  rules under "Making a tiling").
+- `StripCells` is the vertical strip's map: for each tile its cell across
+  (fractions, following the shares) and down (whole rows). Rows of tiles
+  are its rows; in columns of tiles the longest column has a row a tile and
+  shorter ones share the rows out.
 
 ### The window (`src/ui/BrowserWindowTiling.cpp`)
 
@@ -133,6 +182,18 @@ line).
   the gaps are the window's own.
 - **The drop target** is a small borderless window floating over the
   window, for the same reason: only another window can cover a page.
+- **The strip** (`TabStrip`, src/ui/Chrome.cpp) gets each tiled tab's
+  tiling, and its cell from `StripCells`. `EntryOf` finds an entry (a
+  tiling's neighbours in the same group); `ComputeLayout` places the cells
+  of a vertical entry; the Haiku and Safari looks draw an entry as one tab
+  (the control look counts it as one). While a tab is dragged, `DragTo`
+  marks the tab under the pointer's middle half (`fDropOn`) and moves the
+  tab only past the far quarter, to the near or far end of an entry;
+  `MouseUp` sends `kTileCommand` "join". The window's `JoinTab` shapes a
+  copy with `JoinTiles` (or `SwapTiles` within one tiling), `CommitTiling`
+  makes it the anchor's, and `KeepTilesTogether` puts the tiling's tabs
+  together in the strip. After a strip move (`kMoveTab`), `TabMovedInStrip`
+  untiles a tile that left its entry and moves another tab out of one.
 - **Focus by click** is in `BrowserWindow::DispatchMessage`: a mouse-down
   whose target view is inside a tile that is not focused selects that tab
   first.
@@ -159,8 +220,14 @@ Revisit if extensions start using it.
 ### MCP
 
 `tabs` reports each tiled tab's tiling (its lines, arrangement, follower
-mode and frame). `tab_control` takes `tile` (`with`, `side`), `untile`,
-`arrange`, `follower` and `splitter` (index, position).
+mode and frame). `tab_control` takes `tile` (`with`, `side`), `join`
+(`with`: as a tab dropped onto that tab in the strip), `untile`, `arrange`,
+`follower` and `splitter` (index, position). For testing with the real
+mouse handling, `strip_drag` drags the tab along the strip to `share` (0 to
+1) of the way along tab `with` and drops it (`hold` keeps the button down
+until `strip_release`, to see the mark), and `splitter_drag` drags a
+splitter in the page area to a position. Both post the mouse messages
+app_server would; the pointer does not move.
 
 ## Linux
 
@@ -186,11 +253,16 @@ pointer delivered no events in the container.
 
 ## Tests
 
-`tests/TabTilingTests.cpp` (host, 53 checks): arrangements, frames that
+`tests/TabTilingTests.cpp` (host, 90 checks): arrangements, frames that
 fill the area with their gaps, splitters (minimum size, proportions kept on
 resize), drops on each side including the split of one tile, lines of one
 merged back, follower mode through removals, drop sides and halves, and the
-session form (round trip, missing tabs dropped).
+session form (round trip, missing tabs dropped). Split View: four by four
+(16 frames, at most four a line, side by side of five made a grid),
+splitters of small rows (a quarter each), `JoinTiles` (two side by side,
+three in a row, a grid from four up to 16, stacked kept, a custom layout
+taking the tab beside the anchor) and `StripCells` (shares, a four by four
+map, columns sharing rows out).
 
 ### On the X399 (3 Dec 2026, CI-tree engine)
 
@@ -205,6 +277,25 @@ session form (round trip, missing tabs dropped).
 | Close | Closing the focused tile focused its neighbour; the remaining two became one row again. |
 | Menus | Window › Tiling › Tile with Previous Tab, Next Tile, Untile. |
 | Drag out | A tile dragged out of the window went to a new window, untiled; the old window showed its other tab alone. |
+
+### Split View on the X399 (16 Dec 2026)
+
+CI's air/OS packages of 16 Dec (0316) with this app, beside the installed
+Summit; drags in the strip through `strip_drag` (the strip's own mouse
+handling).
+
+| Check | Result |
+|---|---|
+| Drop mark | Jupiter held over the middle of the Orbit tab: Orbit washed and outlined in the accent colour. |
+| Drop | Released there: Orbit and Jupiter side by side (frames 555 and 554 px), Jupiter focused; one joined tab in the strip. |
+| Up to 4 × 4 | Each next tab dropped onto the last tile: 3 in a row, then 2 × 2, ... 16 as four rows of four (274 × 129 px tiles). A 17th is refused. |
+| Small splitters | In the 4 × 4 grid (rows of 128 px), a row splitter moved to 193/64 px, a column one to 389/160 px. |
+| Pointer drag | `splitter_drag` of a pair's splitter: 471/471 px became 327/615 px; the sidebar's cells followed. |
+| Vertical strip | A pair in one row ("Orbit │ Jupiter", as in Orbit), a 2 × 2 entry outlined in the accent colour with its focused cell lit, the 16-tile grid as a 4 × 4 map. The drop mark on a cell while held. |
+| Separate | Jupiter dragged out of a three-tile row past Saturn: untiled, after Saturn; the other two stayed together. |
+| Swap | A tile dropped on another of its own 2 × 2 tiling: they changed places, and in the strip. |
+| Session | Restart: both tilings, the 4 × 4 one and the strip order came back. |
+| Looks | Haiku look (horizontal and vertical) and Safari look: the entry drawn as one tab. |
 
 ### Measurements
 
@@ -223,8 +314,14 @@ Every tiled burst has one gap of 270–300 ms: the last frame comes that long
 after the others. It is the narrower page, not tiling: a single untiled
 page in a window narrowed to the tile's width (566 px) shows the same gap
 (267–284 ms, 64 frames per burst), and both reach the same scroll position.
-Four tiles cost nothing measurable on the X399. The limit of four keeps
-each tile usable on a 1080p screen (four tiles of about 960×540).
+Four tiles cost nothing measurable on the X399. Sixteen (16 Dec, the
+Wikipedia article in the first tile of a 4 × 4 grid of Wikipedia, NASA,
+xkcd and Hacker News pages, tiles 274 × 125): median gap 16.7 ms, p95
+16.9–17.2 ms over three bursts, against 16.7 ms and 17.1–18.9 ms for the
+page alone; each burst again ends with one 270–300 ms gap (the narrow
+page, above). The limit of 16, four a line, keeps tiles of a 1080p screen
+at about 480 × 270, still readable, and the vertical strip's map at most
+four cells wide.
 
 Not measured yet: an arm64 board (the laptop and the ROCK 5, Dragon and
 Cubie MCPs did not answer on 3 Dec; the Pi 4 needs an arm64 build of this

@@ -824,7 +824,7 @@ std::string Window::tileGroup(int64_t id)
     if (tabs.size() > 2)
         arrangeTiling(*tabs.front(), summit::TileArrangement::Grid);
     select(*selected);
-    return cut ? "The group's first four tabs are tiled: a tiling has at most four." : std::string();
+    return cut ? "The group's first 16 tabs are tiled: a tiling has at most 16, four rows of four." : std::string();
 }
 
 void Window::sessionGroups(std::vector<summit::WindowSession::TabGroup>& groups, std::vector<uint32_t>& tabGroups) const
@@ -933,7 +933,7 @@ std::string Window::tile(Tab& tab, Tab& anchor, summit::TileSide side)
     }
     auto* tiling = tilingOf(anchor.id());
     if (tiling && tiling->Count() >= summit::kMaxTiles)
-        return "A tiling has at most four tabs.";
+        return "A tiling has at most 16 tabs: four rows of four.";
     dropTile(tab);
     tiling = tilingOf(anchor.id());
     if (!tiling) {
@@ -994,6 +994,13 @@ std::optional<Window::TileDrop> Window::tileDropAt(const Tab& dragged, float x, 
     if (tiling && !together && tiling->Count() >= summit::kMaxTiles)
         return std::nullopt;
     const auto side = summit::TileDropSide(under->second, x, y);
+    // Only where the tab fits: a row or column has at most four tiles.
+    if (tiling) {
+        auto copy = *tiling;
+        summit::RemoveTile(copy, static_cast<int64_t>(dragged.id()));
+        if (!summit::AddTile(copy, static_cast<int64_t>(dragged.id()), under->first, side))
+            return std::nullopt;
+    }
     return TileDrop { static_cast<uint64_t>(under->first), side, summit::TileDropRect(under->second, side) };
 }
 
@@ -1058,7 +1065,7 @@ bool Window::setFollower(Tab& leader, bool on)
 std::string Window::openTiled(Tab& source, const std::string& url, bool follower)
 {
     if (const auto* tiling = tilingOf(source); tiling && tiling->Count() >= summit::kMaxTiles)
-        return "A tiling has at most four tabs.";
+        return "A tiling has at most 16 tabs: four rows of four.";
     Tab& tab = newTab(url, false, &source, 0, source.fContainer);
     auto error = tile(tab, source, summit::TileSide::Right);
     if (error.empty() && follower) {

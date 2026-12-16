@@ -1869,6 +1869,22 @@ private:
     // Puts tab beside anchor (on side), in anchor's tiling or a new one; it
     // leaves a tiling it was in. An empty string when it did, else why not.
     std::string TileTab(int64 tab, int64 anchor, TileSide side, bool focus = true);
+    // A tab dropped onto another in the tab strip (Split View): into the
+    // anchor's tiling (core JoinTiles), or onto a tile of its own tiling,
+    // which it changes places with. Focuses the tab.
+    std::string JoinTab(int64 tab, int64 anchor);
+    // Makes shaped (a copy of anchor's tiling, or a new one, with tab in it)
+    // the anchor's tiling; tab leaves the one it was in unless together.
+    void CommitTiling(int64 tab, int64 anchor, TabTiling shaped, bool together);
+    // A tiling's tabs are next to each other in the strip, in its order, so
+    // that the strip shows them as one entry (those in another group than
+    // its first, or pinned when it is not, stay where they are). True when
+    // tabs moved.
+    bool KeepTilesTogether();
+    // After MoveTabTo: a tile moved away from the rest of its tiling leaves
+    // it; another tab moved into a tiling's entry goes after it. True when
+    // that changed anything.
+    bool TabMovedInStrip(int64 id);
     // Takes tab out of its tiling (a tiling of one ends). The tile that
     // should be focused instead when tab was, or 0.
     int64 UntileTab(int64 tab, bool refresh = true);

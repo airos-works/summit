@@ -298,6 +298,10 @@ void BrowserWindow::ApplyTiling()
     fPages->Invalidate();
 }
 
+namespace {
+const char* const kTilingFull = "A tiling has at most 16 tabs: four rows of four.";
+}
+
 std::string BrowserWindow::TileTab(int64 tab, int64 anchor, TileSide side, bool focus)
 {
     auto* moving = FindTabByID(tab);
@@ -305,49 +309,131 @@ std::string BrowserWindow::TileTab(int64 tab, int64 anchor, TileSide side, bool 
     if (!moving || !base) return "There is no such tab.";
     if (tab == anchor) return "A tab cannot be tiled with itself.";
     if (fMobile) return "Tabs are not tiled in the mobile view.";
+    // The new shape first, on a copy: a line holds at most four tiles.
+    const auto* current = TilingOf(anchor);
+    TabTiling shaped = current ? *current : TabTiling{};
+    const bool together = current && current->Contains(tab);
+    if (!together && shaped.Count() >= kMaxTiles) return kTilingFull;
+    // Moved within its tiling, it keeps follower mode.
+    const int64 leader = shaped.leader, follower = shaped.follower;
+    if (together) RemoveTile(shaped, tab);
+    if (!AddTile(shaped, tab, anchor, side)) return "There is no room for the tab there: a row or column has at most four tiles.";
+    if (together) {
+        shaped.leader = leader;
+        shaped.follower = follower;
+        NormalizeTiling(shaped);
+    }
     if (fFullScreenTab) ExitPageFullScreen();
-    if (auto* target = TilingOf(anchor); target && !target->Contains(tab) && target->Count() >= kMaxTiles)
-        return "A tiling has at most four tabs.";
-    // Out of the tiling it was in: another one, or its place in this one
-    // (which keeps follower mode).
-    int64 leader = 0, follower = 0;
-    if (auto* old = TilingOf(tab)) {
-        if (old->Contains(anchor)) {
-            leader = old->leader;
-            follower = old->follower;
-            RemoveTile(*old, tab);
-        } else UntileTab(tab, false);
-    }
-    auto* target = TilingOf(anchor);
-    if (!target) {
-        fTilings.push_back({});
-        target = &fTilings.back();
-        target->id = fNextTilingID++;
-    }
-    AddTile(*target, tab, anchor, side);
-    if (leader) {
-        target->leader = leader;
-        target->follower = follower;
-        NormalizeTiling(*target);
-    }
-    // Neighbours in the strip too, when that takes the tab out of no group
-    // and keeps pinned tabs first.
-    if (moving->pinned == base->pinned && moving->group == base->group) {
-        size_t from = 0, at = 0;
-        for (size_t i = 0; i < fTabs.size(); ++i) {
-            if (fTabs[i].id == tab) from = i;
-            if (fTabs[i].id == anchor) at = i;
-        }
-        size_t to = side == TileSide::Left || side == TileSide::Top ? at : at + 1;
-        if (from < to) --to;
-        if (from != to) MoveTabTo(tab, to);
-    }
+    CommitTiling(tab, anchor, std::move(shaped), together);
     if (focus) SelectTab(tab);
     else ApplyTiling();
     SyncBrowserWindow();
     RefreshChrome();
     SaveSession();
     return {};
+}
+
+void BrowserWindow::CommitTiling(int64 tab, int64 anchor, TabTiling shaped, bool together)
+{
+    // Out of the tiling it was in, unless that is the anchor's.
+    if (!together) UntileTab(tab, false);
+    auto* target = TilingOf(anchor);
+    if (!target) {
+        fTilings.push_back({});
+        target = &fTilings.back();
+        target->id = fNextTilingID++;
+    }
+    shaped.id = target->id;
+    *target = std::move(shaped);
+    // Next to each other in the strip, in the tiling's order, when that takes
+    // the tab out of no group and keeps pinned tabs first.
+    KeepTilesTogether();
+}
+
+std::string BrowserWindow::JoinTab(int64 tab, int64 anchor)
+{
+    auto* moving = FindTabByID(tab);
+    auto* base = FindTabByID(anchor);
+    if (!moving || !base) return "There is no such tab.";
+    if (tab == anchor) return "A tab cannot be tiled with itself.";
+    if (fMobile) return "Tabs are not tiled in the mobile view.";
+    const auto* current = TilingOf(anchor);
+    TabTiling shaped = current ? *current : TabTiling{};
+    if (current && current->Contains(tab)) {
+        // Onto another tile of its own tiling: the two change places.
+        SwapTiles(shaped, tab, anchor);
+    } else {
+        if (shaped.Count() >= kMaxTiles) return kTilingFull;
+        if (!JoinTiles(shaped, tab, anchor)) return "The tab could not be tiled there.";
+        // Dropped among a group's tabs, it is one of them (pinned tabs are
+        // not dropped onto in the strip).
+        if (!moving->pinned && !base->pinned && moving->group != base->group) moving->group = base->group;
+    }
+    if (fFullScreenTab) ExitPageFullScreen();
+    CommitTiling(tab, anchor, std::move(shaped), current && current->Contains(tab));
+    SelectTab(tab);
+    SyncBrowserWindow();
+    RefreshChrome();
+    SaveSession();
+    return {};
+}
+
+bool BrowserWindow::KeepTilesTogether()
+{
+    bool changed = false;
+    for (const auto& tiling : fTilings) {
+        // Where the first of its tabs is in the strip.
+        size_t first = fTabs.size();
+        for (size_t i = 0; i < fTabs.size() && first == fTabs.size(); ++i)
+            if (tiling.Contains(fTabs[i].id)) first = i;
+        if (first == fTabs.size()) continue;
+        const bool pinned = fTabs[first].pinned;
+        const int64 group = fTabs[first].group;
+        std::vector<int64> members;
+        for (const int64 id : tiling.Tabs())
+            if (const auto* tab = FindTabByID(id); tab && tab->pinned == pinned && tab->group == group) members.push_back(id);
+        bool inPlace = first + members.size() <= fTabs.size();
+        for (size_t k = 0; inPlace && k < members.size(); ++k) inPlace = fTabs[first + k].id == members[k];
+        if (inPlace) continue;
+        std::vector<Tab> pulled;
+        for (const int64 id : members) {
+            auto at = std::find_if(fTabs.begin(), fTabs.end(), [id](const Tab& tab) { return tab.id == id; });
+            pulled.push_back(std::move(*at));
+            fTabs.erase(at);
+        }
+        fTabs.insert(fTabs.begin() + long(std::min(first, fTabs.size())), std::make_move_iterator(pulled.begin()),
+            std::make_move_iterator(pulled.end()));
+        changed = true;
+    }
+    return changed;
+}
+
+bool BrowserWindow::TabMovedInStrip(int64 id)
+{
+    size_t index = 0;
+    while (index < fTabs.size() && fTabs[index].id != id) ++index;
+    if (index == fTabs.size()) return false;
+    bool changed = false;
+    if (const auto* tiling = TilingOf(id)) {
+        // Moved away from the rest of its tiling, a tile leaves it.
+        const bool beside = (index > 0 && tiling->Contains(fTabs[index - 1].id))
+            || (index + 1 < fTabs.size() && tiling->Contains(fTabs[index + 1].id));
+        if (!beside) {
+            UntileTab(id, false);
+            ApplyTiling();
+            changed = true;
+        }
+    } else if (index > 0 && index + 1 < fTabs.size()) {
+        // Not into the middle of a tiling: after it.
+        const auto* left = TilingOf(fTabs[index - 1].id);
+        if (left && left->Contains(fTabs[index + 1].id)) {
+            size_t end = index + 1;
+            while (end + 1 < fTabs.size() && left->Contains(fTabs[end + 1].id)) ++end;
+            std::rotate(fTabs.begin() + long(index), fTabs.begin() + long(index) + 1, fTabs.begin() + long(end) + 1);
+            changed = true;
+        }
+    }
+    return KeepTilesTogether() || changed;
 }
 
 int64 BrowserWindow::UntileTab(int64 tab, bool refresh)
@@ -378,12 +464,13 @@ std::string BrowserWindow::TileGroup(int64 group)
     tiling.lines = { tabs };
     SetTileArrangement(tiling, tabs.size() == 2 ? TileArrangement::SideBySide : TileArrangement::Grid);
     fTilings.push_back(std::move(tiling));
+    KeepTilesTogether();
     // The group's tab that was selected stays focused.
     SelectTab(std::find(tabs.begin(), tabs.end(), fSelected) != tabs.end() ? fSelected : tabs.front());
     SyncBrowserWindow();
     RefreshChrome();
     SaveSession();
-    return cut ? "The group's first four tabs are tiled: a tiling has at most four." : "";
+    return cut ? "The group's first 16 tabs are tiled: a tiling has at most 16, four rows of four." : "";
 }
 
 void BrowserWindow::SetTilingArrangement(int64 tab, TileArrangement arrangement)
@@ -459,6 +546,12 @@ bool BrowserWindow::TileDropTarget(int64 tab, BPoint where, int64& anchor, TileS
     }
     if (!anchor || anchor == tab) return false;
     side = TileDropSide(ToTile(frame), where.x, where.y);
+    // Only where the tab fits: a row or column has at most four tiles.
+    if (const auto* tiling = ShownTiling()) {
+        TabTiling copy = *tiling;
+        RemoveTile(copy, tab);
+        if (!AddTile(copy, tab, anchor, side)) return false;
+    }
     target = ToRect(TileDropRect(ToTile(frame), side));
     return true;
 }
@@ -509,7 +602,7 @@ void BrowserWindow::OpenLinkInTiledTab(const std::string& url, int64 id, bool fo
         if (follower && FollowerOf(*tiling, id)) { FollowerLink(*tab, url); return; }
         if (tiling->Count() >= kMaxTiles) {
             CreateTab(url, false, nullptr, BackgroundTabIndex(), 0, 0, 0, tab->container);
-            fStatus->SetText("A tiling has at most four tabs: the link opened in a new tab.");
+            fStatus->SetText("A tiling has at most 16 tabs: the link opened in a new tab.");
             return;
         }
     }
@@ -520,10 +613,12 @@ void BrowserWindow::OpenLinkInTiledTab(const std::string& url, int64 id, bool fo
     CreateTab(url, false, nullptr, index, 0, 0, 0, container);
     if (fTabs.size() == before) return;
     const int64 opened = fNextID - 1;
-    if (const auto error = TileTab(opened, id, TileSide::Right, false); !error.empty()) {
+    // Beside the page, or where the tiling has room.
+    if (TileTab(opened, id, TileSide::Right, false).empty()) {
+    } else if (const auto error = JoinTab(opened, id); !error.empty()) {
         fStatus->SetText(error.c_str());
         return;
-    }
+    } else SelectTab(id);
     if (follower) {
         // This tab leads, the new one follows.
         if (auto* tiling = TilingOf(id)) {
@@ -621,6 +716,8 @@ void BrowserWindow::RestoreTilings(const std::vector<WindowSession::Tiling>& til
         if (tiling.Count() != expected) tiling.arrangement = TileArrangement::Custom;
         fTilings.push_back(std::move(tiling));
     }
+    // Sessions from before Split View kept tiles apart in the strip.
+    KeepTilesTogether();
 }
 
 void BrowserWindow::TilingCommand(BMessage* message)
@@ -647,7 +744,8 @@ void BrowserWindow::TilingCommand(BMessage* message)
         if (fTabs.size() < 2) error = "There is no other tab to tile with.";
         else if (index > 0) error = TileTab(fTabs[index - 1].id, fSelected, TileSide::Left, false);
         else error = TileTab(fTabs[1].id, fSelected, TileSide::Right, false);
-    } else if (action == "group") error = TileGroup(message->GetInt64("group", 0));
+    } else if (action == "join") error = JoinTab(id, message->GetInt64("anchor", 0));
+    else if (action == "group") error = TileGroup(message->GetInt64("group", 0));
     else if (action == "untile") {
         if (const int64 next = UntileTab(id); next && id == fSelected && message->GetBool("focus_next", false)) SelectTab(next);
     } else if (action == "untile-all") {
@@ -720,6 +818,8 @@ void BrowserWindow::AddTilingItems(BMenu* menu, int64 id)
         message->AddString("arrangement", TileArrangementName(value));
         auto* item = new BMenuItem(label, message);
         item->SetMarked(tiling->arrangement == value);
+        // More than four tiles do not fit in one row or column.
+        item->SetEnabled(TileArrangementFits(value, tiling->Count()));
         arrangement->AddItem(item);
     }
     arrangement->SetTargetForItems(this);
@@ -741,7 +841,8 @@ void BrowserWindow::RefreshTilingMenu()
         if (action == "previous") item->SetEnabled(!tiling && fTabs.size() > 1 && !fMobile);
         else if (action == "untile-all" || action == "next-tile" || action == "previous-tile") item->SetEnabled(tiling != nullptr);
         else if (action == "arrange") {
-            item->SetEnabled(tiling != nullptr);
+            const auto arrangement = ParseTileArrangement(message->GetString("arrangement", ""));
+            item->SetEnabled(tiling && arrangement && TileArrangementFits(*arrangement, tiling->Count()));
             item->SetMarked(tiling && TileArrangementName(tiling->arrangement) == std::string(message->GetString("arrangement", "")));
         } else if (action == "follower") {
             item->SetEnabled(tiling != nullptr);

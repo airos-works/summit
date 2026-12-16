@@ -200,11 +200,18 @@ struct TabLabel {
     // is the one on screen.
     int64 tiling = 0;
     bool tileShown = false;
+    // Split View: its cell in its tiling's entry of a vertical strip
+    // (core StripCells): across in fractions of the entry's width, down in
+    // rows out of cellRows.
+    float cellLeft = 0, cellRight = 1;
+    int cellTop = 0, cellBottom = 1, cellRows = 1;
     bool highlighted = false;
     bool operator==(const TabLabel& other) const
     {
         return id == other.id && title == other.title && loading == other.loading && icon == other.icon
             && tiling == other.tiling && tileShown == other.tileShown && highlighted == other.highlighted
+            && cellLeft == other.cellLeft && cellRight == other.cellRight && cellTop == other.cellTop
+            && cellBottom == other.cellBottom && cellRows == other.cellRows
             && capturing == other.capturing && dialog == other.dialog && pinned == other.pinned && audio == other.audio && url == other.url
             && container == other.container && containerName == other.containerName && group == other.group
             && containerColor.red == other.containerColor.red && containerColor.green == other.containerColor.green
@@ -238,6 +245,12 @@ void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop);
 // Tabs of a group are adjacent, after its label; dragging a tab between two
 // tabs of a group puts it in the group (kMoveTab "group"), dragging it past
 // the group's end takes it out.
+// Split View: a tiling's tabs, next to each other, are one entry: joined
+// tabs in a row, or in a column a small map of the tiling (TabLabel's
+// cell). A tab dragged over the middle of another and dropped there goes
+// into a tiling with it (kTileCommand "join"); past the far part of a tab
+// it takes that tab's place as before, a tiling's entry moving as a whole;
+// a tile dragged away from its entry leaves its tiling.
 class TabStrip : public BView {
 public:
     TabStrip();
@@ -247,6 +260,10 @@ public:
     status_t GetSupportedSuites(BMessage*) override;
     void SetThemeFrame(const char* package, const char* resource);
     void SetTabs(std::vector<TabLabel> tabs, int64 selected, std::vector<TabGroupLabel> groups = {});
+    // A tab's place in the strip (its cell in a tiling's entry), invalid
+    // when it is not in sight. For testing drags (MCP strip_drag).
+    BRect TabFrame(int64 id) const;
+    bool Vertical() const { return fVertical; }
     void Draw(BRect update) override;
     void MouseDown(BPoint where) override;
     void MouseUp(BPoint where) override;
@@ -277,6 +294,9 @@ private:
         // label start, from the start of the scrolled part, and how wide
         // they are (0: a tab of a collapsed group, not drawn).
         std::vector<float> tabLeft, tabWidth;
+        // Across the strip, in a column: a tiling's cell (fractions of the
+        // tab's width; 0 and 1 for a whole one).
+        std::vector<float> crossLeft, crossRight;
         struct Chip { int64 group; float left, width; };
         std::vector<Chip> chips;
         float contentWidth = 0;
@@ -299,6 +319,16 @@ private:
     void DrawGroups(const Layout&, rgb_color base, bool haiku);
     // A line along the top of tiled tabs, joining a tiling's neighbours.
     void DrawTilings(const Layout&, rgb_color base);
+    // Drawn as (part of) the front tab: selected, or in a row an entry with
+    // the selected tab (Split View).
+    bool Raised(size_t index) const;
+    // The first and last tab of the entry a tab is in (Split View): its
+    // tiling's tabs next to it in the same group; itself when not tiled.
+    std::pair<size_t, size_t> EntryOf(size_t index) const;
+    // The union of an entry's tabs in sight.
+    BRect EntryRect(const Layout&, size_t first, size_t last) const;
+    // The tab a dragged one would be dropped onto, marked.
+    void DrawDropTarget(const Layout&);
     BRect CloseRect(size_t index) const;
     BRect AudioRect(size_t index) const;
     BRect NewTabRect() const;
@@ -342,6 +372,8 @@ private:
     bool fDragging = false, fDragOutside = false;
     // The window was told of the drag over its page area (kTabDragHover).
     bool fHoverSent = false;
+    // The tab the dragged one is over the middle of (Split View), or 0.
+    int64 fDropOn = 0;
     std::vector<TabGroupLabel> fGroups;
     // How far the unpinned tabs are scrolled, in pixels.
     float fScroll = 0;

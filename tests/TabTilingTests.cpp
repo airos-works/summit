@@ -2,6 +2,7 @@
 // session form.
 #include "core/Profile.h"
 #include "core/TabTiling.h"
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -78,8 +79,12 @@ int main()
     Check(MoveTileSplitter(tiling, splitters[0], 200, area, 6, 100) && TileFrames(tiling, area, 6)[0].Height() == 170, "column splitter");
     // Dropped right of the second (a line of its own): a third column.
     Check(AddTile(tiling, 4, 2, TileSide::Right) && tiling.lines == Lines({ { 1, 3 }, { 2 }, { 4 } }), "a line of its own");
-    Check(!AddTile(tiling, 5, 1, TileSide::Right), "at most four");
+    Check(AddTile(tiling, 5, 1, TileSide::Right) && tiling.lines.size() == 4, "a fourth column");
+    Check(!AddTile(tiling, 6, 1, TileSide::Right), "at most four columns");
     Check(!AddTile(tiling, 3, 1, TileSide::Right), "a tile only once");
+    Check(AddTile(tiling, 6, 1, TileSide::Bottom) && AddTile(tiling, 7, 1, TileSide::Bottom)
+        && tiling.lines[0] == std::vector<int64_t>({ 1, 7, 6, 3 }), "four in the first column");
+    Check(!AddTile(tiling, 8, 1, TileSide::Bottom), "at most four in a column");
 
     // Rows: a tab on the right of a side-by-side row joins the row; on top
     // of one of them splits it.
@@ -126,6 +131,83 @@ int main()
     Check(TileDropSide(page, 300, 120) == TileSide::Top, "relative distance: top beats left");
     Check(TileDropRect(page, TileSide::Right) == TileRect({ 800, 0, 1599, 799 }), "right half");
     Check(TileDropRect(page, TileSide::Top) == TileRect({ 0, 0, 1599, 399 }), "top half");
+
+    // Up to 4 x 4 (Split View).
+    TabTiling big;
+    big.lines = { {} };
+    for (int64_t tab = 1; tab <= 16; ++tab) big.lines.front().push_back(tab);
+    SetTileArrangement(big, TileArrangement::SideBySide);
+    Check(big.arrangement == TileArrangement::Grid && big.lines.size() == 4
+        && std::all_of(big.lines.begin(), big.lines.end(), [](const auto& line) { return line.size() == 4; }), "sixteen: four by four");
+    Check(!TileArrangementFits(TileArrangement::SideBySide, 5) && TileArrangementFits(TileArrangement::Stacked, 4)
+        && TileArrangementFits(TileArrangement::Grid, 16) && !TileArrangementFits(TileArrangement::Grid, 17), "what fits");
+    Check(!AddTile(big, 17, 1, TileSide::Right) && !JoinTiles(big, 17, 1), "at most sixteen");
+    const TileRect screen { 0, 0, 1199, 559 };
+    frames = TileFrames(big, screen, 6);
+    Check(frames.size() == 16 && frames[15].right == 1199 && frames[15].bottom == 559 && frames[5].left == frames[1].left, "sixteen frames");
+    // Rows of 135 pixels, less than twice the minimum: the splitter still moves.
+    splitters = TileSplitters(big, screen, 6);
+    const auto between = std::find_if(splitters.begin(), splitters.end(), [](const TileSplitter& each) { return each.index < 0; });
+    Check(between != splitters.end() && MoveTileSplitter(big, *between, 60, screen, 6, kTileMinimum), "small rows resize");
+    frames = TileFrames(big, screen, 6);
+    Check(frames[0].Height() == 67 && frames[4].Height() == 204, "a quarter of the two each at least");
+    Check(MoveTileSplitter(big, TileSplitters(big, screen, 6).front(), 900, screen, 6, kTileMinimum)
+        && TileFrames(big, screen, 6)[0].Width() > TileFrames(big, screen, 6)[1].Width(), "a column splitter in the grid");
+    TabTiling five;
+    five.lines = { { 1, 2, 3, 4 } };
+    SetTileArrangement(five, TileArrangement::SideBySide);
+    Check(!AddTile(five, 5, 4, TileSide::Right) && AddTile(five, 5, 4, TileSide::Bottom)
+        && five.columns && five.lines == Lines({ { 1 }, { 2 }, { 3 }, { 4, 5 } }), "a full row: no more beside, below splits");
+
+    // Dropping a tab onto another in the strip.
+    TabTiling joined;
+    Check(JoinTiles(joined, 2, 1) && joined.lines == Lines({ { 1, 2 } }) && joined.arrangement == TileArrangement::SideBySide,
+        "two side by side");
+    Check(JoinTiles(joined, 3, 1) && joined.lines == Lines({ { 1, 3, 2 } }) && joined.arrangement == TileArrangement::SideBySide,
+        "three side by side, after the anchor");
+    Check(JoinTiles(joined, 4, 2) && joined.lines == Lines({ { 1, 3 }, { 2, 4 } }) && joined.arrangement == TileArrangement::Grid,
+        "four: a grid");
+    for (int64_t tab = 5; tab <= 16; ++tab) Check(JoinTiles(joined, tab, tab - 1), "joined");
+    Check(joined.Count() == 16 && joined.lines.size() == 4 && joined.arrangement == TileArrangement::Grid, "four by four");
+    Check(!JoinTiles(joined, 17, 1) && !JoinTiles(joined, 5, 1), "full; tiled already");
+    TabTiling column;
+    AddTile(column, 2, 1, TileSide::Bottom);
+    Check(JoinTiles(column, 3, 2) && column.columns && column.lines == Lines({ { 1, 2, 3 } }), "stacked stays stacked");
+    TabTiling custom;
+    custom.lines = { { 1, 3 }, { 2 } };
+    custom.columns = true;
+    custom.arrangement = TileArrangement::Custom;
+    NormalizeTiling(custom);
+    Check(JoinTiles(custom, 4, 2) && custom.lines == Lines({ { 1, 3 }, { 2 }, { 4 } }) && custom.arrangement == TileArrangement::Custom,
+        "custom: right of the anchor");
+    custom.lineShares = { 0.3, 0.7 };
+    Check(JoinTiles(custom, 5, 1) && custom.Count() == 5, "custom: room found");
+    Check(!JoinTiles(custom, 6, 6), "not with itself");
+
+    // The strip's map of a tiling.
+    TabTiling map;
+    map.lines = { { 1, 2 } };
+    NormalizeTiling(map);
+    auto cells = StripCells(map);
+    Check(cells.rows == 1 && cells.cells.size() == 2 && cells.cells[0] == TileCell({ 1, 0, 0.5, 0, 1 })
+        && cells.cells[1] == TileCell({ 2, 0.5, 1, 0, 1 }), "two in a row");
+    map.tileShares = { { 0.25, 0.75 } };
+    cells = StripCells(map);
+    Check(cells.cells[0].right == 0.25 && cells.cells[1].left == 0.25, "cells follow the shares");
+    SetTileArrangement(big, TileArrangement::Grid);
+    cells = StripCells(big);
+    Check(cells.rows == 4 && cells.cells.size() == 16 && cells.cells[15].top == 3 && cells.cells[15].left == 0.75, "four by four");
+    map.lines = { { 1, 3 }, { 2 } };
+    map.columns = true;
+    map.lineShares.clear();
+    map.tileShares.clear();
+    cells = StripCells(map);
+    Check(cells.rows == 2 && cells.cells[1] == TileCell({ 3, 0, 0.5, 1, 2 }) && cells.cells[2] == TileCell({ 2, 0.5, 1, 0, 2 }),
+        "columns share the rows out");
+    map.lines = { { 1, 2, 3 }, { 4, 5 } };
+    cells = StripCells(map);
+    Check(cells.rows == 3 && cells.cells[3].top == 0 && cells.cells[3].bottom == 2 && cells.cells[4].top == 2 && cells.cells[4].bottom == 3,
+        "a shorter column's cells are taller");
 
     // The session keeps tilings (indices into the tabs), and drops broken ones.
     const auto directory = std::filesystem::temp_directory_path() / ("summit-tiling-" + std::to_string(getpid()));
