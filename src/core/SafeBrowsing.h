@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -18,10 +19,25 @@
 // dot segments and repeated slashes gone), then each of the host's last few
 // names combined with each of the path's first few folders ("expressions"),
 // so that a listed host covers its subdomains and pages, and a listed folder
-// the pages in it. The lists keep the first 8 bytes of each expression's
-// SHA-256, sorted: about 2 MB for a quarter of a million entries.
+// the pages in it. Phishing URL rules instead match a single host and a
+// case-sensitive path, plus the query when specified. The lists keep the
+// first 8 bytes of each expression's SHA-256, sorted: about 2 MB for a quarter of a million entries.
 namespace summit::safebrowsing {
 enum class Threat : uint8_t { None = 0, Phishing = 1, Malware = 2 };
+enum class List : uint8_t { Phishing, PhishingURLs, Malware, Count };
+struct Feed {
+    List list;
+    const char* name;
+    const char* licence;
+    const char* homepage;
+    std::vector<std::string> urls;
+    bool custom = false;
+    std::string etag {}, lastModified {}, verifiedDigest {};
+    int64_t updated = 0;
+};
+// The publishing job always uses the original sources. The browser can also
+// read test feed overrides after TestingSwitches has filtered the environment.
+std::vector<Feed> Feeds(bool allowTestOverrides = false);
 // "phishing", "malware", or null for None.
 const char* ThreatName(Threat);
 std::optional<Threat> ParseThreat(std::string_view name);
@@ -48,7 +64,7 @@ uint64_t ExpressionHash(std::string_view expression);
 // with wildcards or options other than $all/$document, and anything else.
 std::optional<std::string> LineExpression(std::string_view line);
 // The hashes of every usable line of a list file, in its order.
-std::vector<uint64_t> ParseList(std::string_view text);
+std::vector<uint64_t> ParseList(std::string_view text, List = List::Phishing);
 
 // A sorted set of expression hashes.
 class HashList {
@@ -69,22 +85,21 @@ private:
 // The lists in use, thread-safe: the engine asks from its own thread.
 class Database {
 public:
-    void SetList(Threat, HashList);
-    size_t Count(Threat) const;
+    void SetList(List, HashList);
+    size_t Count(List) const;
     // An address (or host) treated as listed, for tests: never visit a real
     // malicious site to see the warning. Kept apart from the lists, so a
     // list update leaves it.
     bool AddTestEntry(Threat, std::string_view urlOrHost);
-    // "Visit This Site Anyway": the host is not checked again until Summit quits.
-    void AllowHost(std::string_view url);
-    bool HostAllowed(std::string_view url) const;
+    // "Visit This Site Anyway" allows just that address until Summit quits.
+    void AllowURL(std::string_view url);
     // The list that has url (http or https), malware before phishing; None
-    // for addresses on no list, allowed hosts, and other schemes.
+    // for addresses on no list, allowed addresses, and other schemes.
     Threat Check(std::string_view url) const;
 private:
     mutable std::shared_mutex fMutex;
-    HashList fPhishing, fMalware;
+    std::array<HashList, static_cast<size_t>(List::Count)> fLists;
     std::vector<std::pair<uint64_t, Threat>> fTests;
-    std::set<std::string> fAllowed;
+    std::set<uint64_t> fAllowed;
 };
 }

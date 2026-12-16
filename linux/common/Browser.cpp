@@ -4881,7 +4881,7 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         webkit_web_view_load_uri(tab.fView, url.c_str());
     } else if (action == "visit") {
         // Allowed until Summit quits, as on air/OS.
-        fSafeBrowsing->allowHost(url);
+        fSafeBrowsing->allowURL(url);
         g_message("Summit: safe browsing: visiting %s anyway", url.c_str());
         tab.fBrowserNavigation = url;
         webkit_web_view_load_uri(tab.fView, url.c_str());

@@ -97,6 +97,16 @@ class MirrorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.refresh()
 
+    def test_phishing_pages_are_publisher_only(self):
+        self.sources[0]['name'] = 'safe-phishing-urls'
+        self.body = b'! Updated: 1970-01-01T00:02:00Z\n! Expires: 12 hours (update frequency)\n||shared.example/SignIn^$all\n'
+        entry = self.refresh()
+        self.assertEqual(entry['file'], '')
+        self.assertEqual(entry['publisherRefresh'], 120 + 12 * 3600)
+        for path in self.root.rglob('*'):
+            if path.is_file():
+                self.assertNotIn(b'shared.example/SignIn', path.read_bytes())
+
     def test_empty_release_needs_draft(self):
         with self.assertRaises(RuntimeError):
             mirror.previous_release(self.previous)

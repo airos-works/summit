@@ -1,6 +1,6 @@
 # Fraudulent and malicious website warnings
 
-Issue #150. Summit warns before showing a page that is on a list of phishing
+Issues #150 and #435. Summit warns before showing a page that is on a list of phishing
 or malware sites, as Safari ("Warn when visiting a fraudulent website"),
 Chrome and Firefox (Google Safe Browsing) do.
 
@@ -10,25 +10,29 @@ Chrome and Firefox (Google Safe Browsing) do.
   Warning" (phishing) or "Dangerous Website Warning" (malware), why, the
   address, and two buttons. **Go Back** (also the toolbar's Back button)
   returns to the page the tab had, which never went away, or the home page in
-  a new tab. **Visit This Site Anyway** loads the page; its host is not checked
-  again until Summit quits.
+  a new tab. **Visit This Site Anyway** loads just that address
+  until Summit quits. Changing the path, query, scheme or port leaves warnings
+  active. A fragment change still counts as the same address.
 - Preferences › Security: "Warn about fraudulent and malicious websites" (on
   by default), when the lists were last brought up to date, how many entries
   they have, **Update Now**, and the lists' sources.
 
 ## The lists
 
-Brought up to date in the background every hour (#435; conditional requests:
-an unchanged list costs one small request), 10 seconds after the first start, and kept
-in the profile's `SafeBrowsing` folder. Nothing about the pages visited leaves
-the computer.
+Summit checks for updates hourly, starting ten seconds after launch when
+any list is missing. All three feeds use [signed digests](updates.md#signed-runtime-lists-526).
+The release carries the hashes of the publishers’ files. Browsers fetch the
+lists directly from their publishers and store only sorted hash prefixes in
+the profile’s `SafeBrowsing` folder. Checking an address sends neither the
+address nor a prefix of its hash to anyone.
 
 | List | Source | Terms | Size |
 |---|---|---|---|
 | phishing | [Phishing Army](https://phishing.army/) `phishing_army_blocklist.txt` (domains; aggregates PhishTank, OpenPhish, CERT.PL, urlscan.io and others) | free for personal and individual use, no extra restriction from Phishing Army | ~150,000 domains, 1.1 MB compressed, expires every 4 h |
+| phishing URLs | [malware-filter](https://gitlab.com/malware-filter/phishing-filter) `phishing-filter.txt` with page addresses from OpenPhish, IPThreat and PhishTank | [CC BY-SA 4.0 and upstream terms](https://gitlab.com/malware-filter/phishing-filter#license) | about 24,000 distinct page rules on 16 December 2026, every 12 h |
 | malware | abuse.ch [URLhaus](https://urlhaus.abuse.ch/) online malware URLs, as [malware-filter](https://gitlab.com/malware-filter/urlhaus-filter) republishes them (`urlhaus-filter-online.txt`, mirror on github.io) | CC0 (URLhaus data) / CC0 + MIT (malware-filter) | ~110,000 addresses and hosts, 1.4 MB compressed, every 12 h |
 
-Not used, as checked on 1 November 2026:
+These direct sources were evaluated on 1 November 2026.
 
 - URLhaus's own downloads (`/downloads/text_online/` and the rest) answer
   410 Gone; its exports now need a free abuse.ch account's Auth-Key
@@ -39,9 +43,7 @@ Not used, as checked on 1 November 2026:
 - PhishTank's `online-valid.csv` still downloads without a key (10 MB), but
   PhishTank asks applications to register a key, and registration has been
   closed for years; Phishing Army already includes it.
-- Google Safe Browsing (Update API with the user's own API key): not done. It
-  would be a third list filled by the same updater thread; the lists already
-  key on SHA-256 prefixes of Safe Browsing's expressions.
+- The local page list works without a Google Safe Browsing API key or relay.
 
 ## How it works
 
@@ -52,10 +54,17 @@ Not used, as checked on 1 November 2026:
   repeated slashes gone) and its lookup expressions (the host and its last 5
   to 2 names, times the full path with and without the query and the first 4
   folders). List lines can be hosts, hosts-file lines, addresses or Adblock
-  `||host/path^$all` rules. Each list keeps the first 8 bytes of the SHA-256
-  of each expression in lower case (malware-filter lowercases its URLs),
-  sorted: `phishing.bin` and `malware.bin`, 8 bytes an entry (about 2 MB in
-  all). A lookup takes a few microseconds.
+  `||host/path^$all` rules. The domain and malware lists use lower-case
+  expressions in `phishing.bin` and `malware.bin`. Each entry stores the first
+  eight bytes of SHA-256.
+- `phishing-urls.bin` uses the same prefix length. A rule must have a path
+  beyond the root or a nonempty query. Summit compares the exact canonical
+  host and path, preserving case in the path and query. A rule with a query
+  requires that query. A rule without one applies to that path with any query.
+  For example, a rule for `shared.example/SignIn` also covers
+  `shared.example/SignIn?from=mail`. It leaves `shared.example/signin`,
+  `shared.example/SignIn/other` and `sub.shared.example/SignIn` alone.
+  Wildcards, exceptions and host-only rules in this feed are ignored.
 - `src/ui/SafeBrowsingService.{h,cpp}`: the lists, their updater thread
   (libcurl; a download with fewer than 1,000 entries never replaces a list),
   `settings.json` (on/off, validators, last update) and Preferences ›
@@ -71,23 +80,12 @@ Not used, as checked on 1 November 2026:
 - Downloads (#435): a download whose address is listed is cancelled when it
   starts, with a notice. Pages, frames and downloads stopped are counted in
   the Privacy Report ("Dangerous sites and downloads stopped").
-- Not done (#435): subresources (scripts, images, style sheets, XHR) are
-  not checked. Their requests go from the web process to the network
-  process and never reach the browser, which holds the lists and the
-  canonicalisation (`src/core/SafeBrowsing.cpp`); checking them would mean
-  the lists, their hourly reloads, the user's "Visit This Site Anyway"
-  hosts and the on/off switch in the network process, for little gain: the
-  phishing list is by domain and a phishing page is a page or a frame (both
-  checked), and URLhaus's entries are payload addresses that arrive as
-  downloads or navigations (checked). A community list hit on a shared host
-  would break pages silently (Chrome checks subresources too, but against
-  Google's curated lists). The phishing list is by domain, so a phishing
-  page on a shared host
-  (sites.google.com, pages.dev) is missed. Closing that gap needs a URL-level
-  hash-prefix service: Google Safe Browsing v5 through an Oblivious HTTP relay
-  (what Chrome's standard protection does) needs a Google API key and a relay
-  operator, which the owner must arrange. Summit's look-alike notice (#423,
-  docs/saved-passwords.md) covers part of it locally.
+- Scripts, images, style sheets and XHR go directly to the network process.
+  They bypass the browser’s local checks. Checking those requests would
+  require moving the lists, updater, exceptions and setting into that
+  process. A false positive could silently break a page. Phishing checks
+  focus on pages and frames, and payload URLs on navigations and downloads.
+  The [look-alike notice](saved-passwords.md) (#423) also works locally.
 - With an engine without the check, the window stops a listed page when the
   tab's state first names it (before it commits) and shows the same warning.
 
@@ -98,14 +96,14 @@ The same lists, checks and warning (#483, `linux/common/SafeBrowsing.cpp`):
 - The lists are downloaded every hour as Summit's own requests
   (`Protections`' `DownloadBlockList`: the generic user agent and
   Preferences' proxy, as the blocker's lists) into
-  `~/.local/share/summit/safe-browsing` (`phishing.bin`, `malware.bin`,
+  `~/.local/share/summit/safe-browsing` (`phishing.bin`, `phishing-urls.bin`, `malware.bin`,
   `settings.json`, the same formats as air/OS's).
 - `Browser`'s `decide-policy` handler checks every navigation of a page or
   frame, server redirects included, before the request is made. A listed page
   is replaced by the red warning (`SafetyWarningPage`, loaded as the page's
   alternate HTML, so the address field keeps the listed address) with
   **Go Back** (the previous page, or the home page in a new tab) and **Visit
-  This Site Anyway** (its host allowed until Summit quits). Its two links
+  This Site Anyway** (only this address allowed until Summit quits). Its two links
   (`summit-safety:back` / `:visit`) carry a random token that only the tab
   showing that warning takes; the page has no scripts (its CSP allows none).
   A listed frame is not loaded; a download from a listed address is
@@ -122,7 +120,9 @@ The same lists, checks and warning (#483, `linux/common/SafeBrowsing.cpp`):
   addresses (or hosts) treated as listed, so the warning can be seen without
   visiting a malicious site. Never load real listed addresses in tests;
   `amiprotected.it` is Phishing Army's harmless test domain.
-- `SUMMIT_SAFE_BROWSING_PHISHING_FEED` / `SUMMIT_SAFE_BROWSING_MALWARE_FEED`:
-  another list address (http allowed, any size), to test the updater.
+- Use `--testing` with `SUMMIT_SAFE_BROWSING_PHISHING_FEED`,
+  `SUMMIT_SAFE_BROWSING_PHISHING_URLS_FEED` or
+  `SUMMIT_SAFE_BROWSING_MALWARE_FEED` to point the updater at local test
+  lists. A single valid entry suffices and HTTP is allowed.
 - `stderr` says each list update ("safe browsing phishing list updated from …:
   N entries", "unchanged"), each warning and each "visiting … despite".

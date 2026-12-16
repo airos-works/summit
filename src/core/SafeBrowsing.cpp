@@ -2,6 +2,7 @@
 #include <openssl/evp.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <mutex>
@@ -170,6 +171,32 @@ bool IsHostCharacter(char c)
 }
 }
 
+std::vector<Feed> Feeds(bool allowTestOverrides)
+{
+    std::vector<Feed> feeds;
+    auto add = [&](const char* variable, Feed feed) {
+        if (allowTestOverrides) {
+            if (const char* custom = std::getenv(variable); custom && *custom) {
+                feed.urls = { custom };
+                feed.custom = true;
+            }
+        }
+        feeds.push_back(std::move(feed));
+    };
+    add("SUMMIT_SAFE_BROWSING_PHISHING_FEED", { List::Phishing, "phishing",
+        "Phishing Army and contributing feeds (see upstream terms)", "https://phishing.army/",
+        { "https://phishing.army/download/phishing_army_blocklist.txt" } });
+    add("SUMMIT_SAFE_BROWSING_PHISHING_URLS_FEED", { List::PhishingURLs, "phishing-urls",
+        "CC BY-SA 4.0 and contributing feeds (see upstream terms)", "https://gitlab.com/malware-filter/phishing-filter",
+        { "https://malware-filter.gitlab.io/malware-filter/phishing-filter.txt",
+          "https://curbengh.github.io/malware-filter/phishing-filter.txt" } });
+    add("SUMMIT_SAFE_BROWSING_MALWARE_FEED", { List::Malware, "malware",
+        "CC0 / MIT", "https://gitlab.com/malware-filter/urlhaus-filter",
+        { "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt",
+          "https://curbengh.github.io/malware-filter/urlhaus-filter-online.txt" } });
+    return feeds;
+}
+
 const char* ThreatName(Threat threat)
 {
     switch (threat) {
@@ -281,18 +308,34 @@ std::vector<std::string> Expressions(const CanonicalURL& url)
     return expressions;
 }
 
-uint64_t ExpressionHash(std::string_view expression)
+static uint64_t Hash(std::string_view expression)
 {
-    const std::string lower = Lower(expression);
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int length = 0;
-    if (EVP_Digest(lower.data(), lower.size(), digest, &length, EVP_sha256(), nullptr) != 1 || length < 8) return 0;
+    if (EVP_Digest(expression.data(), expression.size(), digest, &length, EVP_sha256(), nullptr) != 1 || length < 8) return 0;
     uint64_t value = 0;
     for (int i = 0; i < 8; ++i) value = (value << 8) | digest[i];
     return value;
 }
 
-std::optional<std::string> LineExpression(std::string_view line)
+uint64_t ExpressionHash(std::string_view expression)
+{
+    return Hash(Lower(expression));
+}
+
+// The separator cannot appear in an escaped path. A percent-encoded '?' in
+// the path thus cannot turn into a query delimiter, or vice versa.
+static uint64_t PhishingURLHash(const CanonicalURL& url, bool includeQuery)
+{
+    std::string key = url.host + url.path;
+    if (includeQuery) {
+        key += '\0';
+        key += url.query;
+    }
+    return Hash(key);
+}
+
+static std::optional<CanonicalURL> LineURL(std::string_view line)
 {
     line = Trim(line);
     if (line.empty() || line[0] == '#' || line[0] == '!' || line[0] == '[' || line.starts_with("@@")) return std::nullopt;
@@ -327,19 +370,31 @@ std::optional<std::string> LineExpression(std::string_view line)
         if (host.empty() || !std::all_of(host.begin(), host.end(), [](char c) { return IsHostCharacter(c) || c == ':'; }))
             return std::nullopt;
     }
-    const auto canonical = Canonicalize(entry);
+    return Canonicalize(entry);
+}
+
+std::optional<std::string> LineExpression(std::string_view line)
+{
+    const auto canonical = LineURL(line);
     if (!canonical) return std::nullopt;
     return canonical->host + canonical->path + (canonical->hasQuery ? "?" + canonical->query : std::string());
 }
 
-std::vector<uint64_t> ParseList(std::string_view text)
+std::vector<uint64_t> ParseList(std::string_view text, List list)
 {
     std::vector<uint64_t> hashes;
     size_t start = 0;
     while (start < text.size()) {
         size_t end = text.find('\n', start);
         if (end == std::string_view::npos) end = text.size();
-        if (const auto expression = LineExpression(text.substr(start, end - start))) hashes.push_back(ExpressionHash(*expression));
+        const auto line = text.substr(start, end - start);
+        if (list == List::PhishingURLs) {
+            // Discard domain-only rules. Never promote an individual page
+            // on a shared service to a rule for that service or a folder.
+            if (auto url = LineURL(line); url && (url->path != "/" || !url->query.empty()))
+                hashes.push_back(PhishingURLHash(*url, url->hasQuery));
+        } else if (const auto expression = LineExpression(line))
+            hashes.push_back(ExpressionHash(*expression));
         start = end + 1;
     }
     return hashes;
@@ -423,16 +478,16 @@ std::optional<HashList> HashList::Load(const std::filesystem::path& path, std::s
     return HashList(std::move(hashes));
 }
 
-void Database::SetList(Threat threat, HashList list)
+void Database::SetList(List which, HashList list)
 {
     std::unique_lock lock(fMutex);
-    (threat == Threat::Malware ? fMalware : fPhishing) = std::move(list);
+    fLists.at(static_cast<size_t>(which)) = std::move(list);
 }
 
-size_t Database::Count(Threat threat) const
+size_t Database::Count(List which) const
 {
     std::shared_lock lock(fMutex);
-    return (threat == Threat::Malware ? fMalware : fPhishing).Size();
+    return fLists.at(static_cast<size_t>(which)).Size();
 }
 
 bool Database::AddTestEntry(Threat threat, std::string_view urlOrHost)
@@ -444,20 +499,13 @@ bool Database::AddTestEntry(Threat threat, std::string_view urlOrHost)
     return true;
 }
 
-void Database::AllowHost(std::string_view url)
+void Database::AllowURL(std::string_view url)
 {
-    const auto canonical = Canonicalize(url);
-    if (!canonical) return;
+    if (!Canonicalize(url)) return;
+    const auto hash = Hash(url.substr(0, url.find('#')));
+    if (!hash) return;
     std::unique_lock lock(fMutex);
-    fAllowed.insert(canonical->host);
-}
-
-bool Database::HostAllowed(std::string_view url) const
-{
-    const auto canonical = Canonicalize(url);
-    if (!canonical) return false;
-    std::shared_lock lock(fMutex);
-    return fAllowed.count(canonical->host) > 0;
+    fAllowed.insert(hash);
 }
 
 Threat Database::Check(std::string_view url) const
@@ -467,17 +515,23 @@ Threat Database::Check(std::string_view url) const
     std::vector<uint64_t> hashes;
     for (const auto& expression : Expressions(*canonical)) hashes.push_back(ExpressionHash(expression));
     std::shared_lock lock(fMutex);
-    if (fAllowed.count(canonical->host)) return Threat::None;
+    if (!fAllowed.empty() && fAllowed.contains(Hash(url.substr(0, url.find('#'))))) return Threat::None;
+    const auto& malware = fLists[static_cast<size_t>(List::Malware)];
+    const auto& domains = fLists[static_cast<size_t>(List::Phishing)];
+    const auto& pages = fLists[static_cast<size_t>(List::PhishingURLs)];
     bool phishing = false;
     for (const uint64_t hash : hashes) {
-        if (fMalware.Contains(hash)) return Threat::Malware;
-        phishing = phishing || fPhishing.Contains(hash);
+        if (malware.Contains(hash)) return Threat::Malware;
+        phishing = phishing || domains.Contains(hash);
         for (const auto& [test, threat] : fTests) {
             if (test != hash) continue;
             if (threat == Threat::Malware) return Threat::Malware;
             phishing = true;
         }
     }
-    return phishing ? Threat::Phishing : Threat::None;
+    if (phishing || (!pages.Empty() && (pages.Contains(PhishingURLHash(*canonical, false))
+        || (canonical->hasQuery && pages.Contains(PhishingURLHash(*canonical, true))))))
+        return Threat::Phishing;
+    return Threat::None;
 }
 }

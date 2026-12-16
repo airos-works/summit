@@ -2,7 +2,7 @@
 // Fraudulent and malicious website warnings (#150): a page on one of the block
 // lists (SafeBrowsingService.h) is replaced in its tab by a warning, as a page
 // that could not be loaded is by its error page, with Go Back and Visit This
-// Site Anyway (which allows the site until Summit quits).
+// Site Anyway (which allows the address until Summit quits).
 #include "BrowserWindow.h"
 #include "PrivacyStatsService.h"
 #include "core/LinkPrivacy.h"
@@ -93,9 +93,9 @@ WarningText Describe(const std::string& reason, const std::string& url)
         return text;
     }
     if (reason == "malware")
-        return {"Dangerous Website Warning", host + " is on a list of sites that spread harmful software. Visiting it "
+        return {"Dangerous Website Warning", "This address on " + host + " is marked as dangerous. Visiting it "
             "may install programs that steal your information or damage your computer."};
-    return {"Deceptive Website Warning", host + " is on a list of sites that pretend to be someone else, to trick you "
+    return {"Deceptive Website Warning", "This page on " + host + " may impersonate a trusted site to trick you "
         "into giving away your passwords, credit card numbers or other personal information."};
 }
 
@@ -208,11 +208,11 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
             LeaveSafetyWarning(*tab);
             return true;
         }
-        // The user's choice: the site is not checked again until Summit quits.
+        // Only this address is allowed until Summit quits.
         const std::string url = tab->safetyURL;
         std::fprintf(stderr, "Summit: visiting %s despite the %s warning\n", LogAddress(url, Unrecorded(*tab) || tab->container).c_str(),
             tab->safetyReason.c_str());
-        SafeBrowsingService::Shared().AllowHost(url);
+        SafeBrowsingService::Shared().AllowURL(url);
         RemoveSafetyWarning(*tab);
         if (PrepareTabNavigation(*tab)) tab->view->LoadURL(url.c_str());
         return true;

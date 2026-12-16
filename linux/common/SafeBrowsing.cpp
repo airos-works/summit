@@ -87,21 +87,7 @@ void SafeBrowsing::start(const std::filesystem::path& directory)
     fDirectory = directory;
     std::error_code ignored;
     std::filesystem::create_directories(fDirectory, ignored);
-    // SUMMIT_SAFE_BROWSING_PHISHING_FEED / _MALWARE_FEED: another list to
-    // download (a test server's; http allowed), as on air/OS.
-    auto feed = [](Threat threat, const char* name, const char* variable, std::vector<std::string> urls) {
-        Feed made { threat, name, std::move(urls) };
-        if (const char* custom = g_getenv(variable); custom && *custom) {
-            made.urls = { custom };
-            made.custom = true;
-        }
-        return made;
-    };
-    fFeeds.push_back(feed(Threat::Phishing, "phishing", "SUMMIT_SAFE_BROWSING_PHISHING_FEED",
-        { "https://phishing.army/download/phishing_army_blocklist.txt" }));
-    fFeeds.push_back(feed(Threat::Malware, "malware", "SUMMIT_SAFE_BROWSING_MALWARE_FEED",
-        { "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt",
-            "https://curbengh.github.io/malware-filter/urlhaus-filter-online.txt" }));
+    fFeeds = safebrowsing::Feeds(true);
     loadSettings();
     // SUMMIT_SAFE_BROWSING_TEST_URLS: addresses or hosts treated as listed
     // ("malware:" or "phishing:", the default, first; separated by spaces or
@@ -160,8 +146,8 @@ SafeBrowsing::Status SafeBrowsing::status() const
     Status status;
     status.enabled = fEnabled;
     status.updating = fUpdating;
-    status.phishing = fDatabase.Count(Threat::Phishing);
-    status.malware = fDatabase.Count(Threat::Malware);
+    status.phishing = fDatabase.Count(safebrowsing::List::Phishing) + fDatabase.Count(safebrowsing::List::PhishingURLs);
+    status.malware = fDatabase.Count(safebrowsing::List::Malware);
     std::lock_guard lock(fMutex);
     status.lastUpdate = fLastUpdate;
     status.error = fLastError;
@@ -180,7 +166,7 @@ std::string SafeBrowsing::describe(const Status& status)
     else
         text = "The lists have not been downloaded yet.";
     if (status.error.empty() || status.updating)
-        text += " " + summit::FormatCount(status.phishing) + " fraudulent sites and " + summit::FormatCount(status.malware) + " malware addresses.";
+        text += " " + summit::FormatCount(status.phishing) + " phishing entries and " + summit::FormatCount(status.malware) + " malware addresses.";
     else
         text += " " + status.error;
     return text;
@@ -230,24 +216,24 @@ void SafeBrowsing::saveSettings()
     std::filesystem::rename(path.string() + ".new", path, ignored);
 }
 
-bool SafeBrowsing::updateFeed(Feed& feed, std::string& error)
+bool SafeBrowsing::updateFeed(Feed& feed, ListMirror& mirror, std::string& error)
 {
     const auto path = ListPath(fDirectory, feed.name);
     // Without the file, nothing to be conditional on.
-    const bool have = std::filesystem::exists(path);
+    const bool have = fDatabase.Count(feed.list) && std::filesystem::exists(path);
     std::string reasons;
-    summit::ListMirror mirror(fDirectory);
     for (const auto& url : feed.urls) {
         std::string failure;
-        std::string digest = have && fDatabase.Count(feed.threat) ? feed.verifiedDigest : "";
+        const bool conditional = have && url == feed.urls.front();
+        std::string digest = have ? feed.verifiedDigest : "";
         summit::ContentBlockerPlatform::Download download;
         if (feed.custom || !mirror.Try(std::string("safe-") + feed.name, download, [&](const auto& address, auto& reason) {
                 return DownloadBlockList(address, "", "", false, fStopping, reason);
             }, failure, url, { {}, &digest }))
-            download = DownloadBlockList(url, have ? feed.etag : "", have ? feed.lastModified : "", feed.custom, fStopping, failure);
+            download = DownloadBlockList(url, conditional ? feed.etag : "", conditional ? feed.lastModified : "", feed.custom, fStopping, failure);
         if (fStopping)
             return false;
-        if (failure.empty() && download.status == 304) {
+        if (failure.empty() && have && download.status == 304) {
             g_message("Summit: safe browsing %s list unchanged", feed.name);
             return true;
         }
@@ -255,7 +241,7 @@ bool SafeBrowsing::updateFeed(Feed& feed, std::string& error)
             failure = "HTTP status " + std::to_string(download.status);
         summit::safebrowsing::HashList list;
         if (failure.empty()) {
-            list = summit::safebrowsing::HashList(summit::safebrowsing::ParseList(download.body));
+            list = summit::safebrowsing::HashList(summit::safebrowsing::ParseList(download.body, feed.list));
             if (list.Size() < (feed.custom ? 1 : kMinimumEntries))
                 failure = "only " + std::to_string(list.Size()) + " entries";
         }
@@ -266,7 +252,7 @@ bool SafeBrowsing::updateFeed(Feed& feed, std::string& error)
             continue;
         }
         g_message("Summit: safe browsing %s list updated from %s: %zu entries", feed.name, url.c_str(), list.Size());
-        fDatabase.SetList(feed.threat, std::move(list));
+        fDatabase.SetList(feed.list, std::move(list));
         std::lock_guard lock(fMutex);
         // Only the first address's validators mean anything to it.
         feed.etag = url == feed.urls.front() ? download.etag : "";
@@ -284,9 +270,11 @@ void SafeBrowsing::run()
     for (const auto& feed : fFeeds) {
         std::string error;
         if (auto list = summit::safebrowsing::HashList::Load(ListPath(fDirectory, feed.name), error))
-            fDatabase.SetList(feed.threat, std::move(*list));
+            fDatabase.SetList(feed.list, std::move(*list));
     }
-    const bool complete = fDatabase.Count(Threat::Phishing) && fDatabase.Count(Threat::Malware);
+    const bool complete = std::all_of(fFeeds.begin(), fFeeds.end(), [this](const Feed& feed) {
+        return fDatabase.Count(feed.list) != 0;
+    });
     std::unique_lock lock(fMutex);
     // Lists that are missing or old are brought up to date soon, but not
     // while the first windows load.
@@ -302,10 +290,11 @@ void SafeBrowsing::run()
         fUpdating = true;
         lock.unlock();
         std::string error;
+        ListMirror mirror(fDirectory);
         bool succeeded = true;
         for (auto& feed : fFeeds) {
             std::string failure;
-            if (!updateFeed(feed, failure)) {
+            if (!updateFeed(feed, mirror, failure)) {
                 succeeded = false;
                 if (!failure.empty())
                     error += (error.empty() ? "" : " ") + failure;
@@ -334,9 +323,9 @@ std::string SafetyWarningPage(Threat threat, const std::string& url, const std::
     const bool malware = threat == Threat::Malware;
     const std::string title = malware ? "Dangerous Website Warning" : "Deceptive Website Warning";
     const std::string explanation = malware
-        ? host + " is on a list of sites that spread harmful software. Visiting it may install programs that steal your "
+        ? "This address on " + host + " is marked as dangerous. Visiting it may install programs that steal your "
                  "information or damage your computer."
-        : host + " is on a list of sites that pretend to be someone else, to trick you into giving away your passwords, "
+        : "This page on " + host + " may impersonate a trusted site to trick you into giving away your passwords, "
                  "credit card numbers or other personal information.";
     const std::string link = std::string(kSafetyScheme) + ":";
     return "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"

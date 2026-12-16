@@ -1,7 +1,7 @@
 // Summit for Linux: fraudulent and malicious website warnings (#150, #435,
-// #483), as air/OS's src/ui/SafeBrowsingService does them. Two free block
-// lists (Phishing Army's phishing domains, abuse.ch URLhaus's malware
-// addresses as malware-filter republishes them) are downloaded every hour as
+// #483), as air/OS's src/ui/SafeBrowsingService does them. Three block
+// lists (Phishing Army's domains, malware-filter's phishing addresses and
+// URLhaus malware addresses) are downloaded every hour as
 // Summit's own requests (Protections' DownloadBlockList: the generic user
 // agent, Preferences' proxy, conditional requests) and kept in
 // ~/.local/share/summit/safe-browsing; addresses are checked against them on
@@ -11,7 +11,7 @@
 // Browser checks every page's and frame's navigation (redirects too) in its
 // decide-policy handler, before the request is made, and every download:
 // a listed page is replaced by a warning with Go Back and Visit This Site
-// Anyway (the host is then allowed until Summit quits), a listed frame or
+// Anyway (the address is then allowed until Summit quits), a listed frame or
 // download is stopped.
 #pragma once
 
@@ -26,6 +26,8 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+
+namespace summit { class ListMirror; }
 
 namespace summit::desktop {
 
@@ -42,10 +44,10 @@ public:
     // (its first download waits a while). Once.
     void start(const std::filesystem::path& directory);
     // The list url is on; None when it is on none, checking is off, or the
-    // user chose to visit its host anyway. Any thread, a few microseconds.
+    // user chose to visit it anyway. Any thread, a few microseconds.
     summit::safebrowsing::Threat check(std::string_view url) const;
-    // "Visit This Site Anyway": url's host is not checked again until Summit quits.
-    void allowHost(std::string_view url) { fDatabase.AllowHost(url); }
+    // "Visit This Site Anyway": that address is not checked again until Summit quits.
+    void allowURL(std::string_view url) { fDatabase.AllowURL(url); }
     bool enabled() const { return fEnabled.load(); }
     void setEnabled(bool);
     // Preferences › Security › Update Now.
@@ -64,16 +66,9 @@ public:
     static std::string describe(const Status&);
 
 private:
-    struct Feed {
-        summit::safebrowsing::Threat threat;
-        const char* name;
-        std::vector<std::string> urls;
-        bool custom = false;
-        std::string etag {}, lastModified {}, verifiedDigest {};
-        int64_t updated = 0;
-    };
+    using Feed = safebrowsing::Feed;
     void run();
-    bool updateFeed(Feed&, std::string& error);
+    bool updateFeed(Feed&, ListMirror&, std::string& error);
     void loadSettings();
     void saveSettings();
 

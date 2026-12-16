@@ -37,11 +37,8 @@ int main(int argc, char** argv)
         for (const char* file : {"query-filter.json", "clean-urls.json", "debounce.json"})
             add(file, {std::string("https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/") + file},
                 "MPL-2.0", "https://github.com/brave/adblock-lists", 8u << 20);
-        add("safe-phishing", {"https://phishing.army/download/phishing_army_blocklist.txt"},
-            "Phishing Army and contributing feeds (see upstream terms)", "https://phishing.army/", 96u << 20);
-        add("safe-malware", {"https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt",
-            "https://curbengh.github.io/malware-filter/urlhaus-filter-online.txt"}, "CC0 / MIT",
-            "https://gitlab.com/malware-filter/urlhaus-filter", 96u << 20);
+        for (const auto& feed : safebrowsing::Feeds())
+            add(std::string("safe-") + feed.name, feed.urls, feed.licence, feed.homepage, 96u << 20);
         std::cout << lists.dump(2) << '\n';
         return 0;
     }
@@ -53,7 +50,9 @@ int main(int argc, char** argv)
     if (name == "clean-urls.json") return !rules.AddCleanURLs(body) || !rules.CleanRuleCount();
     if (name == "debounce.json") return !rules.AddDebounce(body) || !rules.DebounceRuleCount();
     if (name == "extensions") return ParseExtensionBlocklist(body).size() < 1000;
-    if (name == "safe-malware" || name == "safe-phishing") return safebrowsing::ParseList(body).size() < 1000;
+    for (const auto& feed : safebrowsing::Feeds())
+        if (name == std::string("safe-") + feed.name)
+            return safebrowsing::HashList(safebrowsing::ParseList(body, feed.list)).Size() < 1000;
     for (const auto& list : contentblocker::Catalogue()) {
         if (list.name != name || !contentblocker::LooksLikeFilterList(body, !list.bundled)) continue;
         const auto stats = contentblocker::Convert({body}, contentblocker::OptionsForLevel(contentblocker::Level::Aggressive), {list.trusted}).stats;

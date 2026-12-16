@@ -18,6 +18,8 @@ class BMessageRunner;
 class BStringView;
 
 namespace summit {
+class ListMirror;
+
 // A GET of a block list without cookies, conditional on the copy kept
 // (If-None-Match / If-Modified-Since; status 304: unchanged): Safe
 // Browsing's lists and the content blocker's filter lists (#318). error says
@@ -29,21 +31,12 @@ struct BlockListDownload {
 BlockListDownload DownloadBlockList(const std::string& url, const std::string& etag, const std::string& lastModified,
     bool plainHTTP, const std::atomic<bool>& stopping, std::string& error);
 
-// Fraudulent and malicious website warnings (#150). Two free block lists are
-// downloaded in the background every few hours and kept in the profile's
-// SafeBrowsing folder; every main-frame navigation is checked against them on
-// this computer (nothing about the pages visited leaves it):
-// - phishing: Phishing Army's domain list (phishing.army, free for personal
-//   use; it aggregates PhishTank, OpenPhish, CERT.PL and others);
-// - malware: abuse.ch URLhaus's online malware addresses, as malware-filter
-//   republishes them (CC0) now that URLhaus's own downloads need an account.
-// Google Safe Browsing (the Update API with the user's own key) would be a
-// third source: a list whose hashes come from its hash prefixes, filled by
-// the same updater thread; not done yet.
-//
-// Engines with BWebKitSetNavigationCheck (B_WEBKIT_HAS_NAVIGATION_CHECK) ask
-// before a request is made; with older engines the browser windows stop a
-// listed page as soon as it starts loading.
+// Fraudulent and malicious website warnings (#150, #435). Summit checks
+// pages, frames and downloads locally against Phishing Army's domains,
+// malware-filter's phishing URLs and the URLhaus malware list. The updater
+// checks hourly and keeps hashes in the profile's SafeBrowsing folder.
+// Engines with BWebKitSetNavigationCheck ask before a request is made.
+// With older engines the window stops a listed page when it starts loading.
 class SafeBrowsingService {
 public:
     static SafeBrowsingService& Shared();
@@ -53,10 +46,10 @@ public:
     // Before the engine goes: no more checks, the updater stops.
     void Stop();
     // The list url is on, None when it is on none, checking is off, or the
-    // user chose to visit its host anyway. Any thread, a few microseconds.
+    // user chose to visit it anyway. Any thread, a few microseconds.
     safebrowsing::Threat Check(std::string_view url) const;
-    // "Visit This Site Anyway": url's host is not checked again until Summit quits.
-    void AllowHost(std::string_view url);
+    // "Visit This Site Anyway": that address is not checked again until Summit quits.
+    void AllowURL(std::string_view url);
     bool Enabled() const { return fEnabled.load(); }
     void SetEnabled(bool);
     // Preferences › Security › Update Now.
@@ -73,18 +66,11 @@ public:
     };
     Status CurrentStatus() const;
 private:
-    struct Feed {
-        safebrowsing::Threat threat;
-        const char* name;
-        std::vector<std::string> urls;
-        bool custom = false;
-        std::string etag {}, lastModified {}, verifiedDigest {};
-        int64 updated = 0;
-    };
+    using Feed = safebrowsing::Feed;
     SafeBrowsingService() = default;
     void Run();
     // Brings one list up to date; false (and error) when it could not.
-    bool UpdateFeed(Feed&, std::string& error);
+    bool UpdateFeed(Feed&, ListMirror&, std::string& error);
     void LoadSettings();
     void SaveSettings();
     std::filesystem::path fDirectory;

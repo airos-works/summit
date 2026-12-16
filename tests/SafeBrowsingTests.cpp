@@ -115,9 +115,9 @@ int main()
     {
         const std::string text = "# Phishing Army\nphish.example\nsub.shared.example\n\nhttps://host.example/bad/\n";
         Database database;
-        database.SetList(Threat::Phishing, HashList(ParseList(text)));
-        database.SetList(Threat::Malware, HashList(ParseList("! URLhaus\n||mal.example/x/payload.exe^$all\n9.8.7.6\n")));
-        Expect(database.Count(Threat::Phishing) == 3, "three phishing entries");
+        database.SetList(List::Phishing, HashList(ParseList(text)));
+        database.SetList(List::Malware, HashList(ParseList("! URLhaus\n||mal.example/x/payload.exe^$all\n9.8.7.6\n")));
+        Expect(database.Count(List::Phishing) == 3, "three phishing entries");
         Expect(database.Check("https://phish.example/") == Threat::Phishing, "a listed host");
         Expect(database.Check("https://www.PHISH.example:443/login?x=1#top") == Threat::Phishing, "a listed host's subdomain and page");
         Expect(database.Check("https://shared.example/") == Threat::None, "the parent of a listed subdomain");
@@ -131,14 +131,41 @@ int main()
         Expect(database.Check("http://0x9.8.7.6/") == Threat::Malware, "a listed IP address spelt in hex");
         Expect(database.Check("about:blank") == Threat::None, "about:blank");
         Expect(database.Check("file:///boot/home/phish.example") == Threat::None, "a file");
-        database.AllowHost("https://www.phish.example/login");
-        Expect(database.Check("https://www.phish.example/") == Threat::None, "an allowed host");
-        Expect(database.Check("https://phish.example/") == Threat::Phishing, "the allowed host's parent");
+        database.AllowURL("https://www.phish.example/login#top");
+        Expect(database.Check("https://www.phish.example/login") == Threat::None, "an allowed address");
+        for (const char* other : { "https://www.phish.example/", "https://www.phish.example/Login",
+                 "https://www.phish.example/login?x", "https://www.phish.example:8443/login", "http://www.phish.example/login" })
+            Expect(database.Check(other) == Threat::Phishing, "other addresses on the same host still warn");
         Expect(database.AddTestEntry(Threat::Malware, "http://192.168.1.200:8890/test/malware.html"), "a test entry");
         Expect(database.Check("http://192.168.1.200:8890/test/malware.html") == Threat::Malware, "a test address");
         Expect(database.Check("http://192.168.1.200:8890/test/other.html") == Threat::None, "beside a test address");
-        database.SetList(Threat::Malware, HashList());
+        database.SetList(List::Malware, HashList());
         Expect(database.Check("http://192.168.1.200:8890/test/malware.html") == Threat::Malware, "test entries outlive list updates");
+    }
+
+    // A phishing URL on a shared service must not list the whole service.
+    {
+        auto feeds = Feeds();
+        Expect(feeds.size() == static_cast<size_t>(List::Count), "one feed for each list");
+        const std::string text = "! sample\n||shared.example^$all\n||shared.example/^$all\n"
+            "||shared.example/SignIn^$all\n||shared.example/?doc=One^$all\n"
+            "||shared.example/team/^$all\n||shared.example/*^$all\n||shared.example/other^$image\n"
+            "https://shared.example/Doc?view=Two\n";
+        Database database;
+        database.SetList(List::PhishingURLs, HashList(ParseList(text, List::PhishingURLs)));
+        Expect(database.Count(List::PhishingURLs) == 4, "only usable phishing URLs");
+        for (const char* path : { "/SignIn", "/SignIn?from=1", "/a/../%53ignIn#top", "/?doc=One", "/team/", "/Doc?view=Two" })
+            Expect(database.Check(std::string("https://SHARED.example:443") + path) == Threat::Phishing, path);
+        for (const char* path : { "/", "/signin", "/other", "/?doc=one", "/team/member", "/Doc", "/Doc?view=two", "/Doc%3Fview=Two" })
+            Expect(database.Check(std::string("https://shared.example") + path) == Threat::None, path);
+        Expect(database.Check("https://other.shared.example/SignIn") == Threat::None, "another host");
+        database.AllowURL("https://shared.example/SignIn");
+        Expect(database.Check("https://shared.example/SignIn") == Threat::None, "allow one precise page");
+        Expect(database.Check("https://shared.example/?doc=One") == Threat::Phishing, "second listed page still blocked");
+        database.SetList(List::Malware, HashList(ParseList("shared.example")));
+        Expect(database.Check("https://shared.example/?doc=One") == Threat::Malware, "malware still takes precedence");
+        database.SetList(List::Phishing, HashList(ParseList("phish.example")));
+        Expect(database.Count(List::PhishingURLs) == 4, "replacing domains preserves pages");
     }
 
     // Saved and loaded.
