@@ -42,7 +42,9 @@ jboolean Environment::configureModules(JNIEnv*, jclass, jstring nativeLibraryDir
         || unsetenv("GIO_EXTRA_MODULES") || setenv("GIO_MODULE_DIR", "/dev/null", 1)
         // GStreamer's Android bootstrap sets GST_REGISTRY to cache/registry.bin.
         // The versioned names take precedence, including in non-web processes.
-        || setenv("GST_REGISTRY_1_0", "/dev/null", 1)
+        // An absent file in Android's read-only library directory is a normal
+        // cache miss. An empty file would report a corrupt registry at startup.
+        || setenv("GST_REGISTRY_1_0", (nativeLibraryDirectory + "/registry.bin").c_str(), 1)
         || setenv("GST_PLUGIN_PATH_1_0", "", 1) || setenv("GST_PLUGIN_SYSTEM_PATH_1_0", "", 1))
         return JNI_FALSE;
 
