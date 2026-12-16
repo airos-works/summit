@@ -91,11 +91,12 @@ other ports too. In particular, extension management,
 Tor integration, WebRTC calls, the WebCodecs API and protected video
 requiring a DRM module are unavailable in this preview.
 
-**Known playback issue.** Some YouTube videos started and then stopped
-after about 40 seconds in our Windows 10 and 11 tests with both
-software and NVIDIA decoding. The embedded player reported error 5.
-Microsoft Edge reproduced the same error on both test videos in the
-Windows 11 VM. We have yet to isolate the cause.
+**Known playback issue.** Some YouTube videos stop within the first
+minute. The embedded player reports error 5. Switching to software
+decoding did not prevent it. We reproduced it in Edge on both Windows
+guests and in Summit and Edge on a separate Linux workstation.
+See the [playback comparison](#youtube-playback-comparison) for
+measurements and a local test that works offline.
 
 ## Building on Linux
 
@@ -503,7 +504,11 @@ To test adaptive playback, set `SUMMIT_SPLICE=1` when generating the clips
 and open `?run=splice&splice=1`. The first test replaces the end of an
 H.264 track with VP9 at a different resolution. The next two tests
 check that the video clock crosses a 110 ms gap, waits at a 500 ms
-gap and continues after a seek into the second range.
+gap and continues after a seek into the second range. The last two
+hold the page's main thread for 1.5 seconds across the end of the
+first range. Both must stop at about 2.083 seconds. One resumes on
+a seek across the gap, the other on appending more data to an open
+source.
 
 ```sh
 python3 tests/windows/results.py /tmp/summit-results.jsonl splice --splice
@@ -513,7 +518,8 @@ To check sustained playback while segments arrive, use
 `?run=stream&stream=1&play=av1,mp4,webm&timing=1`. The page fetches
 another segment when at most 21 seconds remain buffered. Each clip
 plays for at least 105 seconds in Media Source sequence mode.
-Run this separately from the seek test.
+For the longer test with a seek, see the
+[playback comparison](#youtube-playback-comparison).
 
 ```sh
 python3 tests/windows/results.py /tmp/summit-results.jsonl stream --stream --play av1,mp4,webm
@@ -554,6 +560,119 @@ numbers these pages consecutively, so iterations 1, 9 and 17 include
 startup. `PrivateMiB` sums private commit across the browser and WebKit
 processes. It includes memory Windows has promised but may never have
 to page in.
+
+#### YouTube playback comparison
+
+On 16 December 2026 (UTC) we tested signed out on one network, using
+fresh profiles on two Windows x64 guests and a separate physical
+Linux workstation. These are the last observed playback positions
+in seconds before the player stopped or reset, before the clock
+fix below. We retried runs that failed to start or were interrupted
+by the OS. The one position marked † reached the seek and advanced
+at least ten more seconds. Every other embedded run reported player
+error 5. A watch page reset or stopped progressing without providing
+a numeric player error.
+
+| System | Browser | A watch | A embedded | B watch | B embedded |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Windows 10 | Summit automatic | 60.08 | 60.02 | 74.47 | 163.78 † |
+| Windows 10 | Summit software | 69.02 | 98.84 | 73.74 | 41.61 |
+| Windows 10 | Edge | 40.83 | 38.16 | 27.36 | 29.34 |
+| Windows 11 | Summit automatic | 60.01 | 48.83 | 60.06 | 47.92 |
+| Windows 11 | Summit software | 60.00 | 43.88 | 60.06 | 60.09 |
+| Windows 11 | Edge | 40.13 | 37.72 | 27.14 | 28.74 |
+| Linux | Summit | 37.25 | 40.51 | 41.92 | 43.58 |
+| Linux | Edge | 41.21 | 38.82 | 41.15 | 41.67 |
+| Linux | Chrome for Testing | 38.79 | 38.86 | 40.94 | 41.82 |
+
+The [individual measurements](windows-playback-2026-12-16.csv) include
+the first observed wait after playback began and the last positive
+position before reset or timeout. Times, buffered ranges and seek
+targets are in seconds. A blank wait means the player reset or
+stopped without a captured wait event. `mediaStatus` counts replies
+by HTTP status. `failed` lists resource errors without a response.
+Sample C is the local AV1/Opus control. Retests use the corrected
+clock.
+
+We sampled the video element in the player frame, logged source
+buffer types and counted response statuses from the media host.
+Most runs used AV1 and Opus. Summit on Linux used VP9 and Opus.
+The last range in Edge and Chrome covered 0–60 seconds, well past
+the failure, with HTTP 200 responses and occasional 204s. All four
+repeat runs in Edge on Linux also stopped early. Summit on Linux
+had almost the same range and saw some 403s on watch pages. The
+embedded failures there occurred with only 200s. No consistent
+HTTP failure or numeric `video.error` accompanied the player reset.
+A 200 alone tells us little about what the player received.
+
+Summit on Windows 11 usually ran out of buffered data at 59.99 s.
+In the software run of B on the watch page, an earlier wait at
+52.30 s with 52.10 s buffered preceded a brief recovery. We saw six
+resource failures with code 6 in that run. The guests dropped many
+frames, even 3,813 of 3,929 in the run that reached the seek. All
+four local segmented AV1/Opus controls on the same guests advanced
+through the two-minute seek. The failures in several independent
+players leave the cause of the live interruption unresolved. The
+same network was common to all of these tests.
+
+A separate Summit problem affected the reported time. On Windows 10
+the watch page for B reported 73.74 s with only 59.99 s buffered
+when we used software decoding. A busy page could delay the playback
+timer until the clock had passed the end of a buffered range.
+With the [splice test](../tests/windows/probe.html)
+above, Windows 11 advanced to 3.22 s across a gap and 2.90 s on an
+open source with only 2.083 s buffered. The clock now stops at the
+next gap that requires waiting, even between timer ticks. Both cases
+stopped at 2.083 s on Windows 10, Windows 11 and air/OS and resumed
+after a seek or refill. Windows 11 and air/OS also played the local
+AV1 and VP9 streams through a seek at two minutes to the end.
+On Windows 11, the live embedded
+player still reported error 5 at 50.63 s with automatic decoding
+and 49.76 s with software decoding. Both had 59.99 s buffered.
+
+**Repeating the comparison**
+
+Use a fresh, signed-out test profile for each run and keep the tab in
+front. Use the [test server](../tests/windows/serve.py) above. The
+embedded test needs an HTTP origin. Opening the HTML file directly
+can produce a different error.
+
+1. Open [sample A](https://www.youtube.com/watch?v=YE7VzlLtp-4) and
+   [sample B](https://www.youtube.com/watch?v=aqz-KE-bpKQ) separately.
+   Play each for two minutes at normal speed, seek forward 32 seconds,
+   then check for at least ten more seconds of moving video.
+2. Open `http://10.0.2.2:18993/youtube.html` in QEMU. Use
+   `127.0.0.1` on the server itself. Choose a sample and press
+   **Start muted**. The [test page](../tests/windows/youtube.html)
+   prints the YouTube player state changes, error code and last
+   playback position. It attempts the same seek automatically.
+3. Repeat in Edge on the same machine. For each Summit run close
+   all windows first. Compare the default with
+   `SUMMIT_VIDEO_DECODER=software` set before launch. Repeat on
+   another machine or network. Record startup failures separately.
+4. At the first interruption record the most recent nonempty
+   `video.buffered` ranges, `currentTime`, `video.error?.code`,
+   track codecs and media HTTP status codes. Capture these in the
+   player frame or with a diagnostic build. The parent page cannot
+   read the cross-origin video element. A player reset clears the
+   ranges. Keep only numeric results and codec names. Omit URLs,
+   headers, account details and playback IDs.
+
+For an offline control with the same timing, use the synthetic clips
+from `make-media.sh` and open `/?run=local&stream=1&seek=1&play=av1`
+on the test server. The page appends successive segments until it has
+at least 180 seconds of AV1 and AAC. It plays for two minutes, seeks
+forward 32 seconds and plays to the end. The check rejects a missed
+target or fewer than ten seconds of progress after the seek. Use
+`webm` in place of `av1` in both commands to exercise VP9 and Opus.
+Regenerate older clips before comparing browsers. Some versions of
+FFmpeg produced an empty AV1 configuration or out-of-order WebM
+timestamps with the old script. Either could stop Edge before the
+first frame.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl local --play av1 --stream --seek
+```
 
 #### Video under load (#600)
 

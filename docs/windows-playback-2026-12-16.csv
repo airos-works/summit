@@ -1,0 +1,45 @@
+build,machine,browser,decoder,sample,page,codecs,firstWait,atWait,lastPosition,lastBuffer,lastFrames,dropped,mediaStatus,failed,playerError,mediaError,seek,result
+baseline,Linux physical,Chrome,default,A,watch,opus+av01.0.04M.08,,,38.79,0-60,935,3,19x200 1x204,,,,,error
+baseline,Linux physical,Chrome,default,A,embedded,opus+av01.0.04M.08,,,38.86,0-60,937,0,18x200,,5,,,no-progress
+baseline,Linux physical,Chrome,default,B,watch,opus+av01.0.04M.08,,,40.94,0-60,1233,7,19x200 1x204,,,,,error
+baseline,Linux physical,Chrome,default,B,embedded,opus+av01.0.04M.08,,,41.82,0-60,1260,0,19x200,,5,,,no-progress
+baseline,Linux physical,Edge,default,A,watch,opus+av01.0.04M.08,,,41.21,0-60,993,3,19x200 1x204,,,,,error
+baseline,Linux physical,Edge,default,A,embedded,opus+av01.0.01M.08,,,38.82,0-60,936,0,19x200,,5,,,no-progress
+baseline,Linux physical,Edge,default,B,watch,opus+av01.0.04M.08,,,41.15,0-60,1240,7,20x200 1x204,,,,,error
+baseline,Linux physical,Edge,default,B,embedded,opus+av01.0.01M.08,,,41.67,0-60,1255,0,20x200,,5,,,no-progress
+baseline,Linux physical,Summit,default,A,watch,opus+vp09.00.51.08.01.01.01.01.00,,,37.25,0.0-59.99,759,1,16x200 1x204 6x403,,,,,error
+baseline,Linux physical,Summit,default,A,embedded,opus+vp09.00.51.08.01.01.01.01.00,,,40.51,0.0-59.99,973,0,21x200,,5,,,no-progress
+baseline,Linux physical,Summit,default,B,watch,opus+vp09.00.51.08.01.01.01.01.00,,,41.92,0.0-59.99,1082,3,21x200 1x204 6x403,,,,,error
+baseline,Linux physical,Summit,default,B,embedded,opus+vp09.00.51.08.01.01.01.01.00,,,43.58,0.0-59.99,1308,0,20x200,,5,,,no-progress
+baseline,Win10,Edge,default,A,watch,opus+av01.0.04M.08,,,40.83,0-60,983,53,18x200 1x204,,,,,error
+baseline,Win10,Edge,default,A,embedded,opus+av01.0.01M.08,,,38.16,0-60,921,23,19x200,,5,,,no-progress
+baseline,Win10,Edge,default,B,watch,opus+av01.0.04M.08,,,27.36,0-60,827,156,17x200 1x204,,,,,error
+baseline,Win10,Edge,default,B,embedded,opus+av01.0.01M.08,,,29.34,0-60,884,156,16x200,,5,,,no-progress
+baseline,Win10,Summit,auto,A,watch,opus+av01.0.04M.08,32.71,0-30.04,60.08,0-59.99,1411,1393,13x200 1x204,,,,,no-progress
+baseline,Win10,Summit,auto,A,embedded,opus+av01.0.01M.08,23.09,0-19.99,60.02,0-20 23.04-59.99,478,476,14x200,,5,,,no-progress
+baseline,Win10,Summit,auto,B,watch,opus+av01.0.04M.08,48.59,0-48.07,74.47,0-59.99,1000,983,15x200 1x204,,,,,no-progress
+baseline,Win10,Summit,auto,B,embedded,opus+av01.0.01M.08,,,163.78,0-236.87,3929,3813,25x200,,,,153.02,resumed
+baseline,Win10,Summit,software,A,watch,opus+av01.0.04M.08,69.02,0-59.99,69.02,0-59.99,1455,1406,16x200 1x204,,,,,no-progress
+baseline,Win10,Summit,software,A,embedded,opus+av01.0.01M.08,98.84,0-59.99,98.84,0-59.99,1331,1183,16x200,,5,,,no-progress
+baseline,Win10,Summit,software,B,watch,opus+av01.0.04M.08,24.98,0-13.23,73.74,0-59.99,1708,1700,16x200 1x204,,,,,error
+baseline,Win10,Summit,software,B,embedded,opus+av01.0.01M.08,,,41.61,0-59.99,1249,468,15x200,,5,,,no-progress
+baseline,Win11,Edge,default,A,watch,opus+av01.0.04M.08,,,40.13,0-60,966,79,18x200 1x204,,,,,error
+baseline,Win11,Edge,default,A,embedded,opus+av01.0.01M.08,,,37.72,0-60,910,30,18x200,,5,,,no-progress
+baseline,Win11,Edge,default,B,watch,opus+av01.0.04M.08,,,27.14,0-60,817,129,16x200 1x204,,,,,error
+baseline,Win11,Edge,default,B,embedded,opus+av01.0.01M.08,,,28.74,0-60,867,108,17x200,,5,,,no-progress
+baseline,Win11,Summit,auto,A,watch,opus+av01.0.04M.08,60.01,0-59.99,60.01,0-59.99,1439,1346,16x200 1x204,,,,,error
+baseline,Win11,Summit,auto,A,embedded,opus+av01.0.04M.08,,,48.83,0-59.99,1172,688,16x200,,5,,,no-progress
+baseline,Win11,Summit,auto,B,watch,opus+av01.0.04M.08,60.06,0-59.99,60.06,0-59.99,1800,1339,14x200 1x204,,,,,error
+baseline,Win11,Summit,auto,B,embedded,opus+av01.0.01M.08,,,47.92,0-59.99,1437,772,19x200,,5,,,no-progress
+baseline,Win11,Summit,software,A,watch,opus+av01.0.04M.08,60,0-59.99,60,0-59.99,1429,1159,16x200 1x204,,,,,error
+baseline,Win11,Summit,software,A,embedded,opus+av01.0.01M.08,,,43.88,0-59.99,1054,397,20x200,,5,,,no-progress
+baseline,Win11,Summit,software,B,watch,opus+av01.0.04M.08,52.3,0-52.1,60.06,0-59.99,1790,1324,16x200 1x204,6 6 6 6 6 6,,,,error
+baseline,Win11,Summit,software,B,embedded,opus+av01.0.01M.08,60.09,0-59.99,60.09,0-59.99,1801,1132,23x200,,5,,,no-progress
+control,Win10,Summit,auto,C,local,av01.0.04M.08+opus,6.26,0-6.01,163.05,0-186.2,3147,2485,31x200,,,,153,resumed
+control,Win10,Summit,software,C,local,av01.0.04M.08+opus,,,164.93,0-186.2,3158,2508,31x200,,,,153.46,resumed
+control,Win11,Summit,auto,C,local,av01.0.04M.08+opus,,,164.47,0-186.2,3176,437,31x200,,,,153.47,resumed
+control,Win11,Summit,software,C,local,av01.0.04M.08+opus,,,163.15,0-186.2,3146,745,31x200,,,,153.1,resumed
+retest,Win11,Summit,auto,A,watch,opus+av01.0.04M.08,59.99,0-59.99,59.99,0-59.99,1440,736,16x200 1x204,6 6 6 6 6 6,,,,error
+retest,Win11,Summit,auto,B,embedded,opus+av01.0.01M.08,,,50.63,0-59.99,1519,698,18x200,,5,,,no-progress
+retest,Win11,Summit,software,A,embedded,opus+av01.0.01M.08,,,49.76,0-59.99,1194,386,19x200,,5,,,no-progress
+retest,Win11,Summit,software,B,watch,opus+av01.0.04M.08,,,48.26,0-59.99,1446,753,18x200 1x204,,,,,error
