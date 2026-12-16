@@ -1309,7 +1309,9 @@ void GateSandboxSwitches(int& argc, char** argv)
     argc = kept;
 
     g_autofree char* binary = g_file_read_link("/proc/self/exe", nullptr);
-    const bool release = binary && g_str_has_prefix(binary, "/opt/summit/");
+    // The packages' /opt/summit, and the AppImage's copy of it wherever it is
+    // mounted (/tmp/.mount_Summit.../opt/summit).
+    const bool release = binary && (g_str_has_prefix(binary, "/opt/summit/") || g_strrstr(binary, "/opt/summit/bin/"));
     // #411's rule for every testing switch (SUMMIT_TEST_INSTALL, SUMMIT_MCP,
     // traces...), as air/OS applies it: unset in the installed packages unless
     // started with --testing, before anything reads them.

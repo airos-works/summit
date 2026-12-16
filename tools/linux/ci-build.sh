@@ -2,7 +2,8 @@
 # Builds Summit's Linux packages from a checkout, start to end, for CI (and by
 # hand): the engine tree from the pinned WebKit revision and engine/patches,
 # the libraries built from source, then for each architecture the engine, the
-# GNOME and KDE interfaces and the .deb and .rpm packages (tools/linux/package.sh).
+# GNOME and KDE interfaces, the .deb and .rpm packages (tools/linux/package.sh)
+# and the AppImage for other distributions (tools/linux/appimage.sh).
 #
 #   tools/linux/ci-build.sh OUT_DIR [ARCH...]        (ARCH: x86_64 arm64; default both)
 #
@@ -19,8 +20,8 @@
 #   SUMMIT_LINUX_JOBS      parallel jobs
 #   SUMMIT_LINUX_MEMORY    the build container's memory limit (run.sh)
 #
-# Output: OUT_DIR gets the packages, the debug information archives and
-# build-info.txt (commit, engine patch hash).
+# Output: OUT_DIR gets the packages, the AppImages (with their .zsync files),
+# the debug information archives and build-info.txt (commit, engine patch hash).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -77,6 +78,8 @@ for arch in "${ARCHES[@]}"; do
     tools/linux/build-sync.sh "$arch"
     echo "== $arch: packages"
     tools/linux/run.sh tools/linux/package.sh "$arch" "$PACKAGES"
+    echo "== $arch: AppImage"
+    tools/linux/run.sh tools/linux/appimage.sh "$arch" "$PACKAGES"
 done
 mv "$PACKAGES"/* "$OUT"/
 rmdir "$PACKAGES"

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Publishes a CI build's Linux packages (tools/linux/ci-build.sh):
 #   1. replaces the rolling GitHub release "latest-linux" (a prerelease whose
-#      tag moves to the built commit) with DIR's .deb and .rpm packages and
-#      debug information;
+#      tag moves to the built commit) with DIR's .deb and .rpm packages, the
+#      AppImages (and their .zsync files, for AppImageUpdate) and debug
+#      information;
 #      With SUMMIT_SIGNING_DIR (CI: the key store /data2/signing on the build
 #      server), tools/linux/sign-repo.sh first signs the .rpm packages and
 #      writes the signed apt repository (in latest-linux too), the dnf
@@ -27,7 +28,7 @@ if [ -n "${SUMMIT_SIGNING_DIR:-}" ]; then
     "$(dirname "$0")/sign-repo.sh" "$DIR"
     SIGNED=1
 fi
-mapfile -t FILES < <(find "$DIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.xz' \
+mapfile -t FILES < <(find "$DIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.zsync' -o -name '*.tar.xz' \
     -o -name 'Packages*' -o -name 'Release*' -o -name InRelease -o -name 'SHA256SUMS*' -o -name 'summit-browser.*' \) | sort)
 [ ${#FILES[@]} -gt 0 ] || { echo "no packages in $DIR" >&2; exit 1; }
 
@@ -38,6 +39,10 @@ Built by CI from $short on $date.
 For Debian 13, Ubuntu 24.04 and later (.deb) and Fedora 42 and later (.rpm), x86_64 and arm64.
 Install \`summit-browser\` with the interface for your desktop, \`summit-browser-gnome\` or
 \`summit-browser-kde\` (or both): see docs/linux.md.
+
+For other distributions (Arch, openSUSE and others with glibc 2.39 or later), the AppImages
+(\`Summit-*-x86_64.AppImage\`, \`Summit-*-aarch64.AppImage\`) carry both interfaces: make one
+executable and start it.
 EOF
 if [ -n "$SIGNED" ]; then
     cat >> "$notes" <<EOF
@@ -83,6 +88,7 @@ fi
 # The README section.
 base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
 section=$(mktemp)
+appimages=()
 {
     echo "<!-- summit-linux:builds:start -->"
     echo "## Latest Linux builds"
@@ -100,6 +106,16 @@ section=$(mktemp)
             echo "| $arch | ${d:+[$d]($base/$d)} | ${r:+[$r]($base/$r)} |"
         done
     done
+    for arch in x86_64 arm64; do
+        case $arch in x86_64) name=x86_64 ;; arm64) name=aarch64 ;; esac
+        a=$(printf '%s\n' "${FILES[@]}" | xargs -n1 basename | grep -E "^Summit-.*-${name}\.AppImage$" | head -1 || true)
+        [ -n "$a" ] && appimages+=("[$arch]($base/$a)")
+    done
+    if [ ${#appimages[@]} -gt 0 ]; then
+        echo
+        echo "Other distributions (Arch, openSUSE and others with glibc 2.39 or later): AppImage $(IFS='·'; echo "${appimages[*]}" | sed 's/·/ · /g'),"
+        echo "with both interfaces: \`chmod +x Summit-*.AppImage\` and start it."
+    fi
     echo
     echo "Install the engine package and an interface together, for example"
     echo "\`sudo apt install ./summit-browser_*.deb ./summit-browser-gnome_*.deb\` or"

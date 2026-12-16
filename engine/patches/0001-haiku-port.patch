@@ -6022,6 +6022,31 @@ index 6f873d07712d59da0b72512bf2fa433a67adc5d5..5d2e121d96e2b5c97ee58e4202b29846
  }
  
  bool isMainThread()
+diff --git a/Source/WTF/wtf/glib/GResources.cpp b/Source/WTF/wtf/glib/GResources.cpp
+index 885eead49f31471d748c9a3bd620c8a06c3c0a73..8ee17bb3ba6dde39906d96857dae08acf492ebd1 100644
+--- a/Source/WTF/wtf/glib/GResources.cpp
++++ b/Source/WTF/wtf/glib/GResources.cpp
+@@ -25,6 +25,7 @@
+ #include <mutex>
+ #include <wtf/glib/GRefPtr.h>
+ #include <wtf/glib/GUniquePtr.h>
++#include <wtf/glib/Sandbox.h>
+ 
+ namespace WTF {
+ 
+@@ -34,7 +35,12 @@ void registerInspectorResourceIfNeeded()
+ {
+     static std::once_flag onceFlag;
+     std::call_once(onceFlag, [] {
++#if USE(SUMMIT)
++        auto relocatedDataDir = relocatedInstallPath(PKGDATADIR);
++        const char* dataDir = relocatedDataDir.legacyCStringPointer();
++#else
+         const char* dataDir = PKGDATADIR;
++#endif
+         GUniqueOutPtr<GError> error;
+ 
+         const char* path = g_getenv("WEBKIT_INSPECTOR_RESOURCES_PATH");
 diff --git a/Source/WTF/wtf/glib/RunLoopGLib.cpp b/Source/WTF/wtf/glib/RunLoopGLib.cpp
 index ff2c897decb36db691730ddb7762d642f35f8602..9e4a71813014151726d3af684bf251fafbd98492 100644
 --- a/Source/WTF/wtf/glib/RunLoopGLib.cpp
@@ -6171,6 +6196,153 @@ index ff2c897decb36db691730ddb7762d642f35f8602..9e4a71813014151726d3af684bf251fa
 +#endif // USE(SUMMIT)
 +
  } // namespace WTF
+diff --git a/Source/WTF/wtf/glib/Sandbox.cpp b/Source/WTF/wtf/glib/Sandbox.cpp
+index 20489094e383501e71d4579f605760f7e3c7786a..db71765ca2fbf16606a611cc79f4162c43ce409e 100644
+--- a/Source/WTF/wtf/glib/Sandbox.cpp
++++ b/Source/WTF/wtf/glib/Sandbox.cpp
+@@ -28,6 +28,11 @@
+ 
+ #include <gio/gio.h>
+ #include <wtf/FileSystem.h>
++#if USE(SUMMIT) && PLATFORM(WPE)
++#include <dlfcn.h>
++#include <stdlib.h>
++#include <wtf/glib/GUniquePtr.h>
++#endif
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/glib/GRefPtr.h>
+ #include <wtf/text/CString.h>
+@@ -51,7 +56,11 @@ bool isInsideUnsupportedContainer()
+     // So this just does a basic test of if `bwrap` runs successfully.
+     if (inContainer && supportedContainer == -1) {
+         const char* bwrapArgs[] = {
++#if USE(SUMMIT) && PLATFORM(WPE)
++            bubblewrapExecutable().legacyCStringPointer(),
++#else
+             BWRAP_EXECUTABLE,
++#endif
+             "--ro-bind", "/", "/",
+             "--proc", "/proc",
+             "--dev", "/dev",
+@@ -150,4 +159,79 @@ const UTF8CString& sandboxedUserRuntimeDirectory()
+     return userRuntimeDirectory.get();
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++#ifndef PKGDATADIR
++#error "PKGDATADIR (<prefix>/share/wpe-webkit-2.0) is needed to find the build's install prefix"
++#endif
++
++struct InstallPrefixes {
++    UTF8CString compiled; // the build's (CMAKE_INSTALL_PREFIX)
++    UTF8CString running; // the folder above this library's lib/, null when unknown
++};
++
++static const InstallPrefixes& installPrefixes()
++{
++    static NeverDestroyed<InstallPrefixes> prefixes = [] {
++        InstallPrefixes result;
++        // PKGDATADIR is <prefix>/share/wpe-webkit-2.0.
++        GUniquePtr<char> share(g_path_get_dirname(PKGDATADIR));
++        GUniquePtr<char> compiled(g_path_get_dirname(share.get()));
++        result.compiled = UTF8CString::unsafeFromUTF8(compiled.get());
++        Dl_info info;
++        if (dladdr(reinterpret_cast<void*>(&relocatedInstallPath), &info) && info.dli_fname && info.dli_fname[0] == '/') {
++            if (char* library = realpath(info.dli_fname, nullptr)) {
++                GUniquePtr<char> libraryDirectory(g_path_get_dirname(library));
++                free(library);
++                GUniquePtr<char> running(g_path_get_dirname(libraryDirectory.get()));
++                result.running = UTF8CString::unsafeFromUTF8(running.get());
++            }
++        }
++        return result;
++    }();
++    return prefixes;
++}
++
++UTF8CString relocatedInstallPath(const char* path)
++{
++    const auto& prefixes = installPrefixes();
++    const char* compiled = prefixes.compiled.legacyCStringPointer();
++    size_t length = prefixes.compiled.length();
++    if (prefixes.running.isNull() || prefixes.running == prefixes.compiled
++        || strncmp(path, compiled, length) || (path[length] && path[length] != '/'))
++        return UTF8CString::unsafeFromUTF8(path);
++    GUniquePtr<char> relocated(g_strconcat(prefixes.running.legacyCStringPointer(), path + length, nullptr));
++    if (!g_file_test(relocated.get(), G_FILE_TEST_EXISTS))
++        return UTF8CString::unsafeFromUTF8(path);
++    return UTF8CString::unsafeFromUTF8(relocated.get());
++}
++
++#if ENABLE(BUBBLEWRAP_SANDBOX)
++static UTF8CString findSandboxHelper(const char* configured, const char* name)
++{
++    if (g_file_test(configured, G_FILE_TEST_IS_EXECUTABLE))
++        return UTF8CString::unsafeFromUTF8(configured);
++    // <prefix>/libexec/wpe-webkit-2.0/<name>, beside the engine's processes.
++    const auto& prefixes = installPrefixes();
++    const auto& prefix = prefixes.running.isNull() ? prefixes.compiled : prefixes.running;
++    GUniquePtr<char> package(g_path_get_basename(PKGDATADIR));
++    GUniquePtr<char> shipped(g_build_filename(prefix.legacyCStringPointer(), "libexec", package.get(), name, nullptr));
++    if (g_file_test(shipped.get(), G_FILE_TEST_IS_EXECUTABLE))
++        return UTF8CString::unsafeFromUTF8(shipped.get());
++    return UTF8CString::unsafeFromUTF8(configured);
++}
++
++const UTF8CString& bubblewrapExecutable()
++{
++    static NeverDestroyed<UTF8CString> path = findSandboxHelper(BWRAP_EXECUTABLE, "bwrap");
++    return path.get();
++}
++
++const UTF8CString& dbusProxyExecutable()
++{
++    static NeverDestroyed<UTF8CString> path = findSandboxHelper(DBUS_PROXY_EXECUTABLE, "xdg-dbus-proxy");
++    return path.get();
++}
++#endif
++#endif
++
+ } // namespace WTF
+diff --git a/Source/WTF/wtf/glib/Sandbox.h b/Source/WTF/wtf/glib/Sandbox.h
+index d1a955a93114c9b4a1ff5beea176f1ca916affa2..c49d9973e944724b93181c38aed6347328e22be4 100644
+--- a/Source/WTF/wtf/glib/Sandbox.h
++++ b/Source/WTF/wtf/glib/Sandbox.h
+@@ -33,6 +33,23 @@ WTF_EXPORT_PRIVATE bool flatpakPortalSupportsExposePids();
+ 
+ WTF_EXPORT_PRIVATE const UTF8CString& sandboxedUserRuntimeDirectory();
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++// Summit's engine is built for one place (/opt/summit, the .deb and .rpm
++// packages) and also shipped where it is known only when it runs (the
++// AppImage, mounted in a new folder each time). relocatedInstallPath() maps a
++// compiled-in path below the build's prefix (PKGLIBEXECDIR...) to the same
++// path below the prefix this library was loaded from, when that exists there;
++// otherwise, as in an engine in its compiled-in place or a build folder, it
++// returns the path as it is.
++WTF_EXPORT_PRIVATE UTF8CString relocatedInstallPath(const char*);
++#if ENABLE(BUBBLEWRAP_SANDBOX)
++// bwrap and xdg-dbus-proxy: the system's (BWRAP_EXECUTABLE,
++// DBUS_PROXY_EXECUTABLE), or else those shipped beside the engine's processes.
++WTF_EXPORT_PRIVATE const UTF8CString& bubblewrapExecutable();
++WTF_EXPORT_PRIVATE const UTF8CString& dbusProxyExecutable();
++#endif
++#endif
++
+ } // namespace WTF
+ 
+ using WTF::isInsideFlatpak;
+@@ -44,3 +61,10 @@ using WTF::checkFlatpakPortalVersion;
+ using WTF::flatpakPortalSupportsExposePids;
+ 
+ using WTF::sandboxedUserRuntimeDirectory;
++#if USE(SUMMIT) && PLATFORM(WPE)
++using WTF::relocatedInstallPath;
++#if ENABLE(BUBBLEWRAP_SANDBOX)
++using WTF::bubblewrapExecutable;
++using WTF::dbusProxyExecutable;
++#endif
++#endif
 diff --git a/Source/WTF/wtf/haiku/CurrentProcessMemoryStatus.h b/Source/WTF/wtf/haiku/CurrentProcessMemoryStatus.h
 index ffb790bad80bb6c7966318666978122a7c5b90b0..2eae4d59640d110896538dc0fa809c192c949c5a 100644
 --- a/Source/WTF/wtf/haiku/CurrentProcessMemoryStatus.h
@@ -170443,6 +170615,35 @@ index 1c3148f2f17c68e68f5c4bb688713e888e7a7f7a..4d9f841d164ffbb25cfe4bcfd261b5a9
      WebKit::WebsiteAutoplayPolicy autoplayPolicy;
      WebKit::WebsitePopUpPolicy popUpPolicy;
      WebKit::WebsiteMetaViewportPolicy metaViewportPolicy;
+diff --git a/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp b/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
+index e2d99ba830736539deee7ed4ff2eb1b3df0a455a..15e694c0893905360928b75a7e6ec58600a601cf 100644
+--- a/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
++++ b/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
+@@ -29,6 +29,10 @@
+ 
+ #include <glib.h>
+ #include <wtf/FileSystem.h>
++#if USE(SUMMIT)
++#include <wtf/glib/GUniquePtr.h>
++#include <wtf/glib/Sandbox.h>
++#endif
+ 
+ namespace WebKit {
+ 
+@@ -60,7 +64,13 @@ static String findWebKitProcess(const ASCIILiteral processName)
+     }
+ #endif
+ 
++#if USE(SUMMIT)
++    // In the AppImage the processes are where the engine was mounted.
++    GUniquePtr<char> path(g_build_filename(PKGLIBEXECDIR, processName.characters(), nullptr));
++    return FileSystem::stringFromFileSystemRepresentation(relocatedInstallPath(path.get()).legacyCStringPointer());
++#else
+     return FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(PKGLIBEXECDIR), processName);
++#endif
+ }
+ 
+ String executablePathOfWebProcess()
 diff --git a/Source/WebKit/Shared/glib/RendererBufferIdentifier.h b/Source/WebKit/Shared/glib/RendererBufferIdentifier.h
 index 9944dece3ff56e773c6340ec2d2fa04d635ccdee..8953ab5deb6f6275c6c16f621164296ba915e4c4 100644
 --- a/Source/WebKit/Shared/glib/RendererBufferIdentifier.h
@@ -174217,7 +174418,7 @@ index b71bcd8207d294b9845574c09592fc41143f70cc..3178771fb1ec5e4affb75f1765d7ebd0
      bool canRunModal() const final { return true; }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
-index 4c8ee2e8bf5ad3ff1e06c45eeb42d418b17449e6..79cf8318770c4afeaf0261d4121f686634517243 100644
+index 4c8ee2e8bf5ad3ff1e06c45eeb42d418b17449e6..277ae21455c4f9f5cef03ec3ddb989344b12397d 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
 @@ -20,10 +20,13 @@
@@ -174234,7 +174435,41 @@ index 4c8ee2e8bf5ad3ff1e06c45eeb42d418b17449e6..79cf8318770c4afeaf0261d4121f6866
  #include "FrameInfoData.h"
  #include "LegacyGlobalSettings.h"
  #include "NetworkProcessMessages.h"
-@@ -955,6 +958,22 @@ WebKitNetworkSession* webkit_web_context_get_network_session_for_automation(WebK
+@@ -75,6 +78,9 @@
+ #include <wtf/URLParser.h>
+ #include <wtf/glib/GLibExtras.h>
+ #include <wtf/glib/GSpanExtras.h>
++#if USE(SUMMIT)
++#include <wtf/glib/Sandbox.h>
++#endif
+ #include <wtf/glib/WTFGType.h>
+ #include <wtf/text/CString.h>
+ #include <wtf/text/UTF8CStringView.h>
+@@ -349,7 +355,11 @@ static UTF8CString injectedBundleDirectory()
+     if (bundleDirectory && g_file_test(bundleDirectory, G_FILE_TEST_IS_DIR))
+         return UTF8CString::unsafeFromUTF8(bundleDirectory);
+ 
++#if USE(SUMMIT)
++    return relocatedInstallPath(PKGLIBDIR G_DIR_SEPARATOR_S "injected-bundle" G_DIR_SEPARATOR_S);
++#else
+     return PKGLIBDIR G_DIR_SEPARATOR_S "injected-bundle"_s G_DIR_SEPARATOR_S;
++#endif
+ }
+ 
+ static void webkitWebContextGetProperty(GObject* object, guint propID, GValue* value, GParamSpec* paramSpec)
+@@ -520,7 +530,11 @@ static void webkit_web_context_class_init(WebKitWebContextClass* webContextClass
+ 
+     GObjectClass* gObjectClass = G_OBJECT_CLASS(webContextClass);
+ 
++#if USE(SUMMIT)
++    bindtextdomain(GETTEXT_PACKAGE, relocatedInstallPath(LOCALEDIR).legacyCStringPointer());
++#else
+     bindtextdomain(GETTEXT_PACKAGE, LOCALEDIR);
++#endif
+     bind_textdomain_codeset(GETTEXT_PACKAGE, "UTF-8");
+ 
+     s_serviceWorkerNotificationProvider = makeUnique<WebKitNotificationProvider>(&WebNotificationManagerProxy::serviceWorkerManagerSingleton(), nullptr);
+@@ -955,6 +969,22 @@ WebKitNetworkSession* webkit_web_context_get_network_session_for_automation(WebK
  #endif
  }
  #endif
@@ -174257,7 +174492,7 @@ index 4c8ee2e8bf5ad3ff1e06c45eeb42d418b17449e6..79cf8318770c4afeaf0261d4121f6866
  /**
   * webkit_web_context_set_cache_model:
   * @context: the #WebKitWebContext
-@@ -2072,3 +2091,38 @@ WebKitWebView* webkitWebContextGetWebViewForPage(WebKitWebContext* context, WebP
+@@ -2072,3 +2102,38 @@ WebKitWebView* webkitWebContextGetWebViewForPage(WebKitWebContext* context, WebP
  {
      return page ? context->priv->webViews.get(page->identifier()) : nullptr;
  }
@@ -232794,7 +233029,7 @@ index ad27a3a825c89c5ad26127b06563360ec1348ef1..63bc6247ca6ecf227d4c933012d21531
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd69f89170 100644
+index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a414d922e 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 @@ -43,6 +43,25 @@
@@ -232823,7 +233058,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  #if !defined(MFD_ALLOW_SEALING) && HAVE(LINUX_MEMFD_H)
  #include <linux/memfd.h>
  #endif
-@@ -279,6 +298,169 @@ static void bindWayland(Vector<UTF8CString>& args)
+@@ -279,6 +298,171 @@ static void bindWayland(Vector<UTF8CString>& args)
  }
  #endif
  
@@ -232949,7 +233184,8 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
 +    g_subprocess_launcher_take_fd(launcher.get(), pair[1], 3);
 +    g_subprocess_launcher_take_fd(launcher.get(), channel.web.release(), 4);
 +    GUniqueOutPtr<GError> error;
-+    GRefPtr helper = adoptGRef(g_subprocess_launcher_spawn(launcher.get(), &error.outPtr(), PKGLIBEXECDIR "/summit-audio", nullptr));
++    auto helperPath = relocatedInstallPath(PKGLIBEXECDIR "/summit-audio");
++    GRefPtr helper = adoptGRef(g_subprocess_launcher_spawn(launcher.get(), &error.outPtr(), helperPath.legacyCStringPointer(), nullptr));
 +    if (!helper) {
 +        g_warning("Summit audio process failed to start: %s", error->message);
 +        channels().remove(it);
@@ -232978,7 +233214,8 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
 +    const char* existing = g_getenv("GST_PLUGIN_PATH_1_0");
 +    if (!existing)
 +        existing = g_getenv("GST_PLUGIN_PATH");
-+    GUniquePtr<char> path(g_strconcat(PKGLIBEXECDIR "/audio", existing ? ":" : "", existing, nullptr));
++    auto pluginDirectory = relocatedInstallPath(PKGLIBEXECDIR "/audio");
++    GUniquePtr<char> path(g_strconcat(pluginDirectory.legacyCStringPointer(), existing ? ":" : "", existing, nullptr));
 +    args.appendList<UTF8CString>({
 +        "--setenv"_s, "SUMMIT_AUDIO_FD"_s, makeUTF8CString(String::number(pair[1])),
 +        "--setenv"_s, "GST_PLUGIN_PATH_1_0"_s, UTF8CString::unsafeFromUTF8(path.get()),
@@ -232993,7 +233230,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  static void bindPulse(Vector<UTF8CString>& args)
  {
      // FIXME: The server can be defined in config files we'd have to parse.
-@@ -327,6 +509,7 @@ static void bindSndio(Vector<UTF8CString>& args)
+@@ -327,6 +511,7 @@ static void bindSndio(Vector<UTF8CString>& args)
      GUniquePtr<char> sndioHomeDir(g_build_filename(homeDir, ".sndio", nullptr));
      bindIfExists(args, sndioHomeDir.get(), BindFlags::ReadWrite);
  }
@@ -233001,7 +233238,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  
  static void bindFonts(Vector<UTF8CString>& args)
  {
-@@ -411,6 +594,26 @@ static const char* environmentVariableValue(const char* name, const char* defaul
+@@ -411,6 +596,26 @@ static const char* environmentVariableValue(const char* name, const char* defaul
      return value ? value : defaultValue;
  }
  
@@ -233028,7 +233265,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  static void bindGStreamerData(Vector<UTF8CString>& args)
  {
      if (!bindPathVar(args, "GST_PLUGIN_PATH_1_0"))
-@@ -419,12 +622,26 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
+@@ -419,12 +624,26 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
      if (!bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH_1_0"))
          bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH");
  
@@ -233055,7 +233292,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  
      bindPathVar(args, "GST_PRESET_PATH");
  
-@@ -461,7 +678,7 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
+@@ -461,7 +680,7 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
      args.appendList({ "--dev-bind-try"_s, "/dev/udmabuf"_s, "/dev/udmabuf"_s });
  }
  
@@ -233064,7 +233301,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  {
      args.appendList({
          "--dev-bind-try"_s, "/dev/dri"_s, "/dev/dri"_s,
-@@ -478,13 +695,111 @@ static void bindOpenGL(Vector<UTF8CString>& args)
+@@ -478,13 +697,111 @@ static void bindOpenGL(Vector<UTF8CString>& args)
          "--dev-bind-try"_s, "/dev/ion"_s, "/dev/ion"_s,
          // WSL2 (Mesa d3d12)
          "--dev-bind-try"_s, "/dev/dxg"_s, "/dev/dxg"_s,
@@ -233177,7 +233414,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  static void bindV4l(Vector<UTF8CString>& args)
  {
      args.appendList({
-@@ -510,6 +825,7 @@ static void bindV4l(Vector<UTF8CString>& args)
+@@ -510,6 +827,7 @@ static void bindV4l(Vector<UTF8CString>& args)
          });
      }
  }
@@ -233185,7 +233422,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  
  static bool enableDebugPermissions()
  {
-@@ -545,7 +861,41 @@ static const char* seccompStrerror(int negativeErrno)
+@@ -545,7 +863,41 @@ static const char* seccompStrerror(int negativeErrno)
      return g_strerror(-negativeErrno);
  }
  
@@ -233227,7 +233464,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  {
      // NOTE: This is shared code (flatpak-run.c - LGPLv2.1+)
      // There are today a number of different Linux container
-@@ -670,6 +1020,11 @@ static int setupSeccomp()
+@@ -670,6 +1022,11 @@ static int setupSeccomp()
      if (!seccomp)
          g_error("Failed to init seccomp");
  
@@ -233239,7 +233476,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
      for (auto& rule : syscallBlockList) {
          int r;
          if (rule.arg)
-@@ -717,6 +1072,10 @@ static int setupSeccomp()
+@@ -717,6 +1074,10 @@ static int setupSeccomp()
  
  static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vector<char*>& argv)
  {
@@ -233250,7 +233487,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
      // gdbserver requires network access for remote debugging.
      if (enableDebugPermissions() && endsWith(UTF8CStringView::unsafeFromUTF8(argv[0]).span(), "gdbserver"_s))
          return false;
-@@ -740,6 +1099,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
+@@ -740,6 +1101,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
      }
  #endif
  
@@ -233263,7 +233500,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
      // Otherwise, only the network process should have network access. If we are the network
      // process, then we are not sandboxed and have already bailed out before this point.
      return true;
-@@ -766,6 +1131,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+@@ -766,6 +1133,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
      return std::nullopt;
  }
  
@@ -233435,7 +233672,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
  {
      for (const auto& pathAndPermission : paths) {
-@@ -780,19 +1310,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -780,19 +1312,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  {
      ASSERT(launcher);
  
@@ -233476,7 +233713,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
          "--dev"_s, "/dev"_s,
          "--proc"_s, "/proc"_s,
          "--tmpfs"_s, "/tmp"_s,
-@@ -801,11 +1352,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -801,22 +1354,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--setenv"_s, "XDG_RUNTIME_DIR"_s, runDir,
          "--symlink"_s, "../run"_s, "/var/run"_s,
          "--symlink"_s, "../tmp"_s, "/var/tmp"_s,
@@ -233490,8 +233727,34 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  
          "--ro-bind-try"_s, "/usr/share"_s, "/usr/share"_s,
          "--ro-bind-try"_s, "/usr/local/share"_s, "/usr/local/share"_s,
-@@ -833,6 +1386,34 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
++#if USE(SUMMIT)
++        "--ro-bind-try"_s, relocatedInstallPath(DATADIR), relocatedInstallPath(DATADIR),
++#else
+         "--ro-bind-try"_s, ASCIILiteral { DATADIR }, ASCIILiteral { DATADIR },
++#endif
+ 
+         // We only grant access to the libdirs webkit is built with and
+         // guess system libdirs. This will always have some edge cases.
+         "--ro-bind-try"_s, "/lib"_s, "/lib"_s,
+         "--ro-bind-try"_s, "/usr/lib"_s, "/usr/lib"_s,
+         "--ro-bind-try"_s, "/usr/local/lib"_s, "/usr/local/lib"_s,
++#if USE(SUMMIT)
++        "--ro-bind-try"_s, relocatedInstallPath(LIBDIR), relocatedInstallPath(LIBDIR),
++#else
+         "--ro-bind-try"_s, ASCIILiteral { LIBDIR }, ASCIILiteral { LIBDIR },
++#endif
+ #if defined(WEBKIT_SWIFT_STDLIB_LIBRARY_PATH)
+         "--ro-bind-try"_s, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH }, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH },
+ #endif
+@@ -830,9 +1393,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+         "--ro-bind-try"_s, "/usr/local/lib32"_s, "/usr/local/lib32"_s,
+ #endif
+ 
++#if USE(SUMMIT)
++        "--ro-bind-try"_s, relocatedInstallPath(PKGLIBEXECDIR), relocatedInstallPath(PKGLIBEXECDIR),
++#else
          "--ro-bind-try"_s, ASCIILiteral { PKGLIBEXECDIR }, ASCIILiteral { PKGLIBEXECDIR },
++#endif
      };
  
 +#if USE(SUMMIT)
@@ -233525,7 +233788,19 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
      if (enableDebugPermissions()) {
          auto rrOutputDir = makeUTF8CString(FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s));
  
-@@ -872,6 +1453,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -852,7 +1447,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+ 
+     if (launchOptions.processType == ProcessLauncher::ProcessType::DBusProxy) {
+         sandboxArgs.appendList<UTF8CString>({
++#if USE(SUMMIT)
++            "--ro-bind"_s, dbusProxyExecutable(), dbusProxyExecutable(),
++#else
+             "--ro-bind"_s, ASCIILiteral { DBUS_PROXY_EXECUTABLE }, ASCIILiteral { DBUS_PROXY_EXECUTABLE },
++#endif
+             "--bind"_s, sandboxedUserRuntimeDirectory(), sandboxedUserRuntimeDirectory(),
+         });
+ 
+@@ -872,6 +1471,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
                  "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
              });
          }
@@ -233540,7 +233815,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  #endif
      }
  
-@@ -898,7 +1487,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -898,7 +1505,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      // The easiest method is for us to pretend to be a flatpak and if that
      // fails just blocking portals entirely as it just becomes a sandbox escape.
      GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
@@ -233554,7 +233829,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
      if (flatpakInfoFd != -1) {
          g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
          sandboxArgs.appendList<UTF8CString>({
-@@ -933,15 +1528,21 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -933,15 +1546,21 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          }
  
          bindDBusSession(sandboxArgs, dbusProxy, flatpakInfoFd != -1);
@@ -233576,7 +233851,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
  
  #if USE(ATSPI)
          auto accessibilityBusAddress = launchOptions.extraInitializationData.get("accessibilityBusAddress"_s);
-@@ -958,6 +1559,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -958,6 +1577,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc"_s);
@@ -233604,7 +233879,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
      }
  
  #if ENABLE(DEVELOPER_MODE)
-@@ -975,7 +1597,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -975,7 +1615,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      }
  #endif
  
@@ -233616,6 +233891,18 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd
      g_subprocess_launcher_take_fd(launcher, seccompFd, seccompFd);
      sandboxArgs.appendList<UTF8CString>({ "--seccomp"_s, makeUTF8CString(String::number(seccompFd)) });
  
+@@ -983,7 +1627,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+     g_subprocess_launcher_take_fd(launcher, bwrapFd, bwrapFd);
+ 
+     Vector<UTF8CString> bwrapArgs = {
++#if USE(SUMMIT)
++        bubblewrapExecutable(),
++#else
+         ASCIILiteral { BWRAP_EXECUTABLE },
++#endif
+         "--args"_s,
+         makeUTF8CString(String::number(bwrapFd)),
+         "--"_s,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.h b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.h
 index 9d505b89fddc839257d3f9a335d9cb5e1fdd3b07..9e2051532b3d743a965f50cb403594825e846538 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.h
@@ -233702,7 +233989,7 @@ index 712700e62fafc5cc14f44ada42953142a9da0acb..2ad30cfc5c33008639e53378742f5c88
      if (configureJSCForTesting)
          argv[i++] = const_cast<char*>("--configure-jsc-for-testing");
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
-index 3d4ddda5b5e7f5977de8a6f2564e3266043ebdcc..ec85298ce121f78eb125ca499311dd6e4bc8de34 100644
+index 3d4ddda5b5e7f5977de8a6f2564e3266043ebdcc..fc7d326b19058c5418cc75e72f934cd7959c9604 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
 @@ -126,6 +126,36 @@ std::optional<UTF8CString> XDGDBusProxy::accessibilityProxy(const char* baseDire
@@ -233742,7 +234029,19 @@ index 3d4ddda5b5e7f5977de8a6f2564e3266043ebdcc..ec85298ce121f78eb125ca499311dd6e
  static void waitUntilSyncedOrDie(GSubprocess* subprocess, int syncFd)
  {
      GRefPtr<GMainContext> context = adoptGRef(g_main_context_new());
-@@ -227,6 +257,10 @@ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
+@@ -193,7 +223,11 @@ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
+     // sandboxed process's application ID, and will break if it's missing.
+     int proxyFd = argumentsToFileDescriptor(proxyArgs, "dbus-proxy");
+     Vector<UTF8CString> args = {
++#if USE(SUMMIT)
++        dbusProxyExecutable(),
++#else
+         ASCIILiteral { DBUS_PROXY_EXECUTABLE },
++#endif
+         makeUTF8CString(makeString("--args="_s, proxyFd)),
+     };
+     auto argv = args.map([](auto& arg) {
+@@ -227,6 +261,10 @@ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
  #else
      UNUSED_PARAM(webProcessLaunchOptions);
  #endif

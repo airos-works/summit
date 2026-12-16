@@ -15,11 +15,11 @@ zoom, the engine's settings) and use one engine build per architecture.
 
 ## Systems
 
-| | Debian, Ubuntu | Fedora |
-|---|---|---|
-| Versions | Debian 13, Ubuntu 24.04 and later | Fedora 42 and later |
-| Architectures | amd64, arm64 | x86_64, aarch64 |
-| Packages | `.deb` | `.rpm` |
+| | Debian, Ubuntu | Fedora | Other distributions |
+|---|---|---|---|
+| Versions | Debian 13, Ubuntu 24.04 and later | Fedora 42 and later | glibc 2.39 and later (Arch, openSUSE Tumbleweed...) |
+| Architectures | amd64, arm64 | x86_64, aarch64 | x86_64, aarch64 |
+| Packages | `.deb` | `.rpm` | AppImage |
 
 Everything is built on Ubuntu 24.04 (the oldest of these systems) in a
 container, so what Summit links is never newer than any of them has.
@@ -42,6 +42,55 @@ The latest builds are on the [latest-linux release](https://github.com/airos-wor
 in the README and on the [download page of summitbrowser.works](https://summitbrowser.works/download/#linux),
 which CI updates after every Linux build (`.github/workflows/linux.yml`, "Update the
 website's download links").
+
+### AppImage (other distributions)
+
+For distributions without `.deb` or `.rpm` packages (Arch, openSUSE and the
+others), each build also makes an **AppImage** per architecture,
+`Summit-VERSION-x86_64.AppImage` and `Summit-VERSION-aarch64.AppImage`, on the
+same latest-linux release: one file with the engine and both interfaces
+(`summit` picks one as the packages' launcher does), started where it is:
+
+```sh
+chmod +x Summit-*-x86_64.AppImage && ./Summit-*-x86_64.AppImage
+```
+
+`tools/linux/appimage.sh` makes it after `package.sh`, from the same staged
+tree, with what the packages take from the distribution instead taken from
+Ubuntu 24.04's packages (unpacked for the architecture under
+`$SUMMIT_LINUX_ROOT/appimage`): GTK 4.14 and libadwaita 1.5 (with GTK's
+settings schemas, the Adwaita icons, gdk-pixbuf's loaders), Qt 6.4 with its
+Wayland and X11 plugins (`bin/qt.conf`), GStreamer 1.24 with the plugins
+Summit plays, captures and records with (VA-API, V4L2, VP8/VP9, AV1 with
+libaom, OpenH264 and FAAD2 for H.264 and AAC as Fedora has them, Opus, Vorbis,
+FLAC, MP3, PulseAudio, PipeWire, ALSA; not gst-libav, whose FFmpeg brings
+hundreds of libraries), bubblewrap and xdg-dbus-proxy, GIO's TLS module and
+shared-mime-info's database for systems without them. `AppRun`
+(`linux/data/AppRun`) points GStreamer, GTK and gdk-pixbuf at them.
+
+The system provides (the script's `HOST_LIBS`) glibc 2.39 or later and GCC
+14's libstdc++ (as Ubuntu 24.04), GLib 2.80 or later, the graphics drivers
+(Mesa's or NVIDIA's GL, EGL, GBM, Vulkan, VA-API), X11's and Wayland's client
+libraries, fontconfig, FreeType, HarfBuzz, D-Bus, the sound servers' client
+libraries and GnuTLS: what must match the system's drivers, servers and
+configuration. Mounting needs FUSE 3 (`fusermount3`); without it,
+`--appimage-extract-and-run`.
+
+The engine is built for `/opt/summit` and finds its processes, its injected
+bundle, the inspector and the sandbox's helpers below the folder it was loaded
+from instead when it runs from elsewhere (`WTF::relocatedInstallPath`,
+`Source/WTF/wtf/glib/Sandbox.cpp`); a copy of `/opt/summit` anywhere counts as
+installed for the testing switches (`GateSandboxSwitches`). Web pages run in
+the system's bubblewrap, or the AppImage's own, which needs unprivileged user
+namespaces; Ubuntu's AppArmor allows them only to programs with a profile
+(the `.deb` installs one), so on Ubuntu use the `.deb` (AppRun says so).
+
+The AppImage carries its update information
+(`gh-releases-zsync|airos-works|summit|latest-linux|Summit-*-ARCH.AppImage.zsync`,
+the `.zsync` files are on the release): AppImageUpdate and Gear Lever update
+it in place. Tested in Arch Linux and openSUSE Tumbleweed containers (both
+interfaces, headless cage, WebGL 2, HTTPS without the system's
+glib-networking, H.264, AAC, VP9, AV1 and Opus playable).
 
 ### Package repositories
 
@@ -1637,6 +1686,7 @@ tools/linux/run.sh tools/linux/build-engine.sh x86_64    # WPE WebKit with -DSUM
 tools/linux/run.sh tools/linux/build-app.sh x86_64       # summit-gnome and summit-kde
 tools/linux/build-sync.sh x86_64                         # private rclone helper, host Go 1.26+
 tools/linux/run.sh tools/linux/package.sh x86_64         # .deb and .rpm into $SUMMIT_LINUX_ROOT/packages
+tools/linux/run.sh tools/linux/appimage.sh x86_64        # the AppImage, from package.sh's staged tree
 ```
 
 or all of it with `tools/linux/ci-build.sh OUT_DIR [x86_64] [arm64]`, which CI

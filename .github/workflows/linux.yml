@@ -1,5 +1,6 @@
 # Builds Summit's Linux packages (.deb for Debian and Ubuntu, .rpm for
-# Fedora; x86_64 and arm64; the engine, and the GNOME and KDE interfaces) with
+# Fedora, an AppImage for other distributions; x86_64 and arm64; the engine,
+# and the GNOME and KDE interfaces) with
 # tools/linux/ci-build.sh, on every push to main as the air/OS build does, and
 # publishes them on main to the rolling "latest-linux" release with links in
 # the README (tools/linux/ci-publish.sh), signed: the .rpm packages, a signed

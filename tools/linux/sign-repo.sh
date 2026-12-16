@@ -98,7 +98,7 @@ gpg --batch --export "$FPR" > "$DIR/summit-browser.gpg"
 
 # SHA256SUMS of what latest-linux carries, signed with the release key.
 # (the files ci-publish.sh uploads).
-(cd "$DIR" && find . -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.xz' -o -name 'Packages*' \
+(cd "$DIR" && find . -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.zsync' -o -name '*.tar.xz' -o -name 'Packages*' \
     -o -name 'Release*' -o -name InRelease -o -name 'summit-browser.*' \) -printf '%f\n' | LC_ALL=C sort \
     | xargs -d '\n' sha256sum) > "$DIR/SHA256SUMS"
 commit="${GITHUB_SHA:-$(git -C "$(dirname "$0")" rev-parse HEAD 2>/dev/null || echo unknown)}"

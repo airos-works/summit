@@ -656,10 +656,10 @@ private:
 inline bool Tab::isTor() const { return fWindow->isTor(); }
 
 // Called first in main() (#486, #411's rule): Summit as the packages install
-// it (in /opt/summit) ignores the variables that turn the sandbox off
-// (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS, SUMMIT_NETWORK_SANDBOX=0) unless
-// it was started with --testing, which this takes out of argv. A copy run
-// from elsewhere (a build tree) keeps them. The same goes for every testing
+// it (in /opt/summit, also inside the AppImage) ignores the variables that
+// turn the sandbox off (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS,
+// SUMMIT_NETWORK_SANDBOX=0) unless it was started with --testing, which this
+// takes out of argv. A copy run from elsewhere (a build tree) keeps them. The same goes for every testing
 // switch src/core/TestingSwitches.h names.
 void GateSandboxSwitches(int& argc, char** argv);
 

@@ -1,0 +1,67 @@
+#!/bin/sh
+# Summit's AppImage (tools/linux/appimage.sh, @ARCH@, @VERSION@): starts Summit
+# from where the AppImage is mounted, with the libraries and plugins it
+# carries. Summit's engine finds its own processes there by itself.
+here=$(dirname "$(readlink -f "$0")")
+APPDIR=${APPDIR:-$here}
+export APPDIR
+summit="$APPDIR/opt/summit"
+
+# glibc 2.39 or later (Ubuntu 24.04's, where Summit is built): say so instead
+# of the loader's "version GLIBC_2.39 not found".
+glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc 2\.\([0-9]*\).*/\1/p')
+if [ -n "$glibc" ] && [ "$glibc" -lt 39 ]; then
+    echo "Summit needs glibc 2.39 or later; this system has 2.$glibc." >&2
+    exit 1
+fi
+
+# GStreamer: only the plugins carried here (the system's may be another
+# version), with a registry of their own.
+unset GST_PLUGIN_PATH GST_PLUGIN_PATH_1_0 GST_PLUGIN_SYSTEM_PATH GST_REGISTRY
+export GST_PLUGIN_SYSTEM_PATH_1_0="$summit/lib/gstreamer-1.0"
+export GST_PLUGIN_SCANNER_1_0="$summit/lib/gstreamer-1.0/gst-plugin-scanner"
+export GST_PLUGIN_SCANNER="$GST_PLUGIN_SCANNER_1_0"
+export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-$HOME/.cache}/summit/gstreamer-1.0/appimage-@ARCH@.bin"
+mkdir -p "${GST_REGISTRY_1_0%/*}"
+
+# GTK 4: its print backends, settings schemas and icon themes, and
+# gdk-pixbuf's image loaders (SVG icons), whose list names them by where
+# this AppImage is mounted: one list per mount, the lists of AppImages no
+# longer mounted removed.
+export GTK_PATH="$summit/lib/gtk-4.0"
+lists="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/summit}/summit-appimage"
+mkdir -p "$lists" 2>/dev/null
+mount=$(printf '%s' "$APPDIR" | cksum | cut -d' ' -f1)
+for old in "$lists"/loaders-*.cache; do
+    [ -e "$old" ] || continue
+    [ -d "$(sed -n 's/^# AppDir: //p' "$old")" ] || rm -f "$old"
+done
+pixbuf="$summit/lib/gdk-pixbuf-2.0/2.10.0"
+if { echo "# AppDir: $APPDIR"; sed "s|@LOADERS@|$pixbuf/loaders|" "$pixbuf/loaders.cache.in"; } > "$lists/loaders-$mount.cache.$$" 2>/dev/null \
+    && mv -f "$lists/loaders-$mount.cache.$$" "$lists/loaders-$mount.cache"; then
+    export GDK_PIXBUF_MODULE_FILE="$lists/loaders-$mount.cache"
+fi
+# (Last: shared-mime-info's database, for a system without one.)
+export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:$APPDIR/usr/share-fallback"
+
+# GIO's TLS module (glib-networking) for the system's GLib, when the system
+# has none: without it no HTTPS page loads.
+if [ -z "${GIO_EXTRA_MODULES:-}" ]; then
+    tls=
+    for dir in /usr/lib/@TRIPLE@/gio/modules /usr/lib64/gio/modules /usr/lib/gio/modules /usr/local/lib/gio/modules; do
+        for module in "$dir/libgiognutls.so" "$dir/libgioopenssl.so"; do
+            [ -e "$module" ] && tls=1
+        done
+    done
+    [ -n "$tls" ] || export GIO_EXTRA_MODULES="$summit/lib/gio/modules"
+fi
+
+# Web pages run in bubblewrap's sandbox: the system's bwrap, or the one
+# carried here, which needs unprivileged user namespaces.
+if [ ! -x /usr/bin/bwrap ] && ! "$summit/libexec/wpe-webkit-2.0/bwrap" --ro-bind / / --unshare-user --unshare-pid true 2>/dev/null; then
+    echo "Summit: this system does not let bubblewrap make the sandbox web pages run in (unprivileged user namespaces are off): install your distribution's bubblewrap package." >&2
+elif [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && [ ! -e /etc/apparmor.d/summit ]; then
+    echo "Summit: AppArmor keeps web pages from being sandboxed here (Ubuntu): install Summit's .deb package instead, which has its AppArmor profile." >&2
+fi
+
+exec "$summit/bin/summit" "$@"
