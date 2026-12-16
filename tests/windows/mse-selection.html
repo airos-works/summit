@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Summit Media Source selection and readiness checks</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script>
+function fixture(t) {
+    const v = document.createElement('video');
+    const source = new MediaSource();
+    const url = URL.createObjectURL(source);
+    t.add_cleanup(() => {
+        v.removeAttribute('src');
+        v.load();
+        URL.revokeObjectURL(url);
+    });
+    return { v, source, url };
+}
+
+async_test(t => {
+    const { v, source, url } = fixture(t);
+    const next = new MediaSource();
+    const replacement = URL.createObjectURL(next);
+    source.addEventListener('sourceopen', t.unreached_func('first selection survived replacement'));
+    v.addEventListener('error', t.unreached_func('replacement failed'));
+    next.addEventListener('sourceopen', t.step_func_done(() => {
+        assert_equals(source.readyState, 'closed');
+        assert_equals(next.readyState, 'open');
+        assert_equals(v.currentSrc, replacement);
+        assert_equals(next.sourceBuffers.item, undefined);
+        assert_equals(next.sourceBuffers[0], undefined);
+    }));
+    v.src = url;
+    URL.revokeObjectURL(url);
+    v.src = replacement;
+    URL.revokeObjectURL(replacement);
+}, 'Replacing the pending selection does not attach the cancelled source');
+
+async_test(t => {
+    const { v, source, url } = fixture(t);
+    source.addEventListener('sourceopen', t.unreached_func('reload used a revoked source'));
+    v.addEventListener('error', t.step_func_done(() => assert_equals(source.readyState, 'closed')));
+    v.src = url;
+    URL.revokeObjectURL(url);
+    v.load();
+}, 'Explicit reload discards a previous selection');
+
+async_test(t => {
+    const { v, source, url } = fixture(t);
+    const second = document.createElement('video');
+    let open = false, error = false;
+    function done() {
+        if (open && error)
+            t.done();
+    }
+    source.addEventListener('sourceopen', t.step_func(() => {
+        assert_equals(v.currentSrc, url);
+        open = true;
+        done();
+    }));
+    v.addEventListener('error', t.unreached_func('original selection failed'));
+    second.addEventListener('error', t.step_func(() => {
+        assert_not_equals(second.error, null);
+        error = true;
+        done();
+    }));
+    v.src = url;
+    URL.revokeObjectURL(url);
+    second.src = url;
+}, 'Only the selection that preceded revocation opens');
+
+// Use the same clip as mediasource-endofstream.html. Start listening
+// before appending because the buffer can already cover the whole movie
+// when the page calls endOfStream(). Preserve the observed event order.
+window.summitReadiness = [];
+promise_test(async t => {
+    const { v, source, url } = fixture(t);
+    const start = performance.now();
+    function record(name) {
+        window.summitReadiness.push([name, performance.now() - start, v.readyState]);
+    }
+    const opened = new EventWatcher(t, source, 'sourceopen').wait_for('sourceopen');
+    v.src = url;
+    await opened;
+    const buffer = source.addSourceBuffer('video/mp4; codecs="mp4a.40.2,avc1.4d400d"');
+    const response = await fetch('/media-source/mp4/test.mp4');
+    assert_true(response.ok);
+    const bytes = await response.arrayBuffer();
+    const ready = new Promise(resolve => {
+        v.addEventListener('canplaythrough', () => {
+            record('canplaythrough');
+            resolve();
+        }, { once: true });
+    });
+    const appended = new EventWatcher(t, buffer, 'updateend').wait_for('updateend');
+    buffer.appendBuffer(bytes);
+    await appended;
+    record('updateend');
+    await new Promise(resolve => t.step_timeout(resolve, 0));
+    record('endOfStream');
+    source.endOfStream();
+    await ready;
+    assert_equals(source.readyState, 'ended');
+    assert_equals(v.readyState, HTMLMediaElement.HAVE_ENOUGH_DATA);
+}, 'A complete clip reaches canplaythrough before or after endOfStream');
+</script>

@@ -240,6 +240,13 @@ public:
         if (!m_suspended)
             SummitTrack::enqueue(WTF::move(sample));
     }
+    bool waitingForFinalFrame(int64_t end, const FloatSize& naturalSize)
+    {
+        if (isSuspendedHaiku())
+            return false;
+        auto frame = lastPresentedFrame();
+        return m_queue.waitingForFinalFrame(end, hasFrameSinceFlush(), frame.pts, FloatSize(frame.size), naturalSize);
+    }
     void setSuspendedHaiku(bool suspended)
     {
         if (m_suspended.exchange(suspended) != suspended && suspended)

@@ -1165,15 +1165,6 @@ index 32e9daf0b9..602c2fd385 100644
 +#endif
      setNetworkState(MediaPlayer::NetworkState::Loading);
      m_dash->start(makeUTF8CString(source).legacyCStringPointer(), WallTime::now().secondsSinceEpoch().value(), MonotonicTime::now().secondsSinceEpoch().value());
-@@ -2533,4 +2679,8 @@ void MediaPlayerPrivateHaikuMSE::enqueueDashSample(unsigned track, const SummitM
-     if (!configuration || !sameDecoding(configuration->info, info)) {
-         configuration = HaikuTrackConfiguration::create(info);
-+#if USE(SUMMIT)
-+        if (!track)
-+            setInitialVideoSize(FloatSize(info.width, info.height));
-+#endif
-         MSE_TRACE("DASH configuration %s %ux%u %u Hz\n", info.codec.c_str(), info.width, info.height, info.sampleRate);
-     }
 @@ -2560,5 +2710,14 @@ void MediaPlayerPrivateHaikuMSE::dashChanged()
      if (m_dash->hasMetadata() && !m_dash->isStopped()) {
          ready = MediaPlayer::ReadyState::HaveMetadata;
@@ -1240,24 +1231,6 @@ index 32e9daf0b9..602c2fd385 100644
 +#endif
      updatePlaybackState();
  }
-@@ -2643,4 +2835,17 @@ FloatSize MediaPlayerPrivateHaikuMSE::naturalSize() const
- }
- 
-+#if USE(SUMMIT)
-+void MediaPlayerPrivateHaikuMSE::setInitialVideoSize(FloatSize size)
-+{
-+    // A player may query videoWidth at loadedmetadata, before submitting
-+    // samples. Subsequent resolution changes follow the presented frame.
-+    if (size.isEmpty() || !m_naturalSize.isEmpty())
-+        return;
-+    m_naturalSize = size;
-+    if (RefPtr player = m_player.get())
-+        player->sizeChanged();
-+}
-+#endif
-+
- bool MediaPlayerPrivateHaikuMSE::hasVideo() const
- {
 @@ -2680,4 +2885,12 @@ Ref<MediaTimePromise> MediaPlayerPrivateHaikuMSE::seekToTarget(const SeekTarget&
          previous->reject(PlatformMediaError::Cancelled);
      m_pendingSeek = target;
@@ -1518,15 +1491,6 @@ index 32e9daf0b9..602c2fd385 100644
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
          if (m_webmParser)
              m_webmParser->reset();
-@@ -3399,4 +3735,8 @@ void SourceBufferPrivateHaiku::didParseInitializationSegment(SummitMP4::InitSegm
-             track.width, track.height, track.sampleRate, track.channels, track.codecConfig.size());
-         if (track.kind == SummitMP4::TrackInfo::Kind::Video) {
-+#if USE(SUMMIT)
-+            if (RefPtr player = this->player())
-+                player->setInitialVideoSize(FloatSize(track.width, track.height));
-+#endif
-             segment.videoTracks.append({ MediaDescriptionHaiku::create(track), VideoTrackPrivateHaiku::create(track.id) });
-             if (!m_videoTrackID)
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
 index add6ea563c..2f714443a7 100644
 --- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
@@ -1546,14 +1510,6 @@ index add6ea563c..2f714443a7 100644
 +#endif
  class MediaSourcePrivateHaiku;
  class HaikuMSEVideoRenderer;
-@@ -199,4 +202,7 @@ public:
-     HaikuMSEVideoRenderer& videoRenderer();
-     HaikuMSEAudioRenderer& audioRenderer();
-+#if USE(SUMMIT)
-+    void setInitialVideoSize(FloatSize);
-+#endif
-     void updateDuration(const MediaTime&);
-     void notifyActiveSourceBuffersChanged();
 @@ -205,4 +211,7 @@ public:
      // Called on the main thread by the renderers.
      void videoFrameAvailable();

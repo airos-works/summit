@@ -732,6 +732,161 @@ first frame.
 python3 tests/windows/results.py /tmp/summit-results.jsonl local --play av1 --stream --seek
 ```
 
+#### Media Source tests (#603)
+
+Use the [WPT checkout at ad65e3da](https://github.com/web-platform-tests/wpt/tree/ad65e3da226065fbc12c9fe4f61bea408f5bbf1d).
+The [runner](../tests/windows/mse-wpt.py) checks the list of 70
+`media-source/` HTML documents used to test Windows 0.1.66.1. This
+sample excludes six other documents. Keep the checkout intact,
+including the media files and the WPT harness.
+
+```sh
+wpt=/path/to/wpt
+git -C "$wpt" rev-parse HEAD
+# ad65e3da226065fbc12c9fe4f61bea408f5bbf1d
+python3 tests/windows/mse-wpt.py "$wpt" >mse.jsonl
+```
+
+Open `http://10.0.2.2:18613/?run=win11` in a fresh Summit profile in
+QEMU. Use `127.0.0.1` on the host. Allow autoplay and keep the page
+in front until it displays the totals. Stop the server and check the
+last line for `"complete": true`. Add `--focus` to the server command
+to run 12 timing, track and API documents plus
+[four Summit checks](../tests/windows/mse-selection.html) for URL
+selection and readiness. They record the order, elapsed
+milliseconds and media ready state for the end-of-stream case.
+Use `--repeat-selection 170` on its own to run just the four checks
+in 170 new frames. Replacing and immediately revoking a URL can
+expose a lost event listener only after many loads.
+Each line includes the harness status and failed subtests for one
+document. A runner timeout means the harness did not report within
+20.4 seconds. It contributes zero checks to both counts. Even a passing setup
+check can be followed by a harness error.
+
+For a portable check of MP4 timing, track language, parser state
+across appends and reset, and a malformed edit list, use the same
+fixture and the patched engine source.
+
+```sh
+p=/path/to/WebKit/Source/WebCore/platform/graphics/haiku
+c++ -std=c++20 -I"$p" tests/EngineMP4TimelineTests.cpp \
+  "$p/FragmentedMP4ParserHaiku.cpp" -o /tmp/summit-mp4-test
+/tmp/summit-mp4-test "$wpt/media-source/mp4/test.mp4"
+```
+
+**Results on x64**
+
+| System and build | Passed / reported | Harness errors | WPT timeouts |
+| --- | ---: | ---: | ---: |
+| Windows 11 0.1.66.1 | 370 / 390 | 2 | 2 |
+| Windows 10 0.1.66.1 | 371 / 390 | 2 | 2 |
+| Windows 11 0.1.96.1 | 370 / 390 | 2 | 2 |
+| Windows 10 0.1.96.1 | 371 / 390 | 2 | 2 |
+| Windows 11 updated | 389 / 390 | 2 | 1 |
+| Windows 10 updated | 389 / 390 | 2 | 1 |
+| air/OS before | 352 / 390 | 2 | 2 |
+| air/OS updated | 372 / 390 | 2 | 2 |
+
+The Windows 0.1.96.1 measurements used the installed lab build.
+The updated tests used a copy with the rebuilt `WebKit2.dll`.
+No document hit the outer timeout. The 55 codec queries passed
+on Windows. The air/OS results also include failures for codec support,
+changes of type and a timeout when seeking during a pending seek.
+
+The shared fixes preserve a frame whose end rounds to the append
+window boundary, including frame 22 of the 24 fps test (0.958333 s
+instead of 0.791667 s). Very short frames no longer evict the sync
+sample just because their timestamps fall within one microsecond.
+Shrinking the duration below the playhead starts a seek. A network
+or decode error after metadata leaves the ended source attached
+until the element is cleared or reloaded.
+
+Assigning a Media Source URL to `src` now keeps the selected source
+and its listeners alive for that load if the script immediately
+revokes the URL. A native reference alone lost three `sourceopen`
+events in 90 repeats on Windows 11. With pending activity covering
+the selection task, Windows 10, Windows 11 and air/OS each passed all 680
+checks in 170 repeats. A new load cannot resolve the revoked URL.
+`SourceBufferList` still supports indexed access. Its getter is
+anonymous, so it no longer exposes an `item()` method.
+
+The Windows and air/OS MP4 parser applies the track edits before
+computing ranges and sequence offsets. In `mp4/test.mp4` video starts
+at 0.095 s and audio at zero. Removing data preserves coverage from
+overlapping, reordered frames. The parser supplies track kind and
+language and remembers an unfinished media segment so changes to
+`mode` or `timestampOffset` throw until parsing finishes or is reset.
+
+In the eight-microsecond `last-frame-dimensions` video, Windows 11
+could report `ended` with the initial 320-pixel picture. On air/OS,
+`videoWidth` could still be zero when the metadata was available.
+Both ports now use the track dimensions until the first picture and
+wait for the last queued picture and size notification before reporting
+the end. A dropped picture can delay the event by up to 500 ms.
+When the renderer needs a new size or has no picture yet, the limit
+is three seconds. One of the Windows 11 repeats took 545 ms from
+`play` to `ended`.
+
+Both Windows guests now pass the two last-frame checks. Both also
+passed all seven playback tests, all seven seek tests and five splice
+and refill cases. These checks allow dropped frames.
+
+Two Windows 10 repeats stalled 2.60 s and 1.62 s into a six-second
+progressive H.264 file. The installed version also timed out in a
+single-file test at 1.46 s. The local server logged two requests for
+that file during the single-file timeout. Two further single-file runs
+of the updated player fetched all seven ranges and finished in 6.30 s
+and 6.33 s. The installed player then finished in 6.38 s.
+
+We repeated the seven-clip runs after restarting the disposable
+Windows 10 VM with host writeback caching. The installed player
+dropped 183 and 241 of 360 frames in that file. The two updated
+runs dropped 77 and 180. All four reached the end. These results
+do not establish the cause of the stalls. See
+[video under load](#video-under-load-600) for more measurements.
+
+**Remaining results**
+
+- `mediasource-endofstream` can time out waiting for
+  `canplaythrough`. The listener is installed after `endOfStream()`.
+  In a Windows 11 trace the element already had enough data and
+  fired the event at 343 ms, before the call at 344 ms. The extra
+  test listens before appending. On air/OS it recorded
+  `canplaythrough` at 21 ms,
+  `updateend` at 22 ms and `endOfStream()` at 22 ms. The element
+  reported `HAVE_ENOUGH_DATA` at every step. On Windows 11, we also
+  saw the opposite order. The call came at 27 ms with metadata only,
+  and `canplaythrough` followed at 29 ms with enough data. In 170
+  repeats, the event preceded the call 14 times on each Windows guest and
+  every time on air/OS.
+- `mediasource-correct-frames` and its `after-reappend` variant
+  check a tone against the video. Both ports lack a Web Audio
+  source for this player. The analyser found no peak at a step
+  expecting 659.3 Hz. The reported −5.9 Hz comes from a bin index
+  of −1. A harness error here leaves the playback check inconclusive.
+
+**Checking the actual output**
+
+Use the [output page](../tests/windows/mse-output.html) to play the
+same tracks directly through the device. With the test server running,
+open `/mse-output.html?run=boxes` and press Play. Repeat with
+`/mse-output.html?run=again&reappend=1` to append the audio again
+after 2.5 seconds. Each second, one more box should turn white and
+the pitch should rise by one semitone, from 440 Hz to 659 Hz.
+The page reports the box count, media clock and frame timestamps,
+any gaps in the row of lights, and the dropped frame count. Capture
+the screen and audio independently to check the notes.
+
+In four runs at 100% display scale, covering both modes on Windows 10
+and 11, the canvas and virtual display showed all eight states in
+order. We sampled the screen every 180 ms and measured the dominant
+frequency in the middle of each state at the virtual audio device.
+The final tones were between 655 and 659 Hz. On Windows 10 after
+the reappend we measured 608 Hz during one interval that should have
+been 622 Hz. Sampling the display every 54 ms produced larger gaps
+and shorter recordings. These observations confirm audio output but
+leave the analyser and precise A/V sync unverified.
+
 #### Video under load (#600)
 
 A timing trace on Windows 10 found that 62 of 64 missing H.264 frames

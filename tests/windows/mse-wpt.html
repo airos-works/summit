@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Summit Media Source checks</title>
+<style>
+body { margin: 0; color: #182d43; background: #f0f3f5; font: 15px system-ui }
+p { padding: 6px; margin: 0 }
+iframe { background: white; border: none }
+</style>
+<p></p>
+<div></div>
+<script>
+const tests = TEST_URLS;
+const run = new URLSearchParams(location.search).get("run") || "test";
+const label = document.querySelector("p");
+const host = document.querySelector("div");
+let index = 0, passed = 0, total = 0, harnessErrors = 0;
+
+async function save(data) {
+    const response = await fetch("/submit", {
+        method: "POST", body: JSON.stringify({ run, index, url: tests[index], ...data })
+    });
+    if (!response.ok)
+        throw new Error("Could not save result for document " + index);
+}
+
+function check(url) {
+    return new Promise(resolve => {
+        const frame = document.createElement("iframe");
+        function finish(data) {
+            window.removeEventListener("message", report);
+            clearTimeout(expiry);
+            resolve(data);
+        }
+        function report(event) {
+            if (event.source === frame.contentWindow && event.origin === location.origin
+                && event.data?.summitDone === true)
+                finish(event.data);
+        }
+        window.addEventListener("message", report);
+        // Fallback from the original run if the WPT harness never reports.
+        const expiry = setTimeout(() => finish({
+            status: 2, total: 0, failed: [], message: "runner timeout"
+        }), 20400);
+        frame.width = 800;
+        frame.height = 600;
+        frame.src = url;
+        host.replaceChildren(frame);
+        frame.focus();
+    });
+}
+
+async function start() {
+    for (const url of tests) {
+        label.textContent = run + " " + (index + 1) + " / " + tests.length + " · " + url;
+        const result = await check(url);
+        await save(result);
+        total += result.total;
+        passed += result.total - result.failed.length;
+        if (result.status !== 0)
+            ++harnessErrors;
+        ++index;
+    }
+    host.replaceChildren();
+    await save({ complete: true, passed, total, harnessErrors });
+    label.textContent = passed + " / " + total + " reported checks passed · "
+        + harnessErrors + " documents with harness errors or timeouts";
+}
+
+start().catch(error => label.textContent = String(error));
+</script>

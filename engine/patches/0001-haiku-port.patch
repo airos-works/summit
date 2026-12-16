@@ -14848,7 +14848,7 @@ index 250483772142c2797a4f3c62ea03ed2438963777..c539e8cd87bd8465704426ee9e76c3a4
      std::unique_ptr<MediaRecorderPrivate> result;
  #endif
 diff --git a/Source/WebCore/Modules/mediasource/MediaSource.cpp b/Source/WebCore/Modules/mediasource/MediaSource.cpp
-index 4965dc2e4a8bf57a821a9737775cf1437cae51f9..69259a524caa197b9e26f745aab6a5b533fb4a9e 100644
+index 4965dc2e4a8bf57a821a9737775cf1437cae51f9..426f51772805a871c0ea12692742f2a55192b846 100644
 --- a/Source/WebCore/Modules/mediasource/MediaSource.cpp
 +++ b/Source/WebCore/Modules/mediasource/MediaSource.cpp
 @@ -418,7 +418,8 @@ ExceptionOr<void> MediaSource::clearLiveSeekableRange()
@@ -14861,7 +14861,29 @@ index 4965dc2e4a8bf57a821a9737775cf1437cae51f9..69259a524caa197b9e26f745aab6a5b5
  }
  
  void MediaSource::monitorSourceBuffers()
-@@ -579,6 +580,10 @@ void MediaSource::setReadyState(ReadyState state)
+@@ -562,7 +563,21 @@ ExceptionOr<void> MediaSource::setDurationInternal(const MediaTime& newDuration)
+ 
+     // 5. Update duration to new duration.
+     // 6. Update the media duration to new duration and run the HTMLMediaElement duration change algorithm.
++#if USE(SUMMIT)
++    // The player may clamp currentTime to the new duration immediately.
++    // Capture the old position so that shrinking the timeline still seeks,
++    // even if the player posts its duration notification asynchronously.
++    auto previousTime = currentTime();
++#endif
+     protect(m_private)->durationChanged(duration);
++#if USE(SUMMIT)
++    if (previousTime.isValid() && previousTime > duration) {
++        ensureWeakOnHTMLMediaElementContext([duration](auto& element) {
++            if (element.durationMediaTime() == duration && element.currentMediaTime() >= duration)
++                element.setCurrentTime(duration);
++        });
++    }
++#endif
+ 
+     // Changing the duration may affect the buffered range.
+     updateBufferedIfNeeded(true);
+@@ -579,6 +594,10 @@ void MediaSource::setReadyState(ReadyState state)
      if (oldState == state)
          return;
  
@@ -14872,7 +14894,7 @@ index 4965dc2e4a8bf57a821a9737775cf1437cae51f9..69259a524caa197b9e26f745aab6a5b5
      if (RefPtr msp = m_private)
          msp->setReadyState(state);
  
-@@ -618,15 +623,57 @@ void MediaSource::streamEndedWithError(std::optional<EndOfStreamError> error)
+@@ -618,15 +637,57 @@ void MediaSource::streamEndedWithError(std::optional<EndOfStreamError> error)
      if (isClosed())
          return;
  
@@ -14927,17 +14949,17 @@ index 4965dc2e4a8bf57a821a9737775cf1437cae51f9..69259a524caa197b9e26f745aab6a5b5
      setReadyState(ReadyState::Ended);
 +    completeEndOfStream(error);
 +}
- 
--    // 3.
++
 +void MediaSource::completeEndOfStream(std::optional<EndOfStreamError> error)
 +{
 +    Ref msp = *m_private;
-+
+ 
+-    // 3.
 +    // 3. Complete the end-of-stream algorithm after any container finalization.
      if (!error) {
          // ↳ If error is not set, is null, or is an empty string
          // 1. Run the duration change algorithm with new duration set to the highest end time reported by
-@@ -785,6 +832,13 @@ ExceptionOr<void> MediaSource::removeSourceBuffer(SourceBuffer& buffer)
+@@ -785,6 +846,13 @@ ExceptionOr<void> MediaSource::removeSourceBuffer(SourceBuffer& buffer)
      // 12. Destroy all resources for sourceBuffer.
      buffer.removedFromMediaSource();
  
@@ -14951,7 +14973,7 @@ index 4965dc2e4a8bf57a821a9737775cf1437cae51f9..69259a524caa197b9e26f745aab6a5b5
      return { };
  }
  
-@@ -1041,6 +1095,11 @@ bool MediaSource::isEnded() const
+@@ -1041,6 +1109,11 @@ bool MediaSource::isEnded() const
      return readyState() == ReadyState::Ended;
  }
  
@@ -14963,7 +14985,7 @@ index 4965dc2e4a8bf57a821a9737775cf1437cae51f9..69259a524caa197b9e26f745aab6a5b5
  void MediaSource::elementIsShuttingDown()
  {
      ALWAYS_LOG(LOGIDENTIFIER);
-@@ -1231,8 +1290,10 @@ void MediaSource::onReadyStateChange(ReadyState oldState, ReadyState newState)
+@@ -1231,8 +1304,10 @@ void MediaSource::onReadyStateChange(ReadyState oldState, ReadyState newState)
          // We need to force the recalculation of the buffered range as its value depends
          // on the readyState.
          // https://w3c.github.io/media-source/#htmlmediaelement-extensions-buffered
@@ -15076,7 +15098,7 @@ index 4c52f6e72f26f56610c5439a95446d2a60531900..cd11b0d0fb08469505afecf80508f020
      PlatformTimeRanges buffered() const final;
      PlatformTimeRanges seekable() const final;
 diff --git a/Source/WebCore/Modules/mediasource/SourceBuffer.cpp b/Source/WebCore/Modules/mediasource/SourceBuffer.cpp
-index 0fdaf1a1242f2cdb16a2154bb15f8edcaff552d6..6d06087ddcf5007efab97d7ad7a398c9fd9d8cbe 100644
+index 0fdaf1a1242f2cdb16a2154bb15f8edcaff552d6..15171d1cd23e65b76758d335c720334a3e1b2f0d 100644
 --- a/Source/WebCore/Modules/mediasource/SourceBuffer.cpp
 +++ b/Source/WebCore/Modules/mediasource/SourceBuffer.cpp
 @@ -255,6 +255,7 @@ ExceptionOr<void> SourceBuffer::setTimestampOffset(double offset)
@@ -15087,6 +15109,16 @@ index 0fdaf1a1242f2cdb16a2154bb15f8edcaff552d6..6d06087ddcf5007efab97d7ad7a398c9
  
      m_private->resetTimestampOffsetInTrackBuffers();
  
+@@ -679,6 +680,9 @@ void SourceBuffer::sourceBufferPrivateAppendComplete(MediaPromise::Result&& resu
+     // sourceBufferPrivateDidReceiveSample below.
+ 
+     // 7. Need more data: Return control to the calling algorithm.
++#if USE(SUMMIT)
++    m_appendState = m_private->isParsingMediaSegment() ? ParsingMediaSegment : WaitingForSegment;
++#endif
+ 
+     // NOTE: return to Section 3.5.5
+     // 2.If the segment parser loop algorithm in the previous step was aborted, then abort this algorithm.
 diff --git a/Source/WebCore/Modules/mediasource/SourceBuffer.h b/Source/WebCore/Modules/mediasource/SourceBuffer.h
 index a04ed5c130a331fd13d39ed966874d5a9c78d87a..f62d8193c55e84c801c2023fdb566d54302e234d 100644
 --- a/Source/WebCore/Modules/mediasource/SourceBuffer.h
@@ -15100,6 +15132,22 @@ index a04ed5c130a331fd13d39ed966874d5a9c78d87a..f62d8193c55e84c801c2023fdb566d54
      bool receivedFirstInitializationSegment() const { return m_receivedFirstInitializationSegment; }
  
  #if !RELEASE_LOG_DISABLED
+diff --git a/Source/WebCore/Modules/mediasource/SourceBufferList.idl b/Source/WebCore/Modules/mediasource/SourceBufferList.idl
+index 92406212107f06cef9d702fc788d9a9913d2c84c..45aaa9aa403b2fb08c83180676e269f75cf62cdc 100644
+--- a/Source/WebCore/Modules/mediasource/SourceBufferList.idl
++++ b/Source/WebCore/Modules/mediasource/SourceBufferList.idl
+@@ -36,7 +36,11 @@
+     Exposed=Window
+ ] interface SourceBufferList : EventTarget {
+     readonly attribute unsigned long length;
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    getter SourceBuffer? (unsigned long index);
++#else
+     getter SourceBuffer? item(unsigned long index);
++#endif
+ 
+     attribute EventHandler onaddsourcebuffer;
+     attribute EventHandler onremovesourcebuffer;
 diff --git a/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp b/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp
 index 97dd11bf0f75b3e26a1c6f6c6909bbf63b91689b..4917b55365f3bd001f27b2ca2be5ef7c8d6fbc14 100644
 --- a/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp
@@ -37767,7 +37815,7 @@ index a089d29e2ff12ffb2330451fe2f9300bf478a166..3e2a5e9a09bf30bde1cb91dac91e9e8b
  }
  
 diff --git a/Source/WebCore/html/HTMLMediaElement.cpp b/Source/WebCore/html/HTMLMediaElement.cpp
-index b196ede809b792f8e969ac07d92e782223e2ddf8..e6e22f0a6067b666e0cbcbdf96c790203ba75b81 100644
+index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539de413feb1 100644
 --- a/Source/WebCore/html/HTMLMediaElement.cpp
 +++ b/Source/WebCore/html/HTMLMediaElement.cpp
 @@ -26,6 +26,9 @@
@@ -37840,7 +37888,64 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..e6e22f0a6067b666e0cbcbdf96c79020
      MediaEngineSupportParameters parameters {
          .type = ContentType(mimeType),
          .supportsLimitedMatroska = limitedMatroskaSupportEnabled(),
-@@ -3822,7 +3862,15 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
+@@ -1924,7 +1964,28 @@ void HTMLMediaElement::selectMediaResource()
+ 
+ void HTMLMediaElement::queueSelectMediaResourceTask()
+ {
+-    queueCancellableTaskKeepingObjectAlive(*this, TaskSource::MediaElement, m_resourceSelectionTaskCancellationGroup, [](auto& element) {
++#if USE(SUMMIT) && ENABLE(MEDIA_SOURCE)
++    // A script may revoke an object URL immediately after setting src.
++    // Keep the source and its JS listeners alive until this cancellable
++    // task attaches it. Revocation removes the registry's pending activity
++    // and prevents new selections from resolving the same URL.
++    RefPtr<ActiveDOMObject::PendingActivity<MediaSource>> selectedSource;
++    AtomString selectedURL;
++    if (!m_mediaProvider && !m_remotePlaybackConfiguration) {
++        auto& src = attributeWithoutSynchronization(srcAttr);
++        if (src.startsWith("blob:"_s)) {
++            if (RefPtr source = MediaSource::lookup(src)) {
++                selectedSource = source->makePendingActivity(*source);
++                selectedURL = src;
++            }
++        }
++    }
++#endif
++    queueCancellableTaskKeepingObjectAlive(*this, TaskSource::MediaElement, m_resourceSelectionTaskCancellationGroup, [
++#if USE(SUMMIT) && ENABLE(MEDIA_SOURCE)
++        selectedSource = WTF::move(selectedSource), selectedURL = WTF::move(selectedURL), documentID = document().identifier()
++#endif
++    ](auto& element) {
+         HTMLMEDIAELEMENT_RELEASE_LOG_WITH_THIS(&element, SelectMediaResourceLambdaTaskFired);
+         // 5. If the media element’s blocked-on-parser flag is false, then populate the list of pending text tracks.
+         // HTMLMediaElement::textTracksAreReady will need "... the text tracks whose mode was not in the
+@@ -2060,6 +2121,11 @@ void HTMLMediaElement::queueSelectMediaResourceTask()
+             // No type or key system information is available when the url comes
+             // from the 'src' attribute so MediaPlayer
+             // will have to pick a media engine based on the file extension.
++#if USE(SUMMIT) && ENABLE(MEDIA_SOURCE)
++            if (selectedSource && selectedURL == absoluteURL.string() && documentID == element.document().identifier()
++                && !element.m_remotePlaybackConfiguration && !element.m_mediaSource)
++                element.m_mediaSource = MediaSourceInterfaceMainThread::create(Ref { selectedSource->object() });
++#endif
+             ContentType contentType;
+             element.loadResource(absoluteURL, contentType);
+             HTMLMEDIAELEMENT_RELEASE_LOG_WITH_THIS(&element, SelectMediaResourceUsingSrcAttributeUrl);
+@@ -3191,7 +3257,13 @@ void HTMLMediaElement::mediaLoadingFailedFatally(MediaPlayer::NetworkState error
+         ASSERT_NOT_REACHED();
+ 
+ #if ENABLE(MEDIA_SOURCE)
+-    detachMediaSource();
++#if USE(SUMMIT)
++    // endOfStream("decode" or "network") after metadata leaves the
++    // element idle, with an error. Keep the ended source and its buffers
++    // attached until the element is actually emptied or reloaded.
++    if (!m_mediaSource || !m_mediaSource->isEnded())
++#endif
++        detachMediaSource();
+ #endif
+ 
+     // 3 - Set the element's networkState attribute to the NETWORK_IDLE value.
+@@ -3822,7 +3894,15 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
      // 4. If the media data is CORS-same-origin and not mixed content, run the following steps:
      //   4.1. Let initDataType be the string representing the Initialization Data Type of the Initialization Data.
      //   4.2. Let initData be the Initialization Data.
@@ -37857,7 +37962,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..e6e22f0a6067b666e0cbcbdf96c79020
  
      // 5. Queue a task to create an event named encrypted that does not bubble and is not cancellable using the
      //    MediaEncryptedEvent interface with its type attribute set to encrypted and its isTrusted attribute
-@@ -3832,7 +3880,7 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
+@@ -3832,7 +3912,7 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
      //      initData = initData
      auto initializer = MediaEncryptedEvent::Init {
          { false, false, false },
@@ -37866,7 +37971,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..e6e22f0a6067b666e0cbcbdf96c79020
          WTF::move(initData)
      };
      scheduleEvent(MediaEncryptedEvent::create(eventNames().encryptedEvent, WTF::move(initializer), Event::IsTrusted::Yes));
-@@ -6450,7 +6498,7 @@ void HTMLMediaElement::handlePlaybackPositionChanged()
+@@ -6450,7 +6530,7 @@ void HTMLMediaElement::handlePlaybackPositionChanged()
      bool canReachEnd = true;
  #if ENABLE(MEDIA_SOURCE)
      if (m_mediaSource)
@@ -37875,7 +37980,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..e6e22f0a6067b666e0cbcbdf96c79020
  #endif
  
      // When the current playback position reaches the end of the media resource then the user agent must follow these steps:
-@@ -6946,8 +6994,17 @@ bool HTMLMediaElement::endedPlayback() const
+@@ -6946,8 +7026,17 @@ bool HTMLMediaElement::endedPlayback() const
      // of playback is forwards, Either the media element does not have a loop attribute specified,
      // or the media element has a current media controller.
      MediaTime now = currentMediaTime();
@@ -37894,7 +37999,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..e6e22f0a6067b666e0cbcbdf96c79020
  
      // or the current playback position is the earliest possible position and the direction
      // of playback is backwards
-@@ -9166,7 +9223,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
+@@ -9166,7 +9255,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
  
  HTMLMediaElement::SleepType HTMLMediaElement::shouldDisableSleep() const
  {
@@ -57037,7 +57142,7 @@ index 288b830b043d386ba270ec96b66653423da41ae2..f596de99ae79858f3eae46c93bf01348
      // Take ownership of the memory for process memory accounting purposes.
      WEBCORE_EXPORT void takeOwnershipOfMemory(MemoryLedger) const;
 diff --git a/Source/WebCore/platform/graphics/SourceBufferPrivate.cpp b/Source/WebCore/platform/graphics/SourceBufferPrivate.cpp
-index 678be9d658c2e86861ec03dc9cdd3e04db857053..7ec876d0d583a7eedf35a61f9f82323c4b951121 100644
+index 678be9d658c2e86861ec03dc9cdd3e04db857053..a36df8bb36a7277ac4b7d03a88e2722a884d7d04 100644
 --- a/Source/WebCore/platform/graphics/SourceBufferPrivate.cpp
 +++ b/Source/WebCore/platform/graphics/SourceBufferPrivate.cpp
 @@ -108,7 +108,7 @@ MediaTime SourceBufferPrivate::mediaSourceDuration() const
@@ -57217,16 +57322,46 @@ index 678be9d658c2e86861ec03dc9cdd3e04db857053..7ec876d0d583a7eedf35a61f9f82323c
              if (!trackBuffer.roundedTimestampOffset().isValid())
                  trackBuffer.setRoundedTimestampOffset(timestampOffset);
              if (presentationTimestamp.isValid() && presentationTimestamp.timeScale() != trackBuffer.lastFrameTimescale()) {
-@@ -1351,7 +1406,7 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
+@@ -1351,8 +1406,17 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
          // 1.9 If frame end timestamp is greater than appendWindowEnd, then set the need random access
          // point flag to true, drop the coded frame, and jump to the top of the loop to start processing
          // the next coded frame.
 -        auto [appendWindowStart, appendWindowEnd] = appendWindow();
+-        if (presentationTimestamp.isInvalid() || presentationTimestamp < appendWindowStart || frameEndTimestamp > appendWindowEnd) {
 +        auto [appendWindowStart, appendWindowEnd] = m_appendSettings.window;
-         if (presentationTimestamp.isInvalid() || presentationTimestamp < appendWindowStart || frameEndTimestamp > appendWindowEnd) {
++        bool pastWindowEnd = frameEndTimestamp > appendWindowEnd;
++#if USE(SUMMIT)
++        // Script can construct the boundary by adding the two frame times
++        // as doubles. Rounding the rational sum instead can put the same
++        // frame one ULP past it (e.g. 22/24 + 1/24). Keep the exact time
++        // for buffering and accept equality in either representation.
++        if (pastWindowEnd && presentationTimestamp.toDouble() + frameDuration.toDouble() == appendWindowEnd.toDouble())
++            pastWindowEnd = false;
++#endif
++        if (presentationTimestamp.isInvalid() || presentationTimestamp < appendWindowStart || pastWindowEnd) {
              // 1.8 Note.
              // Some implementations MAY choose to collect some of these coded frames with presentation
-@@ -1547,6 +1602,17 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
+             // timestamp less than appendWindowStart and use them to generate a splice at the first coded
+@@ -1461,8 +1525,17 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
+             MediaTime lowerPresentationTime = sample->presentationTime() - microsecond;
+             MediaTime upperPresentationTime = sample->presentationTime() + microsecond;
+             auto presentationRange = trackBuffer.samples().presentationOrder().findSamplesBetweenPresentationTimes(lowerPresentationTime, upperPresentationTime);
+-            for (auto it = presentationRange.first; it != presentationRange.second; ++it)
++            for (auto it = presentationRange.first; it != presentationRange.second; ++it) {
++#if USE(SUMMIT)
++                // At sub-microsecond frame rates the rounding tolerance
++                // spans multiple distinct frames. Keep their sync sample
++                // and only replace an actual timestamp collision here.
++                if ((frameDuration <= microsecond || it->second->duration() <= microsecond)
++                    && it->second->presentationTime() != sample->presentationTime())
++                    continue;
++#endif
+                 erasedSamples.addSample(it->second.copyRef());
++            }
+         }
+ 
+         // 1.14 Remove existing coded frames in track buffer:
+@@ -1547,6 +1620,17 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
  
                  MediaTime highestBufferedTime = trackBuffer.maximumBufferedTime();
                  MediaTime eraseBeginTime = trackBuffer.highestPresentationTimestamp();
@@ -57244,7 +57379,7 @@ index 678be9d658c2e86861ec03dc9cdd3e04db857053..7ec876d0d583a7eedf35a61f9f82323c
                  MediaTime eraseEndTime = frameEndTimestamp - contiguousFrameTolerance;
  
                  // If the incoming sample is the **presentation tail for this track** AND a
-@@ -1671,8 +1737,10 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
+@@ -1671,8 +1755,10 @@ bool SourceBufferPrivate::processMediaSample(SourceBufferPrivateClient& client,
  
          // 1.21 If generate timestamps flag equals true, then set timestampOffset equal to frame end timestamp.
          if (m_shouldGenerateTimestamps) {
@@ -57258,19 +57393,22 @@ index 678be9d658c2e86861ec03dc9cdd3e04db857053..7ec876d0d583a7eedf35a61f9f82323c
          break;
      } while (true);
 diff --git a/Source/WebCore/platform/graphics/SourceBufferPrivate.h b/Source/WebCore/platform/graphics/SourceBufferPrivate.h
-index 5c63d813aed5a8dcce0112a3dd1a58ba16e94c1b..1ed74a2826918433b0856b7a5eeaddf4c679d496 100644
+index 5c63d813aed5a8dcce0112a3dd1a58ba16e94c1b..78c0ff6003685c34b4c47adad816e0a18f3c0363 100644
 --- a/Source/WebCore/platform/graphics/SourceBufferPrivate.h
 +++ b/Source/WebCore/platform/graphics/SourceBufferPrivate.h
-@@ -89,6 +89,8 @@ public:
+@@ -89,6 +89,11 @@ public:
      void setActive(bool);
  
      Ref<MediaPromise> append(Ref<SharedBuffer>&&);
 +    virtual bool requiresParserFlush() const { return false; }
 +    Ref<MediaPromise> finishParsing();
++#if USE(SUMMIT)
++    bool isParsingMediaSegment() const { return m_parsingMediaSegment; }
++#endif
  
      NODELETE void abort();
      // Overrides must call the base class.
-@@ -113,6 +115,7 @@ public:
+@@ -113,6 +118,7 @@ public:
      WEBCORE_EXPORT virtual size_t platformEvictionThreshold() const;
      NODELETE WEBCORE_EXPORT uint64_t contentSize() const;
      void resetTimestampOffsetInTrackBuffers();
@@ -57278,9 +57416,13 @@ index 5c63d813aed5a8dcce0112a3dd1a58ba16e94c1b..1ed74a2826918433b0856b7a5eeaddf4
      virtual void startChangingType();
      NODELETE void setTimestampOffset(const MediaTime&);
      NODELETE WEBCORE_EXPORT MediaTime timestampOffset() const;
-@@ -195,8 +198,11 @@ protected:
+@@ -194,9 +200,15 @@ protected:
+     WEBCORE_EXPORT void didUpdateFormatDescriptionForTrackId(Ref<TrackInfo>&&, uint64_t);
      WEBCORE_EXPORT void didReceiveSample(Ref<MediaSample>&&);
  
++#if USE(SUMMIT)
++    void setParsingMediaSegment(bool parsing) { m_parsingMediaSegment = parsing; }
++#endif
      virtual Ref<MediaPromise> appendInternal(Ref<SharedBuffer>&&) = 0;
 +    virtual Ref<MediaPromise> finishParsingInternal() { return MediaPromise::createAndResolve(); }
      virtual void resetParserStateInternal() = 0;
@@ -57290,7 +57432,7 @@ index 5c63d813aed5a8dcce0112a3dd1a58ba16e94c1b..1ed74a2826918433b0856b7a5eeaddf4
      virtual void enqueueSample(Ref<MediaSample>&&, TrackID) { }
      virtual void allSamplesInTrackEnqueued(TrackID) { }
      virtual bool isReadyForMoreSamples(TrackID) { return false; }
-@@ -232,6 +238,7 @@ protected:
+@@ -232,6 +244,7 @@ protected:
  
      mutable Lock m_lock;
      MediaTime m_timestampOffset WTF_GUARDED_BY_LOCK(m_lock);
@@ -57298,7 +57440,7 @@ index 5c63d813aed5a8dcce0112a3dd1a58ba16e94c1b..1ed74a2826918433b0856b7a5eeaddf4
      std::atomic<size_t> m_maximumBufferSize { 0 };
  
  #if ASSERT_ENABLED
-@@ -239,6 +246,15 @@ protected:
+@@ -239,6 +252,15 @@ protected:
  #endif
  
  private:
@@ -57314,6 +57456,18 @@ index 5c63d813aed5a8dcce0112a3dd1a58ba16e94c1b..1ed74a2826918433b0856b7a5eeaddf4
      MediaTime minimumBufferedTime() const;
      MediaTime maximumBufferedTime() const;
      Ref<MediaPromise> updateBuffered();
+@@ -280,6 +302,11 @@ private:
+     bool m_shouldGenerateTimestamps WTF_GUARDED_BY_CAPABILITY(m_dispatcher.get()) { false };
+     bool m_receivedFirstInitializationSegment WTF_GUARDED_BY_CAPABILITY(m_dispatcher.get()) { false };
+     bool m_pendingInitializationSegmentForChangeType WTF_GUARDED_BY_CAPABILITY(m_dispatcher.get()) { false };
++#if USE(SUMMIT)
++    // The parser queue publishes this state before the append promise
++    // resolves. A successful append can still leave a partial segment.
++    std::atomic<bool> m_parsingMediaSegment { false };
++#endif
+     std::atomic<size_t> m_abortCount { 0 };
+ 
+     void processPendingMediaSamples();
 diff --git a/Source/WebCore/platform/graphics/SystemFontDatabase.h b/Source/WebCore/platform/graphics/SystemFontDatabase.h
 index a076e8452c1444c1fca73332288cb9e691c467c9..7272068de3be832e374b1d3abe44c833add2c2a7 100644
 --- a/Source/WebCore/platform/graphics/SystemFontDatabase.h
@@ -57332,7 +57486,7 @@ index a076e8452c1444c1fca73332288cb9e691c467c9..7272068de3be832e374b1d3abe44c833
      void invalidate();
  
 diff --git a/Source/WebCore/platform/graphics/TrackBuffer.cpp b/Source/WebCore/platform/graphics/TrackBuffer.cpp
-index 91ab745e9f8c8cc3729d1fd767d159858602dab8..33a046f01458300dc5e618cb5c157345afa0b841 100644
+index 91ab745e9f8c8cc3729d1fd767d159858602dab8..8a162b011cf3b8124a6fd6a9b179648ff0bce789 100644
 --- a/Source/WebCore/platform/graphics/TrackBuffer.cpp
 +++ b/Source/WebCore/platform/graphics/TrackBuffer.cpp
 @@ -267,7 +267,7 @@ void TrackBuffer::updateMinimumUpcomingPresentationTime()
@@ -57366,6 +57520,28 @@ index 91ab745e9f8c8cc3729d1fd767d159858602dab8..33a046f01458300dc5e618cb5c157345
      if (reverseLastSyncSampleIter == m_samples.decodeOrder().rend())
          return false;
  
+@@ -447,6 +460,21 @@ PlatformTimeRanges TrackBuffer::removeSamples(const DecodeOrderSampleMap::MapTyp
+         else {
+             Ref previousSample = startIterator->second.get();
+             auto previousEnd = previousSample->presentationTime() + previousSample->duration();
++#if USE(SUMMIT)
++            // A reordered video frame can start before its neighbour but
++            // finish later. Do not erase that retained coverage as padding.
++            // Bound the lookup by the same reorder window used when
++            // selecting the first frame of a multi-track sequence.
++            if (previousEnd < erasedStart && description() && description()->isVideo()) {
++                constexpr unsigned maxReorderWindow = 16;
++                auto previous = startIterator;
++                for (unsigned i = 0; i < maxReorderWindow && ++previous != m_samples.presentationOrder().rend(); ++i) {
++                    previousEnd = std::max(previousEnd, previous->second->presentationEndTime());
++                    if (previousEnd >= erasedStart)
++                        break;
++                }
++            }
++#endif
+             if (previousEnd < erasedStart)
+                 additionalErasedRanges.add(previousEnd, erasedStart);
+             else if (previousEnd > erasedStart)
 diff --git a/Source/WebCore/platform/graphics/TrackBuffer.h b/Source/WebCore/platform/graphics/TrackBuffer.h
 index e76817a2d9124ee5e177ff676f3cdeef513f7c76..ba5feca9430e15eb3dcb2f07bf99a5c7fab22113 100644
 --- a/Source/WebCore/platform/graphics/TrackBuffer.h
@@ -69250,10 +69426,10 @@ index 0000000000000000000000000000000000000000..68601af34a5c5fc996b10167fe54fd62
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp b/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5ff8fd9d1
+index 0000000000000000000000000000000000000000..a926c13a5f14bd7932d6c4dffd2b5ead34e44576
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp
-@@ -0,0 +1,937 @@
+@@ -0,0 +1,1007 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -69483,8 +69659,19 @@ index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5
 +    return true;
 +}
 +
++bool Parser::isParsingMediaSegment() const
++{
++    if (m_pendingMoofOffset != UINT64_MAX || m_seenSegmentType)
++        return true;
++    if (m_parseOffset > m_buffer.size() || m_buffer.size() - m_parseOffset < 8)
++        return false;
++    const auto* type = reinterpret_cast<const char*>(m_buffer.data() + m_parseOffset + 4);
++    return isType(type, "moof") || isType(type, "styp");
++}
++
 +void Parser::reset()
 +{
++    m_seenSegmentType = false;
 +    m_buffer.clear();
 +    m_bufferOffset = 0;
 +    m_parseOffset = 0;
@@ -69512,7 +69699,12 @@ index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5
 +{
 +    if (isType(type, "moov"))
 +        return parseMovie(payload, size_t(size));
++    if (isType(type, "styp")) {
++        m_seenSegmentType = true;
++        return true;
++    }
 +    if (isType(type, "moof")) {
++        m_seenSegmentType = false;
 +        m_pendingRuns.clear();
 +        m_pendingMoofOffset = streamOffset;
 +        if (!m_haveInit)
@@ -69603,7 +69795,10 @@ index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5
 +
 +bool Parser::parseTrack(const uint8_t* data, size_t size, TrackInfo& info)
 +{
-+    return forEachBox(data, size, [&](const char* type, const uint8_t* payload, size_t length) {
++    uint16_t language = 0;
++    uint64_t emptyDuration = 0;
++    int64_t mediaStart = 0;
++    bool ok = forEachBox(data, size, [&](const char* type, const uint8_t* payload, size_t length) {
 +        if (isType(type, "tkhd")) {
 +            if (!length || payload[0] > 1) return false;
 +            size_t idOffset = payload[0] == 1 ? 20 : 12;
@@ -69611,6 +69806,35 @@ index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5
 +                return false;
 +            info.id = be32(payload + idOffset);
 +            return true;
++        }
++        if (isType(type, "edts")) {
++            return forEachBox(payload, length, [&](const char* name, const uint8_t* list, size_t bytes) {
++                if (!isType(name, "elst"))
++                    return true;
++                // A rate-one media edit, optionally preceded by an empty
++                // edit that delays this track relative to the others.
++                if (bytes < 8)
++                    return false;
++                uint32_t count = be32(list + 4);
++                if (list[0] > 1 || !count || count > 2)
++                    return true;
++                size_t width = list[0] ? 8 : 4;
++                size_t stride = 2 * width + 4;
++                if (bytes - 8 < count * stride)
++                    return false;
++                auto mediaTime = [width](const uint8_t* entry) -> int64_t {
++                    return width == 8 ? int64_t(be64(entry + 8)) : int32_t(be32(entry + 4));
++                };
++                auto* first = list + 8;
++                auto* last = first + (count - 1) * stride;
++                if (mediaTime(last) < 0 || be32(last + 2 * width) != 0x10000)
++                    return true;
++                if (count == 2 && (mediaTime(first) != -1 || be32(first + 2 * width) != 0x10000))
++                    return true;
++                emptyDuration = count == 1 ? 0 : (width == 8 ? be64(first) : be32(first));
++                mediaStart = mediaTime(last);
++                return true;
++            });
 +        }
 +        if (!isType(type, "mdia"))
 +            return true;
@@ -69621,6 +69845,9 @@ index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5
 +                if (mediaLength < scaleOffset + 4)
 +                    return false;
 +                info.timescale = be32(media + scaleOffset);
++                size_t languageOffset = scaleOffset + 4 + (media[0] ? 8 : 4);
++                if (mediaLength >= languageOffset + 2)
++                    language = be16(media + languageOffset);
 +            } else if (isType(mediaType, "hdlr")) {
 +                if (mediaLength < 12)
 +                    return false;
@@ -69643,6 +69870,10 @@ index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5
 +            return true;
 +        });
 +    });
++    info.language = language;
++    info.emptyEditDuration = emptyDuration;
++    info.mediaStart = mediaStart;
++    return ok;
 +}
 +
 +bool Parser::parseSampleDescription(const uint8_t* data, size_t size, TrackInfo& info)
@@ -70155,8 +70386,20 @@ index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5
 +bool Parser::emitSamples(uint64_t mdatOffset, uint64_t mdatEnd)
 +{
 +    uint64_t bufferEnd = m_bufferOffset + m_buffer.size();
++    // Resolve edits after both mvhd and mdhd are known, independently of
++    // box order. Apply the same offset to decode and presentation times.
++    auto editedTime = [&](const Run& run, const TrackInfo& info) -> __int128 {
++        __int128 delay = 0;
++        if (info.emptyEditDuration && m_init.movieTimescale)
++            delay = (__int128(info.emptyEditDuration) * info.timescale + m_init.movieTimescale / 2) / m_init.movieTimescale;
++        return __int128(run.baseDecodeTime) + delay - info.mediaStart;
++    };
++
 +    for (auto& run : m_pendingRuns) {
-+        int64_t decodeTime = int64_t(run.baseDecodeTime);
++        auto* description = track(run.trackID);
++        if (!description)
++            return false;
++        auto decodeTime = editedTime(run, *description);
 +        for (auto& entry : run.entries) {
 +            if (entry.offset < m_bufferOffset || entry.offset > bufferEnd || entry.size > bufferEnd - entry.offset
 +                || entry.offset < mdatOffset || entry.offset > mdatEnd || entry.size > mdatEnd - entry.offset)
@@ -70174,9 +70417,12 @@ index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5
 +            }
 +            Sample sample;
 +            sample.trackID = run.trackID;
-+            sample.decodeTime = decodeTime;
-+            if (entry.compositionOffset > 0 && decodeTime > INT64_MAX - entry.compositionOffset) return false;
-+            sample.presentationTime = decodeTime + entry.compositionOffset;
++            auto pts = decodeTime + entry.compositionOffset;
++            if (decodeTime < INT64_MIN || decodeTime + entry.duration > INT64_MAX
++                || pts < INT64_MIN || pts + entry.duration > INT64_MAX)
++                return false;
++            sample.decodeTime = int64_t(decodeTime);
++            sample.presentationTime = int64_t(pts);
 +            sample.duration = entry.duration;
 +            sample.isSync = entry.isSync;
 +            const uint8_t* bytes = m_buffer.data() + (entry.offset - m_bufferOffset);
@@ -70193,10 +70439,10 @@ index 0000000000000000000000000000000000000000..574440c5cc3b61be94ab5c808a798bd5
 +} // namespace SummitMP4
 diff --git a/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.h b/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4ca0fe05143cfeb8a077cb97c8bafe7d957eb190
+index 0000000000000000000000000000000000000000..9930ef05918a766a0d388e311192b9a8c38e16db
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.h
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,178 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -70271,6 +70517,11 @@ index 0000000000000000000000000000000000000000..4ca0fe05143cfeb8a077cb97c8bafe7d
 +    uint32_t defaultSampleDuration { 0 };
 +    uint32_t defaultSampleSize { 0 };
 +    uint32_t defaultSampleFlags { 0 };
++
++    // Track metadata is independent of the sample description in stsd.
++    uint16_t language { 0 }; // Packed ISO 639-2/T code from mdhd.
++    uint64_t emptyEditDuration { 0 }; // Movie ticks.
++    int64_t mediaStart { 0 }; // Track ticks.
 +};
 +
 +// The track's default sample protection, before per-sample IVs, subsamples
@@ -70320,6 +70571,7 @@ index 0000000000000000000000000000000000000000..4ca0fe05143cfeb8a077cb97c8bafe7d
 +    // Returns false once the stream cannot be parsed; the parser then drops
 +    // everything it holds until reset().
 +    bool append(const uint8_t*, size_t);
++    bool isParsingMediaSegment() const;
 +    void reset();
 +
 +    // Timescale of a track from the most recent initialization segment.
@@ -70359,6 +70611,7 @@ index 0000000000000000000000000000000000000000..4ca0fe05143cfeb8a077cb97c8bafe7d
 +    // Stream offset of m_buffer[0].
 +    uint64_t m_bufferOffset { 0 };
 +    size_t m_parseOffset { 0 };
++    bool m_seenSegmentType { false };
 +    bool m_failed { false };
 +    InitSegment m_init;
 +    bool m_haveInit { false };
@@ -79378,10 +79631,10 @@ index 0000000000000000000000000000000000000000..30bc42a2d2fc452afc7b901dd4d62a6b
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e982d534e
+index 0000000000000000000000000000000000000000..da26169cd9f70839945a3785436704282945bf93
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
-@@ -0,0 +1,3641 @@
+@@ -0,0 +1,3765 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -79678,12 +79931,19 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +}
 +
 +#if USE(SUMMIT)
++// A seek or buffered edge must reach its rational target even when
++// the last fraction of a microsecond does not fit the platform clock.
++static int64_t ceilingMicroseconds(const MediaTime& time)
++{
++    auto value = toMicroseconds(time);
++    if (value < INT64_MAX && fromMicroseconds(value) < time)
++        ++value;
++    return value;
++}
++
 +void HaikuMSEClock::setBufferedEnd(const MediaTime& end)
 +{
-+    // Round up so a fractional last microsecond cannot prevent ended.
-+    auto limit = end.isFinite() ? toMicroseconds(end) : INT64_MAX;
-+    if (limit < INT64_MAX && fromMicroseconds(limit) < end)
-+        ++limit;
++    auto limit = end.isFinite() ? ceilingMicroseconds(end) : INT64_MAX;
 +
 +    Locker locker { m_lock };
 +    if (limit == m_bufferedEnd)
@@ -79732,30 +79992,56 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +    SummitMP4::TrackInfo::Kind m_kind;
 +};
 +
++static String mediaTrackLanguageHaiku(uint16_t code)
++{
++    if (code & 0x8000)
++        return { };
++    char language[3];
++    for (unsigned i = 0; i < 3; ++i) {
++        auto letter = (code >> (10 - 5 * i)) & 31;
++        if (!letter || letter > 26)
++            return { };
++        language[i] = 'a' + letter - 1;
++    }
++    return String::fromLatin1(std::span { language });
++}
++
 +class VideoTrackPrivateHaiku final : public VideoTrackPrivate {
 +public:
-+    static Ref<VideoTrackPrivateHaiku> create(TrackID trackID) { return adoptRef(*new VideoTrackPrivateHaiku(trackID)); }
++    static Ref<VideoTrackPrivateHaiku> create(const SummitMP4::TrackInfo& info, bool main) { return adoptRef(*new VideoTrackPrivateHaiku(info, main)); }
 +    TrackID id() const final { return m_trackID; }
++    Kind kind() const final { return m_main ? Kind::Main : Kind::None; }
++    String language() const final { return mediaTrackLanguageHaiku(m_language); }
 +
 +private:
-+    explicit VideoTrackPrivateHaiku(TrackID trackID)
-+        : m_trackID(trackID)
++    VideoTrackPrivateHaiku(const SummitMP4::TrackInfo& info, bool main)
++        : m_trackID(info.id)
++        , m_language(info.language)
++        , m_main(main)
 +    {
 +    }
 +    TrackID m_trackID;
++    uint16_t m_language;
++    bool m_main;
 +};
 +
 +class AudioTrackPrivateHaiku final : public AudioTrackPrivate {
 +public:
-+    static Ref<AudioTrackPrivateHaiku> create(TrackID trackID) { return adoptRef(*new AudioTrackPrivateHaiku(trackID)); }
++    static Ref<AudioTrackPrivateHaiku> create(const SummitMP4::TrackInfo& info, bool main) { return adoptRef(*new AudioTrackPrivateHaiku(info, main)); }
 +    TrackID id() const final { return m_trackID; }
++    Kind kind() const final { return m_main ? Kind::Main : Kind::None; }
++    String language() const final { return mediaTrackLanguageHaiku(m_language); }
 +
 +private:
-+    explicit AudioTrackPrivateHaiku(TrackID trackID)
-+        : m_trackID(trackID)
++    AudioTrackPrivateHaiku(const SummitMP4::TrackInfo& info, bool main)
++        : m_trackID(info.id)
++        , m_language(info.language)
++        , m_main(main)
 +    {
 +    }
 +    TrackID m_trackID;
++    uint16_t m_language;
++    bool m_main;
 +};
 +
 +// A Media Kit decoder fed from memory instead of from a BMediaTrack.
@@ -79900,6 +80186,16 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +    {
 +        Locker locker { m_lock };
 +        m_endOfStream = false;
++#if USE(SUMMIT)
++        if (sample->configuration().info.kind == SummitMP4::TrackInfo::Kind::Video && !sample->isNonDisplaying()) {
++            int64_t pts = toMicroseconds(sample->presentationTime());
++            if (pts >= m_lastVideoPTS) {
++                m_lastVideoPTS = pts;
++                m_lastVideoSize = sample->presentationSize();
++                m_drainStarted = { };
++            }
++        }
++#endif
 +        m_samples.append(WTF::move(sample));
 +        m_condition.notifyAll();
 +    }
@@ -79927,6 +80223,10 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +    {
 +        Locker locker { m_lock };
 +        m_samples.clear();
++#if USE(SUMMIT)
++        m_lastVideoPTS = INT64_MIN;
++        m_drainStarted = { };
++#endif
 +        m_notifyDash = false;
 +#if ENABLE(ENCRYPTED_MEDIA)
 +        setWaitingForKey(false);
@@ -80059,6 +80359,28 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +        return m_endOfStream && m_samples.isEmpty();
 +    }
 +
++#if USE(SUMMIT)
++    // Decoding can lag the sample queue, especially when opening a
++    // decoder for a new resolution. Even after presentation the size
++    // notification may still be on its way to the main thread.
++    bool waitingForFinalFrame(int64_t end, bool ready, int64_t pts, const FloatSize& presentedSize, const FloatSize& naturalSize)
++    {
++        Locker locker { m_lock };
++        if (m_aborted || m_lastVideoPTS == INT64_MIN || m_lastVideoPTS > end)
++            return false;
++        if (ready && pts >= m_lastVideoPTS && presentedSize == naturalSize)
++            return false;
++
++        auto now = MonotonicTime::now();
++        if (!m_drainStarted)
++            m_drainStarted = now;
++        // Keep ordinary playback responsive when a late frame was
++        // dropped. A configuration switch may need a new decoder.
++        auto limit = !ready || m_lastVideoSize != naturalSize ? 3_s : 500_ms;
++        return now - m_drainStarted < limit;
++    }
++#endif
++
 +    void dropSamplesFor(const HaikuTrackConfiguration* configuration)
 +    {
 +        Locker locker { m_lock };
@@ -80081,6 +80403,11 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +    std::atomic<unsigned> m_generation { 0 };
 +    std::atomic<bool> m_aborted { false };
 +    bool m_endOfStream WTF_GUARDED_BY_LOCK(m_lock) { false };
++#if USE(SUMMIT)
++    int64_t m_lastVideoPTS WTF_GUARDED_BY_LOCK(m_lock) { INT64_MIN };
++    FloatSize m_lastVideoSize WTF_GUARDED_BY_LOCK(m_lock);
++    MonotonicTime m_drainStarted WTF_GUARDED_BY_LOCK(m_lock);
++#endif
 +    bool m_notifyDash WTF_GUARDED_BY_LOCK(m_lock) { false };
 +    bool m_wantsNotification WTF_GUARDED_BY_LOCK(m_lock) { false };
 +    ThreadSafeWeakPtr<SourceBufferPrivateHaiku> m_notify WTF_GUARDED_BY_LOCK(m_lock);
@@ -80200,6 +80527,15 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +        Locker locker { m_frameLock };
 +        return m_lastPresentedFrame;
 +    }
++#if USE(SUMMIT)
++    bool waitingForFinalFrame(int64_t end, const FloatSize& naturalSize)
++    {
++        if (isSuspendedHaiku())
++            return false;
++        auto frame = lastPresentedFrame();
++        return m_queue.waitingForFinalFrame(end, hasFrameSinceFlush(), frame.pts, FloatSize(frame.size), naturalSize);
++    }
++#endif
 +    // A frame the compositor replaced before it showed it was not presented
 +    // (getVideoPlaybackQuality() counts it dropped): sites such as YouTube
 +    // choose a lighter stream when too many are, as they do in browsers
@@ -81946,6 +82282,10 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +    auto& configuration = m_dashConfigurations[track];
 +    if (!configuration || !sameDecoding(configuration->info, info)) {
 +        configuration = HaikuTrackConfiguration::create(info);
++#if USE(SUMMIT)
++        if (!track)
++            setInitialVideoSize(FloatSize(info.width, info.height));
++#endif
 +        MSE_TRACE("DASH configuration %s %ux%u %u Hz\n", info.codec.c_str(), info.width, info.height, info.sampleRate);
 +    }
 +    auto presentation = MediaTime(sample.presentationTime, info.timescale) + MediaTime::createWithDouble(offset);
@@ -82056,6 +82396,19 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +    return m_naturalSize;
 +}
 +
++#if USE(SUMMIT)
++void MediaPlayerPrivateHaikuMSE::setInitialVideoSize(FloatSize size)
++{
++    // A player may query videoWidth at loadedmetadata, before submitting
++    // samples. Subsequent resolution changes follow the presented frame.
++    if (size.isEmpty() || !m_naturalSize.isEmpty())
++        return;
++    m_naturalSize = size;
++    if (RefPtr player = m_player.get())
++        player->sizeChanged();
++}
++#endif
++
 +bool MediaPlayerPrivateHaikuMSE::hasVideo() const
 +{
 +    return m_dash ? m_dash->hasVideo() : m_mediaSourcePrivate && m_mediaSourcePrivate->hasVideo();
@@ -82072,6 +82425,15 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +        return m_pendingSeek->time;
 +    auto time = fromMicroseconds(m_clock.now());
 +    auto duration = this->duration();
++#if USE(SUMMIT)
++    // HTML can observe the duration and pause playback before the next
++    // timer tick. Keep the decoder running until the last picture and
++    // its dimensions have reached the main thread, with a bounded wait.
++    if (duration.isValid() && !duration.isIndefinite() && duration > MediaTime::zeroTime() && time >= duration
++        && m_clock.isRunning() && m_videoRenderer && m_mediaSourcePrivate && m_mediaSourcePrivate->isEnded()
++        && m_videoRenderer->waitingForFinalFrame(toMicroseconds(duration), m_naturalSize))
++        return std::max(MediaTime::zeroTime(), duration - MediaTime(1, 1000000));
++#endif
 +    if (duration.isValid() && !duration.isIndefinite() && time > duration)
 +        return duration;
 +    return time;
@@ -82133,7 +82495,11 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +                return;
 +            MSE_TRACE("seek settled at %.3f\n", seekTime.toDouble());
 +            protectedThis->m_pendingSeek.reset();
++#if USE(SUMMIT)
++            protectedThis->m_clock.set(ceilingMicroseconds(seekTime));
++#else
 +            protectedThis->m_clock.set(toMicroseconds(seekTime));
++#endif
 +            protectedThis->updatePlaybackState();
 +            // "seeked" once the picture there is shown, not when its samples
 +            // are queued: a page that draws the video (a thumbnail, a frame
@@ -82740,8 +83106,12 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +            else if (m_webmParser)
 +                ok = m_webmParser->append(segment.data(), segment.size());
 +#endif
-+            else
++            else {
 +                ok = m_parser.append(segment.data(), segment.size());
++#if USE(SUMMIT)
++                setParsingMediaSegment(ok && m_parser.isParsingMediaSegment());
++#endif
++            }
 +        }
 +    });
 +#if USE(LIBWEBRTC)
@@ -82778,6 +83148,9 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +    m_parserNeedsEndFlush = false;
 +    m_audioPreroll.clear();
 +    m_parser.reset();
++#if USE(SUMMIT)
++    setParsingMediaSegment(false);
++#endif
 +    if (m_pendingType)
 +        configureParser(*std::exchange(m_pendingType, std::nullopt));
 +    else {
@@ -82822,11 +83195,15 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +        MSE_TRACE("init segment track=%u %s %ux%u %u Hz %u channels config=%zu\n", track.id, track.codec.c_str(),
 +            track.width, track.height, track.sampleRate, track.channels, track.codecConfig.size());
 +        if (track.kind == SummitMP4::TrackInfo::Kind::Video) {
-+            segment.videoTracks.append({ MediaDescriptionHaiku::create(track), VideoTrackPrivateHaiku::create(track.id) });
++#if USE(SUMMIT)
++            if (RefPtr player = this->player())
++                player->setInitialVideoSize(FloatSize(track.width, track.height));
++#endif
++            segment.videoTracks.append({ MediaDescriptionHaiku::create(track), VideoTrackPrivateHaiku::create(track, segment.videoTracks.isEmpty()) });
 +            if (!m_videoTrackID)
 +                m_videoTrackID = track.id;
 +        } else if (track.kind == SummitMP4::TrackInfo::Kind::Audio) {
-+            segment.audioTracks.append({ MediaDescriptionHaiku::create(track), AudioTrackPrivateHaiku::create(track.id) });
++            segment.audioTracks.append({ MediaDescriptionHaiku::create(track), AudioTrackPrivateHaiku::create(track, segment.audioTracks.isEmpty()) });
 +            if (!m_audioTrackID)
 +                m_audioTrackID = track.id;
 +        }
@@ -83025,10 +83402,10 @@ index 0000000000000000000000000000000000000000..2284721a8f5c8b5b35ce4a54420e758e
 +#endif // ENABLE(MEDIA_SOURCE)
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ffabf94f3f32fcf6ac666bf27a3596e2793212d
+index 0000000000000000000000000000000000000000..0d69ed8651f9851768ea88e38b73d4cd25a66391
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,450 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -83235,6 +83612,9 @@ index 0000000000000000000000000000000000000000..1ffabf94f3f32fcf6ac666bf27a3596e
 +    // Used by the source buffers.
 +    HaikuMSEVideoRenderer& videoRenderer();
 +    HaikuMSEAudioRenderer& audioRenderer();
++#if USE(SUMMIT)
++    void setInitialVideoSize(FloatSize);
++#endif
 +    void updateDuration(const MediaTime&);
 +    void notifyActiveSourceBuffersChanged();
 +    const HaikuMSEClock& clock() const { return m_clock; }
