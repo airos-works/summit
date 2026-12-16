@@ -305379,7 +305379,7 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..bbbd8a8abc035ed67131913b9b027205
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6effe3cf789 100644
+index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c874bfb08e3 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -28,10 +28,14 @@
@@ -305459,7 +305459,27 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
      {
          auto& rootLayer = m_sceneState->rootLayer();
          const auto& settings = webPage.corePage()->settings();
-@@ -129,21 +175,171 @@ uint64_t LayerTreeHost::surfaceID() const
+@@ -122,6 +168,19 @@ LayerTreeHost::~LayerTreeHost()
+     // to invalidate pending layers in the compositor thread.
+     m_compositor->invalidate();
+     m_sceneState->invalidate();
++#if PLATFORM(HAIKU)
++    // A layer keeps this host as its client after its owner detached it, and
++    // other threads still reach it: the scrolling tree samples frame times
++    // through its root contents layer on every refresh and a video player
++    // hands frames to its layer from its own thread. When a page closed, its
++    // layers detached first and this host went away after them, so those
++    // calls read the freed host (crashes in nextFrameTimeHaiku() and
++    // ThreadedCompositor::requestComposition() on the scrolling and media
++    // playback threads). The scene state only invalidates attached layers.
++    m_detachedLayersHaiku.forEach([](auto& layer) {
++        layer.invalidateClient();
++    });
++#endif
+ }
+ 
+ uint64_t LayerTreeHost::surfaceID() const
+@@ -129,20 +188,170 @@ uint64_t LayerTreeHost::surfaceID() const
      return m_compositor->surfaceID();
  }
  
@@ -305524,12 +305544,12 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
 +#if PLATFORM(HAIKU)
 +        checkRenderingStallHaiku();
 +#endif
-         return;
-     }
- 
-     scheduleRenderingUpdateRunLoopObserver();
- }
- 
++        return;
++    }
++
++    scheduleRenderingUpdateRunLoopObserver();
++}
++
 +#if PLATFORM(HAIKU)
 +// A page that still runs but has waited seconds for the composition it asked
 +// for has stopped drawing (typing showed only after a tab switch). Asking for
@@ -305549,8 +305569,8 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
 +    if (waited < 2_s) {
 +        if (!m_stallWatchdogHaiku.isActive())
 +            m_stallWatchdogHaiku.startOneShot(2_s - waited);
-+        return;
-+    }
+         return;
+     }
 +    if (!m_stallRecoveryStartedAtHaiku)
 +        m_stallRecoveryStartedAtHaiku = now;
 +    if (now - *m_stallRecoveryStartedAtHaiku < 2_s) {
@@ -305565,7 +305585,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
 +    m_scheduledWhileWaitingForRenderer = false;
 +    scheduleRenderingUpdateRunLoopObserver();
 +}
-+
+ 
 +// Once a second: a page in view that something asked to draw but that has had
 +// no rendering update for two seconds has stalled somewhere between WebCore's
 +// refresh timer, this host's update observer and the compositor (typed text
@@ -305624,14 +305644,13 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
 +        restartRenderingUpdateSchedulerHaiku(*corePage);
 +    if (m_renderingUpdateRunLoopObserver->isScheduled())
 +        m_renderingUpdateRunLoopObserver->invalidate();
-+    scheduleRenderingUpdateRunLoopObserver();
-+}
+     scheduleRenderingUpdateRunLoopObserver();
+ }
 +#endif
-+
+ 
  void LayerTreeHost::scheduleRenderingUpdateRunLoopObserver()
  {
-     FrameRenderer::scheduleRenderingUpdateRunLoopObserver();
-@@ -159,14 +355,79 @@ bool LayerTreeHost::canUpdateRendering() const
+@@ -159,14 +368,79 @@ bool LayerTreeHost::canUpdateRendering() const
  
  void LayerTreeHost::updateRendering()
  {
@@ -305711,7 +305730,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
      TraceScope traceScope(LayerTreeHostRenderingUpdateStart, LayerTreeHostRenderingUpdateEnd);
  
      m_renderingUpdateID++;
-@@ -175,8 +436,46 @@ void LayerTreeHost::updateRendering()
+@@ -175,8 +449,46 @@ void LayerTreeHost::updateRendering()
  
      Ref page = m_webPage;
      page->updateRendering();
@@ -305758,7 +305777,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
  
      if (m_overlayCompositingLayer)
          m_overlayCompositingLayer->flushCompositingState(visibleContentsRect());
-@@ -189,6 +488,32 @@ void LayerTreeHost::updateRendering()
+@@ -189,6 +501,32 @@ void LayerTreeHost::updateRendering()
      flags.add(FinalizeRenderingUpdateFlags::ApplyScrollingTreeLayerPositions);
  #endif
      page->finalizeRenderingUpdate(flags);
@@ -305791,7 +305810,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
  
      if (m_pendingResize)
          m_sceneState->setViewportSize(page->size(), page->deviceScaleFactor());
-@@ -205,6 +530,10 @@ void LayerTreeHost::updateRendering()
+@@ -205,6 +543,10 @@ void LayerTreeHost::updateRendering()
  
      bool didChangeSceneState = m_sceneState->flush(m_renderingUpdateID);
      m_tileManager->didFinishRenderingUpdate();
@@ -305802,7 +305821,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
      if (m_compositionRequired || m_pendingResize || m_forceFrameSync || didChangeSceneState)
          requestCompositionForRenderingUpdate();
  
-@@ -223,6 +552,17 @@ void LayerTreeHost::updateRendering()
+@@ -223,6 +565,17 @@ void LayerTreeHost::updateRendering()
          m_sceneState->waitUntilPaintingFinished();
          m_waitUntilPaintingFinished = false;
      }
@@ -305820,7 +305839,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
  }
  
  void LayerTreeHost::updateRootLayer()
-@@ -257,6 +597,9 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
+@@ -257,6 +610,9 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
  
  void LayerTreeHost::updateRenderingWithForcedRepaint()
  {
@@ -305830,7 +305849,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
      if (m_webPage->size().isEmpty()) {
          m_pendingForceRepaint = false;
          if (m_forcedRepaintAsyncCallback)
-@@ -307,14 +650,119 @@ void LayerTreeHost::sizeDidChange()
+@@ -307,14 +663,119 @@ void LayerTreeHost::sizeDidChange()
          updateRendering();
  }
  
@@ -305950,7 +305969,25 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
      m_compositor->resume();
      FrameRenderer::resume();
  }
-@@ -387,6 +835,18 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
+@@ -344,11 +805,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
+         layer.setDamageInGlobalCoordinateSpace(m_damageInGlobalCoordinateSpace);
+ 
+     m_sceneState->addLayer(layer);
++#if PLATFORM(HAIKU)
++    m_detachedLayersHaiku.remove(layer);
++#endif
+ }
+ 
+ void LayerTreeHost::detachLayer(CoordinatedPlatformLayer& layer)
+ {
+     m_sceneState->removeLayer(layer);
++#if PLATFORM(HAIKU)
++    m_detachedLayersHaiku.add(layer);
++#endif
+ }
+ 
+ void LayerTreeHost::notifyCompositionRequired()
+@@ -387,6 +854,18 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
  #endif
  }
  
@@ -305969,7 +306006,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
  RunLoop* LayerTreeHost::compositingRunLoop() const
  {
      return m_compositor->runLoop();
-@@ -420,7 +880,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
+@@ -420,7 +899,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
  {
      auto nativeImageID = nativeImage->uniqueID();
      auto addResult = m_imageBackingStores.ensure(nativeImageID, [&] {
@@ -305981,7 +306018,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
      });
      return addResult.iterator->value;
  }
-@@ -430,14 +894,81 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+@@ -430,14 +913,81 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
      return adoptRef(*new GraphicsLayerCoordinated(layerType, client, CoordinatedPlatformLayer::create(*this)));
  }
  
@@ -306063,7 +306100,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
      Ref webPage = m_webPage;
      if (RefPtr drawingArea = webPage->drawingArea())
          drawingArea->didCompleteRenderingUpdateDisplay();
-@@ -449,9 +980,61 @@ void LayerTreeHost::didRenderFrame()
+@@ -449,9 +999,61 @@ void LayerTreeHost::didRenderFrame()
  
  void LayerTreeHost::requestCompositionForRenderingUpdate()
  {
@@ -306125,7 +306162,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
  
          if (!m_pendingForceRepaint && m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
-@@ -463,8 +1046,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
+@@ -463,8 +1065,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
                  updateRenderingWithForcedRepaint();
              else if (m_forcedRepaintAsyncCallback)
                  m_forcedRepaintAsyncCallback();
@@ -306141,7 +306178,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
  
          WTFEndSignpost(this, DidComposite);
      });
-@@ -607,6 +1196,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+@@ -607,6 +1215,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
@@ -306156,10 +306193,18 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..1a0d3e6f2daae9cbc7677b6f89ced6ef
      m_compositor->releaseMemory(critical);
  }
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
-index dcbc79c5a984271e0946d30a5420412df4891ae5..8dda2fb789921eef36c9b06ca57ba4ff9602473b 100644
+index dcbc79c5a984271e0946d30a5420412df4891ae5..390f5cf4c7b7c26d7528f8202ff364259fc75e36 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
-@@ -75,6 +75,12 @@ public:
+@@ -43,6 +43,7 @@
+ #include <wtf/OptionSet.h>
+ #include <wtf/RunLoop.h>
+ #include <wtf/TZoneMalloc.h>
++#include <wtf/ThreadSafeWeakHashSet.h>
+ #include <wtf/WeakRef.h>
+ 
+ #if ENABLE(DAMAGE_TESTING)
+@@ -75,6 +76,12 @@ public:
  
      void willRenderFrame();
      void didRenderFrame();
@@ -306172,7 +306217,7 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..8dda2fb789921eef36c9b06ca57ba4ff
  
  #if ENABLE(DAMAGE_TESTING)
      void notifyFrameDamageForTesting(WebCore::Region&&);
-@@ -97,6 +103,10 @@ private:
+@@ -97,6 +104,10 @@ private:
      void requestComposition(WebCore::CompositionReason) override;
      void didChangeLayerPendingScrollingPosition(WebCore::CoordinatedPlatformLayer&) override;
      void didApplyLayerScrollingPositions() override;
@@ -306183,7 +306228,7 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..8dda2fb789921eef36c9b06ca57ba4ff
      RunLoop* compositingRunLoop() const override;
      int maxTextureSize() const override;
      void willPaintTile() override;
-@@ -115,6 +125,10 @@ private:
+@@ -115,6 +126,10 @@ private:
      void scheduleRenderingUpdateRunLoopObserver() override;
      bool canUpdateRendering() const override;
      void updateRendering() override;
@@ -306194,7 +306239,18 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..8dda2fb789921eef36c9b06ca57ba4ff
      void suspend() override;
      void resume() override;
      void sizeDidChange() override;
-@@ -150,6 +164,34 @@ private:
+@@ -143,6 +158,10 @@ private:
+ 
+     const WeakRef<WebPage> m_webPage;
+     const Ref<CoordinatedSceneState> m_sceneState;
++#if PLATFORM(HAIKU)
++    // Layers detached from the scene that may still be alive (see ~LayerTreeHost()).
++    ThreadSafeWeakHashSet<WebCore::CoordinatedPlatformLayer> m_detachedLayersHaiku;
++#endif
+     WebCore::GraphicsLayer* m_rootCompositingLayer { nullptr };
+     WebCore::GraphicsLayer* m_overlayCompositingLayer { nullptr };
+     bool m_pendingResize { false };
+@@ -150,6 +169,34 @@ private:
      bool m_waitUntilPaintingFinished { false };
      bool m_isWaitingForRenderer { false };
      bool m_scheduledWhileWaitingForRenderer { false };
