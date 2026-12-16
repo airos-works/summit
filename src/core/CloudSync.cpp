@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <ctime>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -42,6 +43,18 @@ bool Known(const std::string& id)
 {
     return std::any_of(std::begin(kProviders), std::end(kProviders), [&](const auto& p) { return id == p.id; });
 }
+
+// Derives the vault keys from the sync password, or takes the keys that
+// a platform key store kept from an earlier unlock (Stores::protect).
+struct Keys {
+    std::string_view passphrase, local, cloud;
+    bool remembered = false;
+    void Apply(VaultKey& key, std::string_view vault, std::string_view salt, bool device) const
+    {
+        if (remembered) key.Import(device ? local : cloud, vault, device);
+        else key.Derive(passphrase, vault, salt, device);
+    }
+};
 
 struct Account {
     std::string username, vault, provider, device, localSalt, header;
@@ -84,7 +97,7 @@ struct Account {
         }
     }
 
-    void Load(const std::filesystem::path& path, const std::string& passphrase)
+    void Load(const std::filesystem::path& path, const Keys& keys)
     {
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         const auto length = file.tellg();
@@ -92,7 +105,7 @@ struct Account {
         std::string bytes(static_cast<size_t>(length), '\0');
         if (!file.seekg(0).read(bytes.data(), length) || !bytes.starts_with("SSP1")) throw Error(kLocalError);
         localSalt = bytes.substr(4, VaultKey::kSaltSize);
-        local.Derive(passphrase, vault, localSalt, true);
+        keys.Apply(local, vault, localSalt, true);
         auto doc = Parse(local.Open("account", std::string_view(bytes).substr(4 + VaultKey::kSaltSize)));
         if (doc.at("version") != 1) throw Error("Update Summit to read these sync settings.");
         doc.at("device").get_to(device);
@@ -116,13 +129,13 @@ struct Account {
         }
         const auto decoded = linkprivacy::Base64Decode(doc.at("header").get_ref<const std::string&>());
         if (!decoded || !IsHex(device, 32) || !Known(provider) || session.empty()) throw Error(kLocalError);
-        Header(*decoded, passphrase);
+        Header(*decoded, keys);
     }
 
-    void Header(const std::string& bytes, const std::string& passphrase)
+    void Header(const std::string& bytes, const Keys& keys)
     {
         if (!bytes.starts_with("SSV1") || bytes.size() <= 20 || bytes.size() > 128) throw Error(kLost);
-        cloud.Derive(passphrase, vault, bytes.substr(4, VaultKey::kSaltSize), false);
+        keys.Apply(cloud, vault, bytes.substr(4, VaultKey::kSaltSize), false);
         if (cloud.Open("vault", std::string_view(bytes).substr(4 + VaultKey::kSaltSize)) != "Summit Sync 1")
             throw Error(kLost);
         header = bytes;
@@ -139,7 +152,7 @@ struct Account {
             remote.Write("vault", header);
         } else {
             if (!files.contains("vault")) throw Error("No vault found. Check the drive, sync username and OAuth client.");
-            Header(remote.Read("vault"), setup.passphrase);
+            Header(remote.Read("vault"), Keys{setup.passphrase});
         }
     }
 };
@@ -159,9 +172,9 @@ void Setup::Clear()
 }
 
 struct Service::Impl {
-    enum class Action { Connect, Unlock, Reauthorize, Configure, Schedule, Sync, KeepLocal, KeepOther, Pause, Resume, Lock, Disconnect };
+    enum class Action { Connect, Unlock, Restore, Reauthorize, Configure, Schedule, Sync, KeepLocal, KeepOther, Pause, Resume, Lock, Disconnect };
     enum class Step { Idle, Snapshot, Apply, Saving };
-    const std::filesystem::path path, helper;
+    const std::filesystem::path path, unlockPath, helper;
     const Stores stores;
     const uint32_t available;
     mutable std::mutex mutex;
@@ -180,13 +193,71 @@ struct Service::Impl {
     bool saved = false, raced = false;
 
     Impl(std::filesystem::path dir, std::filesystem::path executable, Stores storage)
-        : path(std::move(dir) / "sync-account.bin"), helper(std::move(executable)), stores(std::move(storage))
+        : path(dir / "sync-account.bin"), unlockPath(dir / "sync-unlock.bin"), helper(std::move(executable))
+        , stores(std::move(storage))
         , available((kProfileData & (stores.forms ? kAllData : ~uint32_t(Forms)))
             | (stores.read && stores.save ? stores.available & (Logins | Passkeys) : 0))
     {
         std::error_code error;
         status.connected = status.locked = std::filesystem::exists(path, error) || error;
         if (status.locked) status.message = "Unlock to resume sync.";
+        else Forget();
+    }
+
+    // Best effort. Without the record the next launch asks for the password.
+    void Remember() const
+    {
+        if (!stores.protect || !account) return;
+        std::string record, sealed;
+        try {
+            auto local = account->local.Export(), cloud = account->cloud.Export();
+            record = "SSK1" + local + cloud + account->device + account->username;
+            Erase(local);
+            Erase(cloud);
+            if (stores.protect(true, record, sealed) && !sealed.empty() && sealed.size() < 4096)
+                WriteProfileFile(unlockPath, "SSU1" + sealed);
+        } catch (...) {
+        }
+        Erase(record);
+    }
+
+    void Forget() const
+    {
+        std::error_code error;
+        std::filesystem::remove(unlockPath, error);
+    }
+
+    // The account must still be the one the record was made for. Only
+    // a record that cannot open it is forgotten. An unavailable key
+    // store (a locked phone) leaves it for the next attempt.
+    void Restore(Account& joining) const
+    {
+        constexpr auto kKeys = 4 + 2 * VaultKey::kKeySize, kRecord = kKeys + 32;
+        std::string sealed, record;
+        {
+            std::ifstream file(unlockPath, std::ios::binary);
+            sealed.assign(std::istreambuf_iterator<char>(file), {});
+        }
+        if (!stores.protect || !sealed.starts_with("SSU1") || sealed.size() > 4096) {
+            Forget();
+            throw Error("Unlock to resume sync.");
+        }
+        if (!stores.protect(false, std::string_view(sealed).substr(4), record))
+            throw Error("This device’s key store isn’t available. Unlock to resume sync.");
+        try {
+            if (record.size() <= kRecord || !record.starts_with("SSK1")) throw Error(kLocalError);
+            joining.username = record.substr(kRecord);
+            joining.vault = VaultID(joining.username);
+            const std::string_view keys(record);
+            joining.Load(path, Keys{{}, keys.substr(4, VaultKey::kKeySize),
+                keys.substr(4 + VaultKey::kKeySize, VaultKey::kKeySize), true});
+            if (joining.device != keys.substr(kKeys, 32)) throw Error(kLocalError);
+        } catch (...) {
+            Erase(record);
+            Forget();
+            throw Error("Unlock to resume sync.");
+        }
+        Erase(record);
     }
 
     ~Impl()
@@ -235,8 +306,9 @@ struct Service::Impl {
     {
         std::lock_guard lock(mutex);
         if (status.busy || ((action == Action::Connect) && status.connected)
-            || (action == Action::Unlock && !status.locked)
-            || (action != Action::Connect && action != Action::Unlock && action != Action::Disconnect && !account)) {
+            || ((action == Action::Unlock || action == Action::Restore) && !status.locked)
+            || (action != Action::Connect && action != Action::Unlock && action != Action::Restore
+                && action != Action::Disconnect && !account)) {
             setup.Clear();
             return;
         }
@@ -354,11 +426,13 @@ std::string Service::Impl::Run(Action action, Setup& setup)
 {
     if (action == Action::Lock) {
         account.reset();
+        Forget();
         return "Sync locked. Unlock to resume.";
     }
     if (action == Action::Disconnect) {
         std::error_code error;
         std::filesystem::remove(path, error);
+        Forget();
         if (error) throw Error("Couldn’t remove the encrypted account file.");
         account.reset();
         return "Disconnected. Your browser data and the vault on your drive were kept.";
@@ -386,16 +460,20 @@ std::string Service::Impl::Run(Action action, Setup& setup)
         if (action == Action::Schedule) return "Sync interval saved.";
     }
     std::unique_ptr<Account> joining;
-    if (action == Action::Connect || action == Action::Unlock) {
+    if (action == Action::Connect || action == Action::Unlock || action == Action::Restore) {
         joining = std::make_unique<Account>();
-        joining->username = setup.username;
-        joining->vault = VaultID(setup.username);
         Report("Unlocking…");
-        if (action == Action::Unlock) {
-            joining->Load(path, setup.passphrase);
+        if (action == Action::Restore) Restore(*joining);
+        else {
+            joining->username = setup.username;
+            joining->vault = VaultID(setup.username);
+        }
+        if (action != Action::Connect) {
+            if (action == Action::Unlock) joining->Load(path, Keys{setup.passphrase});
             Validate(joining->categories, joining->interval);
             account = std::move(joining);
             setup.Clear();
+            if (action == Action::Unlock) Remember();
             if (account->paused) return "Unlocked. Sync is paused.";
         } else {
             Validate(setup.categories, setup.interval);
@@ -445,7 +523,10 @@ std::string Service::Impl::Run(Action action, Setup& setup)
         if (session.empty()) throw Error("The provider didn’t return a session.");
         active.session = std::move(session);
         active.Save(path);
-        if (joining) account = std::move(joining);
+        if (joining) {
+            account = std::move(joining);
+            Remember();
+        }
         ready = true;
     }
     setup.Clear();
@@ -592,6 +673,22 @@ void Service::ResolvePassword(bool keepLocal)
 {
     fImpl->Start(keepLocal ? Impl::Action::KeepLocal : Impl::Action::KeepOther);
 }
+void Service::Resume()
+{
+    if (!fImpl->stores.protect) return;
+    {
+        std::lock_guard lock(fImpl->mutex);
+        if (!fImpl->status.locked || fImpl->status.busy) return;
+    }
+    std::error_code error;
+    if (std::filesystem::exists(fImpl->unlockPath, error)) fImpl->Start(Impl::Action::Restore);
+}
+
+bool Service::KeepsUnlock() const
+{
+    return static_cast<bool>(fImpl->stores.protect);
+}
+
 void Service::Pause(bool pause) { fImpl->Start(pause ? Impl::Action::Pause : Impl::Action::Resume); }
 void Service::Cancel() { fImpl->Cancel(); }
 void Service::Lock() { fImpl->Start(Impl::Action::Lock); }

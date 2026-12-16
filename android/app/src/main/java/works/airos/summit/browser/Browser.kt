@@ -303,6 +303,8 @@ class Browser private constructor(private val appContext: Context) {
   fun onForeground() {
     translation.background(false)
     syncForeground = true
+    // After Android ended the process, pick up where the last unlock left off.
+    SummitCore.syncResume()
     handler.removeCallbacks(syncPump)
     handler.post(syncPump)
     handler.removeCallbacks(backgroundDiscard)

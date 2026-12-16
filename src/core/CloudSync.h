@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -107,6 +108,12 @@ struct Stores {
     std::function<void(bool)> enablePasskeyBackup;
     std::function<bool(uint32_t categories, Secrets&)> read;
     std::function<bool(uint32_t categories, const Secrets& expected, const Secrets& replacement)> save;
+    // Optional, on the worker. Seals (or opens) the keys of an unlocked
+    // vault with a key only this app can use on this device, such as one
+    // in Android Keystore, so sync resumes when the system restarts
+    // Summit. Lock and Disconnect forget them. Without it, every launch
+    // needs the sync password.
+    std::function<bool(bool seal, std::string_view in, std::string& out)> protect;
 };
 
 struct Status {
@@ -135,6 +142,11 @@ public:
     uint32_t Available() const;
     void Connect(Setup);
     void Unlock(std::string username, std::string passphrase);
+    // Unlocks with the keys Stores::protect kept, if there are any. Call
+    // when the app comes to the foreground; it does nothing otherwise.
+    void Resume();
+    // Whether an unlock on this device lasts until Lock or Disconnect.
+    bool KeepsUnlock() const;
     void Reauthorize(Connection);
     void Configure(uint32_t categories, std::chrono::minutes interval);
     void SyncNow();

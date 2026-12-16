@@ -127,6 +127,8 @@ std::vector<Row> Panel::Build(const Status& status) const
     if (status.locked) {
         heading("Unlock Summit Sync");
         note("Enter the sync details for this profile. Your storage account stays connected.");
+        if (fService->KeepsUnlock())
+            note("Sync stays unlocked on this device, even after a restart, until you choose Lock.");
         account();
         button("unlock", "Unlock", true);
         button("disconnect", "Disconnect…");
@@ -149,6 +151,7 @@ std::vector<Row> Panel::Build(const Status& status) const
         else if (!status.paused) button("sync", "Sync now", true);
         button("pause", status.paused ? "Resume sync" : "Pause sync");
         button("lock", "Lock");
+        if (fService->KeepsUnlock()) note("Lock asks for the sync password the next time you use Sync on this device.");
         Choices(rows, status);
         button("save", "Apply changes");
         if (!status.signIn) button("sign-in", "Sign in again…");

@@ -490,6 +490,8 @@ profile format matches the compiler's.
     `files/profile/Profiles/<id>`, with a separate Android data directory,
     cache, extensions and preferences. Each profile also has its own Sync
     connection, form history and Android Keystore key for Summit sign-ins.
+    The same key keeps the profile's Sync vault unlocked after Android
+    ends Summit, until Lock or Disconnect ([Sync](sync.md#manage-the-vault)).
     Container tabs share their profile's sync choices and sign-ins.
     The shared `BrowserProfiles` registry
     supplies the identifiers. Android downloads published to the system's

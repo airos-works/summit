@@ -26,9 +26,14 @@ public:
     VaultKey& operator=(const VaultKey&) = delete;
 
     void Derive(std::string_view password, std::string_view vault, std::string_view salt, bool local);
+    // The derived key, for a record that a platform key store wraps so an
+    // unlock survives a restart (Android). Never write it unwrapped.
+    std::string Export() const;
+    void Import(std::string_view key, std::string_view vault, bool local);
     std::string Seal(std::string_view name, std::string_view data) const;
     std::string Open(std::string_view name, std::string_view sealed) const;
     static constexpr size_t kSaltSize = 16;
+    static constexpr size_t kKeySize = 32;
 
 private:
     std::array<unsigned char, 32> fKey {};

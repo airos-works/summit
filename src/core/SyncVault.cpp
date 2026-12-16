@@ -66,6 +66,13 @@ std::string VaultID(std::string_view user)
     return Hash("summit-sync/v1/user/" + std::string(user));
 }
 
+namespace {
+std::string Domain(std::string_view vault, bool local)
+{
+    return std::string(local ? "summit-sync/v1/device/" : "summit-sync/v1/cloud/") + std::string(vault) + "/";
+}
+}
+
 VaultKey::~VaultKey()
 {
     OPENSSL_cleanse(fKey.data(), fKey.size());
@@ -79,7 +86,7 @@ void VaultKey::Derive(std::string_view password, std::string_view vault, std::st
         || std::count_if(password.begin(), password.end(), [](unsigned char c) { return (c & 0xc0) != 0x80; }) < 12)
         throw Error("Use a strong sync password of at least 12 characters.");
     fDomain.clear();
-    std::string domain = std::string(local ? "summit-sync/v1/device/" : "summit-sync/v1/cloud/") + std::string(vault) + "/";
+    std::string domain = Domain(vault, local);
     std::string input = domain + std::string(salt);
     // RFC 9106, second recommended profile. Lanes determine the result,
     // threads only how many the implementation evaluates at once.
@@ -100,6 +107,19 @@ void VaultKey::Derive(std::string_view password, std::string_view vault, std::st
     EVP_KDF_free(algorithm);
     if (!ok) throw Error("Sync needs OpenSSL with Argon2id support and 64 MiB of available memory.");
     fDomain = std::move(domain);
+}
+
+std::string VaultKey::Export() const
+{
+    if (fDomain.empty()) throw Error(kCryptoError);
+    return std::string(reinterpret_cast<const char*>(fKey.data()), fKey.size());
+}
+
+void VaultKey::Import(std::string_view key, std::string_view vault, bool local)
+{
+    if (key.size() != fKey.size() || !IsHex(vault, 64)) throw Error(kInvalid);
+    std::copy(key.begin(), key.end(), fKey.begin());
+    fDomain = Domain(vault, local);
 }
 
 std::string VaultKey::Seal(std::string_view name, std::string_view data) const

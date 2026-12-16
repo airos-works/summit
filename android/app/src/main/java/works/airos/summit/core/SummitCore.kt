@@ -23,6 +23,7 @@ object SummitCore {
   @JvmStatic external fun offerDetails(url: ByteArray, secure: Boolean, passwords: Boolean, body: ByteArray): String?
   @JvmStatic external fun answerDetails(id: Long, choice: Int, url: ByteArray, secure: Boolean): String?
   @JvmStatic external fun syncAuthorization(): String?
+  @JvmStatic external fun syncResume()
   @JvmStatic external fun syncPage(reset: Boolean): String?
   @JvmStatic external fun syncPress(revision: Long, index: Int, values: Array<ByteArray>, confirmed: Boolean): Boolean
   /** Queues a snapshot. Wait for disk and report write errors at durability boundaries. */

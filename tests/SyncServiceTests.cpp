@@ -57,12 +57,14 @@ struct Browser {
     summit::FormHistory forms;
     Secrets secrets;
     bool locked = false;
+    // A stand-in for Android Keystore: unavailable while the phone is locked.
+    bool phoneLocked = false;
     unsigned reads = 0;
     summit::ProfileWriter writer;
     std::unique_ptr<Service> service;
     enum Write { Normal, Failed, LostAcknowledgement };
 
-    Browser(fs::path directory, fs::path executable)
+    Browser(fs::path directory, fs::path executable, bool keyStore = false)
         : root(std::move(directory)), helper(std::move(executable)), forms(root / "form-history.json", true)
     {
         fs::create_directories(root);
@@ -85,6 +87,15 @@ struct Browser {
             secrets = after;
             return true;
         };
+        if (keyStore) {
+            // No integrity check, so a damaged record yields wrong keys.
+            stores.protect = [this](bool, std::string_view in, std::string& out) {
+                if (phoneLocked) return false;
+                out.assign(in);
+                for (auto& c : out) c ^= 0x5a;
+                return true;
+            };
+        }
         service = std::make_unique<Service>(root, helper, std::move(stores));
         CHECK(!service->NextPulseDelay());
     }
@@ -137,6 +148,71 @@ static void Nextcloud(const fs::path& helper, const fs::path& root, const fs::pa
     b.Wait();
     a.service->SyncNow();
     CHECK(a.Wait().connected && a.profile.bookmarks.Count() == 2);
+}
+
+// Android keeps an unlock across process restarts until Lock or Disconnect.
+static void Remembered(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "remembered", true);
+    setup.categories = Bookmarks;
+    const auto unlock = root / "kept" / "sync-unlock.bin";
+    {
+        Browser a(root / "kept", helper, true);
+        a.profile.bookmarks.Add({"https://example.org/r", "personal bookmark"}, 1);
+        CHECK(a.service->KeepsUnlock());
+        a.service->Connect(setup);
+        CHECK(a.Wait().connected && fs::exists(unlock));
+        Confidential(unlock);
+        CHECK(Read(unlock).find("remembered") == std::string::npos);
+        std::string error;
+        CHECK(a.profile.Save(root / "kept" / "profile.json", error));
+    }
+    {
+        // A restart while the phone is locked keeps the record for later.
+        Browser a(root / "kept", helper, true);
+        CHECK(a.service->GetStatus().locked);
+        a.phoneLocked = true;
+        a.service->Resume();
+        CHECK(a.Wait(false).locked && fs::exists(unlock));
+        a.phoneLocked = false;
+        a.service->Resume();
+        auto status = a.Wait();
+        CHECK(status.connected && !status.locked && status.username == "remembered" && status.lastSync > 0);
+        CHECK(a.profile.bookmarks.Count() == 1);
+        a.service->Resume();
+        CHECK(!a.service->GetStatus().busy);
+        // Lock forgets it. Unlocking with the password remembers again.
+        a.service->Lock();
+        CHECK(a.Wait().locked && !fs::exists(unlock));
+        a.service->Resume();
+        CHECK(!a.service->GetStatus().busy && a.service->GetStatus().locked);
+        a.service->Unlock("remembered", setup.passphrase);
+        CHECK(!a.Wait().locked && fs::exists(unlock));
+    }
+    {
+        // A record that opens to the wrong keys is forgotten.
+        auto bytes = Read(unlock);
+        bytes[4 + 4 + 5] ^= 1;
+        std::ofstream(unlock, std::ios::binary | std::ios::trunc) << bytes;
+        Browser a(root / "kept", helper, true);
+        a.service->Resume();
+        CHECK(a.Wait(false).locked && !fs::exists(unlock));
+        a.service->Unlock("remembered", setup.passphrase);
+        CHECK(!a.Wait().locked && fs::exists(unlock));
+        a.service->Disconnect();
+        CHECK(!a.Wait().connected && !fs::exists(unlock));
+    }
+    {
+        // Front ends without a key store keep nothing, and a stray record goes.
+        fs::create_directories(root / "plain");
+        std::ofstream(root / "plain" / "sync-unlock.bin") << "SSU1stale";
+        Browser b(root / "plain", helper);
+        CHECK(!b.service->KeepsUnlock() && !fs::exists(root / "plain" / "sync-unlock.bin"));
+        setup.create = false;
+        b.service->Connect(setup);
+        CHECK(b.Wait().connected && !fs::exists(root / "plain" / "sync-unlock.bin"));
+        CHECK(b.profile.bookmarks.Count() == 1);
+    }
 }
 
 static void Intervals(const fs::path& helper, const fs::path& root, const std::string& url)
@@ -526,6 +602,7 @@ int main(int argc, char** argv)
     ConcurrentWriters(helper, root / "parallel", url);
     Nextcloud(helper, root / "nextcloud", drive, url);
     Intervals(helper, root / "intervals", url);
+    Remembered(helper, root / "remembered", url);
     Interrupted(helper, root / "failed", url, Browser::Failed);
     Interrupted(helper, root / "lost", url, Browser::LostAcknowledgement);
     std::cout << "Cloud Sync integration passed\n";

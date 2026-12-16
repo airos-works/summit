@@ -96,6 +96,13 @@ SYNC_JNI(jint, syncTick)(JNIEnv*, jclass)
     return static_cast<jint>(changed) | (gService->GetStatus().busy ? 0x100 : 0) | (Enabled() << 12);
 }
 
+// In the foreground: unlock with the keys Android Keystore kept, if any.
+SYNC_JNI(void, syncResume)(JNIEnv*, jclass)
+{
+    std::lock_guard lock(gLock);
+    if (gService) gService->Resume();
+}
+
 SYNC_JNI(jstring, syncAuthorization)(JNIEnv* env, jclass)
 {
     std::lock_guard lock(gLock);

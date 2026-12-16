@@ -202,6 +202,9 @@ void InstallSignIns(JNIEnv* env, const std::filesystem::path& directory, sync::S
     stores.save = [store](uint32_t groups, const Secrets& before, const Secrets& after) {
         return store->Replace(groups, before, after);
     };
+    // The profile's Keystore key also keeps the vault unlocked across
+    // restarts. It works only while the phone is unlocked.
+    stores.protect = Protect;
     if (WebKit()) {
         static const Store hooks {List, Add, Remove};
         WebKit().store(&hooks, store.get());

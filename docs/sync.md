@@ -120,6 +120,13 @@ Sites requiring user verification need a supported local verification method.
 
 - **Unlock** after restarting Summit. The saved provider session is encrypted
   on this device. Unlocking an active vault also checks for changes.
+  On Android, which ends background apps at any time, one unlock lasts
+  until **Lock** or **Disconnect**. Summit seals the two keys derived from
+  the sync password with the profile's Android Keystore key, which works
+  only while the phone is unlocked. It never stores the password. When
+  Summit returns to the foreground after Android ended it, it opens them
+  and syncs. If they no longer open the account, Summit forgets them and
+  asks for the password.
 - **Automatic sync** checks for changes every 15 minutes by default. Choose
   1, 2, 5, 10, 15, 30 or 60 minutes, then select **Apply changes**. The
   interval belongs to this profile on this device. Changing just the
@@ -132,8 +139,9 @@ Sites requiring user verification need a supported local verification method.
   cannot save your choices it pauses for that session. Check available
   space and apply them again before restarting.
 - **Pause sync** stops transfers on this device until **Resume sync**.
-  **Lock** drops the active connection keys from memory. Neither action
-  locks the local browser profile.
+  **Lock** drops the active connection keys from memory, and on Android
+  also the sealed copy, so the next use asks for the sync password.
+  Neither action locks the local browser profile.
 - **Disconnect** asks for confirmation, forgets the encrypted connection
   on this device and leaves the local browser data and the drive intact.
   Revoke provider access separately in the storage account if needed.
