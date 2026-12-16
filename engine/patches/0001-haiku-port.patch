@@ -331305,10 +331305,23 @@ index 147d4250e1e1fb6945462abcb4656472b9d5ea47..b27076d0c165fb1aa306c98b638965cd
  
  uint64_t pas_get_current_monotonic_time_nanoseconds(void)
 diff --git a/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c b/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
-index eec37aaa5c6822478912d8b5f6cd3ccf2d9159e5..c3bc56e02126424ed5d73c22b0ebbaf25528de9f 100644
+index eec37aaa5c6822478912d8b5f6cd3ccf2d9159e5..efb2892af37061aad8831320c2396b755b8a41fb 100644
 --- a/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
 +++ b/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
-@@ -534,7 +534,14 @@ static void commit_impl(void* ptr, size_t size, bool do_mprotect, bool is_symmet
+@@ -166,6 +166,12 @@ static bool madv_zero_supported = false;
+ #define PR_SET_VMA_ANON_NAME 0
+ #endif
+ 
++#elif PAS_OS(HAIKU)
++/* Haiku charges a mapping made without MAP_NORESERVE against the commit limit in full when
++   it is created. The compact heap's 128 MiB reservation cost every process that much commit
++   without being touched, and with ~30 Summit processes the system ran out of commit (page
++   faults failed, killing processes) with gigabytes of RAM still free. */
++#define PAS_NORESERVE MAP_NORESERVE
+ #else
+ #define PAS_NORESERVE 0
+ #endif
+@@ -534,7 +540,14 @@ static void commit_impl(void* ptr, size_t size, bool do_mprotect, bool is_symmet
  
  #if PAS_OS(LINUX)
      PAS_ASSERT(!is_symmetric);
@@ -331323,7 +331336,7 @@ index eec37aaa5c6822478912d8b5f6cd3ccf2d9159e5..c3bc56e02126424ed5d73c22b0ebbaf2
  #elif PAS_OS(WINDOWS)
      if (is_symmetric) {
          /*
-@@ -623,7 +630,9 @@ static void decommit_impl(void* ptr, size_t size,
+@@ -623,7 +636,9 @@ static void decommit_impl(void* ptr, size_t size,
  #elif PAS_OS(LINUX)
      PAS_ASSERT(!is_symmetric);
      PAS_SYSCALL(madvise(ptr, size, MADV_DONTNEED));
