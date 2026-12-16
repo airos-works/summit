@@ -810,7 +810,10 @@ General, "Default browser") says which browser web links open in and has
 runs `xdg-settings set default-web-browser works.airos.Summit.desktop` where
 xdg-utils is installed (it knows KDE's and GNOME's own settings) and sets
 GIO's default (`~/.config/mimeapps.list`) for `http`, `https`, `text/html`
-and XHTML, the desktop file the packages install. Test:
+and XHTML, the desktop file the packages install. From an AppImage it first
+writes that desktop file into `~/.local/share/applications` (and its icon),
+starting the AppImage where it is (`X-Summit-AppImage` names it); each start
+updates it when the AppImage has moved or been updated into another file. Test:
 `kit/ui/steps/defbrowser.txt` (GNOME: none before, `works.airos.Summit.desktop`
 for https and text/html after, the button greyed out).
 

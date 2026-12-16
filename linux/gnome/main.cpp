@@ -712,6 +712,7 @@ int main(int argc, char** argv)
     // cookies, caches, downloads) is the user's alone (#431).
     umask(0077);
     summit::desktop::GateSandboxSwitches(argc, argv);
+    summit::desktop::UpdateAppImageDesktopFile();
     // --profile=ID (#157): that profile's folders and D-Bus name.
     summit::desktop::TakeProfileArgument(argc, argv);
     summit::desktop::TakeAutomationArgument(argc, argv);

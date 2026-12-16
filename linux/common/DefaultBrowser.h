@@ -18,7 +18,12 @@ DefaultBrowserState QueryDefaultBrowser();
 // Makes Summit the default for web links (http, https) and web pages
 // (text/html, XHTML): `xdg-settings set default-web-browser`, which also
 // tells KDE and GNOME their own way, and GIO's defaults for each type.
-// Empty, or why it could not (Summit not installed, for one).
+// Empty, or why it could not (Summit not installed, for one). From an
+// AppImage, it first writes the user's works.airos.Summit.desktop to start it.
 std::string MakeDefaultBrowser();
+
+// At startup, from an AppImage: the desktop file MakeDefaultBrowser wrote,
+// made to start this AppImage if it was moved or updated into another file.
+void UpdateAppImageDesktopFile();
 
 } // namespace summit::desktop
