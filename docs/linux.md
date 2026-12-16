@@ -1502,14 +1502,25 @@ What a web process gets (#486, `BubblewrapLauncher.cpp`):
   devices, for stateless decoders). Cameras and capture cards are not in any
   web process: the camera reaches pages through the desktop's camera portal
   (PipeWire) and the screen through the screencast portal, as before.
-- **Not narrowed yet**: the Pulse socket, because pages play their sound from
-  the web process and Pulse cannot let a client play but not record (and
-  PipeWire's Pulse server gives sandboxed clients both); moving it out needs
-  audio in another process. `/dev/nvidia-uvm` likewise: any web process may
-  start a video, and it is started before its pages are known, so whether it
-  will decode on NVDEC cannot be known at launch; that needs decoding in
-  another process (a GPU or media process, which WebKit's Linux ports do not
-  have for media).
+- **Audio** goes through `summit-audio` in `libexec/wpe-webkit-2.0`.
+  The browser starts one helper on the first audio request from each web
+  process. The helper runs with the desktop user's rights and opens the
+  audio devices. The sandbox leaves out the Pulse and sndio sockets, the
+  Pulse cookie and the sound card. Its GStreamer plug-in gets a private
+  socket for device numbers and stream requests. Each stream carries
+  bounded packets of PCM at 48 kHz (stereo float output, mono 16-bit
+  input). This limits channel count and adds some buffering.
+  Only the UI has the separate connection that enables microphone input.
+  Permission covers the web process while a grant is active. It does not
+  isolate frames sharing that process, or restrict a grant to one microphone.
+  Muting stops capture at the device. Stopping, leaving the page or losing
+  the UI connection closes capture. A grant with no capture start expires
+  in about 12 seconds. The helper also exits when the web process goes away.
+  Run `python3 linux/tests/audio.py BUILD` in a disposable container with
+  PulseAudio and Python GI to test with a virtual microphone and speaker.
+- **GPU access remains**. A page can start video at any time. The web
+  process still needs `/dev/nvidia-uvm` for NVDEC until decoding runs in
+  a separate GPU or media process (#475).
 - **GStreamer's registry** is written by the browser's own process (it
   updates it on a thread when the first sandboxed process starts; changed
   plug-ins are loaded in GStreamer's scanner helper, not in Summit), and web

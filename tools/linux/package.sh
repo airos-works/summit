@@ -94,6 +94,10 @@ find "$OPT" \( -name '*.a' -o -name '*.la' \) -delete
 find "$OPT/lib" -maxdepth 1 -type l -name '*.so' -delete
 
 DESTDIR="$WORK/app" cmake --install "$SUMMIT_APP_BUILD" >/dev/null
+for component in summit-audio audio/libgstsummitaudio.so; do
+    path="libexec/wpe-webkit-2.0/$component"
+    install -Dm755 "$WORK/app$SUMMIT_PREFIX/$path" "$OPT/$path"
+done
 for shell in gnome kde; do
     if [ -f "$WORK/app$SUMMIT_PREFIX/bin/summit-$shell" ]; then
         install -Dm755 "$WORK/app$SUMMIT_PREFIX/bin/summit-$shell" "$STAGE/$shell$SUMMIT_PREFIX/bin/summit-$shell"

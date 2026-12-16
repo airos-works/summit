@@ -75,6 +75,19 @@ target_link_libraries(summit_desktop PUBLIC summit_core PkgConfig::SUMMIT_WPE Pk
 set(CMAKE_INSTALL_RPATH "${SUMMIT_PREFIX}/lib")
 set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
 
+# The sandboxed renderer loads only the PCM plugin. The UI starts the
+# matching helper outside the renderer when the first stream is requested.
+pkg_check_modules(SUMMIT_AUDIO REQUIRED IMPORTED_TARGET gstreamer-app-1.0 gio-unix-2.0)
+add_executable(summit-audio audio/Helper.cpp)
+add_library(gstsummitaudio MODULE audio/Plugin.cpp)
+foreach(target summit-audio gstsummitaudio)
+    target_link_libraries(${target} PRIVATE PkgConfig::SUMMIT_AUDIO)
+    target_compile_options(${target} PRIVATE -Wall -Wextra)
+endforeach()
+add_dependencies(summit_desktop summit-audio gstsummitaudio)
+install(TARGETS summit-audio RUNTIME DESTINATION libexec/wpe-webkit-2.0)
+install(TARGETS gstsummitaudio LIBRARY DESTINATION libexec/wpe-webkit-2.0/audio)
+
 # ---------------------------------------------------------------- GNOME
 
 if (SUMMIT_GNOME)
