@@ -203,7 +203,15 @@ function quality() {
 function measureIntervals(name) {
     const start = performance.now();
     const animation = [], media = [];
-    let raf, frame;
+    let raf, frame, load;
+    // Exercise the handoff from the decoder to a busy page. The timer
+    // crosses different phases of a 60 Hz refresh instead of locking to it.
+    if (query.has('paintload')) {
+        load = setInterval(() => {
+            const until = performance.now() + 24;
+            while (performance.now() < until) { }
+        }, 137);
+    }
     function tick(t) {
         animation.push(t);
         raf = requestAnimationFrame(tick);
@@ -227,6 +235,7 @@ function measureIntervals(name) {
     frame = video.requestVideoFrameCallback?.(presented);
     return () => {
         const end = performance.now();
+        clearInterval(load);
         cancelAnimationFrame(raf);
         if (frame !== undefined) video.cancelVideoFrameCallback(frame);
         report(name + '-intervals', {animation:summary(animation,end), video:summary(media,end), fullscreen:dimensions});

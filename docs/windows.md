@@ -337,6 +337,8 @@ It also checks that changing speed clears buffered audio.
 
 **PlaybackTimerTests.exe** checks an elapsed deadline, a wakeup before
 and during a wait, reuse after interruption and the fallback path.
+It also checks the remaining paint budget and replays two late video
+sequences, one paced at 60 fps and one arriving in a burst.
 
 The image tests check the dimensions and colour of a 16 × 16 red square.
 For canvas output they also check the MIME type to catch an unexpected
@@ -425,6 +427,15 @@ The eight-vCPU Windows 11 guest with the Tesla P4 dropped 18 H.264
 and 6 HEVC frames in a separate run. These samples include display
 and scheduling costs. See the decoder-only comparison below for CPU
 time on the same hardware.
+
+To isolate delays in painting, open
+`?run=paint&uhd=long&play=uhd&timing=1&paintload=1`. The page spends
+24 ms on its main thread every 137 ms during measurement. That crosses
+different points of the 60 Hz refresh cycle. Compare with the same URL
+without `paintload`, using another run name. Check both with `--uhd`,
+`--play uhd`, `--max-gap-ms 500` and `--max-drop-percent 10`. Keep the
+window maximized throughout. The video callbacks, animation callbacks
+and count of unpainted frames measure different parts of playback.
 
 To stress the decoder at double speed, open
 `?run=fast&uhd=long&play=uhd&rate=2`. A 60 Hz display cannot show every
@@ -543,6 +554,107 @@ numbers these pages consecutively, so iterations 1, 9 and 17 include
 startup. `PrivateMiB` sums private commit across the browser and WebKit
 processes. It includes memory Windows has promised but may never have
 to page in.
+
+#### Video under load (#600)
+
+A timing trace on Windows 10 found that 62 of 64 missing H.264 frames
+had made it to the player but were replaced before a paint. The other
+two were disposable pictures skipped during catch-up. On Windows 11 we
+also saw long gaps between decoder calls and late timer wakes. During
+some of the longest stalls even an independent sampling process paused
+for over a second. These measurements cannot attribute those pauses to
+the GPU or identify the cause of the original Windows Update incident.
+
+At normal speed the video worker gives a pending paint up to 12 ms
+to take the previous picture. It waits less when late or when frames
+are closer together. It skips the wait if two pictures are unpainted.
+The worker still skips readback of frames over 80 ms late, with one
+exception. To keep a frozen picture moving it can show a frame up to
+300 ms late if both the media clock and video timestamp have advanced
+at least 100 ms since the last update. This bounds the number of GPU
+transfers during catch-up.
+
+We compared a build from 6a95560a with the same build plus the timing
+change. Both used the same compiler and the same synthetic clips on a
+shared host. Windows 10 had four vCPUs, 5 GiB and software decoding.
+Windows 11 had eight vCPUs, 6 GiB and a Tesla P4 for NVDEC. Both used
+virtual displays, maximized windows, 100% scaling and a 606×341 video
+area. The page measured 1280×649 on Windows 10 and 1280×641 on Windows
+11. We alternated build order and started each run with a fresh browser
+process. The background threads ran integer arithmetic at normal
+priority in a separate process, starting when the browser window
+opened and stopping when the page reported completion.
+
+Each run played 12 seconds of 4K H.264 at 60 fps followed by 12 seconds
+of 4K Main 10 HEVC at 30 fps. The two numbers separated by a slash
+are H.264 and HEVC, respectively. Arrows go from the control to the
+changed build. Drops are totals across the runs per build. Gaps are
+maxima in milliseconds. CPU seconds are means for Summit and its WebKit
+children. We sampled the processes and NVML approximately every 500 ms
+between each clip's start and end reports. The final three columns
+describe the changed build.
+
+| Windows and decoder | Busy threads | Runs per build | Drops | Video gap | Animation gap | CPU seconds | Decoder use (%) |
+|---|---:|---:|---|---|---:|---|---|
+| 10 auto | 0 | 1 | 2 / 1 → 0 / 0 | 108 → 83 | 55 | 24.8 / 22.9 | – |
+| 10 auto | 2 | 3 | 36 / 0 → 272 / 12 | 76 → 148 | 86 | 24.2 / 20.1 | – |
+| 10 software | 0 | 3 | 42 / 7 → 20 / 42 | 215 → 634 | 617 | 25.2 / 23.2 | – |
+| 10 software | 2 | 3 | 44 / 0 → 231 / 2 | 77 → 122 | 114 | 23.1 / 17.6 | – |
+| 11 auto | 0 | 1 | 15 / 0 → 16 / 0 | 97 → 138 | 130 | 10.6 / 6.8 | 48 / 24 |
+| 11 auto | 5 | 2 | 50 / 0 → 24 / 0 | 215 → 129 | 129 | 6.8 / 5.0 | 48 / 20 |
+| 11 nvdec | 0 | 1 | 10 / 0 → 10 / 0 | 139 → 102 | 92 | 9.9 / 6.3 | 48 / 24 |
+| 11 nvdec | 5 | 3 | 48 / 0 → 120 / 1 | 147 → 941 | 508 | 6.8 / 4.5 | 46 / 23 |
+| 11 software | 0 | 1 | 11 / 2 → 19 / 1 | 120 → 149 | 149 | 36.6 / 28.6 | 0 / 0 |
+| 11 software | 5 | 2 | 10 / 21 → 15 / 3 | 346 → 184 | 174 | 22.2 / 18.8 | 0 / 0 |
+
+The totals include the three Windows 10 failures against the 500 ms
+and 10% limits. In two H.264 repeats the changed build dropped 249
+and 199 pictures with host CPU averaging 99% and 72%. Both reached
+over 99% host CPU during a parallel link. Their controls averaged
+16% and 14%. Another repeat lost 42 HEVC frames and had a
+634 ms gap with the host disk array at 100% utilization. The animation
+callback gap was 617 ms and two consecutive samples from a separate
+process were 779 and 936 ms apart. The monitor normally polls about
+every 500 ms. These are different host conditions despite identical
+guest workloads. The last Windows 10 pairs with two busy threads
+dropped 18 → 23 frames with automatic selection and 18 → 25 with
+software selection on H.264.
+
+One Windows 11 NVDEC repeat lost 79 of 720 H.264 pictures. We saw
+a 941 ms video gap, a 508 ms animation gap and a simultaneous 1,309 ms
+gap in the independent monitor. It also failed both limits. Across
+the 52 runs these four failures all occurred with the change. The
+intermittent stalls under load remain open.
+
+All seven standard clips played and passed the same timing limits on
+both systems. All seven also passed with seeking. With the additional
+`paintload` test, two runs of H.264 in opposite order dropped 63 → 25
+frames on Windows 10 and 118 → 73 on Windows 11. The longest video
+gap rose from 73 to 111 ms and 230 to 239 ms respectively. The
+change can save pictures without shortening an unrelated pause.
+
+To isolate late output we used a separate diagnostic build. During
+seconds four to five the video worker waited until each decoded
+picture was 120 ms late before deciding whether to show it. We compared
+the old and new rules in both orders with the same delay. On Windows 10
+the four gaps across H.264 and HEVC went from 1,019–1,123 ms to
+188–215 ms. On Windows 11 with NVDEC they went from 1,042–1,107 ms to
+188–228 ms. One new H.264 run still missed the 10% limit by two
+frames. The release build has no injected delay.
+
+Between five and ten seconds after playback, Summit and its helpers
+used 0–0.6% of one core. The P4 reported 0% decoder and GPU use.
+In two extended runs per build, board power returned below 10 W
+after 4.3 seconds in the control and 38–39 seconds with the change.
+
+We repeated the extended test twice more per build with an independent
+thread waking every 15 ms and extra NVML queries. All four passed. The
+largest video gaps were 480 and 360 ms with the control and 132 and
+243 ms with the change. In those same runs the longest intervals
+between wakes were 435, 293, 150 and 247 ms. In all four runs the P4
+reported no compute contexts and 88 MiB of device memory in use by the
+first idle sample. Power fell below 10 W after 6–36 seconds with the
+control and 14–36 seconds with the change.
 
 #### First launch after an update or restart
 

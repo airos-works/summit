@@ -340,11 +340,15 @@ public:
             return false;
         // Drop late output before readback or colour conversion. Always keep
         // the first frame after a seek, even while the clock is stopped.
-        double lateness = m_ready && m_clock.isRunning() ? static_cast<double>(m_clock.now()) - pts : 0;
+        double now = m_ready && m_clock.isRunning() ? m_clock.now() : static_cast<double>(pts);
+        double lateness = now - pts;
         m_behind = lateness > 30000;
-        if (lateness > 80000) {
-            ++m_dropped;
-            return true;
+        if (lateness > 0) {
+            Locker lock { m_lock };
+            if (SummitMedia::dropLateVideo(lateness, now - m_lastUpdate, static_cast<double>(pts) - m_presented.pts, m_clock.rate())) {
+                ++m_dropped;
+                return true;
+            }
         }
         if (!m_converting)
             m_converting = std::make_unique<SummitMedia::VideoPicture>();
@@ -369,9 +373,9 @@ public:
             // replacing that frame. Bound the delay against the media clock
             // and skip the wait entirely once paints fall a frame behind.
             if (m_ready && m_presented.count - m_lastRequested == 1 && m_clock.isRunning() && m_clock.rate() == 1) {
-                double budget = 5000.0 + static_cast<double>(pts) - m_clock.now();
+                auto budget = SummitMedia::paintWait(static_cast<double>(pts) - m_presented.pts, static_cast<double>(m_clock.now()) - pts);
                 if (budget > 0)
-                    m_frameRequested.waitFor(m_lock, Seconds::fromMicroseconds(std::min(5000., budget)), [&] {
+                    m_frameRequested.waitFor(m_lock, Seconds::fromMicroseconds(budget), [&] {
                         return !m_ready || m_lastRequested == m_presented.count;
                     });
             }
@@ -393,6 +397,7 @@ public:
             m_image = WTF::move(picture);
             m_paintImage = WTF::move(paintImage);
             m_presented = { m_presented.count + 1, pts, m_info.size };
+            m_lastUpdate = m_clock.now();
             m_ready = true;
         }
         callOnMainThread([weak = m_weakPlayer] {
@@ -514,6 +519,7 @@ private:
     Lock m_lock;
     Condition m_frameRequested;
     PresentedFrame m_presented WTF_GUARDED_BY_LOCK(m_lock);
+    double m_lastUpdate WTF_GUARDED_BY_LOCK(m_lock) { 0 };
     unsigned m_lastRequested WTF_GUARDED_BY_LOCK(m_lock) { 0 };
     unsigned m_lastFullRequest WTF_GUARDED_BY_LOCK(m_lock) { 0 };
     DecoderInfo m_info WTF_GUARDED_BY_LOCK(m_lock);

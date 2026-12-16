@@ -8,6 +8,44 @@
 using SummitMedia::PlaybackTimer;
 using Result = PlaybackTimer::Result;
 
+// A slightly late paint can still take the preceding picture. Never hold
+// past the next picture or for timestamps that run backwards.
+using SummitMedia::paintWait;
+static_assert(paintWait(33333, 0) == 12000);
+static_assert(paintWait(16667, 10000) == 6667);
+static_assert(paintWait(8333, 2000) == 6333);
+static_assert(!paintWait(16667, 17000));
+static_assert(!paintWait(-1000, 0));
+
+using SummitMedia::dropLateVideo;
+static_assert(!dropLateVideo(80000, 0, 0, 1));
+static_assert(dropLateVideo(95000, 15000, 120000, 1));
+static_assert(dropLateVideo(95000, 120000, 15000, 1));
+static_assert(!dropLateVideo(95000, 120000, 120000, 1));
+static_assert(dropLateVideo(310000, 350000, 120000, 1));
+static_assert(dropLateVideo(95000, 120000, 120000, 2));
+
+// Keep showing progress during a second of 60 fps output running 120 ms
+// behind the audio. A decoder catching up in one burst gets one readback.
+constexpr int recoveryFrames(int frames, int initialClock, int spacing)
+{
+    int count = 0;
+    int lastUpdate = 0;
+    int lastPTS = 0;
+    for (int i = 1; i <= frames; ++i) {
+        int pts = i * 16667;
+        int now = initialClock + i * spacing;
+        if (!dropLateVideo(now - pts, now - lastUpdate, pts - lastPTS, 1)) {
+            lastUpdate = now;
+            lastPTS = pts;
+            ++count;
+        }
+    }
+    return count;
+}
+static_assert(recoveryFrames(60, 120000, 16667) == 10);
+static_assert(recoveryFrames(18, 400000, 0) == 1);
+
 int main()
 {
     PlaybackTimer timer;

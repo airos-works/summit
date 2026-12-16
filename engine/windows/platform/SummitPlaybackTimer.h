@@ -1,12 +1,31 @@
 /* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 #pragma once
 
+#include <algorithm>
 #include <windows.h>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 
 namespace SummitMedia {
+
+// All times are in microseconds on the media clock. Give an outstanding
+// paint up to one more refresh at 60 Hz, or less for higher frame rates.
+// Even when the two threads wake together, leave time for the next decode.
+constexpr double paintWait(double interval, double late)
+{
+    double deadline = std::min<double>(interval, 16667.);
+    return std::clamp(deadline - std::max<double>(late, 0.), 0., 12000.);
+}
+
+// Skip expensive readback while catching up. If the worker stays a few
+// frames behind for a long time, occasionally advance the frozen picture
+// instead of discarding the entire sequence. Bound both the cost and age
+// of these updates. A burst of queued output should still be cheap to skip.
+constexpr bool dropLateVideo(double late, double sinceUpdate, double progress, double rate)
+{
+    return late > 80000 && (rate != 1 || late > 300000 || sinceUpdate < 100000 || progress < 100000);
+}
 
 // Windows condition waits truncate the timeout to whole milliseconds.
 // Rechecking the clock for the last fraction of every picture and audio

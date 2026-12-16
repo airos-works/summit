@@ -6,6 +6,7 @@ import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlsplit
 
 TYPES = {'.mp4': 'video/mp4', '.m4s': 'video/iso.segment', '.webm': 'video/webm',
@@ -15,6 +16,8 @@ TYPES = {'.mp4': 'video/mp4', '.m4s': 'video/iso.segment', '.webm': 'video/webm'
 
 
 class Handler(BaseHTTPRequestHandler):
+    result_lock = Lock()
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -80,7 +83,10 @@ class Handler(BaseHTTPRequestHandler):
             report = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         except ValueError:
             return self.send_error(400)
-        print(json.dumps(report, ensure_ascii=True), flush=True)
+        # Several frame and playback reports can arrive together. A print
+        # can write its newline separately under unbuffered Python.
+        with self.result_lock:
+            print(json.dumps(report, ensure_ascii=True), flush=True)
         self.send_response(204)
         self.end_headers()
 
