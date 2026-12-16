@@ -1422,7 +1422,9 @@ Measured on 30 November 2026:
   Check for a separate `:WPEGPUProcessN` when creating the first context,
   a new GPU process and the same web process after a GPU process exit,
   and no GPU service on a fresh hardened launch. The command thread
-  remains the default pending measurements on a physical phone.
+  remains the default. On the [POCO C95 Pro](webgl.md#android-poco-c95-pro)
+  the two modes kept pace in the cube probe, but moving WebGL to the
+  GPU process took Aquarium from 21 to 18 fps at 5,000 fish.
 - WebGL on its own thread (#405): a page's WebGL calls are recorded on the
   main thread and run on one shared "WebGL" thread, as Chrome runs them in
   its GPU process. `GraphicsContextGLThreadedSummit` wraps the ANGLE context
@@ -1435,8 +1437,9 @@ Measured on 30 November 2026:
   thread too: `prepareForDisplay` waits only for the frame before, so the
   page records frame N+1 while the thread draws frame N, and a frame that
   ends after the layer flush asks the layer to show it
-  (`Client::displayBufferReadySummit`). Main-thread WebGL only (workers'
-  OffscreenCanvas keep their own context). `SUMMIT_WEBGL_THREAD=0` in
+  (`Client::displayBufferReadySummit`). This thread serves main-thread
+  WebGL only. A worker's OffscreenCanvas needs the WebGL GPU process
+  on WPE. `SUMMIT_WEBGL_THREAD=0` in
   `files/summit.env` turns it off. On the Find N2, same build, thread off
   against on, the same minutes: Aquarium 5,000 fish 35-36 → 91-114 fps,
   10,000 fish 17-21 → 50-62 (Chrome 90 and 75); three.js keyframes

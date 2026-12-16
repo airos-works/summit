@@ -144,6 +144,38 @@ tests, including restoration in 1.23 s after the helper exited.
 Reducing pixel conversions alone did not recover the lost performance.
 The compositor needs a way to import the completed surface directly.
 
+## Android, POCO C95 Pro
+
+On 16 December 2026 we tested one ARM64 debug APK on the physical
+POCO C95 Pro (Android 16, 720 × 1600). The first two rows use the same
+hardware compositor. The last row also changes the renderer's Android
+UID and switches it to software painting. These are separate switches.
+
+| WebGL path | 400 cubes | 500 fish | 5,000 fish |
+|---|---:|---:|---:|
+| Command thread | 59.11 fps | 60 fps | 21 fps |
+| GPU process | 59.52 fps | 60 fps | 18 fps |
+| GPU process with isolated renderer, initial build | 38.20 fps | 14–15 fps | 8 fps |
+
+The cube probe uses a 1024 × 600 canvas. Each value is the median of
+five five-second runs. Aquarium used a 1024 × 1024 canvas with alpha,
+premultiplied alpha and no antialiasing. We sampled the displayed rate
+once per second for 15 seconds per setting and took the median of the
+last ten samples. Running the configurations in reverse order gave the
+same medians except for the range shown. The screen stayed on and
+Android reported no thermal throttling. Separate runs with
+`SUMMIT_TRACE_FRAMES=1` showed SurfaceFlinger latching about 60 frames
+per second in the cube probe on both hardware paths.
+
+Both GPU process modes passed all 53 frame checks with and without
+alpha, including a worker context. On the command thread the 52
+main-thread checks passed, but the worker could not create a WebGL 2
+context. WPE needs the GPU process for that. All modes passed the 45
+packing and 38 capture checks. We checked the displayed stripes too.
+After two forced GPU process exits per mode the original document got
+its context back in 2.13–2.74 seconds. The browser and web processes
+stayed up. The command thread is still faster on the heavy scene.
+
 ## Verified (30 September–1 October 2026, X399, GTX 1070)
 
 `webgl.html` on the new engine: WebGL 1 ("WebGL 1.0", GLSL ES 1.0) and
