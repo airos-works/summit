@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>YouTube playback comparison</title>
+<style>
+  body { font: 16px system-ui; margin: 1rem auto; max-width: 46rem }
+  iframe { width: 100%; aspect-ratio: 16 / 9; height: auto }
+  pre { white-space: pre-wrap }
+</style>
+<h1>YouTube playback comparison</h1>
+<p><a href="?sample=a">Sample A</a> · <a href="?sample=b">Sample B</a> ·
+<a id="watch">Watch on YouTube</a></p>
+<div id="player"></div>
+<p><button id="start" disabled>Start muted</button> Leave this tab in front.
+After two minutes it will seek forward 32 seconds and check for ten seconds of playback.</p>
+<output id="status">Waiting for the YouTube player</output>
+<pre id="log"></pre>
+<script>
+const sample = new URLSearchParams(location.search).get('sample') === 'b' ? 'B' : 'A';
+const videoId = sample === 'A' ? 'YE7VzlLtp-4' : 'aqz-KE-bpKQ';
+document.querySelector('#watch').href = 'https://www.youtube.com/watch?v=' + videoId;
+const start = document.querySelector('#start');
+const statusLine = document.querySelector('#status');
+const log = document.querySelector('#log');
+let player, timer, began, lastChange, previous = 0, target, seekTime, resumed, finished = false;
+
+function note(message) {
+    const elapsed = began ? ((performance.now() - began) / 1000).toFixed(1) : '0';
+    log.textContent += elapsed + ' s  ' + sample + '  ' + message + '\n';
+}
+
+function finish(result) {
+    if (finished) return;
+    finished = true;
+    start.disabled = true;
+    clearInterval(timer);
+    statusLine.textContent = result;
+    note(result);
+}
+
+function position(frame) {
+    const time = frame.getCurrentTime();
+    return Number.isFinite(time) && time >= 0 ? time : previous;
+}
+
+function check() {
+    const t = position(player);
+    const now = performance.now();
+    if (t > previous + 0.05) {
+        previous = t;
+        lastChange = now;
+    }
+    statusLine.textContent = 'Playback ' + t.toFixed(1) + ' s';
+    if (now - lastChange >= 30000)
+        return finish('No progress for 30 s. Last position ' + previous.toFixed(1) + ' s');
+    if (target && !resumed && now - seekTime > 20000)
+        return finish('Did not resume near the seek target within 20 s');
+    if (player.getPlayerState() !== YT.PlayerState.PLAYING) return;
+    if (!target && t >= 120 && now - began >= 120000) {
+        target = t + 32;
+        seekTime = now;
+        note('Seek from ' + t.toFixed(1) + ' to ' + target.toFixed(1) + ' s');
+        player.seekTo(target, true);
+        player.playVideo();
+    } else if (target && !resumed && Math.abs(t - target) < 5) {
+        resumed = t;
+        note('Playing at ' + t.toFixed(1) + ' s');
+    } else if (resumed && t >= resumed + 10)
+        finish('Resumed through ' + t.toFixed(1) + ' s');
+}
+
+function onYouTubeIframeAPIReady() {
+    player = new YT.Player('player', {
+        videoId, playerVars: { origin: location.origin, playsinline: 1 },
+        events: {
+            onReady() {
+                if (finished) return;
+                start.disabled = false;
+                statusLine.textContent = 'Sample ' + sample + ' ready';
+            },
+            onStateChange(event) {
+                if (!finished) note('State ' + Number(event.data) + ' at ' + position(event.target).toFixed(1) + ' s');
+            },
+            onError(event) {
+                finish('Player error ' + Number(event.data) + '. Last position ' + previous.toFixed(1) + ' s');
+            }
+        }
+    });
+}
+
+start.onclick = () => {
+    start.disabled = true;
+    began = lastChange = performance.now();
+    player.mute();
+    player.playVideo();
+    timer = setInterval(check, 500);
+};
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="finish('Unable to load the YouTube player API')"></script>
+</html>

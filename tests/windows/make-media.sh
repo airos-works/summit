@@ -14,10 +14,17 @@ encode() {
 }
 fragmented=+empty_moov+default_base_moof+frag_keyframe
 encode 1280x720 30 6 -c:v libx264 -preset veryfast -profile:v main -level 3.1 -c:a aac -movflags "$fragmented" mse.mp4
-encode 1280x720 30 6 -c:v libvpx-vp9 -speed 5 -row-mt 1 -deadline realtime -c:a libopus -cluster_time_limit 1000 mse.webm
+# Offset the 312 samples of Opus encoder delay at 48 kHz. With FFmpeg
+# 9.1 the first audio packet otherwise starts below zero. Rounding to
+# WebM milliseconds can put the 101 ms audio block before 100 ms video.
+encode 1280x720 30 6 -c:v libvpx-vp9 -speed 5 -row-mt 1 -deadline realtime \
+    -c:a libopus -af asetpts=PTS+312 -cluster_time_limit 1000 mse.webm
 encode 1920x1080 60 6 -c:v libx264 -preset veryfast -c:a aac -movflags +faststart h264.mp4
 encode 1920x1080 30 5 -c:v libx265 -preset ultrafast -x265-params pools=4:log-level=error -tag:v hvc1 -c:a aac -movflags "$fragmented" hevc.mp4
-encode 640x360 30 3 -c:v libaom-av1 -cpu-used 8 -row-mt 1 -c:a aac -movflags "$fragmented" av1.mp4
+# libaom can supply the sequence header with the first packet. Writing
+# moov earlier left av1C empty with FFmpeg 9.1 and Edge rejected the clip.
+encode 640x360 30 3 -c:v libaom-av1 -cpu-used 8 -row-mt 1 -c:a aac \
+    -movflags +delay_moov+default_base_moof+frag_keyframe av1.mp4
 "$ffmpeg" -hide_banner -loglevel error -nostdin -y -i mse.mp4 -c copy -hls_time 1 -hls_list_size 0 -f hls sample.m3u8
 "$ffmpeg" -hide_banner -loglevel error -nostdin -y -i mse.mp4 -c copy -seg_duration 1 -f dash sample.mpd
 "$ffmpeg" -hide_banner -loglevel error -nostdin -y -i mse.mp4 -vn -c:a pcm_s16le tone.wav

@@ -244,19 +244,26 @@ function measureIntervals(name) {
 // Fetch successive segments during playback instead of giving the
 // decoder the whole stream at once. Sequence mode offsets the timestamps.
 async function streamSegments(media, source, file) {
-    for (let part = 1; part < 60; ++part) {
+    // For the long seek, have the target and at least ten seconds after
+    // it buffered before moving the playhead. Keep the short test intact.
+    const seek = query.has('seek');
+    const duration = seek ? 180 : 105;
+    for (let part = 1; part < 80; ++part) {
         const end = source.buffered.end(source.buffered.length - 1);
-        if (end >= 105) {
+        if (end >= duration) {
             media.endOfStream();
+            if (seek) {
+                while (video.currentTime < 120) await once(video, 'timeupdate');
+            }
             return;
         }
-        while (end - video.currentTime > 21) await once(video, 'timeupdate');
+        while (end - video.currentTime > (seek ? 60 : 21)) await once(video, 'timeupdate');
         const response = await fetch(file + '?part=' + part);
         if (!response.ok) throw Error('Media segment ' + part + ' failed');
         source.appendBuffer(await response.arrayBuffer());
         await once(source, 'updateend');
     }
-    throw Error('Stream did not reach 105 seconds');
+    throw Error('Stream did not reach ' + duration + ' seconds');
 }
 // A reduced paint must never replace the full image returned to canvas.
 async function captureFrames() {
@@ -342,7 +349,7 @@ async function spliceVideo() {
         if (!response.ok) throw Error('Missing splice.' + ext);
         return response.arrayBuffer();
     }));
-    for (const kind of ['switch', 'gap', 'wait']) {
+    for (const kind of ['switch', 'gap', 'wait', 'delay', 'refill']) {
         const media = new MediaSource();
         const url = URL.createObjectURL(media);
         const sizes = new Set();
@@ -368,20 +375,35 @@ async function spliceVideo() {
                 source.changeType(vp9);
                 await append(webm, 0.75);
                 await append(webm, 1);
+            } else if (kind === 'refill') {
+                // An open source can have a duration beyond its last sample.
+                media.duration = end + 2;
             } else {
                 const shift = end - source.buffered.start(0) + (kind === 'gap' ? 0.11 : 0.5);
                 await append(mp4, shift);
                 if (source.buffered.length !== 2) throw Error('Missing gap');
                 gap = source.buffered.start(1) - source.buffered.end(0);
             }
-            media.endOfStream();
+            if (kind !== 'refill') media.endOfStream();
             video.playbackRate = kind === 'gap' ? 0.75 : 1;
             await video.play();
-            if (kind === 'wait') {
-                await new Promise(resolve => setTimeout(resolve, (end + 1) * 1000));
+            if (kind === 'delay' || kind === 'refill') {
+                // Deliberately hold the page's main thread across the end
+                // of the range, past the start of the next range in delay.
+                while (video.currentTime < end - 0.8) await once(video, 'timeupdate');
+                const until = performance.now() + 1500;
+                while (performance.now() < until) { }
+                await new Promise(resolve => setTimeout(resolve, 150));
+            }
+            if (kind === 'wait' || kind === 'delay' || kind === 'refill') {
+                if (kind === 'wait') await new Promise(resolve => setTimeout(resolve, (end + 1) * 1000));
                 stopped = video.currentTime;
-                if (Math.abs(stopped - end) > 0.15) throw Error('Crossed a large gap at ' + stopped);
-                video.currentTime = source.buffered.start(1) + 0.1;
+                if (Math.abs(stopped - end) > 0.15) throw Error('Expected stop at ' + end + ', got ' + stopped);
+                if (kind === 'refill') {
+                    await append(mp4, end - source.buffered.start(0));
+                    media.endOfStream();
+                } else
+                    video.currentTime = source.buffered.start(1) + 0.1;
             }
             await once(video, 'ended', 10000);
             report('splice-' + kind, {time:video.currentTime, frames:video.getVideoPlaybackQuality().totalVideoFrames,
@@ -464,21 +486,23 @@ async function play(name) {
         }
         if (query.has('pitch')) video.preservesPitch = query.get('pitch') !== '0';
         if (query.has('rate')) video.playbackRate = Number(query.get('rate'));
-        const limit = stream ? 145000 : name === 'long' ? 62000 : 17000;
+        const streamLimit = query.has('seek') ? 220000 : 145000;
+        const limit = stream ? streamLimit : name === 'long' ? 62000 : 17000;
         const ended = once(video, 'ended', limit / Math.min(1, Math.max(.25, video.playbackRate)));
         const now = performance.now();
         const started = video.play().then(async () => {
             report(name + '-start', {...quality(), ms:performance.now()-now});
             if (query.has('timing') || query.has('rate') || name === 'long' || fullscreenVideo) stopMeasurement = measureIntervals(name);
             if (stream) await stream();
-            else if (query.has('seek') && video.duration > 2) {
-                await once(video, 'timeupdate');
-                const target = video.duration * 0.6;
+            if (query.has('seek') && video.duration > 2) {
+                if (!stream) await once(video, 'timeupdate');
+                const from = video.currentTime;
+                const target = stream ? from + 32 : video.duration * 0.6;
                 const seeked = once(video, 'seeked', 5000);
                 const before = performance.now();
                 video.currentTime = target;
                 await seeked;
-                report(name + '-seek', {...quality(), target, ms:performance.now()-before});
+                report(name + '-seek', {...quality(), from, target, ms:performance.now()-before});
             }
         });
         await Promise.all([started, ended, fullscreenVideo ? video.requestFullscreen() : null]);

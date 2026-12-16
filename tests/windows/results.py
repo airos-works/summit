@@ -7,6 +7,7 @@ from pathlib import Path
 CLIPS = {'file': (1920, 1080), 'mp4': (1280, 720), 'webm': (1280, 720),
          'hevc': (1920, 1080), 'av1': (640, 360), 'hls': (1280, 720), 'dash': (1280, 720)}
 UHD = {'uhd': (3840, 2160), 'main10': (3840, 2160)}
+STREAM_CLIPS = {'mp4', 'av1', 'webm', 'hevc'}
 
 
 def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=False, stream=False,
@@ -41,8 +42,10 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
         check('splice-switch', lambda v: 2.9 < v['time'] < 3.1 and v['frames'] >= 48
               and v['sizes'] == [320, 384])
         check('splice-gap', lambda v: 0.10 < v['gap'] < 0.12 and v['time'] > 4.1 and v['frames'] >= 80)
-        check('splice-wait', lambda v: 0.49 < v['gap'] < 0.51 and 1.93 < v['stopped'] < 2.24
-              and v['time'] > 4.5 and v['frames'] >= 70)
+        for case in ('wait', 'delay'):
+            check('splice-' + case, lambda v: 0.49 < v['gap'] < 0.51 and 1.93 < v['stopped'] < 2.24
+                  and v['time'] > 4.5 and v['frames'] >= 70)
+        check('splice-refill', lambda v: 1.93 < v['stopped'] < 2.24 and v['time'] > 4 and v['frames'] >= 70)
     if background:
         def active(sample):
             return sample['ms'] >= 1000 and min(sample['ticks'], sample['frames']) > sample['ms'] / 100
@@ -77,8 +80,12 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
               and abs(v['duration'] - v['time']) < 0.25 and v['frames'] > v['dropped'] >= 0)
         if name == 'long':
             check(name, lambda v: v['duration'] > 40)
-        if stream and name in ('mp4', 'av1', 'webm', 'hevc'):
-            check(name, lambda v: v['duration'] >= 105 and v['time'] >= 105)
+        if stream and name in STREAM_CLIPS:
+            if seek:
+                check(name + '-seek', lambda v: v['from'] >= 120 and abs(v['target'] - v['from'] - 32) < 0.01)
+                check(name, lambda v: v['time'] >= data[name + '-seek']['time'] + 10)
+            else:
+                check(name, lambda v: v['duration'] >= 105 and v['time'] >= 105)
         if fullscreen:
             check(name, lambda v: v['fullscreen'] is True)
             check(name + '-intervals', lambda v: v['fullscreen'] == list(dimensions))
@@ -146,8 +153,8 @@ def main():
         clips = {name: clips[name] for name in args.play.split(',')}
     elif args.background or args.network or args.capture or args.splice:
         clips = {}
-    if args.seek and args.stream:
-        parser.error('--stream and --seek are separate tests')
+    if args.stream and args.seek and STREAM_CLIPS.isdisjoint(clips):
+        parser.error('Choose at least one streaming clip from mp4, av1, webm and hevc')
     errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms,
                       args.video_fullscreen, args.stream, args.background, args.network, args.capture, args.rate, args.splice)
     if errors:
