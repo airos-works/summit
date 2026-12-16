@@ -23,7 +23,8 @@ function check(value, message) {
 }
 
 async function animation(canvas, kind) {
-    const gl = canvas.getContext(kind, {alpha: false, antialias: false, preserveDrawingBuffer: true});
+    const alpha = new URLSearchParams(location.search).has('alpha');
+    const gl = canvas.getContext(kind, {alpha, antialias: false, preserveDrawingBuffer: true});
     check(gl, kind);
     const copy = document.createElement('canvas').getContext('2d');
     const red = [255, 0, 0, 255];

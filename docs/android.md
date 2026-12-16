@@ -356,10 +356,14 @@ profile format matches the compiler's.
   code is built for 16 KB pages, which Google Play requires. Checked on the
   release APK of 30 Nov 2026: `aapt2 dump badging` gives targetSdkVersion 36,
   and all 77 native libraries have 16 KB-aligned LOAD segments (`llvm-readelf -lW`).
-- **Processes**: the engine's web content and network processes are services
-  of the app (`:WPEWebProcessN`, `:WPENetworkProcessN`), started by
-  wpeview's process manager. Android ranks and ends them like the app's own
-  processes.
+- The **process manager** in wpeview starts private services for
+  web content (`:WPEWebProcessN`), networking (`:WPENetworkProcessN`) and
+  the optional GPU process (`:WPEGPUProcessN`). The GPU service runs
+  WebKit's GPU entry point without loading the media plugins. Three
+  slots allow a new GPU process to start while Android finishes stopping
+  the previous one. The release checks verify the private services and
+  native entry points on each ABI. These processes still share the app's
+  UID (#477).
 - **Window sizes**: phones get the address field at the top and Back,
   Forward, Share, Bookmarks and Tabs at the bottom (as on air/OS Mobile).
   Windows 600 dp and wider (tablets, unfolded foldables, desktop mode) get one
@@ -1342,6 +1346,26 @@ Measured on 30 November 2026:
   the Find N2 (Adreno); a
   canvas animated on timers, rAF, a CSS animation, a composited and a
   painted image, and Wikipedia while scrolling all went on being shown.
+- The optional WebGL GPU process (#475) uses WebKit's shared command
+  stream. Android's shared memory must let both ends read and write
+  the stream offsets. The GPU process runs ANGLE and keeps the drawing
+  buffer private. It can copy a completed frame to an Android hardware
+  buffer and pass a native fence to the Skia compositor. It reuses a
+  buffer only after Skia releases the previous frame. There are at most
+  three per context. Workers, opaque canvases, straight alpha and systems
+  without buffer import use a read-only shared bitmap. Capture reads a
+  snapshot of the presented frame without advancing the canvas.
+  Compositing and Skia still use the graphics driver in the web process.
+  Hardened pages disable WebGL on both paths.
+
+  In a debug build put `SUMMIT_GPU_PROCESS_WEBGL=1` in
+  `files/summit.env` and restart to test the service. Use `0` for the
+  command thread. Compare the same build and canvas sizes with the
+  [WebGL fixtures](webgl.md#checking-it), the cube probe and Aquarium.
+  Check for a separate `:WPEGPUProcessN` when creating the first context,
+  a new GPU process and the same web process after a GPU process exit,
+  and no GPU service on a fresh hardened launch. The command thread
+  remains the default pending measurements on a physical phone.
 - WebGL on its own thread (#405): a page's WebGL calls are recorded on the
   main thread and run on one shared "WebGL" thread, as Chrome runs them in
   its GPU process. `GraphicsContextGLThreadedSummit` wraps the ANGLE context

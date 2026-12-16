@@ -59,7 +59,8 @@ frame transfer cost measured below. Compare the two with
 Hardened pages disable WebGL either way. Even when the GPU process
 executes page-supplied GL commands, TextureMapper and the page compositor
 still use the driver from the web process. See [Linux](linux.md#webgl-in-the-gpu-process-475)
-for the GBM path and [Android](android.md) for its WebGL thread.
+for the GBM path and [Android](android.md) for its hardware-buffer
+and command-thread paths.
 
 Use a separate test profile. For exact byte comparisons turn off
 fingerprinting protection for the test origin, since the protection adds
@@ -84,6 +85,18 @@ python3 -m http.server --bind 127.0.0.1 --directory tests/fixtures
   test browser's GPU helper. Check for one lost/restored pair, a new
   GPU process and the same web process and document. The button
   simulates context loss within the process.
+* On Android with the GPU service enabled, also run
+  `webgl-process.html?alpha` and `webgl-recovery.html?alpha`. These
+  canvases allow hardware buffers on supported devices. Expect the same
+  pixels and recovery as for the opaque canvases.
+* Restart the Android debug build with both
+  `SUMMIT_GPU_PROCESS_WEBGL=1` and
+  `SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES=80` in `files/summit.env`.
+  Open `webgl-recovery.html?alpha` as the first page. Once logcat reports
+  a new compositor context, check the screen for alternating red and
+  yellow. The GPU process and its buffers survive this reset, but the
+  compositor needs new imports. Reading the WebGL pixels alone misses a
+  blank layer.
 
 `tools/bench/pages/webgl.html` makes WebGL 1 and 2 contexts, prints what
 renders them, draws a triangle and reads its pixels back, and times an

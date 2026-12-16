@@ -31,7 +31,8 @@ import androidx.annotation.NonNull;
 public enum WPEProcessType {
     WebProcess(0),
     NetworkProcess(1),
-    WebDriverProcess(2);
+    WebDriverProcess(2),
+    GPUProcess(3);
 
     private final int value;
 

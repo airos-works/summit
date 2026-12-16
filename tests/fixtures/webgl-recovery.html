@@ -13,7 +13,8 @@
 // A real GPU process exit should also recover without reloading the page.
 // Sample both the GL drawing buffer and the browser's presented frame.
 const canvas = document.querySelector('canvas');
-const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true });
+const alpha = new URLSearchParams(location.search).has('alpha');
+const gl = canvas.getContext('webgl2', { alpha, antialias: false, preserveDrawingBuffer: true });
 const state = window.recovery = { events: [], frames: 0, checks: 0, errors: [] };
 const show = () => document.querySelector('pre').textContent = JSON.stringify(state, null, 2);
 let animation;

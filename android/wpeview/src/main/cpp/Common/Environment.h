@@ -26,7 +26,8 @@ enum class ProcessType : jint {
     WebProcess = FirstType,
     NetworkProcess = 1,
     WebDriverProcess = 2,
-    TypesCount = 3
+    GPUProcess = 3,
+    TypesCount = 4
 };
 
 // Summit's hardened mode (#519): added to a web process's type on its way from WPEProcessManagerAndroid to the

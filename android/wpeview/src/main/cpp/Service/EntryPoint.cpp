@@ -88,18 +88,24 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
     Logging::pipeStdoutToLogcat();
 
     static constexpr const char* const processName[static_cast<int>(ProcessType::TypesCount)]
-        = {"WPEWebProcess", "WPENetworkProcess", "WPEWebDriverProcess"};
+        = {"WPEWebProcess", "WPENetworkProcess", "WPEWebDriverProcess", "WPEGPUProcess"};
 
-    // Mangled C++ symbols for WebKit::{Web,Network}ProcessMain(int, char**)
+    // The release APK check verifies the engine's service entry points.
     static constexpr const char* const entrypointName[static_cast<int>(ProcessType::TypesCount)]
         = {"_ZN6WebKit14WebProcessMainEiPPc", "_ZN6WebKit18NetworkProcessMainEiPPc",
-            "_ZN6WebKit20WebDriverProcessMainEiPPc"};
+            "_ZN6WebKit20WebDriverProcessMainEiPPc", "_ZN6WebKit14GPUProcessMainEiPPc"};
 
     using ProcessEntryPoint = int(int, char**);
     auto* entrypoint
         = reinterpret_cast<ProcessEntryPoint*>(dlsym(RTLD_DEFAULT, entrypointName[static_cast<int>(processType)]));
     Logging::logDebug("initializeNativeMain() for %s, fd: %d, entrypoint: %p",
         processName[static_cast<int>(processType)], fileDesc, entrypoint);
+    if (!entrypoint) {
+        Logging::logError("Missing WebKit entry point for %s", processName[static_cast<int>(processType)]);
+        if (processType != ProcessType::WebDriverProcess && fileDesc >= 0)
+            close(fileDesc);
+        return;
+    }
 
     if (processType == ProcessType::NetworkProcess) {
         useAndroidTrustAnchors();

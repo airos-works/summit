@@ -47,6 +47,9 @@ static guint64 wpeProcessManagerAndroidLaunch(WPEProcessManager*, WPEProcessLaun
     } else if (wpeProcessType == WPE_PROCESS_TYPE_NETWORK) {
         processType = ProcessType::NetworkProcess;
         Logging::logVerbose("Launching NetworkProcess");
+    } else if (wpeProcessType == WPE_PROCESS_TYPE_GPU) {
+        processType = ProcessType::GPUProcess;
+        Logging::logVerbose("Launching GPUProcess");
     }
 
     if ((processType < ProcessType::FirstType) || (processType >= ProcessType::TypesCount)) {

@@ -48,6 +48,12 @@ public class WPEApplication extends Application {
                 return new String[] {"gstreamer-1.0", "WPEAndroidService"};
             }
         },
+        GPU {
+            @Override
+            public String[] getLibraryNames() {
+                return new String[] {"WPEAndroidService"};
+            }
+        },
         WEBDRIVER {
             @Override
             public String[] getLibraryNames() {
@@ -71,6 +77,8 @@ public class WPEApplication extends Application {
             return ProcessKind.WEBCONTENT;
         case "WPENetworkProcess":
             return ProcessKind.NETWORK;
+        case "WPEGPUProcess":
+            return ProcessKind.GPU;
         case "WPEWebDriverProcess":
             return ProcessKind.WEBDRIVER;
         default:

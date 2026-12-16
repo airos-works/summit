@@ -40,6 +40,13 @@ def check_manifest(apk, play_bundle=None):
         yield "test-only APK cannot be installed by the Android package installer"
     if any(p.get(ANDROID + "shell") == "true" for p in app.findall("profileable")):
         yield "shell profiling enabled"
+    # Each restart must get a different private service while Android
+    # tears down its predecessor. Check the merged manifest after R8.
+    for slot in range(3):
+        process = f":WPEGPUProcess{slot}"
+        services = [s for s in app.findall("service") if s.get(ANDROID + "process") == process]
+        if len(services) != 1 or services[0].get(ANDROID + "exported") != "false":
+            yield f"expected one private service in {process}"
     if play_bundle:
         permission = "android.permission.REQUEST_INSTALL_PACKAGES"
         receiver = "works.airos.summit.browser.UpdateResult"
@@ -76,6 +83,11 @@ def check_library(path, arm64):
             yield "missing stack protector"
         if path.name in FORTIFIED and not re.search(r"\b__\w+_chk\b", symbols):
             yield "missing FORTIFY calls"
+        if path.name == ENGINE:
+            # Service/EntryPoint.cpp loads these by name with dlsym.
+            for name in ("14WebProcessMain", "18NetworkProcessMain", "14GPUProcessMain"):
+                if not re.search(rf"\bFUNC\s+GLOBAL\s+DEFAULT\s+\d+\s+_ZN6WebKit{name}EiPPc\b", symbols):
+                    yield f"missing exported service entry point {name[2:]}"
     if arm64 and path.name in BRANCH_PROTECTED and "AArch64 feature: BTI, PAC" not in info:
         yield "missing BTI/PAC property"
     if arm64 and path.name == ENGINE:

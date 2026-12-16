@@ -8,7 +8,7 @@ import org.wpewebkit.WPEApplication
 import works.airos.summit.browser.Browser
 
 /**
- * The engine's auxiliary processes (web content, network) are services of
+ * The engine's auxiliary processes (web content, network, GPU) are services of
  * this app in their own processes; WPEApplication loads the right native
  * libraries for each. Only the main process runs the browser.
  */
