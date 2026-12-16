@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL process recovery</title>
+<style>
+  body { margin: 0; background: #048; color: white; font: 16px system-ui; }
+  canvas { display: block; }
+  button, pre { margin: 12px; }
+</style>
+<canvas width="640" height="400"></canvas>
+<button>Simulate context loss</button>
+<pre></pre>
+<script>
+// A real GPU process exit should also recover without reloading the page.
+// Sample both the GL drawing buffer and the browser's presented frame.
+const canvas = document.querySelector('canvas');
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true });
+const state = window.recovery = { events: [], frames: 0, checks: 0, errors: [] };
+const show = () => document.querySelector('pre').textContent = JSON.stringify(state, null, 2);
+let animation;
+
+function shader(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, '#version 300 es\n' + source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
+        throw new Error(gl.getShaderInfoLog(shader));
+    return shader;
+}
+
+function start() {
+    try {
+        if (!gl)
+            throw new Error('WebGL 2 unavailable');
+        const program = gl.createProgram();
+        gl.attachShader(program, shader(gl.VERTEX_SHADER, `
+            void main() {
+                vec2 pos = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                gl_Position = vec4(pos * 2. - 1., 0., 1.);
+            }`));
+        gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `
+            precision mediump float;
+            out vec4 color;
+            uniform float green;
+            void main() { color = vec4(1., green, 0., 1.); }`));
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+            throw new Error(gl.getProgramInfoLog(program));
+        gl.useProgram(program);
+        const green = gl.getUniformLocation(program, 'green');
+        const pixel = new Uint8Array(4);
+        state.frames = state.checks = 0;
+        function draw() {
+            if (gl.isContextLost())
+                return;
+            const yellow = (state.frames >> 5) & 1;
+            gl.uniform1f(green, yellow);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            if (!(state.frames % 16)) {
+                gl.readPixels(200, 200, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+                if (gl.isContextLost())
+                    return;
+                state.pixel = Array.from(pixel);
+                const error = gl.getError();
+                if (error || pixel.join() !== [255, yellow * 255, 0, 255].join()) {
+                    state.errors.push({ error, yellow, pixel: state.pixel });
+                    show();
+                    return;
+                }
+                state.checks++;
+                show();
+            }
+            state.frames++;
+            animation = requestAnimationFrame(draw);
+        }
+        draw();
+    } catch (error) {
+        state.errors.push(String(error));
+        show();
+    }
+}
+
+canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    cancelAnimationFrame(animation);
+    state.events.push('lost');
+    show();
+});
+canvas.addEventListener('webglcontextrestored', () => {
+    state.events.push('restored');
+    start();
+});
+document.querySelector('button').onclick = () => {
+    const extension = gl?.getExtension('WEBGL_lose_context');
+    if (!extension)
+        return;
+    extension.loseContext();
+    setTimeout(() => {
+        if (gl.isContextLost())
+            extension.restoreContext();
+    }, 500);
+};
+start();
+</script>

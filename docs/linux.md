@@ -1487,6 +1487,41 @@ an AppArmor profile make the user namespaces that needs: the `.deb` installs
 `/etc/apparmor.d/summit` and loads it. With NVIDIA's driver the sandbox also
 gets `/dev/nvidia-uvm`, for CUDA (video decoding).
 
+### WebGL in the GPU process (#475)
+
+On GBM displays with EGL image and DMA-BUF import support, WebKit sends
+WebGL commands to `WPEGPUProcess` over its shared command stream. The
+compositor imports the finished buffers. Canvas capture reads the selected
+surface into a local GStreamer frame with straight alpha. Hardened mode
+still disables WebGL. Other displays retain the existing local path.
+Use `SUMMIT_PREF_OFF=UseGPUProcessForWebGL` to compare the two paths.
+
+The GPU helper follows the process pool’s sandbox setting. With bubblewrap
+it gets graphics nodes, the restricted system files and the web process
+seccomp rules, with its own network and IPC namespaces. It has no session
+bus, user profile, audio endpoints, camera, framebuffer or CUDA unified
+memory device. Web processes still use the GPU for compositing, painting
+and video. Moving WebGL alone cannot remove their device access.
+
+On a Tesla P4 with the NVIDIA driver under headless Weston, both GNOME
+and KDE passed eight runs each of the 38 checks in
+[`webgl-stream-capture.html`](../tests/fixtures/webgl-stream-capture.html)
+with GPU rendering and another eight each with GBM disabled for WebGL.
+WebGL 2 in a worker also returned the expected green pixel.
+
+For crash recovery, serve
+[`webgl-recovery.html`](../tests/fixtures/webgl-recovery.html) on localhost
+in an isolated test session. Check for alternating red and yellow in
+`page_frame` and a growing `recovery.checks` count without errors. End the
+test browser’s GPU helper. The web PID should stay the same and a new GPU
+PID should appear. Check for `lost` followed by `restored` in
+`recovery.events` and resumed drawing. Linux checks the IPC connection
+during long waits because a shared futex can survive a process exit.
+WebKit allows two relaunches in 30 seconds. On the third failure in that
+window, it terminates the web processes to stop a crash loop.
+
+### Web process access
+
 What a web process gets (#486, `BubblewrapLauncher.cpp`):
 
 - **System files**: only those it reads, found by tracing web processes on
@@ -1531,12 +1566,9 @@ What a web process gets (#486, `BubblewrapLauncher.cpp`):
   first start, or after an update while Summit runs) scans for itself and
   keeps the result in memory.
 - **Skia's shader cache** (program binaries in `$XDG_CACHE_HOME/summit-shaders`,
-  which Android's web processes share) is off in sandboxed web processes
-  (`SUMMIT_SHADER_CACHE=0`): every web process would write binaries that the
-  others hand to their GPU drivers, so one compromised process could plant
-  programs for every site, and without a GPU process no other process can be
-  the cache's only writer. The sandbox never gave web processes that folder
-  anyway.
+  which Android's web processes share) is off in sandboxed web and GPU
+  processes (`SUMMIT_SHADER_CACHE=0`). This keeps one web process from
+  writing binaries for the other processes to load into their drivers.
 - **Seccomp** adds renderer rules to WebKit's filter. Web processes in a
   private network namespace can open Unix and netlink sockets and Unix
   socket pairs. WebRTC uses the network process. A remote inspector with
@@ -1711,7 +1743,7 @@ side without dropped frames, in both interfaces.
 NVIDIA's driver: the build server's Tesla P4 (Pascal) on NVIDIA's 580.196.07
 driver, passed into an Ubuntu 26.04 container with the CI packages and
 NVIDIA's user-space libraries, each interface under a headless weston drawing
-on the card. Pages and WebGL draw on the GPU in the web process, and NVDEC
+on the card. In that build pages and WebGL drew on the GPU in the web process, and NVDEC
 alone decodes 450 pictures of 1080p H.264, HEVC and VP9 in 1.4 to 1.7 s.
 In Plasma, Summit played 1080p30 clips of moving noise at 8 Mbit/s, one at a
 time, in the sandbox. With the released engine CUDA failed (`cuInit`: unknown

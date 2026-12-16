@@ -157599,6 +157599,128 @@ index f3463374b0046902cb4483b60479be2d205fe9d3..addfd3eb78092455326ff6cb56c95def
      UnixFileDescriptor duplicateDescriptor();
  #endif
  };
+diff --git a/Source/WebKit/Platform/IPC/StreamClientConnection.h b/Source/WebKit/Platform/IPC/StreamClientConnection.h
+index f27d81053827147b2ce2fff7b765b19e0396eccf..36ca575501b6657c626e66914630163b6013f604 100644
+--- a/Source/WebKit/Platform/IPC/StreamClientConnection.h
++++ b/Source/WebKit/Platform/IPC/StreamClientConnection.h
+@@ -454,7 +454,11 @@ std::optional<StreamClientConnection::SendSyncResult<T>> StreamClientConnection:
+         auto wakeUpResult = m_buffer.release(messageEncoder.size());
+         wakeUpServer(wakeUpResult);
+         if constexpr (T::isReplyStreamEncodable) {
++#if USE(SUMMIT) && OS(LINUX)
++            auto replySpan = m_buffer.tryAcquireAll(timeout, m_connection.ptr());
++#else
+             auto replySpan = m_buffer.tryAcquireAll(timeout);
++#endif
+             if (!replySpan)
+                 return makeUnexpected(Error::FailedToAcquireReplyBufferSpan);
+ 
+@@ -512,7 +516,11 @@ inline std::optional<std::span<uint8_t>> StreamClientConnection::tryAcquire(Time
+     // The buffer is full. If a batch is pending, the server may be asleep and nothing else will wake it, so it would
+     // never free the space waited for below. Flush the batch first. This does nothing if no batch is pending.
+     flushBatch();
++#if USE(SUMMIT) && OS(LINUX)
++    return m_buffer.tryAcquire(timeout, m_connection.ptr());
++#else
+     return m_buffer.tryAcquire(timeout);
++#endif
+ }
+ 
+ inline void StreamClientConnection::sendProcessOutOfStreamMessage(std::span<uint8_t> span)
+diff --git a/Source/WebKit/Platform/IPC/StreamClientConnectionBuffer.h b/Source/WebKit/Platform/IPC/StreamClientConnectionBuffer.h
+index f02edaa9d6c1b66ab9c71388f4267c6a8c6aff71..f9bdf1a0d6b3bb1f84009012e1641d21461a6fc3 100644
+--- a/Source/WebKit/Platform/IPC/StreamClientConnectionBuffer.h
++++ b/Source/WebKit/Platform/IPC/StreamClientConnectionBuffer.h
+@@ -26,6 +26,9 @@
+ #pragma once
+ 
+ #include "IPCEvent.h"
++#if USE(SUMMIT) && OS(LINUX)
++#include "Connection.h"
++#endif
+ #include "IPCSemaphore.h"
+ #include "StreamConnectionBuffer.h"
+ #include "StreamConnectionEncoder.h"
+@@ -34,6 +37,8 @@
+ 
+ namespace IPC {
+ 
++class Connection;
++
+ class StreamClientConnectionBuffer : public StreamConnectionBuffer {
+ public:
+     static std::optional<StreamClientConnectionBuffer> create(unsigned dataSizeLog2, Event&& clientWait);
+@@ -43,8 +48,8 @@ public:
+     std::optional<std::span<uint8_t>> acquireNoWait();
+     // Re-reads the server offset. Returns a span only if it is larger than previousSpanSize.
+     std::optional<std::span<uint8_t>> acquireLargerNoWait(size_t previousSpanSize);
+-    std::optional<std::span<uint8_t>> tryAcquire(Timeout);
+-    std::optional<std::span<uint8_t>> tryAcquireAll(Timeout);
++    std::optional<std::span<uint8_t>> tryAcquire(Timeout, const Connection* = nullptr);
++    std::optional<std::span<uint8_t>> tryAcquireAll(Timeout, const Connection* = nullptr);
+ 
+     enum class WakeUpServer : bool { No, Yes };
+     WakeUpServer release(size_t writeSize);
+@@ -62,6 +67,7 @@ private:
+     StreamClientConnectionBuffer(Ref<WebCore::SharedMemory>, Event&& clientWait);
+ 
+     std::optional<std::span<uint8_t>> acquireFromSharedLimitNoWait(size_t minimumSize);
++    bool waitForServer(Timeout, const Connection*);
+     size_t size(size_t offset, size_t limit) const;
+     size_t alignOffset(size_t offset) const { return StreamConnectionBuffer::alignOffset<messageAlignment>(offset, minimumMessageSize); }
+     Atomic<ClientOffset>& sharedClientOffset() { return clientOffset(); }
+@@ -172,7 +178,23 @@ inline std::optional<std::span<uint8_t>> StreamClientConnectionBuffer::acquireFr
+     return std::nullopt;
+ }
+ 
+-inline std::optional<std::span<uint8_t>> StreamClientConnectionBuffer::tryAcquire(Timeout timeout)
++inline bool StreamClientConnectionBuffer::waitForServer(Timeout timeout, [[maybe_unused]] const Connection* connection)
++{
++#if USE(SUMMIT) && OS(LINUX)
++    // A Linux futex outlives a dead GPU process. The IPC receive thread
++    // invalidates the dedicated connection even when this thread is stuck
++    // waiting for a reply or space in the command stream (#475).
++    while (connection && timeout.secondsUntilDeadline() > 100_ms) {
++        if (!connection->isValid())
++            return m_clientWait.waitFor(Timeout::now());
++        if (m_clientWait.waitFor(100_ms))
++            return true;
++    }
++#endif
++    return m_clientWait.waitFor(timeout);
++}
++
++inline std::optional<std::span<uint8_t>> StreamClientConnectionBuffer::tryAcquire(Timeout timeout, const Connection* connection)
+ {
+     ClientLimit clientLimit = sharedClientLimit().load<MemoryOrder::Acquire>();
+     // This would mean we try to send messages after a timeout. It is a programming error.
+@@ -190,7 +212,7 @@ inline std::optional<std::span<uint8_t>> StreamClientConnectionBuffer::tryAcquir
+             break;
+         ClientLimit oldClientLimit = sharedClientLimit().compareExchangeStrong<MemoryOrder::AcquireRelease, MemoryOrder::Acquire>(clientLimit, ClientLimit::clientIsWaitingTag);
+         if (clientLimit == oldClientLimit) {
+-            if (!m_clientWait.waitFor(timeout)) {
++            if (!waitForServer(timeout, connection)) {
+                 // serverOffset may still hold clientIsWaitingTag: read it again before writing.
+                 m_cachedClientLimit = invalidCachedClientLimit;
+                 return std::nullopt;
+@@ -207,7 +229,7 @@ inline std::optional<std::span<uint8_t>> StreamClientConnectionBuffer::tryAcquir
+     return std::nullopt;
+ }
+ 
+-inline std::optional<std::span<uint8_t>> StreamClientConnectionBuffer::tryAcquireAll(Timeout timeout)
++inline std::optional<std::span<uint8_t>> StreamClientConnectionBuffer::tryAcquireAll(Timeout timeout, const Connection* connection)
+ {
+     // This would mean we try to send messages after a timeout. It is a programming error.
+     // Since the value is trusted, we only assert.
+@@ -225,7 +247,7 @@ inline std::optional<std::span<uint8_t>> StreamClientConnectionBuffer::tryAcquir
+         if (!clientLimit && (clientOffset == ClientOffset::serverIsSleepingTag || !clientOffset))
+             break;
+ 
+-        if (!m_clientWait.waitFor(timeout))
++        if (!waitForServer(timeout, connection))
+             return std::nullopt;
+         if (timeout.didTimeOut())
+             return std::nullopt;
 diff --git a/Source/WebKit/Platform/IPC/haiku/ArgumentCodersHaiku.h b/Source/WebKit/Platform/IPC/haiku/ArgumentCodersHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..2b968b6ac3681112fefa4f50dc2da402d020dd5d
@@ -161714,10 +161836,10 @@ index 0000000000000000000000000000000000000000..236b4fe1b232f4f810302728338441b6
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d87aaf6bd4dd6ddf36f5aac96f437ba4a4dee7f7
+index 0000000000000000000000000000000000000000..c51309b7d8b4f7c0c568c01da95975075d75e315
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,265 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -161743,6 +161865,12 @@ index 0000000000000000000000000000000000000000..d87aaf6bd4dd6ddf36f5aac96f437ba4
 +
 +void applySummitWebPagePreferences(WebPreferences& preferences)
 +{
++#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(GBM)
++    // Route WebGL through WebKit's command stream on displays that can
++    // import the result. This selects a backend without enabling WebGL
++    // itself (in particular, in Lockdown Mode).
++    preferences.setUseGPUProcessForWebGLEnabled(!summitPreferenceOff("UseGPUProcessForWebGL"));
++#endif
 +    // Allow repeatable CPU/GPU Canvas 2D comparisons without changing the
 +    // browser's normal preference. The generated preference defaults to true
 +    // for Skia ports, so an unset variable preserves the shipping behavior.
@@ -231493,6 +231621,26 @@ index 0000000000000000000000000000000000000000..718b44ab4704b55a54e421da66f9ac63
 +// page client of the pages Summit's WebExtensions code makes itself: an
 +// extension's background page, popups and other extension pages.
 +#include "ExtensionWebViewWPE.h"
+diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
+index bc9a2fb4a54204e24510904ccf37a1633eeac6c5..1ba2296567471cf59c0488fed9269719a08ca15e 100644
+--- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
++++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
+@@ -559,6 +559,15 @@ void GPUProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launchOpt
+ {
+     launchOptions.processType = ProcessLauncher::ProcessType::GPU;
+     AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // The GPU process accepts shader programs from web content (#475).
++    for (Ref pool : WebProcessPool::allProcessPools()) {
++        if (pool->sandboxEnabled()) {
++            launchOptions.extraInitializationData.set("enable-sandbox"_s, "true"_s);
++            break;
++        }
++    }
++#endif
+ }
+ 
+ void GPUProcessProxy::connectionWillOpen(IPC::Connection&)
 diff --git a/Source/WebKit/UIProcess/Gamepad/UIGamepadProvider.cpp b/Source/WebKit/UIProcess/Gamepad/UIGamepadProvider.cpp
 index 3747e103b22b0f5f655009ba4ad1d246c42164b5..e5dc0014f0ab581d45ba87a473e2f252f863459c 100644
 --- a/Source/WebKit/UIProcess/Gamepad/UIGamepadProvider.cpp
@@ -232087,7 +232235,7 @@ index ad27a3a825c89c5ad26127b06563360ec1348ef1..63bc6247ca6ecf227d4c933012d21531
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90ce53e591 100644
+index 78fc83c2919e8cc91376e39d7581a91414e63d27..b2b70d73a686bec4e0ecf5fd7a8ec7fd69f89170 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 @@ -43,6 +43,25 @@
@@ -232348,22 +232496,35 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
  
      bindPathVar(args, "GST_PRESET_PATH");
  
-@@ -473,6 +690,11 @@ static void bindOpenGL(Vector<UTF8CString>& args)
-         "--dev-bind-try"_s, "/dev/nvidiactl"_s, "/dev/nvidiactl"_s,
-         "--dev-bind-try"_s, "/dev/nvidia0"_s, "/dev/nvidia0"_s,
-         "--dev-bind-try"_s, "/dev/nvidia"_s, "/dev/nvidia"_s,
-+#if USE(SUMMIT)
-+        // CUDA, which GStreamer's NVDEC decoders run on, fails to initialize without the unified
-+        // memory device, and videos then decode on the CPU.
-+        "--dev-bind-try"_s, "/dev/nvidia-uvm"_s, "/dev/nvidia-uvm"_s,
-+#endif
-         // Adreno
-         "--dev-bind-try"_s, "/dev/kgsl-3d0"_s, "/dev/kgsl-3d0"_s,
-         "--dev-bind-try"_s, "/dev/ion"_s, "/dev/ion"_s,
-@@ -485,6 +707,96 @@ static void bindOpenGL(Vector<UTF8CString>& args)
-     });
+@@ -461,7 +678,7 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
+     args.appendList({ "--dev-bind-try"_s, "/dev/udmabuf"_s, "/dev/udmabuf"_s });
  }
  
+-static void bindOpenGL(Vector<UTF8CString>& args)
++static void bindOpenGL(Vector<UTF8CString>& args, bool webGLOnly = false)
+ {
+     args.appendList({
+         "--dev-bind-try"_s, "/dev/dri"_s, "/dev/dri"_s,
+@@ -478,13 +695,111 @@ static void bindOpenGL(Vector<UTF8CString>& args)
+         "--dev-bind-try"_s, "/dev/ion"_s, "/dev/ion"_s,
+         // WSL2 (Mesa d3d12)
+         "--dev-bind-try"_s, "/dev/dxg"_s, "/dev/dxg"_s,
++    });
++    if (webGLOnly)
++        return;
++#if USE(SUMMIT)
++    // CUDA, which GStreamer's NVDEC decoders run on, needs unified memory.
++    args.appendList<UTF8CString>({ "--dev-bind-try"_s, "/dev/nvidia-uvm"_s, "/dev/nvidia-uvm"_s });
++#endif
+ #if PLATFORM(WPE)
++    args.appendList<UTF8CString>({
+         "--dev-bind-try"_s, "/dev/fb0"_s, "/dev/fb0"_s,
+         "--dev-bind-try"_s, "/dev/fb1"_s, "/dev/fb1"_s,
+-#endif
+     });
++#endif
++}
++
 +#if USE(SUMMIT)
 +// The sysfs folder of a character device ("/sys/devices/pci0000:00/0000:00:02.0"),
 +// or a null string.
@@ -232450,14 +232611,14 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
 +        args.appendList<UTF8CString>({ "--dev-bind-try"_s, nodePath, nodePath });
 +    }
 +    return devices;
-+}
+ }
 +#endif
-+
+ 
 +#if !USE(SUMMIT)
  static void bindV4l(Vector<UTF8CString>& args)
  {
      args.appendList({
-@@ -510,6 +822,7 @@ static void bindV4l(Vector<UTF8CString>& args)
+@@ -510,6 +825,7 @@ static void bindV4l(Vector<UTF8CString>& args)
          });
      }
  }
@@ -232465,7 +232626,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
  
  static bool enableDebugPermissions()
  {
-@@ -545,7 +858,41 @@ static const char* seccompStrerror(int negativeErrno)
+@@ -545,7 +861,41 @@ static const char* seccompStrerror(int negativeErrno)
      return g_strerror(-negativeErrno);
  }
  
@@ -232500,26 +232661,37 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
 +    check(seccomp_rule_add(filter, SCMP_ACT_ERRNO(EAFNOSUPPORT), SCMP_SYS(socketpair), 1, SCMP_A0(SCMP_CMP_NE, AF_UNIX, 0)));
 +}
 +
-+static int setupSeccomp(bool webProcess, bool localOnly)
++static int setupSeccomp(bool webOrGPUProcess, bool localOnly)
 +#else
  static int setupSeccomp()
 +#endif
  {
      // NOTE: This is shared code (flatpak-run.c - LGPLv2.1+)
      // There are today a number of different Linux container
-@@ -670,6 +1017,11 @@ static int setupSeccomp()
+@@ -670,6 +1020,11 @@ static int setupSeccomp()
      if (!seccomp)
          g_error("Failed to init seccomp");
  
 +#if USE(SUMMIT)
-+    if (webProcess)
++    if (webOrGPUProcess)
 +        restrictWebProcessSummit(seccomp, localOnly);
 +#endif
 +
      for (auto& rule : syscallBlockList) {
          int r;
          if (rule.arg)
-@@ -740,6 +1092,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
+@@ -717,6 +1072,10 @@ static int setupSeccomp()
+ 
+ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vector<char*>& argv)
+ {
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    if (processType == ProcessLauncher::ProcessType::GPU)
++        return true;
++#endif
+     // gdbserver requires network access for remote debugging.
+     if (enableDebugPermissions() && endsWith(UTF8CStringView::unsafeFromUTF8(argv[0]).span(), "gdbserver"_s))
+         return false;
+@@ -740,6 +1099,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
      }
  #endif
  
@@ -232532,7 +232704,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
      // Otherwise, only the network process should have network access. If we are the network
      // process, then we are not sandboxed and have already bailed out before this point.
      return true;
-@@ -766,6 +1124,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+@@ -766,6 +1131,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
      return std::nullopt;
  }
  
@@ -232704,7 +232876,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
  static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
  {
      for (const auto& pathAndPermission : paths) {
-@@ -780,19 +1303,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -780,19 +1310,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  {
      ASSERT(launcher);
  
@@ -232745,7 +232917,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
          "--dev"_s, "/dev"_s,
          "--proc"_s, "/proc"_s,
          "--tmpfs"_s, "/tmp"_s,
-@@ -801,11 +1345,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -801,11 +1352,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--setenv"_s, "XDG_RUNTIME_DIR"_s, runDir,
          "--symlink"_s, "../run"_s, "/var/run"_s,
          "--symlink"_s, "../tmp"_s, "/var/tmp"_s,
@@ -232759,23 +232931,25 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
  
          "--ro-bind-try"_s, "/usr/share"_s, "/usr/share"_s,
          "--ro-bind-try"_s, "/usr/local/share"_s, "/usr/local/share"_s,
-@@ -833,6 +1379,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -833,6 +1386,34 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--ro-bind-try"_s, ASCIILiteral { PKGLIBEXECDIR }, ASCIILiteral { PKGLIBEXECDIR },
      };
  
 +#if USE(SUMMIT)
-+    // Web processes get only the system files they read, and the V4L2 nodes
-+    // of codecs (#486); the network process and the D-Bus proxy all of /etc
-+    // and /sys, as in WebKit.
-+    Vector<String> codecDevices;
-+    if (launchOptions.processType == ProcessLauncher::ProcessType::Web) {
-+        codecDevices = bindV4lCodecsSummit(sandboxArgs);
++    // The WebGL helper gets the same restricted system view as a web
++    // process, without codecs, audio, user data or D-Bus access (#475).
++#if ENABLE(GPU_PROCESS)
++    bool gpuProcess = launchOptions.processType == ProcessLauncher::ProcessType::GPU;
++#else
++    constexpr bool gpuProcess = false;
++#endif
++    bool webOrGPUProcess = gpuProcess || launchOptions.processType == ProcessLauncher::ProcessType::Web;
++    if (webOrGPUProcess) {
++        Vector<String> codecDevices;
++        if (!gpuProcess)
++            codecDevices = bindV4lCodecsSummit(sandboxArgs);
 +        bindWebProcessSystemFilesSummit(launcher, sandboxArgs, !shouldUnshareNetwork(launchOptions.processType, argv), codecDevices);
-+        // No shared Skia shader cache (PlatformDisplaySkia.cpp) in sandboxed
-+        // web processes: every web process would write program binaries that
-+        // the others load into their GPU drivers, so one compromised process
-+        // could plant programs for every site; without a GPU process there is
-+        // no other process to be its only writer.
++        // Keep shader binaries private to each process.
 +        sandboxArgs.appendList<UTF8CString>({ "--setenv"_s, "SUMMIT_SHADER_CACHE"_s, "0"_s });
 +    } else {
 +        sandboxArgs.appendList<UTF8CString>({
@@ -232792,7 +232966,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
      if (enableDebugPermissions()) {
          auto rrOutputDir = makeUTF8CString(FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s));
  
-@@ -872,6 +1444,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -872,6 +1453,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
                  "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
              });
          }
@@ -232807,7 +232981,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
  #endif
      }
  
-@@ -898,7 +1478,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -898,7 +1487,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      // The easiest method is for us to pretend to be a flatpak and if that
      // fails just blocking portals entirely as it just becomes a sandbox escape.
      GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
@@ -232821,7 +232995,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
      if (flatpakInfoFd != -1) {
          g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
          sandboxArgs.appendList<UTF8CString>({
-@@ -933,15 +1519,21 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -933,15 +1528,21 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          }
  
          bindDBusSession(sandboxArgs, dbusProxy, flatpakInfoFd != -1);
@@ -232843,11 +233017,13 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
  
  #if USE(ATSPI)
          auto accessibilityBusAddress = launchOptions.extraInitializationData.get("accessibilityBusAddress"_s);
-@@ -958,6 +1550,25 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -958,6 +1559,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc"_s);
 +#if USE(SUMMIT)
++        if (gpuProcess)
++            bindOpenGL(sandboxArgs, true);
 +        if (summitNetworkPaths) {
 +            bindSummitNetworkProcessPaths(sandboxArgs, summitNetworkPaths);
 +            // Without /.flatpak-info it would not send the credentials the
@@ -232869,12 +233045,12 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..ca17f452739e4dfb337616cfda243d90
      }
  
  #if ENABLE(DEVELOPER_MODE)
-@@ -975,7 +1586,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -975,7 +1597,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      }
  #endif
  
 +#if USE(SUMMIT)
-+    int seccompFd = setupSeccomp(launchOptions.processType == ProcessLauncher::ProcessType::Web, shouldUnshareNetwork(launchOptions.processType, argv));
++    int seccompFd = setupSeccomp(webOrGPUProcess, shouldUnshareNetwork(launchOptions.processType, argv));
 +#else
      int seccompFd = setupSeccomp();
 +#endif
@@ -232901,6 +233077,25 @@ index 9d505b89fddc839257d3f9a335d9cb5e1fdd3b07..9e2051532b3d743a965f50cb40359482
  };
  
  #endif
+diff --git a/Source/WebKit/UIProcess/Launcher/glib/FlatpakLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/FlatpakLauncher.cpp
+index 78334f26a789876bef938918c6104b08ca7a3e1d..314ad2d55edb428f41df804dfb932626e81a39a3 100644
+--- a/Source/WebKit/UIProcess/Launcher/glib/FlatpakLauncher.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/FlatpakLauncher.cpp
+@@ -206,6 +206,14 @@ void flatpakSpawn(const WebKit::ProcessLauncher::LaunchOptions& launchOptions, V
+     g_variant_builder_init(&optionsBuilder, G_VARIANT_TYPE_VARDICT);
+     GUniquePtr<char> workingDirectory;
+ 
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    if (launchOptions.processType == ProcessLauncher::ProcessType::GPU) {
++        flags.add({ FlatpakSpawnFlags::Sandbox, FlatpakSpawnFlags::NoNetwork });
++        workingDirectory.reset(g_strdup("/"));
++        OptionSet<FlatpakSpawnSandboxFlags> sandboxFlags { FlatpakSpawnSandboxFlags::ShareGPU };
++        g_variant_builder_add(&optionsBuilder, "{sv}", "sandbox-flags", g_variant_new_uint32(sandboxFlags.toRaw()));
++    } else
++#endif
+     if (launchOptions.processType == ProcessLauncher::ProcessType::Web) {
+         flags.add({ FlatpakSpawnFlags::Sandbox, FlatpakSpawnFlags::NoNetwork });
+         // The current working directory might not be visible in the sub-sandbox.
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
 index 712700e62fafc5cc14f44ada42953142a9da0acb..2ad30cfc5c33008639e53378742f5c8888695588 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
@@ -297307,6 +297502,53 @@ index a73da9e1915cd40cf84ce4c410e96af45a1b6c6f..d61752fb6cec8be5125442d95a0e6ed8
  #elif USE(SKIA)
  using ImageBufferShareableBitmapBackendBase = WebCore::ImageBufferSkiaBackend;
  #endif
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
+index 59afb64c6c5bdec958d95a6412f74f8db7c69092..df3d7f31d510b5ed66ed0cd257fc3e617e15ac82 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
+@@ -42,6 +42,10 @@
+ #include <WebCore/BitmapImage.h>
+ #include <WebCore/GCGLSpan.h>
+ #include <WebCore/ImageBuffer.h>
++#if USE(SUMMIT) && USE(GSTREAMER)
++#include <WebCore/GraphicsContext.h>
++#include <WebCore/VideoFrame.h>
++#endif
+ #include <WebCore/PixelBufferConversion.h>
+ #include <limits>
+ #include <wtf/StdLibExtras.h>
+@@ -227,6 +231,23 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+     ASSERT(isMainRunLoop());
+     if (isContextLost())
+         return nullptr;
++#if USE(SUMMIT) && USE(GSTREAMER)
++    // Capture runs in the web process. GStreamer needs local pixels, and
++    // the GPU process does not initialize a media pipeline. Read the same
++    // surface as drawImage(), converting to straight alpha for the video.
++    RefPtr image = copyNativeImage(buffer);
++    if (!image)
++        return nullptr;
++    auto size = image->size();
++    RefPtr target = ImageBuffer::create(FloatSize { size }, RenderingMode::Unaccelerated, RenderingPurpose::Unspecified, 1, ColorSpace::SRGB(), ImageBufferFormat { PixelFormat::BGRA8 });
++    if (!target)
++        return nullptr;
++    target->context().drawNativeImage(*image);
++    auto pixels = target->getPixelBuffer({ AlphaPremultiplication::Unpremultiplied, PixelFormat::BGRA8, ColorSpace::SRGB() }, { { }, size });
++    if (!pixels)
++        return nullptr;
++    return VideoFrame::createFromPixelBuffer(pixels.releaseNonNull(), { });
++#else
+     auto reference = RemoteVideoFrameReference::generateForAdd();
+     auto sendResult = sendSync(Messages::RemoteGraphicsContextGL::SurfaceBufferToVideoFrame(buffer, reference));
+     if (!sendResult.succeeded()) {
+@@ -237,6 +258,7 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+     if (!result)
+         return nullptr;
+     return RemoteVideoFrameProxy::create(*m_gpuProcessIPCConnection, *m_videoFrameObjectHeapProxy, reference, WTF::move(*result));
++#endif
+ }
+ #endif
+ 
 diff --git a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h b/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
 index 22f1725c1408fc9ff2c33bbff3196923e3df0b85..f38ac7d7bb225526d68278e707c962c0c6401f74 100644
 --- a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h

@@ -30,15 +30,18 @@ window.testWebGLStreamCapture = async () => {
     };
     const wait = async (predicate, name) => {
       const deadline = performance.now() + 2500;
-      while (!predicate() && performance.now() < deadline) await sleep(20);
-      check(name, !!predicate());
+      let matched;
+      do {
+        matched = !!predicate();
+        if (!matched) await sleep(20);
+      } while (!matched && performance.now() < deadline);
+      check(name, matched);
     };
     const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 96;
     const video = document.createElement('video'); video.muted = true; video.autoplay = true; video.playsInline = true;
     document.getElementById('views').append(canvas, video);
     let stream, timer, callback, gl;
-    let changed = false, opacity = 1;
-    const colors = () => changed ? [[32, 224, 64], [224, 192, 32]] : [[224, 32, 64], [32, 64, 224]];
+    let colors = [[224, 32, 64], [32, 64, 224]], opacity = 1;
     const pixels = () => {
       const sample = document.createElement('canvas'); sample.width = 8; sample.height = 8;
       const context = sample.getContext('2d'); context.drawImage(video, 0, 0, 8, 8);
@@ -47,7 +50,7 @@ window.testWebGLStreamCapture = async () => {
     const matches = () => {
       if (video.readyState < 2) return false;
       const actual = pixels();
-      return colors().every((color, i) => [...color, Math.round(opacity * 255)].every((v, channel) => Math.abs(actual[i][channel] - v) <= 3));
+      return colors.every((color, i) => [...color, Math.round(opacity * 255)].every((v, channel) => Math.abs(actual[i][channel] - v) <= 3));
     };
     try {
       gl = canvas.getContext(options.type, options);
@@ -56,7 +59,7 @@ window.testWebGLStreamCapture = async () => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.enable(gl.SCISSOR_TEST);
         for (let i = 0; i < 2; ++i) {
-          const color = colors()[i];
+          const color = colors[i];
           gl.scissor(0, i ? 0 : canvas.height / 2, canvas.width, canvas.height / 2);
           gl.clearColor(...color.map(v => v / 255 * opacity), opacity); gl.clear(gl.COLOR_BUFFER_BIT);
         }
@@ -69,9 +72,13 @@ window.testWebGLStreamCapture = async () => {
       await wait(() => result.frames >= 3, 'captured WebGL stream delivers repeated frames');
       check('pixel colours, opacity and vertical orientation match', matches(), pixels());
       check('capture dimensions match the canvas', video.videoWidth === 128 && video.videoHeight === 96);
-      changed = true;
+      colors = [[32, 224, 64], [224, 192, 32]];
       await wait(matches, 'new drawing reaches the video');
       canvas.width = 192; canvas.height = 128;
+      // Resizing clears the canvas. A video may still show the previous
+      // frame when its dimensions change. Require a fresh pattern.
+      colors = [[192, 48, 224], [48, 208, 192]];
+      draw();
       await wait(() => video.videoWidth === 192 && video.videoHeight === 128, 'capture follows canvas size changes');
       await wait(matches, 'resized frame has the right pixels');
       if (options.alpha) {
