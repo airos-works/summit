@@ -4,6 +4,9 @@
 
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- Let Credential Manager pass the website's origin to a provider
+       that trusts this build of Summit as a browser (Android 14+). -->
+  <uses-permission android:name="android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" />
   <!-- Asked for only when a site the person allows uses them. -->
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />

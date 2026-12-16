@@ -110,6 +110,7 @@ struct Engine {
     void (*store)(const Store*, gpointer) = nullptr;
     void (*handler)(void*, Handler, gpointer, GDestroyNotify) = nullptr;
     void (*answer)(guint64, gint, gboolean) = nullptr;
+    void (*provider)(guint64, const char*) = nullptr;
     void (*verifies)(gboolean) = nullptr;
     void (*backup)(int) = nullptr;
     Engine()
@@ -119,6 +120,7 @@ struct Engine {
         store = reinterpret_cast<decltype(store)>(dlsym(wk, "webkit_summit_passkeys_set_store"));
         handler = reinterpret_cast<decltype(handler)>(dlsym(wk, "webkit_summit_web_view_set_passkey_handler"));
         answer = reinterpret_cast<decltype(answer)>(dlsym(wk, "webkit_summit_passkey_answer"));
+        provider = reinterpret_cast<decltype(provider)>(dlsym(wk, "webkit_summit_passkey_answer_provider"));
         verifies = reinterpret_cast<decltype(verifies)>(dlsym(wk, "webkit_summit_passkeys_set_verifies_users"));
         backup = reinterpret_cast<decltype(backup)>(dlsym(wk, "webkit_summit_passkeys_set_backup_enabled"));
     }
@@ -155,13 +157,17 @@ void Request(void* view, const char* kind, GVariant* message, gpointer)
         const char* name = nullptr;
         while (g_variant_iter_loop(&it, "&s", &name)) accounts.push_back(name);
     }
-    // Do not attempt silent registrations, remote keys or delegated
-    // cross-site use. Conditional requests await an explicit user action.
+    // No silent registrations or delegated cross-site use. The system
+    // provider is optional, including when running with an older engine.
     const auto origin = Text(message, "origin"), top = Text(message, "top_origin");
-    const bool available = (!create && !accounts.empty()) || (create && !flag("exists") && flag("platform"));
-    Json event {{"withdrawn", withdrawn}, {"create", create}, {"allowed", available && !flag("conditional")
+    const bool local = (!create && !accounts.empty()) || (create && !flag("exists") && flag("platform"));
+    Json event {{"withdrawn", withdrawn}, {"create", create}, {"local", local}, {"allowed", !flag("conditional")
             && (top.empty() || top == origin)}, {"accounts", accounts}, {"user", Text(message, "user_name")},
         {"origin", origin}, {"site", Text(message, "rp_id")}, {"replaces", flag("replaces")}, {"backup", gBackingUp.load()}};
+    if (WebKit().provider && flag("platform") && top.empty() && !origin.empty()) {
+        event["options"] = Text(message, "provider_options");
+        event["clientDataHash"] = Text(message, "client_data_hash");
+    }
     Env thread;
     if (!thread.env) {
         if (!withdrawn) WebKit().answer(id, -1, FALSE);
@@ -222,5 +228,13 @@ SIGNIN_JNI(void, attach)(JNIEnv*, jclass, jlong view, jboolean secure)
 SIGNIN_JNI(void, answer)(JNIEnv*, jclass, jlong id, jint account, jboolean verified)
 {
     if (WebKit()) WebKit().answer(id, account, verified);
+}
+
+SIGNIN_JNI(void, answerProvider)(JNIEnv* env, jclass, jlong id, jstring json)
+{
+    if (!WebKit() || !WebKit().provider) return;
+    const char* response = env->GetStringUTFChars(json, nullptr);
+    WebKit().provider(id, response);
+    if (response) env->ReleaseStringUTFChars(json, response);
 }
 } // namespace summit::android

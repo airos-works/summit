@@ -1,13 +1,24 @@
 package works.airos.summit.core
 
+import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.credentials.CreatePublicKeyCredentialRequest
+import androidx.credentials.CreatePublicKeyCredentialResponse
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetPublicKeyCredentialOption
+import androidx.credentials.PublicKeyCredential
+import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Profiles
@@ -73,8 +84,15 @@ object SignIns {
 
   @JvmStatic external fun attach(view: Long, secure: Boolean)
   @JvmStatic private external fun answer(request: Long, account: Int, verified: Boolean)
+  @JvmStatic private external fun answerProvider(request: Long, json: String)
 
-  data class Request(val view: Long, val id: Long, val event: JSONObject)
+  class Request(val view: Long, val id: Long, val event: JSONObject) {
+    val local = event.optBoolean("local")
+    // Older systems ignore origin. Never substitute the app's identity
+    // when a site is the relying party.
+    val provider = Build.VERSION.SDK_INT >= 34 && event.optString("options").isNotEmpty() &&
+      event.optString("clientDataHash").isNotEmpty() && event.optString("origin").isNotEmpty()
+  }
   var pending by mutableStateOf<Request?>(null)
     private set
   private val main = Handler(Looper.getMainLooper())
@@ -91,16 +109,66 @@ object SignIns {
       val data = JSONObject(event)
       if (data.optBoolean("withdrawn")) {
         if (pending?.id == id) pending = null
-      } else if (!data.optBoolean("allowed") || !active(view) || pending != null) answer(id, -1, false)
-      else pending = Request(view, id, data)
+        return@post
+      }
+      val request = Request(view, id, data)
+      if (!data.optBoolean("allowed") || !active(view) || pending != null || (!request.local && !request.provider))
+        answer(id, -1, false)
+      else pending = request
     }
   }
 
   fun finish(request: Request, choice: Int = -1, verified: Boolean = false) {
     if (pending !== request) return
     pending = null
-    val allowed = choice >= 0 && active(request.view) && !lock.isDeviceLocked && (!lock.isDeviceSecure || verified)
+    val allowed = request.local && choice >= 0 && active(request.view) && !lock.isDeviceLocked && (!lock.isDeviceSecure || verified)
     answer(request.id, if (allowed) choice else -1, allowed && verified)
+  }
+
+  // Only a click in Summit's native prompt starts this call. Disposing the
+  // prompt cancels its coroutine and Android's operation. A late result can
+  // never complete a different document's request.
+  suspend fun useProvider(activity: Activity, request: Request): Boolean {
+    if (pending !== request || !request.provider || !active(request.view) || lock.isDeviceLocked) {
+      finish(request)
+      return false
+    }
+    val result = try {
+      val options = request.event.getString("options")
+      val origin = request.event.getString("origin")
+      val hash = Base64.decode(request.event.getString("clientDataHash"), Base64.URL_SAFE)
+      require(hash.size == 32)
+      val manager = CredentialManager.create(activity)
+      if (request.event.getBoolean("create")) {
+        val create = CreatePublicKeyCredentialRequest(requestJson = options, clientDataHash = hash, origin = origin)
+        (manager.createCredential(activity, create) as? CreatePublicKeyCredentialResponse)?.registrationResponseJson
+      } else {
+        val option = GetPublicKeyCredentialOption(requestJson = options, clientDataHash = hash)
+        val get = GetCredentialRequest(credentialOptions = listOf(option), origin = origin)
+        (manager.getCredential(activity, get).credential as? PublicKeyCredential)?.authenticationResponseJson
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: CreateCredentialCancellationException) {
+      finish(request)
+      return true
+    } catch (_: GetCredentialCancellationException) {
+      finish(request)
+      return true
+    } catch (_: Exception) {
+      // Includes providers that do not trust this build of Summit. Keep
+      // the choice in the native UI and never retry without the origin.
+      return false
+    }
+    if (pending !== request) return true
+    if (!active(request.view) || lock.isDeviceLocked) {
+      finish(request)
+      return true
+    }
+    if (result.isNullOrEmpty() || result.length > 262144) return false
+    pending = null
+    answerProvider(request.id, result)
+    return true
   }
 
   fun cancel(view: Long) {

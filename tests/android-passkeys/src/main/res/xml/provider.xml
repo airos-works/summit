@@ -1,0 +1,5 @@
+<credential-provider>
+  <capabilities>
+    <capability name="androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL" />
+  </capabilities>
+</credential-provider>

@@ -20,11 +20,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import works.airos.summit.browser.Browser
 import works.airos.summit.core.SignIns
 
@@ -44,8 +46,11 @@ internal fun PasskeyDialog(browser: Browser, request: SignIns.Request, visible: 
     val site = displayAccount(event.getString("site"))
     val accounts = event.getJSONArray("accounts")
     val signal = remember { CancellationSignal() }
+    val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf(0) }
+    var providerUnavailable by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(if (request.local) 0 else -1) }
+    val android = selected == -1
     DisposableEffect(request) { onDispose { signal.cancel() } }
     AlertDialog(
       onDismissRequest = { SignIns.finish(request) },
@@ -55,9 +60,18 @@ internal fun PasskeyDialog(browser: Browser, request: SignIns.Request, visible: 
           Text("Requested by " + displayAccount(event.getString("origin")))
           if (create) {
             Text("Account " + displayAccount(event.getString("user")), modifier = Modifier.padding(vertical = 8.dp))
-            if (event.getBoolean("replaces")) Text("This will replace the passkey for this account.")
-            Text(if (event.getBoolean("backup")) "Summit will back up this passkey to your encrypted sync vault."
-                 else "This passkey will stay on this device.")
+            if (request.local && request.provider) {
+              Row(Modifier.fillMaxWidth().clickable(enabled = !checking) { selected = 0 },
+                verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = !android, onClick = null, modifier = Modifier.padding(12.dp))
+                Text("Summit")
+              }
+            }
+            if (!android) {
+              if (event.getBoolean("replaces")) Text("This will replace the passkey for this account.")
+              Text(if (event.getBoolean("backup")) "Summit will back up this passkey to your encrypted sync vault."
+                   else "This passkey will stay on this device.")
+            }
           } else {
             for (index in 0 until accounts.length()) {
               Row(Modifier.fillMaxWidth().clickable(enabled = !checking) { selected = index },
@@ -67,18 +81,35 @@ internal fun PasskeyDialog(browser: Browser, request: SignIns.Request, visible: 
               }
             }
           }
+          if (request.provider) {
+            Row(Modifier.fillMaxWidth().clickable(enabled = !checking) { selected = -1 },
+              verticalAlignment = Alignment.CenterVertically) {
+              RadioButton(selected = android, onClick = null, modifier = Modifier.padding(12.dp))
+              Text("Android password manager")
+            }
+            if (android && providerUnavailable)
+              Text(if (create) "Android couldn't create this passkey. Your password manager must support Summit."
+                   else "No matching passkey was available from Android. Your password manager must support Summit.")
+          }
         }
       },
       confirmButton = {
         TextButton(enabled = !checking, onClick = {
-          if (!browser.deviceSecure()) SignIns.finish(request, selected)
+          if (android) {
+            checking = true
+            providerUnavailable = false
+            scope.launch {
+              providerUnavailable = !SignIns.useProvider(activity, request)
+              checking = false
+            }
+          } else if (!browser.deviceSecure()) SignIns.finish(request, selected)
           else {
             checking = true
             verifyOwner(activity, if (create) "Create passkey for $site" else "Sign in to $site", signal) {
               SignIns.finish(request, if (it) selected else -1, it)
             }
           }
-        }) { Text(if (create) "Create" else "Sign in") }
+        }) { Text(if (android) "Continue" else if (create) "Create" else "Sign in") }
       },
       dismissButton = { TextButton(onClick = { SignIns.finish(request) }) { Text("Cancel") } },
     )

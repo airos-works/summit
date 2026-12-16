@@ -108,8 +108,12 @@ form and a list (Wikipedia is good):
    service's list shows below it, a pick fills user name and password (also in
    a login frame of another site, with that site's logins); signing in with
    new ones offers to save them, but not in a private tab.
-6. Passkeys / Web Authentication: not available on Android yet; note sites that
-   need them.
+6. Create a passkey in Summit, then sign in with it. Check the site and
+   account on both prompts. Cancel a second request and check that the site
+   gets no credential. On Android 14 or later repeat with **Android password
+   manager** using a provider that trusts this build. The
+   [test provider](../tests/android-passkeys/README.md) works on a disposable
+   emulator. Also check that private and Tor tabs offer neither store.
 
 ## 9. Interop on the phone (needs the phone for ~10 minutes, no input)
 

@@ -32,3 +32,9 @@ rootProject.name = "Summit"
 include(":wpeview")
 // The browser.
 include(":app")
+
+// Standalone, debug-only Credential Manager fixture for a disposable emulator.
+if (providers.gradleProperty("summit.passkeyFixture").orNull == "true") {
+  include(":passkeyFixture")
+  project(":passkeyFixture").projectDir = file("../tests/android-passkeys")
+}

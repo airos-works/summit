@@ -237249,10 +237249,10 @@ index 0000000000000000000000000000000000000000..fe3842c8c78ad0a4850e15667dbe99ac
 +#endif // ENABLE(WEB_AUTHN) && (PLATFORM(HAIKU) || USE(SUMMIT_PASSKEYS))
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c7f1fa05e424d5509a0fd4a7008a4c9870672d70
+index 0000000000000000000000000000000000000000..e4a3ffd7ead70a0fd0edcb2b5c62711eb89d0bb6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
-@@ -0,0 +1,2034 @@
+@@ -0,0 +1,2095 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// The Web Authentication API on KunanyiOS. It is built because password
@@ -237321,6 +237321,9 @@ index 0000000000000000000000000000000000000000..c7f1fa05e424d5509a0fd4a7008a4c98
 +#else
 +// Summit for Linux: the Haiku API the authenticator uses, on the desktop.
 +#include "PasskeyShimWPE.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "PasskeyProviderAndroid.h"
++#endif
 +#endif
 +#include "WebProcessProxy.h"
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
@@ -238101,6 +238104,9 @@ index 0000000000000000000000000000000000000000..c7f1fa05e424d5509a0fd4a7008a4c98
 +    std::string topOrigin;
 +    RefPtr<ArrayBuffer> clientDataJSON;
 +    Vector<uint8_t> clientDataHash;
++#if USE(SUMMIT) && OS(ANDROID)
++    AndroidPasskeys::Request provider;
++#endif
 +    // create()
 +    std::vector<uint8_t> userHandle;
 +    std::string userName;
@@ -238208,6 +238214,12 @@ index 0000000000000000000000000000000000000000..c7f1fa05e424d5509a0fd4a7008a4c98
 +    message.AddBool("conditional", request.conditional);
 +    message.AddString("rp_id", request.rpID.c_str());
 +    message.AddString("origin", request.origin.c_str());
++#if USE(SUMMIT) && OS(ANDROID)
++    if (!request.provider.options.isEmpty() && request.provider.options.length() <= 131072) {
++        message.AddString("provider_options", utf8Haiku(request.provider.options).c_str());
++        message.AddString("client_data_hash", utf8Haiku(base64URLEncodeToString(request.clientDataHash.span())).c_str());
++    }
++#endif
 +    if (!request.topOrigin.empty())
 +        message.AddString("top_origin", request.topOrigin.c_str());
 +    // A security key may answer too ("security_key"); "platform" false: only
@@ -238423,6 +238435,28 @@ index 0000000000000000000000000000000000000000..c7f1fa05e424d5509a0fd4a7008a4c98
 +    RefPtr frame = WebFrameProxy::webFrame(frameID);
 +    return frame ? frame->documentSecurityOriginData() : SecurityOriginData { };
 +}
++
++#if USE(SUMMIT) && OS(ANDROID)
++// Only a secure web document and its same-origin frames may ask Android.
++// Check the UI process's own frame tree before offering the provider and
++// again when it returns, in addition to withdrawal on navigation.
++static bool canUseProviderAndroid(const PasskeyRequestHaiku& request)
++{
++    RefPtr frame = request.frame ? WebFrameProxy::webFrame(*request.frame) : nullptr;
++    if (!frame || !request.page || frame->page() != request.page.get() || request.conditional || !request.topOrigin.empty())
++        return false;
++    auto origin = frame->documentSecurityOriginData();
++    if (origin.isOpaque() || (origin.protocol() != "https"_s && origin.protocol() != "http"_s)
++        || !origin.securityOrigin()->isPotentiallyTrustworthy() || utf8Haiku(origin.toString()) != request.origin)
++        return false;
++    while (!frame->isMainFrame()) {
++        frame = frame->parentFrame();
++        if (!frame || frame->documentSecurityOriginData() != origin)
++            return false;
++    }
++    return true;
++}
++#endif
 +
 +// The check a request passes before anything else: the frame is the one the
 +// web process names. The relying party ID is checked after it
@@ -238698,6 +238732,23 @@ index 0000000000000000000000000000000000000000..c7f1fa05e424d5509a0fd4a7008a4c98
 +        securityKeys->chooseAccount(account);
 +}
 +
++#if USE(SUMMIT) && OS(ANDROID)
++// An explicit choice of Android's provider. The browser still owns the
++// request, including its original client data, timeout and cancellation.
++void answerPasskeyProviderAndroid(uint64_t identifier, const String& json)
++{
++    auto found = passkeyRequestsHaiku().find(identifier);
++    if (found == passkeyRequestsHaiku().end() || found->second.working || !found->second.asked || found->second.provider.options.isEmpty())
++        return;
++    auto request = takePasskeyRequestHaiku(identifier);
++    AuthenticatorResponseData response;
++    if (!canUseProviderAndroid(*request) || !request->provider.decode(json, String::fromUTF8(request->rpID.c_str()), request->create, request->verificationRequired, request->credProps, response))
++        return request->handler({ }, AuthenticatorAttachment::Platform, notAllowed("The provider did not return a valid passkey."_s));
++    response.clientDataJSON = WTF::move(request->clientDataJSON);
++    request->handler(response, AuthenticatorAttachment::Platform, { });
++}
++#endif
++
 +// Main thread only (BWebKitView::AnswerPasskeyRequest): the user's answer to
 +// a B_WEBKIT_PASSKEY_REQUESTED. account is the passkey chosen (get), 0 to
 +// create one, or negative to decline.
@@ -238824,6 +238875,12 @@ index 0000000000000000000000000000000000000000..c7f1fa05e424d5509a0fd4a7008a4c98
 +    auto userHandle = request.userHandle;
 +    request.platform = platform;
 +    auto hash = buildClientDataJsonHash(*request.clientDataJSON);
++#if USE(SUMMIT) && OS(ANDROID)
++    if (platform && canUseProviderAndroid(request)) {
++        request.provider.prepare(options);
++        request.clientDataHash = hash;
++    }
++#endif
 +    auto identifier = addPasskeyRequestHaiku(WTF::move(request), passkeyTimeoutHaiku(options.timeout));
 +    if (securityKeys)
 +        passkeyRequestsHaiku()[identifier].securityKeys = securityKeysForHaiku(identifier, WTF::move(options), hash, mediation);
@@ -238926,6 +238983,10 @@ index 0000000000000000000000000000000000000000..c7f1fa05e424d5509a0fd4a7008a4c98
 +    auto timeout = request.conditional ? std::nullopt : std::optional<Seconds> { passkeyTimeoutHaiku(options.timeout) };
 +    request.platform = platform;
 +    auto hash = request.clientDataHash;
++#if USE(SUMMIT) && OS(ANDROID)
++    if (platform && canUseProviderAndroid(request))
++        request.provider.prepare(options);
++#endif
 +    auto identifier = addPasskeyRequestHaiku(WTF::move(request), timeout);
 +    if (securityKeys)
 +        passkeyRequestsHaiku()[identifier].securityKeys = securityKeysForHaiku(identifier, WTF::move(options), hash, mediation);
@@ -239620,6 +239681,226 @@ index 0000000000000000000000000000000000000000..b4901a95e9b6404d012a8690b7f4941f
 +};
 +
 +} // namespace WebKit::HIDHaiku
+diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyProviderAndroid.h b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyProviderAndroid.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e81b24cf18fe4b9d0e44b971590122e8f3afa4e
+--- /dev/null
++++ b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyProviderAndroid.h
+@@ -0,0 +1,214 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT) && ENABLE(WEB_AUTHN) && OS(ANDROID)
++
++#include <JavaScriptCore/ArrayBuffer.h>
++#include <WebCore/AuthenticationExtensionsClientOutputs.h>
++#include <WebCore/AuthenticatorResponseData.h>
++#include <WebCore/CBORReader.h>
++#include <WebCore/PublicKeyCredentialCreationOptions.h>
++#include <WebCore/PublicKeyCredentialRequestOptions.h>
++#include <WebCore/WebAuthenticationConstants.h>
++#include <WebCore/WebAuthenticationUtils.h>
++#include <algorithm>
++#include <wtf/JSONValues.h>
++#include <wtf/text/Base64.h>
++
++namespace WebKit::AndroidPasskeys {
++
++using namespace WebCore;
++
++// Credential Manager accepts WebAuthn JSON. Reconstruct it only from the
++// options checked by the UI process. The origin and client data hash travel
++// separately and the browser keeps the exact client data it constructed.
++struct Request {
++    String options;
++    Vector<Vector<uint8_t>> ids;
++
++    static ASCIILiteral verification(UserVerificationRequirement requirement)
++    {
++        switch (requirement) {
++        case UserVerificationRequirement::Required: return "required"_s;
++        case UserVerificationRequirement::Preferred: return "preferred"_s;
++        case UserVerificationRequirement::Discouraged: return "discouraged"_s;
++        }
++        RELEASE_ASSERT_NOT_REACHED();
++    }
++
++    static bool supports(const std::optional<AuthenticationExtensionsClientInputs>& extensions)
++    {
++        // Leave requests needing Summit's extension handling with Summit.
++        return !extensions || (!extensions->largeBlob && !extensions->prf && extensions->appid.isEmpty()
++            && extensions->crossDeviceFallbackURL.isEmpty());
++    }
++
++    Ref<JSON::Array> descriptors(const Vector<PublicKeyCredentialDescriptor>& list)
++    {
++        Ref result = JSON::Array::create();
++        for (auto& descriptor : list) {
++            Ref item = JSON::Object::create();
++            item->setString("type"_s, "public-key"_s);
++            item->setString("id"_s, base64URLEncodeToString(descriptor.id.span()));
++            if (!descriptor.transports.isEmpty()) {
++                Ref transports = JSON::Array::create();
++                for (auto transport : descriptor.transports)
++                    transports->pushString(WebCore::toString(transport));
++                item->setArray("transports"_s, WTF::move(transports));
++            }
++            ids.append(Vector<uint8_t> { descriptor.id.span() });
++            result->pushObject(WTF::move(item));
++        }
++        return result;
++    }
++
++    void prepare(const PublicKeyCredentialCreationOptions& input)
++    {
++        if (!supports(input.extensions))
++            return;
++        Ref json = JSON::Object::create();
++        json->setString("challenge"_s, base64URLEncodeToString(input.challenge.span()));
++        Ref site = JSON::Object::create();
++        site->setString("id"_s, input.rp.id);
++        site->setString("name"_s, input.rp.name);
++        json->setObject("rp"_s, WTF::move(site));
++        Ref user = JSON::Object::create();
++        user->setString("id"_s, base64URLEncodeToString(input.user.id.span()));
++        user->setString("name"_s, input.user.name);
++        user->setString("displayName"_s, input.user.displayName);
++        json->setObject("user"_s, WTF::move(user));
++        // This is the platform path. Its caller already checked ES256.
++        Ref algorithms = JSON::Array::create();
++        Ref algorithm = JSON::Object::create();
++        algorithm->setString("type"_s, "public-key"_s);
++        algorithm->setInteger("alg"_s, COSE::ES256);
++        algorithms->pushObject(WTF::move(algorithm));
++        json->setArray("pubKeyCredParams"_s, WTF::move(algorithms));
++        json->setArray("excludeCredentials"_s, descriptors(input.excludeCredentials));
++        json->setString("attestation"_s, "none"_s);
++        Ref selection = JSON::Object::create();
++        selection->setString("authenticatorAttachment"_s, "platform"_s);
++        if (auto& criteria = input.authenticatorSelection) {
++            selection->setString("userVerification"_s, verification(criteria->userVerification));
++            selection->setBoolean("requireResidentKey"_s, criteria->requireResidentKey);
++            if (auto resident = criteria->residentKey)
++                selection->setString("residentKey"_s, *resident == ResidentKeyRequirement::Required ? "required"_s
++                    : *resident == ResidentKeyRequirement::Preferred ? "preferred"_s : "discouraged"_s);
++        }
++        json->setObject("authenticatorSelection"_s, WTF::move(selection));
++        if (input.extensions && input.extensions->credProps.value_or(false)) {
++            Ref extensions = JSON::Object::create();
++            extensions->setBoolean("credProps"_s, true);
++            json->setObject("extensions"_s, WTF::move(extensions));
++        }
++        if (input.timeout)
++            json->setDouble("timeout"_s, *input.timeout);
++        options = json->toJSONString();
++    }
++
++    void prepare(const PublicKeyCredentialRequestOptions& input)
++    {
++        if (!supports(input.extensions))
++            return;
++        Ref json = JSON::Object::create();
++        json->setString("challenge"_s, base64URLEncodeToString(input.challenge.span()));
++        json->setString("rpId"_s, input.rpId);
++        json->setString("userVerification"_s, verification(input.userVerification));
++        json->setArray("allowCredentials"_s, descriptors(input.allowCredentials));
++        if (input.timeout)
++            json->setDouble("timeout"_s, *input.timeout);
++        options = json->toJSONString();
++    }
++
++    static bool checkData(std::span<const uint8_t> data, const String& rpID, bool create, bool requireVerification)
++    {
++        if (data.size() < rpIdHashLength + flagsLength + signCounterLength
++            || !std::ranges::equal(data.first(rpIdHashLength), produceRpIdHash(rpID)))
++            return false;
++        auto flags = data[rpIdHashLength];
++        return (flags & WebAuthn::userPresenceFlag) && (!requireVerification || (flags & WebAuthn::userVerifiedFlag))
++            && !!(flags & WebAuthn::attestedCredentialDataIncludedFlag) == create
++            && (!(flags & WebAuthn::backupStateFlag) || (flags & WebAuthn::backupEligibilityFlag));
++    }
++
++    static std::optional<Vector<uint8_t>> attestationData(const String& encoded, std::span<const uint8_t> id)
++    {
++        auto bytes = base64URLDecode(encoded);
++        if (!bytes)
++            return std::nullopt;
++        auto attestation = cbor::CBORReader::read(bytes->span());
++        if (!attestation || !attestation->isMap())
++            return std::nullopt;
++        const auto& map = attestation->getMap();
++        auto field = map.find(cbor::CBORValue("authData"));
++        if (field == map.end() || !field->second.isByteString())
++            return std::nullopt;
++        auto& data = field->second.getByteString();
++        constexpr size_t lengthOffset = rpIdHashLength + flagsLength + signCounterLength + aaguidLength;
++        constexpr size_t idOffset = lengthOffset + credentialIdLengthLength;
++        if (data.size() <= idOffset + id.size() || id.size() != static_cast<size_t>(data[lengthOffset] * 256 + data[lengthOffset + 1])
++            || !std::ranges::equal(id, data.span().subspan(idOffset, id.size())))
++            return std::nullopt;
++        auto key = cbor::CBORReader::readWithBytesConsumed(data.span().subspan(idOffset + id.size()));
++        if (!key || !key->first.isMap())
++            return std::nullopt;
++        const auto& parameters = key->first.getMap();
++        auto alg = parameters.find(cbor::CBORValue(COSE::alg));
++        if (alg == parameters.end() || !alg->second.isInteger() || alg->second.getInteger() != COSE::ES256)
++            return std::nullopt;
++        return data;
++    }
++
++    bool decode(const String& json, const String& rpID, bool create, bool requireVerification, bool credProps, AuthenticatorResponseData& result) const
++    {
++        RefPtr parsed = JSON::Value::parseJSON(json);
++        RefPtr credential = parsed ? parsed->asObject() : nullptr;
++        if (!credential || credential->getString("type"_s) != "public-key"_s)
++            return false;
++        auto attachment = credential->getString("authenticatorAttachment"_s);
++        if (!attachment.isEmpty() && attachment != "platform"_s)
++            return false;
++        auto id = base64URLDecode(credential->getString("rawId"_s));
++        RefPtr fields = credential->getObject("response"_s);
++        if (!id || id->isEmpty() || id->size() > 1023 || !fields
++            || base64URLDecode(credential->getString("id"_s)) != id || (create ? ids.contains(*id) : !ids.isEmpty() && !ids.contains(*id)))
++            return false;
++        result.rawId = ArrayBuffer::create(id->span());
++        if (create) {
++            auto data = attestationData(fields->getString("attestationObject"_s), id->span());
++            if (!data || !checkData(data->span(), rpID, true, requireVerification))
++                return false;
++            // Never send a provider's identifying attestation to the page.
++            auto object = buildAttestationObject(WTF::move(*data), String { emptyString() }, { }, AttestationConveyancePreference::None, ShouldZeroAAGUID::Yes);
++            result.isAuthenticatorAttestationResponse = true;
++            result.attestationObject = ArrayBuffer::create(object.span());
++            result.transports = { AuthenticatorTransport::Internal };
++            if (credProps) {
++                RefPtr outputs = credential->getObject("clientExtensionResults"_s);
++                RefPtr properties = outputs ? outputs->getObject("credProps"_s) : nullptr;
++                if (auto resident = properties ? properties->getBoolean("rk"_s) : std::nullopt)
++                    result.extensionOutputs.emplace().credProps = CredentialPropertiesOutput { *resident };
++            }
++            return true;
++        }
++        auto data = base64URLDecode(fields->getString("authenticatorData"_s));
++        auto signature = base64URLDecode(fields->getString("signature"_s));
++        if (!data || !checkData(data->span(), rpID, false, requireVerification) || !signature || signature->isEmpty())
++            return false;
++        result.authenticatorData = ArrayBuffer::create(data->span());
++        result.signature = ArrayBuffer::create(signature->span());
++        auto handle = fields->getString("userHandle"_s);
++        if (handle.isEmpty())
++            return !ids.isEmpty();
++        auto user = base64URLDecode(handle);
++        if (!user || user->isEmpty() || user->size() > 64)
++            return false;
++        result.userHandle = ArrayBuffer::create(user->span());
++        return true;
++    }
++};
++
++} // namespace WebKit::AndroidPasskeys
++
++#endif
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..0c78db04e81a8c29937f4c88c57ed66439cb6448
@@ -239831,10 +240112,10 @@ index 0000000000000000000000000000000000000000..0c78db04e81a8c29937f4c88c57ed664
 +#endif // ENABLE(WEB_AUTHN) && USE(SUMMIT_PASSKEYS)
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4a1ddc3a2c0d7641c206bff88dc48aa2b34b1a25
+index 0000000000000000000000000000000000000000..7ea49d2c4383248071fc302bb7339c4bd70677fd
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,482 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// Summit for Linux: the browser's side of Summit's passkeys and security
@@ -240265,6 +240546,13 @@ index 0000000000000000000000000000000000000000..4a1ddc3a2c0d7641c206bff88dc48aa2
 +    answerPasskeyRequestHaiku(identifier, account, userVerified);
 +}
 +
++#if USE(SUMMIT) && OS(ANDROID)
++WEBKIT_API void webkit_summit_passkey_answer_provider(guint64 identifier, const char* json)
++{
++    answerPasskeyProviderAndroid(identifier, json ? String::fromUTF8(json) : String());
++}
++#endif
++
 +// Whether the browser verifies the user before it confirms a passkey (a
 +// finger the system's reader knows): then pages see a user-verifying platform
 +// authenticator, and requests that require verification may use Summit's
@@ -240312,10 +240600,10 @@ index 0000000000000000000000000000000000000000..4a1ddc3a2c0d7641c206bff88dc48aa2
 +#endif // ENABLE(WEB_AUTHN) && USE(SUMMIT_PASSKEYS)
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.h b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..94c54b911a88f67d717188591c5c914483941ed1
+index 0000000000000000000000000000000000000000..6236e3b79db1a89c34af27d797cf0c72018a6391
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.h
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,28 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// Summit for Linux: what the rest of the engine calls of the passkey
@@ -240334,6 +240622,9 @@ index 0000000000000000000000000000000000000000..94c54b911a88f67d717188591c5c9144
 +class WebPageProxy;
 +
 +void answerPasskeyRequestHaiku(uint64_t identifier, int32_t account, bool userVerified);
++#if USE(SUMMIT) && OS(ANDROID)
++void answerPasskeyProviderAndroid(uint64_t identifier, const String&);
++#endif
 +void answerSecurityKeyHaiku(uint64_t identifier, const String& pin, int32_t account);
 +// A frame committed a new document: the requests of its old one end.
 +void withdrawPasskeyRequestsHaiku(WebPageProxy&, WebCore::FrameIdentifier, bool mainFrame);

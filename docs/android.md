@@ -424,10 +424,25 @@ profile format matches the compiler's.
   the api36 emulator with `tests/android-autofill` (a test autofill service
   that logs the structures and fills fixed values, and test pages with a
   cross-origin frame, a frame without a form, a window opened by script and a
-  script-only sign-in). Summit's WebAuthn provider can create and use
-  Summit software passkeys. Enable passkey sync before registration to
-  make them eligible for backup. Integrating Android Credential Manager
-  is separate work (#487).
+  script-only sign-in).
+- **Passkeys** (#487). The native prompt identifies the requesting site.
+  Choose Summit to keep a passkey in this profile. Enable passkey sync
+  before registration to make a Summit passkey eligible for backup.
+  On Android 14 and later, choose **Android password manager** and then
+  **Continue** to use a provider through Credential Manager. The provider
+  manages those passkeys, including verification and backup. Summit never
+  imports them. Private and Tor tabs have no passkey prompt.
+
+  WebKit checks the site and supplies the actual web origin and the hash
+  of its client data for both registration and sign-in. Only explicit
+  requests in secure web pages and same-origin frames go to Android.
+  Requests for Summit's PRF and large-blob support stay in Summit.
+  Providers [decide which browsers they trust](https://developer.android.com/identity/sign-in/privileged-apps)
+  by package and signing certificate. For `works.airos.summit`, a provider
+  needs to recognize each distribution's app signing certificate. A
+  provider may decline a debug, sideloaded or Play build independently.
+  Summit leaves the choice with the user and never retries with the app
+  in place of the website. See the [emulator test](../tests/android-passkeys/README.md).
 - **Containers and profiles** (#548). In the page menu choose **New
   Container Tab…**, or hold a link and choose **Open in container…**.
   Personal, Work, Banking and Shopping each have their own cookies, storage,

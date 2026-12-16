@@ -152,6 +152,10 @@ dependencies {
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
   implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.credentials)
+  // Credential Manager's biometric dependency otherwise selects Fragment
+  // 1.2.5, which predates Activity's result and permission contracts.
+  implementation(libs.androidx.fragment)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.runtime.compose)
