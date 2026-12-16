@@ -4,9 +4,10 @@ import android.os.ParcelFileDescriptor;
 
 import androidx.annotation.NonNull;
 
+import org.freedesktop.gstreamer.GStreamer;
 import org.wpewebkit.wpe.WPEProcessType;
 
-/** Hosts WebKit's shared GPU process, with no web content or media plugins. */
+/** Hosts WebKit's shared GPU process, including playback for isolated pages. */
 public abstract class GPUProcessService extends WPEService {
     // A replacement can start while Android is still disposing its predecessor.
     // Allow both restarts in WebKit's crash window without reusing a live service.
@@ -26,7 +27,18 @@ public abstract class GPUProcessService extends WPEService {
     @Override
     protected void setupServiceEnvironment() {
         String cache = getCacheDir().getAbsolutePath();
-        setupNativeEnvironment(new String[] {"XDG_RUNTIME_DIR", cache, "XDG_CACHE_HOME", cache, "TMPDIR", cache});
+        if ("1".equals(System.getenv("SUMMIT_ISOLATE_WEB_PROCESSES"))) {
+            System.loadLibrary("gstreamer-1.0");
+            try {
+                GStreamer.init(getApplicationContext());
+            } catch (Exception e) {
+                throw new IllegalStateException("Cannot initialise media playback", e);
+            }
+        }
+        setupNativeEnvironment(new String[] {
+            "WPE_SHELL_MEDIA_DISK_CACHE_PATH", cache, "XDG_RUNTIME_DIR", cache,
+            "XDG_CACHE_HOME", cache, "TMPDIR", cache
+        });
     }
 
     @Override

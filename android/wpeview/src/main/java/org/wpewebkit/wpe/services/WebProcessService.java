@@ -177,7 +177,8 @@ public class WebProcessService extends WPEService {
     protected void initializeServiceMain(long pid, @NonNull ParcelFileDescriptor parcelFd) {
         Log.d(LOGTAG,
               "initializeServiceMain() pid: " + pid + ", fd: " + parcelFd + ", native value: " + parcelFd.getFd());
-        // Summit's hardened mode (#519): EntryPoint.cpp's processTypeLockdownFlag.
-        initializeNativeMain(pid, WPEProcessType.WebProcess.getValue() | (lockdown ? 0x100 : 0), parcelFd.detachFd());
+        // The OS determines isolation independently of the per-page lockdown option.
+        int flags = (lockdown ? 0x100 : 0) | (android.os.Process.isIsolated() ? 0x200 : 0);
+        initializeNativeMain(pid, WPEProcessType.WebProcess.getValue() | flags, parcelFd.detachFd());
     }
 }

@@ -98,6 +98,19 @@ public abstract class WPEService extends Service {
         }
     }
 
+    @Keep
+    private static int openAudioStream(boolean decodeAAC) {
+        IWPEServiceHost host = currentServiceHost;
+        if (host == null)
+            return -1;
+        try {
+            ParcelFileDescriptor socket = host.openAudioStream(decodeAAC);
+            return socket == null ? -1 : socket.detachFd();
+        } catch (RemoteException e) {
+            return -1;
+        }
+    }
+
     protected static native void setupNativeEnvironment(@NonNull String[] envStringsArray);
     protected static native void initializeNativeMain(long pid, int processType, int fd);
 

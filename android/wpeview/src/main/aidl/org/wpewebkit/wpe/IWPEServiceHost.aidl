@@ -19,7 +19,12 @@
 
 package org.wpewebkit.wpe;
 
+import android.os.ParcelFileDescriptor;
+
 interface IWPEServiceHost {
+    // Output only. The host supplies the socket, never the renderer.
+    @nullable ParcelFileDescriptor openAudioStream(boolean decodeAAC);
+
     void notifyCleanExit();
 
     // Android 17 blocked a connection of the network process to the local network, as the app does not have the

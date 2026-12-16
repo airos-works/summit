@@ -358,12 +358,12 @@ profile format matches the compiler's.
   and all 77 native libraries have 16 KB-aligned LOAD segments (`llvm-readelf -lW`).
 - The **process manager** in wpeview starts private services for
   web content (`:WPEWebProcessN`), networking (`:WPENetworkProcessN`) and
-  the optional GPU process (`:WPEGPUProcessN`). The GPU service runs
-  WebKit's GPU entry point without loading the media plugins. Three
+  the optional GPU process (`:WPEGPUProcessN`). The GPU service loads
+  the media plugins only for [isolated renderers](#isolated-renderers). Three
   slots allow a new GPU process to start while Android finishes stopping
   the previous one. The release checks verify the private services and
-  native entry points on each ABI. These processes still share the app's
-  UID (#477).
+  native entry points on each ABI. By default the services share the
+  app's UID (#477).
 - **Window sizes**: phones get the address field at the top and Back,
   Forward, Share, Bookmarks and Tabs at the bottom (as on air/OS Mobile).
   Windows 600 dp and wider (tablets, unfolded foldables, desktop mode) get one
@@ -1005,6 +1005,63 @@ for those three). Still to do:
    whose native part is macOS or iOS code, has no Android counterpart, as
    on air/OS. Safari web extensions themselves install from an `.ipa` or a
    zipped `.app` (`docs/extension-crx.md`).
+
+## Isolated renderers
+
+In a debug build, put `SUMMIT_ISOLATE_WEB_PROCESSES=1` in
+`files/summit.env` and restart. Each web process gets a separate Android
+UID through `bindIsolatedService`. A bind or filter failure stops the
+launch. The browser never retries it under the app UID. The network
+process keeps the website data. The browser, network and GPU processes
+use the app UID.
+
+- The service reads its fonts configuration from an APK asset through a
+  memory file descriptor. It loads native modules from Android's library
+  directory. It has no writable profile or cache directory.
+- Before starting WebKit it adds a seccomp filter to all threads,
+  including existing binder threads. Android's app sandbox still applies.
+  The filter restricts sockets to local IPC, permits new threads and
+  denies new programs, tracing and several kernel interfaces. The Linux
+  host test `summit_renderer_sandbox` exercises existing and new threads.
+- WebGL runs in the GPU process. The renderer paints in software. The
+  app copies shared frames into Android hardware buffers, waiting for
+  release before reuse. `SUMMIT_TRACE_FRAMES=1` records buffer lock, copy
+  and unlock times. Never treat a successful WebGL readback as proof the
+  frame reached the screen.
+- The GPU process plays media files and sends the latest decoded frame
+  through a read-only bitmap. Only one frame can be in flight. Live
+  streams and Media Source Extensions keep their GStreamer graphs in the
+  renderer. For AAC and audio output the app provides bounded channels
+  to Android MediaCodec and AudioTrack. These offer no capture or device
+  selection. A renderer can open at most six channels and the app allows
+  24 in total. The app closes a channel when its renderer disconnects.
+
+Check with several tabs open. In `adb shell ps -A` each web process
+should have a distinct isolated UID, including after a cross-site
+navigation. Check for `Applied isolated renderer filter to all threads`
+in logcat. Run the [WebGL checks](webgl.md#checking-it) and both
+`testStreamFrameCallbacks()` and `testRemoteStreamFrameCallbacks()` on
+`tests/fixtures/media-stream-frames.html`. Exercise Web Audio across
+suspend, resume and close. Play and seek an MP4 file, WebM and a
+fragmented H.264/AAC MP4 through Media Source Extensions. Check that
+playback threads exit when the media is closed. Repeat in ordinary mode
+after removing the switch.
+
+For a repeatable audio and seeking check, serve
+[`android-playback.html`](../tests/fixtures/android-playback.html) on
+localhost with this generated file beside it. Tap **Check playback**
+and expect eleven checks and no errors. The Web Audio test plays a quiet tone.
+
+```sh
+ffmpeg -f lavfi -i testsrc2=s=320x180:r=24 -f lavfi -i anullsrc=r=48000:cl=stereo \
+  -t 8 -c:v libx264 -profile:v high -level:v 3.1 -g 24 -c:a aac \
+  -movflags frag_keyframe+empty_moov+default_base_moof av.mp4
+```
+
+Isolation remains opt-in. Check real camera and microphone use and
+measure scrolling, video, WebGL and power consumption on phones before
+making it the default. The additional full-screen copy costs frame
+time on the software emulator.
 
 ## Automated tests (WebDriver)
 

@@ -40,6 +40,11 @@ def check_manifest(apk, play_bundle=None):
         yield "test-only APK cannot be installed by the Android package installer"
     if any(p.get(ANDROID + "shell") == "true" for p in app.findall("profileable")):
         yield "shell profiling enabled"
+    # bindIsolatedService uses distinct instance names on this single service.
+    isolated = [s for s in app.findall("service") if s.get(ANDROID + "process") == ":WPEWebProcess"]
+    if (len(isolated) != 1 or isolated[0].get(ANDROID + "exported") != "false"
+            or isolated[0].get(ANDROID + "isolatedProcess") != "true"):
+        yield "expected one private, isolated web process service"
     # Each restart must get a different private service while Android
     # tears down its predecessor. Check the merged manifest after R8.
     for slot in range(3):

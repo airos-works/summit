@@ -4,6 +4,7 @@
 	<!-- WebRTC host candidates: the network process answers mDNS questions for their names. -->
 	<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
 	<application android:name=".WPEApplication" android:extractNativeLibs="true">
+		<service android:name="org.wpewebkit.wpe.services.IsolatedWebProcessService" android:process=":WPEWebProcess" android:exported="false" android:isolatedProcess="true" android:useAppZygote="true"/>
 		<service android:name="org.wpewebkit.wpe.services.GPUProcessService$Slot0" android:exported="false" android:process=":WPEGPUProcess0"/>
 		<service android:name="org.wpewebkit.wpe.services.GPUProcessService$Slot1" android:exported="false" android:process=":WPEGPUProcess1"/>
 		<service android:name="org.wpewebkit.wpe.services.GPUProcessService$Slot2" android:exported="false" android:process=":WPEGPUProcess2"/>

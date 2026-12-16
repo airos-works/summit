@@ -77,6 +77,12 @@ set_target_properties(
     gstreamer-1.0 PROPERTIES IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/imported/lib/${ANDROID_ABI}/libgstreamer-1.0.so"
                              INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/imported/include/gstreamer-1.0")
 
+foreach(library gstaudio-1.0 gstbase-1.0)
+    add_library(${library} SHARED IMPORTED)
+    set_target_properties(${library} PROPERTIES IMPORTED_LOCATION
+        "${CMAKE_SOURCE_DIR}/imported/lib/${ANDROID_ABI}/lib${library}.so")
+endforeach()
+
 add_library(soup-3.0 SHARED IMPORTED)
 set_target_properties(soup-3.0 PROPERTIES IMPORTED_LOCATION
                                           "${CMAKE_SOURCE_DIR}/imported/lib/${ANDROID_ABI}/libsoup-3.0.so")
@@ -146,6 +152,9 @@ add_library(
     capi/WPEToplevel.cpp
     capi/WPEView.cpp)
 target_configure_quality(WPEAndroidRuntime)
+# The isolated renderer sends a full frame. Keep the pixel swizzle
+# vectorized in debug builds, including the frame trace.
+set_source_files_properties(Platform/WPEViewAndroid.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 target_include_directories(WPEAndroidRuntime PRIVATE Platform Runtime capi)
 target_link_libraries(
     WPEAndroidRuntime
@@ -161,10 +170,12 @@ target_link_libraries(
 
 # libWPEAndroidService
 add_library(WPEAndroidService SHARED Service/EntryPoint.cpp Service/LocalNetwork.cpp Service/MainThreadPlacement.cpp
-    Service/Multicast.cpp)
+    Service/Multicast.cpp Service/RendererSandbox.cpp Service/RendererAudio.cpp)
 target_configure_quality(WPEAndroidService)
 target_link_libraries(
     WPEAndroidService
+    gstaudio-1.0
+    gstbase-1.0
     gio-2.0
     glib-2.0
     gmodule-2.0

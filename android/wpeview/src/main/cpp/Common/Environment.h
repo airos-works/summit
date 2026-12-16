@@ -33,6 +33,7 @@ enum class ProcessType : jint {
 // Summit's hardened mode (#519): added to a web process's type on its way from WPEProcessManagerAndroid to the
 // service (WPERuntime.launchProcess, WPEService, EntryPoint.cpp), which starts WebProcessMain with --lockdown.
 constexpr jint processTypeLockdownFlag = 0x100;
+constexpr jint processTypeIsolatedFlag = 0x200;
 
 namespace Environment {
 // Summit: set up the installed modules before any service enters WebKit.

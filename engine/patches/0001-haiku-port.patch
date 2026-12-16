@@ -64991,8 +64991,57 @@ index d4763f18ecfcb1aaa2818603a9ed1b429e1a39c9..5d251d1b5ec76d27fe8eb16afbc28b19
  }
  
  RefPtr<Icon> Icon::createIconForFiles(const Vector<String>&)
+diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
+index f51156b398630e788f5937129c8b1c1a80f2b6cb..a197cf481a2b5bb92769c65cde58f8bd154c6130 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
+@@ -465,7 +465,11 @@ bool ensureGStreamerInitialized()
+ {
+     // WARNING: Please note this function can be called from any thread, for instance when creating
+     // a WebCodec element from a JS Worker.
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++    RELEASE_ASSERT(isInWebProcess() || isInGPUProcess());
++#else
+     RELEASE_ASSERT(isInWebProcess());
++#endif
+     static std::once_flag onceFlag;
+     static bool isGStreamerInitialized;
+     std::call_once(onceFlag, [] {
+diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerRegistryScanner.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerRegistryScanner.cpp
+index bd0b96f4d6a05b7e4eb870cb97595da8b755e615..8dbcd69f688486d6d3c093ebe51b583e10b33d13 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/GStreamerRegistryScanner.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerRegistryScanner.cpp
+@@ -158,9 +158,18 @@ void teardownGStreamerRegistryScanner()
+     scanner.teardown();
+ }
+ 
++static bool isPlaybackProcess()
++{
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++    if (isInGPUProcess())
++        return true;
++#endif
++    return isInWebProcess();
++}
++
+ void GStreamerRegistryScanner::getSupportedDecodingTypes(HashSet<String>& types)
+ {
+-    if (isInWebProcess())
++    if (isPlaybackProcess())
+         types = singleton().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
+     else
+         types = GStreamerRegistryScanner().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
+@@ -358,7 +367,7 @@ GStreamerRegistryScanner::RegistryLookupResult GStreamerRegistryScanner::Element
+ GStreamerRegistryScanner::GStreamerRegistryScanner(bool isMediaSource)
+     : m_isMediaSource(isMediaSource)
+ {
+-    if (isInWebProcess())
++    if (isPlaybackProcess())
+         ensureGStreamerInitialized();
+     else {
+         // This is still needed, mostly because of the webkit_web_view_can_show_mime_type() public API (so
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a91569cfab59 100644
+index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..0b493c6b1617fb7d8ffe668d77f4b19181958afa 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -65036,7 +65085,19 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
      if (m_videoSink) {
          GRefPtr<GstPad> videoSinkPad = adoptGRef(gst_element_get_static_pad(m_videoSink.get(), "sink"));
          g_signal_handlers_disconnect_matched(videoSinkPad.get(), G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
-@@ -351,6 +364,59 @@ void MediaPlayerPrivateGStreamer::mediaPlayerWillBeDestroyed()
+@@ -333,6 +346,11 @@ private:
+ 
+ void MediaPlayerPrivateGStreamer::registerMediaEngine(MediaEngineRegistrar registrar)
+ {
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++    // Register remote file playback first. Live MediaStreams (including
++    // canvas.captureStream) still need the local GStreamer factory below.
++    RemoteMediaPlayerSupport::registerRemoteEngineIfAvailable(registrar, MediaPlayerEnums::MediaEngineIdentifier::GStreamer, PlatformMediaDecodingType::FileOrHLS);
++#endif
+     static std::once_flag onceFlag;
+     std::call_once(onceFlag, [] {
+         GST_DEBUG_CATEGORY_INIT(webkit_media_player_debug, "webkitmediaplayer", 0, "WebKit media player");
+@@ -351,6 +369,59 @@ void MediaPlayerPrivateGStreamer::mediaPlayerWillBeDestroyed()
  #endif
  }
  
@@ -65096,7 +65157,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
  void MediaPlayerPrivateGStreamer::load(const String& urlString)
  {
      URL url { urlString };
-@@ -483,6 +549,14 @@ void MediaPlayerPrivateGStreamer::play()
+@@ -483,6 +554,14 @@ void MediaPlayerPrivateGStreamer::play()
      GST_DEBUG_OBJECT(pipeline(), "Processing playback request");
      if (isMediaStreamPlayer()) {
          m_pausedTime.reset();
@@ -65111,7 +65172,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
          if (m_startTime.isInvalid())
              m_startTime = MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value());
      }
-@@ -857,6 +931,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
+@@ -857,6 +936,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
      if (isMediaStreamPlayer()) {
          if (m_pausedTime)
              return *m_pausedTime;
@@ -65122,7 +65183,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
  
          return MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value()) - m_startTime;
      }
-@@ -1675,6 +1753,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
+@@ -1675,6 +1758,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
  #if ENABLE(WEB_AUDIO)
      GstElement* audioSinkBin = gst_bin_new("audio-sink");
      ensureAudioSourceProvider();
@@ -65132,7 +65193,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
      m_audioSourceProvider->configureAudioBin(audioSinkBin, audioSink);
      return audioSinkBin;
  #else
-@@ -2386,6 +2467,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2386,6 +2472,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          if (!messageSourceIsPlaybin || m_isDelayingLoad)
              break;
  
@@ -65145,7 +65206,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
          GST_DEBUG_OBJECT(pipeline(), "Changed state from %s to %s", gst_state_get_name(currentState), gst_state_get_name(newState));
  
          if (!m_isLegacyPlaybin && currentState == GST_STATE_PAUSED && newState == GST_STATE_PLAYING)
-@@ -2491,6 +2578,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2491,6 +2583,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          } else if (gst_structure_has_name(structure, "GstCacheDownloadComplete")) {
              GST_INFO_OBJECT(pipeline(), "Stream is fully downloaded, stopping monitoring downloading progress.");
              m_fillTimer.stop();
@@ -65155,7 +65216,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
              m_bufferingPercentage = 100;
              updateStates();
          } else if (gst_structure_has_name(structure, "webkit-web-src-has-eos")) {
-@@ -2585,6 +2675,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
+@@ -2585,6 +2680,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
      m_wasBuffering = m_isBuffering;
      m_previousBufferingPercentage = m_bufferingPercentage;
  
@@ -65174,7 +65235,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
  #ifndef GST_DISABLE_GST_DEBUG
      auto modeString = GMallocString::unsafeAdoptFromUTF8(g_enum_to_string(GST_TYPE_BUFFERING_MODE, mode));
      GST_DEBUG_OBJECT(pipeline(), "[Buffering] mode: %s, status: %f%%", modeString.utf8(), percentage);
-@@ -2814,6 +2916,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
+@@ -2814,6 +2921,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
          return TRUE;
      }), this);
  
@@ -65201,7 +65262,23 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
  #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
      if (CDMFactoryThunder::singleton().supportedKeySystems().isEmpty())
          return;
-@@ -3109,6 +3231,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -2859,7 +2986,14 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
+     // mode. Some demuxers (matroskademux) don't work as well in push mode.
+     if (startsWith(name.span(), "urisourcebin"_s) && !m_isLegacyPlaybin && m_preload == MediaPlayer::Preload::Auto) {
+         m_urisourceBin = element;
+-        if (isBlob || isDataUri)
++        bool useRingBuffer = isBlob || isDataUri;
++#if USE(SUMMIT) && OS(ANDROID)
++        // Only file players use the media cache. MSE and live streams
++        // already supply parsed tracks and must keep their dynamic pads.
++        if (!isMediaSource() && !isMediaStreamPlayer() && std::getenv("SUMMIT_ISOLATED_RENDERER"))
++            useRingBuffer = true;
++#endif
++        if (useRingBuffer)
+             g_object_set(element, "ring-buffer-max-size", static_cast<guint64>(2 * MB), nullptr);
+         else if (!isMediaSource() && !isMediaStreamPlayer())
+             g_object_set(element, "download", TRUE, nullptr);
+@@ -3109,6 +3243,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
              } else if (m_didDownloadFinish || isLooping) {
                  m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
                  m_networkState = MediaPlayer::NetworkState::Loaded;
@@ -65219,7 +65296,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
              } else if (!isMediaStreamPlayer() && !m_isLegacyPlaybin && m_readyState < MediaPlayer::ReadyState::HaveFutureData) {
                  // playbin3 download buffering support is not as flexible as in playbin2, so we
                  // need to manually dispatch ready/network state changes sequentially here.
-@@ -3138,8 +3271,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3138,8 +3283,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
                  m_areVolumeAndMuteInitialized = true;
              }
  
@@ -65238,11 +65315,17 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
                  m_playbackRatePausedState = PlaybackRatePausedState::Playing;
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
                  changePipelineState(GST_STATE_PLAYING);
-@@ -3568,7 +3710,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3568,7 +3722,24 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
 +#if USE(SUMMIT)
++#if OS(ANDROID)
++    if (std::getenv("SUMMIT_ISOLATED_RENDERER")) {
++        disableDownloading();
++        return;
++    }
++#endif
 +    // Summit keeps the download of a looping file: without it every loop fetched the whole file again (a 20 MB
 +    // ten-second clip, 2 MB/s for as long as it played; Chrome loops from its media cache).
 +    // SUMMIT_MEDIA_LOOP_DOWNLOAD=0 goes back to upstream's choice below.
@@ -65257,7 +65340,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -3634,8 +3787,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
+@@ -3634,8 +3805,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
      hasNativeAudio &= additionalFlags;
  
      if (!m_isUsingFallbackVideoSink) {
@@ -65275,7 +65358,20 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
          hasSoftwareColorBalance = 0;
          hasDeinterlace = 0;
      }
-@@ -4348,6 +4510,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4218,6 +4398,12 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
+         if (caps && (!m_videoInfo || !m_sample || caps != gst_sample_get_caps(m_sample.get())))
+             m_videoInfo = VideoFrameGStreamer::infoFromCaps(GRefPtr(caps));
+         m_sample = WTF::move(sample);
++#if USE(SUMMIT)
++        // Software painting returns before pushTextureToCompositor, which
++        // normally counts new samples for requestVideoFrameCallback.
++        if (!m_canRenderingBeAccelerated && isDuplicateSample == IsDuplicateSample::No)
++            ++m_sampleCount;
++#endif
+     }
+ 
+     if (shouldTriggerResize) {
+@@ -4348,6 +4534,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -65304,7 +65400,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4365,6 +4549,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4365,6 +4573,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -65314,7 +65410,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
      GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
  
      if (shouldBeSuspended && !isSuspended()) {
-@@ -4373,6 +4560,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4373,6 +4584,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          GstState actualState = pendingState != GST_STATE_VOID_PENDING ? pendingState : currentState;
          m_isSuspended = true;
          auto targetState = suspendTargetState();
@@ -65338,7 +65434,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
          // Suspending must never raise the state: an MSE pipeline still in GST_STATE_NULL has no URI yet,
          // so setting it to GST_STATE_PAUSED fails and breaks the later preroll.
          if (actualState <= targetState) {
-@@ -4390,6 +4594,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4390,6 +4618,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          m_isPipelinePlaying = false;
      } else if (!shouldBeSuspended && isSuspended()) {
          m_isSuspended = false;
@@ -65348,7 +65444,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..f245ad4a57c9702b935697ae8ad0a915
  
          if (m_stateToResume == GST_STATE_VOID_PENDING)
              return;
-@@ -4403,6 +4610,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4403,6 +4634,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
      }
  }
  
@@ -142164,6 +142260,104 @@ index 0000000000000000000000000000000000000000..ccd0bdb47be4c7cfa81dd08b9b728932
 +}
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/GPUProcess/media/RemoteMediaPlayerProxy.cpp b/Source/WebKit/GPUProcess/media/RemoteMediaPlayerProxy.cpp
+index 2cd6100e24b794cc8dade1d78747dbe501096ec6..2d23c5604d8d2c6f1cfd52906a9ab55c7998df78 100644
+--- a/Source/WebKit/GPUProcess/media/RemoteMediaPlayerProxy.cpp
++++ b/Source/WebKit/GPUProcess/media/RemoteMediaPlayerProxy.cpp
+@@ -34,6 +34,11 @@
+ #include "Logging.h"
+ #include "MediaPlayerPrivateRemote.h"
+ #include "MediaPlayerPrivateRemoteMessages.h"
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++#include <WebCore/NativeImage.h>
++#include <WebCore/VideoFrame.h>
++#include <WebCore/VideoFrameMetadata.h>
++#endif
+ #include "RemoteAudioSourceProviderProxy.h"
+ #include "RemoteAudioTrackProxy.h"
+ #include "RemoteLegacyCDMFactoryProxy.h"
+@@ -967,6 +972,39 @@ void RemoteMediaPlayerProxy::currentTimeChanged(const MediaTime& mediaTime)
+     protect(m_webProcessConnection)->send(Messages::MediaPlayerPrivateRemote::CurrentTimeChanged(timeUpdateData(*m_player, mediaTime)), m_id);
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++void RemoteMediaPlayerProxy::mediaPlayerRepaint()
++{
++    if (!m_player)
++        return;
++    if (m_frameSent) {
++        m_newerFrame = true;
++        return;
++    }
++    RefPtr frame = m_player->videoFrameForCurrentTime();
++    if (!frame)
++        return;
++    auto image = frame->copyNativeImage();
++    if (!image)
++        return;
++    auto bitmap = WebCore::ShareableBitmap::createFromImageDraw(*image, image->colorSpace());
++    if (!bitmap)
++        return;
++    auto handle = bitmap->createReadOnlyHandle();
++    if (!handle)
++        return;
++    m_frameSent = true;
++    m_newerFrame = false;
++    protect(m_webProcessConnection)->sendWithAsyncReply(Messages::MediaPlayerPrivateRemote::DeliverSoftwareFrame(WTF::move(*handle), m_player->videoFrameMetadata()), [weakThis = WeakPtr { *this }] {
++        if (RefPtr self = weakThis.get()) {
++            self->m_frameSent = false;
++            if (self->m_newerFrame)
++                self->mediaPlayerRepaint();
++        }
++    }, m_id);
++}
++#endif
++
+ void RemoteMediaPlayerProxy::videoFrameForCurrentTimeIfChanged(RemoteVideoFrameReference reference, CompletionHandler<void(std::optional<RemoteVideoFrameProxy::Properties>&&, bool)>&& completionHandler)
+ {
+     std::optional<RemoteVideoFrameProxy::Properties> result;
+diff --git a/Source/WebKit/GPUProcess/media/RemoteMediaPlayerProxy.h b/Source/WebKit/GPUProcess/media/RemoteMediaPlayerProxy.h
+index 3af330c37f8e4cd3b80bd0ea73f3881fe2bb55fc..ae91d7bb448c0574d91c37dba01db4cd5e4ad292 100644
+--- a/Source/WebKit/GPUProcess/media/RemoteMediaPlayerProxy.h
++++ b/Source/WebKit/GPUProcess/media/RemoteMediaPlayerProxy.h
+@@ -270,6 +270,11 @@ private:
+ 
+     // Not implemented
+     void mediaPlayerFirstVideoFrameAvailable() final;
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++    void mediaPlayerRepaint() final;
++    bool m_frameSent { false };
++    bool m_newerFrame { false };
++#endif
+ 
+ #if ENABLE(LEGACY_ENCRYPTED_MEDIA)
+     RefPtr<ArrayBuffer> mediaPlayerCachedKeyForKeyId(const String&) const final;
+diff --git a/Source/WebKit/GPUProcess/media/gstreamer/RemoteMediaPlayerProxyGStreamer.cpp b/Source/WebKit/GPUProcess/media/gstreamer/RemoteMediaPlayerProxyGStreamer.cpp
+index a0507a885d7d01324b4d71791793da0cf0ca0e21..5633c14329451af47b385c7b72353afc3d0ace60 100644
+--- a/Source/WebKit/GPUProcess/media/gstreamer/RemoteMediaPlayerProxyGStreamer.cpp
++++ b/Source/WebKit/GPUProcess/media/gstreamer/RemoteMediaPlayerProxyGStreamer.cpp
+@@ -29,13 +29,21 @@
+ #if ENABLE(GPU_PROCESS) && USE(GSTREAMER)
+ 
+ #include "LayerHostingContext.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "MediaPlayerPrivateRemoteMessages.h"
++#include "Connection.h"
++#endif
+ #include <WebCore/NotImplemented.h>
+ 
+ namespace WebKit {
+ 
+ void RemoteMediaPlayerProxy::mediaPlayerFirstVideoFrameAvailable()
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    protect(m_webProcessConnection)->send(Messages::MediaPlayerPrivateRemote::FirstVideoFrameAvailable(), m_id);
++#else
+     notImplemented();
++#endif
+ }
+ 
+ } // namespace WebKit
 diff --git a/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp b/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp
 index 2298441e08d42b731e79f7bc88a88fd23fd4913f..148bdfaf83a6a4f360804ad370977a34afffd49f 100644
 --- a/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp
@@ -162898,10 +163092,10 @@ index 0000000000000000000000000000000000000000..236b4fe1b232f4f810302728338441b6
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..aa421a4873ef7721745b2a4316ef90ccd19ad295
+index 0000000000000000000000000000000000000000..b9679059f74029d80a53ca6f7840780a46b5232b
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,282 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -162927,6 +163121,12 @@ index 0000000000000000000000000000000000000000..aa421a4873ef7721745b2a4316ef90cc
 +
 +void applySummitWebPagePreferences(WebPreferences& preferences)
 +{
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++    const auto* isolate = std::getenv("SUMMIT_ISOLATE_WEB_PROCESSES");
++    const bool isolatedWebProcesses = isolate && !std::strcmp(isolate, "1");
++    if (isolatedWebProcesses)
++        preferences.setUseGPUProcessForMediaEnabled(true);
++#endif
 +#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(GBM)
 +    // Route WebGL through WebKit's command stream on displays that can
 +    // import the result. This selects a backend without enabling WebGL
@@ -162938,7 +163138,10 @@ index 0000000000000000000000000000000000000000..aa421a4873ef7721745b2a4316ef90cc
 +    // Android hardware-buffer transfer still needs measurements on a
 +    // phone. On ARM64 air/OS, the bitmap round trip halves Aquarium's
 +    // frame rate on Mali-G610 (#475). Keep the command thread by default.
-+    const bool useGPUProcess = remoteWebGL && !std::strcmp(remoteWebGL, "1");
++    bool useGPUProcess = remoteWebGL && !std::strcmp(remoteWebGL, "1");
++#if OS(ANDROID)
++    useGPUProcess |= isolatedWebProcesses;
++#endif
 +#else
 +    const bool useGPUProcess = !remoteWebGL || std::strcmp(remoteWebGL, "0");
 +#endif
@@ -299131,6 +299334,132 @@ index 35b03e231277c6e67e8c59044fba2e9043a47df1..ddf45c8af76374c54bfa6d007381a79b
  }
  
  void RemotePresentationContextProxy::renderBufferWasReplaced(uint32_t frameIndex)
+diff --git a/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.cpp b/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.cpp
+index 9ef2d65749ec1e9de83537405691f462330508d1..890fc3cafb6231e7dd0efa3aa83a46b7e0a9adcd 100644
+--- a/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.cpp
++++ b/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.cpp
+@@ -45,6 +45,10 @@
+ #include "WebProcess.h"
+ #include <JavaScriptCore/TypedArrayInlines.h>
+ #include <WebCore/GraphicsContext.h>
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++#include <WebCore/NativeImage.h>
++#include <WebCore/VideoFrame.h>
++#endif
+ #include <WebCore/MediaPlayer.h>
+ #include <WebCore/MediaStrategy.h>
+ #include <WebCore/MessageClientForTesting.h>
+@@ -554,6 +558,22 @@ void MediaPlayerPrivateRemote::currentTimeChanged(MediaTimeUpdateData&& timeData
+     }
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++void MediaPlayerPrivateRemote::deliverSoftwareFrame(ShareableBitmap::Handle&& handle, std::optional<VideoFrameMetadata>&& metadata, CompletionHandler<void()>&& reply)
++{
++    if (auto bitmap = ShareableBitmap::createReadOnly(WTF::move(handle))) {
++        if (auto image = (*bitmap)->createNativeImage()) {
++            m_softwareFrame = VideoFrame::fromNativeImage(*image);
++            if (m_isGatheringVideoFrameMetadata)
++                m_videoFrameMetadata = WTF::move(metadata);
++            if (RefPtr player = m_player)
++                player->repaint();
++        }
++    }
++    reply();
++}
++#endif
++
+ void MediaPlayerPrivateRemote::firstVideoFrameAvailable()
+ {
+     ALWAYS_LOG(LOGIDENTIFIER);
+@@ -1163,6 +1183,9 @@ RefPtr<WebCore::VideoFrame> MediaPlayerPrivateRemote::videoFrameForCurrentTime()
+ {
+     if (readyState() < MediaPlayer::ReadyState::HaveCurrentData)
+         return { };
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++    return m_softwareFrame;
++#endif
+ 
+ #if PLATFORM(COCOA)
+     if (m_videoFrameGatheredWithVideoFrameMetadata)
+@@ -1187,7 +1210,12 @@ RefPtr<WebCore::VideoFrame> MediaPlayerPrivateRemote::videoFrameForCurrentTime()
+ #if !PLATFORM(COCOA)
+ RefPtr<NativeImage> MediaPlayerPrivateRemote::nativeImageForCurrentTime()
+ {
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++    if (auto frame = videoFrameForCurrentTime())
++        return frame->copyNativeImage();
++#else
+     notImplemented();
++#endif
+     return nullptr;
+ }
+ 
+diff --git a/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.h b/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.h
+index 7ef29e2f1ed3c773365e063b48a40f26c0b8218f..3e886e1d96a0a411531fd6800d9916bd215d495a 100644
+--- a/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.h
++++ b/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.h
+@@ -45,6 +45,9 @@
+ #include <WebCore/PlatformLayer.h>
+ #include <WebCore/SecurityOriginData.h>
+ #include <WebCore/VideoFrameMetadata.h>
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++#include <WebCore/ShareableBitmap.h>
++#endif
+ #include <wtf/Lock.h>
+ #include <wtf/LoggerHelper.h>
+ #include <wtf/MediaTime.h>
+@@ -129,6 +132,9 @@ public:
+     void characteristicChanged(RemoteMediaPlayerState&&);
+     void sizeChanged(WebCore::FloatSize);
+     void firstVideoFrameAvailable();
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++    void deliverSoftwareFrame(WebCore::ShareableBitmap::Handle&&, std::optional<WebCore::VideoFrameMetadata>&&, CompletionHandler<void()>&&);
++#endif
+     void renderingModeChanged();
+ #if PLATFORM(COCOA)
+     void layerHostingContextChanged(WebCore::HostingContext&&, const WebCore::FloatSize&);
+@@ -539,6 +545,9 @@ private:
+     std::optional<bool> m_pageIsVisible;
+     ViewportVisibility m_viewportVisibility { ViewportVisibility::NotVisible };
+     RefPtr<RemoteVideoFrameProxy> m_videoFrameForCurrentTime;
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++    RefPtr<WebCore::VideoFrame> m_softwareFrame;
++#endif
+ #if PLATFORM(COCOA)
+     RefPtr<RemoteVideoFrameProxy> m_videoFrameGatheredWithVideoFrameMetadata;
+ #endif
+diff --git a/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.messages.in b/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.messages.in
+index 3291c74a0e4e9e322df6c7b27dbefc23a171dcfb..cf0df599f1748185f9b221afc6a98ce1e16d2902 100644
+--- a/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.messages.in
++++ b/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.messages.in
+@@ -31,6 +31,9 @@ messages -> MediaPlayerPrivateRemote {
+     NetworkStateChanged(struct WebKit::RemoteMediaPlayerState state)
+     ReadyStateChanged(struct WebKit::RemoteMediaPlayerState state, enum:uint8_t WebCore::MediaPlayerReadyState readyStat)
+     FirstVideoFrameAvailable()
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER)
++    DeliverSoftwareFrame(WebCore::ShareableBitmapHandle image, struct std::optional<WebCore::VideoFrameMetadata> metadata) -> ()
++#endif
+     VolumeChanged(double volume)
+     MuteChanged(bool mute)
+     TimeChanged(struct WebKit::RemoteMediaPlayerState state, struct WebCore::MediaTimeUpdateData timeData)
+diff --git a/Source/WebKit/WebProcess/GPU/media/WebMediaStrategy.cpp b/Source/WebKit/WebProcess/GPU/media/WebMediaStrategy.cpp
+index 48a4584dd892036e2dc2f82781a3cd929d4f9baf..9d9c8ae7f34989f53906ee8aa885420a775cfadd 100644
+--- a/Source/WebKit/WebProcess/GPU/media/WebMediaStrategy.cpp
++++ b/Source/WebKit/WebProcess/GPU/media/WebMediaStrategy.cpp
+@@ -62,6 +62,12 @@ WebMediaStrategy::~WebMediaStrategy() = default;
+ Ref<WebCore::AudioDestination> WebMediaStrategy::createAudioDestination(const WebCore::AudioDestinationCreationOptions& options)
+ {
+     ASSERT(isMainRunLoop());
++#if USE(SUMMIT) && OS(ANDROID)
++    // The isolated renderer feeds its GStreamer Web Audio graph into
++    // the app's PCM output channel. Remote playback is for files only.
++    if (std::getenv("SUMMIT_ISOLATED_RENDERER"))
++        return WebCore::AudioDestination::create(options);
++#endif
+ #if ENABLE(GPU_PROCESS)
+     if (m_useGPUProcess)
+         return WebCore::SharedAudioDestination::create(options, [] (auto& options) {
 diff --git a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h b/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
 index 22f1725c1408fc9ff2c33bbff3196923e3df0b85..f38ac7d7bb225526d68278e707c962c0c6401f74 100644
 --- a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
@@ -299956,7 +300285,7 @@ index 4904cdb32b06cfd1ca405b63c738494628c9bd8e..ebc7656b816c6d59fbb5c4a9f18e4c45
  }
  
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
-index c52b0b07dab69be8cdb2295c7fe56827558dfee5..8b0ce072b40c741c78acc0d76cfef321a3ff5e93 100644
+index c52b0b07dab69be8cdb2295c7fe56827558dfee5..941c111804166e21f3828a2c1a858d3a047d5167 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 @@ -79,6 +79,10 @@
@@ -300060,21 +300389,33 @@ index c52b0b07dab69be8cdb2295c7fe56827558dfee5..8b0ce072b40c741c78acc0d76cfef321
  void WebChromeClient::showShareSheet(ShareDataWithParsedURL&& shareData, CompletionHandler<void(bool)>&& callback)
  {
      if (RefPtr page = m_page.get())
-@@ -1376,6 +1433,13 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
-     WebProcess::singleton().initializePlatformDisplayIfNeeded();
-     WebProcess::singleton().initializeVulkanIfNeeded();
+@@ -1373,8 +1430,23 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
+     }
  #endif
+ #if PLATFORM(GTK) || ENABLE(WPE_PLATFORM)
+-    WebProcess::singleton().initializePlatformDisplayIfNeeded();
+-    WebProcess::singleton().initializeVulkanIfNeeded();
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++    if (std::getenv("SUMMIT_ISOLATED_RENDERER")) {
++        if (!WebProcess::singleton().shouldUseRemoteRenderingForWebGL())
++            return nullptr;
++    } else
++#endif
++    {
++        WebProcess::singleton().initializePlatformDisplayIfNeeded();
++        WebProcess::singleton().initializeVulkanIfNeeded();
++    }
++#endif
 +#if PLATFORM(HAIKU)
 +    initializePlatformDisplayIfNeededHaiku();
 +    // Without an EGL display (no GL driver) there is no WebGL: getContext()
 +    // returns null rather than the shared display asserting.
 +    if (!WebCore::PlatformDisplay::sharedDisplayIfExists())
 +        return nullptr;
-+#endif
+ #endif
  #if ENABLE(GPU_PROCESS) && !PLATFORM(COCOA)
      if (!WebProcess::singleton().shouldUseRemoteRenderingForWebGL())
-         return WebCore::createWebProcessGraphicsContextGL(attributes);
-@@ -1391,7 +1455,7 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
+@@ -1391,7 +1463,7 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
  }
  #endif
  
@@ -300083,7 +300424,7 @@ index c52b0b07dab69be8cdb2295c7fe56827558dfee5..8b0ce072b40c741c78acc0d76cfef321
  RefPtr<WebCore::WebGPUIntegration> WebChromeClient::createGPUForWebGPU() const
  {
  #if ENABLE(GPU_PROCESS)
-@@ -1537,6 +1601,17 @@ void WebChromeClient::renderingUpdateFramesPerSecondChanged()
+@@ -1537,6 +1609,17 @@ void WebChromeClient::renderingUpdateFramesPerSecondChanged()
          drawingArea->renderingUpdateFramesPerSecondChanged();
  }
  
@@ -300101,7 +300442,7 @@ index c52b0b07dab69be8cdb2295c7fe56827558dfee5..8b0ce072b40c741c78acc0d76cfef321
  void WebChromeClient::syncLocalFrameInfoToRemote()
  {
      if (RefPtr page = m_page.get())
-@@ -2462,20 +2537,78 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
+@@ -2462,20 +2545,78 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
  }
  #endif
  
@@ -304434,7 +304775,7 @@ index fff337cb2657c87acbfa68cbe921ad339d221124..bb8d2ad81ac3934c6da17c1d8ab19fd5
  #include "UpdateInfo.h"
  #include "WebDisplayRefreshMonitor.h"
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
-index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..82b1ea1e1ef0505c82036c8326242926dcafe30e 100644
+index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..f882ff268546afd315eace6320f737d1d8aa37ee 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 @@ -51,10 +51,58 @@
@@ -304496,10 +304837,29 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..82b1ea1e1ef0505c82036c8326242926
  DrawingAreaCoordinatedGraphics::DrawingAreaCoordinatedGraphics(WebPage& webPage, const WebPageCreationParameters& parameters)
      : DrawingArea(parameters.drawingAreaIdentifier, webPage)
      , m_isPaintingSuspended(!(parameters.activityState & ActivityState::IsVisible))
-@@ -123,6 +171,35 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -116,6 +164,14 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+ {
+     Ref page = *m_webPage->corePage();
+     Settings& settings = page->settings();
++#if USE(SUMMIT) && OS(ANDROID)
++    bool isolated = !!std::getenv("SUMMIT_ISOLATED_RENDERER");
++    if (isolated) {
++        settings.setHardwareAccelerationEnabled(false);
++        settings.setAcceleratedCompositingEnabled(false);
++        settings.setCanvasUsesAcceleratedDrawing(false);
++    }
++#endif
+ #if PLATFORM(GTK) || ENABLE(WPE_PLATFORM)
+     if (settings.hardwareAccelerationEnabled()) {
+         WebProcess::singleton().initializePlatformDisplayIfNeeded();
+@@ -123,6 +179,39 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
      }
  #endif
      settings.setForceCompositingMode(store.getBoolValueForKey(WebPreferencesKey::forceCompositingModeKey()));
++#if USE(SUMMIT) && OS(ANDROID)
++    if (isolated)
++        settings.setForceCompositingMode(false);
++#endif
 +#if PLATFORM(HAIKU)
 +    // Made here for the process's first page unless it was made at launch
 +    // (the spare process, #170).
@@ -304532,7 +304892,7 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..82b1ea1e1ef0505c82036c8326242926
      // Fixed position elements need to be composited and create stacking contexts
      // in order to be scrolled by the ScrollingCoordinator.
      settings.setAcceleratedCompositingForFixedPositionEnabled(settings.acceleratedCompositingEnabled());
-@@ -135,6 +212,17 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -135,6 +224,17 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
              m_supportsAsyncScrolling = false;
      }
  #endif
@@ -304550,7 +304910,7 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..82b1ea1e1ef0505c82036c8326242926
  
      // If async scrolling is disabled, we have to force-disable async frame and overflow scrolling
      // to keep the non-async scrolling on those elements working.
-@@ -147,10 +235,22 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -147,10 +247,22 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
  bool DrawingAreaCoordinatedGraphics::enterAcceleratedCompositingModeIfNeeded()
  {
      Ref webPage = m_webPage;
@@ -304574,7 +304934,7 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..82b1ea1e1ef0505c82036c8326242926
  
      if (m_renderer) {
          if (m_layerTreeStateIsFrozen)
-@@ -270,10 +370,19 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
+@@ -270,10 +382,19 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
      m_renderer->scheduleRenderingUpdate();
  }
  

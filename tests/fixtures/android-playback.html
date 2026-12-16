@@ -1,0 +1,101 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Android playback check</title>
+<style>
+body { font: 16px system-ui; margin: 16px; }
+button { display: block; width: 100%; padding: 20px; font: inherit; }
+video { width: min(100%, 480px); }
+pre { white-space: pre-wrap; }
+</style>
+<button id="run">Check playback</button>
+<video id="video" muted playsinline></video>
+<pre id="status">Serve this page with a fragmented AVC/AAC file called av.mp4.</pre>
+<script>
+const video = document.querySelector('video');
+const button = document.querySelector('button');
+const statusNode = document.querySelector('pre');
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function check() {
+    button.disabled = true;
+    const result = window.playback = { checks: [], errors: [], done: false };
+    function report() { statusNode.textContent = JSON.stringify(result, null, 2); }
+    function expect(name, condition) {
+        if (!condition)
+            throw new Error(name);
+        result.checks.push(name);
+        report();
+    }
+    async function waitFor(name, test) {
+        const deadline = performance.now() + 8000;
+        while (!test() && performance.now() < deadline)
+            await sleep(50);
+        expect(name, test());
+    }
+
+    let context, objectURL, callback;
+    try {
+        context = new AudioContext();
+        const tone = context.createOscillator();
+        const gain = context.createGain();
+        gain.gain.value = 0.001;
+        tone.connect(gain).connect(context.destination);
+        tone.start();
+        await context.resume();
+        await waitFor('Web Audio clock advances', () => context.currentTime > 0.25);
+        await context.suspend();
+        const paused = context.currentTime;
+        await sleep(250);
+        expect('clock stops while suspended', context.currentTime === paused);
+        await context.resume();
+        await waitFor('clock resumes', () => context.currentTime > paused + 0.25);
+        await context.close();
+
+        const mime = 'video/mp4; codecs="avc1.64001f,mp4a.40.2"';
+        expect('AVC and AAC supported', MediaSource.isTypeSupported(mime));
+        const response = await fetch('av.mp4');
+        expect('fixture available', response.ok);
+        const file = await response.arrayBuffer();
+        const source = new MediaSource();
+        objectURL = URL.createObjectURL(source);
+        video.src = objectURL;
+        await waitFor('source opens', () => source.readyState === 'open');
+        const buffer = source.addSourceBuffer(mime);
+        buffer.appendBuffer(file);
+        await waitFor('append completes', () => !buffer.updating);
+        source.endOfStream();
+        let frames = 0;
+        function frame() {
+            ++frames;
+            callback = video.requestVideoFrameCallback(frame);
+        }
+        callback = video.requestVideoFrameCallback(frame);
+        await video.play();
+        await waitFor('stream decodes', () => frames > 5 && video.videoWidth && video.currentTime > 0.3);
+        for (const target of [2, 0.1]) {
+            const previous = frames;
+            video.currentTime = target;
+            await waitFor('frames after seek to ' + target, () =>
+                !video.seeking && frames > previous + 4 && video.currentTime > target + 0.25);
+        }
+        expect('no media error', !video.error);
+    } catch (error) {
+        result.errors.push(String(error));
+    } finally {
+        if (context && context.state !== 'closed')
+            await context.close();
+        if (callback !== undefined)
+            video.cancelVideoFrameCallback(callback);
+        video.removeAttribute('src');
+        video.load();
+        if (objectURL)
+            URL.revokeObjectURL(objectURL);
+        document.title = result.errors.length ? 'FAIL playback' : 'PASS playback';
+        result.done = true;
+        report();
+        button.disabled = false;
+    }
+}
+button.onclick = check;
+</script>

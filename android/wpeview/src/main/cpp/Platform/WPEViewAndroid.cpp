@@ -23,9 +23,11 @@
 #include "WPEScreenAndroid.h"
 
 #include <algorithm>
+#include <android/hardware_buffer.h>
 #include <android/native_window.h>
 #include <cmath>
 #include <cstring>
+#include <poll.h>
 #include <unistd.h>
 
 // Each view shows its buffers on a layer of its own, made with its first frame in a toplevel with a window, under the
@@ -55,6 +57,8 @@ struct _WPEViewAndroid {
 G_DEFINE_FINAL_TYPE(WPEViewAndroid, wpe_view_android, WPE_TYPE_VIEW)
 
 namespace {
+
+constexpr const char* presentationCopy = "summit-presentation-copy";
 
 // The callbacks of a transaction hold the view weakly: the view owns the layer that the transaction holds until it
 // completes, and a view that WebKit let go has nobody to tell anymore.
@@ -176,8 +180,16 @@ static void wpeViewAndroidOnTransactionCompleted(void* context, ASurfaceTransact
         +[](gpointer userData) -> gboolean {
             auto* data = static_cast<BufferReleasedCallbackData*>(userData);
             if (data->releaseFence != -1) {
-                wpe_buffer_set_release_fence(data->buffer, data->releaseFence);
-                data->releaseFence = -1;
+                if (WPE_IS_BUFFER_SHM(data->buffer)) {
+                    // The fence belongs to our presentation copy. If still in
+                    // use, retire it without blocking the Android UI thread.
+                    pollfd fd { data->releaseFence, POLLIN, 0 };
+                    if (poll(&fd, 1, 0) != 1 || fd.revents != POLLIN)
+                        g_object_set_data(G_OBJECT(data->buffer), presentationCopy, nullptr);
+                } else {
+                    wpe_buffer_set_release_fence(data->buffer, data->releaseFence);
+                    data->releaseFence = -1;
+                }
             }
             g_autoptr(GObject) view = static_cast<GObject*>(g_weak_ref_get(&data->view));
             if (view)
@@ -375,6 +387,75 @@ static void wpeViewAndroidDropFrame(WPEView* view, WPEBuffer* buffer)
         });
 }
 
+static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image)
+{
+    auto start = traceFrames() ? g_get_monotonic_time() : 0;
+    auto* buffer = WPE_BUFFER(image);
+    int w = wpe_buffer_get_width(buffer), h = wpe_buffer_get_height(buffer);
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || wpe_buffer_shm_get_format(image) != WPE_PIXEL_FORMAT_ARGB8888)
+        return nullptr;
+    size_t rowBytes = static_cast<size_t>(w) * 4;
+    size_t stride = wpe_buffer_shm_get_stride(image);
+    gsize length = 0;
+    auto* bytes = static_cast<const uint8_t*>(g_bytes_get_data(wpe_buffer_shm_get_data(image), &length));
+    if (!bytes || stride < rowBytes || length / stride < static_cast<size_t>(h))
+        return nullptr;
+    AHardwareBuffer_Desc desc {};
+    desc.width = w;
+    desc.height = h;
+    desc.layers = 1;
+    desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+    desc.usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
+    auto* target = static_cast<AHardwareBuffer*>(g_object_get_data(G_OBJECT(buffer), presentationCopy));
+    bool reused = target;
+    if (!target) {
+        desc.usage |= AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
+        if (AHardwareBuffer_allocate(&desc, &target)) {
+            desc.usage &= ~AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
+            if (AHardwareBuffer_allocate(&desc, &target))
+                return nullptr;
+        }
+        g_object_set_data_full(G_OBJECT(buffer), presentationCopy, target, [](gpointer value) {
+            AHardwareBuffer_release(static_cast<AHardwareBuffer*>(value));
+        });
+    }
+    AHardwareBuffer_describe(target, &desc);
+    void* address = nullptr;
+    if (desc.stride < desc.width || AHardwareBuffer_lock(target, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, &address)) {
+        g_object_set_data(G_OBJECT(buffer), presentationCopy, nullptr);
+        return nullptr;
+    }
+    auto locked = start ? g_get_monotonic_time() : 0;
+    for (int y = 0; y < h; ++y) {
+        uint8_t* out = static_cast<uint8_t*>(address) + size_t(y) * desc.stride * 4;
+        const uint8_t* in = bytes + y * stride;
+        // Convert four BGRA pixels together. Each row can have its own padding.
+        using Pixels = uint8_t __attribute__((ext_vector_type(16)));
+        size_t x = 0;
+        for (; x + sizeof(Pixels) <= rowBytes; x += sizeof(Pixels)) {
+            Pixels v;
+            std::memcpy(&v, in + x, sizeof(v));
+            v = __builtin_shufflevector(v, v, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+            std::memcpy(out + x, &v, sizeof(v));
+        }
+        for (; x < rowBytes; x += 4) {
+            out[x] = in[x + 2];
+            out[x + 1] = in[x + 1];
+            out[x + 2] = in[x];
+            out[x + 3] = in[x + 3];
+        }
+    }
+    auto copied = start ? g_get_monotonic_time() : 0;
+    if (AHardwareBuffer_unlock(target, nullptr)) {
+        g_object_set_data(G_OBJECT(buffer), presentationCopy, nullptr);
+        return nullptr;
+    }
+    if (start)
+        Logging::logDebug("frame: software %dx%d %s lock %" G_GINT64_FORMAT " copy %" G_GINT64_FORMAT " unlock %" G_GINT64_FORMAT " us",
+            w, h, reused ? "cached" : "new", locked - start, copied - locked, g_get_monotonic_time() - copied);
+    return target;
+}
+
 static gboolean wpeViewAndroidRenderBuffer(
     WPEView* view, WPEBuffer* buffer, const WPERectangle* damage, guint nDamageRects, GError**)
 {
@@ -405,7 +486,13 @@ static gboolean wpeViewAndroidRenderBuffer(
         return TRUE;
     }
 
-    AHardwareBuffer* hardwareBuffer = wpe_buffer_android_get_hardware_buffer(WPE_BUFFER_ANDROID(buffer));
+    bool shared = WPE_IS_BUFFER_SHM(buffer);
+    AHardwareBuffer* hardwareBuffer = shared ? copySoftwareFrame(WPE_BUFFER_SHM(buffer))
+        : wpe_buffer_android_get_hardware_buffer(WPE_BUFFER_ANDROID(buffer));
+    if (!hardwareBuffer) {
+        wpeViewAndroidDropFrame(view, buffer);
+        return TRUE;
+    }
     int fenceFD = wpe_buffer_take_rendering_fence(buffer);
     WPEBuffer* previousFrontBuffer
         = viewAndroid->frontBuffer ? WPE_BUFFER(g_object_ref(viewAndroid->frontBuffer)) : nullptr;

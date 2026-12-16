@@ -16,7 +16,7 @@ class SummitApplication : WPEApplication() {
   override fun onCreate() {
     // Debug builds: the engine's SUMMIT_* switches, as on air/OS, from
     // files/summit.env (KEY=VALUE lines), set before the engine starts.
-    if (BuildConfig.DEBUG) {
+    if (BuildConfig.DEBUG && !android.os.Process.isIsolated()) {
       runCatching {
         File(filesDir, "summit.env").takeIf { it.isFile }?.readLines()?.forEach { line ->
           val key = line.substringBefore('=', "").trim()

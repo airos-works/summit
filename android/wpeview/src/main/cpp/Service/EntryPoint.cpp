@@ -23,6 +23,8 @@
 #include "Logging.h"
 #include "MainThreadPlacement.h"
 #include "Multicast.h"
+#include "RendererAudio.h"
+#include "RendererSandbox.h"
 
 #include <cassert>
 #include <gio/gio.h>
@@ -75,7 +77,8 @@ void setupNativeEnvironment(JNIEnv* /*env*/, jclass /*klass*/, jstringArray envS
 void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint type, jint fileDesc) noexcept
 {
     bool lockdown = (type & processTypeLockdownFlag) != 0;
-    type &= ~processTypeLockdownFlag;
+    bool isolated = (type & processTypeIsolatedFlag) != 0;
+    type &= ~(processTypeLockdownFlag | processTypeIsolatedFlag);
     auto processType = static_cast<ProcessType>(type);
 
     // As this function can exclusively be called from JNI, we just
@@ -112,8 +115,20 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
         LocalNetwork::watchConnections();
         Multicast::installHandler();
     }
-    if (processType == ProcessType::WebProcess) {
+    if (processType == ProcessType::GPUProcess && !g_strcmp0(g_getenv("SUMMIT_ISOLATE_WEB_PROCESSES"), "1"))
         Environment::loadMediaPlugins();
+    if (processType == ProcessType::WebProcess) {
+        if (isolated) {
+            if (g_strcmp0(g_getenv("SUMMIT_ISOLATED_RENDERER"), "1") || !RendererSandbox::install()) {
+                Logging::logError("Cannot apply the isolated renderer filter");
+                close(fileDesc);
+                return;
+            }
+            Logging::logDebug("Applied isolated renderer filter to all threads");
+        }
+        Environment::loadMediaPlugins();
+        if (isolated)
+            RendererAudio::registerElements();
         tuneJavaScriptHeap();
         MainThreadPlacement::start();
     }

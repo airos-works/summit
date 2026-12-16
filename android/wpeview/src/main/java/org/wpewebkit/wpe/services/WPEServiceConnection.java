@@ -112,7 +112,14 @@ public final class WPEServiceConnection implements ServiceConnection {
         bundle.putBoolean("lockdown", lockdown);
         parcelFd = null;
 
+        RendererAudio audio = name.getClassName().equals(IsolatedWebProcessService.class.getName())
+            ? new RendererAudio() : null;
         IWPEServiceHost serviceHost = new IWPEServiceHost.Stub() {
+            @Override
+            public ParcelFileDescriptor openAudioStream(boolean decodeAAC) {
+                return audio == null ? null : audio.open(decodeAAC);
+            }
+
             @Override
             public void notifyCleanExit() {
                 if (handler.getLooper() == Looper.myLooper())

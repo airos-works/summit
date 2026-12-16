@@ -35,6 +35,7 @@ import androidx.annotation.UiThread;
 import androidx.annotation.WorkerThread;
 
 import org.wpewebkit.wpe.services.GPUProcessService;
+import org.wpewebkit.wpe.services.IsolatedWebProcessService;
 import org.wpewebkit.wpe.services.ServiceUtils;
 import org.wpewebkit.wpe.services.WPEServiceConnection;
 import org.wpewebkit.wpe.services.WPEServiceConnectionListener;
@@ -181,9 +182,15 @@ public final class WPERuntime {
 
         int processSlot = auxiliaryProcesses.getFirstAvailableSlot(processType);
         try {
-            Class<?> serviceClass = processType == WPEProcessType.GPUProcess
-                ? GPUProcessService.forSlot(processSlot)
-                : Class.forName("org.wpewebkit.wpe.services.WPEServices$" + processType.name() + "Service" + processSlot);
+            boolean isolate = processType == WPEProcessType.WebProcess
+                && "1".equals(System.getenv("SUMMIT_ISOLATE_WEB_PROCESSES"));
+            Class<?> serviceClass;
+            if (isolate)
+                serviceClass = IsolatedWebProcessService.class;
+            else if (processType == WPEProcessType.GPUProcess)
+                serviceClass = GPUProcessService.forSlot(processSlot);
+            else
+                serviceClass = Class.forName("org.wpewebkit.wpe.services.WPEServices$" + processType.name() + "Service" + processSlot);
             ParcelFileDescriptor parcelFd = ParcelFileDescriptor.fromFd(fd);
 
             Log.v(LOGTAG, "Launching service: " + processType.name());
@@ -192,8 +199,12 @@ public final class WPERuntime {
             WPEServiceConnection serviceConnection =
                 new WPEServiceConnection(pid, processType, parcelFd, serviceConnectionDelegate);
             serviceConnection.setLockdown(lockdown);
-            if (!applicationContext.bindService(intent, serviceConnection,
-                                                Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT)) {
+            int flags = Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT;
+            boolean bound = isolate
+                ? applicationContext.bindIsolatedService(intent, flags, "web" + pid,
+                    applicationContext.getMainExecutor(), serviceConnection)
+                : applicationContext.bindService(intent, serviceConnection, flags);
+            if (!bound) {
                 // The service never connects, so it is not registered, as it would keep its slot, and no service takes
                 // the socket.
                 Log.e(LOGTAG, "Cannot bind " + serviceClass.getSimpleName());

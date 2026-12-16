@@ -67,7 +67,11 @@ void Environment::loadMediaPlugins() noexcept
     static constexpr const char* plugins[] = {
 #include "GStreamerPlugins.inc"
     };
+    const bool isolated = !g_strcmp0(g_getenv("SUMMIT_ISOLATED_RENDERER"), "1");
     for (auto* name : plugins) {
+        // Isolated UIDs cannot use Android's codec or audio services.
+        if (isolated && (!g_strcmp0(name, "libgstandroidmedia.so") || !g_strcmp0(name, "libgstopensles.so")))
+            continue;
         g_autoptr(GError) error = nullptr;
         auto* plugin = gst_plugin_load_file((nativeLibraryDirectory + "/" + name).c_str(), &error);
         if (plugin)

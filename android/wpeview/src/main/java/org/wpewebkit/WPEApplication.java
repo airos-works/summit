@@ -66,6 +66,8 @@ public class WPEApplication extends Application {
     }
 
     private static final ProcessKind getProcessKind() {
+        if (android.os.Process.isIsolated())
+            return ProcessKind.WEBCONTENT;
         String name = getProcessName();
         int colonPosition = name.indexOf(':');
         if (colonPosition < 0)
