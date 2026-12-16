@@ -52,5 +52,26 @@
         "url": "https://issues.oss-fuzz.com/42529955"
       }
     }
+  },
+  "libjxl": {
+    "tag": "v0.13.0",
+    "pins": [
+      "https://github.com/airos-works/libjxl.git@5a7da83447212fe4900fc29ce97430b881caa67e",
+      "sha256:24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2"
+    ],
+    "files": {
+      "engine/image-codecs.lock.json": "df3694aab92049925aefb5931dea4e9dea3951b2aaf76fb3f268e97848ac3ca8"
+    },
+    "reason": "OSS-Fuzz marked both reports Fixed (Verified) before v0.13.0. Their OSV ranges have no end revision. The air/OS fork matches the release tag and the private codec archive is pinned by digest.",
+    "reports": {
+      "OSV-2022-608": {
+        "modified": "2026-11-12T14:30:04.060883164Z",
+        "url": "https://issues.oss-fuzz.com/42513614"
+      },
+      "OSV-2022-725": {
+        "modified": "2026-11-12T14:30:05.299150450Z",
+        "url": "https://issues.oss-fuzz.com/42514746"
+      }
+    }
   }
 }
