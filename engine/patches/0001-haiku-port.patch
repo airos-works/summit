@@ -129271,7 +129271,7 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..6fc521ca97e2acef7ffd17413ea6f1b7
      auto* responseHeaders = soup_message_get_response_headers(soupMessage);
      updateFromSoupMessageHeaders(responseHeaders);
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ef807be271856cd7a02f9dc9bdadb64adab00df6 100644
+index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..bad0006ebaeb8202686ad5d7c269eddc4494f289 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 @@ -38,6 +38,8 @@
@@ -129776,7 +129776,7 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..ef807be271856cd7a02f9dc9bdadb64a
 +{
 +}
 +
-+void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, Function<void()>&& send)
++void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, BlockResolvedHost, Function<void()>&& send)
 +{
 +    send();
 +}
