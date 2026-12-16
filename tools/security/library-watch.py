@@ -203,7 +203,8 @@ def osv(repo, tag):
             request.data = json.dumps({"package": {"name": repo, "ecosystem": "GIT"}, "version": tag, "page_token": token}).encode()
     except Exception as error:  # noqa: BLE001: reported, the run goes on
         return {"error": str(error)}
-    return {"vulns": [{"id": vuln["id"], "aliases": vuln.get("aliases", []), "summary": vuln.get("summary", "")[:120]}
+    return {"vulns": [{"id": vuln["id"], "modified": vuln.get("modified"),
+                       "aliases": vuln.get("aliases", []), "summary": vuln.get("summary", "")[:120]}
                       for vuln in vulns]}
 
 
@@ -243,8 +244,13 @@ def apply_reviews(libraries):
                 continue
         except OSError:
             continue
-        matched = {v["id"]: review["reports"][v["id"]] for v in (item.get("osv") or {}).get("vulns", [])
-                   if v["id"] in review["reports"]}
+        # Open-ended OSV ranges can outlive a verified upstream resolution.
+        # A later correction or reopening must always come back for review.
+        matched = {}
+        for report in (item.get("osv") or {}).get("vulns", []):
+            evidence = review["reports"].get(report["id"])
+            if evidence and report.get("modified") and report["modified"] == evidence["modified"]:
+                matched[report["id"]] = evidence["url"]
         if matched:
             item["reviewed"] = matched
 

@@ -61,14 +61,18 @@ class LibraryInventoryTests(unittest.TestCase):
             patch.write_bytes(b"reviewed")
             review = {"tag": "v1", "pins": ["fork@one", "recipe"],
                       "files": {"tools/security/fix.patch": hashlib.sha256(patch.read_bytes()).hexdigest()},
-                      "reports": {"first": "https://example.org/fix"}}
+                      "reports": {"first": {"modified": "2026-11-09T16:00:00Z", "url": "https://example.org/fix"}}}
             (folder / "library-reviews.json").write_text(json.dumps({"example": review}))
             item = {"name": "example", "tag": "v1", "pins": ["recipe", "fork@one"], "where": ["Android", "CI"],
-                    "osv": {"vulns": [{"id": "first"}, {"id": "second"}]}}
+                    "osv": {"vulns": [{"id": "first", "modified": "2026-11-09T16:00:00Z"}, {"id": "second"}]}}
             watch.apply_reviews([item])
             self.assertEqual(watch.outstanding(item), [{"id": "second"}])
             self.assertIn("[first](https://example.org/fix)", watch.report([item]))
             self.assertEqual(len(item["osv"]["vulns"]), 2)
+            for changed_report in ({"id": "first"}, {"id": "first", "modified": "2026-11-09T16:00:01Z"}):
+                changed = dict(item, osv={"vulns": [changed_report]})
+                watch.apply_reviews([changed])
+                self.assertEqual(watch.outstanding(changed), [changed_report])
             for change in ({"tag": "v2"}, {"pins": ["recipe", "fork@two"]},
                            {"pins": ["recipe"]}, {"pins": item["pins"] + [None]}):
                 changed = dict(item, **change)

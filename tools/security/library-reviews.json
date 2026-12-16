@@ -11,11 +11,46 @@
       "tools/pi/build-deps-gnu-hash.sh": "3487cf1b1c9a60a311cf2d277a7da4a2f80d97043fea3e557c38a71bd24d4c04"
     },
     "reports": {
-      "CVE-2026-137951": "https://github.com/libexpat/libexpat/pull/1534",
-      "CVE-2026-141595": "https://github.com/libexpat/libexpat/pull/1535",
-      "CVE-2026-137992": "https://github.com/libexpat/libexpat/pull/1537",
-      "CVE-2026-139881": "https://github.com/libexpat/libexpat/pull/1542",
-      "CVE-2026-141596": "https://github.com/libexpat/libexpat/pull/1545"
+      "CVE-2026-137951": {
+        "modified": "2026-12-15T13:27:43.151893798Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1534"
+      },
+      "CVE-2026-141595": {
+        "modified": "2026-12-08T06:45:37.465186791Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1535"
+      },
+      "CVE-2026-137992": {
+        "modified": "2026-12-15T19:27:46.148402097Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1537"
+      },
+      "CVE-2026-139881": {
+        "modified": "2026-12-15T13:27:38.977215682Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1542"
+      },
+      "CVE-2026-141596": {
+        "modified": "2026-12-08T06:46:07.740859835Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1545"
+      }
+    }
+  },
+  "libheif": {
+    "tag": "v1.23.7",
+    "pins": [
+      "sha256:f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475"
+    ],
+    "files": {
+      "engine/image-codecs.lock.json": "df3694aab92049925aefb5931dea4e9dea3951b2aaf76fb3f268e97848ac3ca8"
+    },
+    "reason": "OSS-Fuzz marked both reports Fixed (Verified) before v1.23.7. The OSV ranges still lack an end revision. This review covers the pinned libheif and libde265 combination.",
+    "reports": {
+      "OSV-2020-2308": {
+        "modified": "2026-10-26T14:45:05.493387452Z",
+        "url": "https://issues.oss-fuzz.com/42492835"
+      },
+      "OSV-2023-1129": {
+        "modified": "2026-10-26T15:00:02.645799547Z",
+        "url": "https://issues.oss-fuzz.com/42529955"
+      }
     }
   }
 }
