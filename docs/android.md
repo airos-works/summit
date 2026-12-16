@@ -119,6 +119,15 @@ build produces one APK per staged ABI.
   Web Audio uses the GStreamer `gio` plugin for `giostreamsrc` (#598).
   Summit's build requires it in both ABIs. A prebuilt SDK missing it
   produces a warning and `decodeAudioData()` can remain pending.
+  Re-run staging for **each** ABI when upgrading an older checkout. It now
+  generates `GStreamerPlugins.inc` alongside the imported libraries (#477).
+  APKs and Play splits install the GIO TLS module, GStreamer plugins and
+  injected bundle under Android's `nativeLibraryDir`. Each process opens
+  the TLS module directly. Web processes load only the staged plugin names
+  and ignore the disk registry, including the one written by earlier builds.
+  The inspector's `inspector.gresource` remains a data asset. The first
+  start after an upgrade removes the old writable plugin copies and registry.
+  This change leaves the web service UID and access to app data unchanged.
   `--sysroot` stages from a WPE Android prebuilt package
   instead, which helps when working on the app without an engine build.
 

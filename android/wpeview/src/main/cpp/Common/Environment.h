@@ -34,5 +34,8 @@ enum class ProcessType : jint {
 constexpr jint processTypeLockdownFlag = 0x100;
 
 namespace Environment {
+// Summit: set up the installed modules before any service enters WebKit.
+jboolean configureModules(JNIEnv*, jclass, jstring nativeLibraryDir) noexcept;
+void loadMediaPlugins() noexcept;
 bool configureEnvironment(jstringArray envStringsArray) noexcept;
 } // namespace Environment

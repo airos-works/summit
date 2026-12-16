@@ -92,4 +92,15 @@ public class WPEApplication extends Application {
         if (processKind == ProcessKind.MAIN)
             registerActivityLifecycleCallbacks(new org.wpewebkit.wpe.WPEActivityObserver());
     }
+
+    // Summit: every process uses the modules installed with this APK, including
+    // WebDriver when it starts before the UI.
+    private static native boolean configureModules(@NonNull String nativeLibraryDir);
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        if (!configureModules(getApplicationInfo().nativeLibraryDir))
+            throw new IllegalStateException("Cannot load Summit's installed TLS module");
+    }
 }

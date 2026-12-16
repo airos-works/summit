@@ -107,6 +107,7 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
         Multicast::installHandler();
     }
     if (processType == ProcessType::WebProcess) {
+        Environment::loadMediaPlugins();
         tuneJavaScriptHeap();
         MainThreadPlacement::start();
     }

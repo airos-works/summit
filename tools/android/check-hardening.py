@@ -21,12 +21,16 @@ JNI = {"libsummit.so", "libWPEAndroidCommon.so", "libWPEAndroidRuntime.so", "lib
 DEPS = {"libglib-2.0.so", "libcrypto.so", "libcurl.so", "libgstreamer-1.0.so"}
 BRANCH_PROTECTED = JNI | DEPS | {"libtor.so"}
 FORTIFIED = DEPS | {ENGINE, "libWPEWebDriver.so", "libsummit.so", "libtor.so"}
+MODULES = {"libWPEInjectedBundle.so", "libgioopenssl.so", "libgstcoreelements.so", "libgstgio.so",
+           "libgstplayback.so", "libgstandroidmedia.so"}
 
 
 def check_manifest(apk):
     analyzer = Path(os.environ["ANDROID_HOME"]) / "cmdline-tools/latest/bin/apkanalyzer"
     manifest = ET.fromstring(subprocess.check_output([analyzer, "manifest", "print", apk]))
     app = manifest.find("application")
+    if app.get(ANDROID + "extractNativeLibs") != "true":
+        yield "native modules must be installed in nativeLibraryDir"
     # apkanalyzer prints the compiled enum value (1 = async).
     if app.get(ANDROID + "memtagMode") not in ("async", "1"):
         yield "missing asynchronous memory tagging"
@@ -68,13 +72,15 @@ def main():
     args = parser.parse_args()
     os.environ["LC_ALL"] = "C"
     errors = list(check_manifest(args.apk))
-    required = {f"lib/{args.abi}/{name}" for name in BRANCH_PROTECTED | FORTIFIED | {"libZ.so", "libsummit_rclone.so"}}
+    required = {f"lib/{args.abi}/{name}" for name in BRANCH_PROTECTED | FORTIFIED | MODULES | {"libZ.so", "libsummit_rclone.so"}}
     with zipfile.ZipFile(args.apk) as apk, tempfile.TemporaryDirectory() as directory:
         for name in sorted(required.difference(apk.namelist())):
             errors.append(f"missing {name}")
         count = 0
         for name in apk.namelist():
-            # GIO, GStreamer and the injected bundle ship as assets.
+            if name.startswith("assets/") and name.endswith(".so"):
+                errors.append(f"executable module shipped as an asset: {name}")
+                continue
             if not name.endswith(".so") or f"/{args.abi}/" not in name:
                 continue
             path = Path(directory) / Path(name).name

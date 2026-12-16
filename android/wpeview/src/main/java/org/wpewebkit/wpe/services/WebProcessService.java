@@ -60,28 +60,11 @@ public class WebProcessService extends WPEService {
         // android.os.Debug.waitForDebugger();
 
         Context context = getApplicationContext();
-        // GST_REGISTRY_UPDATE=no below makes GStreamer trust its registry of plugins, so it goes with the plugins.
-        File gstreamerRegistry = new File(context.getCacheDir(), "registry.bin");
-        ServiceUtils.installAssets(context, getAssets(), "gstreamer-1.0", true, gstreamerRegistry);
         ServiceUtils.installAssets(context, getAssets(), "fontconfig", false);
 
         List<String> envStrings = new ArrayList<>();
         envStrings.add("FONTCONFIG_PATH");
         envStrings.add(new File(context.getFilesDir(), "fontconfig").getAbsolutePath());
-
-        String gstreamerPluginPath = new File(context.getFilesDir(), "gstreamer-1.0").getAbsolutePath();
-        envStrings.add("GST_PLUGIN_PATH");
-        envStrings.add(gstreamerPluginPath);
-        envStrings.add("GST_PLUGIN_SYSTEM_PATH");
-        envStrings.add(gstreamerPluginPath);
-        // GStreamer ranks Android's audio decoders (amcaudiodec) above its own, but amcaudiodec outputs nothing
-        // for Opus (https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/1208) and aborts on Vorbis.
-        // Audio is cheap to decode in software.
-        envStrings.add("GST_PLUGIN_FEATURE_RANK");
-        envStrings.add("opusdec:MAX,vorbisdec:MAX");
-
-        envStrings.add("GIO_EXTRA_MODULES");
-        envStrings.add(new File(context.getFilesDir(), "gio").getAbsolutePath());
 
         ApplicationInfo appInfo = context.getApplicationInfo();
         envStrings.add("LD_LIBRARY_PATH");
@@ -125,13 +108,6 @@ public class WebProcessService extends WPEService {
             envStrings.add("128000");
         }
 
-        envStrings.add("GST_REGISTRY");
-        envStrings.add(gstreamerRegistry.getAbsolutePath());
-        envStrings.add("GST_REGISTRY_UPDATE");
-        envStrings.add("no");
-        envStrings.add("GST_REGISTRY_REUSE_PLUGIN_SCANNER");
-        envStrings.add("no");
-
         String filesPath = context.getFilesDir().getAbsolutePath();
         envStrings.add("HOME");
         envStrings.add(filesPath);
@@ -143,9 +119,6 @@ public class WebProcessService extends WPEService {
         envStrings.add(filesPath);
         envStrings.add("XDG_DATA_HOME");
         envStrings.add(filesPath);
-        envStrings.add("WEBKIT_INJECTED_BUNDLE_PATH");
-        envStrings.add(new File(context.getFilesDir(), "injected-bundles").getAbsolutePath());
-        // TODO: Move elsewhere than the injected bundle path.
         envStrings.add("WEBKIT_INSPECTOR_RESOURCES_PATH");
         envStrings.add(new File(context.getFilesDir(), "injected-bundles").getAbsolutePath());
 

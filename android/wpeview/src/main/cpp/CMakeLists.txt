@@ -103,11 +103,13 @@ add_library(WPEAndroidCommon SHARED Common/Environment.cpp Common/Init.cpp Commo
                                     Common/JNI/JNIEnv.cpp Common/JNI/JNIString.cpp)
 target_configure_quality(WPEAndroidCommon)
 target_include_directories(WPEAndroidCommon PUBLIC Common)
+target_include_directories(WPEAndroidCommon PRIVATE "${CMAKE_SOURCE_DIR}/imported/lib/${ANDROID_ABI}")
 target_link_libraries(
     WPEAndroidCommon
     ${android-lib}
     ${log-lib}
     ${sync-lib}
+    gio-2.0
     glib-2.0
     gobject-2.0
     gstreamer-1.0

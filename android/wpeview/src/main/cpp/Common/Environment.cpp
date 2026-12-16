@@ -23,6 +23,65 @@
 
 #include <cassert>
 #include <cstdlib>
+#include <gio/gio.h>
+#include <gst/gst.h>
+#include <string>
+
+// Summit (#477): Android extracts the modules in the APK's read-only library
+// directory. Never discover executable code in the app's profile or cache.
+static std::string nativeLibraryDirectory;
+
+jboolean Environment::configureModules(JNIEnv*, jclass, jstring nativeLibraryDir) noexcept
+{
+    JNI::String directory(nativeLibraryDir);
+    auto path = directory.getContent();
+    if (!path || !g_path_is_absolute(path.get()))
+        return JNI_FALSE;
+    nativeLibraryDirectory = path.get();
+    if (setenv("WEBKIT_INJECTED_BUNDLE_PATH", path.get(), 1)
+        || unsetenv("GIO_EXTRA_MODULES") || setenv("GIO_MODULE_DIR", "/dev/null", 1)
+        // GStreamer's Android bootstrap sets GST_REGISTRY to cache/registry.bin.
+        // The versioned names take precedence, including in non-web processes.
+        || setenv("GST_REGISTRY_1_0", "/dev/null", 1)
+        || setenv("GST_PLUGIN_PATH_1_0", "", 1) || setenv("GST_PLUGIN_SYSTEM_PATH_1_0", "", 1))
+        return JNI_FALSE;
+
+    // Register just the TLS backend. Scanning nativeLibraryDir as a GIO
+    // directory would try to load every other shared object as a module.
+    g_io_extension_point_register(G_TLS_BACKEND_EXTENSION_POINT_NAME);
+    auto* module = g_io_module_new((nativeLibraryDirectory + "/libgioopenssl.so").c_str());
+    if (!g_type_module_use(G_TYPE_MODULE(module))) {
+        g_object_unref(module);
+        return JNI_FALSE;
+    }
+    // The registered types refer to the module for the life of this process.
+    return JNI_TRUE;
+}
+
+void Environment::loadMediaPlugins() noexcept
+{
+    if (!gst_is_initialized() || nativeLibraryDirectory.empty())
+        return;
+    static constexpr const char* plugins[] = {
+#include "GStreamerPlugins.inc"
+    };
+    for (auto* name : plugins) {
+        g_autoptr(GError) error = nullptr;
+        auto* plugin = gst_plugin_load_file((nativeLibraryDirectory + "/" + name).c_str(), &error);
+        if (plugin)
+            gst_object_unref(plugin);
+        else
+            Logging::logError("Cannot load %s: %s", name, error ? error->message : "unknown error");
+    }
+    // GST_PLUGIN_FEATURE_RANK was applied before these factories existed.
+    // Prefer software here. amcaudiodec can be silent on Opus and abort on Vorbis.
+    for (auto* decoder : { "opusdec", "vorbisdec" }) {
+        if (auto* factory = gst_element_factory_find(decoder)) {
+            gst_plugin_feature_set_rank(GST_PLUGIN_FEATURE(factory), G_MAXINT);
+            gst_object_unref(factory);
+        }
+    }
+}
 
 bool Environment::configureEnvironment(jstringArray envStringsArray) noexcept
 {

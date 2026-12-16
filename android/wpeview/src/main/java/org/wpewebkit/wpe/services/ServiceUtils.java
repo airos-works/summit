@@ -63,7 +63,7 @@ public final class ServiceUtils {
      * folder. Returns whether it copied the folder.
      *
      * An update replaces the whole folder, so that files that the new version no longer has don't stay behind. The
-     * derived files, such as the GStreamer plugin registry, are deleted with it.
+     * derived files, including obsolete assets from earlier installs, are deleted with it.
      *
      * Several processes of the app can install the same folder at once, and any of them can die halfway. A file lock
      * lets one process copy while the others wait, and the copy only takes the folder's name, with its version marker

@@ -18,6 +18,7 @@
  */
 
 #include "Init.h"
+#include "Environment.h"
 #include "Logging.h"
 #include <gst/gst.h>
 #include <wpe/webkit.h>
@@ -116,6 +117,8 @@ static void initializeWPERuntime()
 JNIEnv* Init::initialize(JavaVM* javaVM)
 {
     auto* env = JNI::initVM(javaVM);
+    JNI::Class("org/wpewebkit/WPEApplication")
+        .registerNativeMethods(JNI::StaticNativeMethod<jboolean(jstring)>("configureModules", Environment::configureModules));
     initializeWPEVersions();
     initializeWPEActivityObserver();
     initializeWPERuntime();

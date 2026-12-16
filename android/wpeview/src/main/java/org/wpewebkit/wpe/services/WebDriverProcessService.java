@@ -8,8 +8,6 @@ import androidx.annotation.NonNull;
 
 import org.wpewebkit.wpe.WPEProcessType;
 
-import java.io.File;
-
 public class WebDriverProcessService extends WPEService {
 
     private static final String LOGTAG = "WPEWebDriverProcess";
@@ -25,13 +23,7 @@ public class WebDriverProcessService extends WPEService {
         // android.os.Debug.waitForDebugger();
 
         Context context = getApplicationContext();
-        // The WebDriver tool can start this process before the app's WPERuntime, which also copies these modules.
-        ServiceUtils.installAssets(context, getAssets(), "gio", true);
-
-        String[] envStringsArray = {"XDG_RUNTIME_DIR", context.getCacheDir().getAbsolutePath(), "GIO_EXTRA_MODULES",
-                                    new File(context.getFilesDir(), "gio").getAbsolutePath()};
-
-        setupNativeEnvironment(envStringsArray);
+        setupNativeEnvironment(new String[] {"XDG_RUNTIME_DIR", context.getCacheDir().getAbsolutePath()});
     }
     @Override
     protected void initializeServiceMain(long pid, @NonNull ParcelFileDescriptor parcelFd) {

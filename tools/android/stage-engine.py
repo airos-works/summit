@@ -14,8 +14,8 @@ injected bundle, the GIO TLS module and the GStreamer plugins listed below. The
 staged files (not in git) are:
 
   android/wpeview/src/main/cpp/imported/   headers and link-time libraries
-  android/wpeview/src/main/jniLibs/<abi>/  runtime libraries
-  android/wpeview/src/main/assets/{gstreamer-1.0,gio,injected-bundles}/<abi>/
+  android/wpeview/src/main/jniLibs/<abi>/  runtime libraries and modules
+  android/wpeview/src/main/assets/injected-bundles/<abi>/inspector.gresource
   android/wpeview/src/main/java/org/freedesktop/gstreamer/  GStreamer's Java glue
 
 Android only unpacks lib*.so files, so versioned sonames (libfoo.so.1) are
@@ -211,20 +211,21 @@ def main():
     for src_name, dst_name in BUILD_INCLUDES:
         shutil.copytree(sysroot / "include" / src_name, inc / dst_name)
 
-    def stage_assets(kind, files):
-        d = WPEVIEW_MAIN / "assets" / kind / abi
-        shutil.rmtree(d, ignore_errors=True)
-        d.mkdir(parents=True)
-        for f in files:
-            if f.suffix == ".so":
-                copy_patched(f, d / f.name)
-            else:
-                shutil.copy(f, d / f.name)
-        return d
+    # Android installs executable code in nativeLibraryDir (#477). Compile the
+    # exact plugin names into the loader so it never scans a directory or needs
+    # an on-disk registry. Some optional decoders differ between ABIs.
+    for module in [gio_module, bundle, *plugin_paths]:
+        copy_patched(module, jni / module.name)
+    (imported_lib / "GStreamerPlugins.inc").write_text(
+        "".join(f'    "{p.name}",\n' for p in plugin_paths), encoding="ascii")
 
-    stage_assets("gstreamer-1.0", plugin_paths)
-    stage_assets("gio", [gio_module])
-    stage_assets("injected-bundles", [bundle, sysroot / "share" / "wpe-webkit-2.0" / "inspector.gresource"])
+    # Clear previous staging layouts too, including on an incremental build.
+    assets = WPEVIEW_MAIN / "assets"
+    for kind in ("gstreamer-1.0", "gio", "injected-bundles"):
+        shutil.rmtree(assets / kind / abi, ignore_errors=True)
+    inspector = assets / "injected-bundles" / abi
+    inspector.mkdir(parents=True)
+    shutil.copy(sysroot / "share" / "wpe-webkit-2.0" / "inspector.gresource", inspector)
 
     gst_java = WPEVIEW_MAIN / "java" / "org" / "freedesktop" / "gstreamer"
     shutil.rmtree(gst_java, ignore_errors=True)

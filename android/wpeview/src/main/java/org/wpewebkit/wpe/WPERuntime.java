@@ -25,7 +25,6 @@ package org.wpewebkit.wpe;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
@@ -97,18 +96,14 @@ public final class WPERuntime {
             applicationContext = context.getApplicationContext();
             setApplicationContext(applicationContext);
 
-            ServiceUtils.installAssets(applicationContext, applicationContext.getAssets(), "injected-bundles", true);
+            // Summit: only inspector.gresource lives here now. Retire the old
+            // writable modules and registry once, while updating the assets.
+            ServiceUtils.installAssets(applicationContext, applicationContext.getAssets(), "injected-bundles", true,
+                                       new File(context.getFilesDir(), "gio"),
+                                       new File(context.getFilesDir(), "gstreamer-1.0"),
+                                       new File(context.getCacheDir(), "registry.bin"));
             ServiceUtils.installAssets(applicationContext, applicationContext.getAssets(), "mime", false);
-            // Every process loads the GIO modules, so they are copied here, before this process starts the others.
-            ServiceUtils.installAssets(applicationContext, applicationContext.getAssets(), "gio", true);
-
-            ApplicationInfo appInfo = applicationContext.getApplicationInfo();
             List<String> envStrings = new ArrayList<>();
-            envStrings.add("GIO_EXTRA_MODULES");
-            envStrings.add(new File(context.getFilesDir(), "gio").getAbsolutePath());
-            envStrings.add("WEBKIT_INJECTED_BUNDLE_PATH");
-            envStrings.add(new File(context.getFilesDir(), "injected-bundles").getAbsolutePath());
-            // TODO: Move elsewhere than the injected bundle path.
             envStrings.add("WEBKIT_INSPECTOR_RESOURCES_PATH");
             envStrings.add(new File(context.getFilesDir(), "injected-bundles").getAbsolutePath());
 
@@ -163,11 +158,8 @@ public final class WPERuntime {
      * can share a browsing session, which lives in a shared network process. In addition to handling all network
      * accesses, this process is also responsible for managing the disk cache and Web APIs that allow websites to
      * store structured data such as Web Storage API and IndexedDB API.</p>
-     * <p>Because a WebContent process can Just-in-Time compile arbitrary JavaScript code loaded from the internet,
-     * meaning that it can write to memory that gets executed, this process is tightly sandboxed. It does not have
-     * access to any file system unless the user grants an access, and it does not have direct access to the
-     * underlying operating system’s clipboard, microphone, or video camera even though there are Web APIs that grant
-     * access to those features. Instead, UI process brokers such requests.</p>
+     * <p>Summit: these services currently share the app UID. Loading code from Android's installation directory
+     * protects the modules across restarts, but does not isolate a web process from app data (#477).</p>
      * <p>Given that Android forbids the fork syscall on non-rooted devices, we cannot directly spawn child processes
      * . Instead we use Android Services to host the logic of WebKit's auxiliary processes.</p>
      * <p>The life cycle of all WebKit's auxiliary processes is managed by WebKit itself. We only proxy requests to

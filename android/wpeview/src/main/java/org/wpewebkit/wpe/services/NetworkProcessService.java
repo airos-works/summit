@@ -58,9 +58,7 @@ public class NetworkProcessService extends WPEService {
         // TMPDIR: Android has no /tmp, GLib's default; Blobs stored in IndexedDB go through a temporary file.
         String cachePath = context.getCacheDir().getAbsolutePath();
         List<String> envStrings = new ArrayList<>(
-            Arrays.asList("XDG_RUNTIME_DIR", cachePath, "GIO_EXTRA_MODULES",
-                          new File(context.getFilesDir(), "gio").getAbsolutePath(), "TMPDIR", cachePath, "TMP",
-                          cachePath, "TEMP", cachePath));
+            Arrays.asList("XDG_RUNTIME_DIR", cachePath, "TMPDIR", cachePath, "TMP", cachePath, "TEMP", cachePath));
         // Summit (#480): the certificate authorities that pages trust are Android's own (TrustAnchors).
         File anchors = TrustAnchors.write(context);
         if (anchors != null) {

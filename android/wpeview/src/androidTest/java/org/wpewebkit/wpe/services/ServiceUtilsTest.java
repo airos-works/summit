@@ -26,7 +26,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
- * The assets copied out of the APK, such as the GStreamer plugins, match the installed app. This test copies its own
+ * Data copied out of the APK, such as the inspector resources, match the installed app. This test copies its own
  * folder, test-assets, so it doesn't touch the folders that the WPE processes use.
  */
 @RunWith(AndroidJUnit4.class)
