@@ -5,10 +5,14 @@ Requires Pillow, ImageMagick, xdotool and a running WPEWebDriver in the
 same test environment, with an empty HOME and SUMMIT_HTTPS_FIRST=0.
 Pass the absolute path to summit-gnome or summit-kde. See docs/linux.md.
 """
+import argparse
+import contextlib
 import http.client
 import http.server
 import io
 import json
+from pathlib import Path
+import statistics
 import subprocess
 import sys
 import threading
@@ -30,6 +34,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/child":
             body = CHILD
+        elif self.path == "/memory":
+            body = b"""<!doctype html><body>Main page
+<script>
+    window.received = new Set();
+    onmessage = e => { if (e.data === "ready") received.add(e.source); };
+</script>"""
         elif self.path in MARKER:
             host = "localhost" if self.path == "/cross" else "127.0.0.1"
             origin = f"http://{host}:{self.server.server_port}"
@@ -80,8 +90,14 @@ def request(method, path, data=None):
 def wait_for(check):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        if check():
-            return True
+        try:
+            if check():
+                return True
+        except RuntimeError as error:
+            # With pageLoadStrategy=none the first script can race the
+            # unload of about:blank or the previous page.
+            if "before the unload event" not in str(error):
+                raise
         time.sleep(0.1)
     return False
 
@@ -115,17 +131,7 @@ def check_frame(session, url, marker):
 
     request("POST", session + "/url", {"url": url})
 
-    def ready():
-        # With pageLoadStrategy=none the first script can race the unload of
-        # about:blank or the previous page.
-        try:
-            return js(f"return location.href === '{url}' && window.received?.includes('ready')")
-        except RuntimeError as error:
-            if "before the unload event" in str(error):
-                return False
-            raise
-
-    if not wait_for(ready):
+    if not wait_for(lambda: js(f"return location.href === '{url}' && window.received?.includes('ready')")):
         print(url, "no ready message")
         return False
     # Check the native output. WebDriver's page snapshot may only see the
@@ -141,24 +147,79 @@ def check_frame(session, url, marker):
     return painted and clicked
 
 
-def run(server, binary):
+def memory_sample():
+    """Sum proportional set size in a test container with one browser."""
+    sizes = []
+    for comm in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if comm.read_text().strip() != "WPEWebProcess":
+                continue
+            lines = (comm.parent / "smaps_rollup").read_text().splitlines()
+            sizes.append(next(int(s.split()[1]) for s in lines if s.startswith("Pss:")))
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # Process exited between reads.
+    if not sizes:
+        raise RuntimeError("No WPEWebProcess in this container")
+    return len(sizes), sum(sizes) / 1024
+
+
+def serve(stack, address):
+    server = stack.enter_context(http.server.ThreadingHTTPServer((address, 0), Fixture))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stack.callback(server.shutdown)
+    return f"http://{address}:{server.server_port}"
+
+
+def measure_frames(session, origin, mode):
+    def js(script, *args):
+        return request("POST", session + "/execute/sync", {"script": script, "args": args})
+
+    # Use a fresh process set for each mode. All origins stay on loopback.
+    with contextlib.ExitStack() as stack:
+        request("POST", session + "/url", {"url": origin + "/memory"})
+        if not wait_for(lambda: js("return location.pathname === '/memory' && !!window.received")):
+            raise RuntimeError("Main frame did not load")
+        print("frames,web_processes,pss_MiB", flush=True)
+        added = 0
+        for count in (0, 1, 2, 4, 8):
+            while added < count:
+                child = origin if mode == "same" else serve(stack, f"127.0.0.{added + 2}")
+                js("""const frame = document.createElement('iframe');
+                      frame.width = 180; frame.height = 118; frame.src = arguments[0];
+                      document.body.appendChild(frame);""", child + "/child")
+                added += 1
+            if not wait_for(lambda: js("return received.size") == count):
+                raise RuntimeError(f"Did not hear from all {count} children")
+            time.sleep(2.5 if count else 6)
+            samples = []
+            for _ in range(7):
+                samples.append(memory_sample())
+                time.sleep(0.25)
+            processes, pss = map(statistics.median, zip(*samples))
+            print(f"{count},{processes},{pss:.1f}", flush=True)
+    return True
+
+
+def run(origin, binary, memory):
     options = {"binary": binary, "args": ["--testing", "--automation", "--profile", "wpt"]}
     caps = {"wpe:browserOptions": options, "pageLoadStrategy": "none"}
     session = "/session/" + request("POST", "/session", {"capabilities": {"alwaysMatch": caps}})["sessionId"]
     try:
+        if memory:
+            return measure_frames(session, origin, memory)
         results = []
         for path, marker in MARKER.items():
             subprocess.run(["xdotool", "mousemove", "0", "0"], check=True)
-            results.append(check_frame(session, f"http://127.0.0.1:{server.server_port}{path}", marker))
+            results.append(check_frame(session, origin + path, marker))
         return all(results)
     finally:
         request("DELETE", session)
 
 
 if __name__ == "__main__":
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            sys.exit(0 if run(server, sys.argv[1]) else 1)
-        finally:
-            server.shutdown()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary")
+    parser.add_argument("--memory", choices=("same", "cross"), help="measure web process count and PSS")
+    args = parser.parse_args()
+    with contextlib.ExitStack() as stack:
+        sys.exit(0 if run(serve(stack, "127.0.0.1"), args.binary, args.memory) else 1)

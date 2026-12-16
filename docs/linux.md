@@ -1405,7 +1405,53 @@ rendering, the same-site frame passed both ways. The cross-site frame
 passed with isolation off. With isolation on the child posted its
 message and received the click but none of its green surface appeared.
 The fresh containers went from one WPEWebProcess to four, including
-idle processes. This count does not measure per-frame memory.
+idle processes.
+
+To measure the cost as frames are added, run the script with
+`--memory same` or `--memory cross` after the executable path. Run each
+combination in a fresh container with its own process namespace and
+readable `/proc/PID/smaps_rollup`. It loads zero, one, two, four and
+eight child frames in one tab. Each cross-site child has a distinct
+loopback IP. The parent waits for a message from every child. The script
+then takes the median of seven readings of total proportional set size
+(PSS) for all WPEWebProcess instances, including idle ones.
+
+| Eight frames | Web processes | GNOME PSS (MiB) | KDE PSS (MiB) |
+| --- | ---: | ---: | ---: |
+| Same site, default | 1 | 130.1 | 130.6 |
+| Same site, isolation | 1 | 131.3 | 131.6 |
+| Cross-site, default | 1 | 130.4 | 130.4 |
+| Cross-site, isolation | 11 | 797.4 | 827.0 |
+
+A second cross-site run kept the process counts and measured 129–136 MiB
+by default and 794–840 MiB with isolation. These figures describe tiny
+loopback documents under software rendering.
+Shared library use by other processes affects PSS. The result excludes
+the browser and network processes.
+
+In the same setup, GNOME ran four shards of WPT `html/browsers/` from
+the 24 November snapshot (`056c528ccb5844b`) with Summit's WPE driver.
+Each mode ran the same 838 URLs. A full pass requires a successful
+harness result and every reported subtest passing.
+
+| Result | Default | Isolation |
+| --- | ---: | ---: |
+| Full pass | 612 | 537 |
+| Harness OK or PASS, including subtest failures | 727 | 645 |
+| Timeout | 102 | 184 |
+| Harness error | 9 | 7 |
+| Unresponsive (WPT CRASH) | 0 | 2 |
+| Subtests passed / reported | 2,744 / 3,319 | 2,045 / 2,601 |
+
+Of the 82 URLs that changed from OK to TIMEOUT, 70 were under
+`html/browsers/origin/`. A timeout can prevent subtests from reporting.
+Of 2,601 subtests common to both runs, 2,042 passed in both.
+Targeted reruns on GNOME and KDE reproduced all seven sampled extra
+timeouts, including origin-keyed agent clusters and window properties.
+`popups-crash.https.html` timed out by default and stopped responding
+with isolation on both desktops. `forward-triggers-hashchange.html`
+stopped responding once in the full run and completed in all four
+reruns. WPT assigned CRASH when the browser did not respond.
 
 We also loaded a subset of WebKit's `LayoutTests/http/tests/site-isolation`
 on 127.0.0.1 and localhost at port 8000. Both modes matched the text in
