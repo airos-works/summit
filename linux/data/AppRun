@@ -44,6 +44,23 @@ fi
 # (Last: shared-mime-info's database, for a system without one.)
 export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:$APPDIR/usr/share-fallback"
 
+# Libraries carried for a system without its own (lib/compat/SONAME): the
+# system's own, where it has one, stays beside the system's libraries that
+# need it (Debian's GnuTLS needs its own, newer Nettle).
+libdirs="/lib/@TRIPLE@ /usr/lib/@TRIPLE@ /usr/lib64 /lib64"
+[ -d /usr/lib64 ] || libdirs="$libdirs /usr/lib /lib"
+compat=
+for dir in "$summit"/lib/compat/*; do
+    [ -d "$dir" ] || continue
+    soname=${dir##*/}
+    found=
+    for libdir in $libdirs; do
+        [ -e "$libdir/$soname" ] && found=1 && break
+    done
+    [ -n "$found" ] || compat="$compat${compat:+:}$dir"
+done
+[ -z "$compat" ] || export LD_LIBRARY_PATH="$compat${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
 # GIO's TLS module (glib-networking) for the system's GLib, when the system
 # has none: without it no HTTPS page loads.
 if [ -z "${GIO_EXTRA_MODULES:-}" ]; then

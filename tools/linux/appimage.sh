@@ -22,11 +22,18 @@
 # FreeType and HarfBuzz, D-Bus, PulseAudio's, ALSA's and PipeWire's client
 # libraries and GnuTLS: libraries that must match the system's drivers,
 # servers and configuration, or that the system's own modules loaded beside
-# Summit's link too. Not Nettle (Arch has Nettle 4, libnettle.so.9, beside
-# which Ubuntu's libnettle.so.8 loads), nor the small libraries a system
-# may lack, without other versions loaded beside them (X11's extension
-# libraries, libxkbcommon-x11, libwayland-egl and -cursor, Brotli's). The engine finds its processes where the AppImage is
-# mounted (WTF::relocatedInstallPath).
+# Summit's link too. Not the small libraries a system may lack, without
+# other versions loaded beside them (X11's extension libraries,
+# libxkbcommon-x11, libwayland-egl and -cursor, Brotli's).
+#
+# Carried for a system without its own only (COMPAT_LIBS, in
+# lib/compat/SONAME, which AppRun puts on LD_LIBRARY_PATH when the system
+# lacks SONAME): Nettle (Debian 13's GnuTLS needs its own Nettle 3.10, Arch
+# has Nettle 4, libnettle.so.9, and no .so.8) and libglvnd's libOpenGL
+# (Debian packages it apart from its GL).
+#
+# The engine finds its processes where the AppImage is mounted
+# (WTF::relocatedInstallPath).
 #
 # Output: Summit-VERSION-ARCH.AppImage (ARCH: x86_64, aarch64) and its
 # .zsync, for AppImageUpdate with the update information embedded
@@ -94,7 +101,7 @@ GST_PLUGINS=(
     isomp4 matroska vpx pulseaudio audioparsers id3demux wavparse flac mpg123 deinterlace
     videofilter videocrop interleave audiofx jpeg video4linux2 adaptivedemux2
     va videoparsersbad codecalpha codectimestamper debugutilsbad aom mpegtsdemux opusparse
-    v4l2codecs autoconvert openh264 faad
+    v4l2codecs autoconvert openh264 faad subenc subparse
     pipewire
 )
 # Qt's plugins (lib/<triple>/qt6/plugins/...).
@@ -110,7 +117,7 @@ QT_PLUGINS=(
 # The libraries left to the system (above).
 HOST_LIBS='^(ld-linux[-a-z0-9_.]*|lib(c|m|dl|pthread|rt|resolv|util|anl|mvec|nsl|BrokenLocale|thread_db|nss_[a-z0-9_]+)'
 HOST_LIBS+='|lib(stdc\+\+|gcc_s)'
-HOST_LIBS+='|lib(EGL|GL|GLESv1_CM|GLESv2|GLX|GLdispatch|OpenGL|gbm|drm|drm_[a-z0-9]+|vulkan|va|va-drm|va-x11|va-wayland|vdpau)'
+HOST_LIBS+='|lib(EGL|GL|GLESv1_CM|GLESv2|GLX|GLdispatch|gbm|drm|drm_[a-z0-9]+|vulkan|va|va-drm|va-x11|va-wayland|vdpau)'
 HOST_LIBS+='|lib(X11|X11-xcb|Xau|Xdmcp|xshmfence|xkbcommon)'
 # libxcb and the extensions Mesa's GLX loads; the others (openSUSE has each
 # in a package of its own) come with Summit.
@@ -121,6 +128,7 @@ HOST_LIBS+='|lib(fontconfig|freetype|harfbuzz|png16|bz2)'
 HOST_LIBS+='|lib(dbus-1|pulse|pulse-simple|pulse-mainloop-glib|pulsecommon-[0-9.]+|asound|pipewire-0\.3|jack)'
 HOST_LIBS+='|lib(gnutls|gmp|p11-kit|idn2|unistring|tasn1|gcrypt|gpg-error)'
 HOST_LIBS+=')\.so(\.[0-9]+)*$'
+COMPAT_LIBS='^lib(nettle\.so\.8|hogweed\.so\.6|OpenGL\.so\.0)$'
 
 APPIMAGE_ROOT="$SUMMIT_LINUX_ROOT/appimage"
 RUNTIME_ROOT="$APPIMAGE_ROOT/root-$SUMMIT_ARCH"
@@ -303,10 +311,15 @@ while [ $i -lt ${#QUEUE[@]} ]; do
             if [ -e "$dir/$lib" ]; then found="$dir/$lib"; break; fi
         done
         [ -n "$found" ] || { echo "$lib (needed by ${f#$APPDIR/}) is neither a system library nor in Ubuntu's packages" >&2; exit 1; }
-        cp -L "$found" "$OPT/lib/$lib"
-        chmod 644 "$OPT/lib/$lib"
+        to="$OPT/lib/$lib"
+        if [[ $lib =~ $COMPAT_LIBS ]]; then
+            mkdir -p "$OPT/lib/compat/$lib"
+            to="$OPT/lib/compat/$lib/$lib"
+        fi
+        cp -L "$found" "$to"
+        chmod 644 "$to"
         BUNDLED+=("$lib")
-        QUEUE+=("$OPT/lib/$lib")
+        QUEUE+=("$to")
     done
 done
 echo "added: ${#BUNDLED[@]} libraries"
