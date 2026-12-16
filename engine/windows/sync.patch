@@ -126,7 +126,7 @@ index 5e7ce78..d11327a 100644
      return MockHidService::create(observer, configuration);
  #elif PLATFORM(COCOA)
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
-index c7f1fa0..0842b27 100644
+index e4a3ffd..0404c5e 100644
 --- a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
 +++ b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
 @@ -55,7 +55,9 @@
@@ -139,7 +139,7 @@ index c7f1fa0..0842b27 100644
  #include "ValidationProcedures.h"
  #include "WebAuthenticationRequestData.h"
  #include "WebAuthenticatorCoordinatorProxyMessages.h"
-@@ -868,7 +870,9 @@ struct PasskeyRequestHaiku {
+@@ -874,7 +876,9 @@ struct PasskeyRequestHaiku {
      // The request's security keys, looked for while the host asks (#111):
      // started with the prompt, stopped when the request ends or the user
      // chose one of Summit's passkeys.
@@ -149,7 +149,7 @@ index c7f1fa0..0842b27 100644
  };
  
  std::unordered_map<uint64_t, PasskeyRequestHaiku>& passkeyRequestsHaiku()
-@@ -957,7 +961,9 @@ void askHostHaiku(uint64_t identifier)
+@@ -969,7 +973,9 @@ void askHostHaiku(uint64_t identifier)
          message.AddString("top_origin", request.topOrigin.c_str());
      // A security key may answer too ("security_key"); "platform" false: only
      // a security key may (no passkey of Summit's is offered or made).
@@ -159,7 +159,7 @@ index c7f1fa0..0842b27 100644
      message.AddBool("platform", request.platform);
      if (request.create) {
          message.AddString("user_name", request.userName.c_str());
-@@ -982,8 +988,10 @@ void askHostHaiku(uint64_t identifier)
+@@ -994,8 +1000,10 @@ void askHostHaiku(uint64_t identifier)
      request.asked = true;
      // The keys are asked while the prompt shows: a key answers only once it
      // is touched (or its PIN given), so the user chooses by using it.
@@ -170,7 +170,7 @@ index c7f1fa0..0842b27 100644
  }
  
  // The request's work is done: it leaves the table, to be answered.
-@@ -1236,7 +1244,12 @@ bool takesPasskeyRequestsHaiku(WebPageProxy* page)
+@@ -1270,7 +1278,12 @@ bool takesPasskeyRequestsHaiku(WebPageProxy* page)
  // Security keys are offered for the view.
  bool takesSecurityKeysHaiku(WebPageProxy* page)
  {
@@ -183,7 +183,7 @@ index c7f1fa0..0842b27 100644
  }
  
  // What may answer a get(), from its allow list, as upstream's
-@@ -1323,6 +1336,7 @@ void runSignalHaiku(WebPageProxy* page, std::string rpID, Work&& work)
+@@ -1357,6 +1370,7 @@ void runSignalHaiku(WebPageProxy* page, std::string rpID, Work&& work)
  
  } // namespace
  
@@ -191,16 +191,16 @@ index c7f1fa0..0842b27 100644
  // ---- Security keys -------------------------------------------------------
  
  namespace {
-@@ -1443,6 +1457,8 @@ void answerSecurityKeyHaiku(uint64_t identifier, const String& pin, int32_t acco
+@@ -1477,6 +1491,8 @@ void answerSecurityKeyHaiku(uint64_t identifier, const String& pin, int32_t acco
          securityKeys->chooseAccount(account);
  }
  
 +#endif
 +
- // Main thread only (BWebKitView::AnswerPasskeyRequest): the user's answer to
- // a B_WEBKIT_PASSKEY_REQUESTED. account is the passkey chosen (get), 0 to
- // create one, or negative to decline.
-@@ -1469,7 +1485,9 @@ void answerPasskeyRequestHaiku(uint64_t identifier, int32_t account, bool userVe
+ #if USE(SUMMIT) && OS(ANDROID)
+ // An explicit choice of Android's provider. The browser still owns the
+ // request, including its original client data, timeout and cancellation.
+@@ -1520,7 +1536,9 @@ void answerPasskeyRequestHaiku(uint64_t identifier, int32_t account, bool userVe
      request.userVerified = userVerified;
      // The user chose Summit's passkey: the keys stop (they are told to
      // cancel what they were asked).
@@ -210,9 +210,9 @@ index c7f1fa0..0842b27 100644
      if (request.create) {
          // The user agreed before learning the passkey existed; the site
          // learns it only now, as the spec asks.
-@@ -1570,8 +1588,10 @@ static void startCreateHaiku(const WebAuthenticatorCoordinatorProxy* owner, WebP
-     request.platform = platform;
-     auto hash = buildClientDataJsonHash(*request.clientDataJSON);
+@@ -1627,8 +1645,10 @@ static void startCreateHaiku(const WebAuthenticatorCoordinatorProxy* owner, WebP
+     }
+ #endif
      auto identifier = addPasskeyRequestHaiku(WTF::move(request), passkeyTimeoutHaiku(options.timeout));
 +#if !PLATFORM(WIN)
      if (securityKeys)
@@ -221,9 +221,9 @@ index c7f1fa0..0842b27 100644
      // A security key only: nothing to look up in the key store.
      if (!platform)
          return askHostHaiku(identifier);
-@@ -1672,8 +1692,10 @@ static void startGetHaiku(const WebAuthenticatorCoordinatorProxy* owner, WebPage
-     request.platform = platform;
-     auto hash = request.clientDataHash;
+@@ -1733,8 +1753,10 @@ static void startGetHaiku(const WebAuthenticatorCoordinatorProxy* owner, WebPage
+         request.provider.prepare(options);
+ #endif
      auto identifier = addPasskeyRequestHaiku(WTF::move(request), timeout);
 +#if !PLATFORM(WIN)
      if (securityKeys)
@@ -232,7 +232,7 @@ index c7f1fa0..0842b27 100644
      // A security key only: nothing to look up in the key store.
      if (!platform)
          return askHostHaiku(identifier);
-@@ -2016,7 +2038,11 @@ void WebAuthenticatorCoordinatorProxy::cancel(CompletionHandler<void()>&& handle
+@@ -2077,7 +2099,11 @@ void WebAuthenticatorCoordinatorProxy::cancel(CompletionHandler<void()>&& handle
  
  #if USE(SUMMIT)
  // Optional C entry point shared by the Haiku and WPE browser hosts.
