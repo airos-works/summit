@@ -238,9 +238,22 @@
             watchSubmit();
     }, true);
 
-    // A page left right after the person sent the form (a navigation by script).
+    // A subframe can leave without a top-level navigation. Withdraw its
+    // offer after reporting any submission, even if the frame had focus.
     window.addEventListener('pagehide', () => {
         if (submitPending)
             submitted();
+        if (fields.length) {
+            ++generation;
+            fields = [];
+            send({ t: 'hide' }).catch(() => {});
+        }
+    }, true);
+    window.addEventListener('pageshow', event => {
+        if (event.persisted && document.hasFocus()) {
+            const active = focusedInput();
+            if (active)
+                describe(active, true);
+        }
     }, true);
 })();

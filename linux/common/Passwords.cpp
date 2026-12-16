@@ -190,6 +190,8 @@ gboolean Passwords::message(WebKitUserContentManager* manager, JSCValue* value, 
             }
         } else if (type == "submit")
             self->submitted(*tab);
+        else if (type == "hide")
+            self->pageChanged(*tab);
     }
     answer(reply, value, "");
     return TRUE;
