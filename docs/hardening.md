@@ -141,9 +141,12 @@ WebGPU outside hardened mode (owner's decision, 11 Dec 2026): **off by
 default** on every platform. Linux engines are built without it
 (`ENABLE_WEBGPU` OFF); air/OS engines are built with Dawn but leave
 `WebGPUEnabled` off unless Summit starts with `SUMMIT_WEBGPU=1`
-(`SummitWebPagePreferences.cpp`, `webgpu.md`): pages would drive the Vulkan
-driver from the web process (no GPU process, #475), and upstream ships WebGPU
-only on Apple platforms. WebGL stays on outside hardened mode.
+(`SummitWebPagePreferences.cpp`, [WebGPU](webgpu.md)). WebGL stays on
+outside hardened mode. The air/OS GPU process handles opt-in Dawn
+commands and, on x86-64 by default, WebGL commands (#475). On ARM64
+[WebGL](webgl.md) still uses the web process by default because of
+the frame transfer cost. Compositing still needs graphics access
+in the web process. The Linux GPU path requires GBM and buffer import.
 
 Android passes the mode through its web service launcher (#519, `android.md`).
 

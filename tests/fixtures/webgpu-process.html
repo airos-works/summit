@@ -1,0 +1,123 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU process and canvas</title>
+<style>
+  body { margin: 0; background: #048; color: white; font: 16px system-ui; }
+  canvas { display: block; }
+  pre, button { margin: 12px; }
+</style>
+<canvas width="320" height="180"></canvas>
+<button>Run again</button>
+<pre></pre>
+<script>
+// Serve from localhost or HTTPS. After the checks the displayed canvas
+// should be green. A GPU process exit should settle device.lost and a
+// fresh run should work in the same document.
+const canvas = document.querySelector('canvas');
+const statusText = document.querySelector('pre');
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+let active;
+async function run() {
+    active?.destroy();
+    const state = window.gpuResult = { checks: [], errors: [], phase: 'adapter' };
+    function show() {
+        if (state === window.gpuResult)
+            statusText.textContent = JSON.stringify(state, null, 2);
+    }
+    function check(value, label) {
+        if (!value)
+            throw new Error(label);
+        state.checks.push(label);
+        show();
+    }
+    show();
+    try {
+        if (!navigator.gpu) {
+            state.phase = 'disabled';
+            return;
+        }
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) {
+            state.phase = 'no adapter';
+            return;
+        }
+        state.phase = 'device';
+        show();
+        const device = active = await adapter.requestDevice();
+        device.lost.then(event => {
+            state.lost = event.reason;
+            show();
+        });
+        device.onuncapturederror = event => {
+            state.errors.push(event.error.message);
+            show();
+        };
+        state.phase = 'compute';
+        show();
+        const module = device.createShaderModule({ code: `
+            @group(0) @binding(0) var<storage, read_write> values: array<u32>;
+            @compute @workgroup_size(16)
+            fn main(@builtin(global_invocation_id) i: vec3u) {
+                values[i.x] = 3u * values[i.x] + 1u;
+            }` });
+        const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+        const data = Uint32Array.from({length: 256}, (_, i) => i + 7);
+        const storage = device.createBuffer({ size: data.byteLength,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+        const read = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        device.queue.writeBuffer(storage, 0, data);
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
+            entries: [{ binding: 0, resource: { buffer: storage } }] }));
+        pass.dispatchWorkgroups(16);
+        pass.end();
+        encoder.copyBufferToBuffer(storage, 0, read, 0, data.byteLength);
+        device.queue.submit([encoder.finish()]);
+        await read.mapAsync(GPUMapMode.READ);
+        const mapped = new Uint32Array(read.getMappedRange());
+        check(data.every((v, i) => mapped[i] === 3 * v + 1), '256 compute results');
+        read.unmap();
+        storage.destroy();
+        read.destroy();
+        state.phase = 'validation';
+        show();
+        device.pushErrorScope('validation');
+        device.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.STORAGE });
+        check((await device.popErrorScope()) instanceof GPUValidationError, 'validation callback');
+        state.phase = 'canvas';
+        show();
+        const ctx = canvas.getContext('webgpu');
+        canvas.width = 320;
+        ctx.configure({ device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
+        const sample = document.createElement('canvas').getContext('2d');
+        const colors = [[1, 0, 0, 1], [0, 0, 1, 1], [0, 1, 0, 1]];
+        for (const [index, clearValue] of colors.entries()) {
+            if (index === 2)
+                canvas.width = 384;
+            const draw = device.createCommandEncoder();
+            const texture = ctx.getCurrentTexture();
+            check(texture === ctx.getCurrentTexture() && texture.width === canvas.width, 'texture ' + index);
+            draw.beginRenderPass({colorAttachments: [{view: texture.createView(), loadOp: 'clear',
+                storeOp: 'store', clearValue}]}).end();
+            device.queue.submit([draw.finish()]);
+            await device.queue.onSubmittedWorkDone();
+            await nextFrame();
+            await nextFrame();
+            sample.drawImage(canvas, 0, 0);
+            const pixel = sample.getImageData(70, 90, 1, 1).data;
+            state.pixel = Array.from(pixel);
+            check(pixel.every((v, i) => Math.abs(255 * clearValue[i] - v) < 3), 'presented color ' + index);
+        }
+        check(canvas.toDataURL().startsWith('data:image/png;base64,'), 'canvas snapshot');
+        state.phase = 'done';
+    } catch (error) {
+        state.errors.push(String(error));
+    } finally {
+        show();
+    }
+}
+document.querySelector('button').onclick = run;
+run();
+</script>

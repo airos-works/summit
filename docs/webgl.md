@@ -8,11 +8,13 @@ their "no WebGL" message.
 
 ## How it works
 
-WebGL now runs as it does in the GTK and WPE ports, on the GPU stack Summit
-already composites with:
+On the X399 workstation, WebGL uses the same graphics stack as the
+compositor. The two processes open their own displays.
 
 ```
 page (WebGL 1/2)
+  -> Web process records commands in WebKit's shared stream
+  -> GPUProcess decodes the stream (RemoteGraphicsContextGL)
   -> WebCore GraphicsContextGLANGLE (validation, the WebGL API)
   -> ANGLE, GL back-end on the system EGL  (Source/ThirdParty/ANGLE)
   -> libEGL.so.1 = the private Mesa 25.3 (glvnd, zink)
@@ -30,21 +32,58 @@ page (WebGL 1/2)
   `EGL_DEFAULT_DISPLAY`, so ANGLE's EGL back-end opens the same display as the
   compositor with `eglGetDisplay`, not `eglGetPlatformDisplay` (which hangs in
   zink with a surfaceless platform, see [workstation.md](workstation.md)).
-- **Frames.** Without GBM there is no buffer to share between processes, and
-  none is needed: WebGL runs in the web process (Summit has no GPU process),
-  and `GraphicsContextGLTextureMapperANGLE` renders into GL textures of a
-  context shared with the compositor's. Each frame is handed to the
-  coordinated compositor as a texture with a fence.
+- **Frames.** On air/OS the GPU process swaps the drawing buffer and
+  reads the completed surface into a read-only shared bitmap. The page's
+  compositor uploads it as a native image. The GL names and fences stay
+  in the process that created them. Main-thread WebGL can have one such
+  transfer in flight, with a repaint when the last frame arrives. A
+  resize, capture or subsequent frame first waits for the previous
+  transfer. A worker needs the frame immediately for its placeholder.
 - **Headers.** Haiku's libepoxy declares the Khronos types itself, which
   collided with ANGLE's headers; `GLContext.h` now declares the native window
   type without EGL headers when ANGLE's came first (only WebGL's own
   translation units).
-- **Hardware only.** WebGL exists where Summit composites with a GPU (the
-  workstation's launcher sets the private Mesa up). Without an EGL display the
-  web process makes no WebGL context and `getContext()` returns null, as the
-  page expects of a browser without WebGL; nothing asserts.
+- **EGL.** The workstation launcher sets up the private Mesa libraries.
+  QEMU can use llvmpipe. If either process cannot open an EGL display,
+  `getContext()` returns null.
 
 ## Checking it
+
+The air/OS build uses `ENABLE_GPU_PROCESS=ON`. The engine package must
+include the matching `GPUProcess` beside `WebProcess` and `NetworkProcess`.
+On x86-64 the GPU process handles WebGL by default. On ARM64 the
+in-process command thread (#405) remains the default because of the
+frame transfer cost measured below. Compare the two with
+`SUMMIT_GPU_PROCESS_WEBGL=1` (GPU process) and `SUMMIT_GPU_PROCESS_WEBGL=0`
+(command thread). Use `--testing` for this switch on installed copies.
+Hardened pages disable WebGL either way. Even when the GPU process
+executes page-supplied GL commands, TextureMapper and the page compositor
+still use the driver from the web process. See [Linux](linux.md#webgl-in-the-gpu-process-475)
+for the GBM path and [Android](android.md) for its WebGL thread.
+
+Use a separate test profile. For exact byte comparisons turn off
+fingerprinting protection for the test origin, since the protection adds
+noise to pixels returned to scripts. Serve the fixtures on localhost.
+
+```sh
+python3 -m http.server --bind 127.0.0.1 --directory tests/fixtures
+```
+
+* `webgl-process.html` checks resizing, orientation, copies, snapshots
+  and an offscreen worker. Expect 53 checks and no errors. The final
+  screen should show two pairs of red and green stripes. Repeat the
+  navigation to exercise cleanup of the old contexts while a new page
+  starts.
+* `webgl-packing.html` checks that presenting odd-width canvases leaves
+  pixel pack buffers and row settings intact. Expect 45 checks. The
+  three canvases have red, half-red and half-red tops over black and
+  solid blue bottoms.
+* `webgl-stream-capture.html` checks the video pixels from changing
+  canvases, including changes of size and opacity.
+* `webgl-recovery.html` should keep painting after terminating only the
+  test browser's GPU helper. Check for one lost/restored pair, a new
+  GPU process and the same web process and document. The button
+  simulates context loss within the process.
 
 `tools/bench/pages/webgl.html` makes WebGL 1 and 2 contexts, prints what
 renders them, draws a triangle and reads its pixels back, and times an
@@ -56,6 +95,41 @@ SUMMIT_BENCH_HOST=workstation python3 tools/bench/run-probe.py \
     --env SUMMIT_LIBRARY_PATH_PREFIX=/boot/home/summit-mesa/prefix-20260930/lib \
     --env __EGL_VENDOR_LIBRARY_FILENAMES=/boot/home/summit-mesa/prefix-20260930/data/glvnd/egl_vendor.d/50_mesa.json
 ```
+
+## Process comparison (16 December 2026, X399, GTX 1070)
+
+With the same engine, driver and 1024 × 1024 Aquarium canvas, both
+configurations reached the display's 60 fps limit. The cube rate is
+the median of four five-second runs. Each Aquarium rate is the
+median of ten readings one second apart after a five-second warm-up.
+
+| WebGL command execution | 400 cubes | 500 fish | 5,000 fish |
+| --- | ---: | ---: | ---: |
+| In the web process | 59.92 fps | 60 fps | 60 fps |
+| In the GPU process | 59.92 fps | 60 fps | 60 fps |
+
+Waiting synchronously for each shared bitmap had reduced the
+5,000-fish rate to 51 fps. Pipelining a single frame recovered that
+loss. These capped rates do not measure spare capacity. On the
+GPU-process path, 35 consecutive loads of the cube page passed both
+triangle checks in one web process. After killing the GPU helper,
+`webgl-recovery.html` restored the context and passed three more
+pixel checks in 1.33 s on X399 and 2.15 s in QEMU.
+
+### ROCK 5 ITX (Mali-G610)
+
+With the same test procedure, transferring a 1024 × 1024 bitmap
+between processes is still costly on this board.
+
+| WebGL command execution | 400 cubes | 500 fish | 5,000 fish |
+| --- | ---: | ---: | ---: |
+| In the web process | 59.86 fps | 60 fps | 38 fps |
+| In the GPU process | 59.56 fps | 40 fps | 19 fps |
+
+The GPU process passed the pixel, capture and repeated navigation
+tests, including restoration in 1.23 s after the helper exited.
+Reducing pixel conversions alone did not recover the lost performance.
+The compositor needs a way to import the completed surface directly.
 
 ## Verified (30 September–1 October 2026, X399, GTX 1070)
 

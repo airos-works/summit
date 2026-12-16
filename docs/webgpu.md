@@ -1,12 +1,13 @@
 # WebGPU on Dawn for Summit (summit#158)
 
-Status: spike that works end to end on the X399 (GTX 1070, Mesa NVK). See
-"Results" at the end.
+WebGPU remains opt-in on air/OS. Start Summit with `SUMMIT_WEBGPU=1`
+to use Dawn on a Vulkan adapter. Hardened mode keeps WebGPU disabled.
 
 ## Architecture
 
 ```
 navigator.gpu (WebCore/Modules/WebGPU/GPU*.cpp, the platform-neutral DOM layer)
+   |  RemoteGPUProxy -> WebKit stream -> RemoteGPU in GPUProcess
    |  WebCore::WebGPU::GPU / Adapter / Device / ... (Modules/WebGPU/InternalAPI)
    v
 Modules/WebGPU/Dawn/*  (new backend, USE(DAWN))           html/canvas/GPUCanvasContextDawn.cpp
@@ -79,20 +80,22 @@ Stubbed / not supported yet (each fails cleanly):
 
 ### Threading and event pumping
 
-Everything runs on the web process's main thread, like WebGL on this port (no
-GPU process). One `WGPUInstance` per web process, created lazily by
-`createDawnGPU()` (`WebGPUCreateDawn.cpp`) the first time a page touches
-`navigator.gpu`, with the `TimedWaitAny` instance feature.
+With `ENABLE_GPU_PROCESS`, `RemoteGPU` creates Dawn on its stream work
+queue. Each stream thread has its own `WGPUInstance` and callback counts.
+Pumping an instance can dispatch callbacks, so it must happen on the
+thread that owns the corresponding objects. The instance requests
+`TimedWaitAny` for canvas readback. In a build without the helper the
+web process uses one instance on the main thread.
 
 All asynchronous calls (requestAdapter/Device, mapAsync, onSubmittedWorkDone,
 create*PipelineAsync, popErrorScope, getCompilationInfo, device lost) use
 `WGPUCallbackMode_AllowProcessEvents`, so callbacks only run inside
-`wgpuInstanceProcessEvents()`. `DawnEventPump` keeps a main `RunLoop::Timer`
-that calls it every 1 ms while any callback is outstanding (counted by a
-`DawnPendingCallback` captured in each lambda) and every 100 ms while devices
-are alive (Dawn frees finished resources and notices device loss there); with
-neither it stops. Uncaptured errors arrive synchronously from Dawn calls and are
-forwarded with `callOnMainRunLoop`.
+`wgpuInstanceProcessEvents()`. The stream checks for events between
+batches. It wakes after 1 ms while callbacks are pending or 100 ms while
+only live devices remain. With neither, it sleeps until another command
+arrives. The in-process path uses a main run loop timer with the same
+intervals. Adapter and device requests can complete after dispatch has
+returned, so their replies travel outside the borrowed stream buffer.
 
 ### Presentation (`GPUCanvasContextDawn`, `PresentationContextImpl`, `CompositorIntegrationImpl`)
 
@@ -112,7 +115,9 @@ compositing layer's contents for display). `prepareForDisplay()`:
    `wgpuInstanceWaitAny` (1 s timeout) - i.e. a synchronous read-back -
    then rows are copied into a Skia raster image (BGRA, premultiplied; `rgba8unorm`
    is swizzled, `rgba16float` converted; alpha forced to 255 for `opaque`).
-2. The picture becomes the layer contents through
+2. The GPU process sends a read-only shared bitmap of the completed frame.
+   The web process checks its size and keeps the image for snapshots.
+   The picture becomes the layer contents through
    `GraphicsLayerContentsDisplayDelegateCoordinated` +
    `CoordinatedPlatformLayerBufferNativeImage` (the same buffer type the
    accelerated 2D canvas uses), which the compositor uploads to a GL texture.
@@ -138,13 +143,10 @@ x86_64 and arm64, so the common case is a plain row copy.
   the unified `Sources.txt`) and only they get Dawn's include directory
   (`set_source_files_properties(... INCLUDE_DIRECTORIES)`), so Dawn's
   `webgpu/webgpu.h` never meets WebKit's `<WebGPU/WebGPU.h>` or the InternalAPI's
-  `"WebGPU.h"`. `WebGPUCreateDawn.h` (no Dawn headers) is the entry point:
-  `Navigator::gpu()` calls `WebGPU::createDawnGPU()` directly under `USE(DAWN)`.
-  (The Cocoa route is `ChromeClient`/`GraphicsClient::createGPUForWebGPU()`,
-  which is `HAVE(WEBGPU_IMPLEMENTATION)`-only and declared in headers most of
-  WebCore includes; widening those guards is the cleaner long-term hook, at the
-  cost of rebuilding most of WebCore and WebKit. `OffscreenCanvas` now also
-  creates WebGPU contexts on the main thread under `USE(DAWN)`.)
+  `"WebGPU.h"`. `WebGPUCreateDawn.h` keeps Dawn headers out of WebKit.
+  `Navigator::gpu()` asks the Chrome client for a remote integration
+  when the helper is enabled. Main-thread `OffscreenCanvas` can also
+  create WebGPU contexts.
 - The Cocoa `Modules/WebGPU/Implementation` files stay in `Sources.txt` and
   compile to nothing (`HAVE(WEBGPU_IMPLEMENTATION)`).
 - libWebKit gets `NEEDED libwebgpu_dawn.so` (Dawn's SONAME); the engine's RPATH
@@ -163,12 +165,25 @@ whenever Dawn is in the deps prefix; the init cache turns `ENABLE_WEBGPU` on.
   the only dynamic symbols both export are libstdc++ template instantiations),
   and libWebKit is linked `-Bsymbolic`, so Dawn's exported abseil and its weak
   `AbslInternal*` hooks do not interpose on WebKit's copy or vice versa.
-- Runtime preference: off by default (#456, `docs/hardening.md`): pages would
-  drive the Vulkan driver from the web process, and upstream ships WebGPU only
-  on Apple platforms, behind its GPU process. `SUMMIT_WEBGPU=1` in Summit's
-  environment turns `WebGPUEnabled` on (`SummitWebPagePreferences.cpp`) when the
-  engine is built with WebGPU; `SUMMIT_PREF_OFF=webgpu` still wins, and hardened
-  mode turns it off in any case.
+- `SUMMIT_PREF_OFF=webgpu` overrides the opt-in (#456). For comparisons
+  with the in-process implementation use `SUMMIT_GPU_PROCESS_WEBGPU=0`
+  as well as `SUMMIT_WEBGPU=1`. Installed copies require `--testing` for
+  the process override.
+
+Serve `tests/fixtures/webgpu-process.html` from localhost or HTTPS.
+Check the compute results, validation callback and three canvas frames,
+including a resize. The final rectangle should be green. Terminate the
+GPU helper of this test instance. The page should receive `device.lost`.
+Choose **Run again** in the same document. The replacement device gets
+new compositor and presentation objects on its own connection. The
+original canvas should pass the same checks without a reload.
+
+On the X399, terminating the helper twice gave a loss reason of
+`unknown` each time. With the original web process and canvas, the
+test completed again in 0.92 and 0.95 seconds, including requesting a
+new device and checking the 256 compute results. After 20 more runs
+an explicit `device.destroy()` gave `destroyed`. QEMU with llvmpipe
+and no Vulkan adapter returned `null` from `requestAdapter()`.
 
 ## Packaging for airos-ci
 
@@ -191,15 +206,13 @@ Done (6 Nov 2026):
 - Synchronous read-back per frame: the main thread waits for the GPU each frame
   a canvas is drawn (a 1200x1200 frame is ~5.5 MB copied twice). Fine for
   samples, a bottleneck for heavy content and large canvases at 200% scale.
-- Dawn on Haiku is new: NVK only so far; radv/lavapipe/panvk untested. Device
-  loss and driver hangs have not been exercised.
-- Everything on the main thread: shader compilation (Tint + driver) blocks it for
-  synchronous pipeline creation, as it does in WebKit's Cocoa in-process mode.
+- A forced GPU process exit tests device loss and reconnection. Driver
+  hangs are a separate failure mode.
+- Synchronous pipeline creation still waits for shader compilation.
 - The DOM layer was only ever compiled for Cocoa (and the GPU-process proxies);
   GCC builds it now, but untested paths may still assume Cocoa behaviour.
-- Security: WebGPU runs in the (sandbox-less) web process with direct Vulkan
-  access, as WebGL does on this port; Dawn's validation is the only barrier
-  between page and driver (Chromium has a GPU process for this).
+- Moving the Dawn commands into the GPU process leaves compositor device
+  access in the web process. Neither process has an air/OS sandbox.
 - Memory: one texture allocation per canvas frame (no recycling yet).
 
 ## Next steps

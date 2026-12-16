@@ -1509,6 +1509,8 @@ compositor imports the finished buffers. Canvas capture reads the selected
 surface into a local GStreamer frame with straight alpha. Hardened mode
 still disables WebGL. Other displays retain the existing local path.
 Use `SUMMIT_PREF_OFF=UseGPUProcessForWebGL` to compare the two paths.
+On installed builds this override and `WEBKIT_WEBGL_DISABLE_GBM` require
+`--testing`. Other entries in `SUMMIT_PREF_OFF` keep their usual effect.
 
 The GPU helper follows the process pool’s sandbox setting. With bubblewrap
 it gets graphics nodes, the restricted system files and the web process

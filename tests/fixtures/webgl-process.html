@@ -1,0 +1,97 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL frame delivery</title>
+<style>
+  body { margin: 0; background: #048; color: white; font: 16px system-ui; }
+  canvas { display: block; }
+  pre { margin: 12px; }
+</style>
+<canvas width="160" height="120"></canvas>
+<canvas width="160" height="120"></canvas>
+<pre></pre>
+<script>
+// The final picture should be two pairs of red and green stripes, including
+// when no more draws follow the asynchronous delivery of the last frame.
+const statusText = document.querySelector('pre');
+const state = window.processResult = { checks: 0, errors: [], done: false };
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+function check(value, message) {
+    if (!value)
+        throw new Error(message);
+    ++state.checks;
+}
+
+async function animation(canvas, kind) {
+    const gl = canvas.getContext(kind, {alpha: false, antialias: false, preserveDrawingBuffer: true});
+    check(gl, kind);
+    const copy = document.createElement('canvas').getContext('2d');
+    const red = [255, 0, 0, 255];
+    const blue = [0, 0, 255, 255];
+    for (let i = 0; i < 32; ++i) {
+        await frame();
+        // Change size while a frame of the old size may still be pending.
+        canvas.width = i & 1 ? 161 : 160;
+        gl.disable(gl.SCISSOR_TEST);
+        gl.clearColor(0, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, 60, canvas.width, 60);
+        gl.clearColor(i % 2, 0, 1 - i % 2, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (i % 5 === 0 || i === 31) {
+            const expected = i & 1 ? red : blue;
+            copy.drawImage(canvas, 0, 0);
+            const top = copy.getImageData(120, 20, 1, 1).data;
+            const bottom = copy.getImageData(120, 95, 1, 1).data;
+            check(top.every((v, j) => v === expected[j]), kind + ' stale or flipped top at ' + i + ': ' + top);
+            check(bottom.join() === '0,255,0,255', kind + ' bottom at ' + i + ': ' + bottom);
+            check(gl.getError() === gl.NO_ERROR && !gl.isContextLost(), kind + ' error at ' + i);
+        }
+    }
+    await frame();
+    await frame();
+    check(canvas.toDataURL().startsWith('data:image/png;base64,'), kind + ' snapshot');
+}
+
+async function workerDraw() {
+    const url = URL.createObjectURL(new Blob([`
+        const gl = new OffscreenCanvas(64, 64).getContext('webgl2');
+        if (!gl)
+            postMessage('no context');
+        else {
+            gl.clearColor(0, 1, 0, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            const pixel = new Uint8Array(4);
+            gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+            postMessage([...pixel, gl.getError()].join());
+        }
+    `], {type: 'text/javascript'}));
+    const worker = new Worker(url);
+    let timer;
+    try {
+        const value = await new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('worker timeout')), 15000);
+            worker.onmessage = event => resolve(event.data);
+            worker.onerror = event => reject(new Error(event.message));
+        });
+        check(value === '0,255,0,255,0', 'worker returned ' + value);
+    } finally {
+        clearTimeout(timer);
+        worker.terminate();
+        URL.revokeObjectURL(url);
+    }
+}
+
+(async () => {
+    const [first, second] = document.querySelectorAll('canvas');
+    // Let both canvases finish even when worker WebGL is unavailable.
+    const results = await Promise.allSettled([animation(first, 'webgl'), animation(second, 'webgl2'), workerDraw()]);
+    for (const result of results) {
+        if (result.status === 'rejected')
+            state.errors.push(String(result.reason));
+    }
+    state.done = true;
+    statusText.textContent = JSON.stringify(state, null, 2);
+})();
+</script>

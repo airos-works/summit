@@ -14,6 +14,7 @@ constexpr std::string_view kSwitches[] = {
     "SUMMIT_PASSKEY_FINGERPRINT", "SUMMIT_INSECURE_MEDIA_CAPTURE", "SUMMIT_WEBRTC_MDNS",
     "SUMMIT_XPI_SIGNATURE_CACHE", "WEBKIT_TLS_CAFILE_PEM", "CURL_COOKIE_JAR_PATH", "SUMMIT_KEYRING_SUFFIX",
     "SUMMIT_CT_LOG_LIST", "SUMMIT_LNA_PUBLIC_FOR_TESTING",
+    "SUMMIT_GPU_PROCESS_WEBGL", "SUMMIT_GPU_PROCESS_WEBGPU", "WEBKIT_WEBGL_DISABLE_GBM",
     // Other servers and binaries.
     "SUMMIT_UPDATE_API", "SUMMIT_UPDATE_INSTALLED", "SUMMIT_UPDATE_HAIKU_VERSION", "SUMMIT_UPDATE_DRY_RUN",
     "SUMMIT_TOR_DIR", "SUMMIT_TOR", "SUMMIT_IDENTITY_OAUTH_ENDPOINT", "SUMMIT_EXTENSION_DEVELOPER_MODE",
@@ -56,12 +57,25 @@ std::vector<std::string> GateEnvironment(bool releaseInstall, bool testingFlag, 
 {
     if (!releaseInstall || !environment) return {};
     std::vector<std::string> found;
+    std::string otherPreferences;
     for (char** entry = environment; *entry; ++entry) {
         std::string_view text(*entry);
         const auto equals = text.find('=');
         if (equals == std::string_view::npos || !equals) continue;
         const std::string name(text.substr(0, equals));
-        if (!IsTestingSwitch(name)) continue;
+        if (name == "SUMMIT_PREF_OFF") {
+            // Only gate the comparison that moves WebGL back into the web
+            // process. Keep independent opt-outs, including webgpu.
+            std::string list = "," + std::string(text.substr(equals + 1)) + ",";
+            constexpr std::string_view item = ",UseGPUProcessForWebGL,";
+            size_t position = list.find(item);
+            if (position == std::string::npos) continue;
+            do {
+                list.erase(position, item.size() - 1);
+                position = list.find(item, position);
+            } while (position != std::string::npos);
+            if (list.size() > 2) otherPreferences = list.substr(1, list.size() - 2);
+        } else if (!IsTestingSwitch(name)) continue;
         // The engine's own helpers beside the binary are no other binaries.
         if (name == "WEBKIT_EXEC_PATH" && Inside(std::string(text.substr(equals + 1)), ownFolder)) continue;
         found.push_back(name);
@@ -72,6 +86,7 @@ std::vector<std::string> GateEnvironment(bool releaseInstall, bool testingFlag, 
     }
     // unsetenv changes environ: collected first.
     for (const auto& name : found) unsetenv(name.c_str());
+    if (!otherPreferences.empty()) setenv("SUMMIT_PREF_OFF", otherPreferences.c_str(), 1);
     gIgnored = found;
     return {};
 }

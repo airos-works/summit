@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL display buffer and pixel pack state</title>
+<style>
+  body { margin: 0; background: black; color: white; font: 16px system-ui; }
+  canvas { display: block; }
+</style>
+<canvas width="117" height="101"></canvas>
+<canvas width="117" height="101"></canvas>
+<canvas width="117" height="101"></canvas>
+<pre></pre>
+<script>
+// The upper half of each canvas is red (255, then 128 and 128 over
+// black). The lower half must be solid blue. The WebGL service has to
+// present these odd-width surfaces without disturbing the page's PBO.
+const state = window.packResult = { checks: 0, errors: [], done: false };
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+async function draw(canvas, alpha, premultipliedAlpha) {
+    const gl = canvas.getContext('webgl2', {alpha, premultipliedAlpha, antialias: false});
+    if (!gl)
+        throw new Error('No WebGL 2 context');
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, 1024, gl.STREAM_READ);
+    gl.pixelStorei(gl.PACK_ALIGNMENT, 8);
+    gl.pixelStorei(gl.PACK_ROW_LENGTH, 29);
+    for (let i = 0; i < 15; ++i) {
+        gl.disable(gl.SCISSOR_TEST);
+        gl.clearColor(0, 0, 1, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, 51, 117, 50);
+        gl.clearColor(alpha && premultipliedAlpha ? 0.5 : 1, 0, 0, 0.5);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        await frame();
+        if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()
+            || gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) !== buffer
+            || gl.getParameter(gl.PACK_ALIGNMENT) !== 8 || gl.getParameter(gl.PACK_ROW_LENGTH) !== 29)
+            throw new Error('Pixel pack state changed at frame ' + i);
+        ++state.checks;
+    }
+}
+
+(async () => {
+    const [opaque, premultiplied, straight] = document.querySelectorAll('canvas');
+    const results = await Promise.allSettled([
+        draw(opaque, false, false), draw(premultiplied, true, true), draw(straight, true, false)
+    ]);
+    for (const result of results) {
+        if (result.status === 'rejected')
+            state.errors.push(String(result.reason));
+    }
+    state.done = true;
+    document.querySelector('pre').textContent = JSON.stringify(state, null, 2);
+})();
+</script>

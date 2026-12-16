@@ -10820,10 +10820,10 @@ index 0000000000000000000000000000000000000000..aff21c3624b7321b771f8930b2b2fd80
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnInstance.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnInstance.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8af8421894a541c4161036957a48e63f0d3cb2ca
+index 0000000000000000000000000000000000000000..40c466933b4d7f2b7264204c9df4b52f6712c10e
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnInstance.cpp
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,251 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -10856,6 +10856,9 @@ index 0000000000000000000000000000000000000000..8af8421894a541c4161036957a48e63f
 +
 +#include "DawnAdapter.h"
 +#include "DawnConversions.h"
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++#include "WebGPUCreateDawn.h"
++#endif
 +#include <wtf/MainThread.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
@@ -10865,6 +10868,14 @@ index 0000000000000000000000000000000000000000..8af8421894a541c4161036957a48e63f
 +
 +static RefPtr<Instance>& processInstanceStorage()
 +{
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    // Each WebGPU stream runs on its own thread. Dawn routes callbacks to
++    // whoever pumps the instance, so streams must never share one.
++    if (!isMainThread()) {
++        static thread_local RefPtr<Instance> streamInstance;
++        return streamInstance;
++    }
++#endif
 +    static NeverDestroyed<RefPtr<Instance>> instance;
 +    return instance;
 +}
@@ -10879,8 +10890,13 @@ index 0000000000000000000000000000000000000000..8af8421894a541c4161036957a48e63f
 +// while any is outstanding a main run loop timer calls it every millisecond. While devices are
 +// alive it still runs every 100 ms, for the work Dawn does on its own: freeing what the GPU has
 +// finished with, and noticing a lost device.
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++static thread_local unsigned s_pendingCallbacks;
++static thread_local unsigned s_liveDevices;
++#else
 +static unsigned s_pendingCallbacks;
 +static unsigned s_liveDevices;
++#endif
 +
 +static void updatePumpTimer();
 +
@@ -10895,13 +10911,22 @@ index 0000000000000000000000000000000000000000..8af8421894a541c4161036957a48e63f
 +
 +static Seconds s_pumpInterval;
 +
++static Seconds pumpInterval()
++{
++    if (s_pendingCallbacks)
++        return 1_ms;
++    if (s_liveDevices)
++        return 100_ms;
++    return { };
++}
++
 +static void updatePumpTimer()
 +{
-+    Seconds interval;
-+    if (s_pendingCallbacks)
-+        interval = 1_ms;
-+    else if (s_liveDevices)
-+        interval = 100_ms;
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    if (!isMainThread())
++        return;
++#endif
++    Seconds interval = pumpInterval();
 +    auto& timer = pumpTimer();
 +    if (!interval) {
 +        if (timer.isActive())
@@ -10917,14 +10942,18 @@ index 0000000000000000000000000000000000000000..8af8421894a541c4161036957a48e63f
 +
 +void DawnEventPump::willWaitForCallback()
 +{
++#if !(USE(SUMMIT) && ENABLE(GPU_PROCESS))
 +    ASSERT(isMainThread());
++#endif
 +    ++s_pendingCallbacks;
 +    updatePumpTimer();
 +}
 +
 +void DawnEventPump::didReceiveCallback()
 +{
++#if !(USE(SUMMIT) && ENABLE(GPU_PROCESS))
 +    ASSERT(isMainThread());
++#endif
 +    ASSERT(s_pendingCallbacks);
 +    if (s_pendingCallbacks)
 +        --s_pendingCallbacks;
@@ -10950,7 +10979,11 @@ index 0000000000000000000000000000000000000000..8af8421894a541c4161036957a48e63f
 +
 +void DawnEventPump::processEvents()
 +{
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    static thread_local bool processing;
++#else
 +    static bool processing;
++#endif
 +    if (processing)
 +        return;
 +    if (auto instance = processDawnInstance()) {
@@ -10964,7 +10997,9 @@ index 0000000000000000000000000000000000000000..8af8421894a541c4161036957a48e63f
 +
 +RefPtr<Instance> Instance::processInstance()
 +{
++#if !(USE(SUMMIT) && ENABLE(GPU_PROCESS))
 +    ASSERT(isMainThread());
++#endif
 +    auto& instance = processInstanceStorage();
 +    if (!instance) {
 +        // TimedWaitAny lets the canvas wait for its read-back copy (PresentationContext).
@@ -11029,10 +11064,20 @@ index 0000000000000000000000000000000000000000..8af8421894a541c4161036957a48e63f
 +
 +} // namespace WebGPU::Dawn
 +
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++Seconds WebCore::processDawnEvents()
++{
++    ASSERT(!isMainThread());
++    if (::WebGPU::Dawn::pumpInterval())
++        ::WebGPU::Dawn::DawnEventPump::processEvents();
++    return ::WebGPU::Dawn::pumpInterval();
++}
++#endif
++
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnInstance.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnInstance.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e30b1cc266a97f9a508f45293e3026ff2746a7c3
+index 0000000000000000000000000000000000000000..373ba12493822b77d32011955325a0dc73aa2a1a
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnInstance.h
 @@ -0,0 +1,66 @@
@@ -11072,7 +11117,7 @@ index 0000000000000000000000000000000000000000..e30b1cc266a97f9a508f45293e3026ff
 +
 +namespace WebGPU::Dawn {
 +
-+// The Dawn instance of the web process, which every WebCore::WebGPUIntegrationDawn shares.
++// Dawn integrations on one thread share a single instance.
 +class Instance final : public WebGPU::Instance {
 +    WTF_MAKE_TZONE_ALLOCATED(Instance);
 +public:
@@ -13438,10 +13483,10 @@ index 0000000000000000000000000000000000000000..4865cff0b2d164833acdbacf2fc5fc27
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/WebGPUCreateDawn.h b/Source/WebCore/Modules/WebGPU/Dawn/WebGPUCreateDawn.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e029f0379158da896ed7572622a90236174d9008
+index 0000000000000000000000000000000000000000..633a7e24d6da19404f3b29989ecd5a4b47e8cb33
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/WebGPUCreateDawn.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,50 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -13469,30 +13514,35 @@ index 0000000000000000000000000000000000000000..e029f0379158da896ed7572622a90236
 +
 +#pragma once
 +
-+// WebGPU on Google Dawn (Vulkan), in the web process. Unlike the rest of the backend in this
++// WebGPU on Google Dawn (Vulkan). Unlike the rest of the backend in this
 +// directory, this header includes no Dawn header, so WebKit can include it.
 +
 +#if USE(DAWN)
 +
 +#include <wtf/RefPtr.h>
++#include <wtf/Seconds.h>
 +
 +namespace WebCore {
 +
 +class WebGPUIntegration;
 +
-+// The process's Dawn instance (created on first use) as a WebGPUIntegration, or nullptr when Dawn
-+// cannot make an instance. Main thread only.
++// The main thread or the current GPU stream's instance, created on first use.
 +WEBCORE_EXPORT RefPtr<WebGPUIntegration> createDawnGPU();
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++// Deliver completions on the owning stream and return its next wake-up
++// interval. Zero lets the stream sleep until another command arrives.
++WEBCORE_EXPORT Seconds processDawnEvents();
++#endif
 +
 +} // namespace WebCore
 +
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/WebGPUIntegrationDawn.cpp b/Source/WebCore/Modules/WebGPU/Dawn/WebGPUIntegrationDawn.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3448c5da78e125bedc7729df841ea8a40211c790
+index 0000000000000000000000000000000000000000..5a9ba6d9c1c61a39b76fb47945b882399fed47db
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/WebGPUIntegrationDawn.cpp
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,107 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -13588,7 +13638,9 @@ index 0000000000000000000000000000000000000000..3448c5da78e125bedc7729df841ea8a4
 +
 +RefPtr<WebGPUIntegration> createDawnGPU()
 +{
++#if !(USE(SUMMIT) && ENABLE(GPU_PROCESS))
 +    ASSERT(isMainThread());
++#endif
 +    RefPtr instance = ::WebGPU::Dawn::Instance::processInstance();
 +    if (!instance)
 +        return nullptr;
@@ -27440,10 +27492,10 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index 16a88804a1baa39ccdd9fc2870b6e2524d941298..bbd073cd54c32189bbc0bc63deb4c8f59ab8811b 100644
+index 16a88804a1baa39ccdd9fc2870b6e2524d941298..5791717f1328ac59ea5fb78e22114da53895643f 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
-@@ -1,52 +1,456 @@
+@@ -1,52 +1,457 @@
 +include(platform/Haiku.cmake)
  include(platform/ImageDecoders.cmake)
  include(platform/OpenSSL.cmake)
@@ -27679,6 +27731,7 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..bbd073cd54c32189bbc0bc63deb4c8f5
 +# Source/WebGPU/WebGPUCpp.h) is the only code that includes Dawn's headers, so
 +# only its files get Dawn's include directory.
 +if (USE_DAWN)
++    list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS Modules/WebGPU/Dawn/WebGPUCreateDawn.h)
 +    set(WebCore_DAWN_SOURCES
 +        Modules/WebGPU/Dawn/DawnAdapter.cpp
 +        Modules/WebGPU/Dawn/DawnBuffer.cpp
@@ -27906,7 +27959,7 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..bbd073cd54c32189bbc0bc63deb4c8f5
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -61,6 +465,247 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -61,6 +466,247 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -39059,10 +39112,10 @@ index 5bbea5ddd0e1386bdcf3d925b8d5ab04c24b788f..63b2294b056af403665509c1b66f7a5c
      return nullptr;
 diff --git a/Source/WebCore/html/canvas/GPUCanvasContextDawn.cpp b/Source/WebCore/html/canvas/GPUCanvasContextDawn.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..415b799a17efa79c554f4f4aaf7978cc7f459c02
+index 0000000000000000000000000000000000000000..6f1087da4a4a5ac944b71c94462244fafcfa6ed0
 --- /dev/null
 +++ b/Source/WebCore/html/canvas/GPUCanvasContextDawn.cpp
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,340 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -39128,7 +39181,11 @@ index 0000000000000000000000000000000000000000..415b799a17efa79c554f4f4aaf7978cc
 +    RefPtr presentationContext = GPU::createPresentationContext(backing, GPUPresentationContextDescriptor { *compositorIntegration });
 +    if (!presentationContext)
 +        return nullptr;
-+    return std::unique_ptr<GPUCanvasContextDawn>(new GPUCanvasContextDawn(canvas, compositorIntegration.releaseNonNull(), presentationContext.releaseNonNull()));
++    auto context = std::unique_ptr<GPUCanvasContextDawn>(new GPUCanvasContextDawn(canvas, compositorIntegration.releaseNonNull(), presentationContext.releaseNonNull()));
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    context->m_integration = WTF::move(backing);
++#endif
++    return context;
 +}
 +
 +GPUCanvasContextDawn::GPUCanvasContextDawn(CanvasBase& canvas, Ref<GPUCompositorIntegration>&& compositorIntegration, Ref<GPUPresentationContext>&& presentationContext)
@@ -39203,6 +39260,23 @@ index 0000000000000000000000000000000000000000..415b799a17efa79c554f4f4aaf7978cc
 +
 +    if (!isSupportedContextFormat(configuration.format))
 +        return Exception { ExceptionCode::TypeError, "GPUCanvasContext.configure: Unsupported context format."_s };
++
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    // Like GPUCanvasContextCocoa, reconnect a surviving canvas when a
++    // replacement device belongs to a new GPU process. Handles from the
++    // previous connection cannot be used on the new device's queue.
++    Ref integration = protect(configuration.device)->integration();
++    if (integration.ptr() != m_integration.get()) {
++        RefPtr compositor = GPU::createCompositorIntegration(integration);
++        RefPtr presentation = compositor ? GPU::createPresentationContext(integration, GPUPresentationContextDescriptor { *compositor }) : nullptr;
++        if (!presentation)
++            return Exception { ExceptionCode::InvalidStateError, "GPUCanvasContext.configure: Unable to configure."_s };
++        m_integration = WTF::move(integration);
++        m_compositorIntegration = compositor.releaseNonNull();
++        m_presentationContext = presentation.releaseNonNull();
++        m_frameIndex = 0;
++    }
++#endif
 +
 +    // No HDR: the frame is read back as 8-bit sRGB.
 +    configuration.toneMapping.mode = GPUCanvasToneMappingMode::Standard;
@@ -39384,10 +39458,10 @@ index 0000000000000000000000000000000000000000..415b799a17efa79c554f4f4aaf7978cc
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/html/canvas/GPUCanvasContextDawn.h b/Source/WebCore/html/canvas/GPUCanvasContextDawn.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6da4f4a6646930ee60f737661f5a7eb3d92f3a4f
+index 0000000000000000000000000000000000000000..1d295dc81e6a9372f7e38c226e6676c62c191bbd
 --- /dev/null
 +++ b/Source/WebCore/html/canvas/GPUCanvasContextDawn.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,118 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -39488,8 +39562,14 @@ index 0000000000000000000000000000000000000000..6da4f4a6646930ee60f737661f5a7eb3
 +    std::optional<Configuration> m_configuration;
 +
 +    const Ref<GraphicsLayerContentsDisplayDelegate> m_layerContentsDisplayDelegate;
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    RefPtr<WebGPUIntegration> m_integration;
++    Ref<GPUCompositorIntegration> m_compositorIntegration;
++    Ref<GPUPresentationContext> m_presentationContext;
++#else
 +    const Ref<GPUCompositorIntegration> m_compositorIntegration;
 +    const Ref<GPUPresentationContext> m_presentationContext;
++#endif
 +    RefPtr<GPUTexture> m_currentTexture;
 +    GPUIntegerCoordinate m_width { 0 };
 +    GPUIntegerCoordinate m_height { 0 };
@@ -43711,8 +43791,36 @@ index f8db66517e3e390345416b43760e1e59a694c934..f2dd86babedb8d048808a24a980e8995
          while (auto request = protectedRequestQueue->dequeue()) {
              TraceScope tracingScope(AsyncImageDecodeStart, AsyncImageDecodeEnd);
  
+diff --git a/Source/WebCore/page/ChromeClient.cpp b/Source/WebCore/page/ChromeClient.cpp
+index 8bf8d808ad5b3ed5d21919f0cbf624e3b9a501e0..8801c0f5ace1ea3a31dae9ae56dfd9fbae5ce87d 100644
+--- a/Source/WebCore/page/ChromeClient.cpp
++++ b/Source/WebCore/page/ChromeClient.cpp
+@@ -45,6 +45,9 @@
+ #if ENABLE(WEBGL)
+ #include "GraphicsContextGL.h"
+ #endif
++#if USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS)
++#include "WebGPU.h"
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -52,6 +55,13 @@ ChromeClient::ChromeClient() = default;
+ 
+ ChromeClient::~ChromeClient() = default;
+ 
++#if USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS)
++RefPtr<WebGPUIntegration> ChromeClient::createGPUForWebGPU() const
++{
++    return nullptr;
++}
++#endif
++
+ void ChromeClient::transcodeChosenFiles(Vector<String>&& transcodingPaths, String&& destinationUTI, String&& destinationExtension, CompletionHandler<void(Vector<String>&&)>&& completion)
+ {
+ #if PLATFORM(MAC)
 diff --git a/Source/WebCore/page/ChromeClient.h b/Source/WebCore/page/ChromeClient.h
-index d3074e429de86bdbcb5c3ca31b2c96986e8fb512..0db5fa7783dd1385a6d5cc60a748047d76be5e04 100644
+index d3074e429de86bdbcb5c3ca31b2c96986e8fb512..a391007cfb6b4b5510490304ec27f40a4f46212f 100644
 --- a/Source/WebCore/page/ChromeClient.h
 +++ b/Source/WebCore/page/ChromeClient.h
 @@ -456,6 +456,17 @@ public:
@@ -43733,7 +43841,16 @@ index d3074e429de86bdbcb5c3ca31b2c96986e8fb512..0db5fa7783dd1385a6d5cc60a748047d
      virtual void showShareSheet(ShareDataWithParsedURL&&, CompletionHandler<void(bool)>&& callback) { callback(false); }
      virtual void showContactPicker(ContactsRequestData&&, CompletionHandler<void(std::optional<Vector<ContactInfo>>&&)>&& callback) { callback(std::nullopt); }
  
-@@ -542,6 +553,12 @@ public:
+@@ -520,6 +531,8 @@ public:
+ #endif
+ #if HAVE(WEBGPU_IMPLEMENTATION)
+     virtual RefPtr<WebGPUIntegration> createGPUForWebGPU() const { return nullptr; }
++#elif USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS)
++    WEBCORE_EXPORT virtual RefPtr<WebGPUIntegration> createGPUForWebGPU() const;
+ #endif
+     virtual RefPtr<ShapeDetection::BarcodeDetector> createBarcodeDetector(const ShapeDetection::BarcodeDetectorOptions&) const;
+     virtual void getBarcodeDetectorSupportedFormats(CompletionHandler<void(Vector<ShapeDetection::BarcodeFormat>&&)>&&) const;
+@@ -542,6 +555,12 @@ public:
      virtual bool scheduleRenderingUpdate() { return false; }
      virtual void renderingUpdateFramesPerSecondChanged() { }
      virtual void syncLocalFrameInfoToRemote() { }
@@ -43746,7 +43863,7 @@ index d3074e429de86bdbcb5c3ca31b2c96986e8fb512..0db5fa7783dd1385a6d5cc60a748047d
  
      virtual unsigned remoteImagesCountForTesting() const { return 0; }
  
-@@ -650,6 +667,12 @@ public:
+@@ -650,6 +669,12 @@ public:
      virtual void postAccessibilityNotification(AccessibilityObject&, AXNotification) = 0;
      virtual void postAccessibilityNodeTextChangeNotification(AccessibilityObject*, AXTextChange, unsigned, const String&) = 0;
      virtual void postAccessibilityFrameLoadingEventNotification(AccessibilityObject*, AXLoadingEvent) = 0;
@@ -45171,7 +45288,7 @@ index 8a2465ea4b52d68a791287e403c14d2b6328b15a..6c56dff996ed7a3e3abeaef3f577fa48
  
  void LocalFrameViewLayoutContext::runOrScheduleAsynchronousTasks(bool canDeferUpdateLayerPositions)
 diff --git a/Source/WebCore/page/Navigator.cpp b/Source/WebCore/page/Navigator.cpp
-index 8abdd8e8786b242aab7e48c93ff7fda25d31898d..1f5f801617022d3b80faaa9ff181c113b2ded290 100644
+index 8abdd8e8786b242aab7e48c93ff7fda25d31898d..35bad9693b584b5c0c246ba55f021fdb43eb6897 100644
 --- a/Source/WebCore/page/Navigator.cpp
 +++ b/Source/WebCore/page/Navigator.cpp
 @@ -23,8 +23,22 @@
@@ -45197,7 +45314,18 @@ index 8abdd8e8786b242aab7e48c93ff7fda25d31898d..1f5f801617022d3b80faaa9ff181c113
  #include "CookieJar.h"
  #include "DOMMimeType.h"
  #include "DOMMimeTypeArray.h"
-@@ -66,6 +80,29 @@
+@@ -57,6 +71,10 @@
+ #include "UserAgentStringParser.h"
+ #include "inspector/InspectorInstrumentation.h"
+ #include <JavaScriptCore/ConsoleTypes.h>
++#if USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS)
++#include <cstdlib>
++#include <cstring>
++#endif
+ #include <optional>
+ #include <wtf/Borrow.h>
+ #include <wtf/Language.h>
+@@ -66,6 +84,29 @@
  #include <wtf/WeakPtr.h>
  
  namespace WebCore {
@@ -45227,7 +45355,7 @@ index 8abdd8e8786b242aab7e48c93ff7fda25d31898d..1f5f801617022d3b80faaa9ff181c113
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(Navigator);
  
-@@ -131,6 +168,52 @@ bool Navigator::onLine() const
+@@ -131,6 +172,52 @@ bool Navigator::onLine() const
      return platformStrategies()->loaderStrategy()->isOnLine();
  }
  
@@ -45280,7 +45408,7 @@ index 8abdd8e8786b242aab7e48c93ff7fda25d31898d..1f5f801617022d3b80faaa9ff181c113
  static std::optional<URL> shareableURLForShareData(ScriptExecutionContext& context, const ShareData& data)
  {
      if (data.url.isNull())
-@@ -372,7 +455,7 @@ bool Navigator::standalone() const
+@@ -372,7 +459,7 @@ bool Navigator::standalone() const
  
  #endif
  
@@ -45289,13 +45417,20 @@ index 8abdd8e8786b242aab7e48c93ff7fda25d31898d..1f5f801617022d3b80faaa9ff181c113
  // Used both for the first backing of navigator.gpu and for each one that replaces a lost backing.
  static RefPtr<WebGPUIntegration> createGPUForWebGPU(LocalFrame& frame)
  {
-@@ -381,13 +464,19 @@ static RefPtr<WebGPUIntegration> createGPUForWebGPU(LocalFrame& frame)
+@@ -381,13 +468,26 @@ static RefPtr<WebGPUIntegration> createGPUForWebGPU(LocalFrame& frame)
      RefPtr page = frame.page();
      if (!page)
          return nullptr;
 +#if USE(DAWN)
-+    // WebGPU on Dawn runs in the web process (as WebGL does on this port), on the main
-+    // thread's Dawn instance (Modules/WebGPU/Dawn).
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    // Keep one route for the whole integration, including replacement
++    // devices after a GPU process exit.
++    const char* remote = std::getenv("SUMMIT_GPU_PROCESS_WEBGPU");
++    if (!remote || std::strcmp(remote, "0"))
++        return page->chrome().client().createGPUForWebGPU();
++#endif
++    // For builds without the helper and explicit comparisons, use the
++    // main thread's Dawn instance (Modules/WebGPU/Dawn).
 +    return createDawnGPU();
 +#else
      return page->chrome().createGPUForWebGPU();
@@ -45310,7 +45445,7 @@ index 8abdd8e8786b242aab7e48c93ff7fda25d31898d..1f5f801617022d3b80faaa9ff181c113
      if (!m_gpuForWebGPU) {
          RefPtr frame = this->frame();
          if (!frame)
-@@ -402,6 +491,11 @@ GPU* Navigator::gpu()
+@@ -402,6 +502,11 @@ GPU* Navigator::gpu()
                  return nullptr;
              return createGPUForWebGPU(*frame);
          }));
@@ -48410,16 +48545,23 @@ index 0000000000000000000000000000000000000000..0f65a5e658ad0d8d150edf7bf5bc64df
 +
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/CoordinatedGraphics.cmake b/Source/WebCore/platform/CoordinatedGraphics.cmake
-index 3fcebfac332695024b9f3f078e6d8bc2e5478acd..2d8c0c93132cb3a507e8ece42305b9e75d29d7bf 100644
+index 3fcebfac332695024b9f3f078e6d8bc2e5478acd..9e6ca5d6882019c2d3330db582de9a4addf9d87a 100644
 --- a/Source/WebCore/platform/CoordinatedGraphics.cmake
 +++ b/Source/WebCore/platform/CoordinatedGraphics.cmake
-@@ -49,6 +49,7 @@ if (USE_TEXTURE_MAPPER)
+@@ -49,12 +49,14 @@ if (USE_TEXTURE_MAPPER)
          platform/graphics/texmap/coordinated/CoordinatedImageBackingStoreTextureMapper.cpp
          platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferNativeImage.cpp
          platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferRGB.cpp
 +        platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp
          platform/graphics/texmap/coordinated/CoordinatedPlatformLayerTextureMapper.cpp
      )
+ 
+     list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+         platform/graphics/texmap/coordinated/CoordinatedBackingStore.h
+         platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.h
++        platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferNativeImage.h
+     )
+ endif ()
  
 diff --git a/Source/WebCore/platform/Curl.cmake b/Source/WebCore/platform/Curl.cmake
 index 6f41d983e804e857f5a4359c695301cc7f4b39bc..457d02843f029f59294e2b736370a743dc804cd0 100644
@@ -58992,6 +59134,35 @@ index 67957174fa6d93679d94f7ea8cc7bc48eef853b0..0ecbee097545797eb226e5242295ba39
  
      // Keep the worker pool as last member to ensure it's destroyed first.
      const Ref<WorkerPool> m_paintingWorkerPool;
+diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
+index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..0e40c874b87e6d09a2535a85a418fc94d523144f 100644
+--- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
++++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
+@@ -32,6 +32,9 @@
+ #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
+ #include "PixelBuffer.h"
+ #include "PlatformDisplay.h"
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++#include <wtf/RuntimeApplicationChecks.h>
++#endif
+ 
+ #if USE(TEXTURE_MAPPER)
+ #include "CoordinatedPlatformLayerBufferRGB.h"
+@@ -217,6 +220,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+ 
+     attachDrawingBufferTexture();
+ 
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++    // RemoteGraphicsContextGL reads the display buffer synchronously into
++    // a bitmap. There is no local layer to consume a texture or its fence.
++    // Leaving that fence on the delegate would destroy it after EGL teardown.
++    if (isInGPUProcess())
++        return;
++#endif
++
+     auto& displayBuffer = this->displayBuffer();
+     if (!displayBuffer)
+         return;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp
 index 7d7b76f0d050f9fcda2d11f09f428e5f707d6947..6af3246e5f3e87fb7e073856028e60d7fd725fc0 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp
@@ -141157,6 +141328,321 @@ index 99831959033fd74f8c80aa4d3166d7e1d95d4f7c..fafdacdec23efa8aee7b40ae59e63e5b
          case CaptureDevice::DeviceType::SystemAudio:
          case CaptureDevice::DeviceType::Unknown:
          case CaptureDevice::DeviceType::Speaker:
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
+index c5a475cb244291f5344ac5538621962a9069b1d5..cc267e403fe60c72ea8fd790a2ba60ae697d4dc0 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
++++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
+@@ -39,6 +39,10 @@
+ #include <WebCore/NativeImage.h>
+ #include <WebCore/NotImplemented.h>
+ #include <WebCore/TypedArrayPixelBuffer.h>
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++#include <WebCore/GraphicsContextGLCoordinated.h>
++#include <WebCore/PlatformDisplay.h>
++#endif
+ #include <wtf/MainThread.h>
+ #include <wtf/NeverDestroyed.h>
+ 
+@@ -78,7 +82,9 @@ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton(
+ #if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
+ Ref<RemoteGraphicsContextGL> RemoteGraphicsContextGL::create(GPUConnectionToWebProcess& gpuConnectionToWebProcess, GraphicsContextGLAttributes&& attributes, RemoteGraphicsContextGLIdentifier graphicsContextGLIdentifier, RemoteRenderingBackend& renderingBackend, Ref<IPC::StreamServerConnection>&& streamConnection)
+ {
++#if !(USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER))
+     ASSERT_NOT_REACHED();
++#endif
+     auto instance = adoptRef(*new RemoteGraphicsContextGL(gpuConnectionToWebProcess, graphicsContextGLIdentifier, renderingBackend, WTF::move(streamConnection)));
+     instance->initialize(WTF::move(attributes));
+     return instance;
+@@ -131,7 +137,12 @@ void RemoteGraphicsContextGL::stopListeningForIPC(Ref<RemoteGraphicsContextGL>&&
+ void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttributes&& attributes)
+ {
+     assertIsCurrent(workQueue());
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++    if (PlatformDisplay::sharedDisplayIfExists())
++        m_context = GraphicsContextGLCoordinated::create(WTF::move(attributes));
++#else
+     platformWorkQueueInitialize(WTF::move(attributes));
++#endif
+     m_connection->open(*this, m_workQueue);
+     if (RefPtr context = m_context) {
+         context->setClient(this);
+@@ -244,7 +255,23 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
+         forceContextLost();
+ }
+ 
+-#if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++void RemoteGraphicsContextGL::prepareForDisplay(CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&)>&& completionHandler)
++{
++    assertIsCurrent(workQueue());
++    // EGL textures cannot be shared across teams on Haiku. Publish an
++    // immutable snapshot of the presented surface, including for a context
++    // whose drawing buffer is discarded on presentation.
++    Ref context = *m_context;
++    context->prepareForDisplay();
++    RefPtr image = context->copyNativeImage(GraphicsContextGL::SurfaceBuffer::DisplayBuffer);
++    if (image) {
++        if (RefPtr bitmap = ShareableBitmap::createFromImageDraw(*image, image->colorSpace()))
++            return completionHandler(bitmap->createReadOnlyHandle());
++    }
++    completionHandler(std::nullopt);
++}
++#elif !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
+ void RemoteGraphicsContextGL::prepareForDisplay(CompletionHandler<void()>&& completionHandler)
+ {
+     assertIsCurrent(workQueue());
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
+index f464d3944275dd8a1728198786b9c678086603db..4265e9b1e48a1934f77c5895e967055b80698dd3 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
++++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
+@@ -54,6 +54,9 @@
+ #include <WebCore/GraphicsContextGLGBM.h>
+ #else
+ #include <WebCore/GraphicsContextGLEGL.h>
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++#include <WebCore/ShareableBitmap.h>
++#endif
+ #endif
+ 
+ #if PLATFORM(MAC)
+@@ -126,6 +129,9 @@ protected:
+     virtual void prepareForDisplay(CompletionHandler<void(std::optional<WCContentBufferIdentifier>)>&&) = 0;
+ #elif USE(GBM)
+     virtual void prepareForDisplay(Vector<uint64_t>&&, CompletionHandler<void(uint64_t, std::optional<WebCore::DMABufBuffer::Attributes>&&, UnixFileDescriptor&&, Vector<uint64_t>&&)>&&) = 0;
++#elif USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    void prepareForDisplay(CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&)>&&);
++    void prepareForDisplayAsync(CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&)>&& callback) { prepareForDisplay(WTF::move(callback)); }
+ #else
+     void prepareForDisplay(CompletionHandler<void()>&&);
+ #endif
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
+index b30227dc88a5a5169758ccb6091cd559ef5a028d..0fc2cc1172ae4ddbd4a7c54a37b5b2d8883a2c87 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
+@@ -40,7 +40,11 @@ messages -> RemoteGraphicsContextGL Stream {
+ #if USE(GBM)
+     void PrepareForDisplay(Vector<uint64_t> inUseBuffers) -> (uint64_t bufferID, std::optional<WebCore::DMABufBufferAttributes> dmabufAttributes, UnixFileDescriptor fenceFD, Vector<uint64_t> drawingBufferIDs) Synchronous NotStreamEncodableReply
+ #endif
+-#if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++    void PrepareForDisplay() -> (std::optional<WebCore::ShareableBitmapHandle> image) Synchronous NotStreamEncodableReply
++    void PrepareForDisplayAsync() -> (std::optional<WebCore::ShareableBitmapHandle> image) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
++#endif
++#if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM) && !(USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER))
+     void PrepareForDisplay() -> () Synchronous
+ #endif
+     void EnsureExtensionEnabled(WebCore::GCGLExtension extension) StreamBatched
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteAdapter.messages.in b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteAdapter.messages.in
+index 7b6b5598c04b448ad24f9bf478f8e3e95e9662c0..3d33e3087d52c29bc92e9ae9581c054204ce7c30 100644
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteAdapter.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteAdapter.messages.in
+@@ -30,7 +30,13 @@
+ ]
+ messages -> RemoteAdapter Stream {
+     void Destruct()
++#if USE(SUMMIT) && USE(DAWN)
++    // Dawn completes on a later event pump turn, after the stream releases the request buffer.
++    void RequestDevice(WebKit::WebGPU::DeviceDescriptor deviceDescriptor, WebKit::WebGPUDeviceIdentifier identifier, WebKit::WebGPUQueueIdentifier queueIdentifier) -> (Vector<::WebGPU::FeatureName> features, WebKit::WebGPU::SupportedLimits supportedLimits, String error) Synchronous NotStreamEncodableReply
++#endif
++#if !USE(SUMMIT) || !USE(DAWN)
+     void RequestDevice(WebKit::WebGPU::DeviceDescriptor deviceDescriptor, WebKit::WebGPUDeviceIdentifier identifier, WebKit::WebGPUQueueIdentifier queueIdentifier) -> (Vector<::WebGPU::FeatureName> features, WebKit::WebGPU::SupportedLimits supportedLimits, String error) Synchronous
++#endif
+ }
+ 
+ #endif
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
+index 33bb0218bc506a43dd5fe2109c2234a4d6c513b5..367f333af0cf3151efb34f38d26f567ed94a589f 100644
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
+@@ -39,6 +39,9 @@
+ #endif
+ #include "StreamServerConnection.h"
+ #include "WebGPUObjectHeap.h"
++#if USE(SUMMIT) && USE(DAWN)
++#include <WebCore/NativeImage.h>
++#endif
+ #include <WebCore/WebGPUCompositorIntegration.h>
+ #include <WebCore/WebGPUDevice.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -112,6 +115,29 @@ void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, Complet
+ }
+ #endif
+ 
++#if USE(SUMMIT) && USE(DAWN)
++void RemoteCompositorIntegration::configureRenderBuffers(int width, int height, WebCore::AlphaPremultiplication alphaMode, bool isOpaque)
++{
++    auto size = WebCore::WebGPUCompositorIntegration::renderBufferSize(width, height);
++    if (width != size.width() || height != size.height()) {
++        width = 0;
++        height = 0;
++    }
++    protect(m_backing)->configureRenderBuffers(width, height, alphaMode, isOpaque);
++}
++
++void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, CompletionHandler<void(Seconds, std::optional<WebCore::ShareableBitmap::Handle>&&)>&& completionHandler)
++{
++    protect(m_backing)->prepareForDisplay(frameIndex, [completionHandler = WTF::move(completionHandler), backing = protect(m_backing)]() mutable {
++        if (RefPtr image = backing->copyNativeImage(0)) {
++            if (RefPtr bitmap = WebCore::ShareableBitmap::createFromImageDraw(*image, image->colorSpace()))
++                return completionHandler(backing->lastFrameGPUCost(), bitmap->createReadOnlyHandle());
++        }
++        completionHandler(backing->lastFrameGPUCost(), std::nullopt);
++    });
++}
++#endif
++
+ void RemoteCompositorIntegration::updateContentsHeadroom(float headroom)
+ {
+     protect(m_backing)->updateContentsHeadroom(headroom);
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
+index eb055450c2a197a3939fad3dcd86b86c30a73940..207ad0a5629320126647fdba78c113c893a7d4c1 100644
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
+@@ -36,6 +36,9 @@
+ #include "StreamMessageReceiver.h"
+ #include "WebGPUIdentifier.h"
+ #include <WebCore/AlphaPremultiplication.h>
++#if USE(SUMMIT) && USE(DAWN)
++#include <WebCore/ShareableBitmap.h>
++#endif
+ #include <WebCore/WebGPUCppAPI.h>
+ #include <wtf/Ref.h>
+ #include <wtf/Seconds.h>
+@@ -94,6 +97,10 @@ private:
+ 
+     void didReceiveStreamMessage(IPC::StreamServerConnection&, IPC::Decoder&) final;
+     void destruct();
++#if USE(SUMMIT) && USE(DAWN)
++    void configureRenderBuffers(int width, int height, WebCore::AlphaPremultiplication, bool isOpaque);
++    void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void(Seconds, std::optional<WebCore::ShareableBitmap::Handle>&&)>&&);
++#endif
+     void copyNativeImage(uint32_t bufferIndex, RemoteNativeImageReference);
+ #if ENABLE(MEDIA_STREAM) || ENABLE(WEB_CODECS)
+     void copyVideoFrame(uint32_t bufferIndex, RemoteVideoFrameReference, CompletionHandler<void(std::optional<RemoteVideoFrameProxy::Properties>&&)>&&);
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in
+index dc801d14cfb32458663c076e2dce748129d205b9..a4394de65579a75daf21c9c72f83eb24d3d89e18 100644
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in
+@@ -29,6 +29,10 @@
+     EnabledBy=WebGPUEnabled
+ ]
+ messages -> RemoteCompositorIntegration Stream {
++#if USE(SUMMIT) && USE(DAWN)
++    void ConfigureRenderBuffers(int width, int height, enum:uint8_t WebCore::AlphaPremultiplication alphaMode, bool isOpaque)
++    void PrepareForDisplay(uint32_t frameIndex) -> (Seconds gpuFrameCost, std::optional<WebCore::ShareableBitmapHandle> image) Synchronous NotStreamEncodableReply
++#endif
+ #if PLATFORM(COCOA)
+     void RecreateRenderBuffers(int width, int height, WebCore::ColorSpace destinationColorSpace, enum:uint8_t WebCore::AlphaPremultiplication alphaMode, ::WebGPU::TextureFormat textureFormat, WebKit::WebGPUDeviceIdentifier deviceIdentifier) -> (uint32_t renderBufferCount) Synchronous
+     void PrepareForDisplay(uint32_t frameIndex) -> (Seconds gpuFrameCost, Seconds presentStall, MachSendRight displayBuffer, std::optional<uint32_t> replacedRenderBufferIndex) Synchronous NotStreamEncodableReply // Because CanvasRenderingContext::prepareForDisplay() requires the layer contents synchronously, this needs to be Synchronous.
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.cpp
+index 7cf09019d4846dfbf2b63df801eeb4cf5926122d..4bfa837a12f68b67b346d3fab36131b480af7bdf 100644
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.cpp
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.cpp
+@@ -54,6 +54,8 @@
+ #if HAVE(WEBGPU_IMPLEMENTATION)
+ #include <WebCore/ProcessIdentity.h>
+ #include <WebCore/WebGPUCreateImpl.h>
++#elif USE(SUMMIT) && USE(DAWN)
++#include <WebCore/WebGPUCreateDawn.h>
+ #endif
+ 
+ #if ENABLE(GPU_PROCESS_MODEL)
+@@ -128,6 +130,9 @@ void RemoteGPU::workQueueInitialize()
+     auto backing = WebCore::createWebGPUIntegration([protectedThis = protect(*this)](Function<void()>&& workItem) {
+         protectedThis->m_workQueue->dispatch(WTF::move(workItem));
+     }, gpuProcessConnection ? &gpuProcessConnection->webProcessIdentity() : nullptr);
++#elif USE(SUMMIT) && USE(DAWN)
++    workQueue->setEventPump(WebCore::processDawnEvents);
++    auto backing = WebCore::createDawnGPU();
+ #else
+     RefPtr<WebCore::WebGPUIntegration> backing;
+ #endif
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.messages.in b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.messages.in
+index 2bad254e7185fbfe73e79256c18b2b9584ad84db..fbcd0a0122ad113268545f177e394ceb7bc66a7c 100644
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.messages.in
+@@ -29,7 +29,13 @@
+     EnabledBy=WebGPUEnabled
+ ]
+ messages -> RemoteGPU Stream {
++#if USE(SUMMIT) && USE(DAWN)
++    // Dawn completes on a later event pump turn, after the stream releases the request buffer.
++    void RequestAdapter(WebKit::WebGPU::RequestAdapterOptions options, WebKit::WebGPUAdapterIdentifier identifier) -> (struct std::optional<WebKit::RemoteGPURequestAdapterResponse> response) Synchronous NotStreamEncodableReply
++#endif
++#if !USE(SUMMIT) || !USE(DAWN)
+     void RequestAdapter(WebKit::WebGPU::RequestAdapterOptions options, WebKit::WebGPUAdapterIdentifier identifier) -> (struct std::optional<WebKit::RemoteGPURequestAdapterResponse> response) Synchronous
++#endif
+     void CreatePresentationContext(WebKit::WebGPU::PresentationContextDescriptor descriptor, WebKit::WebGPUPresentationContextIdentifier identifier)
+     void CreateCompositorIntegration(WebKit::WebGPUCompositorIntegrationIdentifier identifier)
+ 
+diff --git a/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp b/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ccd0bdb47be4c7cfa81dd08b9b7289322dcbaa69
+--- /dev/null
++++ b/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp
+@@ -0,0 +1,62 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "GPUProcessMain.h"
++
++#include "AuxiliaryProcessMain.h"
++#include "GPUProcess.h"
++#include "ProcessDiagnosticsHaiku.h"
++#if ENABLE(VIDEO)
++#include "GPUConnectionToWebProcess.h"
++#include "MediaPlayerPrivateRemoteMessages.h"
++#include "RemoteMediaPlayerProxy.h"
++#endif
++#if ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS)
++#include <WebCore/PlatformDisplayHaiku.h>
++#endif
++#include <wtf/WTFProcess.h>
++
++namespace WebKit {
++
++#if ENABLE(VIDEO)
++void RemoteMediaPlayerProxy::mediaPlayerFirstVideoFrameAvailable()
++{
++    protect(m_webProcessConnection)->send(Messages::MediaPlayerPrivateRemote::FirstVideoFrameAvailable(), m_id);
++}
++#endif
++
++int GPUProcessMain(int argc, char** argv)
++{
++    // As in NetworkProcessMainCurl, finish the run loop before exiting
++    // without tearing down libbe underneath the other threads.
++    exitProcess(AuxiliaryProcessMain<AuxiliaryProcessMainBase<GPUProcess>>(argc, argv));
++}
++
++void GPUProcess::initializeProcess(const AuxiliaryProcessInitializationParameters&)
++{
++    ProcessDiagnosticsHaiku::start("gpu");
++}
++
++void GPUProcess::initializeProcessName(const AuxiliaryProcessInitializationParameters&)
++{
++}
++
++void GPUProcess::initializeSandbox(const AuxiliaryProcessInitializationParameters&, SandboxInitializationParameters&)
++{
++}
++
++void GPUProcess::platformInitializeGPUProcess(GPUProcessCreationParameters&)
++{
++#if ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS)
++    // Create the display on the main thread before the first context is
++    // requested on WebKit's WebGL stream queue. No EGL means no context.
++    if (auto display = WebCore::PlatformDisplayHaiku::create()) {
++        WebCore::PlatformDisplay::setSharedDisplay(WTF::move(display));
++        auto& sharedDisplay = WebCore::PlatformDisplay::sharedDisplay();
++        sharedDisplay.sharingGLContext();
++        sharedDisplay.angleEGLDisplay();
++    }
++#endif
++}
++
++} // namespace WebKit
 diff --git a/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp b/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp
 index 2298441e08d42b731e79f7bc88a88fd23fd4913f..148bdfaf83a6a4f360804ad370977a34afffd49f 100644
 --- a/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp
@@ -157721,6 +158207,61 @@ index f02edaa9d6c1b66ab9c71388f4267c6a8c6aff71..f9bdf1a0d6b3bb1f84009012e1641d21
              return std::nullopt;
          if (timeout.didTimeOut())
              return std::nullopt;
+diff --git a/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.cpp b/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.cpp
+index c61b1d58844d19c3a92d47887197adca67606357..a1f5f1a1bbd25963265de6d954a1153ccec439a0 100644
+--- a/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.cpp
++++ b/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.cpp
+@@ -136,6 +136,12 @@ void StreamConnectionWorkQueue::startProcessingThread()
+                     cleanup();
+                 return;
+             }
++#if USE(SUMMIT) && USE(DAWN)
++            if (m_pumpInterval) {
++                m_wakeUpSemaphore.waitFor(m_pumpInterval);
++                continue;
++            }
++#endif
+             m_wakeUpSemaphore.wait();
+         }
+     };
+@@ -163,6 +169,10 @@ void StreamConnectionWorkQueue::processStreams()
+         hasMoreToProcess = false;
+         for (auto& connection : borrow(connections))
+             hasMoreToProcess |= connection->dispatchStreamMessages(defaultMessageLimit) == StreamServerConnection::HasMoreMessages;
++#if USE(SUMMIT) && USE(DAWN)
++        if (m_eventPump)
++            m_pumpInterval = m_eventPump();
++#endif
+     } while (hasMoreToProcess);
+ }
+ 
+diff --git a/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.h b/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.h
+index ac16f94526097e61ecec3591283264d8694622dc..231c3b4d8c19223b07a9eec8d28a4a72cbb9689a 100644
+--- a/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.h
++++ b/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.h
+@@ -52,6 +52,11 @@ public:
+     void stopAndWaitForCompletion(NOESCAPE WTF::Function<void()>&& cleanupFunction = nullptr);
+     void wakeUp();
+     Semaphore& wakeUpSemaphore() LIFETIME_BOUND { return m_wakeUpSemaphore; }
++#if USE(SUMMIT) && USE(DAWN)
++    // Installed by the stream itself, and invoked on that same thread
++    // between batches. A zero interval means no timer is needed.
++    void setEventPump(Seconds (*pump)()) { ASSERT(isCurrent()); m_eventPump = pump; }
++#endif
+ 
+     // SerialFunctionDispatcher
+     void dispatch(WTF::Function<void()>&&) final;
+@@ -64,6 +69,10 @@ private:
+     ASCIILiteral m_name;
+ 
+     Semaphore m_wakeUpSemaphore;
++#if USE(SUMMIT) && USE(DAWN)
++    Seconds (*m_eventPump)() { nullptr };
++    Seconds m_pumpInterval;
++#endif
+     std::atomic<bool> m_shouldQuit { false };
+ 
+     mutable Lock m_lock;
 diff --git a/Source/WebKit/Platform/IPC/haiku/ArgumentCodersHaiku.h b/Source/WebKit/Platform/IPC/haiku/ArgumentCodersHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..2b968b6ac3681112fefa4f50dc2da402d020dd5d
@@ -161836,10 +162377,10 @@ index 0000000000000000000000000000000000000000..236b4fe1b232f4f810302728338441b6
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c51309b7d8b4f7c0c568c01da95975075d75e315
+index 0000000000000000000000000000000000000000..fd73c61419f3dcf2ea21de5d6f41894bed38b84d
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,272 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -161870,6 +162411,16 @@ index 0000000000000000000000000000000000000000..c51309b7d8b4f7c0c568c01da9597507
 +    // import the result. This selects a backend without enabling WebGL
 +    // itself (in particular, in Lockdown Mode).
 +    preferences.setUseGPUProcessForWebGLEnabled(!summitPreferenceOff("UseGPUProcessForWebGL"));
++#elif USE(SUMMIT) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++    const char* remoteWebGL = std::getenv("SUMMIT_GPU_PROCESS_WEBGL");
++#if CPU(ARM64) && USE(TEXTURE_MAPPER)
++    // Until the ARM64 compositor can import a shared surface, the bitmap
++    // round trip halves Aquarium's frame rate on Mali-G610 (#475).
++    const bool useGPUProcess = remoteWebGL && !std::strcmp(remoteWebGL, "1");
++#else
++    const bool useGPUProcess = !remoteWebGL || std::strcmp(remoteWebGL, "0");
++#endif
++    preferences.setUseGPUProcessForWebGLEnabled(useGPUProcess && !summitPreferenceOff("UseGPUProcessForWebGL"));
 +#endif
 +    // Allow repeatable CPU/GPU Canvas 2D comparisons without changing the
 +    // browser's normal preference. The generated preference defaults to true
@@ -161996,11 +162547,8 @@ index 0000000000000000000000000000000000000000..c51309b7d8b4f7c0c568c01da9597507
 +    preferences.setCanvasColorSpaceEnabled(!summitPreferenceOff("p3"));
 +#endif
 +#if ENABLE(WEBGPU)
-+    // navigator.gpu (#158) on Dawn over Vulkan, in the web process
-+    // (WebCore/Modules/WebGPU/Dawn). Without a Vulkan driver requestAdapter()
-+    // resolves to null. Off unless SUMMIT_WEBGPU=1 (summit#456): pages
-+    // would drive the Vulkan driver from the web process, and upstream
-+    // ships WebGPU only on Apple platforms, where it runs in the GPU process.
++    // Choosing a GPU process for Dawn does not opt a page into WebGPU.
++    // It still needs SUMMIT_WEBGPU=1 (#456) and a Vulkan adapter (#158).
 +    // Hardened mode turns it off in any case.
 +    const char* webGPU = std::getenv("SUMMIT_WEBGPU");
 +    preferences.setWebGPUEnabled(webGPU && !std::strcmp(webGPU, "1") && !summitPreferenceOff("webgpu"));
@@ -162133,10 +162681,10 @@ index 0000000000000000000000000000000000000000..36d23b0de3f0b8dbc7e6bf295f652f8a
 +} // namespace WebKit
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc1ff8d3aee1c4945e174427746bf113de2a42ed
+index 0000000000000000000000000000000000000000..6163d7df230c524c1e0ac3e8cc1203fe00a0e1b8
 --- /dev/null
 +++ b/Source/WebKit/PlatformHaiku.cmake
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,507 @@
 +include(Headers.cmake)
 +include(Platform/Curl.cmake)
 +
@@ -162485,6 +163033,17 @@ index 0000000000000000000000000000000000000000..dc1ff8d3aee1c4945e174427746bf113
 +list(APPEND NetworkProcess_SOURCES
 +    NetworkProcess/EntryPoint/unix/NetworkProcessMain.cpp
 +)
++
++if (ENABLE_GPU_PROCESS)
++    list(APPEND WebKit_SOURCES
++        GPUProcess/haiku/GPUProcessHaiku.cpp
++        GPUProcess/media/RemoteAudioDestinationManager.cpp
++    )
++    list(APPEND GPUProcess_SOURCES GPUProcess/EntryPoint/unix/GPUProcessMain.cpp)
++    list(INSERT GPUProcess_LIBRARIES 1 JavaScriptCore be stdc++ root)
++    cmake_language(DEFER CALL target_link_options GPUProcess BEFORE PRIVATE
++        $<TARGET_LINKER_FILE:WebKit> $<TARGET_LINKER_FILE:JavaScriptCore>)
++endif ()
 +
 +list(APPEND WebProcess_LIBRARIES
 +    ${LIBXML2_LIBRARIES}
@@ -233324,10 +233883,10 @@ index 0000000000000000000000000000000000000000..8e3594f13706deab22502e0d02692457
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..11bba1e8bd25e2df13364a96389580e9b96418a6
+index 0000000000000000000000000000000000000000..4c29e58e8838d480b04ced2cacca57d5e36ebee2
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,277 @@
 +/*
 + *  Copyright (C) 2019 Haiku, Inc.
 + *
@@ -233422,9 +233981,14 @@ index 0000000000000000000000000000000000000000..11bba1e8bd25e2df13364a96389580e9
 +// resuming it ends by itself when its connection closes.
 +static void removeAbandonedHelpers()
 +{
-+    struct stat executables[2] { };
++    const String paths[] = { executablePathOfWebProcess(), executablePathOfNetworkProcess(),
++#if ENABLE(GPU_PROCESS)
++        executablePathOfGPUProcess(),
++#endif
++    };
++    struct stat executables[std::size(paths)] { };
 +    unsigned count = 0;
-+    for (const auto& path : { executablePathOfWebProcess(), executablePathOfNetworkProcess() }) {
++    for (const auto& path : paths) {
 +        auto nativePath = makeUTF8CString(path);
 +        if (!path.isEmpty() && !stat(nativePath.legacyCStringPointer(), &executables[count]))
 +            ++count;
@@ -297503,11 +298067,20 @@ index a73da9e1915cd40cf84ce4c410e96af45a1b6c6f..d61752fb6cec8be5125442d95a0e6ed8
  using ImageBufferShareableBitmapBackendBase = WebCore::ImageBufferSkiaBackend;
  #endif
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 59afb64c6c5bdec958d95a6412f74f8db7c69092..df3d7f31d510b5ed66ed0cd257fc3e617e15ac82 100644
+index 59afb64c6c5bdec958d95a6412f74f8db7c69092..e83352e1d6cd9876840dceccbdf9c0b616d98f86 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-@@ -42,6 +42,10 @@
+@@ -40,8 +40,19 @@
+ #include "WebPage.h"
+ #include "WebProcess.h"
  #include <WebCore/BitmapImage.h>
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++#include <WebCore/CoordinatedPlatformLayerBufferNativeImage.h>
++#include <WebCore/GLFence.h>
++#include <WebCore/GraphicsLayerContentsDisplayDelegateCoordinated.h>
++#include <WebCore/ShareableBitmap.h>
++#include <wtf/MainThread.h>
++#endif
  #include <WebCore/GCGLSpan.h>
  #include <WebCore/ImageBuffer.h>
 +#if USE(SUMMIT) && USE(GSTREAMER)
@@ -297517,7 +298090,129 @@ index 59afb64c6c5bdec958d95a6412f74f8db7c69092..df3d7f31d510b5ed66ed0cd257fc3e61
  #include <WebCore/PixelBufferConversion.h>
  #include <limits>
  #include <wtf/StdLibExtras.h>
-@@ -227,6 +231,23 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -83,6 +94,86 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
+ 
+ }
+ 
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++void RemoteGraphicsContextGLProxy::waitForDisplayBuffer()
++{
++    if (isContextLost() || !m_pendingDisplayReply)
++        return;
++    // Only one frame can be in flight. A resize, capture or the next
++    // presentation needs its reply without dispatching unrelated IPC.
++    auto reply = *m_pendingDisplayReply;
++    if (protect(m_streamConnection)->waitForAsyncReplyAndDispatchImmediately<Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync>(reply) != IPC::Error::NoError)
++        markContextLost();
++}
++
++class RemoteGraphicsContextGLProxyBitmap final : public RemoteGraphicsContextGLProxy {
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(RemoteGraphicsContextGLProxyBitmap);
++    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(RemoteGraphicsContextGLProxyBitmap);
++public:
++    RemoteGraphicsContextGLProxyBitmap(const GraphicsContextGLAttributes& attributes, RemoteRenderingBackendProxy& backend)
++        : RemoteGraphicsContextGLProxy(attributes, backend)
++        , m_delegate(GraphicsLayerContentsDisplayDelegateCoordinated::create())
++    {
++    }
++
++private:
++    RefPtr<GraphicsLayerContentsDisplayDelegate> layerContentsDisplayDelegate() final { return m_delegate.copyRef(); }
++    void prepareForDisplay() final
++    {
++        waitForDisplayBuffer();
++        if (isContextLost())
++            return;
++        // Pipeline a page's GL work with rendering the previous frame, as
++        // GraphicsContextGLThreadedSummit does. Worker placeholder layers
++        // consume the buffer immediately and need the synchronous version.
++        if (isMainThread()) {
++            m_pendingDisplayReply = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(), [weakThis = WeakPtr { *this }](std::optional<ShareableBitmap::Handle>&& handle) {
++                RefPtr context = weakThis.get();
++                if (!context || context->isContextLost())
++                    return;
++                context->m_pendingDisplayReply.reset();
++                context->setDisplayBuffer(WTF::move(handle));
++                if (!context->isContextLost() && context->m_client)
++                    context->m_client->displayBufferReadySummit();
++            }, m_identifier);
++            if (!m_pendingDisplayReply)
++                markContextLost();
++            return;
++        }
++        auto result = sendSync(Messages::RemoteGraphicsContextGL::PrepareForDisplay());
++        if (!result.succeeded()) {
++            markContextLost();
++            return;
++        }
++        auto [handle] = result.takeReply();
++        setDisplayBuffer(WTF::move(handle));
++    }
++
++    void setDisplayBuffer(std::optional<ShareableBitmap::Handle>&& handle)
++    {
++        auto bitmap = ShareableBitmap::createReadOnly(WTF::move(handle));
++        if (!bitmap || (*bitmap)->size() != getInternalFramebufferSize()) {
++            markContextLost();
++            return;
++        }
++        m_displayImage = (*bitmap)->createNativeImage();
++        if (!m_displayImage) {
++            markContextLost();
++            return;
++        }
++        m_hasPreparedForDisplay = true;
++        m_delegate->setDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(Ref { *m_displayImage }, nullptr));
++    }
++
++    const Ref<GraphicsLayerContentsDisplayDelegate> m_delegate;
++};
++
++Ref<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::platformCreate(const GraphicsContextGLAttributes& attributes, RemoteRenderingBackendProxy& backend)
++{
++    return adoptRef(*new RemoteGraphicsContextGLProxyBitmap(attributes, backend));
++}
++#endif
++
+ RefPtr<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::create(const WebCore::GraphicsContextGLAttributes& attributes, WebPage& page)
+ {
+     return RemoteGraphicsContextGLProxy::create(attributes, protect(page.ensureRemoteRenderingBackendProxy()), RunLoop::mainSingleton());
+@@ -185,6 +276,12 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+         return;
+     if (m_currentWidth == width && m_currentHeight == height)
+         return;
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++    waitForDisplayBuffer();
++    if (isContextLost())
++        return;
++    m_displayImage = nullptr;
++#endif
+     m_hasPreparedForDisplay = false;
+     m_currentWidth = width;
+     m_currentHeight = height;
+@@ -195,6 +292,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+ 
+ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer buffer)
+ {
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++    if (buffer == SurfaceBuffer::DisplayBuffer)
++        waitForDisplayBuffer();
++#endif
+     if (isContextLost()) [[unlikely]]
+         return nullptr;
+     RefPtr renderingBackend = m_renderingBackend.get();
+@@ -208,6 +309,10 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
+         return nullptr;
+     if (buffer == SurfaceBuffer::DisplayBuffer && !m_hasPreparedForDisplay) [[unlikely]]
+         return nullptr;
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++    if (buffer == SurfaceBuffer::DisplayBuffer)
++        return m_displayImage;
++#endif
+     auto attributes = contextAttributes();
+     // The image contents will be published in the shared resource cache by the GPU process. Adopt it
+     // into this backend's cache right away, so that drawing it needs no further set up.
+@@ -227,6 +332,28 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      ASSERT(isMainRunLoop());
      if (isContextLost())
          return nullptr;
@@ -297537,11 +298232,16 @@ index 59afb64c6c5bdec958d95a6412f74f8db7c69092..df3d7f31d510b5ed66ed0cd257fc3e61
 +    if (!pixels)
 +        return nullptr;
 +    return VideoFrame::createFromPixelBuffer(pixels.releaseNonNull(), { });
++#elif USE(SUMMIT) && PLATFORM(HAIKU)
++    // VideoFrameHaiku consumes the immutable displayed image locally.
++    if (RefPtr image = copyNativeImage(buffer))
++        return VideoFrame::fromNativeImage(*image);
++    return nullptr;
 +#else
      auto reference = RemoteVideoFrameReference::generateForAdd();
      auto sendResult = sendSync(Messages::RemoteGraphicsContextGL::SurfaceBufferToVideoFrame(buffer, reference));
      if (!sendResult.succeeded()) {
-@@ -237,6 +258,7 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -237,6 +364,7 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      if (!result)
          return nullptr;
      return RemoteVideoFrameProxy::create(*m_gpuProcessIPCConnection, *m_videoFrameObjectHeapProxy, reference, WTF::move(*result));
@@ -297549,6 +298249,152 @@ index 59afb64c6c5bdec958d95a6412f74f8db7c69092..df3d7f31d510b5ed66ed0cd257fc3e61
  }
  #endif
  
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
+index 1bc17af361ce4d7fb3b053bcfc02f0a680218e68..d875d370860cd5bbfd33a842b8a3e25b277205cd 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
+@@ -411,6 +411,12 @@ protected:
+ 
+     RemoteGraphicsContextGLIdentifier m_identifier { RemoteGraphicsContextGLIdentifier::generate() };
+     bool m_hasPreparedForDisplay { false };
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM)
++    RefPtr<WebCore::NativeImage> m_displayImage;
++    std::optional<IPC::StreamClientConnection::AsyncReplyID> m_pendingDisplayReply;
++    RefPtr<IPC::StreamClientConnection> displayConnection() const { return m_streamConnection; }
++    void waitForDisplayBuffer();
++#endif
+ 
+ private:
+     static Ref<RemoteGraphicsContextGLProxy> platformCreate(const WebCore::GraphicsContextGLAttributes&, RemoteRenderingBackendProxy&);
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
+index dc812f183f76b0590b36d750e2f47c6ad43d5538..21003812aba70e81d1199370bb4507de517e0a8f 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
+@@ -36,6 +36,10 @@
+ #include "RemoteSharedResourceCacheProxy.h"
+ #include "RemoteVideoFrameObjectHeapProxy.h"
+ #include "RemoteVideoFrameProxy.h"
++#if USE(SUMMIT) && USE(DAWN)
++#include <WebCore/NativeImage.h>
++#include <WebCore/ShareableBitmap.h>
++#endif
+ #include <WebCore/WebGPUCppAPI.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+@@ -79,8 +83,36 @@ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, Co
+ }
+ #endif
+ 
++#if USE(SUMMIT) && USE(DAWN)
++void RemoteCompositorIntegrationProxy::configureRenderBuffers(int width, int height, WebCore::AlphaPremultiplication alphaMode, bool isOpaque)
++{
++    m_displayImage = nullptr;
++    m_renderBufferSize = { width, height };
++    auto result = send(Messages::RemoteCompositorIntegration::ConfigureRenderBuffers(width, height, alphaMode, isOpaque));
++    UNUSED_VARIABLE(result);
++}
++
++void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&& completionHandler)
++{
++    auto reply = sendSync(Messages::RemoteCompositorIntegration::PrepareForDisplay(frameIndex));
++    auto [cost, handle] = reply.takeReplyOr(Seconds { 0 }, std::nullopt);
++    m_lastFrameGPUCost = cost;
++    auto bitmap = WebCore::ShareableBitmap::createReadOnly(WTF::move(handle));
++    if (bitmap && (*bitmap)->size() == m_renderBufferSize)
++        m_displayImage = (*bitmap)->createNativeImage();
++    else
++        m_displayImage = nullptr;
++    completionHandler();
++}
++#endif
++
+ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(uint32_t bufferIndex)
+ {
++#if USE(SUMMIT) && USE(DAWN)
++    // Dawn reads the completed frame back once, with no swap chain.
++    UNUSED_PARAM(bufferIndex);
++    return m_displayImage;
++#else
+     if (bufferIndex >= m_renderBufferCount) [[unlikely]]
+         return nullptr;
+     RefPtr sharedResourceCache = m_parent->sharedResourceCache();
+@@ -95,6 +127,7 @@ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(u
+     if (sendResult != IPC::Error::NoError) [[unlikely]]
+         return nullptr;
+     return RefPtr<WebCore::NativeImage> { WTF::move(nativeImage) };
++#endif
+ }
+ 
+ #if ENABLE(MEDIA_STREAM) || ENABLE(WEB_CODECS)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
+index caaeebdd8dde32a05ab2e50e4ab8d0f8535c4fb0..2bf30fd95ae330464e5c214526d87b61a3a8bbdb 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
+@@ -87,6 +87,11 @@ private:
+ #endif
+ 
+     void updateContentsHeadroom(float) override;
++#if USE(SUMMIT) && USE(DAWN)
++    void configureRenderBuffers(int width, int height, WebCore::AlphaPremultiplication, bool isOpaque) final;
++    void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&&) final;
++    RefPtr<WebCore::NativeImage> m_displayImage;
++#endif
+ 
+     Seconds lastFrameGPUCost() const final { return m_lastFrameGPUCost; }
+     Seconds lastFramePresentStall() const final { return m_lastFramePresentStall; }
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteDeviceProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteDeviceProxy.cpp
+index 6255f43d8bc8520e349dc1b783128c4ea3edfd08..f05667bda0067e2d375b0852fd74c949aded084c 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteDeviceProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteDeviceProxy.cpp
+@@ -52,6 +52,18 @@
+ #include <WebCore/WebGPUCppAPI.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
++#if USE(SUMMIT) && USE(DAWN)
++namespace IPC {
++
++// A lost connection cancels the reply. The zero value is Destroyed,
++// which would tell the page it had called device.destroy() itself.
++template<> struct AsyncReplyError<::WebGPU::DeviceLostReason> {
++    static ::WebGPU::DeviceLostReason create() { return ::WebGPU::DeviceLostReason::Unknown; }
++};
++
++}
++#endif
++
+ namespace WebKit::WebGPU {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(RemoteDeviceProxy);
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.cpp
+index 35b03e231277c6e67e8c59044fba2e9043a47df1..ddf45c8af76374c54bfa6d007381a79b806e1900 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.cpp
+@@ -78,6 +78,17 @@ void RemotePresentationContextProxy::unconfigure()
+ 
+ RefPtr<::WebGPU::Texture> RemotePresentationContextProxy::getCurrentTexture(uint32_t frameIndex)
+ {
++#if USE(SUMMIT) && USE(DAWN)
++    // Dawn expires each frame's texture on presentation. Its frame number
++    // increases monotonically, unlike a slot in a three-buffer swap chain.
++    RefPtr device = m_configuredDevice;
++    if (!device || !m_textureProperties.size.width || !m_textureProperties.size.height)
++        return nullptr;
++    auto identifier = WebGPUTextureIdentifier::generate();
++    if (send(Messages::RemotePresentationContext::GetCurrentTexture(identifier, frameIndex)) != IPC::Error::NoError)
++        return nullptr;
++    return RemoteTextureProxy::create(*device, identifier, m_textureProperties, true);
++#else
+     if (frameIndex >= textureCount)
+         return nullptr;
+ 
+@@ -97,6 +108,7 @@ RefPtr<::WebGPU::Texture> RemotePresentationContextProxy::getCurrentTexture(uint
+         protect(m_currentTexture[frameIndex])->undestroy();
+ 
+     return m_currentTexture[frameIndex];
++#endif
+ }
+ 
+ void RemotePresentationContextProxy::renderBufferWasReplaced(uint32_t frameIndex)
 diff --git a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h b/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
 index 22f1725c1408fc9ff2c33bbff3196923e3df0b85..f38ac7d7bb225526d68278e707c962c0c6401f74 100644
 --- a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
@@ -298374,7 +299220,7 @@ index 4904cdb32b06cfd1ca405b63c738494628c9bd8e..ebc7656b816c6d59fbb5c4a9f18e4c45
  }
  
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
-index c52b0b07dab69be8cdb2295c7fe56827558dfee5..7cc085a212e1854e97848d83f57e7d518edc227f 100644
+index c52b0b07dab69be8cdb2295c7fe56827558dfee5..8b0ce072b40c741c78acc0d76cfef321a3ff5e93 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 @@ -79,6 +79,10 @@
@@ -298492,6 +299338,15 @@ index c52b0b07dab69be8cdb2295c7fe56827558dfee5..7cc085a212e1854e97848d83f57e7d51
  #if ENABLE(GPU_PROCESS) && !PLATFORM(COCOA)
      if (!WebProcess::singleton().shouldUseRemoteRenderingForWebGL())
          return WebCore::createWebProcessGraphicsContextGL(attributes);
+@@ -1391,7 +1455,7 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
+ }
+ #endif
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS))
+ RefPtr<WebCore::WebGPUIntegration> WebChromeClient::createGPUForWebGPU() const
+ {
+ #if ENABLE(GPU_PROCESS)
 @@ -1537,6 +1601,17 @@ void WebChromeClient::renderingUpdateFramesPerSecondChanged()
          drawingArea->renderingUpdateFramesPerSecondChanged();
  }
@@ -298593,7 +299448,7 @@ index c52b0b07dab69be8cdb2295c7fe56827558dfee5..7cc085a212e1854e97848d83f57e7d51
  #endif
  
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
-index 66e1b3ce1c3a1ad9865836138004b8a1296c1395..a2de9c21895853ec85c25e2efdcf37acf7663538 100644
+index 66e1b3ce1c3a1ad9865836138004b8a1296c1395..8feed98cc7a759b126ed370224da05872871a5c3 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
 @@ -235,6 +235,15 @@ private:
@@ -298631,6 +299486,15 @@ index 66e1b3ce1c3a1ad9865836138004b8a1296c1395..a2de9c21895853ec85c25e2efdcf37ac
      void postAccessibilityNotification(WebCore::AccessibilityObject&, WebCore::AXNotification) final;
      void postAccessibilityNodeTextChangeNotification(WebCore::AccessibilityObject*, WebCore::AXTextChange, unsigned, const String&) final;
      void postAccessibilityFrameLoadingEventNotification(WebCore::AccessibilityObject*, WebCore::AXLoadingEvent) final;
+@@ -310,7 +322,7 @@ private:
+ #if ENABLE(WEBGL)
+     RefPtr<WebCore::GraphicsContextGL> createGraphicsContextGL(const WebCore::GraphicsContextGLAttributes&) const final;
+ #endif
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS))
+     RefPtr<WebCore::WebGPUIntegration> createGPUForWebGPU() const final;
+ #endif
+     RefPtr<WebCore::ShapeDetection::BarcodeDetector> createBarcodeDetector(const WebCore::ShapeDetection::BarcodeDetectorOptions&) const final;
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp
 index b3f2fc81270244d1e52568f2355b7e4390ce4ae3..d112b27ca6fb90e89650990471608afa28418f60 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp
@@ -299242,7 +300106,7 @@ index 33560bc2a2a7faadb39aef6626ef85e486627088..3f3da3bd97ec3adeecfe2b0667768955
  
      DeviceChangeObserverToken addDeviceChangeObserver(WTF::Function<void()>&&) final;
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
-index 4a83626e2a9dd2b9a39601b39144cad4bb4de6f3..28406f9ec9728b2251e391cff83aa8956dddf418 100644
+index 4a83626e2a9dd2b9a39601b39144cad4bb4de6f3..125d831566e1cab0a14d8d3c9bdbc5b882e1bd8e 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
 @@ -37,6 +37,9 @@
@@ -299255,7 +300119,20 @@ index 4a83626e2a9dd2b9a39601b39144cad4bb4de6f3..28406f9ec9728b2251e391cff83aa895
  #include <wtf/TZoneMallocInlines.h>
  
  #if ENABLE(WEBGL) && ENABLE(GPU_PROCESS)
-@@ -167,6 +170,12 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebWorkerClient);
+@@ -142,8 +145,12 @@ RefPtr<GraphicsContextGL> GPUProcessWebWorkerClient::createGraphicsContextGL(con
+     assertIsCurrent(*dispatcher);
+ #if !PLATFORM(COCOA)
+     if (!WebProcess::singleton().shouldUseRemoteRenderingForWebGL()) {
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++        return WebWorkerClient::createGraphicsContextGL(attributes);
++#else
+         // ANGLE does not support multithreading, so we cannot create in-process contexts in worker threads.
+         return nullptr;
++#endif
+     }
+ #endif
+     return RemoteGraphicsContextGLProxy::create(attributes, protect(ensureRenderingBackend()), *dispatcher);
+@@ -167,6 +174,12 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebWorkerClient);
  
  UniqueRef<WebWorkerClient> WebWorkerClient::create(Page& page, SerialFunctionDispatcher& dispatcher)
  {
@@ -299268,7 +300145,7 @@ index 4a83626e2a9dd2b9a39601b39144cad4bb4de6f3..28406f9ec9728b2251e391cff83aa895
      ASSERT(isMainRunLoop());
  #if ENABLE(GPU_PROCESS)
      return UniqueRef<GPUProcessWebWorkerClient> { *new GPUProcessWebWorkerClient { dispatcher, page.displayID() } };
-@@ -210,6 +219,14 @@ RefPtr<ImageBuffer> WebWorkerClient::createImageBufferFromTransferHandle(const W
+@@ -210,6 +223,14 @@ RefPtr<ImageBuffer> WebWorkerClient::createImageBufferFromTransferHandle(const W
  RefPtr<ImageBuffer> WebWorkerClient::createImageBuffer(const FloatSize& size, RenderingMode renderingMode, RenderingPurpose purpose, float resolutionScale, const ColorSpace& colorSpace, ImageBufferFormat pixelFormat) const
  {
      assertIsCurrent(*dispatcher().get());
@@ -299283,7 +300160,7 @@ index 4a83626e2a9dd2b9a39601b39144cad4bb4de6f3..28406f9ec9728b2251e391cff83aa895
      return nullptr;
  }
  
-@@ -217,8 +234,14 @@ RefPtr<ImageBuffer> WebWorkerClient::createImageBuffer(const FloatSize& size, Re
+@@ -217,8 +238,14 @@ RefPtr<ImageBuffer> WebWorkerClient::createImageBuffer(const FloatSize& size, Re
  RefPtr<GraphicsContextGL> WebWorkerClient::createGraphicsContextGL(const GraphicsContextGLAttributes& attributes) const
  {
      assertIsCurrent(*dispatcher().get());
@@ -311413,7 +312290,7 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +
 +#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..5198cbe0171a806ddb86a0481323e2295620db47 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..74de298f09c8388572d075b1284c523a1837a78f 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,14 @@
@@ -311984,6 +312861,15 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..5198cbe0171a806ddb86a0481323e229
  }
  
  void WebProcess::releaseMemory(CompletionHandler<void()>&& completionHandler)
+@@ -2822,6 +3217,8 @@ bool WebProcess::shouldUseRemoteRenderingForWebGL() const
+ #if USE(COORDINATED_GRAPHICS)
+ #if USE(GBM)
+     return m_useGPUProcessForWebGL && WebCore::GraphicsContextGLGBM::checkRequirements();
++#elif USE(SUMMIT) && USE(TEXTURE_MAPPER)
++    return m_useGPUProcessForWebGL;
+ #else
+     return false;
+ #endif
 diff --git a/Source/WebKit/WebProcess/WebProcess.h b/Source/WebKit/WebProcess/WebProcess.h
 index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1c92efc4d6216fd3ff359751f7aaaa75c7ebc604 100644
 --- a/Source/WebKit/WebProcess/WebProcess.h
