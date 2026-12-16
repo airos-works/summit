@@ -32,6 +32,38 @@ class BuildInputs(unittest.TestCase):
     def test_cerbero_revision(self):
         self.assertRegex((ANDROID / "build-deps.sh").read_text(), r"(?m)^CERBERO_REV=" + SHA + "$")
 
+    def test_android_reconfigures_a_cached_engine_without_gpu_service(self):
+        # Earlier WPE configurations disabled the GPU process when GBM was
+        # unavailable. Exercise the actual cache decision without an SDK.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build/engine-x86_64"
+            build.mkdir(parents=True)
+            (build / "build.ninja").touch()
+            (root / "cerbero-home/android-ndk-29").mkdir(parents=True)
+            glib = root / "cerbero-home/dist/android_x86_64/lib/libglib-2.0.so"
+            glib.parent.mkdir(parents=True)
+            glib.touch()
+            cerbero = root / "cerbero/cerbero-uninstalled"
+            cerbero.parent.mkdir()
+            cerbero.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            cerbero.chmod(0o755)
+            for gpu in ("OFF", "ON"):
+                with self.subTest(cached=gpu):
+                    (build / "CMakeCache.txt").write_text(
+                        f"ENABLE_GPU_PROCESS:BOOL={gpu}\nENABLE_WEB_AUTHN:BOOL=ON\n"
+                        "SUMMIT_ANDROID_PGO_GENERATE:BOOL=OFF\nSUMMIT_ANDROID_PGO_USE:FILEPATH=\n"
+                        "LTO_MODE:STRING=\nCMAKE_C_FLAGS_RELEASE:STRING=\n"
+                        "CMAKE_CXX_FLAGS_RELEASE:STRING=\nCMAKE_ASM_FLAGS_RELEASE:STRING=\n"
+                        "CMAKE_SHARED_LINKER_FLAGS_RELEASE:STRING=-Wl,-z,keep-text-section-prefix\n")
+                    args = subprocess.check_output(
+                        ["bash", ANDROID / "build-engine.sh", "x86_64"], text=True,
+                        env={"SUMMIT_ANDROID_ROOT": tmp, "SUMMIT_BUILD_LOCK": ""}).splitlines()
+                    self.assertIn("ninja", args)
+                    self.assertEqual("cmake" in args, gpu == "OFF")
+                    if gpu == "OFF":
+                        self.assertIn("-DENABLE_GPU_PROCESS=ON", args)
+
     def test_android_updates_expect_the_published_certificate(self):
         signer = (ANDROID / "ci-sign.sh").read_text()
         cert = re.search(r"(?m)^SIDELOAD_CERT=([0-9a-f]{64})$", signer)

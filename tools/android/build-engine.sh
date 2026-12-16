@@ -72,6 +72,7 @@ if [ "$SUMMIT_ARCH" = arm64 ] && [ "$PGO_GENERATE" = OFF ]; then
 fi
 if [ -f "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ] &&
     { ! grep -qx "ENABLE_WEB_AUTHN:BOOL=ON" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
+      ! grep -qx "ENABLE_GPU_PROCESS:BOOL=ON" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       ! grep -qx "SUMMIT_ANDROID_PGO_GENERATE:BOOL=$PGO_GENERATE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       ! grep -qx "SUMMIT_ANDROID_PGO_USE:FILEPATH=$PGO_USE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       [ "$(sed -n 's/^LTO_MODE:[A-Z]*=//p' "$SUMMIT_ENGINE_BUILD/CMakeCache.txt")" != "$LTO_MODE" ] ||
@@ -123,6 +124,9 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -DENABLE_WEBXR=OFF
         # Use Summit’s WPE authenticator for Summit-managed passkeys.
         -DENABLE_WEB_AUTHN=ON
+        # The Android services need GPUProcessMain even when the user
+        # leaves WebGL in the renderer. Older caches disabled it with GBM.
+        -DENABLE_GPU_PROCESS=ON
         -DUSE_ATK=OFF
         -DUSE_LCMS=ON
         -DUSE_AVIF=ON
