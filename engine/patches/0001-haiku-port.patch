@@ -268068,10 +268068,10 @@ index 0000000000000000000000000000000000000000..a416ba9f74355c9c3c43af38b518bf6d
 +}
 diff --git a/Source/WebKit/WebProcess/EntryPoint/haiku/WebProcessMain.cpp b/Source/WebKit/WebProcess/EntryPoint/haiku/WebProcessMain.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d29b178cb0b2a0eab8f82228f7e8e3f2b8e7eedf
+index 0000000000000000000000000000000000000000..c468e726c02e666958f55d19c3c952d965238c06
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/EntryPoint/haiku/WebProcessMain.cpp
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,267 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// The web process's main(), with the crash handler that tells the host about
@@ -268099,6 +268099,7 @@ index 0000000000000000000000000000000000000000..d29b178cb0b2a0eab8f82228f7e8e3f2
 +
 +#include "WebKitDiagnostics.h"
 +#include <OS.h>
++#include <image.h>
 +#include <atomic>
 +#include <csignal>
 +#include <cstdlib>
@@ -268126,6 +268127,86 @@ index 0000000000000000000000000000000000000000..d29b178cb0b2a0eab8f82228f7e8e3f2
 +    for (; source && source[i] && i + 1 < size; ++i)
 +        destination[i] = source[i];
 +    destination[i] = '\0';
++}
++
++void appendText(char* text, size_t size, size_t& used, const char* source)
++{
++    for (size_t i = 0; source[i] && used + 1 < size; ++i)
++        text[used++] = source[i];
++    text[used] = '\0';
++}
++
++void appendHex(char* text, size_t size, size_t& used, uint64 value)
++{
++    char digits[17];
++    int count = 0;
++    do {
++        digits[count++] = "0123456789abcdef"[value & 0xf];
++        value >>= 4;
++    } while (value && count < 16);
++    if (used + 2 + count >= size)
++        return;
++    text[used++] = '0';
++    text[used++] = 'x';
++    while (count)
++        text[used++] = digits[--count];
++    text[used] = '\0';
++}
++
++struct CodeImage {
++    addr_t start;
++    size_t size;
++    char name[32];
++};
++CodeImage s_codeImages[128];
++
++// Appends the code addresses on the crashing thread's stack, as image+offset,
++// to the report's text. The host reads the stacks itself, but only while the
++// team lives: a thread failing while the process exits (a "bogus pointer
++// (double free?)" from free() in a process with no page left) took its stack
++// with it, and the report said only "Operation on invalid team".
++void appendCodeAddresses(char* text, size_t size, uint64 stackPointer)
++{
++    int32 cookie = 0;
++    image_info image;
++    unsigned images = 0;
++    while (images < std::size(s_codeImages) && get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK) {
++        auto& code = s_codeImages[images++];
++        code.start = reinterpret_cast<addr_t>(image.text);
++        code.size = image.text_size;
++        const char* name = image.name;
++        for (const char* at = image.name; *at; ++at) {
++            if (*at == '/')
++                name = at + 1;
++        }
++        copyText(code.name, sizeof(code.name), name);
++    }
++    thread_info thread;
++    if (!images || !stackPointer || get_thread_info(find_thread(nullptr), &thread) != B_OK)
++        return;
++    auto stackEnd = reinterpret_cast<addr_t>(thread.stack_end);
++    if (stackPointer < reinterpret_cast<addr_t>(thread.stack_base) || stackPointer >= stackEnd)
++        return;
++
++    size_t used = 0;
++    while (used < size && text[used])
++        ++used;
++    appendText(text, size, used, used ? " | stack:" : "stack:");
++    constexpr unsigned maximumWords = 4096;
++    auto* word = reinterpret_cast<const addr_t*>(stackPointer & ~(sizeof(addr_t) - 1));
++    for (unsigned i = 0; i < maximumWords && reinterpret_cast<addr_t>(word + 1) <= stackEnd && used + 48 < size; ++i, ++word) {
++        addr_t value = *word;
++        for (unsigned j = 0; j < images; ++j) {
++            const auto& code = s_codeImages[j];
++            if (value < code.start || value - code.start >= code.size)
++                continue;
++            appendText(text, size, used, " ");
++            appendText(text, size, used, code.name);
++            appendText(text, size, used, "+");
++            appendHex(text, size, used, value - code.start);
++            break;
++        }
++    }
 +}
 +
 +// Only async-signal-safe calls from here on: system calls and plain stores.
@@ -268156,6 +268237,7 @@ index 0000000000000000000000000000000000000000..d29b178cb0b2a0eab8f82228f7e8e3f2
 +    report.resumePort = s_resumePort;
 +    copyText(report.process, sizeof(report.process), "WebProcess");
 +    copyText(report.message, sizeof(report.message), s_message);
++    appendCodeAddresses(report.message, sizeof(report.message), stackPointer);
 +    if (write_port_etc(s_reportPort, B_WEBKIT_CRASH_REPORT, &report, sizeof(report), B_RELATIVE_TIMEOUT, 2000000) != B_OK) {
 +        s_crashingThread.store(-1);
 +        return;
