@@ -133,15 +133,15 @@ std::optional<std::string> ListMirror::Get(const std::string& name, const Fetch&
         auto found = fManifest->entries.find(name);
         if (found != fManifest->entries.end() && found->second.expires > now) {
             const auto& entry = found->second;
-            // A caller can have several upstream URLs. Once this asset
-            // fails authentication, a retry must not silently downgrade
-            // to an unsigned publisher copy during this update pass.
-            if (!fRejected.contains(name)) {
+            // A bad hosted asset must never fall through to unsigned
+            // downloads on a retry. For a digest-only subscription each
+            // alternate publisher must match the very same signed hash.
+            const bool direct = entry.file.empty();
+            if (direct || !fRejected.contains(name)) {
                 if (priorDigest == entry.sha256 || (current.bytes.size() == entry.size && Digest(current.bytes) == entry.sha256)) {
                     if (current.verifiedDigest) *current.verifiedDigest = entry.sha256;
                     return std::string {};
                 }
-                const bool direct = entry.file.empty();
                 if (direct && !publisher.starts_with("https://")) {
                     error = "Signed list requires its HTTPS publisher";
                     return {};

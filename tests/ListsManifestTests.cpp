@@ -50,6 +50,10 @@ i0lribGmkhbFcQpJUEyl+XMYkgXlcghjX9yY+mbgvI0JARowQM0OqEzvPMqBjs1kFcHz9sc4TyCXlnEW
         && requests == 4 && digest.size() == 64, "reuse verified compiled database");
     asset = "xyz";
     check(!mirror.Get("publisher", fetch, now, error, publisher) && !error.empty(), "changed publisher bytes");
+    check(mirror.Get("publisher", [](const auto& url) -> std::optional<std::string> {
+        if (url == "https://alternate.test/direct") return "abc";
+        return {};
+    }, now, error, "https://alternate.test/direct") == "abc" && error.empty(), "alternate publisher matches signed hash");
     check(!mirror.Get("easylist", fetch, now, error) && !error.empty(), "tampered bytes");
     check(!mirror.Get("easylist", [](const auto&) { return std::nullopt; }, now, error)
         && !error.empty(), "tampered asset cannot retry unsigned");
