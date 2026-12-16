@@ -26,12 +26,16 @@ int main()
     setenv("SUMMIT_GPU_PROCESS_WEBGL", "0", 1);
     setenv("SUMMIT_GPU_PROCESS_WEBGPU", "0", 1);
     setenv("WEBKIT_WEBGL_DISABLE_GBM", "1", 1);
+    setenv("SUMMIT_SITE_ISOLATION", "1", 1);
+    setenv("SUMMIT_TEST_POPUPS", "1", 1);
     const char* prefs = "UseGPUProcessForWebGL,webgpu,UseGPUProcessForWebGL,UseGPUProcessForWebGL,recognition";
     setenv("SUMMIT_PREF_OFF", prefs, 1);
-    CHECK(GateEnvironment(true, true, environ, "/apps/Summit").size() == 4);
+    CHECK(GateEnvironment(true, true, environ, "/apps/Summit").size() == 6);
+    CHECK(getenv("SUMMIT_SITE_ISOLATION") && getenv("SUMMIT_TEST_POPUPS"));
     CHECK(getenv("SUMMIT_PREF_OFF") && !std::strcmp(getenv("SUMMIT_PREF_OFF"), prefs));
     GateEnvironment(true, false, environ, "/apps/Summit");
     CHECK(!getenv("SUMMIT_GPU_PROCESS_WEBGL") && !getenv("SUMMIT_GPU_PROCESS_WEBGPU") && !getenv("WEBKIT_WEBGL_DISABLE_GBM"));
+    CHECK(!getenv("SUMMIT_SITE_ISOLATION") && !getenv("SUMMIT_TEST_POPUPS"));
     CHECK(getenv("SUMMIT_PREF_OFF") && !std::strcmp(getenv("SUMMIT_PREF_OFF"), "webgpu,recognition"));
     setenv("SUMMIT_PREF_OFF", "UseGPUProcessForWebGL", 1);
     GateEnvironment(true, false, environ, "/apps/Summit");

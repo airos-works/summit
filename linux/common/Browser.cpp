@@ -2583,6 +2583,33 @@ void Browser::endTorBrowsing()
         fTor->stop();
 }
 
+// WPE exposes WebKit's unstable SiteIsolationEnabled preference as
+// SiteIsolation. Apply it before constructing any page, including popups,
+// automation windows and tabs with their own user agent (#455).
+static WebKitSettings* newPageSettings()
+{
+    WebKitSettings* settings = webkit_settings_new();
+    if (g_strcmp0(g_getenv("SUMMIT_SITE_ISOLATION"), "1"))
+        return settings;
+
+    bool enabled = false;
+    WebKitFeatureList* features = webkit_settings_get_all_features();
+    for (guint i = 0; i < webkit_feature_list_get_length(features); ++i) {
+        WebKitFeature* feature = webkit_feature_list_get(features, i);
+        if (g_strcmp0(webkit_feature_get_identifier(feature), "SiteIsolation"))
+            continue;
+        webkit_settings_set_feature_enabled(settings, feature, TRUE);
+        enabled = webkit_settings_get_feature_enabled(settings, feature);
+        break;
+    }
+    webkit_feature_list_unref(features);
+    static bool reported = false;
+    if (!reported || !enabled)
+        g_message("Summit: experimental site isolation %s", enabled ? "requested" : "unavailable");
+    reported = true;
+    return settings;
+}
+
 WebKitSettings* Browser::torPageSettings()
 {
     if (fTorPageSettings)
@@ -2591,7 +2618,7 @@ WebKitSettings* Browser::torPageSettings()
     // (WebRTC, WebTransport; tor carries TCP only), no DNS prefetching, the
     // common Safari macOS user agent whatever Preferences say, and no
     // developer tools' remote inspection of these pages.
-    fTorPageSettings = webkit_settings_new();
+    fTorPageSettings = newPageSettings();
     webkit_settings_set_enable_smooth_scrolling(fTorPageSettings, TRUE);
     webkit_settings_set_javascript_can_access_clipboard(fTorPageSettings, FALSE);
     webkit_settings_set_enable_encrypted_media(fTorPageSettings, FALSE);
@@ -2834,6 +2861,11 @@ WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, W
     g_object_unref(policies);
     if (tor)
         enforceTorPageSettings();
+    // SummitWebPagePreferences sets the pop-up policy on first use of a
+    // settings object. Apply this afterwards so the WPT window and opener
+    // tests can call window.open() without a gesture in either mode.
+    if (!tor && fAutomation && tabPage && !g_strcmp0(g_getenv("SUMMIT_TEST_POPUPS"), "1"))
+        webkit_settings_set_javascript_can_open_windows_automatically(webkit_web_view_get_settings(view), TRUE);
     // WPE's WebKitWebView is a plain GObject, not floating: the reference
     // g_object_new gave is the tab's. Sinking it added a second one that
     // nothing dropped, so a closed tab's page, web process and network
@@ -2911,7 +2943,7 @@ WebKitSettings* Browser::settings(bool scriptsOff, bool isPrivate)
         const bool privateSlot = slot == &fPrivateSettings || slot == &fPrivateScriptsOffSettings;
         const bool created = !*slot;
         if (created)
-            *slot = webkit_settings_new();
+            *slot = newPageSettings();
         configureSettings(*slot, created, privateSlot, slot == &fScriptsOffSettings || slot == &fPrivateScriptsOffSettings);
     }
     // Pages in Responsive Design Mode with another user agent: the same
@@ -2936,7 +2968,7 @@ WebKitSettings* Browser::pageSettings(Tab& tab, bool scriptsOff)
         return base;
     }
     if (!tab.fResponsiveSettings || tab.fResponsiveScriptsOff != scriptsOff) {
-        tab.fResponsiveSettings.reset(webkit_settings_new(), g_object_unref);
+        tab.fResponsiveSettings.reset(newPageSettings(), g_object_unref);
         tab.fResponsiveScriptsOff = scriptsOff;
         configureSettings(tab.fResponsiveSettings.get(), true, tab.isPrivate(), scriptsOff);
     }

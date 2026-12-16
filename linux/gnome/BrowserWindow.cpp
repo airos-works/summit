@@ -3394,14 +3394,17 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
 
 void BrowserWindow::tabRemoving(Tab& tab)
 {
-    // A tile's page widget leaves the tile area with its tab.
-    if (auto* widget = webWidget(tab))
-        summit::gnome::RemoveTile(SUMMIT_TILE_AREA(fTileArea), widget);
     // Moved to another window by its tab bar: the page is gone from here.
     if (gAdoptedContainer && tabContainer(tab) == gAdoptedContainer) {
         tab.interfaceData = nullptr;
         return;
     }
+    // A closing AdwTabPage can outlive its window, keeping the focused
+    // widget's WebKitWebView alive and WebDriver waiting for the page to
+    // close. Unparent the widget while we still have its container, as we
+    // do for a discarded tab. A transfer already did this in the model.
+    if (webWidget(tab))
+        pageDestroying(tab);
     if (auto* page = pageForTab(tab)) {
         // Adwaita selects a neighbour during removal. The model chooses the
         // successor once it has removed the tab from the selection.

@@ -1372,6 +1372,61 @@ session's windows and tabs (`create-web-view::window` and `::tab`) are the
 driver's, and the pages they open are too. `linux/common/Automation.cpp`;
 test `kit/ui/steps/wd.txt` (`wd.py`).
 
+### Site isolation experiment (#455)
+
+On Linux, `SUMMIT_SITE_ISOLATION=1` and `--testing` request WebKit's
+unstable `SiteIsolationEnabled` feature when creating the page settings.
+Leave this off for browsing. A subframe can receive a click even though
+the user cannot see it. The default retains process swaps on top-level
+site changes. This switch is separate from those swaps and does not
+enable remote frames on air/OS or Android.
+
+For a quick comparison, run each configuration in a fresh test container
+with an empty home, a dedicated Xvfb display, a 1x Weston X11 window,
+Wayland selected for GTK or Qt, ImageMagick, Pillow and xdotool. The test
+reads that display and clicks in it. Start WPEWebDriver with these
+settings, then run the test from another shell on that display.
+
+```sh
+SUMMIT_SITE_ISOLATION=0 SUMMIT_HTTPS_FIRST=0 /opt/summit/bin/WPEWebDriver --port=4444
+python3 linux/tests/site-isolation.py /opt/summit/bin/summit-gnome
+```
+
+Repeat with `1` and with `summit-kde`. The test uses loopback only.
+It checks a translated iframe after scrolling. It waits for a message
+from the frame, checks the displayed rectangle and clicks its centre.
+A missing rectangle fails the test even if the click is delivered.
+For WPT `html/browsers/` also set `SUMMIT_TEST_POPUPS=1` on the driver
+in **both** runs. This allows scripted windows for the automated pages
+without a gesture. It needs `--automation` and, in an install, `--testing`.
+
+On 16 December 2026, on GNOME and KDE under Weston with software
+rendering, the same-site frame passed both ways. The cross-site frame
+passed with isolation off. With isolation on the child posted its
+message and received the click but none of its green surface appeared.
+The fresh containers went from one WPEWebProcess to four, including
+idle processes. This count does not measure per-frame memory.
+
+We also loaded a subset of WebKit's `LayoutTests/http/tests/site-isolation`
+on 127.0.0.1 and localhost at port 8000. Both modes matched the text in
+`post-message`, `post-message-in-subframe-load-event` and `frame-index`.
+With isolation off all 13 sampled renderings matched their references
+in the visible test area. With it on only `basic-transparent-iframe`
+and `draw-after-cross-origin-navigation` matched the same reference
+pixels. The other cases covered simple, full-size, double, nested,
+bordered and transformed frames and navigation. Compare with references
+rendered with isolation off, since some references use cross-site
+iframes too. These are display checks with Summit, outside WebKitTestRunner.
+
+Track the [WebKit frame architecture](https://github.com/WebKit/Documentation/blob/main/docs/Deep%20Dive/SiteIsolation.md),
+[WPE process swaps](https://bugs.webkit.org/show_bug.cgi?id=320671),
+[GTK DMA-BUF rendering](https://bugs.webkit.org/show_bug.cgi?id=252988)
+and [frame screenshots](https://bugs.webkit.org/show_bug.cgi?id=329701).
+Before enabling this on air/OS, the compositor needs to place and clip
+each process's surface. Input, accessibility and operations on the
+whole frame tree need to work across processes. Measure memory with
+the tab-memory tests on air/OS before deciding on a default.
+
 ## Web Inspector
 
 As air/OS's developer tools, in a window of their own (15 December 2026):
