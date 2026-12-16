@@ -437,6 +437,16 @@ certificate exceptions and bounce tracking protection.
   `pw-finger-kde.txt`. Passkeys and security keys are air/OS's (next item). Tests:
   `kit/ui/steps/pw1.txt`, `pw2.txt`, `pw-kde.txt` (image
   `summit-uitest:keyring`, with gnome-keyring and secret-tool).
+- **TLS client certificates** (#486). For the selected tab's own HTTPS
+  origin, both desktops ask before opening a file chooser. Use a PEM file
+  containing the certificate and its unencrypted private key. Cancel to
+  continue without a certificate. Requests from other origins cannot open
+  the chooser. The UI passes a nonpersistent WebKit credential to the
+  sandboxed network process. The TLS session can resume without prompting
+  again. Summit saves neither the path nor the credential and never
+  consults the password keyring for this request. Hardware tokens and PIN
+  prompts for TLS are unsupported. Run `python3 linux/tests/client-certificate.py`
+  for a loopback test with disposable certificates.
 - **Passkeys and security keys** (#111, 15 December 2026, as air/OS's; see
   webauthn-passkeys.md, "On Linux"). The engine is built with
   `ENABLE_WEB_AUTHN` (build-engine.sh; the option was off in CI's cached

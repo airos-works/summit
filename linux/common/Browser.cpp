@@ -3728,6 +3728,80 @@ static std::string PageOrigin(WebKitWebView* view)
     return origin;
 }
 
+static GTlsCertificate* LoadClientCertificate(const std::string& path)
+{
+    struct stat info;
+    if (stat(path.c_str(), &info) || !S_ISREG(info.st_mode) || info.st_size <= 0 || info.st_size > 1024 * 1024)
+        return nullptr;
+    g_autoptr(GTlsCertificate) certificate = g_tls_certificate_new_from_file(path.c_str(), nullptr);
+    if (!certificate)
+        return nullptr;
+    // GIO also accepts public certificates without a signing key.
+    g_autoptr(GByteArray) key = nullptr;
+    g_object_get(certificate, "private-key", &key, nullptr);
+    return key && key->len ? g_steal_pointer(&certificate) : nullptr;
+}
+
+// TLS client authentication is a separate WebKit challenge. Never look up
+// a saved password or hand the network process a path in the user's home.
+static void ChooseClientCertificate(Tab& tab, WebKitAuthenticationRequest* request)
+{
+    webkit_authentication_request_set_can_save_credentials(request, FALSE);
+    const char* uri = webkit_web_view_get_uri(tab.view());
+    g_autoptr(WebKitSecurityOrigin) page = uri ? webkit_security_origin_new_for_uri(uri) : nullptr;
+    g_autoptr(WebKitSecurityOrigin) target = webkit_authentication_request_get_security_origin(request);
+    g_autofree char* origin = page ? webkit_security_origin_to_string(page) : nullptr;
+    auto* delegate = tab.window().delegate();
+    if (!delegate || tab.window().selected() != &tab || !origin || !target || webkit_authentication_request_is_for_proxy(request)
+        || g_strcmp0(webkit_security_origin_get_protocol(page), "https") || g_strcmp0(webkit_security_origin_get_protocol(target), "https")
+        || !webkit_security_origin_get_host(page) || g_strcmp0(webkit_security_origin_get_host(page), webkit_security_origin_get_host(target))
+        || (webkit_security_origin_get_port(page) ?: 443) != webkit_authentication_request_get_port(request)) {
+        webkit_authentication_request_authenticate(request, nullptr);
+        return;
+    }
+
+    // Both dialogs are asynchronous. The request may have been withdrawn
+    // or the tab may have gone away or navigated while either was open.
+    g_signal_connect(request, "cancelled", G_CALLBACK(+[](WebKitAuthenticationRequest* request, gpointer) {
+        g_object_set_data(G_OBJECT(request), "summit-cancelled", GINT_TO_POINTER(1));
+    }), nullptr);
+    auto held = std::shared_ptr<WebKitAuthenticationRequest>(WEBKIT_AUTHENTICATION_REQUEST(g_object_ref(request)), g_object_unref);
+    auto current = [held, id = tab.id(), url = std::string(uri)]() -> WindowDelegate* {
+        if (g_object_get_data(G_OBJECT(held.get()), "summit-cancelled"))
+            return nullptr;
+        for (auto& window : Browser::shared().windows()) {
+            auto* selected = window->selected();
+            if (selected && selected->id() == id && selected->view()
+                && !g_strcmp0(webkit_web_view_get_uri(selected->view()), url.c_str()) && window->delegate())
+                return window->delegate();
+        }
+        webkit_authentication_request_authenticate(held.get(), nullptr);
+        return nullptr;
+    };
+    delegate->confirmWithOption("Use a client certificate?",
+        std::string(origin) + " wants to identify you with a client certificate. Choose a PEM file containing your certificate and private key. "
+        "Cancel to continue without a certificate.", "Choose File…", {}, [current, request, site = std::string(origin)](bool choose, bool) {
+            auto* delegate = current();
+            if (!delegate)
+                return;
+            if (!choose) {
+                webkit_authentication_request_authenticate(request, nullptr);
+                return;
+            }
+            delegate->chooseFile("Use a client certificate for " + site, false, {}, [current, request](const std::string& path) {
+                auto* delegate = current();
+                if (!delegate)
+                    return;
+                g_autoptr(GTlsCertificate) certificate = path.empty() ? nullptr : LoadClientCertificate(path);
+                if (!path.empty() && !certificate)
+                    delegate->notice("Summit needs a PEM file with a certificate and its unencrypted private key.");
+                g_autoptr(WebKitCredential) credential = certificate
+                    ? webkit_credential_new_for_certificate(certificate, WEBKIT_CREDENTIAL_PERSISTENCE_NONE) : nullptr;
+                webkit_authentication_request_authenticate(request, credential);
+            });
+        });
+}
+
 static const char* const kCapturePermissions[] = { "camera", "microphone", "screen" };
 
 bool Browser::hasCaptureAnswers(const Tab& tab)
@@ -5385,6 +5459,17 @@ void Browser::configurePage(Tab& tab)
         return delegate && delegate->showColorChooser(*tab, request);
     }));
     connect("authenticate", G_CALLBACK(+[](WebKitWebView*, WebKitAuthenticationRequest* request, Tab* tab) -> gboolean {
+        switch (webkit_authentication_request_get_scheme(request)) {
+        case WEBKIT_AUTHENTICATION_SCHEME_CLIENT_CERTIFICATE_REQUESTED:
+            ChooseClientCertificate(*tab, request);
+            return TRUE;
+        case WEBKIT_AUTHENTICATION_SCHEME_CLIENT_CERTIFICATE_PIN_REQUESTED:
+        case WEBKIT_AUTHENTICATION_SCHEME_SERVER_TRUST_EVALUATION_REQUESTED:
+            webkit_authentication_request_authenticate(request, nullptr);
+            return TRUE;
+        default:
+            break;
+        }
         auto* delegate = tab->window().delegate();
         return delegate && delegate->authenticate(*tab, request);
     }));
