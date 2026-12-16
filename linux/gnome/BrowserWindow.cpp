@@ -422,7 +422,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             styled = true;
             auto* provider = gtk_css_provider_new();
             gtk_css_provider_load_from_string(provider,
-                "window.summit-tor headerbar { background-image: linear-gradient(160deg, #3b2d5c, #2a2f45); color: #f2ecfb; }"
+                "toolbarview.summit-window-bars.summit-tor > .top-bar { background-image: linear-gradient(160deg, #3b2d5c, #2a2f45); color: #f2ecfb; }"
                 ".summit-tor-badge { background: #7d4698; color: white; border-radius: 6px; padding: 1px 8px; font-weight: bold; }");
             gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -480,8 +480,39 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     }), this);
     gtk_widget_add_controller(fWindow, keys);
 
-    // Header: back, forward, reload | address | bookmark, new tab, menu.
+    // The toolbar: back, forward, reload | address | bookmark, menu. The
+    // tab strip above it has the window's buttons (fTitleBar).
     auto* header = adw_header_bar_new();
+    fToolbar = header;
+    gtk_widget_add_css_class(header, "summit-toolbar");
+    {
+        // Compact rows, so the page keeps as much of the window as Firefox
+        // and Chrome leave it: libadwaita's 47-pixel header bar and 46-pixel
+        // tab bar become a 36-pixel strip and a 38-pixel toolbar, and the
+        // bookmarks bar's buttons lose their toolbar height.
+        static bool styled = false;
+        if (!styled) {
+            styled = true;
+            auto* provider = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(provider,
+                ".summit-tab-strip windowcontrols.start { margin-left: 6px; margin-right: 2px; }"
+                ".summit-tab-strip windowcontrols.end { margin-left: 2px; margin-right: 6px; }"
+                ".summit-tab-strip windowcontrols > button { min-height: 22px; min-width: 22px; padding: 3px; }"
+                ".summit-tab-strip tabbar .box { padding: 0; }"
+                ".summit-tab-strip tabbar tabbox { min-height: 28px; padding-top: 4px; padding-bottom: 4px; }"
+                ".summit-tab-strip tabbar tab { min-height: 24px; padding: 2px 4px; }"
+                ".summit-tab-strip tabbar .start-action,"
+                " .summit-tab-strip tabbar .end-action { padding-top: 4px; padding-bottom: 4px; }"
+                ".summit-tab-strip tabbar .end-action button { min-height: 24px; min-width: 24px; padding: 2px; }"
+                "headerbar.summit-toolbar { min-height: 0; }"
+                "headerbar.summit-toolbar > windowhandle > box { padding: 2px 6px; }"
+                ".summit-bookmarks-bar button { min-height: 20px; padding: 2px 8px; }"
+                ".summit-bookmarks-bar separator { margin-top: 4px; margin-bottom: 4px; }");
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(provider);
+        }
+    }
     fBack = gtk_button_new_from_icon_name("go-previous-symbolic");
     gtk_widget_set_tooltip_text(fBack, "Back");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fBack), "win.back");
@@ -697,10 +728,6 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             self->fillMainMenus();
     }), this);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), menuButton);
-    auto* newTab = gtk_button_new_from_icon_name("tab-new-symbolic");
-    gtk_widget_set_tooltip_text(newTab, "New Tab");
-    gtk_actionable_set_action_name(GTK_ACTIONABLE(newTab), "win.new-tab");
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), newTab);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildDownloadsButton());
     fBookmark = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fBookmark), "non-starred-symbolic");
@@ -788,8 +815,37 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fTabBar = GTK_WIDGET(adw_tab_bar_new());
     adw_tab_bar_set_view(ADW_TAB_BAR(fTabBar), ADW_TAB_VIEW(fTabView));
     adw_tab_bar_set_autohide(ADW_TAB_BAR(fTabBar), FALSE);
+    // Tabs as wide as their titles need (to 220 pixels), not the whole
+    // strip: what is left of it moves the window, as a title bar's room.
+    adw_tab_bar_set_expand_tabs(ADW_TAB_BAR(fTabBar), FALSE);
+    gtk_widget_set_hexpand(fTabBar, TRUE);
     fTabActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    // New Tab, at the strip's end (or under a vertical list), then the
+    // extensions' tab-strip actions.
+    fNewTabButton = gtk_button_new_from_icon_name("tab-new-symbolic");
+    gtk_widget_add_css_class(fNewTabButton, "flat");
+    gtk_widget_set_tooltip_text(fNewTabButton, "New Tab");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(fNewTabButton), "win.new-tab");
+    gtk_box_append(GTK_BOX(fTabActions), fNewTabButton);
     adw_tab_bar_set_end_action_widget(ADW_TAB_BAR(fTabBar), fTabActions);
+    // The strip: the window's buttons at the sides the desktop puts them
+    // (its decoration layout), the tabs between, and a handle that moves,
+    // maximizes and offers the window's menu from the strip's free room.
+    fTitleBar = gtk_window_handle_new();
+    gtk_widget_add_css_class(fTitleBar, "summit-tab-strip");
+    {
+        auto* strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        auto* startControls = gtk_window_controls_new(GTK_PACK_START);
+        auto* endControls = gtk_window_controls_new(GTK_PACK_END);
+        gtk_box_append(GTK_BOX(strip), startControls);
+        gtk_box_append(GTK_BOX(strip), fTabBar);
+        gtk_box_append(GTK_BOX(strip), endControls);
+        for (auto* controls : { startControls, endControls }) {
+            gtk_widget_set_valign(controls, GTK_ALIGN_CENTER);
+            g_object_bind_property(controls, "empty", controls, "visible", static_cast<GBindingFlags>(G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN));
+        }
+        gtk_window_handle_set_child(GTK_WINDOW_HANDLE(fTitleBar), strip);
+    }
     fBookmarkActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
     // Find bar, under the page.
@@ -930,6 +986,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_box_append(GTK_BOX(content), fFindBar);
 
     fToolbarView = adw_toolbar_view_new();
+    gtk_widget_add_css_class(fToolbarView, "summit-window-bars");
+    if (tor)
+        gtk_widget_add_css_class(fToolbarView, "summit-tor");
     // The bookmarks bar's row, under the toolbar as Safari's favourites
     // and air/OS's bar: the bar (clipped; » has the rest) and extensions'
     // bookmark-bar actions at its end.
@@ -1039,9 +1098,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_box_append(GTK_BOX(fBookmarksRow), fBookmarksOverflow);
     gtk_box_append(GTK_BOX(fBookmarksRow), fBookmarkActions);
 
+    // Tabs, toolbar, bookmarks bar: Firefox's and Chrome's order.
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fTitleBar);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), header);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fBookmarksRow);
-    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fTabBar);
     // The extension sidebar's place, left of the pages (#389, as air/OS's).
     fSidebarBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_size_request(fSidebarBox, 180, -1);
@@ -3495,7 +3555,10 @@ void BrowserWindow::updateTabLayout()
     gtk_paned_set_position(panes, collapsed ? 80 : fExpandedTabWidth);
     gtk_orientable_set_orientation(GTK_ORIENTABLE(fTabActions),
         vertical && collapsed ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
-    gtk_widget_set_visible(fTabBar, shown && !vertical);
+    // The strip has the window's buttons; without it, the toolbar has them.
+    gtk_widget_set_visible(fTitleBar, shown && !vertical);
+    adw_header_bar_set_show_start_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
+    adw_header_bar_set_show_end_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
     gtk_widget_set_visible(fTabColumn, shown && vertical);
     if (vertical != !!gtk_list_view_get_model(GTK_LIST_VIEW(fTabList))) {
         if (vertical) {

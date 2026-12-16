@@ -295,7 +295,7 @@ void BrowserWindow::extensionActionsChanged()
     for (auto* box : { fActionButtons, fTabActions, fBookmarkActions, fMenuActions }) {
         for (auto* child = gtk_widget_get_first_child(box); child;) {
             auto* next = gtk_widget_get_next_sibling(child);
-            if (GTK_IS_BUTTON(child)) gtk_box_remove(GTK_BOX(box), child);
+            if (GTK_IS_BUTTON(child) && child != fNewTabButton) gtk_box_remove(GTK_BOX(box), child);
             child = next;
         }
     }

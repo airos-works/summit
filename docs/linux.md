@@ -621,11 +621,22 @@ they carry the run's random token and come from the page itself.
   while it loads, Bookmark This Page (or Remove Bookmark), Add to Reading
   List, Copy Page Address, Copy Clean Link, Select All, Save Page As… and
   Print…. Tests: `kit/ui/steps/ctxmenu.txt`, `ctxmenu-kde.txt`.
+- **The GNOME window's rows**, as Firefox's and Chrome's: the tab strip on
+  top, beside the window's buttons (at the sides the desktop's decoration
+  layout puts them), with New Tab and extensions' tab-strip actions at its
+  end; then the toolbar (Back, Forward, Reload, the address field, the
+  page's buttons, the menu); then the bookmarks bar. The strip's free room
+  moves the window, and a double click maximizes it, as a title bar's.
+  Tabs are as wide as their titles need, up to 220 pixels. The rows are
+  compact (a 36-pixel strip, a 38-pixel toolbar) rather than libadwaita's
+  47-pixel header bar and 46-pixel tab bar. With vertical tabs, in pop-ups,
+  web apps and full screen there is no strip, and the toolbar has the
+  window's buttons.
 - **Keyboard Shortcuts**: GNOME's menu › Keyboard Shortcuts; KDE's Help ›
   Keyboard Shortcuts (Ctrl+?), every menu command with keys, read from the
   menus.
 - **The bookmarks bar**, as air/OS's: the Bookmarks Bar folder under the
-  toolbar (GNOME: a row above the tabs, with extensions' bookmark-bar
+  toolbar (GNOME: the row under it, with extensions' bookmark-bar
   actions at its end; KDE: a second toolbar). A click opens a bookmark in
   the tab, a middle click in a new tab; folders open as menus (Open All in
   Tabs, then their bookmarks and folders); the secondary button offers, as

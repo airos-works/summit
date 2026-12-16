@@ -233,6 +233,12 @@ private:
     void updateTabLayout();
     void revealSelectedTab();
     GtkWidget* fTabBar = nullptr;
+    // The top row (as Firefox's and Chrome's): the tab strip beside the
+    // window's buttons, over the toolbar, which takes the buttons back while
+    // there is no strip (vertical tabs, pop-ups, web apps).
+    GtkWidget* fTitleBar = nullptr; // GtkWindowHandle: controls, tabs, controls
+    GtkWidget* fToolbar = nullptr; // AdwHeaderBar: back, address, menu
+    GtkWidget* fNewTabButton = nullptr; // first in fTabActions
     GtkWidget* fTabColumn = nullptr;
     GtkWidget* fTabList = nullptr;
     GtkWidget* fTabPanes = nullptr;
