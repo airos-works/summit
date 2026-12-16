@@ -29,6 +29,8 @@ inline constexpr std::array kOwnConnections {
         "Extensions › \"Update automatically\" for each extension" },
     OwnConnection { "Malicious extension list", "github.com (signed lists), raw.githubusercontent.com as a fallback",
         "once a day while extensions are installed", "none: removing every extension stops it" },
+    OwnConnection { "Certificate revocations", "github.com (signed lists), without any site addresses",
+        "every six hours, with retries after 30 minutes", "none" },
     OwnConnection { "Site warning lists", "github.com (signed hashes), phishing.army, malware-filter.gitlab.io or curbengh.github.io",
         "every hour",
         "Security › \"Warn about fraudulent and malicious websites\"" },

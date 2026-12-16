@@ -988,6 +988,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun reapplyNetwork(refreshExit: Boolean = false) {
     val servers = nameServers()
     val ctLogList = works.airos.summit.browser.CertificateTransparency.logListFile(context)
+    val roots = works.airos.summit.browser.CertificateTransparency.rootFile(context)
     val regular = normalSession != 0L && SummitCore.flag("fingerprintingProtection")
     val privateTabs = privateSession != 0L || visits.isNotEmpty()
     val lookup = (regular || privateTabs) && SummitCore.flag("fingerprintingBlendIn") && SummitCore.flag("vpnTimeZoneLookup")
@@ -996,7 +997,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val zone = vpnTimeZone.update(lookup, normalDirect || privateDirect, refreshExit)
     fun give(session: Long, privateTab: Boolean) {
       val useZone = if (privateTab) privateDirect else normalDirect
-      if (session != 0L) SummitCore.applyNetworkSettings(session, privateTab, servers, ctLogList, if (useZone) zone else "")
+      if (session != 0L) SummitCore.applyNetworkSettings(session, privateTab, servers, ctLogList, roots, if (useZone) zone else "")
     }
     give(normalSession, false)
     for (container in containers) give(container, false)

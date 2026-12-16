@@ -1,7 +1,7 @@
 # Certificate Transparency logs (#408), made by tools/ct-log-list.py from
-# Chrome's log_list.json (version 100.1, 2026-12-11 13:45:38 UTC). Do not edit.
+# Chrome's log_list.json (version 101.0, 2026-12-15 13:42:09 UTC). Do not edit.
 # Operators: 0 Google, 1 Cloudflare, 2 DigiCert, 3 Sectigo, 4 Lets Encrypt, 5 TrustAsia, 6 Geomys, 7 IPng Networks, 8 Microsec, 9 GoDaddy, 10 HARICA
-summit_list_time = 1796996738
+summit_list_time = 1797342129
 summit_operators = 11
 enabled_logs = log0,log1,log2,log3,log4,log5,log6,log7,log8,log9,log10,log11,log12,log13,log14,log15,log16,log17,log18,log19,log20,log21,log22,log23,log24,log25,log26,log27,log28,log29,log30,log31,log32,log33,log34,log35,log36,log37,log38,log39,log40,log41,log42,log43,log44,log45,log46,log47,log48,log49,log50,log51,log52,log53,log54,log55,log56,log57,log58,log59,log60,log61,log62,log63,log64,log65,log66,log67,log68,log69,log70,log71,log72,log73,log74,log75,log76,log77,log78,log79,log80,log81,log82,log83,log84,log85,log86,log87,log88
 
@@ -628,7 +628,7 @@ summit_operator = 10
 summit_state = qualified
 summit_state_time = 1791899700
 
-# The public roots (SHA-256 of their DER), from cacert.pem.
+# The public roots (SHA-256 of their DER), from certdata.txt.
 [summit_public_roots]
 root0 = 018e13f0772532cf809bd1b17281867283fc48c6e13be9c69812854a490c1b05
 root1 = 0552e6f83fdf65e8fa9670e666df28a4e21340b510cbe52566f97c4fb94b2bd1

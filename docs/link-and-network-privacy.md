@@ -237,11 +237,29 @@ processes launched later). The network process applies it per request
   `SSL_SECOP_CIPHER_CHECK`). The hello asks for a stapled OCSP response (as
   Firefox's and Chrome's do); a valid one saying *revoked* fails the
   handshake, and a must-staple certificate without a valid one fails too.
-  Summit never asks a CA about a site itself. A resumed session is not
-  checked again (it was when it was made). Not done: pushed revocation
-  lists (CRLite/CRLSet) and Summit's own root store with distrust dates.
+  Summit never asks a CA about a site itself. A resumed TLS session reuses
+  the result of the original handshake.
   Summit's own requests (update checks, lists) use TLS 1.2 at least and one
   Safari user agent (#417).
+- **Root store and revocations** (#408). air/OS and Linux load the browser's
+  Mozilla TLS server roots from `resources/ct/roots.pem`. Android also
+  requires an enabled system root and respects the separate user CA
+  preference. An issuance cutoff rejects a leaf whose `notBefore` is later
+  than the root's `CKA_NSS_SERVER_DISTRUST_AFTER` date. An older certificate
+  can still pass its other checks. The browser update replaces the roots
+  and dates together.
+
+  The [signed list updater](updates.md#signed-runtime-lists-526) checks
+  Chromium's CRLSet every six hours, including when site warnings are off.
+  No visit triggers a download. Until the first successful download there is
+  no local set. On failure the worker keeps earlier blocks and retries in
+  30 minutes. The network process checks new handshakes against a sorted,
+  memory-mapped index of issuer and serial pairs, blocked public keys and
+  restrictions on specific subjects. It checks for a replacement at most
+  once per ten seconds. A cached transparency result or an accepted
+  certificate cannot override a block. Existing connections are unaffected.
+  [CRLSets](https://www.chromium.org/Home/chromium-security/crlsets/) cover
+  selected revocations. Absence from a set does not establish validity.
 - **Certificate Transparency** (#408, `CurlCertificateTransparencyHaiku`
   with the policy in `SummitCertificateTransparency`, which Linux and Android
   share; every TLS context, as Chrome's CT policy and Firefox 135+): the
@@ -251,9 +269,8 @@ processes launched later). The network process applies it per request
   against the log list Summit ships (`resources/ct/logs.cnf`, Chrome's
   `log_list.json` turned into OpenSSL's CT log file plus operators and log
   states by `tools/ct-log-list.py`; a weekly workflow commits a changed list;
-  Summit never fetches it). A certificate that chains to a root of the
-  system bundle (`/boot/system/data/ssl/CARootCertificates.pem`, the only
-  roots libcurl trusts on air/OS) needs: embedded SCTs from 2 distinct logs
+  Summit never fetches it). A certificate that chains to a public root in
+  the shipped bundle needs embedded SCTs from 2 distinct logs
   (3 when valid for more than 180 days) that are qualified, usable,
   read-only, or retired before the certificate's earliest SCT, at least one
   of them not retired, from 2 operators; or 2 SCTs from the TLS extension or
@@ -262,11 +279,8 @@ processes launched later). The network process applies it per request
   error and the browser shows its question ("it was not publicly logged as
   browsers require (Certificate Transparency)"); as in Chrome it can be
   passed except on HSTS hosts, and the accepted certificate is then not
-  checked for CT. Not checked: chains to other roots (libcurl trusts only that
-  bundle on air/OS, so this covers a CA file given to a handle in future),
-  accepted certificates, resumed sessions.
-  The list and the root bundle are read once per network process, at its
-  first new TLS session (20 ms on the X399); a leaf found compliant is
+  checked for CT. Private roots and resumed sessions skip CT.
+  The list loads once per network process. A leaf found compliant is
   remembered (128 leaves), so a page's parallel connections to a host check
   its SCTs once. A full check costs about 1 ms of the network thread on the
   X399 (71 checks: median 1.0 ms, 90th percentile 1.7 ms; a remembered leaf
@@ -469,10 +483,9 @@ settings above reach them differently:
   SCTs over TLS and extracts them from stapled OCSP responses (#557).
   WebCore retains the connection while its CT worker verifies OpenSSL's
   SCT list against the same logs and policy as on air/OS.
-  Only chains to a public root are checked: the roots the list
-  names (`summit_public_roots`, Mozilla's, from curl's `cacert.pem`), found
-  through the session's TLS database, so a root the system or the person
-  added (a company's, a router's; Android's user CAs) is left alone. A
+  CT applies to the public roots named in `summit_public_roots` and found
+  through the session's TLS database. User-installed Android roots are
+  outside CT. Local revocation checks still apply. A
   refused certificate goes to the message's `accept-certificate` handlers as
   a certificate error with `G_TLS_CERTIFICATE_GENERIC_ERROR` and Summit's flag
   `1 << 24`: the page's question names the reason ("it was not publicly
@@ -482,13 +495,12 @@ settings above reach them differently:
   its responses carry the error, so its pages show as not secure. A
   connection nobody accepts is closed, so no later request uses it. Linux
   builds the list in and writes it to `ct-logs.cnf` in the profile's data
-  folder, named in each session's network settings (`"ct": {"logs": path}`,
-  as air/OS). Revocation: on Linux GnuTLS asks for a stapled OCSP response
+  folder. Each session's network settings name the logs, root store and
+  revocation index. Linux GnuTLS asks for a stapled OCSP response
   and checks it (`gnutls_certificate_verify_peers3`): *revoked* fails ("it
-  has been revoked"), and so does a must-staple certificate without one; a
-  `GTlsDatabase` of Summit's own would turn that off (glib-networking checks
-  staples only with its own GnuTLS database), which is why the check is a
-  network-event handler. On Android the handshake thread verifies each
+  has been revoked"), and so does a must-staple certificate without one.
+  The file database uses the GnuTLS backend's own verification, so OCSP
+  checks stay active. On Android the handshake thread verifies each
   staple separately from the cached chain result. It checks the signer,
   certificate ID and validity window against the platform trust store.
   A verified revocation fails the handshake. A must-staple certificate

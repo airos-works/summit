@@ -17,6 +17,7 @@
 #include "core/SiteForgetting.h"
 
 #include <jni.h>
+#include <android/log.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -480,6 +481,24 @@ SUMMIT_PRIVACY_JNI(jlong, loadSafeBrowsing)(JNIEnv* env, jclass, jstring directo
     }
     auto last = settings.find("lastUpdate");
     return complete && last != settings.end() && last->is_number_integer() ? last->get<int64_t>() : 0;
+}
+
+// Runs on the same serial worker as the site lists. Their preference and
+// cancellation flag do not affect certificate checks.
+SUMMIT_PRIVACY_JNI(jlong, revocationCheckDelay)(JNIEnv* env, jclass, jstring directoryString, jboolean refresh)
+{
+    const std::filesystem::path directory = ToString(env, directoryString);
+    const int64_t now = std::time(nullptr);
+    if (!refresh) return summit::revocations::NextCheck(directory, now) - now;
+    std::error_code code;
+    std::filesystem::create_directories(directory, code);
+    if (code) return 30 * 60;
+    static const std::atomic<bool> never { false };
+    summit::ListMirror mirror(directory);
+    std::string error;
+    auto next = safe::UpdateRevocations(directory, mirror, SummitFetchSafeList, never, error);
+    if (!error.empty()) __android_log_print(ANDROID_LOG_WARN, "Summit", "Certificate revocations: %s", error.c_str());
+    return next - now;
 }
 
 SUMMIT_PRIVACY_JNI(void, stopSafeBrowsingUpdate)(JNIEnv*, jclass, jboolean stop)

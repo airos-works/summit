@@ -6,6 +6,7 @@
 
 #include "core/BookmarkIO.h"
 #include "core/BookmarkQueries.h"
+#include "core/CertificateRevocations.h"
 #include "core/Address.h"
 #include "core/ContentBlockerService.h"
 #include "core/LoadError.h"
@@ -3112,13 +3113,12 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
     // Off-the-record visits' sessions (#345) are private ones too.
     const bool isPrivate = session == fPrivateSession || (session != fTorSession && webkit_network_session_is_ephemeral(session));
     auto json = summit::network::EngineSettingsJSON(fProfile.network, systemNameServers(), isPrivate, !isPrivate);
-    // Certificate Transparency's log list (#408), as air/OS names it.
-    if (const auto logs = ctLogListFile(); !logs.empty()) {
-        auto settings = nlohmann::json::parse(json, nullptr, false);
-        if (settings.is_object()) {
-            settings["ct"] = { { "logs", logs } };
-            json = settings.dump();
-        }
+    // Certificate policy applies to all sessions, including private ones.
+    if (auto settings = nlohmann::json::parse(json, nullptr, false); settings.is_object()) {
+        prepareCertificateFiles();
+        settings["ct"] = { { "logs", fCTLogList }, { "roots", fTLSRoots },
+            { "revocations", (fDataDir / "safe-browsing" / summit::revocations::kFile).string() } };
+        json = settings.dump();
     }
     // Blend in's language (#472, as air/OS's "blendIn"): with fingerprinting
     // protection in force, every page of the session sees en-US only, on
@@ -3150,26 +3150,19 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
     }
 }
 
-// Certificate Transparency's log list (#408): the built-in one, written to a
-// file the network process reads (again only when it changed), or the
-// testing switch SUMMIT_CT_LOG_LIST's (a list made without an operator, or
-// with an old date).
-std::string Browser::ctLogListFile()
+// Materialise the embedded certificate policy once for the network process.
+static std::string certificateFile(const std::filesystem::path& path, const char* resource, const char* testSwitch)
 {
-    if (fCTLogListChecked)
-        return fCTLogList;
-    fCTLogListChecked = true;
-    if (const char* test = g_getenv("SUMMIT_CT_LOG_LIST"); test && *test)
-        return fCTLogList = test;
-    const auto data = BuiltInResource("ct/logs.cnf");
+    if (const char* test = g_getenv(testSwitch); test && *test)
+        return test;
+    const auto data = BuiltInResource(resource);
     if (data.empty())
         return { };
-    const auto path = fDataDir / "ct-logs.cnf";
     std::string existing;
     if (std::ifstream in(path, std::ios::binary); in)
         existing.assign(std::istreambuf_iterator<char>(in), { });
     if (existing != data) {
-        const auto temporary = fDataDir / "ct-logs.cnf.new";
+        const auto temporary = path.string() + ".new";
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
         if (!out.write(data.data(), data.size()))
             return { };
@@ -3179,7 +3172,16 @@ std::string Browser::ctLogListFile()
         if (error)
             return { };
     }
-    return fCTLogList = path.string();
+    return path.string();
+}
+
+void Browser::prepareCertificateFiles()
+{
+    if (fCertificateFilesChecked)
+        return;
+    fCertificateFilesChecked = true;
+    fCTLogList = certificateFile(fDataDir / "ct-logs.cnf", "ct/logs.cnf", "SUMMIT_CT_LOG_LIST");
+    fTLSRoots = certificateFile(fDataDir / "tls-roots.pem", "ct/roots.pem", "WEBKIT_TLS_CAFILE_PEM");
 }
 
 void Browser::applyHardened()
@@ -4894,6 +4896,18 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
 void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* certificate, GTlsCertificateFlags errors)
 {
     const std::string url = uri ? uri : "", host = WebHost(url);
+    // A positive revocation or an issuance cutoff is final, even if a
+    // different problem with this certificate was accepted earlier.
+    constexpr unsigned distrusted = 1u << 25; // SoupNetworkSession::certificateDistrustedErrorSummit
+    if (errors & (G_TLS_CERTIFICATE_REVOKED | distrusted)) {
+        const char* reason = errors & G_TLS_CERTIFICATE_REVOKED
+            ? "The website's certificate has been revoked."
+            : "The issuer is no longer trusted for this certificate.";
+        auto html = ErrorPageHtml("Summit stopped the connection", reason);
+        if (tab.fView)
+            webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
+        return;
+    }
     const std::string sha256 = certificate ? CertificateSha256(certificate) : std::string();
     // Tor windows (#513, #556) use none of the profile's exceptions: only
     // those of the Tor session, in memory.

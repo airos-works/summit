@@ -393,11 +393,13 @@ profile format matches the compiler's.
   (`core::ResolveExternalAddress`). `file:`, extension and `summit:`
   addresses, local paths and other schemes are searched for as text, so no
   app can make Summit open a local file or an extension's internal page.
-- **Certificates** (#480, #415): pages trust the authorities Android trusts:
-  when the network process starts it writes the `AndroidCAStore` key store's
-  system authorities (the updatable Conscrypt module's roots,
-  `/apex/com.android.conscrypt/cacerts`, where Android has them, without any
-  the person turned off) to `cache/tls-anchors.pem` (wpeview's
+- **Certificates** (#408, #480, #415). A public root must appear in both
+  Summit's Mozilla bundle and Android's enabled system authorities.
+  When the network process starts it compares the DER certificates in the
+  APK with the updatable Conscrypt module's roots
+  (`/apex/com.android.conscrypt/cacerts`, where available) and skips
+  authorities the person turned off. It writes those common roots and
+  the Mozilla issuance cutoffs to `cache/tls-anchors.pem` (wpeview's
   `TrustAnchors`), and its native start makes that the TLS backend's default
   database (`g_tls_backend_set_default_database`, `EntryPoint.cpp`). Before,
   the engine's OpenSSL read the frozen `/system/etc/security/cacerts`;

@@ -76,9 +76,8 @@ object AndroidSettings {
 }
 
 /**
- * The certificate authorities the person installed, for page loads (#480). Pages trust the authorities Android trusts
- * by default (the network process writes them out when it starts: wpeview's TrustAnchors), without the ones the person
- * installed, as Firefox and Chrome do on Android; someone behind a company's TLS proxy turns this on. The network
+ * User-installed authorities for page loads (#480). Public roots must be trusted by both Summit and Android.
+ * Someone behind a company's TLS proxy can also opt in to user-installed authorities. The network
  * process reads the marker file when it starts, so a change applies after Summit restarts.
  */
 object UserCertificates {

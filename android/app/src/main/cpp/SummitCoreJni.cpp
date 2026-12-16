@@ -7,6 +7,7 @@
 #include "SyncJni.h"
 #include "core/Address.h"
 #include "core/BrowserProfiles.h"
+#include "core/CertificateRevocations.h"
 #include "core/TabSelection.h"
 #include "core/LinkPreview.h"
 #include "core/ContentBlocker.h"
@@ -778,7 +779,7 @@ SUMMIT_JNI(jstring, setSecureDnsSettings)(JNIEnv* env, jclass, jstring settingsJ
 // follows. nameServersJson: the network's name servers (Automatic mode).
 // ctLogList: Certificate Transparency's log list file (#408), or "".
 SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, jboolean isPrivate, jstring nameServersJson,
-    jstring ctLogList, jstring vpnZone)
+    jstring ctLogList, jstring roots, jstring vpnZone)
 {
     using SetNetworkSettings = void (*)(void*, const char*);
     static auto setNetworkSettings = [] {
@@ -797,10 +798,12 @@ SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, j
             if (server.is_string()) servers.push_back(server.get<std::string>());
     }
     std::string settings;
+    std::string revocations;
     bool blendIn;
     {
         std::lock_guard lock(gLock);
         settings = summit::network::EngineSettingsJSON(gProfile.network, servers, isPrivate, !isPrivate);
+        revocations = (gProfilePath.parent_path() / "SafeBrowsing" / summit::revocations::kFile).string();
         blendIn = gProfile.fingerprintingBlendIn && summit::FingerprintingProtectionInForce(gProfile, isPrivate);
     }
     if (auto value = json::parse(settings, nullptr, false); value.is_object()) {
@@ -809,8 +812,8 @@ SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, j
             if (auto zone = ToString(env, vpnZone); !zone.empty())
                 value["timeZone"] = zone;
         }
-        if (auto logs = ToString(env, ctLogList); !logs.empty())
-            value["ct"] = { { "logs", logs } };
+        value["ct"] = { { "logs", ToString(env, ctLogList) }, { "roots", ToString(env, roots) },
+            { "revocations", revocations } };
         settings = value.dump();
     }
     setNetworkSettings(reinterpret_cast<void*>(session), settings.c_str());

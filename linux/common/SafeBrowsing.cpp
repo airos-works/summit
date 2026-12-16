@@ -223,18 +223,31 @@ void SafeBrowsing::run()
     // Lists that are missing or old are brought up to date soon, but not
     // while the first windows load.
     int64_t next = !complete ? Now() + 10 : std::max(fLastUpdate + kUpdateInterval, Now() + 60);
+    int64_t certificates = revocations::NextCheck(fDirectory, Now());
     while (!fStopping) {
-        fWake.wait_for(lock, std::chrono::seconds(std::clamp<int64_t>(next - Now(), 1, 3600)),
-            [&] { return fStopping || fUpdateRequested || (fEnabled && Now() >= next); });
-        if (fStopping)
-            break;
-        if (!fUpdateRequested && (!fEnabled || Now() < next))
-            continue;
+        const auto wake = fEnabled ? std::min<int64_t>(next, certificates) : certificates;
+        fWake.wait_for(lock, std::chrono::seconds(std::clamp<int64_t>(wake - Now(), 1, 3600)), [&] {
+            return fStopping || fUpdateRequested || (fEnabled && Now() >= next) || Now() >= certificates;
+        });
+        if (fStopping) break;
+        const bool warnings = fUpdateRequested || (fEnabled && Now() >= next);
+        if (!warnings && Now() < certificates) continue;
         fUpdateRequested = false;
-        fUpdating = true;
+        fUpdating = warnings;
         lock.unlock();
-        std::string error;
         ListMirror mirror(fDirectory);
+        if (Now() >= certificates) {
+            std::string failure;
+            certificates = safebrowsing::UpdateRevocations(fDirectory, mirror, DownloadBlockList, fStopping, failure);
+            if (!failure.empty() && !fStopping)
+                g_message("Summit: certificate revocations: %s", failure.c_str());
+        }
+        if (!warnings || fStopping) {
+            lock.lock();
+            fUpdating = false;
+            continue;
+        }
+        std::string error;
         bool succeeded = true;
         for (auto& feed : fFeeds) {
             std::string failure;

@@ -19,6 +19,14 @@ class SafeBrowsing(private val context: Context) {
   private val worker = Executors.newSingleThreadExecutor { Thread(it, "Site warning lists") }
   private val directory = Profiles.directory(context).resolve("SafeBrowsing").absolutePath
   private val refresh = Runnable { updateNow() }
+  private val certificates = object : Runnable {
+    override fun run() {
+      worker.execute {
+        val delay = PrivacyNative.revocationCheckDelay(directory, true)
+        handler.postDelayed(this, delay * 1000L)
+      }
+    }
+  }
   var enabled by mutableStateOf(AndroidSettings.flag(context, AndroidSettings.SAFE_BROWSING, true))
     private set
   var updating by mutableStateOf(false)
@@ -32,6 +40,7 @@ class SafeBrowsing(private val context: Context) {
   // Never wait for the network, even on a fresh install.
   private val loaded = worker.submit {
     val last = PrivacyNative.loadSafeBrowsing(directory) * 1000L
+    handler.postDelayed(certificates, PrivacyNative.revocationCheckDelay(directory, false) * 1000L)
     handler.post {
       updated = last
       if (enabled && !updating) schedule()

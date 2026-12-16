@@ -1361,7 +1361,7 @@ private:
     // Secure DNS and the rest of the session's network settings (#484).
     void applyNetworkSettings(WebKitNetworkSession*);
     void refreshNetworkSettings();
-    std::string ctLogListFile();
+    void prepareCertificateFiles();
     bool fWatchingNetwork = false;
     std::set<std::string> fHardenedSites;
     std::set<std::string> fFamiliarHosts;
@@ -1390,8 +1390,8 @@ private:
     guint fUpdateSource = 0;
     bool fProfileWritable = true;
     std::filesystem::path fConfigDir, fDataDir, fCacheDir, fProfilePath;
-    std::string fCTLogList;
-    bool fCTLogListChecked = false;
+    std::string fCTLogList, fTLSRoots;
+    bool fCertificateFilesChecked = false;
     WPEDisplay* fDisplay = nullptr;
     WebKitUserStyleSheet* fOverrideColorsSheet = nullptr;
     void applyMediaAids(bool initial);

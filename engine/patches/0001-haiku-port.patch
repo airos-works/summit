@@ -116620,12 +116620,169 @@ index 4a7c1864234f3b4ac29941eaaa3f7bf3fa4276ae..abb75345bcbec1f3964ea0be3319b501
  };
  
  } // namespace WebCore
+diff --git a/Source/WebCore/platform/network/SummitCertificatePolicy.h b/Source/WebCore/platform/network/SummitCertificatePolicy.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4419b2a18c5433ebd753c4952e992e665b77b0b8
+--- /dev/null
++++ b/Source/WebCore/platform/network/SummitCertificatePolicy.h
+@@ -0,0 +1,151 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT) && (USE(CURL) || (USE(SOUP) && USE(OPENSSL)))
++
++#include <array>
++#include <cstdint>
++#include <cstring>
++#include <openssl/evp.h>
++#include <openssl/x509.h>
++#include <span>
++#include <string_view>
++
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++
++namespace WebCore::SummitCertificatePolicy {
++
++using Hash = std::array<uint8_t, 32>;
++using Bytes = std::span<const uint8_t>;
++constexpr size_t headerSize = 88;
++
++inline bool digest(Bytes data, Hash& hash)
++{
++    unsigned length = 0;
++    return EVP_Digest(data.data(), data.size(), hash.data(), &length, EVP_sha256(), nullptr) == 1 && length == hash.size();
++}
++
++// The list worker authenticates the component and atomically replaces this
++// file (src/core/CertificateRevocations.cpp). A broken replacement must not
++// discard a working mapping. Expiry stops new installs, never positive hits.
++inline bool validIndex(Bytes data)
++{
++    if (data.size() < headerSize || memcmp(data.data(), "SUMCRL01", 8))
++        return false;
++    uint32_t count = 0;
++    for (unsigned i = 0; i < 4; ++i)
++        count |= uint32_t(data[12 + i]) << (8 * i);
++    Hash checksum;
++    return count && count <= 2'000'000 && data.size() == headerSize + count * sizeof(Hash)
++        && digest(data.subspan(headerSize), checksum) && !memcmp(checksum.data(), data.data() + 56, sizeof(Hash));
++}
++
++inline bool contains(Bytes data, uint8_t type, const Hash& value, Bytes suffix = { })
++{
++    if (suffix.size() > 255)
++        return false;
++    std::array<uint8_t, 1 + 32 + 255> key;
++    key[0] = type;
++    memcpy(key.data() + 1, value.data(), value.size());
++    if (!suffix.empty())
++        memcpy(key.data() + 33, suffix.data(), suffix.size());
++    Hash target;
++    if (!digest(std::span(key).first(33 + suffix.size()), target))
++        return false;
++    auto entries = data.subspan(headerSize);
++    size_t low = 0;
++    size_t high = entries.size() / sizeof(Hash);
++    while (low < high) {
++        auto middle = low + (high - low) / 2;
++        auto result = memcmp(entries.data() + middle * sizeof(Hash), target.data(), target.size());
++        if (!result)
++            return true;
++        if (result < 0)
++            low = middle + 1;
++        else
++            high = middle;
++    }
++    return false;
++}
++
++template<typename T, typename Encode>
++inline bool derDigest(T* value, Encode encode, Hash& hash)
++{
++    unsigned char* der = nullptr;
++    int size = value ? encode(value, &der) : -1;
++    bool ok = size > 0 && digest({ der, static_cast<size_t>(size) }, hash);
++    OPENSSL_free(der);
++    return ok;
++}
++
++// Leaf first, including the trust anchor when the TLS backend supplies it.
++// Walk backwards so one SPKI digest serves both key and child serial checks.
++inline bool revoked(Bytes data, std::span<X509* const> chain)
++{
++    if (data.empty())
++        return false;
++    Hash issuer;
++    for (size_t i = chain.size(); i--;) {
++        X509* certificate = chain[i];
++        if (!certificate)
++            return true;
++        if (i + 1 < chain.size()) {
++            const auto* serial = X509_get0_serialNumber(certificate);
++            if (serial && ASN1_STRING_type(serial) == V_ASN1_INTEGER && ASN1_STRING_length(serial) > 0) {
++                Bytes number { ASN1_STRING_get0_data(serial), static_cast<size_t>(ASN1_STRING_length(serial)) };
++                while (number.size() > 1 && !number.front())
++                    number = number.subspan(1);
++                if (contains(data, 'R', issuer, number))
++                    return true;
++            }
++        }
++        Hash subject;
++        if (!derDigest(X509_get_X509_PUBKEY(certificate), i2d_X509_PUBKEY, issuer) || contains(data, 'K', issuer)
++            || !derDigest(X509_get_subject_name(certificate), i2d_X509_NAME, subject)
++            || (contains(data, 'S', subject) && !contains(data, 'A', subject, issuer)))
++            return true;
++    }
++    return false;
++}
++
++// Mozilla's CKA_NSS_SERVER_DISTRUST_AFTER limits issuance, not the time of
++// the connection. A leaf issued exactly at the cutoff is still eligible.
++struct Distrust {
++    Hash root;
++    std::array<char, 16> date { };
++
++    bool setDate(std::string_view value)
++    {
++        if (value.size() != date.size() - 1 || value.back() != 'Z')
++            return false;
++        memcpy(date.data(), value.data(), value.size());
++        return ASN1_TIME_set_string(nullptr, date.data()) == 1;
++    }
++};
++
++inline bool distrusted(std::span<const Distrust> cutoffs, std::span<X509* const> chain)
++{
++    if (chain.empty() || cutoffs.empty())
++        return false;
++    Hash root;
++    unsigned length = 0;
++    if (!chain.front() || !chain.back() || !X509_digest(chain.back(), EVP_sha256(), root.data(), &length) || length != root.size())
++        return true;
++    for (auto& cutoff : cutoffs) {
++        if (cutoff.root != root)
++            continue;
++        ASN1_TIME* date = ASN1_TIME_new();
++        auto* issued = X509_get0_notBefore(chain.front());
++        int result = date && issued && ASN1_TIME_set_string(date, cutoff.date.data()) ? ASN1_TIME_compare(issued, date) : -2;
++        ASN1_TIME_free(date);
++        return result == -2 || result > 0;
++    }
++    return false;
++}
++
++} // namespace WebCore::SummitCertificatePolicy
++
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++#endif
 diff --git a/Source/WebCore/platform/network/SummitCertificateTransparency.cpp b/Source/WebCore/platform/network/SummitCertificateTransparency.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a1e80e3054defa7b622d352833e2efdba83fbf0
+index 0000000000000000000000000000000000000000..ddea9a1a0f59de0cb84a4ac8d11c7d9a889da95f
 --- /dev/null
 +++ b/Source/WebCore/platform/network/SummitCertificateTransparency.cpp
-@@ -0,0 +1,486 @@
+@@ -0,0 +1,562 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -116633,6 +116790,7 @@ index 0000000000000000000000000000000000000000..5a1e80e3054defa7b622d352833e2efd
 +
 +#if USE(SUMMIT) && (USE(CURL) || (USE(SOUP) && USE(OPENSSL)))
 +
++#include "SummitCertificatePolicy.h"
 +#include <algorithm>
 +#include <array>
 +#include <atomic>
@@ -116653,6 +116811,7 @@ index 0000000000000000000000000000000000000000..5a1e80e3054defa7b622d352833e2efd
 +#include <wtf/FileSystem.h>
 +#include <wtf/Lock.h>
 +#include <wtf/MainThread.h>
++#include <wtf/MappedFileData.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/Threading.h>
 +#include <wtf/Vector.h>
@@ -116702,6 +116861,14 @@ index 0000000000000000000000000000000000000000..5a1e80e3054defa7b622d352833e2efd
 +struct State {
 +    Lock lock;
 +    String file WTF_GUARDED_BY_LOCK(lock);
++    Lock revocationLock;
++    String revocations WTF_GUARDED_BY_LOCK(revocationLock);
++    bool configuredRoots WTF_GUARDED_BY_LOCK(revocationLock) { false };
++    bool usableRoots WTF_GUARDED_BY_LOCK(revocationLock) { true };
++    Vector<SummitCertificatePolicy::Distrust> cutoffs WTF_GUARDED_BY_LOCK(revocationLock);
++    std::optional<FileSystem::MappedFileData> index WTF_GUARDED_BY_LOCK(revocationLock);
++    std::optional<WallTime> indexTime WTF_GUARDED_BY_LOCK(revocationLock);
++    std::chrono::steady_clock::time_point nextStat WTF_GUARDED_BY_LOCK(revocationLock);
 +    bool loadTried WTF_GUARDED_BY_LOCK(lock) { false };
 +    bool loadingAhead WTF_GUARDED_BY_LOCK(lock) { false };
 +    std::atomic<const Snapshot*> snapshot { nullptr };
@@ -116930,11 +117097,76 @@ index 0000000000000000000000000000000000000000..5a1e80e3054defa7b622d352833e2efd
 +    return trace;
 +}
 +
-+void SummitCertificateTransparency::setLogListFile(const String& file)
++static bool readCutoffs(const String& roots, Vector<SummitCertificatePolicy::Distrust>& cutoffs)
 +{
++    auto data = FileSystem::readEntireFile(roots);
++    if (!data || data->isEmpty())
++        return false;
++    constexpr std::string_view prefix = "# Summit-Distrust-After ";
++    std::string_view text(reinterpret_cast<const char*>(data->span().data()), data->size());
++    if (text.find("-----BEGIN CERTIFICATE-----") == std::string_view::npos)
++        return false;
++    while (!text.empty()) {
++        auto end = text.find('\n');
++        auto line = trim(text.substr(0, end));
++        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
++        if (!line.starts_with(prefix))
++            continue;
++        line.remove_prefix(prefix.size());
++        auto hash = parseHexDigest(line.substr(0, 64));
++        if (!hash || line.size() < 65 || line[64] != ' ')
++            return false;
++        SummitCertificatePolicy::Distrust cutoff { *hash };
++        if (!cutoff.setDate(line.substr(65)))
++            return false;
++        cutoffs.append(cutoff);
++    }
++    return true;
++}
++
++SummitCertificateTransparency::ChainError SummitCertificateTransparency::checkChain(std::span<X509* const> chain)
++{
++    auto& state = WebCore::state();
++    Locker locker { state.revocationLock };
++    if (!state.usableRoots || SummitCertificatePolicy::distrusted(state.cutoffs.span(), chain))
++        return ChainError::Distrusted;
++    if (state.revocations.isEmpty())
++        return ChainError::None;
++    // The list worker replaces the file by rename. Recheck for a new
++    // mapping at most once per ten seconds, even on pages with many hosts.
++    auto now = std::chrono::steady_clock::now();
++    if (now >= state.nextStat) {
++        state.nextStat = now + std::chrono::seconds(10);
++        auto modified = FileSystem::fileModificationTime(state.revocations);
++        if (modified && modified != state.indexTime) {
++            auto candidate = FileSystem::mapFile(state.revocations, FileSystem::MappedFileMode::Private);
++            if (candidate && SummitCertificatePolicy::validIndex(candidate->span())) {
++                state.index = WTF::move(candidate);
++                state.indexTime = modified;
++                if (tracing())
++                    fprintf(stderr, "Summit TLS: loaded %zu revocation entries\n", (state.index->size() - SummitCertificatePolicy::headerSize) / 32);
++            }
++        }
++    }
++    return state.index && SummitCertificatePolicy::revoked(state.index->span(), chain) ? ChainError::Revoked : ChainError::None;
++}
++
++void SummitCertificateTransparency::setLogListFile(const String& file, const String& revocations, const String& roots, bool storeInstalled)
++{
++    auto& state = WebCore::state();
++    {
++        Locker locker { state.revocationLock };
++        if (!roots.isNull() && !state.configuredRoots) {
++            state.usableRoots = storeInstalled && readCutoffs(roots, state.cutoffs);
++            state.configuredRoots = true;
++            if (tracing() || !state.usableRoots)
++                fprintf(stderr, "Summit TLS: browser trust store %s, %zu distrust dates\n", state.usableRoots ? "loaded" : "unavailable", state.cutoffs.size());
++        }
++        if (state.revocations.isEmpty() && !revocations.isEmpty())
++            state.revocations = revocations.isolatedCopy();
++    }
 +    if (file.isEmpty())
 +        return;
-+    auto& state = WebCore::state();
 +    Locker locker { state.lock };
 +    // Every session names the same file; the first one is kept.
 +    if (state.file.isEmpty())
@@ -116951,6 +117183,7 @@ index 0000000000000000000000000000000000000000..5a1e80e3054defa7b622d352833e2efd
 +        state.loadingAhead = true;
 +    }
 +    Thread::create("Summit CT list"_s, [] {
++        checkChain({ });
 +        loadedSnapshot();
 +    })->detach();
 +}
@@ -117114,10 +117347,10 @@ index 0000000000000000000000000000000000000000..5a1e80e3054defa7b622d352833e2efd
 +#endif
 diff --git a/Source/WebCore/platform/network/SummitCertificateTransparency.h b/Source/WebCore/platform/network/SummitCertificateTransparency.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4e3e421dc112d194a023ef3dd389d3e02b8082ad
+index 0000000000000000000000000000000000000000..8f86a36be6c7e9f6085993af9d618fc8512b9995
 --- /dev/null
 +++ b/Source/WebCore/platform/network/SummitCertificateTransparency.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,78 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -117156,7 +117389,10 @@ index 0000000000000000000000000000000000000000..4e3e421dc112d194a023ef3dd389d3e0
 +public:
 +    // The network process: the list file from the network settings; read
 +    // once, at the first check after it is set, or ahead by loadLogListAhead.
-+    WEBCORE_EXPORT static void setLogListFile(const String&);
++    WEBCORE_EXPORT static void setLogListFile(const String&, const String& revocations, const String& roots, bool storeInstalled);
++    // Independent of SCTs and any cached CT decision. Pass the leaf first.
++    enum class ChainError : uint8_t { None, Revoked, Distrusted };
++    static ChainError checkChain(std::span<X509* const>);
 +    // Reads the list set on a thread of its own now (once), so that the
 +    // first connection does not wait for it (libsoup ports: about 20 ms on
 +    // a phone). A check meanwhile waits for it, as it would have read it.
@@ -119238,10 +119474,10 @@ index 0000000000000000000000000000000000000000..6b5fc0f78f205ca35494521f2ebefe65
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d07540a01230564f5cae343f9c0b6bf5b4f7a75
+index 0000000000000000000000000000000000000000..bdd385630e0d3d8490751fba7ea272605df866a1
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,75 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -119249,91 +119485,55 @@ index 0000000000000000000000000000000000000000..3d07540a01230564f5cae343f9c0b6bf
 +
 +#if USE(CURL) && USE(SUMMIT)
 +
++#include "CurlContext.h"
 +#include "SummitCertificateTransparency.h"
-+#include <algorithm>
-+#include <array>
-+#include <curl/curl.h>
 +#include <mutex>
-+#include <openssl/err.h>
-+#include <openssl/evp.h>
-+#include <openssl/pem.h>
 +#include <openssl/ssl.h>
 +#include <openssl/x509.h>
-+#include <wtf/NeverDestroyed.h>
 +#include <wtf/Vector.h>
 +
 +namespace WebCore {
 +
-+namespace {
-+
-+using Digest = std::array<uint8_t, 32>;
-+
-+std::optional<Digest> certificateDigest(X509* certificate)
++static bool isBuiltInRoot(void* context)
 +{
 +    unsigned char* der = nullptr;
-+    int length = i2d_X509(certificate, &der);
-+    std::optional<Digest> digest;
-+    unsigned digestLength = 0;
-+    Digest value;
-+    if (length > 0 && EVP_Digest(der, length, value.data(), &digestLength, EVP_sha256(), nullptr) && digestLength == value.size())
-+        digest = value;
++    int length = i2d_X509(static_cast<X509*>(context), &der);
++    bool result = length <= 0 || SummitCertificateTransparency::isListedPublicRoot({ der, static_cast<size_t>(length) }).value_or(true);
 +    OPENSSL_free(der);
-+    return digest;
++    return result;
 +}
 +
-+// The roots of the bundle libcurl was built with (the system's: the only
-+// roots libcurl trusts on air/OS), so that a chain to anything else (a
-+// private CA) is left alone. Loaded once, never freed.
-+struct RootBundle {
-+    Vector<Digest> roots; // sorted
-+    bool loaded { false };
-+};
-+
-+RootBundle loadRootBundle()
++void CurlCertificateTransparencyHaiku::setLogListFile(const String& file, const String& revocations, const String& roots)
 +{
-+    RootBundle bundle;
-+    auto* info = curl_version_info(CURLVERSION_NOW);
-+    const char* path = info ? info->cainfo : nullptr;
-+    BIO* bio = path ? BIO_new_file(path, "r") : nullptr;
-+    if (!bio)
-+        return bundle;
-+    while (X509* certificate = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) {
-+        if (auto digest = certificateDigest(certificate))
-+            bundle.roots.append(*digest);
-+        X509_free(certificate);
++    // Set CURLOPT_CAINFO for new curl handles, including HTTPS proxies.
++    // The network process has the same root store in every session.
++    if (!roots.isEmpty()) {
++        static std::once_flag once;
++        std::call_once(once, [&] {
++            CurlContext::singleton().sslHandle().setCACertPath(roots.isolatedCopy());
++        });
 +    }
-+    ERR_clear_error();
-+    BIO_free(bio);
-+    std::sort(bundle.roots.begin(), bundle.roots.end());
-+    bundle.loaded = !bundle.roots.isEmpty();
-+    return bundle;
++    SummitCertificateTransparency::setLogListFile(file, revocations, roots, !roots.isEmpty());
++    SummitCertificateTransparency::loadLogListAhead();
 +}
 +
-+const RootBundle& rootBundle()
++int CurlCertificateTransparencyHaiku::chainError(SSL* ssl)
 +{
-+    // First asked on any of libcurl's threads.
-+    static std::once_flag once;
-+    static LazyNeverDestroyed<RootBundle> bundle;
-+    std::call_once(once, [] {
-+        bundle.construct(loadRootBundle());
-+    });
-+    return bundle;
-+}
-+
-+bool isBuiltInRoot(void* context)
-+{
-+    auto& bundle = rootBundle();
-+    if (!bundle.loaded)
-+        return true;
-+    auto digest = certificateDigest(static_cast<X509*>(context));
-+    return digest && std::binary_search(bundle.roots.begin(), bundle.roots.end(), *digest);
-+}
-+
-+} // namespace
-+
-+void CurlCertificateTransparencyHaiku::setLogListFile(const String& file)
-+{
-+    SummitCertificateTransparency::setLogListFile(file);
++    auto* chain = SSL_get0_verified_chain(ssl);
++    if (!chain || sk_X509_num(chain) <= 0)
++        chain = SSL_get_peer_cert_chain(ssl);
++    Vector<X509*, 8> certificates;
++    for (int i = 0; chain && i < sk_X509_num(chain); ++i)
++        certificates.append(sk_X509_value(chain, i));
++    if (certificates.isEmpty()) {
++        if (auto* leaf = SSL_get0_peer_certificate(ssl))
++            certificates.append(leaf);
++    }
++    using ChainError = SummitCertificateTransparency::ChainError;
++    auto error = SummitCertificateTransparency::checkChain(certificates.span());
++    if (error == ChainError::Revoked)
++        return X509_V_ERR_CERT_REVOKED;
++    return error == ChainError::Distrusted ? X509_V_ERR_CERT_REJECTED : X509_V_OK;
 +}
 +
 +bool CurlCertificateTransparencyHaiku::allowsSession(SSL* ssl)
@@ -119355,7 +119555,7 @@ index 0000000000000000000000000000000000000000..3d07540a01230564f5cae343f9c0b6bf
 +#endif
 diff --git a/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.h b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3380338dedccffefb8eaa27e066a199a6e284e6c
+index 0000000000000000000000000000000000000000..7a1d820f1a84102416bb34b277faa299c7766c87
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.h
 @@ -0,0 +1,30 @@
@@ -119374,13 +119574,13 @@ index 0000000000000000000000000000000000000000..3380338dedccffefb8eaa27e066a199a
 +// Certificate Transparency (#408) for libcurl's sessions: the policy and the
 +// log list are SummitCertificateTransparency's (shared with the libsoup
 +// ports); here the session's verified chain and SCTs (certificate, TLS
-+// extension, stapled OCSP response), and the roots of the system's bundle as
-+// the public ones (a chain to anything else, a private CA, is not checked).
++// extension, stapled OCSP response). All ports use Summit's public roots.
 +class CurlCertificateTransparencyHaiku {
 +public:
 +    // The network process: the list file from the network settings; read
 +    // once, at the first check after it is set.
-+    WEBCORE_EXPORT static void setLogListFile(const String&);
++    WEBCORE_EXPORT static void setLogListFile(const String&, const String& revocations, const String& roots);
++    static int chainError(SSL*);
 +    // A new TLS session whose chain verified (the OCSP status callback, so
 +    // the stapled response's SCTs are in): false to refuse it.
 +    static bool allowsSession(SSL*);
@@ -121177,10 +121377,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..315cedd3d39b771c39df24e24f5c17e6f60e9ae4
+index 0000000000000000000000000000000000000000..05de1fd990d225a5feeb96ad0167c3770c0ac9bd
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,904 @@
+@@ -0,0 +1,907 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -121324,8 +121524,11 @@ index 0000000000000000000000000000000000000000..315cedd3d39b771c39df24e24f5c17e6
 +        settings->m_hstsStore = hsts->getString("store"_s);
 +        settings->m_hstsPreload = hsts->getString("preload"_s);
 +    }
-+    if (RefPtr ct = object->getObject("ct"_s))
++    if (RefPtr ct = object->getObject("ct"_s)) {
 +        settings->m_ctLogList = ct->getString("logs"_s);
++        settings->m_revocations = ct->getString("revocations"_s);
++        settings->m_tlsRoots = ct->getString("roots"_s);
++    }
 +    settings->m_pausedReason = object->getString("paused"_s);
 +    if (RefPtr tor = object->getObject("tor"_s); tor && settings->m_proxyMode == ProxyMode::Manual && !settings->m_socksProxy.isEmpty()) {
 +        // Only tor's SOCKS port, resolving every name; no secure DNS, never
@@ -122087,10 +122290,10 @@ index 0000000000000000000000000000000000000000..315cedd3d39b771c39df24e24f5c17e6
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..cf258bd357ff54f3a5bba005b1aee57992ccb7e4
+index 0000000000000000000000000000000000000000..e6ce4ce2017b82deb2ebefcba622b71069f765a8
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,244 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -122186,6 +122389,8 @@ index 0000000000000000000000000000000000000000..cf258bd357ff54f3a5bba005b1aee579
 +    const String& hstsPreloadHaiku() const { return m_hstsPreload; }
 +    // Certificate Transparency's log list (#408).
 +    const String& ctLogListHaiku() const { return m_ctLogList; }
++    const String& revocationsHaiku() const { return m_revocations; }
++    const String& tlsRootsHaiku() const { return m_tlsRoots; }
 +    // The error of a request to .onion outside a Tor session (domain
 +    // "SummitOnion"), which the browser shows as "Open in a Tor Window".
 +    WEBCORE_EXPORT static ResourceError onionBlockedError(const URL&);
@@ -122295,6 +122500,8 @@ index 0000000000000000000000000000000000000000..cf258bd357ff54f3a5bba005b1aee579
 +    String m_hstsStore;
 +    String m_hstsPreload;
 +    String m_ctLogList;
++    String m_revocations;
++    String m_tlsRoots;
 +    String m_pausedReason;
 +    String m_torSecret;
 +    HashMap<String, String> m_torSites;
@@ -125358,7 +125565,7 @@ index 0b3c6dc95533467d41d4314ef777c4cc7ea8608f..dbd87beeac10f5ff1362f1cefd2e8b37
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp b/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
-index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..fc1d62cd4abc5a60349d415c075d0fcacf3d94ef 100644
+index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..45f1abcb60f47922e8275b003c8ddc8cd40769c1 100644
 --- a/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
 @@ -31,6 +31,16 @@
@@ -125392,7 +125599,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..fc1d62cd4abc5a60349d415c075d0fca
      auto* ctx = static_cast<SSL_CTX*>(sslCtx);
  
      SSL_CTX_set_app_data(ctx, this);
-@@ -50,6 +67,206 @@ CurlSSLVerifier::CurlSSLVerifier(void* sslCtx)
+@@ -50,6 +67,212 @@ CurlSSLVerifier::CurlSSLVerifier(void* sslCtx)
  #endif
  }
  
@@ -125522,6 +125729,12 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..fc1d62cd4abc5a60349d415c075d0fca
 +// stapled OCSP response, if any) are in, after the chain was verified.
 +static int statusCallbackHaiku(SSL* ssl, void*)
 +{
++    // A local block takes precedence over a CT cache hit or user exception.
++    if (int error = CurlCertificateTransparencyHaiku::chainError(ssl); error != X509_V_OK) {
++        SSL_set_verify_result(ssl, error);
++        RELEASE_LOG_ERROR(Network, "TLS: certificate refused by Summit trust policy (%d)", error);
++        return 0;
++    }
 +    // A resumed session has no certificate message: it was checked when made
 +    // (and curl drops a session whose check failed).
 +    if (SSL_session_reused(ssl))
@@ -125599,7 +125812,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..fc1d62cd4abc5a60349d415c075d0fca
  std::unique_ptr<WebCore::CertificateInfo> CurlSSLVerifier::createCertificateInfo(std::optional<long>&& verifyResult)
  {
      if (!verifyResult)
-@@ -76,6 +293,19 @@ int CurlSSLVerifier::verifyCallback(int preverified, X509_STORE_CTX* ctx)
+@@ -76,6 +299,19 @@ int CurlSSLVerifier::verifyCallback(int preverified, X509_STORE_CTX* ctx)
      auto verifier = static_cast<CurlSSLVerifier*>(SSL_CTX_get_app_data(sslCtx));
  
      verifier->collectInfo(ctx);
@@ -129703,7 +129916,7 @@ index 0263b61a654998ddd0fd8ab081acf29a713f24f9..c9af86fec4fc04e8fbb32adb124cf2b9
      if (!session && expires) {
          GRefPtr<GDateTime> date = adoptGRef(g_date_time_new_from_unix_utc(*expires / 1000.));
 diff --git a/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp b/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
-index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..f16ee551fbeb9444333a49c67b35fef2bf3a7ff7 100644
+index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..4ae090085aa2706c749e39c43f42626e771434d5 100644
 --- a/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
 +++ b/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
 @@ -29,10 +29,12 @@
@@ -129719,7 +129932,7 @@ index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..f16ee551fbeb9444333a49c67b35fef2
  
  namespace WebCore {
  
-@@ -103,7 +105,14 @@ ResourceError ResourceError::genericGError(const URL& failingURL, GError* error)
+@@ -103,7 +105,18 @@ ResourceError ResourceError::genericGError(const URL& failingURL, GError* error)
  
  ResourceError ResourceError::tlsError(const URL& failingURL, unsigned tlsErrors, GTlsCertificate* certificate)
  {
@@ -129728,14 +129941,18 @@ index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..f16ee551fbeb9444333a49c67b35fef2
 +#if USE(SUMMIT)
 +    // Certificate Transparency (#408): the reason, for error pages that only
 +    // have the error's text (Android's), in the words Linux's warning uses.
-+    if (tlsErrors & SoupNetworkSession::certificateNotLoggedErrorSummit)
++    if (tlsErrors & G_TLS_CERTIFICATE_REVOKED)
++        description = makeString(description, ": the certificate has been revoked"_s);
++    else if (tlsErrors & SoupNetworkSession::certificateDistrustedErrorSummit)
++        description = makeString(description, ": the issuer is not trusted for this certificate"_s);
++    else if (tlsErrors & SoupNetworkSession::certificateNotLoggedErrorSummit)
 +        description = makeString(description, ": it was not publicly logged as browsers require (Certificate Transparency)"_s);
 +#endif
 +    ResourceError resourceError(String::fromLatin1(g_quark_to_string(G_TLS_ERROR)), G_TLS_ERROR_BAD_CERTIFICATE, failingURL, description);
      resourceError.setTLSErrors(tlsErrors);
      resourceError.setCertificate(certificate);
      return resourceError;
-@@ -122,8 +131,7 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
+@@ -122,8 +135,7 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
      static const NeverDestroyed<String> ioErrorDomain = String::fromLatin1(g_quark_to_string(G_IO_ERROR));
  
      // Only failures that suggest the host does not serve HTTPS at all are
@@ -129745,7 +129962,7 @@ index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..f16ee551fbeb9444333a49c67b35fef2
      bool isRecoverableError = false;
      if (m_domain == ioErrorDomain.get()) {
          switch (m_errorCode) {
-@@ -135,6 +143,18 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
+@@ -135,6 +147,18 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
          }
      } else if (m_domain == errorDomainWebKitNetwork)
          isRecoverableError = m_errorCode == errorCodeHTTPSUpgradeRedirectLoop || m_errorCode == errorCodeTimeout;
@@ -129974,7 +130191,7 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..6fc521ca97e2acef7ffd17413ea6f1b7
      auto* responseHeaders = soup_message_get_response_headers(soupMessage);
      updateFromSoupMessageHeaders(responseHeaders);
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..bad0006ebaeb8202686ad5d7c269eddc4494f289 100644
+index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..7a5b1124a2677e6394b71135ef4062e6e977b43d 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 @@ -38,6 +38,8 @@
@@ -130016,7 +130233,7 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..bad0006ebaeb8202686ad5d7c269eddc
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +166,477 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +166,518 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -130081,6 +130298,31 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..bad0006ebaeb8202686ad5d7c269eddc
 +    auto result = SummitCertificateTransparency::isListedPublicRoot(span(der));
 +    g_byte_array_unref(der);
 +    return result;
++}
++
++// Check every TLS handshake, including an accepted certificate and a
++// remembered CT result. The server normally omits its trust anchor.
++static SummitCertificateTransparency::ChainError checkChainSummit(GTlsConnection* connection, GTlsCertificate* peer)
++{
++    Vector<X509*, 8> certificates;
++    for (auto* current = peer; current && certificates.size() < 32;) {
++        certificates.append(certificateX509Summit(current));
++        auto* next = g_tls_certificate_get_issuer(current);
++        if (next == current)
++            break;
++        if (!next) {
++            if (auto* database = g_tls_connection_get_database(connection)) {
++                auto anchor = adoptGRef(g_tls_database_lookup_certificate_issuer(database, current, nullptr, G_TLS_DATABASE_LOOKUP_NONE, nullptr, nullptr));
++                if (anchor && !g_tls_certificate_is_same(anchor.get(), current))
++                    certificates.append(certificateX509Summit(anchor.get()));
++            }
++        }
++        current = next;
++    }
++    auto error = SummitCertificateTransparency::checkChain(certificates.span());
++    for (auto* certificate : certificates)
++        X509_free(certificate);
++    return error;
 +}
 +
 +struct CertificateChainSummit {
@@ -130324,6 +130566,26 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..bad0006ebaeb8202686ad5d7c269eddc
 +        g_object_set_data(G_OBJECT(connection), "summit-ct-handshake", GSIZE_TO_POINTER(g_get_monotonic_time()));
 +    if (event != G_SOCKET_CLIENT_TLS_HANDSHAKED || !G_IS_TLS_CONNECTION(connection))
 +        return;
++    auto* tlsConnection = G_TLS_CONNECTION(connection);
++    GTlsCertificate* peer = g_tls_connection_get_peer_certificate(tlsConnection);
++    if (!peer)
++        return;
++    using ChainError = SummitCertificateTransparency::ChainError;
++    if (auto error = checkChainSummit(tlsConnection, peer); error != ChainError::None) {
++        // A positive revocation cannot be waived by an accept-certificate
++        // handler. Close even a preconnection before any HTTP request.
++        GRefPtr<GTlsCertificate> protectedPeer = peer;
++        GRefPtr<GIOStream> protectedConnection = connection;
++        GRefPtr<SoupMessage> protectedMessage = message;
++        gboolean ignored = FALSE;
++        auto flags = error == ChainError::Revoked ? G_TLS_CERTIFICATE_REVOKED
++            : static_cast<GTlsCertificateFlags>(G_TLS_CERTIFICATE_UNKNOWN_CA | SoupNetworkSession::certificateDistrustedErrorSummit);
++        g_signal_emit_by_name(message, "accept-certificate", peer, flags, &ignored);
++        g_io_stream_close(connection, nullptr, nullptr);
++        if (SummitCertificateTransparency::tracing())
++            fprintf(stderr, "Summit TLS: certificate %s, connection closed\n", error == ChainError::Revoked ? "revoked" : "distrusted");
++        return;
++    }
 +    if (!SummitCertificateTransparency::hasLogList()) {
 +        if (SummitCertificateTransparency::tracing()) {
 +            gint64 handshakeStart = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(connection), "summit-ct-handshake"));
@@ -130333,13 +130595,9 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..bad0006ebaeb8202686ad5d7c269eddc
 +        return;
 +    }
 +    gint64 checkStart = SummitCertificateTransparency::tracing() ? g_get_monotonic_time() : 0;
-+    auto* tlsConnection = G_TLS_CONNECTION(connection);
 +    // Errors here mean that an accept-certificate handler took the
 +    // certificate (one the user accepted): not checked, as on air/OS.
 +    if (g_tls_connection_get_peer_certificate_errors(tlsConnection))
-+        return;
-+    GTlsCertificate* peer = g_tls_connection_get_peer_certificate(tlsConnection);
-+    if (!peer)
 +        return;
 +    GTlsDatabase* database = g_tls_connection_get_database(tlsConnection);
 +    GTlsCertificate* issuer = g_tls_certificate_get_issuer(peer);
@@ -130495,10 +130753,10 @@ index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..bad0006ebaeb8202686ad5d7c269eddc
  {
      soup_session_abort(m_soupSession.get());
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.h b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
-index e80851eec48b53019340b533b8e82d25c020c70c..96ef1534bef5306d102260932422c6396ac8e04d 100644
+index e80851eec48b53019340b533b8e82d25c020c70c..c1e26174216b7b0828932913d70bf7d40f68ac5d 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.h
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
-@@ -77,6 +77,27 @@ public:
+@@ -77,6 +77,28 @@ public:
      void deleteHSTSCacheForHostNames(const Vector<String>&);
      void clearHSTSCache(WallTime);
  
@@ -130511,6 +130769,7 @@ index e80851eec48b53019340b533b8e82d25c020c70c..96ef1534bef5306d102260932422c639
 +    // Transparency, beside G_TLS_CERTIFICATE_GENERIC_ERROR: GIO has no flag
 +    // for it, and the interfaces name the reason (linux/common/Browser.cpp).
 +    static constexpr unsigned certificateNotLoggedErrorSummit = 1u << 24;
++    static constexpr unsigned certificateDistrustedErrorSummit = 1u << 25;
 +    // The errors a certificate was accepted with although its connection
 +    // reported none (Certificate Transparency's), else 0: its responses carry
 +    // them, so its pages show as not secure.
@@ -148410,7 +148669,7 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..6029d2c780aa4bb0487faba5a3b79ecb
      MonotonicTime m_startTime;
      bool m_failsTAOCheck { false };
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
-index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..f2e2c80c159dfe0a22b1635cca8083a29165b3ba 100644
+index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..b24f8c4a6c65adc09f5ff8cfd218bcee83ff3a52 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
 @@ -31,6 +31,11 @@
@@ -148460,7 +148719,7 @@ index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..f2e2c80c159dfe0a22b1635cca8083a2
 +    if (auto settings = networkSettingsHaiku(sessionID)) {
 +        WebCore::CurlHSTSHaiku::configureSession(sessionID.toUInt64(), settings->hstsStoreHaiku(), settings->hstsPreloadHaiku());
 +        // Certificate Transparency's log list (#408): the same for every session.
-+        WebCore::CurlCertificateTransparencyHaiku::setLogListFile(settings->ctLogListHaiku());
++        WebCore::CurlCertificateTransparencyHaiku::setLogListFile(settings->ctLogListHaiku(), settings->revocationsHaiku(), settings->tlsRootsHaiku());
 +    }
 +    // DNS prefetch and push subscriptions follow the profile's session (the
 +    // application marks it: Summit's profile is not WebKit's default session).
@@ -151626,10 +151885,10 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..5e7eebdeb87e0179be97a5911a9cefd9
      GRefPtr<GInputStream> m_inputStream;
      GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..7ddcb94e840e819ffcce054e6fa811504f479761 100644
+index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..e78ff36a44ced6c4bb3f778922e0e757edc4169f 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-@@ -34,8 +34,16 @@
+@@ -34,8 +34,17 @@
  #include "WebCookieManager.h"
  #include "WebKitCachedResolver.h"
  #include "WebKitOverridingResolver.h"
@@ -151638,6 +151897,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..7ddcb94e840e819ffcce054e6fa81150
 +#include <wtf/JSONValues.h>
 +#if USE(OPENSSL)
 +#include <WebCore/SummitCertificateTransparency.h>
++#include <wtf/NeverDestroyed.h>
 +#endif
 +#endif
  #include <WebCore/CertificateInfo.h>
@@ -151646,7 +151906,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..7ddcb94e840e819ffcce054e6fa81150
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
  #include <wtf/CallbackAggregator.h>
-@@ -117,14 +125,37 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
+@@ -117,14 +126,37 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
  {
      auto acceptLanguages = buildAcceptLanguages(languages);
      SoupNetworkSession::setInitialAcceptLanguages(acceptLanguages);
@@ -151684,7 +151944,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..7ddcb94e840e819ffcce054e6fa81150
      g_resolver_set_default(cachedResolver.get());
  
      if (!parameters.localhostAliasesForTesting.isEmpty()) {
-@@ -188,6 +219,50 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
+@@ -188,6 +220,62 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
          static_cast<NetworkSessionSoup&>(*session).setProxySettings(settings);
  }
  
@@ -151712,18 +151972,30 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..7ddcb94e840e819ffcce054e6fa81150
 +    else
 +        m_networkSettingsSoup.set(sessionID, json);
 +    auto* session = networkSession(sessionID);
-+    SummitSecureDNS::setSessionSettings(sessionID, json, session ? static_cast<NetworkSessionSoup&>(*session).soupSession() : nullptr);
-+    if (session)
-+        static_cast<NetworkSessionSoup&>(*session).setNetworkSettingsSummit(json);
++    auto* soupSession = session ? static_cast<NetworkSessionSoup&>(*session).soupSession() : nullptr;
 +#if USE(OPENSSL)
-+    // Certificate Transparency's log list (#408): {"ct": {"logs": path}}.
++    // The process has one browser trust store for all profiles' sessions,
++    // including per-site sessions created after these settings arrive.
 +    if (auto value = JSON::Value::parseJSON(json); value && value->asObject()) {
 +        if (auto ct = value->asObject()->getObject("ct"_s)) {
-+            SummitCertificateTransparency::setLogListFile(ct->getString("logs"_s));
++            auto roots = ct->getString("roots"_s);
++            static NeverDestroyed<GRefPtr<GTlsDatabase>> store;
++            auto& database = store.get();
++            if (!roots.isEmpty() && !database) {
++                database = adoptGRef(g_tls_file_database_new(makeUTF8CString(roots).legacyCStringPointer(), nullptr));
++                if (database)
++                    g_tls_backend_set_default_database(g_tls_backend_get_default(), database.get());
++            }
++            if (database && soupSession && soup_session_get_tls_database(soupSession) != database.get())
++                soup_session_set_tls_database(soupSession, database.get());
++            SummitCertificateTransparency::setLogListFile(ct->getString("logs"_s), ct->getString("revocations"_s), roots, !!database);
 +            SummitCertificateTransparency::loadLogListAhead();
 +        }
 +    }
 +#endif
++    SummitSecureDNS::setSessionSettings(sessionID, json, soupSession);
++    if (session)
++        static_cast<NetworkSessionSoup&>(*session).setNetworkSettingsSummit(json);
 +}
 +
 +void NetworkProcess::setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes)

@@ -69,7 +69,7 @@ def browser(guest, url, name, https_first=False):
 
     result = guest('read -r SUMMIT_MCP_TOKEN && export SUMMIT_MCP_TOKEN || exit 1\n'
                    'SUMMIT_MCP=1 SUMMIT_MCP_LOCAL=1 SUMMIT_MCP_PRIVATE=1 SUMMIT_MCP_PORT=7828 '
-                   'SUMMIT_CT_LOG_LIST=/Data/logs.cnf SUMMIT_CT_TRACE=1 '
+                   'SUMMIT_CT_LOG_LIST=/Data/logs.cnf WEBKIT_TLS_CAFILE_PEM=/Data/root.pem SUMMIT_CT_TRACE=1 '
                    f'SUMMIT_HTTPS_FIRST={int(https_first)} /boot/system/apps/Summit --testing '
                    f'--profile /Data/{name} about:blank </dev/null >/Data/{name}.log 2>&1 & echo $!',
                    input=(token + '\n').encode(), capture_output=True, check=True)

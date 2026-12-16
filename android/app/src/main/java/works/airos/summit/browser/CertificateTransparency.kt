@@ -4,40 +4,34 @@ import android.content.Context
 import android.util.Log
 import java.io.File
 
-/**
- * Certificate Transparency's log list (#408): the APK's assets/ct/logs.cnf (resources/ct, tools/ct-log-list.py),
- * copied to the app's files where the network process reads it, as Linux's Browser::ctLogListFile writes its
- * built-in one. It is copied on the first start and after an app update (a new build may bring a new list).
- */
+/** Give the network process the paths of the log list and the effective trust store (#408). */
 object CertificateTransparency {
-  private const val TAG = "Summit"
-  private const val ASSET = "ct/logs.cnf"
-  private const val COPIED = "ctLogListCopiedFor"
+  private val paths = mutableMapOf<String, String>()
 
-  private var path: String? = null
-
-  /** The list's file, or "" without one (the engine then checks no certificates; asked again next time). */
+  // Check the files against the actual assets once per process, even if a backup
+  // restored older files under an unchanged package version.
   @Synchronized
-  fun logListFile(context: Context): String {
-    path?.let { return it }
-    val appContext = context.applicationContext
-    val file = File(appContext.filesDir, "ct-logs.cnf")
-    val preferences = appContext.getSharedPreferences("certificate-transparency", Context.MODE_PRIVATE)
-    val build = runCatching {
-      appContext.packageManager.getPackageInfo(appContext.packageName, 0).lastUpdateTime
-    }.getOrDefault(0L)
-    if (!file.isFile || preferences.getLong(COPIED, -1L) != build) {
-      val copied = runCatching {
-        val temporary = File(appContext.filesDir, "ct-logs.cnf.new")
-        appContext.assets.open(ASSET).use { input -> temporary.outputStream().use { input.copyTo(it) } }
+  private fun copy(context: Context, source: String, name: String): String {
+    paths[source]?.let { return it }
+    val app = context.applicationContext
+    val file = File(app.filesDir, name)
+    val temporary = File(app.filesDir, "$name.new")
+    return try {
+      val contents = app.assets.open("ct/$source").use { it.readBytes() }
+      check(contents.isNotEmpty())
+      if (!file.isFile || file.length() != contents.size.toLong() || !contents.contentEquals(file.readBytes())) {
+        temporary.writeBytes(contents)
         check(temporary.renameTo(file)) { "rename failed" }
       }
-      if (copied.isFailure) {
-        Log.w(TAG, "no Certificate Transparency log list: ${copied.exceptionOrNull()}")
-        return ""
-      }
-      preferences.edit().putLong(COPIED, build).apply()
+      file.absolutePath.also { paths[source] = it }
+    } catch (failure: Exception) {
+      temporary.delete()
+      Log.w("Summit", "Could not install certificate policy $source", failure)
+      ""
     }
-    return file.absolutePath.also { path = it }
   }
+
+  fun logListFile(context: Context) = copy(context, "logs.cnf", "ct-logs.cnf")
+  // NetworkProcessService writes this before the engine starts.
+  fun rootFile(context: Context) = File(context.cacheDir, "tls-anchors.pem").absolutePath
 }

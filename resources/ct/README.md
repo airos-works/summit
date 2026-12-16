@@ -1,22 +1,29 @@
-# Certificate Transparency log list (#408)
+# Summit certificate policy (#408)
 
-`logs.cnf` lists the Certificate Transparency logs of Chrome's log list
-(`https://www.gstatic.com/ct/log_list/v3/log_list.json`, the list
-Chrome enforces CT with): each log's key, operator and state (qualified,
-usable, read-only or retired, and since when), and the list's date. Pending
-and rejected logs are left out. Its `summit_public_roots` section names the
-public roots (SHA-256 of each root's DER) from Mozilla's list as curl
-publishes it (`https://curl.se/ca/cacert.pem`): Linux and Android check only
-chains to them, so a root the system or the person added (a company's, a
-router's) is left alone; air/OS takes its system bundle as the public roots.
-`tools/ct-log-list.py` rebuilds it; `.github/workflows/ct-log-list.yml` runs
-that every Monday and commits a changed list, so each build ships a recent
-one. Summit never fetches the list itself.
+`logs.cnf` contains [Chrome's Certificate Transparency logs](https://www.gstatic.com/ct/log_list/v3/log_list.json).
+Each entry identifies the operator, key, state and the time the log entered
+that state. Pending and rejected logs are omitted. The section
+`summit_public_roots` lists the SHA-256 fingerprints of Summit's public
+TLS roots. The engine checks SCTs on new connections to public sites.
+After 70 days without a fresh log list it keeps checking and logging SCTs
+but stops enforcing CT. Root trust and revocation checks stay in effect.
 
-The network process checks the SCTs of every new TLS session against it
-(`SummitCertificateTransparency` in the engine, with
-`CurlCertificateTransparencyHaiku` on air/OS and `SoupNetworkSession` on Linux
-and Android; docs/link-and-network-privacy.md).
-A build whose list is more than 70 days old keeps checking and logging but
-stops refusing certificates, as Chrome does, so an old build never breaks the
-web.
+`roots.pem` comes from [Mozilla NSS certdata](https://raw.githubusercontent.com/mozilla-firefox/firefox/release/security/nss/lib/ckfw/builtins/certdata.txt),
+under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
+`tools/nss_roots.py` matches each certificate with its trust record by
+the NSS fingerprint, issuer and serial. It exports only trusted TLS server
+delegators. The comments beginning with `# Summit-Distrust-After` pair
+a root's DER SHA-256 with its last permitted issuance time in UTC. The
+network process compares that time to the leaf certificate's `notBefore`.
+
+The weekly workflow runs `python3 -B tools/ct-log-list.py` and commits
+changes to both files. air/OS, Linux and Android ship them with the
+browser. Android also checks the enabled system authorities and adds
+user-installed ones only when requested. A separate
+[signed update](../../docs/updates.md#signed-runtime-lists-526) distributes
+revocations without sending site addresses.
+
+Run `python3 -B tools/test_nss_roots.py` to verify the packaged files and
+the extraction rules. For a local fixture, pass `--out` and `--roots-out`
+with paths outside the repository. Test-only inputs include `--extra-root`
+and `--list-time`.

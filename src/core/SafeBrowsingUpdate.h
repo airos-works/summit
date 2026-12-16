@@ -1,4 +1,5 @@
 #pragma once
+#include "CertificateRevocations.h"
 #include "ListsManifest.h"
 #include "SafeBrowsing.h"
 #include <nlohmann/json.hpp>
@@ -39,6 +40,21 @@ inline nlohmann::json SaveFeeds(const std::vector<Feed>& feeds)
         saved[feed.name] = { { "url", feed.urls.front() }, { "etag", feed.etag }, { "lastModified", feed.lastModified },
             { "verifiedDigest", feed.verifiedDigest }, { "updated", feed.updated } };
     return saved;
+}
+
+// The same worker and transport, even with site warnings turned off.
+template<class Download>
+int64_t UpdateRevocations(const std::filesystem::path& directory, ListMirror& mirror,
+    Download (*fetch)(const std::string&, const std::string&, const std::string&, bool,
+        const std::atomic<bool>&, std::string&), const std::atomic<bool>& stopping, std::string& error)
+{
+    return revocations::Refresh(directory, mirror, [&](const std::string& url) -> std::optional<std::string> {
+        if (stopping) return {};
+        std::string failure;
+        auto response = fetch(url, {}, {}, false, stopping, failure);
+        if (stopping || !failure.empty() || response.status != 200) return {};
+        return std::move(response.body);
+    }, std::time(nullptr), error);
 }
 
 // Called on the list worker. Each port supplies its own network transport.

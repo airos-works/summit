@@ -1813,17 +1813,17 @@ index 4d27cc9622..6c5273e56a 100644
      void cancelLoad() final;
  
 diff --git a/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
-index 3d07540a01..b9bdb203d8 100644
+index bdd385630e..c2160766b7 100644
 --- a/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
-@@ -9,4 +9,7 @@
- #include <algorithm>
- #include <array>
+@@ -6,4 +6,7 @@
+ #if USE(CURL) && USE(SUMMIT)
+ 
 +#if OS(WINDOWS)
 +#include <winsock2.h>
 +#endif
- #include <curl/curl.h>
- #include <mutex>
+ #include "CurlContext.h"
+ #include "SummitCertificateTransparency.h"
 diff --git a/Source/WebCore/platform/network/curl/CurlDownload.cpp b/Source/WebCore/platform/network/curl/CurlDownload.cpp
 index 5fa759dc48..7d27618bf0 100644
 --- a/Source/WebCore/platform/network/curl/CurlDownload.cpp

@@ -59,7 +59,7 @@ public class NetworkProcessService extends WPEService {
         String cachePath = context.getCacheDir().getAbsolutePath();
         List<String> envStrings = new ArrayList<>(
             Arrays.asList("XDG_RUNTIME_DIR", cachePath, "TMPDIR", cachePath, "TMP", cachePath, "TEMP", cachePath));
-        // Summit (#480): the certificate authorities that pages trust are Android's own (TrustAnchors).
+        // Summit (#480): combine the shipped public roots with Android's trust choices.
         File anchors = TrustAnchors.write(context);
         if (anchors != null) {
             envStrings.add("SUMMIT_TLS_ANCHORS");

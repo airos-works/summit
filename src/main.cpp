@@ -41,6 +41,7 @@
 #include "ui/UpdateChecker.h"
 #include "ui/PageTranslation.h"
 #include "ui/SafeBrowsingService.h"
+#include "core/CertificateRevocations.h"
 #include "core/ContentBlockerService.h"
 #include "ui/ContentBlockerPlatformHaiku.h"
 #include "ui/ExtensionNamespaces.h"
@@ -2428,7 +2429,7 @@ private:
         auto json = nlohmann::json::parse(summit::tor::EngineSettingsJSON(port ? port : 9, fTorSecret, fTorGenerations));
         // The preload list only: what a Tor window learns stays in memory (#407).
         if (const auto preload = HSTSPreloadFile(); !preload.empty()) json["hsts"] = {{"preload", preload}};
-        if (const auto logs = CTLogListFile(); !logs.empty()) json["ct"] = {{"logs", logs}};
+        json["ct"] = CertificateSettings();
         fTorContext->SetNetworkSettings(json.dump().c_str());
     }
     bool HasTorWindows() const
@@ -2815,8 +2816,7 @@ private:
         if (!privateSession)
             hsts["store"] = (fProfile / (container ? "hsts-container-" + std::to_string(container) + ".txt" : std::string("hsts.txt"))).string();
         json["hsts"] = hsts;
-        // Certificate Transparency's log list (#408).
-        if (const auto logs = CTLogListFile(); !logs.empty()) json["ct"] = {{"logs", logs}};
+        json["ct"] = CertificateSettings();
         // The network lock (#419).
         if (!fNetworkPaused.empty()) json["paused"] = fNetworkPaused;
         // Blend in (#472): with fingerprinting protection on, the session's
@@ -2866,6 +2866,15 @@ private:
         if (!fHSTSPreloadChecked) fHSTSPreload = ResourceFile("hsts-preload", "hsts-preload.bin");
         fHSTSPreloadChecked = true;
         return fHSTSPreload;
+    }
+    nlohmann::json CertificateSettings()
+    {
+        if (!fTLSRoots) {
+            const char* test = std::getenv("WEBKIT_TLS_CAFILE_PEM");
+            fTLSRoots = test && *test ? test : ResourceFile("tls-roots", "tls-roots.pem");
+        }
+        return { { "logs", CTLogListFile() }, { "roots", *fTLSRoots },
+            { "revocations", (fProfile / "SafeBrowsing" / summit::revocations::kFile).string() } };
     }
     std::string CTLogListFile()
     {
@@ -3376,6 +3385,7 @@ private:
     std::string fHSTSPreload;
     bool fHSTSPreloadChecked = false;
     std::string fCTLogList;
+    std::optional<std::string> fTLSRoots;
     bool fCTLogListChecked = false;
     std::string fNetworkPaused, fVpnTimeZone;
     bool fWatchingVpn = false, fNetworkLockWaived = false;

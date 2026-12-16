@@ -49,9 +49,8 @@ void tuneJavaScriptHeap() noexcept
         setenv("JSC_smallHeapGrowthFactor", "3", 0);
 }
 
-// Summit (#480): the certificate authorities Android trusts, which NetworkProcessService wrote to a file
-// (TrustAnchors.java), become the TLS backend's default database, which libsoup's sessions use. Without the file
-// (it could not be written) OpenSSL's own default, /system/etc/security/cacerts, stays.
+// NetworkProcessService prepares the effective anchors before the first
+// session. The network settings also supply their path for issuance cutoffs.
 void useAndroidTrustAnchors() noexcept
 {
     const char* path = getenv("SUMMIT_TLS_ANCHORS");

@@ -13,13 +13,12 @@ summit_operators, and per log summit_operator (index), summit_state
 (qualified, usable, readonly or retired) and summit_state_time (when the log
 entered that state, Unix seconds). Pending and rejected logs are left out, as
 Chrome's policy does not count them. The section summit_public_roots names the
-public roots (SHA-256 of each root's DER, in hex): Mozilla's, from curl's
-cacert.pem. The libsoup ports (Linux, Android) check only chains to them; a
-root the system or the person added (a private CA) is left alone. air/OS
-takes the system's bundle as its public roots.
+public roots (SHA-256 of each root's DER, in hex). Mozilla's NSS certdata
+provides both those fingerprints and roots.pem, the TLS server trust
+anchors and their distrust dates. Both files ship with the browser.
 
   tools/ct-log-list.py [path-or-url-of-log_list.json] [--out FILE]
-      [--roots path-or-url-of-cacert.pem] [--extra-root PEM]...
+      [--roots path-or-url-of-certdata.txt] [--roots-out PEM] [--extra-root PEM]...
       [--without-operator NAME]... [--list-time ISO-8601]
 
 --without-operator, --list-time and --extra-root make test lists (a site with
@@ -35,8 +34,10 @@ import re
 import urllib.request
 from pathlib import Path
 
+import nss_roots
+
 SOURCE = 'https://www.gstatic.com/ct/log_list/v3/log_list.json'
-ROOTS = 'https://curl.se/ca/cacert.pem'
+ROOTS = nss_roots.SOURCE
 OUT = Path(__file__).resolve().parent.parent / 'resources/ct/logs.cnf'
 STATES = ('qualified', 'usable', 'readonly', 'retired')
 
@@ -52,28 +53,24 @@ def read(source: str) -> bytes:
     return Path(source).read_bytes()
 
 
-def root_digests(pem: str) -> list:
-    blocks = re.findall(r'-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----', pem, re.S)
-    return [hashlib.sha256(base64.b64decode(''.join(block.split()))).hexdigest() for block in blocks]
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('source', nargs='?', default=SOURCE)
     parser.add_argument('--out', type=Path, default=OUT)
     parser.add_argument('--roots', default=ROOTS)
+    parser.add_argument('--roots-out', type=Path)
     parser.add_argument('--extra-root', action='append', default=[])
     parser.add_argument('--without-operator', action='append', default=[])
     parser.add_argument('--list-time')
     args = parser.parse_args()
 
     data = json.loads(read(args.source))
-    roots = root_digests(read(args.roots).decode('ascii', 'replace'))
+    raw = read(args.roots)
+    extra = [der for path in args.extra_root for der, _ in nss_roots.pem_certificates(Path(path).read_text())]
+    fixture = args.roots != ROOTS and b'CKA_CLASS ' not in raw and b'-----BEGIN CERTIFICATE-----' in raw
+    roots, pem = nss_roots.bundle(raw, extra, fixture=fixture)
     if len(roots) < 50:
         raise SystemExit(f'{args.roots}: only {len(roots)} roots')
-    for extra in args.extra_root:
-        roots += root_digests(Path(extra).read_text())
-    roots = sorted(set(roots))
     list_time = seconds(args.list_time or data['log_list_timestamp'])
 
     operators = [op for op in data['operators'] if op['name'] not in args.without_operator]
@@ -109,6 +106,8 @@ def main() -> None:
     lines += ['', '# The public roots (SHA-256 of their DER), from ' + args.roots.split('/')[-1] + '.', '[summit_public_roots]']
     lines += [f'root{index} = {digest}' for index, digest in enumerate(roots)]
     args.out.parent.mkdir(parents=True, exist_ok=True)
+    if args.roots_out or args.out == OUT:
+        (args.roots_out or OUT.with_name('roots.pem')).write_text(pem)
     args.out.write_text('\n'.join(header + lines) + '\n')
     print(f'{args.out}: {len(names)} logs of {used_operators} operators, list of {stamp}, {len(roots)} public roots')
 

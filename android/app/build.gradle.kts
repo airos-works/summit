@@ -107,7 +107,7 @@ abstract class ContentBlockerAssets : DefaultTask() {
     val target = output.get().asFile.resolve(folder.get())
     target.deleteRecursively()
     target.mkdirs()
-    source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js", "cnf", "wasm") || file.name == "LICENSE" }?.forEach {
+    source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js", "cnf", "wasm", "pem") || file.name == "LICENSE" }?.forEach {
       it.copyTo(target.resolve(it.name), overwrite = true)
     }
   }
@@ -134,7 +134,7 @@ val requestOtrAssets = tasks.register<ContentBlockerAssets>("requestOtrAssets") 
   source.set(rootProject.layout.projectDirectory.dir("../resources/request-otr"))
   folder.set("request-otr")
 }
-// Certificate Transparency's log list (resources/ct/logs.cnf, tools/ct-log-list.py, #408) under ct/
+// Certificate Transparency log list and Mozilla TLS trust anchors (resources/ct, #408)
 // (CertificateTransparency.kt copies it where the network process reads it).
 val ctAssets = tasks.register<ContentBlockerAssets>("ctAssets") {
   source.set(rootProject.layout.projectDirectory.dir("../resources/ct"))

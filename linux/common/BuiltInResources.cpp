@@ -56,6 +56,7 @@ SUMMIT_INCBIN(summit_tr_worker, "translation/bergamot/translator-worker.js")
 SUMMIT_INCBIN(summit_tr_bworker, "translation/bergamot/bergamot-translator-worker.js")
 SUMMIT_INCBIN(summit_tr_wasm, "translation/bergamot/bergamot-translator-worker.wasm")
 SUMMIT_INCBIN(summit_ct_logs, "ct/logs.cnf")
+SUMMIT_INCBIN(summit_tls_roots, "ct/roots.pem")
 SUMMIT_INCBIN(summit_request_otr, "request-otr/request-otr.json")
 
 namespace summit::desktop {
@@ -104,6 +105,7 @@ const std::array kResources {
     SUMMIT_RESOURCE(summit_tr_bworker, "translation/bergamot/bergamot-translator-worker.js"),
     SUMMIT_RESOURCE(summit_tr_wasm, "translation/bergamot/bergamot-translator-worker.wasm"),
     SUMMIT_RESOURCE(summit_ct_logs, "ct/logs.cnf"),
+    SUMMIT_RESOURCE(summit_tls_roots, "ct/roots.pem"),
     SUMMIT_RESOURCE(summit_request_otr, "request-otr/request-otr.json"),
 };
 

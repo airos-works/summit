@@ -63,7 +63,7 @@ file(GLOB SUMMIT_BUILT_IN_RESOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/resources/
     "${SUMMIT_ROOT}/resources/reader/*.js" "${SUMMIT_ROOT}/resources/link-privacy/*.json" "${SUMMIT_ROOT}/resources/fingerprinting/*"
     "${SUMMIT_ROOT}/resources/autofill/*.js" "${SUMMIT_ROOT}/resources/translation/*" "${SUMMIT_ROOT}/resources/translation/bergamot/*"
     "${SUMMIT_ROOT}/android/app/src/main/assets/tor/bridges.json"
-    "${SUMMIT_ROOT}/resources/ct/*.cnf" "${SUMMIT_ROOT}/resources/request-otr/*.json")
+    "${SUMMIT_ROOT}/resources/ct/*.cnf" "${SUMMIT_ROOT}/resources/ct/*.pem" "${SUMMIT_ROOT}/resources/request-otr/*.json")
 set_source_files_properties(common/BuiltInResources.cpp PROPERTIES OBJECT_DEPENDS "${SUMMIT_BUILT_IN_RESOURCES}"
     COMPILE_DEFINITIONS "SUMMIT_RESOURCES=\"${SUMMIT_ROOT}/resources\"")
 target_compile_definitions(summit_desktop PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
