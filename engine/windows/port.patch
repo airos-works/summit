@@ -2210,7 +2210,7 @@ index f3e1b41fd5..2870992527 100644
 -#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
 diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
-index 9135f7b80b..c0e73696d5 100644
+index 9135f7b80b..74b0ce1c64 100644
 --- a/Source/WebKit/PlatformWin.cmake
 +++ b/Source/WebKit/PlatformWin.cmake
 @@ -8,4 +8,24 @@ include(Platform/Curl.cmake)
@@ -2238,15 +2238,18 @@ index 9135f7b80b..c0e73696d5 100644
 +
  list(APPEND WebKit_SOURCES
      GPUProcess/media/win/RemoteMediaPlayerProxyWin.cpp
-@@ -191,2 +211,11 @@ if (SWIFT_REQUIRED)
+@@ -191,2 +211,14 @@ if (SWIFT_REQUIRED)
      endif ()
  endif ()
 +
 +if (USE_SUMMIT AND SUMMIT_WINDOWS_PORT)
-+    # Keep media codecs out of the startup path and out of processes which
-+    # never play media. The package step checks delayed imports as well.
++    # WebKit2 is also loaded by the browser and network process. Keep
++    # optional codecs and ANGLE off their startup path. The package step
++    # checks delayed imports as well. Leave libpng on the normal path,
++    # since delaying it can break decoding the first PNG in a web process.
 +    list(APPEND WebKit_PRIVATE_LIBRARIES delayimp)
-+    foreach (dll avcodec-63 avfilter-12 avformat-63 avutil-61 swresample-7 swscale-10 opus xaudio2_9)
++    foreach (dll avcodec-63 avfilter-12 avformat-63 avutil-61 swresample-7 swscale-10 opus xaudio2_9
++        avif jxl libwebp libwebpdemux libwebpmux libEGL libGLESv2)
 +        target_link_options(WebKit PRIVATE "/DELAYLOAD:${dll}.dll")
 +    endforeach ()
 +endif ()

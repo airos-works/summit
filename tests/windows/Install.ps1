@@ -140,9 +140,10 @@ try {
         $expected = if ($i -eq 1) { 'file' } else { 'mse' }
         $codec = if ($i -eq 1) { 'Opus' } else { 'fLaC' }
         if ($result.value.video -ne $expected -or ($i -eq 1 -and $result.value.audio -ne 'flac') -or
-            $result.value.fragmented -cne $codec) {
-            throw "Locale, media or timer check failed ($expected) $($result.value.failure)"
+            $result.value.fragmented -cne $codec -or !$result.value.images) {
+            throw "Locale, image, media or timer check failed ($expected) $($result.value.failure)"
         }
+        "Verified AVIF, JPEG XL, PNG, JPEG and WebP pixels on launch $i."
         $timers = $result.value.timers
         if (!$timers -or !$timers.earlier) { throw "A microtask inherited the nesting delay of a timer on launch $i." }
         $summary += "| Launch $i to second animation frame | $($result.value.frames) ms |"

@@ -162,7 +162,8 @@ and attempt. Each build performs these steps.
    the installed sync helper on a disposable loopback WebDAV server. Launch
    Summit twice on a loopback page that checks layout, canvas, WebAssembly,
    locale data, timer scheduling and persistence across restarts with
-   software graphics.
+   software graphics. Decode AVIF and JPEG XL and check the pixels.
+   Encode and decode PNG, JPEG and WebP using canvas and an image element.
    Play the same H.264 clip as a file and via Media Source and sample
    the decoded colour with canvas. Append fragmented MP4 audio with
    Opus on the first launch and FLAC on the second. Pass a third link
@@ -295,6 +296,13 @@ Each backing store keeps at most one mapping, up to 16 MiB, for one
 second after the last update. To measure without reuse, set
 `SUMMIT_REUSE_MAPPING=0`. Quit all Summit windows before changing overrides.
 
+The Windows loader brings in ANGLE, the AVIF, JPEG XL and WebP libraries
+and the FFmpeg libraries on first use. For example, a page showing AVIF
+loads the decoder in its web process. A WebGL canvas can load ANGLE in
+the graphics process. The browser and network processes can avoid both.
+All these files ship with Setup. The staging step verifies the imports of
+delay-loaded DLLs along with the ordinary imports.
+
 ## Reproducing the Windows tests
 
 On the Linux builder, run `tests/windows/engine-cache.sh` to check that
@@ -319,6 +327,17 @@ It also checks that changing speed clears buffered audio.
 
 **PlaybackTimerTests.exe** checks an elapsed deadline, a wakeup before
 and during a wait, reuse after interruption and the fallback path.
+
+The image tests check the dimensions and colour of a 16 × 16 red square.
+For canvas output they also check the MIME type to catch an unexpected
+fallback to PNG. To regenerate the two input files, run
+
+```sh
+ffmpeg -f lavfi -i color=red:size=16x16 -frames:v 1 -c:v libaom-av1 \
+  -threads 1 -still-picture 1 -crf 0 tests/windows/red.avif
+ffmpeg -f lavfi -i color=red:size=16x16 -frames:v 1 -pix_fmt rgb24 -threads 1 \
+  -f image2pipe -vcodec ppm - | cjxl - tests/windows/red.jxl -d 0 --num_threads=1
+```
 
 The installation test includes a one-second solid red clip and a
 half-second FLAC tone. It checks the file's duration and decodes

@@ -54,6 +54,33 @@ function checkTimers() {
     });
 }
 
+// Decode on the first use of each image library in a fresh web process.
+// Canvas may silently fall back to PNG if the requested encoder is missing.
+async function checkImages() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 16;
+    const context = canvas.getContext('2d');
+    for (const format of ['avif', 'jxl', 'png', 'jpeg', 'webp']) {
+        const image = new Image();
+        if (format === 'avif' || format === 'jxl')
+            image.src = 'red.' + format;
+        else {
+            context.fillStyle = 'red';
+            context.fillRect(0, 0, 16, 16);
+            image.src = canvas.toDataURL('image/' + format);
+            if (!image.src.startsWith('data:image/' + format + ';'))
+                throw Error('Missing ' + format + ' encoder');
+        }
+        await image.decode().catch(() => { throw Error('Could not decode ' + format); });
+        context.clearRect(0, 0, 16, 16);
+        context.drawImage(image, 0, 0);
+        const [r, g, b, a] = context.getImageData(8, 8, 1, 1).data;
+        if (image.naturalWidth !== 16 || image.naturalHeight !== 16 || r < 230 || g > 20 || b > 20 || a !== 255)
+            throw Error('Wrong ' + format + ' size or colour');
+    }
+    return true;
+}
+
 async function checkAudio() {
     // Windows may map the suffix to audio/x-flac before the server
     // supplies audio/flac. Exercise that path and the decoded samples.
@@ -170,9 +197,9 @@ requestAnimationFrame(() => requestAnimationFrame(async () => {
             try {
                 checkLocales();
                 const checks = Promise.all([checkVideo(index === 2), index === 1 ? checkAudio() : null,
-                    checkTimers(), checkFragmentedAudio(index === 1 ? 'Opus' : 'fLaC')]);
-                [value.video, value.audio, value.timers, value.fragmented] = await Promise.race([checks, new Promise((_, reject) =>
-                    setTimeout(() => reject(Error('Media or timer timeout')), 15000))]);
+                    checkTimers(), checkFragmentedAudio(index === 1 ? 'Opus' : 'fLaC'), checkImages()]);
+                [value.video, value.audio, value.timers, value.fragmented, value.images] = await Promise.race([checks, new Promise((_, reject) =>
+                    setTimeout(() => reject(Error('Image, media or timer timeout')), 15000))]);
             } catch (error) {
                 value.failure = String(error);
             }
