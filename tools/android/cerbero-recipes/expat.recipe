@@ -10,6 +10,7 @@ class Recipe(recipe.Recipe):
     btype = BuildType.CMAKE
     url = 'https://github.com/libexpat/libexpat/releases/download/R_2_11_0/%(name)s-%(version)s.tar.xz'
     tarball_checksum = '61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa'
+    patches = ['expat/0001-upstream-2.11.0.patch']
     cmake_generator = 'ninja'
     library_type = LibraryType.STATIC
     configure_options = [

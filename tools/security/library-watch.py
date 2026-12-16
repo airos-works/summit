@@ -12,6 +12,10 @@ vulnerabilities affect the pinned upstream tag (the "GIT" ecosystem, which
 OSV fills from CVE records with git ranges and from OSS-Fuzz) and finds the
 newest upstream release with `git ls-remote --tags`.
 
+library-reviews.json records reviewed reports for precise source pins and
+file hashes. Keep the original OSV response in the JSON artifact and link
+the evidence in the table. An unrecognized input requires a fresh review.
+
   library-watch.py --airos-ci DIR [--cerbero DIR] [--json FILE] [--offline | --issues REPO]
 
 Prints a Markdown report. With --issues (GH_TOKEN set, gh installed) it opens
@@ -22,8 +26,10 @@ one summary issue with the whole table. Run nightly by
 """
 import argparse
 import glob
+import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -94,7 +100,7 @@ def collect(airos_ci, cerbero):
     """[{name, version, tag, repo, where}]"""
     libraries = {}
 
-    def add(name, version, where, tag=None, repo=None):
+    def add(name, version, where, tag=None, repo=None, pin=None):
         if not version or re.fullmatch(r"[0-9a-f]{40}", version):
             return  # a commit: no release to compare with
         known = KNOWN.get(name)
@@ -104,8 +110,9 @@ def collect(airos_ci, cerbero):
         key = (name, version)
         if key in libraries:
             libraries[key]["where"].append(where)
+            libraries[key]["pins"].append(pin)
             return
-        libraries[key] = {"name": name, "version": version, "tag": tag, "repo": repo, "where": [where]}
+        libraries[key] = {"name": name, "version": version, "tag": tag, "repo": repo, "where": [where], "pins": [pin]}
 
     forks = json.load(open(os.path.join(airos_ci, "forks/forks.json")))
     lock = json.load(open(os.path.join(airos_ci, "forks/forks.lock.json")))
@@ -127,7 +134,8 @@ def collect(airos_ci, cerbero):
         version = re.sub(r"^(version-|v|VER-|R_|release-|openssl-|curl-|lcms|n)", "", base).replace("_", ".")
         if name == "freetype":
             version = version.replace("-", ".")
-        add(name, version, f"airos-ci fork {name} ({used[:60]})", tag=base, repo=repo)
+        add(name, version, f"airos-ci fork {name} ({used[:60]})", tag=base, repo=repo,
+            pin=f"{entry.get('url')}@{entry.get('commit')}")
     for recipe in ("openssl", "curl", "nghttp2", "nghttp3", "ngtcp2"):
         path = os.path.join(airos_ci, "deps/recipes", recipe + ".sh")
         if os.path.exists(path):
@@ -152,7 +160,7 @@ def collect(airos_ci, cerbero):
     for name, source in json.load(open(os.path.join(engine, "image-codecs.lock.json")))["sources"].items():
         if name.endswith("-patches"):
             continue
-        add(name, source["version"], "engine/image-codecs.lock.json")
+        add(name, source["version"], "engine/image-codecs.lock.json", pin="sha256:" + source["sha256"])
     android = os.path.join(ROOT, "tools/android")
     recipes = glob.glob(os.path.join(android, "cerbero-recipes/*.recipe"))
     if cerbero:
@@ -173,7 +181,7 @@ def collect(airos_ci, cerbero):
         match = re.search(r"^\s*version\s*=\s*'([^']+)'", open(path).read(), re.M)
         if match:
             where = "Android: Summit's cerbero recipe" if "/tools/android/" in path else "Android: wpe-android-cerbero recipe"
-            add(name, match.group(1), where)
+            add(name, match.group(1), where, pin=os.path.relpath(path, ROOT))
     return sorted(libraries.values(), key=lambda item: (item["name"], version_key(item["version"])))
 
 
@@ -220,6 +228,31 @@ def newest(repo, tag):
     return max(candidates, key=version_key) if candidates else None
 
 
+def apply_reviews(libraries):
+    reviews = json.loads((Path(ROOT) / "tools/security/library-reviews.json").read_text())
+    for item in libraries:
+        item.pop("reviewed", None)
+        review = reviews.get(item["name"])
+        if not review or item["tag"] != review["tag"] or not all(item["pins"]):
+            continue
+        if sorted(item["pins"]) != sorted(review["pins"]):
+            continue
+        try:
+            if any(hashlib.sha256((Path(ROOT) / path).read_bytes()).hexdigest() != digest
+                   for path, digest in review["files"].items()):
+                continue
+        except OSError:
+            continue
+        matched = {v["id"]: review["reports"][v["id"]] for v in (item.get("osv") or {}).get("vulns", [])
+                   if v["id"] in review["reports"]}
+        if matched:
+            item["reviewed"] = matched
+
+
+def outstanding(item):
+    return [v for v in (item.get("osv") or {}).get("vulns", []) if v["id"] not in item.get("reviewed", {})]
+
+
 def report(libraries):
     lines = ["| Library | Pinned | Newest upstream | Known vulnerabilities | Where |", "|---|---|---|---|---|"]
     for item in libraries:
@@ -228,11 +261,15 @@ def report(libraries):
             vulns = "not checked (offline)"
         elif "error" in found:
             vulns = "OSV error"
-        elif found.get("vulns"):
-            vulns = f"**{len(found['vulns'])}**: " + ", ".join(vuln["id"] for vuln in found["vulns"][:6]) + (
-                " …" if len(found["vulns"]) > 6 else "")
+        elif pending := outstanding(item):
+            vulns = f"**{len(pending)}**: " + ", ".join(vuln["id"] for vuln in pending[:6]) + (
+                " …" if len(pending) > 6 else "")
+        elif item.get("reviewed"):
+            vulns = "no outstanding reports"
         else:
             vulns = "none known" if item.get("repo") else "not checked (no upstream repository)"
+        if item.get("reviewed"):
+            vulns += "<br>Reviewed " + ", ".join(f"[{key}]({url})" for key, url in item["reviewed"].items())
         latest = item.get("newest") or "?"
         if item.get("newest") and item.get("tag") and version_key(item["newest"]) > version_key(item["tag"]):
             latest = f"**{latest}**"
@@ -250,26 +287,35 @@ def sync_issues(repo, libraries, table):
     existing = json.loads(gh("issue", "list", "-R", repo, "--label", LABEL, "--state", "all", "--limit", "200",
                              "--json", "number,title,state,body"))
     by_title = {issue["title"]: issue for issue in existing}
-    vulnerable = set()
+    # One issue can cover several builds with different versions. A clean
+    # or reviewed result for one version cannot close another's report.
+    groups = {}
     for item in libraries:
-        vulns = (item.get("osv") or {}).get("vulns") or []
-        title = f"Bundled library {item['name']}: known vulnerabilities"
-        if not vulns:
-            issue = by_title.get(title)
-            if issue and issue["state"] == "OPEN" and "error" not in (item.get("osv") or {}):
-                gh("issue", "close", str(issue["number"]), "-R", repo, "-c",
-                   f"OSV.dev lists no known vulnerabilities for {item['name']} {item['tag']} any more.")
-            continue
-        vulnerable.add(title)
-        body = (f"Summit bundles **{item['name']} {item['tag']}** ({'; '.join(item['where'])}). OSV.dev lists "
-                f"{len(vulns)} known vulnerabilities for that upstream tag (a fork's own patches may fix some of them: check "
-                f"before closing). Newest upstream release: {item.get('newest') or 'unknown'}.\n\n"
+        groups.setdefault(item["name"], []).append(item)
+    for name, versions in groups.items():
+        title = f"Bundled library {name}: known vulnerabilities"
+        issue = by_title.get(title)
+        sections = []
+        for item in versions:
+            vulns = outstanding(item)
+            if not vulns:
+                continue
+            sections.append(
+                f"Summit bundles **{name} {item['tag']}** ({'; '.join(item['where'])}). "
+                f"{len(vulns)} OSV reports for this tag still need review. "
+                f"Newest upstream release: {item.get('newest') or 'unknown'}.\n\n"
                 + "\n".join(f"- [{vuln['id']}](https://osv.dev/vulnerability/{vuln['id']})"
                             + (f" ({', '.join(vuln['aliases'][:3])})" if vuln["aliases"] else "")
                             + (f": {vuln['summary']}" if vuln["summary"] else "") for vuln in vulns[:60])
-                + ("\n- …" if len(vulns) > 60 else "")
+                + ("\n- …" if len(vulns) > 60 else ""))
+        if not sections:
+            if issue and issue["state"] == "OPEN" and all("vulns" in (v.get("osv") or {}) for v in versions):
+                gh("issue", "close", str(issue["number"]), "-R", repo, "-c",
+                   f"No outstanding OSV reports for the checked {name} pins. "
+                   "The bundled libraries summary links any reviewed reports.")
+            continue
+        body = ("\n\n".join(sections)
                 + "\n\nOpened and updated by tools/security/library-watch.py (.github/workflows/library-watch.yml, #460).")
-        issue = by_title.get(title)
         if not issue:
             gh("issue", "create", "-R", repo, "--title", title, "--label", LABEL, "--body-file", "-", input_text=body)
         elif issue["body"].strip() != body.strip() or issue["state"] != "OPEN":
@@ -300,6 +346,7 @@ def main():
         for item in libraries:
             item["osv"] = osv(item["repo"], item["tag"])
             item["newest"] = newest(item["repo"], item["tag"])
+        apply_reviews(libraries)
     table = report(libraries)
     print(table)
     if options.json:

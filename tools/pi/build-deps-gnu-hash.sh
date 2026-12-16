@@ -6,6 +6,7 @@
 # were SysV-hash only, so each lookup that passed one of them walked a hash
 # chain with strcmp(). Sources are the already patched trees of the originals.
 set -euo pipefail
+SUMMIT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 W=/mnt/HaikuWork/build/summit-arm64
 G=/mnt/HaikuWork/rpi4/summit-gl
 R=${SUMMIT_GNU_DEPS:-/mnt/HaikuWork/build/summit-arm64/deps-gnu}
@@ -87,7 +88,15 @@ gcm() { local d=$1; shift; rm -rf $B/gl-$d
         -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON "$@"
     ninja -C $B/gl-$d -j$J; ninja -C $B/gl-$d install; }
 freetype() { gcm freetype-2.15.0 -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_BZIP2=ON -DFT_REQUIRE_PNG=ON -DFT_REQUIRE_ZLIB=ON; }
-expat() { gcm expat-2.11.0 -DEXPAT_BUILD_TOOLS=OFF -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_TESTS=OFF -DEXPAT_BUILD_DOCS=OFF; }
+expat() {
+    # Keep the original release tree intact. Use the same fixes as Android.
+    local tree=expat-2.11.0
+    local fixes="$SUMMIT_ROOT/tools/android/cerbero-recipes/expat/0001-upstream-2.11.0.patch"
+    mkdir -p "$B/patched/$tree"
+    rsync -a --exclude=/_b "$GS/$tree/" "$B/patched/$tree/" || return 1
+    patch -p1 --fuzz=0 --batch --forward -d "$B/patched/$tree" < "$fixes" || return 1
+    GS="$B/patched" gcm "$tree" -DEXPAT_BUILD_TOOLS=OFF -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_TESTS=OFF -DEXPAT_BUILD_DOCS=OFF
+}
 fontconfig() { rm -rf $B/gl-fontconfig; mkdir -p $B/gl-fontconfig; cd $B/gl-fontconfig
     CC="${X}gcc --sysroot=$SYSROOT" CFLAGS="-O2 -fPIC -I$P/include" LDFLAGS="-L$P/lib -Wl,-rpath-link,$P/lib -Wl,-rpath-link,$SYSROOT/boot/system/lib $LINK" \
     PKG_CONFIG_LIBDIR=$P/lib/pkgconfig PKG_CONFIG_PATH= \
@@ -133,5 +142,5 @@ step zlib zlib; step openssl-3.5.10 openssl; step nghttp2-1.71.0 nghttp2; step l
 step sqlite sqlite; step libxml2 libxml2; step libxslt libxslt; step jpeg jpeg; step png-1.6.59 png
 step webp webp; step lcms2-2.20 lcms2; step brotli-1.2.1 brotli; step woff2 woff2; step libzip libzip
 step icu icu; step execinfo execinfo
-step freetype-2.15.0 freetype; step expat-2.11.0 expat; step fontconfig fontconfig; step harfbuzz-15.2.0 harfbuzz; step epoxy epoxy
+step freetype-2.15.0 freetype; step expat-2.11.0-1 expat; step fontconfig fontconfig; step harfbuzz-15.2.0 harfbuzz; step epoxy epoxy
 echo ALL DEPS DONE $(date +%T)
