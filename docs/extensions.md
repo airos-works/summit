@@ -2,8 +2,9 @@
 
 Summit runs Chrome and Firefox extensions (Manifest V2 and V3) and Safari web
 extensions on WebKit's WebExtensions implementation, on air/OS, Linux and
-Android. This page lists what extensions can use and what they cannot, per
-port. How the engine side is built is in
+Android. The [Windows preview](#windows) supports a smaller set of features
+for extensions installed from files. This page lists what extensions can
+use on each port. The engine build is described in
 [engine/EXTENSIONS.md](../engine/EXTENSIONS.md); the per-topic records are the
 `webextensions-*.md` files next to this one.
 
@@ -460,6 +461,40 @@ extension's redirect URL. For a completed download with no installed viewer,
   apps no system-wide input.
 - Long-press menus display extension icons on submenus and commands. Both
   retain their icons after restarting the app.
+
+## Windows
+
+Open **Manage extensions** with Ctrl+Shift+X in a regular window. The
+[Windows guide](windows.md#extensions) covers package review, updates
+and the [reading light test](windows.md#testing-extensions).
+
+* The [reading light fixture](../tests/fixtures/extensions/windows-action)
+  uses a Manifest V3 background worker, a manifest content script and an
+  action with a click listener or a popup. Actions share the **Extensions**
+  toolbar menu (Alt+X). A badge appears beside the action's title.
+* The fixture exercises `action.onClicked`, `action.setBadgeText`,
+  `runtime.getManifest`, `runtime.getPlatformInfo` (`os` is `win`),
+  `runtime.sendMessage` and `runtime.onMessage`. It reads and writes
+  `storage.local`, observes `storage.onChanged` and checks the sender
+  against `tabs.query({active: true})` after a permission change.
+* Windows uses the shared WebKit extension engine and Summit's installation
+  catalog. Each installation has its own identifier, approved fingerprint
+  and stored grants. The browser checks enabled packages before navigating
+  regular tabs at startup. Private windows have no extension controller.
+* The installer accepts required permissions for `activeTab`, `alarms`,
+  `cookies`, `declarativeNetRequest` (including `Feedback` and
+  `WithHostAccess`), `offscreen`, `scripting`, `storage`, `tabs`,
+  `unlimitedStorage`, `webNavigation`, `webRequest` and
+  `webRequestBlocking`. It also displays Firefox data collection
+  declarations. It rejects other required permissions before installation.
+  Permission approval alone doesn't implement every method in a namespace.
+* There is no store-page install button, folder import, automatic extension
+  update, optional access prompt, private access switch or local file access.
+  Windows has no extension integration for native messaging, downloads,
+  bookmarks, history, sidebars, keyboard commands or context menus.
+  Browser commands without a Windows implementation return an error.
+  Treat the namespace table above as a guide to the shared engine. A name
+  visible in JavaScript does not guarantee a Windows implementation.
 
 ## Checking
 

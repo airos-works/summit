@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Extensions.h"
 #include "Sync.h"
 #include "core/ContentBlockerService.h"
 #include "core/UpdateCheck.h"
@@ -196,6 +197,7 @@ Application::Application()
     if (startup.entry) startup.context = startup.now();
     startBlocker();
     if (writable) sync = std::make_unique<WinSync>(*this);
+    if (writable) extensions = std::make_unique<WinExtensions>(*this);
     if (startup.entry) startup.services = startup.now();
 }
 
@@ -218,6 +220,7 @@ Application::~Application()
     if (updateTimer) KillTimer(nullptr, updateTimer);
     if (syncTimer) KillTimer(nullptr, syncTimer);
     windows.clear();
+    extensions.reset();
     sync.reset();
     if (auto error = writer.Flush(); !error.empty())
         MessageBoxW(nullptr, wide(error).c_str(), L"Summit profile", MB_ICONWARNING);

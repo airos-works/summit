@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Extensions.h"
 #include "Sync.h"
 #include "core/UserAgent.h"
 #include "core/ContentBlockerService.h"
@@ -32,6 +33,7 @@ Tab::~Tab()
 
 void Tab::release()
 {
+    waitingForExtensions = false;
     if (!page) return;
     if (window.app.sync && !window.privateMode) window.app.sync->detach(*this);
     WKPageSetPageStateClient(page, nullptr);
@@ -44,6 +46,7 @@ void Tab::release()
     if (child && IsWindow(child)) DestroyWindow(child);
     else WKPageClose(page);
     page = nullptr;
+    if (window.app.extensions && !window.closing) window.app.extensions->changed(window);
     child = nullptr;
     view.reset();
 }
@@ -167,6 +170,7 @@ void Tab::create(WKPageConfigurationRef popup)
     };
     state.didChangeCanGoBack = state.didChangeCanGoForward = [](const void* info) { from(info).changed(); };
     WKPageSetPageStateClient(page, &state.base);
+    if (window.app.extensions) window.app.extensions->changed(window);
     show(window.tab() == this && !window.minimized);
 }
 
@@ -188,6 +192,10 @@ void Tab::navigate(std::string url)
     progress = 0;
     create();
     show(true);
+    // An enabled package may inject at document_start on a restored page.
+    // Show the window immediately and wait for its verified context.
+    waitingForExtensions = !window.privateMode && window.app.extensions && window.app.extensions->starting();
+    if (waitingForExtensions) return;
     auto target = adopt(WKURLCreateWithUTF8CString(record.url.c_str()));
     WKPageLoadURL(page, target.get());
     changed();

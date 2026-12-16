@@ -81,8 +81,13 @@ bool SaveExtensionBlocklist(const std::filesystem::path& extensionsRoot, const s
 
 bool ExtensionBlocklistDue(const std::filesystem::path& extensionsRoot, int64_t now)
 {
+#ifdef _WIN32
+    struct _stat64 info {};
+    if (_wstat64(ExtensionBlocklistPath(extensionsRoot).c_str(), &info)) return true;
+#else
     struct stat info {};
     if (stat(ExtensionBlocklistPath(extensionsRoot).c_str(), &info)) return true;
+#endif
     return now - static_cast<int64_t>(info.st_mtime) >= 24 * 60 * 60 || now < static_cast<int64_t>(info.st_mtime);
 }
 

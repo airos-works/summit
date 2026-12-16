@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Reading light absent</title>
+<style>
+html { color: #183445; background: #f0f3f4; font: 20px system-ui; }
+html[data-reading-light="cool"] { background: #dbf3fc; }
+html[data-reading-light="warm"] { background: #fff3cc; color: #523415; }
+body { margin: 15vh auto; max-width: 34em; padding-inline: 2em; }
+h1 { font-size: 2.1em; margin: .25em 0; }
+</style>
+<p>Summit extension check</p>
+<h1 id="state">No reading light</h1>
+<p>Install the reading light extension, reload, then select <b>Toggle reading light</b> in the Extensions menu.</p>
+<script>
+const run = new URLSearchParams(location.search).get('run');
+function report() {
+    if (!run) return;
+    fetch('/result', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ run, title: document.title, state: document.documentElement.dataset.readingLight || 'absent' })
+    });
+}
+new MutationObserver(report).observe(document.querySelector('title'), { childList: true, subtree: true, characterData: true });
+report();
+</script>

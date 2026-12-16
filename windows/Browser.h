@@ -43,10 +43,12 @@ enum Command : unsigned {
     ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrev, EndFind, Fullscreen,
     BookmarksMenu, HistoryMenu, Downloads, ClearHistory, RestoreSession, AutoUpdate, BlockOff, BlockStandard, BlockAggressive,
     CheckUpdates, Inspect, About, Exit, DefaultBrowser, RefreshFromOrigin,
-    AddressField, FindField, TabList, CloudSync, SavedSignIns, OwnConnections, SearchProvider = 1000, AgentProvider = 1500, ChooseTab = 2000,
+    AddressField, FindField, TabList, CloudSync, SavedSignIns, OwnConnections, ExtensionMenu, ManageExtensions,
+    SearchProvider = 1000, AgentProvider = 1500, ChooseTab = 2000,
     ChoosePage = 10000
 };
 class WinSync;
+class WinExtensions;
 struct Application;
 struct Window;
 struct Tab {
@@ -56,6 +58,7 @@ struct Tab {
     WKPageRef page = nullptr;
     HWND child = nullptr;
     bool loading = false;
+    bool waitingForExtensions = false;
     bool failed = false;
     double progress = 0;
     double zoom = 1;
@@ -93,6 +96,7 @@ struct Window {
     bool dark = false, editing = false, finding = false, fullscreen = false;
     Tab* fullscreenTab = nullptr;
     HWND fullscreenHint = nullptr;
+    bool extensionRefresh = false;
     bool minimized = false, closing = false, pendingRefresh = false, filling = false;
     WINDOWPLACEMENT placement { sizeof(WINDOWPLACEMENT) };
     RECT pageRect {}, addressRect {}, tabRow {};
@@ -149,6 +153,7 @@ struct Application {
     Owned<WKPreferencesRef> preferences;
     Owned<WKWebsiteDataStoreRef> store, privateStore;
     std::unique_ptr<WinSync> sync;
+    std::unique_ptr<WinExtensions> extensions;
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
     UINT syncInterval = 0;
     Application();

@@ -1,0 +1,825 @@
+#include "Extensions.h"
+#include "ExtensionsWin.h"
+#include "core/ExtensionArchiveInstall.h"
+#include "core/ExtensionManagement.h"
+#include <WebKit/WKURL.h>
+#include <commdlg.h>
+#include <future>
+#include <map>
+#include <set>
+#include <utility>
+
+namespace summit::win {
+using nlohmann::json;
+
+namespace {
+constexpr unsigned managerID = 106, reviewID = 107, listID = 510, detailsID = 511,
+    installID = 512, enableID = 513, updateID = 514, removeID = 515, statusID = 516, developerID = 517;
+constexpr UINT_PTR stageTimer = 1;
+
+// The browser-command bridge uses four-character message codes on each port.
+constexpr uint32_t code(const char (&name)[5])
+{
+    return (uint32_t(name[0]) << 24) | (uint32_t(name[1]) << 16) | (uint32_t(name[2]) << 8) | name[3];
+}
+
+std::string windowID(HWND window)
+{
+    return std::to_string(reinterpret_cast<uintptr_t>(window));
+}
+
+bool flag(const json& fields, const char* key, bool fallback = false)
+{
+    auto it = fields.find(key);
+    if (it == fields.end() || !it->is_array() || it->empty() || !it->front().is_boolean()) return fallback;
+    return it->front().get<bool>();
+}
+
+std::wstring line(const std::string& value)
+{
+    // Keep the package's text on one line, separate from the browser's
+    // signature verdict and the list of permissions.
+    auto text = wide(value);
+    for (auto& c : text) {
+        if (c < 32 || (c >= 0x7f && c <= 0x9f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069))
+            c = L' ';
+    }
+    return text;
+}
+
+std::wstring accessLabel(const std::string& item)
+{
+    if (item == "<all_urls>" || item == "*://*/*") return L"All websites";
+    // Content script match paths restrict injection. WebKit persists the
+    // approved host permission for the entire site, including other paths.
+    auto scheme = item.find("://");
+    if (scheme == std::string::npos) return line(item);
+    return line(item.substr(0, item.find('/', scheme + 3)) + "/*");
+}
+
+std::wstring access(const InstalledExtension& entry)
+{
+    auto result = line(entry.name) + L"  " + line(entry.version) + L"\r\n" + line(entry.identifier) + L"\r\n";
+    if (entry.source == "chrome") result += L"Signed by the Chrome Web Store";
+    else if (entry.source == "firefox") result += L"Signed by Mozilla";
+    else result += L"Local package without a verified store signature";
+    result += L"\r\n\r\nPermissions\r\n";
+    if (entry.permissions.empty()) result += L"No additional permissions\r\n";
+    for (const auto& permission : entry.permissions) {
+        // Show even the capabilities omitted from the usual warning list.
+        static const std::map<std::string, const char*> additional {
+            { "activeTab", "Access the current tab when you use the extension" },
+            { "alarms", "Schedule background tasks" },
+            { "declarativeNetRequest", "Block or change network requests" },
+            { "declarativeNetRequestFeedback", "See which requests matched the extension's rules" },
+            { "declarativeNetRequestWithHostAccess", "Block or change requests to permitted sites" },
+            { "offscreen", "Run a page in the background" },
+            { "unlimitedStorage", "Store data beyond the normal extension quota" },
+            { "webNavigation", "Observe page navigation" },
+            { "webRequestBlocking", "Block or modify requests to permitted sites" }
+        };
+        auto* description = ExtensionPermissionDescription(permission.c_str());
+        if (auto it = additional.find(permission); !description && it != additional.end()) description = it->second;
+        result += description ? wide(description) + L" (" + line(permission) + L")" : line(permission);
+        result += L"\r\n";
+    }
+    result += L"\r\nSites it can read and change\r\n";
+    if (entry.origins.empty()) result += L"No permanent site access requested\r\n";
+    std::set<std::wstring> sites;
+    for (const auto& origin : entry.origins) {
+        auto label = accessLabel(origin);
+        if (sites.insert(label).second) result += label + L"\r\n";
+    }
+    return result;
+}
+
+bool confirm(HWND owner, const ExtensionArchiveReview& review, const InstalledExtension* replaced)
+{
+    struct Prompt { bool update; std::wstring message, details; };
+    Prompt prompt { !!replaced, replaced ? L"Update this extension and allow the requested access?" :
+        L"Install this extension and allow the requested access?", access(review.entry) };
+    if (replaced) {
+        auto extra = ExtensionAccessBeyond(*replaced, review.entry.permissions, review.entry.origins);
+        std::wstring summary = L"Installed version  " + line(replaced->version) + L"\r\n";
+        if (!extra.empty()) {
+            summary += L"New access requested\r\n";
+            for (const auto& item : extra) summary += accessLabel(item) + L"\r\n";
+        }
+        prompt.details = summary + L"\r\n" + prompt.details;
+    }
+    if (review.restrictedCSP) prompt.details += L"\r\nSummit restricted this package's remote code policy.";
+    return DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(reviewID), owner,
+        [](HWND dialog, UINT msg, WPARAM w, LPARAM l) -> INT_PTR {
+            if (msg == WM_INITDIALOG) {
+                auto& prompt = *reinterpret_cast<const Prompt*>(l);
+                SetDlgItemTextW(dialog, 520, prompt.message.c_str());
+                SetDlgItemTextW(dialog, 521, prompt.details.c_str());
+                if (prompt.update) SetDlgItemTextW(dialog, IDOK, L"&Update");
+                SetFocus(GetDlgItem(dialog, IDCANCEL));
+                return FALSE;
+            }
+            if (msg == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
+                EndDialog(dialog, LOWORD(w));
+                return TRUE;
+            }
+            return FALSE;
+        }, reinterpret_cast<LPARAM>(&prompt)) == IDOK;
+}
+}
+
+struct WinExtensions::Impl {
+    using Reply = std::function<void(const json&)>;
+    using Done = std::function<void(std::string)>;
+
+    Application& app;
+    fs::path root;
+    ExtensionCatalog catalog;
+    std::vector<InstalledExtension> entries;
+    std::set<std::string> running;
+    std::map<std::string, std::string> failures;
+    std::map<std::string, Reply> replies;
+    uint64_t nextRequest = 0;
+    bool ready = false, starting = false, busy = false;
+    std::wstring status;
+    HWND manager = nullptr;
+    std::optional<InstalledExtension> updating;
+    struct Import {
+        std::unique_ptr<StagedExtensionPackage> staged;
+        std::string error;
+    };
+    std::future<Import> future;
+    std::unique_ptr<StagedExtensionPackage> staged;
+
+    struct Action {
+        std::string extension, load, page;
+        std::wstring label;
+        bool enabled, pageAction;
+    };
+    std::map<HWND, std::vector<Action>> actions;
+    HWND popup = nullptr;
+    Owned<WKViewRef> popupView;
+    json popupDetails;
+
+    explicit Impl(Application& application)
+        : app(application), root(app.path.parent_path() / "Extensions"), catalog(root / "Installed")
+    {
+        std::string error;
+        if (!WKSummitExtensionsInitialize(app.dataStore(false), utf8((root / "Storage").wstring()).c_str(), sink, this)) {
+            status = L"WebKit could not start the extension service.";
+            return;
+        }
+        ready = true;
+        if (!catalog.Load(entries, error)) {
+            status = wide(error);
+            ready = false;
+            return;
+        }
+        starting = true;
+        startNext(0);
+    }
+
+    ~Impl()
+    {
+        WKSummitExtensionsDisconnect();
+        closePopup(false);
+    }
+
+    json call(json command, Reply reply = {})
+    {
+        if (!ready) return json::object();
+        std::string id;
+        if (reply) {
+            command["id"] = id = std::to_string(++nextRequest);
+            replies.emplace(id, std::move(reply));
+        }
+        auto response = adopt(WKSummitExtensionsCopyResponse(command.dump().c_str()));
+        auto answer = response ? json::parse(utf8(string(response.get())), nullptr, false) : json();
+        if (!answer.is_object()) answer = { { "error", "WebKit did not answer." } };
+        if (answer.contains("error") && !id.empty()) {
+            auto handler = replies.extract(id);
+            if (!handler.empty()) handler.mapped()({ { "error", { -1 } }, { "description", { answer.at("error") } } });
+        }
+        return answer;
+    }
+
+    static void sink(const char* text, void* data)
+    {
+        if (!data || !text) return;
+        auto& self = *static_cast<Impl*>(data);
+        try {
+            auto event = json::parse(text, nullptr, false);
+            if (!event.is_object() || !event.contains("fields") || !event.at("fields").is_object()) return;
+            auto target = event.value("target", "");
+            auto what = event.value("what", 0u);
+            const auto& fields = event.at("fields");
+            if (target == "3") {
+                auto reply = self.replies.extract(ExtensionField(fields, "identifier"));
+                if (!reply.empty()) reply.mapped()(fields);
+            } else if (target == "2") {
+                if (what == code("wxps")) self.showPopup(fields);
+                else if (what == code("wxpc")) {
+                    if (self.popup && self.popupDetails.value("context", "") == ExtensionField(fields, "context_identifier"))
+                        self.closePopup(false);
+                } else self.refreshActions();
+            } else if (target == "1" && what == code("wbcm")) {
+                // The first Windows API subset has no native browser commands.
+                self.call({ { "op", "respond" }, { "identifier", ExtensionField(fields, "identifier") },
+                    { "status", "B_NOT_SUPPORTED" }, { "error", "This command is unavailable on Windows." } });
+            }
+        } catch (const std::exception& error) {
+            // Never unwind across the WebKit DLL boundary.
+            self.status = wide(error.what());
+            self.redraw();
+        }
+    }
+
+    void discard(const json& prepared)
+    {
+        auto token = ExtensionField(prepared, "token");
+        if (!token.empty()) call({ { "op", "discard" }, { "token", token } });
+    }
+
+    void startNext(size_t index)
+    {
+        while (index < entries.size() && !entries[index].enabled) ++index;
+        if (index < entries.size()) {
+            restore(entries[index], [this, index](std::string error) {
+                if (!error.empty()) failures[entries[index].identifier] = std::move(error);
+                startNext(index + 1);
+            });
+            return;
+        }
+        starting = false;
+        for (const auto& window : app.windows) {
+            if (window->privateMode || window->closing) continue;
+            sync(*window);
+            for (const auto& tab : window->tabs) {
+                if (tab->waitingForExtensions) tab->navigate(tab->record.url);
+            }
+        }
+        redraw();
+    }
+
+    void restore(const InstalledExtension& entry, Done done)
+    {
+        call({ { "op", "prepare" }, { "path", utf8(catalog.PackagePath(entry).wstring()) } },
+            [this, entry, done](const json& prepared) {
+                try {
+                    auto snapshot = RestoreExtensionArchive(prepared, root, entry);
+                    call(snapshot.LoadRequest("startup"), [this, entry, done](const json& reply) {
+                        if (!ExtensionReplySucceeded(reply)) return done(ExtensionReplyError(reply));
+                        running.insert(entry.identifier);
+                        failures.erase(entry.identifier);
+                        done({});
+                    });
+                } catch (const std::exception& error) {
+                    discard(prepared);
+                    done(error.what());
+                }
+            });
+    }
+
+    void stop(const InstalledExtension& entry, Done done)
+    {
+        if (!running.contains(entry.identifier)) return done({});
+        closePopup();
+        call({ { "op", "unload" }, { "extension", entry.identifier } }, [this, entry, done](const json& reply) {
+            if (!ExtensionReplySucceeded(reply)) return done(ExtensionReplyError(reply));
+            running.erase(entry.identifier);
+            done({});
+        });
+    }
+
+    const InstalledExtension* selected() const
+    {
+        if (!manager) return nullptr;
+        auto index = SendDlgItemMessageW(manager, listID, LB_GETCURSEL, 0, 0);
+        return index >= 0 && size_t(index) < entries.size() ? &entries[index] : nullptr;
+    }
+
+    void details()
+    {
+        auto* entry = selected();
+        auto available = ready && !busy && !starting;
+        bool enabled = entry && running.contains(entry->identifier);
+        EnableWindow(GetDlgItem(manager, installID), available);
+        EnableWindow(GetDlgItem(manager, developerID), available);
+        EnableWindow(GetDlgItem(manager, enableID), available && entry);
+        EnableWindow(GetDlgItem(manager, updateID), available && enabled);
+        EnableWindow(GetDlgItem(manager, removeID), available && entry);
+        EnableWindow(GetDlgItem(manager, IDCANCEL), !busy);
+        SetDlgItemTextW(manager, enableID, entry && entry->enabled ? L"&Disable" : L"&Enable");
+        SetDlgItemTextW(manager, detailsID, entry ? access(*entry).c_str() :
+            L"Choose an XPI, CRX3 or ZIP file. Summit checks its signature and shows the access it requests before you decide whether to install it.");
+        auto note = status;
+        if (starting) note = L"Checking installed packages…";
+        if (note.empty() && entry && failures.contains(entry->identifier))
+            note = L"Could not start this extension. " + wide(failures.at(entry->identifier));
+        if (note.empty() && entry && !enabled)
+            note = L"Enable this extension to run it or update it from a file.";
+        if (note.empty()) note = L"Extensions run only in regular windows. Reload open tabs after making changes.";
+        SetDlgItemTextW(manager, statusID, note.c_str());
+        CheckDlgButton(manager, developerID, app.profile.extensionDeveloperMode ? BST_CHECKED : BST_UNCHECKED);
+    }
+
+    void redraw(const std::string& select = {})
+    {
+        if (!manager) return;
+        HWND list = GetDlgItem(manager, listID);
+        auto index = SendMessageW(list, LB_GETCURSEL, 0, 0);
+        SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        LONG extent = 0;
+        auto dc = GetDC(list);
+        auto previous = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0)));
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const auto& entry = entries[i];
+            if (entry.identifier == select) index = i;
+            std::wstring text = running.contains(entry.identifier) ? L"On   " : entry.enabled ? L"Stopped   " : L"Off   ";
+            text += line(entry.name);
+            SIZE size {};
+            GetTextExtentPoint32W(dc, text.c_str(), int(text.size()), &size);
+            extent = std::max(extent, size.cx + 12);
+            SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+        }
+        SelectObject(dc, previous);
+        ReleaseDC(list, dc);
+        SendMessageW(list, LB_SETHORIZONTALEXTENT, extent, 0);
+        if (!entries.empty())
+            SendMessageW(list, LB_SETCURSEL, std::clamp<LRESULT>(index, 0, entries.size() - 1), 0);
+        details();
+    }
+
+    void finish(std::wstring message = {}, std::string id = {})
+    {
+        busy = false;
+        staged.reset();
+        updating.reset();
+        std::string error;
+        if (!catalog.Load(entries, error)) {
+            ready = false;
+            message = wide(error);
+        }
+        status = std::move(message);
+        redraw(id);
+        for (const auto& window : app.windows) sync(*window);
+        if (manager && IsWindowEnabled(GetDlgItem(manager, listID)))
+            SetFocus(GetDlgItem(manager, entries.empty() ? installID : listID));
+    }
+
+    void fail(const std::string& reason)
+    {
+        finish(wide(reason));
+        if (manager)
+            MessageBoxW(manager, wide(reason).c_str(), L"Summit extensions", MB_OK | MB_ICONWARNING);
+    }
+
+    void recover(InstalledExtension prior, std::string reason)
+    {
+        restore(prior, [this, prior, reason](std::string error) {
+            if (!error.empty()) {
+                failures[prior.identifier] = error;
+                return fail(reason + " The previous version could not start. " + error);
+            }
+            fail(reason + " The previous version is running.");
+        });
+    }
+
+    void apply(ExtensionArchiveReview review, std::optional<ExtensionUpdateGrants> grants)
+    {
+        auto load = review.LoadRequest(grants ? "extensionUpdate" : "approved", grants ? &*grants : nullptr);
+        call(std::move(load), [this, entry = review.entry](const json& reply) {
+            if (!ExtensionReplySucceeded(reply)) {
+                if (updating) return recover(*updating, ExtensionReplyError(reply));
+                return fail(ExtensionReplyError(reply));
+            }
+            running.insert(entry.identifier);
+            std::string error;
+            bool saved = updating ? catalog.Replace(*staged, entry, error) : catalog.Install(*staged, entry, error);
+            if (!saved) {
+                return stop(entry, [this, error](std::string problem) {
+                    if (!problem.empty()) return fail(error + " Restart Summit to stop the unsaved version.");
+                    if (updating) return recover(*updating, error);
+                    fail(error);
+                });
+            }
+            failures.erase(entry.identifier);
+            auto message = updating ? L"Updated. Reload open tabs to use this version." : L"Installed. Reload open tabs to use the extension.";
+            if (updating && !catalog.RemovePackage(updating->package, error))
+                return finish(L"Updated. Could not delete the previous package. " + wide(error), entry.identifier);
+            finish(message, entry.identifier);
+        });
+    }
+
+    void reviewPackage(const json& prepared)
+    {
+        ExtensionArchiveReview review;
+        try {
+            review = ReviewExtensionArchive(prepared, staged->Path(), root, app.profile.extensionDeveloperMode,
+                entries, updating ? &*updating : nullptr);
+            for (const auto& permission : review.entry.permissions) {
+                static const std::set<std::string> supported {
+                    "activeTab", "alarms", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
+                    "declarativeNetRequestWithHostAccess", "offscreen", "scripting", "storage", "tabs",
+                    "unlimitedStorage", "webNavigation", "webRequest", "webRequestBlocking"
+                };
+                if (!supported.contains(permission) && !permission.starts_with("data_collection:"))
+                    throw std::runtime_error("This Windows build does not support a required permission. " + permission);
+            }
+        } catch (const std::exception& problem) {
+            discard(prepared);
+            return fail(problem.what());
+        }
+        if (!manager || !confirm(manager, review, updating ? &*updating : nullptr)) {
+            discard(prepared);
+            return finish(L"Cancelled. No changes were made.");
+        }
+        status = L"Starting the extension…";
+        details();
+        if (!updating) return apply(std::move(review), {});
+        call({ { "op", "setHostAccess" }, { "extension", updating->identifier }, { "changes", "{}" } },
+            [this, review, prepared](const json& accessReply) {
+                if (!ExtensionReplySucceeded(accessReply)) {
+                    discard(prepared);
+                    return fail(ExtensionReplyError(accessReply));
+                }
+                auto grants = ExtensionGrantsForUpdate(*updating, review.entry.permissions, review.entry.origins,
+                    ExtensionGrantedSites(ExtensionField(accessReply, "json")));
+                stop(*updating, [this, review, grants, prepared](std::string error) {
+                    if (!error.empty()) {
+                        discard(prepared);
+                        return fail(error);
+                    }
+                    apply(review, grants);
+                });
+            });
+    }
+
+    void choose(bool update)
+    {
+        if (update && (!selected() || !running.contains(selected()->identifier))) return;
+        std::wstring path(32768, L'\0');
+        OPENFILENAMEW file { sizeof(file) };
+        file.hwndOwner = manager;
+        file.lpstrTitle = update ? L"Choose an extension update" : L"Install an extension";
+        file.lpstrFilter = L"Extension packages (*.xpi; *.crx; *.zip)\0*.xpi;*.crx;*.zip\0";
+        file.lpstrFile = path.data();
+        file.nMaxFile = DWORD(path.size());
+        file.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
+        if (!GetOpenFileNameW(&file)) return;
+        if (update) updating = *selected();
+        busy = true;
+        status = L"Checking the extension package…";
+        details();
+        if (!SetTimer(manager, stageTimer, 50, nullptr)) return fail("Could not start the package check.");
+        future = std::async(std::launch::async, [catalog = catalog, source = fs::path(path.c_str())] {
+            Import result;
+            result.staged = catalog.Stage(source, result.error);
+            return result;
+        });
+    }
+
+    void stagedPackage()
+    {
+        if (!future.valid() || future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        KillTimer(manager, stageTimer);
+        auto result = future.get();
+        if (!result.staged) return fail(result.error);
+        staged = std::move(result.staged);
+        call({ { "op", "prepare" }, { "path", utf8(staged->Path().wstring()) } },
+            [this](const json& reply) { reviewPackage(reply); });
+    }
+
+    void toggle(InstalledExtension entry)
+    {
+        busy = true;
+        status = entry.enabled ? L"Stopping…" : L"Rechecking the installed package…";
+        details();
+        if (entry.enabled) {
+            stop(entry, [this, entry](std::string error) {
+                if (!error.empty()) return fail(error);
+                if (!catalog.SetEnabled(entry.identifier, false, error)) return recover(entry, error);
+                failures.erase(entry.identifier);
+                finish(L"Disabled. Reload open tabs to clear existing page changes.");
+            });
+        } else {
+            restore(entry, [this, entry](std::string error) {
+                if (!error.empty()) return fail(error);
+                if (!catalog.SetEnabled(entry.identifier, true, error))
+                    return stop(entry, [this, error](std::string) { fail(error); });
+                finish(L"Enabled. Reload open tabs to use the extension.");
+            });
+        }
+    }
+
+    void remove(InstalledExtension entry)
+    {
+        auto question = L"Remove " + line(entry.name) + L" and delete its saved settings?";
+        if (MessageBoxW(manager, question.c_str(), L"Remove extension", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES)
+            return;
+        busy = true;
+        status = L"Removing the extension and its data…";
+        details();
+        stop(entry, [this, entry](std::string error) {
+            if (!error.empty()) return fail(error);
+            if (!catalog.Forget(entry.identifier, error)) {
+                if (entry.enabled) return recover(entry, error);
+                return fail(error);
+            }
+            failures.erase(entry.identifier);
+            call({ { "op", "removeData" }, { "extension", entry.identifier },
+                    { "package", utf8(catalog.PackagePath(entry).wstring()) } }, [this, entry](const json& reply) {
+                std::string error;
+                if (!catalog.RemovePackage(entry.package, error)) return fail("Could not delete the package. " + error);
+                if (!ExtensionReplySucceeded(reply)) return fail("Removed. Some extension data could not be deleted.");
+                finish(L"Removed. Reload open tabs to clear existing page changes.");
+            });
+        });
+    }
+
+    void developer()
+    {
+        bool enable = IsDlgButtonChecked(manager, developerID) == BST_CHECKED;
+        if (enable && MessageBoxW(manager,
+            L"Unsigned packages have no verified store publisher. An extension can read or change data on sites you allow.\n\n"
+            L"Allow local development packages in this profile?", L"Extension developer mode",
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
+            enable = false;
+        app.profile.extensionDeveloperMode = enable;
+        app.schedule();
+        status.clear();
+        details();
+    }
+
+    static INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
+    {
+        auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+        if (msg == WM_INITDIALOG) {
+            self = reinterpret_cast<Impl*>(l);
+            SetWindowLongPtrW(hwnd, DWLP_USER, l);
+            self->manager = hwnd;
+            self->redraw();
+            return TRUE;
+        }
+        if (!self) return FALSE;
+        try {
+            if (msg == WM_DESTROY) self->manager = nullptr;
+            if (msg == WM_TIMER && w == stageTimer) {
+                self->stagedPackage();
+                return TRUE;
+            }
+            if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD(w) == IDCANCEL)) {
+                if (!self->busy) EndDialog(hwnd, 0);
+                return TRUE;
+            }
+            if (msg != WM_COMMAND || !self->ready || self->busy || self->starting) return FALSE;
+            auto* entry = self->selected();
+            switch (LOWORD(w)) {
+            case listID:
+                if (HIWORD(w) != LBN_SELCHANGE) return FALSE;
+                self->status.clear();
+                self->details();
+                break;
+            case installID: self->choose(false); break;
+            case enableID: if (entry) self->toggle(*entry); break;
+            case updateID: self->choose(true); break;
+            case removeID: if (entry) self->remove(*entry); break;
+            case developerID: self->developer(); break;
+            default: return FALSE;
+            }
+        } catch (const std::exception& error) {
+            KillTimer(hwnd, stageTimer);
+            self->fail(error.what());
+        }
+        return TRUE;
+    }
+
+    std::string page(const Window& window) const
+    {
+        auto* active = window.tab();
+        return active && active->page && !window.privateMode ? std::to_string(WKSummitExtensionsPageIdentifier(active->page)) : "0";
+    }
+
+    Window* find(HWND hwnd)
+    {
+        for (const auto& window : app.windows) {
+            if (window->hwnd == hwnd && !window->privateMode && !window->closing) return window.get();
+        }
+        return nullptr;
+    }
+
+    void refresh(Window& window)
+    {
+        auto owner = window.hwnd;
+        auto active = page(window);
+        if (running.empty() || active == "0") {
+            actions.erase(owner);
+            return;
+        }
+        call({ { "op", "actions" }, { "window", windowID(owner) } }, [this, owner, active](const json& reply) {
+            auto* window = find(owner);
+            if (!window || active != page(*window)) return;
+            auto& list = actions[owner];
+            list.clear();
+            if (!ExtensionReplySucceeded(reply) || !reply.contains("action")) return;
+            for (const auto& message : reply.at("action")) {
+                if (!message.contains("fields")) continue;
+                const auto& fields = message.at("fields");
+                auto extension = ExtensionField(fields, "extension_identifier");
+                auto id = ExtensionField(fields, "page_identifier");
+                if (!running.contains(extension) || active != id || !flag(fields, "shown", true)) continue;
+                auto label = line(ExtensionField(fields, "title"));
+                if (label.empty()) label = line(ExtensionField(fields, "name"));
+                auto badge = line(ExtensionField(fields, "badge"));
+                if (!badge.empty()) label += L"  [" + badge + L"]";
+                for (size_t i = 0; (i = label.find(L'&', i)) != label.npos; i += 2) label.insert(i, 1, L'&');
+                list.push_back({ extension, ExtensionField(fields, "load_identifier"), id, label,
+                    flag(fields, "enabled"), flag(fields, "page_action") });
+            }
+        });
+    }
+
+    void refreshActions()
+    {
+        for (const auto& window : app.windows) {
+            if (!window->privateMode && !window->closing) refresh(*window);
+        }
+    }
+
+    void sync(Window& window)
+    {
+        if (!ready || window.privateMode || window.closing || !window.hwnd) return;
+        if (entries.empty() && running.empty() && !busy) {
+            if (actions.erase(window.hwnd))
+                call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", json::array() } });
+            return;
+        }
+        json pages = json::array();
+        for (const auto& tab : window.tabs) {
+            if (tab->page) {
+                if (auto id = WKSummitExtensionsPageIdentifier(tab->page)) pages.push_back(std::to_string(id));
+            }
+        }
+        auto active = page(window);
+        call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", pages },
+            { "active", active }, { "focused", GetForegroundWindow() == window.hwnd } });
+        refresh(window);
+    }
+
+    void manage(Window& window)
+    {
+        if (window.privateMode) return;
+        if (manager) {
+            SetForegroundWindow(manager);
+            return;
+        }
+        if (ready) status.clear();
+        DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(managerID), window.hwnd, dialog, reinterpret_cast<LPARAM>(this));
+    }
+
+    void menu(Window& window)
+    {
+        if (window.privateMode) return;
+        auto owner = window.hwnd;
+        auto active = page(window);
+        auto menu = CreatePopupMenu();
+        if (!menu) return;
+        // Replies may arrive while TrackPopupMenuEx runs its nested loop.
+        auto list = actions.contains(owner) ? actions.at(owner) : std::vector<Action>{};
+        if (list.empty())
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"No actions for this page");
+        for (size_t i = 0; i < list.size(); ++i) {
+            bool enabled = list[i].enabled && list[i].page == active;
+            AppendMenuW(menu, MF_STRING | (enabled ? 0 : MF_GRAYED), i + 1, list[i].label.c_str());
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, list.size() + 1, L"&Manage extensions…\tCtrl+Shift+X");
+        POINT point { window.tabRow.right - window.px(85), window.px(82) };
+        ClientToScreen(owner, &point);
+        size_t choice = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_RIGHTBUTTON, point.x, point.y, owner, nullptr);
+        DestroyMenu(menu);
+        if (!choice || !find(owner)) return;
+        if (choice == list.size() + 1) return manage(window);
+        if (choice > list.size()) return;
+        const auto& action = list[choice - 1];
+        if (action.page != page(window) || !running.contains(action.extension)) return;
+        call({ { "op", "activateAction" }, { "extension", action.extension }, { "window", windowID(owner) },
+            { "load", action.load }, { "page", action.page }, { "pageAction", action.pageAction } },
+            [this, owner](const json& reply) {
+                if (find(owner) && !ExtensionReplySucceeded(reply))
+                    MessageBoxW(owner, wide(ExtensionReplyError(reply)).c_str(), L"Extension action", MB_ICONWARNING);
+            });
+    }
+
+    void closePopup(bool notify = true)
+    {
+        auto hwnd = std::exchange(popup, nullptr);
+        if (!hwnd) return;
+        auto view = std::move(popupView);
+        auto details = std::move(popupDetails);
+        if (view) {
+            if (notify) call(std::move(details));
+            WKViewSetIsInWindow(view.get(), false);
+            auto child = WKViewGetWindow(view.get());
+            if (IsWindow(child)) DestroyWindow(child);
+        }
+        if (IsWindow(hwnd)) DestroyWindow(hwnd);
+    }
+
+    static LRESULT CALLBACK popupProc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
+    {
+        auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (message == WM_NCCREATE) {
+            self = static_cast<Impl*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        }
+        if (self && self->popup == hwnd) {
+            if (message == WM_ACTIVATE && LOWORD(w) == WA_INACTIVE) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            if (message == WM_CLOSE) {
+                self->closePopup();
+                return 0;
+            }
+        }
+        return DefWindowProcW(hwnd, message, w, l);
+    }
+
+    void showPopup(const json& fields)
+    {
+        if (flag(fields, "private_split")) return;
+        auto url = ExtensionField(fields, "url");
+        auto extension = ExtensionField(fields, "extension_identifier");
+        auto context = ExtensionField(fields, "context_identifier");
+        auto opener = ExtensionField(fields, "page_identifier");
+        if (!running.contains(extension) || context.empty() || url.empty() || opener.empty() || opener == "0") return;
+        auto* owner = find(GetForegroundWindow());
+        if (!owner || page(*owner) != opener) return;
+        closePopup();
+        WNDCLASSW type {};
+        type.lpfnWndProc = popupProc;
+        type.hInstance = GetModuleHandleW(nullptr);
+        type.lpszClassName = L"Summit.ExtensionPopup";
+        type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
+        POINT point { owner->tabRow.right - owner->px(85), owner->px(82) };
+        ClientToScreen(owner->hwnd, &point);
+        MONITORINFO monitor { sizeof(monitor) };
+        if (!GetMonitorInfoW(MonitorFromWindow(owner->hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+        auto area = monitor.rcWork;
+        LONG width = std::min<LONG>(owner->px(400), area.right - area.left);
+        LONG height = std::min<LONG>(owner->px(520), area.bottom - area.top);
+        popup = CreateWindowExW(WS_EX_TOOLWINDOW, type.lpszClassName, line(ExtensionField(fields, "title")).c_str(),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, std::clamp(point.x - width, area.left, area.right - width),
+            std::clamp(point.y, area.top, area.bottom - height), width, height, owner->hwnd, nullptr, type.hInstance, this);
+        if (!popup) return;
+        RECT rect {};
+        GetClientRect(popup, &rect);
+        auto config = app.configuration(false);
+        // Consume WebKit's one-use reservation immediately. The extension
+        // context and store must match before this view receives a URL.
+        auto reservation = call({ { "op", "pageFor" }, { "url", url }, { "purpose", "popup" } });
+        if (reservation.value("extension", "") != extension) return closePopup(false);
+        popupView = adopt(WKViewCreate(rect, config.get(), popup));
+        auto target = WKViewGetPage(popupView.get());
+        popupDetails = { { "op", "attachPopup" }, { "extension", extension }, { "context", context },
+            { "page", std::to_string(WKSummitExtensionsPageIdentifier(target)) } };
+        if (call(popupDetails).contains("error")) return closePopup(false);
+        popupDetails["op"] = "popupClosed";
+        WKPageUIClientV13 ui {};
+        ui.base = { 13, popup };
+        ui.close = [](WKPageRef, const void* data) {
+            PostMessageW(static_cast<HWND>(const_cast<void*>(data)), WM_CLOSE, 0, 0);
+        };
+        WKPageSetPageUIClient(target, &ui.base);
+        WKPageSetCustomBackingScaleFactor(target, owner->dpi / 96.);
+        WKViewSetIsInWindow(popupView.get(), true);
+        auto address = adopt(WKURLCreateWithUTF8CString(url.c_str()));
+        WKPageLoadURL(target, address.get());
+        ShowWindow(popup, SW_SHOW);
+        SetFocus(WKViewGetWindow(popupView.get()));
+    }
+};
+
+WinExtensions::WinExtensions(Application& app) : m_impl(std::make_unique<Impl>(app)) { }
+WinExtensions::~WinExtensions() = default;
+bool WinExtensions::starting() const { return m_impl->starting; }
+
+void WinExtensions::changed(Window& window)
+{
+    if (window.privateMode || window.closing || window.extensionRefresh || !window.hwnd) return;
+    if (m_impl->entries.empty() && !m_impl->busy) return;
+    window.extensionRefresh = PostMessageW(window.hwnd, syncExtensionTabs, 0, 0);
+}
+
+void WinExtensions::sync(Window& window) { m_impl->sync(window); }
+
+void WinExtensions::closed(Window& window)
+{
+    if (window.privateMode) return;
+    if (m_impl->popup && GetWindow(m_impl->popup, GW_OWNER) == window.hwnd) m_impl->closePopup();
+    m_impl->actions.erase(window.hwnd);
+    if (!m_impl->entries.empty())
+        m_impl->call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", json::array() } });
+}
+
+void WinExtensions::menu(Window& window) { m_impl->menu(window); }
+void WinExtensions::manage(Window& window) { m_impl->manage(window); }
+} // namespace summit::win

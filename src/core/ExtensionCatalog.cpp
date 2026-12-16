@@ -11,8 +11,14 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#ifdef _WIN32
+#include "Profile.h"
+#include <random>
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace summit {
 namespace fs = std::filesystem;
@@ -20,13 +26,30 @@ using nlohmann::json;
 namespace {
 constexpr size_t catalogLimit = 4 * 1024 * 1024;
 constexpr uint64_t archiveLimit = 128 * 1024 * 1024;
+#ifndef _WIN32
 constexpr uint64_t expandedLimit = 256 * 1024 * 1024;
+#endif
 bool alphaNumeric(unsigned char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
+std::string storageKey(std::string value)
+{
+#ifdef _WIN32
+    for (auto& c : value)
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+#endif
+    return value;
+}
 bool identifierValid(const std::string& value)
 {
+#ifdef _WIN32
+    auto stem = storageKey(value.substr(0, value.find('.')));
+    if ((!value.empty() && value.back() == '.') || stem == "con" || stem == "nul" || stem == "aux" || stem == "prn"
+        || (stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0)
+            && stem.back() >= '0' && stem.back() <= '9'))
+        return false;
+#endif
     return !value.empty() && value.size() <= 255 && value != "." && value != ".."
         && std::all_of(value.begin(), value.end(), [](unsigned char c) {
             return alphaNumeric(c) || c == '.' || c == '-' || c == '_' || c == '@' || c == '{' || c == '}';
@@ -59,6 +82,73 @@ void validate(const InstalledExtension& entry)
         || !std::all_of(entry.origins.begin(), entry.origins.end(), textValid))
         throw std::runtime_error("Invalid installed extension record");
 }
+#ifdef _WIN32
+void privateDirectory(const fs::path& path)
+{
+    // Inherit the current user's LocalAppData ACL. Never redirect the
+    // installation through a junction in the profile.
+    fs::create_directory(path);
+    DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)
+        || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        throw std::runtime_error("Invalid extension storage directory");
+}
+
+fs::path packageDirectory(const fs::path& packages)
+{
+    std::random_device random;
+    constexpr char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    for (unsigned attempt = 0; attempt < 32; ++attempt) {
+        std::string name = "pkg-";
+        for (unsigned i = 0; i < 6; ++i)
+            name += alphabet[random() % (sizeof(alphabet) - 1)];
+        auto path = packages / name;
+        if (CreateDirectoryW(path.c_str(), nullptr))
+            return path;
+        DWORD error = GetLastError();
+        if (error != ERROR_ALREADY_EXISTS)
+            throw std::system_error(error, std::system_category());
+    }
+    throw std::runtime_error("Could not reserve a new extension directory");
+}
+
+class File {
+public:
+    File(const fs::path& path, bool create)
+        : handle(CreateFileW(path.c_str(), create ? GENERIC_WRITE : GENERIC_READ, create ? 0 : FILE_SHARE_READ,
+            nullptr, create ? CREATE_NEW : OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr))
+    {
+        if (handle == INVALID_HANDLE_VALUE)
+            throw std::system_error(GetLastError(), std::system_category());
+    }
+    File(const File&) = delete;
+    File& operator=(const File&) = delete;
+    ~File() { CloseHandle(handle); }
+
+    // Hold a read-only, non-writable handle for the whole import. Check
+    // both the original length and the bytes read against the same bound.
+    template<class Consume> void Read(uint64_t limit, Consume consume)
+    {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &info)
+            || (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
+            throw std::runtime_error("Select a regular extension file");
+        uint64_t remaining = (uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+        if (remaining > limit) throw std::runtime_error("Extension file exceeds its size limit");
+        std::array<char, 65536> buffer;
+        for (;;) {
+            DWORD count = 0;
+            if (!ReadFile(handle, buffer.data(), DWORD(buffer.size()), &count, nullptr) || count > remaining)
+                throw std::runtime_error("Could not read extension file");
+            if (!count) break;
+            consume(buffer.data(), count);
+            remaining -= count;
+        }
+        if (remaining) throw std::runtime_error("Incomplete extension file");
+    }
+    HANDLE handle;
+};
+#else
 void privateDirectory(const fs::path& path)
 {
     if (::mkdir(path.c_str(), 0700) && errno != EEXIST)
@@ -138,12 +228,23 @@ void copyDirectory(const fs::path& source, const fs::path& target, unsigned dept
             throw std::runtime_error("Extension contains an unsupported filesystem entry");
     }
 }
+#endif
 }
 
+#ifdef _WIN32
+// Keep all readers, including the store proof check, on the same snapshot
+// until consent has been committed to disk or the import is cancelled.
+struct StagedExtensionPackage::HeldArchive final : File {
+    explicit HeldArchive(const fs::path& path) : File(path, false) { }
+};
+#endif
 StagedExtensionPackage::StagedExtensionPackage(fs::path directory)
     : fDirectory(std::move(directory)), fPath(fDirectory / "package") { }
 StagedExtensionPackage::~StagedExtensionPackage()
 {
+#ifdef _WIN32
+    fArchive.reset();
+#endif
     if (!fInstalled) {
         std::error_code ignored;
         fs::remove_all(fDirectory, ignored);
@@ -168,6 +269,10 @@ bool ExtensionCatalog::Load(std::vector<InstalledExtension>& result, std::string
         if (type == fs::file_type::not_found) { result.clear(); return true; }
         if (type != fs::file_type::regular)
             throw std::runtime_error("Invalid extension catalog file");
+#ifdef _WIN32
+        std::string bytes;
+        File(path, false).Read(catalogLimit, [&](const char* data, DWORD count) { bytes.append(data, count); });
+#else
         Descriptor input(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
         struct stat status { };
         if (input.Get() < 0 || ::fstat(input.Get(), &status) || !S_ISREG(status.st_mode)
@@ -184,6 +289,7 @@ bool ExtensionCatalog::Load(std::vector<InstalledExtension>& result, std::string
                 throw std::runtime_error("Extension catalog is too large");
             bytes.append(buffer.data(), count);
         }
+#endif
         auto data = json::parse(bytes);
         if (data.at("format") != 1 || !data.at("extensions").is_array() || data.at("extensions").size() > 256)
             throw std::runtime_error("Unsupported extension catalog format");
@@ -241,7 +347,7 @@ bool ExtensionCatalog::Load(std::vector<InstalledExtension>& result, std::string
                 }
                 entry.ReadPrivateBrowsingMode(PackagePath(entry));
             }
-            if (!identities.insert(entry.identifier).second || !packages.insert(entry.package).second
+            if (!identities.insert(storageKey(entry.identifier)).second || !packages.insert(storageKey(entry.package)).second
                 || !orders.insert(entry.installationOrder).second)
                 throw std::runtime_error("Duplicate extension catalog entry");
             entries.push_back(std::move(entry));
@@ -265,7 +371,9 @@ uint64_t ExtensionCatalog::NextInstallationOrder(const std::vector<InstalledExte
 
 bool ExtensionCatalog::Save(const std::vector<InstalledExtension>& entries, std::string& error) const
 {
+#ifndef _WIN32
     std::string temporary;
+#endif
     error.clear();
     try {
         if (entries.size() > 256) throw std::runtime_error("Too many installed extensions");
@@ -288,6 +396,9 @@ bool ExtensionCatalog::Save(const std::vector<InstalledExtension>& entries, std:
         auto data = json{{"format", 1}, {"extensions", std::move(items)}}.dump(2);
         if (data.size() > catalogLimit) throw std::runtime_error("Extension catalog is too large");
         privateDirectory(fRoot);
+#ifdef _WIN32
+        WriteProfileFile(fRoot / "catalog.json", data);
+#else
         temporary = (fRoot / "catalog-XXXXXX").string();
         Descriptor output(::mkstemp(temporary.data()));
         if (output.Get() < 0) throw std::runtime_error(std::strerror(errno));
@@ -296,10 +407,13 @@ bool ExtensionCatalog::Save(const std::vector<InstalledExtension>& entries, std:
         output.Close();
         if (::rename(temporary.c_str(), (fRoot / "catalog.json").c_str()))
             throw std::runtime_error(std::strerror(errno));
+#endif
         return true;
     } catch (const std::exception& exception) {
         error = exception.what();
+#ifndef _WIN32
         if (!temporary.empty()) ::unlink(temporary.c_str());
+#endif
         return false;
     }
 }
@@ -307,9 +421,29 @@ bool ExtensionCatalog::Save(const std::vector<InstalledExtension>& entries, std:
 std::unique_ptr<StagedExtensionPackage> ExtensionCatalog::Stage(const fs::path& chosen, std::string& error) const
 {
     error.clear();
-    // A Safari extension's app or .appex: the web extension inside it.
-    const auto source = SafariWebExtensionResources(chosen).value_or(chosen);
     try {
+#ifdef _WIN32
+        // Windows accepts archives only. Keep the exact signed bytes for
+        // preparation, confirmation and subsequent fingerprint checks.
+        File input(chosen, false);
+        privateDirectory(fRoot);
+        privateDirectory(fRoot / "packages");
+        auto directory = packageDirectory(fRoot / "packages");
+        auto staged = std::unique_ptr<StagedExtensionPackage>(new StagedExtensionPackage(directory));
+        {
+            File output(staged->Path(), true);
+            input.Read(archiveLimit, [&](const char* bytes, DWORD length) {
+                DWORD written = 0;
+                if (!WriteFile(output.handle, bytes, length, &written, nullptr) || written != length)
+                    throw std::runtime_error("Could not stage the extension");
+            });
+            if (!FlushFileBuffers(output.handle))
+                throw std::system_error(GetLastError(), std::system_category());
+        }
+        staged->fArchive = std::make_unique<StagedExtensionPackage::HeldArchive>(staged->Path());
+#else
+        // A Safari extension's app or .appex: the web extension inside it.
+        const auto source = SafariWebExtensionResources(chosen).value_or(chosen);
         auto type = fs::symlink_status(source).type();
         if (type != fs::file_type::regular && type != fs::file_type::directory)
             throw std::runtime_error("Select an extension archive or directory");
@@ -336,6 +470,7 @@ std::unique_ptr<StagedExtensionPackage> ExtensionCatalog::Stage(const fs::path& 
             unsigned entries = 0;
             copyDirectory(source, staged->Path(), 0, entries, total);
         }
+#endif
         return staged;
     } catch (const std::exception& exception) {
         error = exception.what();
@@ -368,6 +503,13 @@ bool ExtensionCatalog::MayOverrideStartup() const
     });
 }
 
+void ExtensionCatalog::CheckNewIdentity(const std::vector<InstalledExtension>& entries, const std::string& identifier)
+{
+    if (!identifierValid(identifier)) throw std::runtime_error("Invalid extension identity for this device.");
+    auto key = storageKey(identifier);
+    if (std::any_of(entries.begin(), entries.end(), [&](const auto& old) { return storageKey(old.identifier) == key; }))
+        throw std::runtime_error("This extension identity is already installed. Select it and choose Update.");
+}
 bool ExtensionCatalog::Install(StagedExtensionPackage& staged, InstalledExtension entry, std::string& error) const
 {
     error.clear();
@@ -384,14 +526,16 @@ bool ExtensionCatalog::Install(StagedExtensionPackage& staged, InstalledExtensio
         validate(entry);
         std::vector<InstalledExtension> entries;
         if (!Load(entries, error)) return false;
-        if (std::any_of(entries.begin(), entries.end(), [&](const auto& old) { return old.identifier == entry.identifier; }))
-            throw std::runtime_error("This extension identity is already installed");
+        CheckNewIdentity(entries, entry.identifier);
         const auto nextOrder = NextInstallationOrder(entries);
         if (entry.installationOrder && entry.installationOrder != nextOrder)
             throw std::runtime_error("Extension installation order changed during approval");
         entry.installationOrder = nextOrder;
         entries.push_back(std::move(entry));
         if (!Save(entries, error)) return false;
+#ifdef _WIN32
+        staged.fArchive.reset();
+#endif
         staged.fInstalled = true;
         return true;
     } catch (const std::exception& exception) {
@@ -466,6 +610,9 @@ bool ExtensionCatalog::Replace(StagedExtensionPackage& staged, const InstalledEx
         if (replacement.package == found->package) throw std::runtime_error("The update is the installed package");
         *found = std::move(replacement);
         if (!Save(entries, error)) return false;
+#ifdef _WIN32
+        staged.fArchive.reset();
+#endif
         staged.fInstalled = true;
         return true;
     } catch (const std::exception& exception) {
@@ -479,7 +626,7 @@ bool ExtensionCatalog::RemovePackage(const std::string& package, std::string& er
     if (!packageValid(package)) { error = "Invalid extension package"; return false; }
     std::vector<InstalledExtension> entries;
     if (!Load(entries, error)) return false;
-    if (std::any_of(entries.begin(), entries.end(), [&](const auto& entry) { return entry.package == package; })) {
+    if (std::any_of(entries.begin(), entries.end(), [&](const auto& entry) { return storageKey(entry.package) == storageKey(package); })) {
         error = "The package is still installed";
         return false;
     }

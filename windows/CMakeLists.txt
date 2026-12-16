@@ -9,6 +9,8 @@ add_link_options(/guard:cf /debug:full /dynamicbase /highentropyva /nxcompat /op
 set(root "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(core "${root}/src/core")
 set(sources CloudSync SyncPanel SyncRecords SyncTransport SyncVault SavedDetails LocalSignIns AutoFill FormHistory ExtensionPrivacy
+    ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
+    ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     Address BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText
     Favicon HistoryVisits InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     ReadingList ReleaseSignature Suggest Tor UpdateCheck UserAgent Zoom)
@@ -32,7 +34,7 @@ add_executable(UpdateTests "${root}/tests/UpdateCheckTests.cpp")
 target_link_libraries(UpdateTests PRIVATE summit_core)
 add_executable(HistoryTests "${root}/tests/HistoryPageTests.cpp")
 target_link_libraries(HistoryTests PRIVATE summit_core)
-foreach (test SyncVault SyncRecords SyncService SyncPanel SavedDetails)
+foreach (test SyncVault SyncRecords SyncService SyncPanel SavedDetails ExtensionArchiveInstall)
     add_executable(${test}Tests "${root}/tests/${test}Tests.cpp")
     target_link_libraries(${test}Tests PRIVATE summit_core)
 endforeach ()
@@ -51,7 +53,7 @@ add_executable(SummitUpdate WIN32 Update.cpp ${resources})
 target_compile_definitions(SummitUpdate PRIVATE SUMMIT_WVERSION=L"${SUMMIT_VERSION}")
 target_link_libraries(SummitUpdate PRIVATE summit_core winhttp comctl32)
 set(HEADERS "${ENGINE}/WebKit/Headers" CACHE PATH "Directory containing WebKit C API headers")
-add_executable(Summit WIN32 Blocker.cpp Browser.cpp Window.cpp Chrome.cpp Tab.cpp Dialogs.cpp History.cpp Sync.cpp SyncDialogs.cpp WindowsHello.cpp "${root}/src/ui/PageScripts.cpp" Prompt.rc ${resources})
+add_executable(Summit WIN32 Blocker.cpp Browser.cpp Window.cpp Chrome.cpp Tab.cpp Dialogs.cpp History.cpp Extensions.cpp Sync.cpp SyncDialogs.cpp WindowsHello.cpp "${root}/src/ui/PageScripts.cpp" Prompt.rc ${resources})
 target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMIT_VERSION}" SUMMIT_COMMIT="${SUMMIT_COMMIT}")
 target_include_directories(Summit PRIVATE "${HEADERS}")
 target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi dxgi crypt32 runtimeobject)

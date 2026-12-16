@@ -1,0 +1,1278 @@
+diff --git a/Source/JavaScriptCore/runtime/ArrayConstructor.h b/Source/JavaScriptCore/runtime/ArrayConstructor.h
+--- a/Source/JavaScriptCore/runtime/ArrayConstructor.h
++++ b/Source/JavaScriptCore/runtime/ArrayConstructor.h
+@@ -59,6 +59,10 @@
+ JSC_DECLARE_HOST_FUNCTION(arrayConstructorIsArray);
+ JSC_DECLARE_HOST_FUNCTION(arrayConstructorPrivateFromFastWithoutMapFn);
+ JSC_DECLARE_HOST_FUNCTION(arrayConstructorPrivateFuncIsArraySlow);
++#if USE(SUMMIT) && PLATFORM(WIN)
++// WebKit's extension bindings use isArray(), including for proxies.
++JS_EXPORT_PRIVATE
++#endif
+ bool isArraySlow(JSGlobalObject*, ProxyObject* argument);
+ 
+ // ES6 7.2.2
+diff --git a/Source/WebCore/platform/graphics/Icon.h b/Source/WebCore/platform/graphics/Icon.h
+--- a/Source/WebCore/platform/graphics/Icon.h
++++ b/Source/WebCore/platform/graphics/Icon.h
+@@ -95,7 +95,11 @@
+     const RetainPtr<CocoaImage> m_image;
+ #elif PLATFORM(WIN)
+     Icon(HICON);
+-    HICON m_hIcon;
++    HICON m_hIcon { nullptr };
++#if USE(SUMMIT)
++    explicit Icon(RefPtr<NativeImage>&&);
++    RefPtr<NativeImage> m_image;
++#endif
+ #elif USE(GLIB)
+     explicit Icon(GRefPtr<GIcon>&&);
+     GRefPtr<GIcon> m_icon;
+diff --git a/Source/WebCore/platform/graphics/win/IconWin.cpp b/Source/WebCore/platform/graphics/win/IconWin.cpp
+--- a/Source/WebCore/platform/graphics/win/IconWin.cpp
++++ b/Source/WebCore/platform/graphics/win/IconWin.cpp
+@@ -24,6 +24,9 @@
+ 
+ #include "GraphicsContext.h"
+ #include "LocalWindowsContext.h"
++#if USE(SUMMIT)
++#include "NativeImage.h"
++#endif
+ #include <windows.h>
+ #include <wtf/text/WTFString.h>
+ 
+@@ -37,9 +40,24 @@
+     ASSERT(icon);
+ }
+ 
++#if USE(SUMMIT)
++Icon::Icon(RefPtr<NativeImage>&& image)
++    : m_image(WTF::move(image))
++{
++}
++
++RefPtr<Icon> Icon::create(RefPtr<NativeImage>&& image)
++{
++    if (!image || image->size().isEmpty())
++        return nullptr;
++    return adoptRef(*new Icon(WTF::move(image)));
++}
++#endif
++
+ Icon::~Icon()
+ {
+-    DestroyIcon(m_hIcon);
++    if (m_hIcon)
++        DestroyIcon(m_hIcon);
+ }
+ 
+ // FIXME: Move the code to ChromeClient::iconForFiles().
+@@ -78,6 +96,13 @@
+     if (context.paintingDisabled())
+         return;
+ 
++#if USE(SUMMIT)
++    if (m_image) {
++        if (!r.isEmpty())
++            context.drawNativeImage(*m_image, r, FloatRect({ }, m_image->size()));
++        return;
++    }
++#endif
+     LocalWindowsContext windowContext(context, enclosingIntRect(r));
+     DrawIconEx(windowContext.hdc(), r.x(), r.y(), m_hIcon, r.width(), r.height(), 0, 0, DI_NORMAL);
+ }
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -12,13 +12,18 @@
+ endif ()
+ 
+ if (USE_SUMMIT)
+-    # The shared patch marks these interfaces UseCPPAPI. Declaring .mm
+-    # outputs that the generator never emits forces a relink every build.
+-    foreach (api DeclarativeNetRequest Offscreen Scripting)
+-        set(interface "WebProcess/Extensions/Interfaces/WebExtensionAPI${api}")
+-        list(REMOVE_ITEM WebKit_BINDINGS_IN_FILES "${interface}")
+-        list(APPEND WebKit_CPP_BINDINGS_IN_FILES "${interface}")
+-    endforeach ()
++    if (USE_SUMMIT_EXTENSIONS)
++        include(SummitExtensions.cmake)
++        include("${SUMMIT_WINDOWS_PORT}/Extensions.cmake")
++    else ()
++        # The shared patch marks these interfaces UseCPPAPI. Declaring .mm
++        # outputs that the generator never emits forces a relink every build.
++        foreach (api DeclarativeNetRequest Offscreen Scripting)
++            set(interface "WebProcess/Extensions/Interfaces/WebExtensionAPI${api}")
++            list(REMOVE_ITEM WebKit_BINDINGS_IN_FILES "${interface}")
++            list(APPEND WebKit_CPP_BINDINGS_IN_FILES "${interface}")
++        endforeach ()
++    endif ()
+     list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
+     list(APPEND WebKit_SOURCES
+         Platform/summit/SummitWebPagePreferences.cpp
+diff --git a/Source/WebKit/SummitExtensions.cmake b/Source/WebKit/SummitExtensions.cmake
+--- a/Source/WebKit/SummitExtensions.cmake
++++ b/Source/WebKit/SummitExtensions.cmake
+@@ -276,10 +276,12 @@
+         message(FATAL_ERROR "generate-browser-command-codes.py failed")
+     endif ()
+     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_summitContextHeader}" "${_summitViewHeader}" "${_summitPermissionHeader}")
+-    # XPI and CRX archives (Haiku finds libzip in PlatformHaiku.cmake).
+-    find_package(PkgConfig REQUIRED)
+-    pkg_check_modules(SUMMIT_LIBZIP REQUIRED IMPORTED_TARGET libzip>=1.11)
+-    list(APPEND WebKit_LIBRARIES PkgConfig::SUMMIT_LIBZIP)
++    # The Windows overlay links its own static libzip.
++    if (NOT WIN32)
++        find_package(PkgConfig REQUIRED)
++        pkg_check_modules(SUMMIT_LIBZIP REQUIRED IMPORTED_TARGET libzip>=1.11)
++        list(APPEND WebKit_LIBRARIES PkgConfig::SUMMIT_LIBZIP)
++    endif ()
+ 
+     list(APPEND WebKit_SOURCES
+         Platform/summit/StoragePathsWPE.cpp
+diff --git a/Source/WebKit/config.h b/Source/WebKit/config.h
+--- a/Source/WebKit/config.h
++++ b/Source/WebKit/config.h
+@@ -43,6 +43,14 @@
+ 
+ #endif
+ 
++#if USE(SUMMIT_EXTENSIONS) && OS(WINDOWS)
++// The shared extension bindings and browser commands use signed sizes.
++#include <cstddef>
++namespace WebKit {
++using ssize_t = std::ptrdiff_t;
++}
++#endif
++
+ // ENABLE_WEBDRIVER_ACTIONS_API represents whether mouse, keyboard, touch or wheel interactions are defined
+ #if ENABLE(WEBDRIVER_MOUSE_INTERACTIONS) || ENABLE(WEBDRIVER_KEYBOARD_INTERACTIONS) || ENABLE(WEBDRIVER_TOUCH_INTERACTIONS) || ENABLE(WEBDRIVER_WHEEL_INTERACTIONS)
+ #define ENABLE_WEBDRIVER_ACTIONS_API 1
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+@@ -126,7 +126,7 @@
+     if (m_preconnectOnlyHaiku && !CurlRequest::canPreconnectHaiku(request.url()))
+         return;
+ #endif
+-#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#if PLATFORM(HAIKU) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
+     // A preconnect would go around the proxy a proxy.onRequest listener
+     // picks for the request that follows (#352): none while one listens.
+     if (m_preconnectOnlyHaiku && (NetworkProcess::singleton().webRequestBlockingPhasesHaiku() & webExtensionWebRequestPhaseBitHaiku(webExtensionWebRequestProxyPhaseHaiku)))
+diff --git a/Source/WebKit/Platform/summit/StoragePathsWPE.cpp b/Source/WebKit/Platform/summit/StoragePathsWPE.cpp
+--- a/Source/WebKit/Platform/summit/StoragePathsWPE.cpp
++++ b/Source/WebKit/Platform/summit/StoragePathsWPE.cpp
+@@ -7,7 +7,9 @@
+ 
+ #if !PLATFORM(HAIKU)
+ 
++#if USE(GLIB)
+ #include <glib.h>
++#endif
+ #include <wtf/FileSystem.h>
+ 
+ namespace WebKit {
+@@ -20,8 +22,15 @@
+     if (directoryName.contains('\0') || baseDirectory.contains('\0') || directoryName.startsWith('/'))
+         return { };
+     String base = baseDirectory;
+-    if (base.isEmpty())
++    if (base.isEmpty()) {
++#if PLATFORM(WIN)
++        // The shell supplies the full path within the active profile.
++        UNUSED_PARAM(cache);
++        return { };
++#else
+         base = String::fromUTF8(cache ? g_get_user_cache_dir() : g_get_user_data_dir());
++#endif
++    }
+     auto path = directoryName.isEmpty() ? base : FileSystem::pathByAppendingComponent(base, directoryName);
+     if (create && !FileSystem::makeAllDirectories(path))
+         return { };
+diff --git a/Source/WebKit/Platform/summit/SummitHaikuTypes.h b/Source/WebKit/Platform/summit/SummitHaikuTypes.h
+--- a/Source/WebKit/Platform/summit/SummitHaikuTypes.h
++++ b/Source/WebKit/Platform/summit/SummitHaikuTypes.h
+@@ -29,7 +29,11 @@
+ #include "NativeBrowserCommandWPE.h"
+ #include <algorithm>
+ #include <cerrno>
++#if OS(WINDOWS)
++#include <windows.h>
++#else
+ #include <signal.h>
++#endif
+ #include <string>
+ #include <wtf/MonotonicTime.h>
+ 
+@@ -138,7 +142,16 @@
+ struct team_info { };
+ inline status_t get_team_info(team_id team, team_info*)
+ {
++#if OS(WINDOWS)
++    HANDLE process = ::OpenProcess(SYNCHRONIZE, FALSE, team);
++    if (!process)
++        return ::GetLastError() == ERROR_INVALID_PARAMETER ? B_BAD_VALUE : B_OK;
++    bool exited = ::WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
++    ::CloseHandle(process);
++    return exited ? B_BAD_VALUE : B_OK;
++#else
+     return team > 0 && (!kill(team, 0) || errno == EPERM) ? B_OK : B_BAD_VALUE;
++#endif
+ }
+ 
+ class BHandler;
+diff --git a/Source/WebKit/Shared/Extensions/WebExtensionSQLiteStore.cpp b/Source/WebKit/Shared/Extensions/WebExtensionSQLiteStore.cpp
+--- a/Source/WebKit/Shared/Extensions/WebExtensionSQLiteStore.cpp
++++ b/Source/WebKit/Shared/Extensions/WebExtensionSQLiteStore.cpp
+@@ -30,6 +30,9 @@
+ #include "Logging.h"
+ #include "WebExtensionSQLiteHelpers.h"
+ #include "WebExtensionSQLiteRow.h"
++#if USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++#include "haiku/WebExtensionResourcePathsHaiku.h"
++#endif
+ #include <sqlite3.h>
+ #include <wtf/CrossThreadCopier.h>
+ #include <wtf/FileSystem.h>
+@@ -45,7 +48,12 @@
+ 
+ WebExtensionSQLiteStore::WebExtensionSQLiteStore(const String& uniqueIdentifier, const String& directory, bool useInMemoryDatabase)
+     : m_uniqueIdentifier(uniqueIdentifier)
++#if USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++    // Resolving C:\... as a relative URL treats the drive letter as a scheme.
++    , m_directory(fileURLForWebExtensionPathHaiku(directory))
++#else
+     , m_directory(URL(URL("file:"_s), directory))
++#endif
+     , m_queue(WorkQueue::create("com.apple.WebKit.WKWebExtensionSQLiteStore"_s))
+     , m_useInMemoryDatabase(useInMemoryDatabase)
+ {
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -26,6 +26,9 @@
+ 
+ #include "config.h"
+ #include "WebPageProxy.h"
++#if USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++#include "SummitExtensionsWPE.h"
++#endif
+ #if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX) && USE(GSTREAMER)
+ #include "BubblewrapLauncher.h"
+ #endif
+@@ -12830,6 +12833,13 @@
+     if (!sessionID().isEphemeral())
+         logFrameNavigation(frame, internals().pageLoadState.url(), request, navigationAction->data().redirectResponse.url(), wasPotentiallyInitiatedByUser);
+ 
++#if USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++    if (summitExtensionsRefuseNavigation(*this, navigationAction.get())) {
++        listener->ignore();
++        m_shouldSuppressAppLinksInNextNavigationPolicyDecision = false;
++        return;
++    }
++#endif
+     if (m_policyClient)
+         m_policyClient->decidePolicyForNavigationAction(*this, &frame, WTF::move(navigationAction), originatingFrame.get(), originalRequest, WTF::move(request), WTF::move(listener));
+     else {
+diff --git a/Source/WebKit/UIProcess/Extensions/WebExtension.cpp b/Source/WebKit/UIProcess/Extensions/WebExtension.cpp
+--- a/Source/WebKit/UIProcess/Extensions/WebExtension.cpp
++++ b/Source/WebKit/UIProcess/Extensions/WebExtension.cpp
+@@ -2860,6 +2860,8 @@
+ #if PLATFORM(MAC) || PLATFORM(IOS_FAMILY)
+                 const auto macPlatform = "mac"_s;
+                 const auto iosPlatform = "ios"_s;
++#elif USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++                const auto windowsPlatform = "windows"_s;
+ #elif PLATFORM(GTK) || PLATFORM(WPE) || USE(SUMMIT_EXTENSIONS)
+                 // Haiku's keyboards are PC keyboards: the Linux key, as Chrome there.
+                 const auto linuxPlatform = "linux"_s;
+@@ -2871,6 +2873,8 @@
+                 platformShortcut = !suggestedKeyObject->getString(macPlatform).isEmpty() ? suggestedKeyObject->getString(macPlatform) : suggestedKeyObject->getString(iosPlatform);
+ #elif PLATFORM(IOS_FAMILY)
+                 platformShortcut = !suggestedKeyObject->getString(iosPlatform).isEmpty() ? suggestedKeyObject->getString(iosPlatform) : suggestedKeyObject->getString(macPlatform);
++#elif USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++                platformShortcut = suggestedKeyObject->getString(windowsPlatform);
+ #elif PLATFORM(GTK) || PLATFORM(WPE) || USE(SUMMIT_EXTENSIONS)
+                 platformShortcut = suggestedKeyObject->getString(linuxPlatform);
+ #endif
+diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionCommand.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionCommand.cpp
+--- a/Source/WebKit/UIProcess/Extensions/WebExtensionCommand.cpp
++++ b/Source/WebKit/UIProcess/Extensions/WebExtensionCommand.cpp
+@@ -23,14 +23,14 @@
+  * THE POSSIBILITY OF SUCH DAMAGE.
+  */
+ 
+-#import "config.h"
+-#import "WebExtensionCommand.h"
++#include "config.h"
++#include "WebExtensionCommand.h"
+ 
+ #if ENABLE(WK_WEB_EXTENSIONS)
+ 
+-#import "WebExtensionCommandParameters.h"
+-#import "WebExtensionContext.h"
+-#import "WebExtensionContextProxyMessages.h"
++#include "WebExtensionCommandParameters.h"
++#include "WebExtensionContext.h"
++#include "WebExtensionContextProxyMessages.h"
+ 
+ namespace WebKit {
+ 
+diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionMenuItem.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionMenuItem.cpp
+--- a/Source/WebKit/UIProcess/Extensions/WebExtensionMenuItem.cpp
++++ b/Source/WebKit/UIProcess/Extensions/WebExtensionMenuItem.cpp
+@@ -23,18 +23,18 @@
+  * THE POSSIBILITY OF SUCH DAMAGE.
+  */
+ 
+-#import "config.h"
+-#import "WebExtensionMenuItem.h"
++#include "config.h"
++#include "WebExtensionMenuItem.h"
+ 
+ #if ENABLE(WK_WEB_EXTENSIONS)
+ 
+-#import "WebExtensionContext.h"
+-#import "WebExtensionContextProxyMessages.h"
+-#import "WebExtensionMatchPattern.h"
+-#import "WebExtensionMenuItemContextParameters.h"
+-#import "WebExtensionMenuItemParameters.h"
+-#import <wtf/Borrow.h>
+-#import <wtf/TZoneMallocInlines.h>
++#include "WebExtensionContext.h"
++#include "WebExtensionContextProxyMessages.h"
++#include "WebExtensionMatchPattern.h"
++#include "WebExtensionMenuItemContextParameters.h"
++#include "WebExtensionMenuItemParameters.h"
++#include <wtf/Borrow.h>
++#include <wtf/TZoneMallocInlines.h>
+ 
+ namespace WebKit {
+ 
+diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionResources.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionResources.cpp
+--- a/Source/WebKit/UIProcess/Extensions/WebExtensionResources.cpp
++++ b/Source/WebKit/UIProcess/Extensions/WebExtensionResources.cpp
+@@ -84,8 +84,12 @@
+     // FileHandle::readAll() also reports failure for a zero-length file.
+     // Check the opened descriptor so missing and unreadable resources still fail.
+     if (!rawData && file) {
++#if OS(WINDOWS)
++        if (::GetFileType(file.platformHandle()) == FILE_TYPE_DISK && file.size() == 0)
++#else
+         struct stat status;
+         if (!fstat(file.platformHandle(), &status) && S_ISREG(status.st_mode) && !status.st_size)
++#endif
+             rawData.emplace();
+     }
+ #else
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionArchiveHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionArchiveHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionArchiveHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionArchiveHaiku.cpp
+@@ -30,6 +30,10 @@
+ #include "WebExtensionResourcePathsHaiku.h"
+ #include "WebExtensionCRXHaiku.h"
+ #include "WebExtensionStagingDirectoryHaiku.h"
++#if OS(WINDOWS)
++#include "ExtensionArchiveWin.h"
++#define ZIP_STATIC
++#endif
+ #include <zip.h>
+ #include <array>
+ #include <cerrno>
+@@ -40,7 +44,9 @@
+ #include <memory>
+ #include <string>
+ #include <sys/stat.h>
++#if !OS(WINDOWS)
+ #include <unistd.h>
++#endif
+ #include <unordered_set>
+ #include <utility>
+ #include <vector>
+@@ -71,6 +77,7 @@
+ 
+ namespace {
+ 
++#if !OS(WINDOWS)
+ class FileDescriptor {
+ public:
+     explicit FileDescriptor(int descriptor = -1) : m_descriptor(descriptor) { }
+@@ -91,6 +98,8 @@
+     int m_descriptor;
+ };
+ 
++#endif
++
+ // ZIP names use forward slashes. Reject ambiguous native/Windows spellings,
+ // parent/current components, absolute paths, and names exceeding port bounds.
+ std::expected<std::vector<std::string>, WebExtensionArchiveErrorHaiku> pathComponents(const char* name, bool directory, const WebExtensionArchiveLimitsHaiku& limits)
+@@ -118,6 +127,10 @@
+         auto component = path.substr(begin, end - begin);
+         if (component.empty() || component == "." || component == ".." || component.size() > 255)
+             return std::unexpected(Error::UnsafeEntry);
++#if OS(WINDOWS)
++        if (!isWindowsExtensionComponent(component))
++            return std::unexpected(Error::UnsafeEntry);
++#endif
+         components.push_back(WTF::move(component));
+         if (components.size() > limits.pathDepth)
+             return std::unexpected(Error::ExpansionLimit);
+@@ -128,9 +141,19 @@
+ 
+ } // namespace
+ 
+-std::expected<WebExtensionTemporaryDirectoryHaiku, WebExtensionArchiveErrorHaiku> extractWebExtensionArchiveHaiku(const String& archivePath, const WebExtensionArchiveLimitsHaiku& limits, const String& temporaryParent)
++std::expected<WebExtensionTemporaryDirectoryHaiku, WebExtensionArchiveErrorHaiku> extractWebExtensionArchiveHaiku(const String& archivePath, const WebExtensionArchiveLimitsHaiku& limits, const String& temporaryParent, String* fingerprint)
+ {
+     using Error = WebExtensionArchiveErrorHaiku;
++#if OS(WINDOWS)
++    if (!isAbsoluteWebExtensionPathHaiku(archivePath))
++        return std::unexpected(Error::InvalidArchive);
++    auto input = readExtensionArchiveWin(archivePath, limits.archiveBytes, fingerprint);
++    if (!input)
++        return std::unexpected(input.error());
++    auto& crxBytes = *input;
++    std::array<unsigned char, 4> signature;
++    std::copy_n(crxBytes.begin(), signature.size(), signature.begin());
++#else
+     if (archivePath.isEmpty() || !archivePath.startsWith('/') || archivePath.contains('\0'))
+         return std::unexpected(Error::InvalidArchive);
+     auto inputBytes = makeUTF8CString(archivePath);
+@@ -149,9 +172,11 @@
+     // Keep verified bytes alive for libzip. It sees only the authenticated ZIP
+     // payload, never CRX header bytes or a mutable source descriptor.
+     std::vector<uint8_t> crxBytes;
++#endif
+     String verifiedCRXIdentifier;
+     std::unique_ptr<zip_t, decltype(&zip_discard)> reader(nullptr, &zip_discard);
+     if (signature == std::array<unsigned char, 4> { 'C', 'r', '2', '4' }) {
++#if !OS(WINDOWS)
+         crxBytes.resize(static_cast<size_t>(inputStatus.st_size));
+         size_t offset = 0;
+         while (offset < crxBytes.size()) {
+@@ -166,6 +191,7 @@
+             || after.st_mtime != inputStatus.st_mtime || after.st_ctime != inputStatus.st_ctime
+             || pread(input.get(), &extra, 1, inputStatus.st_size) != 0)
+             return std::unexpected(Error::InvalidArchive);
++#endif
+         auto verified = verifyWebExtensionCRXHaiku(crxBytes);
+         if (!verified)
+             return std::unexpected(verified.error() == WebExtensionCRXErrorHaiku::LimitExceeded ? Error::ExpansionLimit : Error::InvalidArchive);
+@@ -187,9 +213,20 @@
+         if (signature[0] != 'P' || signature[1] != 'K'
+             || !((signature[2] == 3 && signature[3] == 4) || (signature[2] == 5 && signature[3] == 6)))
+             return std::unexpected(Error::InvalidArchive);
++#if OS(WINDOWS)
++        zip_error_t error;
++        zip_error_init(&error);
++        if (auto* source = zip_source_buffer_create(crxBytes.data(), crxBytes.size(), 0, &error)) {
++            reader.reset(zip_open_from_source(source, ZIP_RDONLY | ZIP_CHECKCONS, &error));
++            if (!reader)
++                zip_source_free(source);
++        }
++        zip_error_fini(&error);
++#else
+         int archiveError = 0;
+         reader.reset(zip_fdopen(input.get(), ZIP_RDONLY | ZIP_CHECKCONS, &archiveError));
+         if (reader) input.release(); // libzip owns the descriptor after success.
++#endif
+     }
+     if (!reader)
+         return std::unexpected(Error::InvalidArchive);
+@@ -200,6 +237,16 @@
+         return std::unexpected(Error::ExpansionLimit);
+ 
+     String parent = temporaryParent.isEmpty() ? webExtensionStagingDirectoryHaiku() : temporaryParent;
++#if OS(WINDOWS)
++    auto canonicalParent = canonicalWebExtensionPathHaiku(parent);
++    if (canonicalParent.isEmpty())
++        return std::unexpected(Error::FileSystem);
++    auto root = FileSystem::pathByAppendingComponent(canonicalParent, WTF::UUID::createVersion4().toString());
++    if (!::CreateDirectoryW(root.wideCharacters().span().data(), nullptr))
++        return std::unexpected(Error::FileSystem);
++    WebExtensionTemporaryDirectoryHaiku directory(String(root), WTF::move(verifiedCRXIdentifier));
++    ExtensionExtractionWin extraction;
++#else
+     if (parent.isEmpty()) {
+         std::error_code fileSystemError;
+         auto nativeParent = std::filesystem::temp_directory_path(fileSystemError).string();
+@@ -220,6 +267,7 @@
+     if (!root)
+         return std::unexpected(Error::FileSystem);
+ 
++#endif
+     unsigned createdNodes = 0;
+     uint64_t expandedBytes = 0;
+     bool hasManifest = false;
+@@ -238,12 +286,14 @@
+             return std::unexpected(Error::InvalidArchive);
+         // ZIP's Unix/BeOS/macOS external mode bits retain the original type.
+         // Never apply archive ownership, privileges, links, devices or ACLs.
+-        auto type = (attributes >> 16) & S_IFMT;
+-        if (type && type != S_IFREG && type != S_IFDIR)
+-            return std::unexpected(Error::UnsafeEntry);
+-        bool isDirectory = type == S_IFDIR || (!type && (attributes & 0x10));
++        // Values encoded in the ZIP's Unix attributes, including on Windows.
++        constexpr unsigned typeMask = 0170000, regularType = 0100000, directoryType = 0040000;
++        auto type = (attributes >> 16) & typeMask;
++        if (type && type != regularType && type != directoryType)
++            return std::unexpected(Error::UnsafeEntry);
++        bool isDirectory = type == directoryType || (!type && (attributes & 0x10));
+         if (entry.name && *entry.name && entry.name[strlen(entry.name) - 1] == '/') {
+-            if (type == S_IFREG)
++            if (type == regularType)
+                 return std::unexpected(Error::UnsafeEntry);
+             isDirectory = true;
+         }
+@@ -264,6 +314,29 @@
+         if (fileBytes > limits.fileBytes || fileBytes > limits.expandedBytes - expandedBytes)
+             return std::unexpected(Error::ExpansionLimit);
+ 
++#if OS(WINDOWS)
++        String destination = root;
++        std::string key;
++        auto directoryComponents = components->size() - (isDirectory ? 0 : 1);
++        for (size_t index = 0; index < directoryComponents; ++index) {
++            const auto& component = (*components)[index];
++            key += '/' + component;
++            destination = FileSystem::pathByAppendingComponent(destination, String::fromUTF8(component.c_str()));
++            if (!extraction.ensureDirectory(destination, key))
++                return std::unexpected(Error::UnsafeEntry);
++        }
++        if (createdNodes + extraction.count() > limits.entries)
++            return std::unexpected(Error::ExpansionLimit);
++        if (isDirectory)
++            continue;
++        destination = FileSystem::pathByAppendingComponent(destination, String::fromUTF8(components->back().c_str()));
++        auto output = FileSystem::FileHandle::adopt(::CreateFileW(destination.wideCharacters().span().data(),
++            GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
++        if (++createdNodes + extraction.count() > limits.entries)
++            return std::unexpected(Error::ExpansionLimit);
++        if (!output)
++            return std::unexpected(Error::UnsafeEntry);
++#else
+         FileDescriptor parentDirectory(fcntl(root.get(), F_DUPFD_CLOEXEC, 0));
+         if (!parentDirectory)
+             return std::unexpected(Error::FileSystem);
+@@ -288,6 +361,7 @@
+         if (++createdNodes > limits.entries)
+             return std::unexpected(Error::ExpansionLimit);
+ 
++#endif
+         std::unique_ptr<zip_file_t, decltype(&zip_fclose)> archivedFile(zip_fopen_index(reader.get(), index, 0), &zip_fclose);
+         if (!archivedFile)
+             return std::unexpected(Error::InvalidArchive);
+@@ -302,6 +376,10 @@
+             auto bytes = static_cast<uint64_t>(count);
+             if (bytes > fileBytes - writtenBytes || bytes > limits.expandedBytes - expandedBytes)
+                 return std::unexpected(Error::ExpansionLimit);
++#if OS(WINDOWS)
++            if (output.write(std::span { buffer }.first(bytes)) != bytes)
++                return std::unexpected(Error::FileSystem);
++#else
+             size_t offset = 0;
+             while (offset < static_cast<size_t>(count)) {
+                 auto written = write(output.get(), buffer.data() + offset, static_cast<size_t>(count) - offset);
+@@ -311,13 +389,16 @@
+                     return std::unexpected(Error::FileSystem);
+                 offset += written;
+             }
++#endif
+             writtenBytes += bytes;
+             expandedBytes += bytes;
+         }
+         if (zip_fclose(archivedFile.release()) || writtenBytes != fileBytes)
+             return std::unexpected(Error::InvalidArchive);
++#if !OS(WINDOWS)
+         if (close(output.release()))
+             return std::unexpected(Error::FileSystem);
++#endif
+         if (normalizedPath == "manifest.json")
+             hasManifest = true;
+     }
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionArchiveHaiku.h b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionArchiveHaiku.h
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionArchiveHaiku.h
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionArchiveHaiku.h
+@@ -68,7 +68,7 @@
+     String m_verifiedCRXIdentifier;
+ };
+ 
+-std::expected<WebExtensionTemporaryDirectoryHaiku, WebExtensionArchiveErrorHaiku> extractWebExtensionArchiveHaiku(const String& archivePath, const WebExtensionArchiveLimitsHaiku& = { }, const String& temporaryParent = { });
++std::expected<WebExtensionTemporaryDirectoryHaiku, WebExtensionArchiveErrorHaiku> extractWebExtensionArchiveHaiku(const String& archivePath, const WebExtensionArchiveLimitsHaiku& = { }, const String& temporaryParent = { }, String* fingerprint = nullptr);
+ 
+ } // namespace WebKit
+ 
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionCRXHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionCRXHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionCRXHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionCRXHaiku.cpp
+@@ -345,7 +345,11 @@
+     using Status = WebExtensionXPISignatureHaiku::Status;
+     namespace fs = std::filesystem;
+     WebExtensionXPISignatureHaiku result;
++#if OS(WINDOWS)
++    const fs::path root(std::u8string_view(reinterpret_cast<const char8_t*>(directory.data()), directory.size()));
++#else
+     const fs::path root(directory);
++#endif
+     const fs::path metaInf = root / "META-INF";
+     std::error_code error;
+     if (!fs::exists(metaInf / "mozilla.rsa", error))
+@@ -416,7 +420,8 @@
+     for (auto iterator = fs::recursive_directory_iterator(root, error); !error && iterator != fs::recursive_directory_iterator(); iterator.increment(error)) {
+         if (!iterator->is_regular_file(error))
+             continue;
+-        auto relative = fs::relative(iterator->path(), root, error).generic_string();
++        auto pathBytes = fs::relative(iterator->path(), root, error).generic_u8string();
++        std::string relative(reinterpret_cast<const char*>(pathBytes.data()), pathBytes.size());
+         if (relative == "META-INF/mozilla.rsa" || relative == "META-INF/mozilla.sf" || relative == "META-INF/manifest.mf")
+             continue;
+         auto expected = digests.find(relative);
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINamespacesHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINamespacesHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINamespacesHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINamespacesHaiku.cpp
+@@ -33,9 +33,14 @@
+ #include "WebPageProxy.h"
+ #include <WebCore/RunJavaScriptParameters.h>
+ #include <algorithm>
++#if OS(WINDOWS)
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#else
+ #include <arpa/inet.h>
+ #include <netdb.h>
+ #include <sys/socket.h>
++#endif
+ #include <wtf/Deque.h>
+ #include <wtf/FileSystem.h>
+ #include <wtf/HashMap.h>
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINativeMessagingHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINativeMessagingHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINativeMessagingHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINativeMessagingHaiku.cpp
+@@ -13,6 +13,21 @@
+ #if PLATFORM(HAIKU)
+ #include <FindDirectory.h>
+ #endif
++#if OS(WINDOWS)
++namespace WebKit {
++
++void WebExtensionContext::runtimeSendNativeMessage(const String& applicationID, const String& messageJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completionHandler)
++{
++    completionHandler(makeUnexpected(String { "Native messaging is unavailable on Windows."_s }));
++}
++
++void WebExtensionContext::runtimeConnectNative(String&& applicationID, WebExtensionPortChannelIdentifier channelIdentifier, WebPageProxyIdentifier pageProxyIdentifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completionHandler)
++{
++    completionHandler(makeUnexpected(String { "Native messaging is unavailable on Windows."_s }));
++}
++
++} // namespace WebKit
++#else
+ #include <csignal>
+ #include <cstdlib>
+ #include <fcntl.h>
+@@ -441,4 +456,5 @@
+ 
+ } // namespace WebKit
+ 
++#endif // OS(WINDOWS)
+ #endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
+@@ -97,7 +97,11 @@
+     double milliseconds = std::floor(time.secondsSinceEpoch().milliseconds());
+     time_t seconds = static_cast<time_t>(std::floor(milliseconds / 1000));
+     struct tm parts { };
++#if OS(WINDOWS)
++    if (gmtime_s(&parts, &seconds))
++#else
+     if (!gmtime_r(&seconds, &parts))
++#endif
+         return emptyString();
+     char buffer[32];
+     if (!strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S", &parts))
+@@ -108,8 +112,7 @@
+ 
+ static bool fileExists(const String& path)
+ {
+-    struct stat info;
+-    return !path.isEmpty() && !stat(makeUTF8CString(path).legacyCStringPointer(), &info) && S_ISREG(info.st_mode);
++    return !path.isEmpty() && FileSystem::fileType(path) == FileSystem::FileType::Regular;
+ }
+ 
+ WebExtensionDownloadsHaiku::WebExtensionDownloadsHaiku(WebExtensionController& controller)
+@@ -318,9 +321,8 @@
+             // paused; any other was interrupted by the shutdown.
+             item.paused = item.canResume = item.exists && canContinue(item.url);
+             if (item.paused) {
+-                struct stat info;
+-                if (!stat(makeUTF8CString(item.filename).legacyCStringPointer(), &info))
+-                    item.bytesReceived = static_cast<uint64_t>(info.st_size);
++                if (auto size = FileSystem::fileSize(item.filename))
++                    item.bytesReceived = *size;
+             } else {
+                 item.state = stateInterrupted;
+                 item.error = "USER_SHUTDOWN"_s;
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp
+@@ -33,6 +33,9 @@
+ #include "WebExtensionPackageSnapshotHaiku.h"
+ #include "WebExtensionResourcePathsHaiku.h"
+ #include "WebExtensionUtilities.h"
++#if PLATFORM(WIN)
++#include <WebCore/GDIUtilities.h>
++#endif
+ #include <WebCore/BitmapImage.h>
+ #include <WebCore/Chrome.h>
+ #include <WebCore/ChromeClient.h>
+@@ -264,6 +267,11 @@
+     // pixel. Keep icon representation selection consistent with that scale.
+     return { 1.0 };
+ }
++#elif PLATFORM(WIN)
++Vector<double> availableScreenScales()
++{
++    return { WebCore::deviceScaleFactorForWindow(::GetActiveWindow()) };
++}
+ #endif // WPE: Shared/Extensions/wpe/WebExtensionUtilitiesWPE.cpp
+ 
+ static bool validIconSize(const WebCore::FloatSize& size)
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPackageSnapshotHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPackageSnapshotHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPackageSnapshotHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPackageSnapshotHaiku.cpp
+@@ -33,13 +33,17 @@
+ #include <algorithm>
+ #include <array>
+ #include <cerrno>
++#if !OS(WINDOWS)
+ #include <dirent.h>
++#endif
+ #include <fcntl.h>
+ #include <filesystem>
+ #include <pal/crypto/CryptoDigest.h>
+ #include <string>
+ #include <sys/stat.h>
++#if !OS(WINDOWS)
+ #include <unistd.h>
++#endif
+ #include <utility>
+ #include <vector>
+ #include <wtf/FileSystem.h>
+@@ -62,6 +66,21 @@
+     return { release().isolatedCopy(), std::exchange(m_fingerprint, { }).isolatedCopy(), std::exchange(m_verifiedCRXIdentifier, { }).isolatedCopy(), m_persistent };
+ }
+ 
++#if OS(WINDOWS)
++// The Windows catalog retains a file, never an unpacked directory. Always
++// verify its bytes and load the fresh, private extraction from that run.
++std::expected<WebExtensionPackageSnapshotHaiku, WebExtensionPackageErrorHaiku> prepareWebExtensionPackageHaiku(const String& path, const WebExtensionArchiveLimitsHaiku& limits, const String& temporaryParent)
++{
++    String fingerprint;
++    auto archive = extractWebExtensionArchiveHaiku(path, limits, temporaryParent, &fingerprint);
++    if (!archive || fingerprint.isEmpty())
++        return std::unexpected(WebExtensionPackageErrorHaiku::InvalidArchive);
++    return WebExtensionPackageSnapshotHaiku(archive->release(), WTF::move(fingerprint), String(archive->verifiedCRXIdentifier()));
++}
++
++namespace {
++using Digest = PAL::Crypto::CryptoDigest;
++#else
+ static std::expected<WebExtensionPackageSnapshotHaiku, WebExtensionPackageErrorHaiku> prepareWebExtensionArchiveFromCacheHaiku(const String& archive, const String& cacheDirectory, const WebExtensionArchiveLimitsHaiku&);
+ 
+ std::expected<WebExtensionPackageSnapshotHaiku, WebExtensionPackageErrorHaiku> prepareWebExtensionPackageHaiku(const String& path, const WebExtensionArchiveLimitsHaiku& limits, const String& temporaryParent)
+@@ -116,6 +135,8 @@
+     int m_value;
+ };
+ 
++#endif
++
+ void addSize(Digest& digest, uint64_t size)
+ {
+     std::array<uint8_t, 8> bytes;
+@@ -132,6 +153,9 @@
+     addSize(digest, length);
+ }
+ 
++#if OS(WINDOWS)
++} // namespace
++#else
+ bool sameStatus(const struct stat& a, const struct stat& b)
+ {
+     return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_mode == b.st_mode && a.st_size == b.st_size
+@@ -561,6 +585,8 @@
+     return WebExtensionPackageSnapshotHaiku(canonicalWebExtensionPathHaiku(package), WTF::move(*fingerprint), String(record.verifiedCRXIdentifier), true);
+ }
+ 
++#endif // OS(WINDOWS)
++
+ String fingerprintWebExtensionMemoryResourcesHaiku(const String& manifestJSON, Vector<WebExtensionMemoryResourceHaiku>&& data, Vector<WebExtensionMemoryResourceHaiku>&& strings)
+ {
+     auto digest = Digest::create(Digest::Algorithm::SHA_256);
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionResourcePathsHaiku.h b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionResourcePathsHaiku.h
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionResourcePathsHaiku.h
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionResourcePathsHaiku.h
+@@ -27,6 +27,9 @@
+ #if USE(SUMMIT_EXTENSIONS)
+ 
+ #include <cstdlib>
++#if OS(WINDOWS)
++#include <filesystem>
++#endif
+ #include <memory>
+ #include <wtf/ASCIICType.h>
+ #include <wtf/FileSystem.h>
+@@ -36,9 +39,20 @@
+ 
+ namespace WebKit {
+ 
++inline bool isAbsoluteWebExtensionPathHaiku(const String& path)
++{
++#if OS(WINDOWS)
++    // Only local drive paths. No UNC names, device paths or alternate streams.
++    return path.length() >= 3 && isASCIIAlpha(path[0]) && path[1] == ':'
++        && (path[2] == '/' || path[2] == '\\') && path.find(':', 2) == notFound && !path.contains('\0');
++#else
++    return path.startsWith('/') && !path.contains('\0');
++#endif
++}
++
+ inline URL fileURLForWebExtensionPathHaiku(const String& path)
+ {
+-    if (path.isEmpty() || !path.startsWith('/') || path.contains('\0'))
++    if (!isAbsoluteWebExtensionPathHaiku(path))
+         return { };
+ 
+     // URL::fileURLWithFileSystemPath preserves existing percent escapes, and
+@@ -46,8 +60,13 @@
+     // filenames need those bytes escaped before entering the URL parser.
+     constexpr char hex[] = "0123456789ABCDEF";
+     StringBuilder builder;
++#if OS(WINDOWS)
++    builder.append("file:///"_s, path[0], ':');
++    auto pathBytes = makeUTF8CString(makeStringByReplacingAll(path.substring(2), '\\', '/'));
++#else
+     builder.append("file://"_s);
+     auto pathBytes = makeUTF8CString(path);
++#endif
+     if (pathBytes.isNull())
+         return { };
+     for (auto character : pathBytes.span()) {
+@@ -62,16 +81,25 @@
+ 
+ inline String canonicalWebExtensionPathHaiku(const String& path)
+ {
+-    if (path.isEmpty() || !path.startsWith('/') || path.contains('\0'))
++    if (!isAbsoluteWebExtensionPathHaiku(path))
+         return { };
+ 
+     // FileSystem::realPath returns its input when canonicalization fails.
+     // Resource boundaries instead need an explicit failure in that case.
++#if OS(WINDOWS)
++    std::error_code error;
++    auto resolved = std::filesystem::canonical(path.wideCharacters().span().data(), error);
++    if (error)
++        return { };
++    auto bytes = resolved.generic_u8string();
++    return String::fromUTF8(std::span { bytes });
++#else
+     auto bytes = FileSystem::fileSystemRepresentation(path);
+     if (bytes.isNull())
+         return { };
+     std::unique_ptr<char, decltype(&std::free)> canonical(realpath(bytes.legacyCStringPointer(), nullptr), &std::free);
+     return canonical ? String::fromUTF8(canonical.get()) : String { };
++#endif
+ }
+ 
+ inline URL resolveWebExtensionResourceURLHaiku(const URL& baseURL, const String& originalPath)
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionStagingDirectoryHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionStagingDirectoryHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionStagingDirectoryHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionStagingDirectoryHaiku.cpp
+@@ -6,7 +6,9 @@
+ #if USE(SUMMIT_EXTENSIONS)
+ 
+ #include "SummitHaikuTypes.h"
++#if !OS(WINDOWS)
+ #include <unistd.h>
++#endif
+ #include <wtf/FileSystem.h>
+ #include <wtf/Lock.h>
+ #include <wtf/NeverDestroyed.h>
+@@ -73,7 +75,11 @@
+         return;
+     }
+     auto root = FileSystem::pathByAppendingComponent(profileDirectory, "ExtensionStaging"_s);
++#if OS(WINDOWS)
++    auto directory = FileSystem::pathByAppendingComponent(root, String::number(::GetCurrentProcessId()));
++#else
+     auto directory = FileSystem::pathByAppendingComponent(root, String::number(getpid()));
++#endif
+     // A staging directory that cannot be created leaves the system temporary
+     // directory in use, which is where these copies were made before.
+     if (!FileSystem::makeAllDirectories(directory))
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionStateHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionStateHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionStateHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionStateHaiku.cpp
+@@ -27,6 +27,10 @@
+ 
+ #if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
+ 
++#include "WebExtensionResourcePathsHaiku.h"
++#if OS(WINDOWS)
++#include <wtf/UUID.h>
++#endif
+ #include <cerrno>
+ #include <cstdio>
+ #include <sys/stat.h>
+@@ -38,8 +42,15 @@
+ 
+ std::expected<Ref<JSON::Object>, WebExtensionStateErrorHaiku> readWebExtensionStateHaiku(const String& path)
+ {
+-    if (!path.startsWith('/') || path.contains(static_cast<UChar>(0)))
++    if (!isAbsoluteWebExtensionPathHaiku(path))
+         return makeUnexpected(WebExtensionStateErrorHaiku::InvalidPath);
++#if OS(WINDOWS)
++    auto attributes = ::GetFileAttributesW(path.wideCharacters().span().data());
++    if (attributes == INVALID_FILE_ATTRIBUTES && ::GetLastError() == ERROR_FILE_NOT_FOUND)
++        return JSON::Object::create();
++    if (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
++        return makeUnexpected(WebExtensionStateErrorHaiku::ReadFailed);
++#else
+     struct stat status;
+     if (::stat(FileSystem::fileSystemRepresentation(path).legacyCStringPointer(), &status)) {
+         if (errno == ENOENT)
+@@ -50,6 +61,7 @@
+         return makeUnexpected(WebExtensionStateErrorHaiku::ReadFailed);
+     if (!status.st_size)
+         return makeUnexpected(WebExtensionStateErrorHaiku::InvalidJSON);
++#endif
+     auto data = FileSystem::readEntireFile(path);
+     if (!data)
+         return makeUnexpected(WebExtensionStateErrorHaiku::ReadFailed);
+@@ -62,20 +74,41 @@
+ 
+ std::expected<void, WebExtensionStateErrorHaiku> writeWebExtensionStateHaiku(const String& path, const JSON::Object& state)
+ {
+-    if (!path.startsWith('/') || path.contains(static_cast<UChar>(0)))
++    if (!isAbsoluteWebExtensionPathHaiku(path))
+         return makeUnexpected(WebExtensionStateErrorHaiku::InvalidPath);
++#if OS(WINDOWS)
++    // The Win32 openTemporaryFile backend uses the system temp volume.
++    auto temporaryPath = FileSystem::pathByAppendingComponent(FileSystem::parentPath(path), WTF::UUID::createVersion4().toString());
++    auto handle = FileSystem::FileHandle::adopt(::CreateFileW(temporaryPath.wideCharacters().span().data(),
++        GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
++#else
+     auto [temporaryPath, handle] = FileSystem::openTemporaryFile("State-"_s, ".json"_s, FileSystem::parentPath(path));
++#endif
+     if (!handle)
+         return makeUnexpected(WebExtensionStateErrorHaiku::TemporaryFileFailed);
+-    auto cleanup = makeScopeExit([&] { FileSystem::deleteFile(temporaryPath); });
++    auto cleanup = makeScopeExit([&] {
++        handle = { };
++        FileSystem::deleteFile(temporaryPath);
++    });
+     auto bytes = makeUTF8CString(state.toJSONString());
+-    if (handle.write(byteCast<uint8_t>(bytes.span())) != bytes.length() || !handle.flush())
++    if (handle.write(byteCast<uint8_t>(bytes.span())) != bytes.length())
++        return makeUnexpected(WebExtensionStateErrorHaiku::WriteFailed);
++#if OS(WINDOWS)
++    // At this pin FileHandle::flush() is still a stub on Windows.
++    if (!::FlushFileBuffers(handle.platformHandle()))
++#else
++    if (!handle.flush())
++#endif
+         return makeUnexpected(WebExtensionStateErrorHaiku::WriteFailed);
+     handle = { };
+ 
+     // An atomic rename in the same directory preserves the old state if
+     // replacement fails. A fallback copy could instead truncate that state.
++#if OS(WINDOWS)
++    if (!::MoveFileExW(temporaryPath.wideCharacters().span().data(), path.wideCharacters().span().data(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
++#else
+     if (::rename(FileSystem::fileSystemRepresentation(temporaryPath).legacyCStringPointer(), FileSystem::fileSystemRepresentation(path).legacyCStringPointer()))
++#endif
+         return makeUnexpected(WebExtensionStateErrorHaiku::ReplaceFailed);
+     cleanup.release();
+     return { };
+diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp
+--- a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp
++++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp
+@@ -11,17 +11,20 @@
+ #include "ExtensionActionPopupWPE.h"
+ #include "FrameInfoData.h"
+ #include "NativeBrowserCommandWPE.h"
+-#include "WPEWebViewPlatform.h"
+ #include "WebExtensionContext.h"
+ #include "haiku/WebExtensionContextMenusHaiku.h"
+ #include <wtf/JSONValues.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/text/Base64.h>
++#if !PLATFORM(WIN)
++#include "WPEWebViewPlatform.h"
+ #include "wpe/headless/WPEDisplayHeadless.h"
+ #include <wtf/glib/GRefPtr.h>
++#endif
+ 
+ namespace WebKit {
+ 
++#if !PLATFORM(WIN)
+ // One headless display for every extension page of the process.
+ static WPEDisplay* extensionDisplay()
+ {
+@@ -67,6 +70,8 @@
+     m_view->page().close();
+ }
+ 
++#endif // !PLATFORM(WIN)
++
+ #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTEXT_MENUS)
+ // The open context menu, for menus.refresh and menus.onHidden: what it was
+ // made for, the extensions told of it (menus.onShown) and its items.
+@@ -96,8 +101,10 @@
+             item->setBoolean("enabled"_s, entry.enabled);
+             item->setBoolean("checkable"_s, entry.checkable);
+             item->setBoolean("checked"_s, entry.checked);
++#if USE(GLIB)
+             if (!entry.iconPNG.isEmpty())
+                 item->setString("iconPNG"_s, base64EncodeToString(entry.iconPNG.span()));
++#endif
+             if (!entry.children.isEmpty())
+                 item->setArray("items"_s, extensionMenuEntriesJSON(entry.children));
+             else
+diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.h b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.h
+--- a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.h
++++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.h
+@@ -14,6 +14,10 @@
+ #include <wtf/RefPtr.h>
+ #include <wtf/URL.h>
+ 
++#if PLATFORM(WIN)
++#include "WebView.h"
++namespace WebKit {
++#else
+ namespace WKWPE {
+ class View;
+ }
+@@ -49,6 +53,8 @@
+     bool m_closed { false };
+ };
+ 
++#endif
++
+ class WebExtensionContext;
+ class ContextMenuContextData;
+ struct FrameInfoData;
+diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
+--- a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
++++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
+@@ -29,15 +29,18 @@
+ #include "WebPreferences.h"
+ #include "WebExtensionControllerConfiguration.h"
+ #include "WebKitBrowserCommandCodes.h"
++#if PLATFORM(WIN)
++#include "WKAPICast.h"
++#else
+ #include "WebKitNetworkSessionPrivate.h"
+ #include "WebKitWebViewPrivate.h"
++#include "WebKitWebsiteDataManagerPrivate.h"
++#endif
+ #include "WebPageProxy.h"
+-#include "WebKitWebsiteDataManagerPrivate.h"
+ #include "WebsiteDataStore.h"
+ #include <wtf/FileSystem.h>
+ #include <wtf/JSONValues.h>
+ #include <wtf/NeverDestroyed.h>
+-#include <wtf/glib/GUniquePtr.h>
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/StringToIntegerConversion.h>
+ 
+@@ -254,6 +257,7 @@
+     h.controller = WebExtensionController::create(WTF::move(configuration));
+     h.controller->nativeBrowserCommands()->setListener(NativeBrowserTarget { browserTarget });
+     h.packages = ExtensionPackageRegistryHaiku::create(*h.controller, !store.isPersistent());
++#if !OS(WINDOWS)
+     // chrome.downloads: what extensions download goes beside their storage,
+     // and the app hears of it (downloadsTargetWPE) to put the finished file in
+     // the shared Downloads. Pages' own downloads stay the app's (wpeview).
+@@ -269,6 +273,7 @@
+                 });
+         }
+     }
++#endif
+     h.packages->setActionListener(NativeBrowserTarget { actionTarget });
+     // The browser's own downloads the app reports ("pageDownload"):
+     // downloads.cancel() asks the app to stop one.
+@@ -682,6 +687,9 @@
+ 
+ using namespace WebKit;
+ 
++#if PLATFORM(WIN)
++#include "ExtensionsWin.inl"
++#else
+ extern "C" {
+ 
+ typedef void (*WebKitSummitExtensionsSink)(const char* json, void* userData);
+@@ -820,5 +828,6 @@
+ }
+ 
+ } // extern "C"
+-
+-#endif
++#endif // PLATFORM(WIN)
++
++#endif
+diff --git a/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
+--- a/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
++++ b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
+@@ -20,7 +20,9 @@
+ #include <cstdlib>
+ #include <limits>
+ #include <sys/stat.h>
++#if !OS(WINDOWS)
+ #include <unistd.h>
++#endif
+ #include <utility>
+ #include <wtf/FileSystem.h>
+ #include <wtf/MonotonicTime.h>
+@@ -242,6 +244,10 @@
+         return B_NO_INIT;
+     if (!m_downloads.empty())
+         return B_BUSY;
++#if OS(WINDOWS)
++    // No extension download target is registered by the Windows shell.
++    return B_NOT_SUPPORTED;
++#else
+     if (!directory || directory[0] != '/' || String::fromUTF8(directory).isNull())
+         return B_BAD_VALUE;
+     std::unique_ptr<char, decltype(&std::free)> canonical(realpath(directory, nullptr), &std::free);
+@@ -257,6 +263,7 @@
+         return B_BAD_VALUE;
+     m_directory = WTF::move(path);
+     return B_OK;
++#endif
+ }
+ 
+ status_t DownloadRegistryHaiku::setKeepFailedDownloads(bool keep)
+@@ -291,6 +298,9 @@
+         if (other->destination == path)
+             return B_BUSY;
+     }
++#if OS(WINDOWS)
++    return B_NOT_SUPPORTED;
++#else
+     struct stat info;
+     if (lstat(makeUTF8CString(path).legacyCStringPointer(), &info)) {
+         // Gone: the download starts afresh and chooses a free name again
+@@ -302,6 +312,7 @@
+     resume.path = path;
+     resume.offset = static_cast<uint64_t>(info.st_size);
+     return B_OK;
++#endif
+ }
+ 
+ bool DownloadRegistryHaiku::hasPendingDownloads() const
+@@ -482,11 +493,13 @@
+         }
+         if (reserved)
+             continue;
++#if !OS(WINDOWS)
+         struct stat info;
+         if (!lstat(makeUTF8CString(destination).legacyCStringPointer(), &info))
+             continue;
+         if (errno == ENOENT)
+             return destination;
++#endif
+         return { };
+     }
+     return { };
+diff --git a/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
+--- a/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
++++ b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
+@@ -143,7 +143,7 @@
+     status_t error = B_OK;
+     if (m_shutdown)
+         error = B_CANCELED;
+-    else if (!identifier || identifier == std::numeric_limits<uint64_t>::max() || path.isEmpty() || !path.startsWith('/') || path.contains('\0'))
++    else if (!identifier || identifier == std::numeric_limits<uint64_t>::max() || !isAbsoluteWebExtensionPathHaiku(path))
+         error = B_BAD_VALUE;
+     else if (m_requests.contains(identifier))
+         error = B_NAME_IN_USE;
+diff --git a/Source/WebKit/UIProcess/win/WebView.cpp b/Source/WebKit/UIProcess/win/WebView.cpp
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -26,6 +26,10 @@
+ 
+ #include "config.h"
+ #include "WebView.h"
++#if USE(SUMMIT_EXTENSIONS)
++#include "SummitExtensionsWPE.h"
++#include "WebExtensionController.h"
++#endif
+ 
+ #include "APIPageConfiguration.h"
+ #include "DrawingAreaProxyCoordinatedGraphics.h"
+@@ -240,6 +244,20 @@
+     ASSERT(m_isVisible == static_cast<bool>(::GetWindowLong(m_window, GWL_STYLE) & WS_VISIBLE));
+ 
+     Ref pageConfiguration = configuration.copy();
++#if USE(SUMMIT_EXTENSIONS)
++    if (RefPtr controller = summitExtensionsController(pageConfiguration->websiteDataStore())) {
++        // A background page already belongs to its controller. Keep its
++        // weak reference so unloading the extension can release the page.
++        if (!pageConfiguration->weakWebExtensionController())
++            pageConfiguration->setWebExtensionController(WTF::move(controller));
++    } else {
++        // Never inherit the opener's controller in a private store.
++        pageConfiguration->setWebExtensionController(nullptr);
++        pageConfiguration->setWeakWebExtensionController(nullptr);
++    }
++    // Consume a pending page reservation even when the data store differs.
++    summitExtensionsConfigurePage(pageConfiguration.get());
++#endif
+     pageConfiguration->preferences().setAllowTestOnlyIPC(pageConfiguration->allowTestOnlyIPC());
+     WebProcessPool& processPool = pageConfiguration->processPool();
+     lazyInitialize(m_page, processPool.createWebPage(*m_pageClient, WTF::move(pageConfiguration)));
+diff --git a/Source/WebKit/UIProcess/win/WebView.h b/Source/WebKit/UIProcess/win/WebView.h
+--- a/Source/WebKit/UIProcess/win/WebView.h
++++ b/Source/WebKit/UIProcess/win/WebView.h
+@@ -53,6 +53,13 @@
+         webView->initialize();
+         return webView;
+     }
++#if USE(SUMMIT_EXTENSIONS)
++    static Ref<WebView> createForExtensionBackground(Ref<API::PageConfiguration>&& configuration)
++    {
++        // A message-only parent keeps background pages off the desktop.
++        return create({ 0, 0, 800, 600 }, configuration.get(), HWND_MESSAGE);
++    }
++#endif
+     ~WebView();
+ 
+     HWND window() const { return m_window; }
+diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIRuntime.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIRuntime.cpp
+--- a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIRuntime.cpp
++++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIRuntime.cpp
+@@ -494,6 +494,8 @@
+     static constexpr auto osValue = macKey;
+ #elif PLATFORM(IOS_FAMILY)
+     static constexpr auto osValue = iosKey;
++#elif USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++    static constexpr auto osValue = "win"_s;
+ #elif USE(SUMMIT_EXTENSIONS) && OS(ANDROID)
+     // Both browsers say "android" there; extensions choose a mobile layout by it.
+     static constexpr auto osValue = "android"_s;
+diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
+--- a/Source/cmake/OptionsWin.cmake
++++ b/Source/cmake/OptionsWin.cmake
+@@ -121,6 +121,10 @@
+ 
+ # Share Summit's web behaviour, rendering and performance work on Windows.
+ SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT ON)
++if (ENABLE_WK_WEB_EXTENSIONS AND SUMMIT_WINDOWS_PORT)
++    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
++    add_definitions(-DENABLE_WK_WEB_EXTENSIONS_OFFSCREEN=1)
++endif ()
+ if (ENABLE_WEB_AUTHN AND SUMMIT_WINDOWS_PORT)
+     SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_PASSKEYS ON)
+ endif ()

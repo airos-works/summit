@@ -33,12 +33,13 @@ configure() {
 (
     unset PKG_CONFIG_LIBDIR VCPKG_ROOT
     configure "$repo" "$root/host-tests" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-    cmake --build "$root/host-tests" -j 8 --target summit_update_tests summit_release_signature_tests summit_history_page_tests
-    ctest --test-dir "$root/host-tests" -R '^summit_(update|release_signature|history_page)$' --output-on-failure --no-tests=error
+    cmake --build "$root/host-tests" -j 8 --target summit_update_tests summit_release_signature_tests summit_history_page_tests summit_extension_archive_install_tests
+    ctest --test-dir "$root/host-tests" -R '^summit_(update|release_signature|history_page|extension_archive_install)$' --output-on-failure --no-tests=error
 )
 "$repo/tools/windows/prepare.sh"
 "$repo/tools/windows/bootstrap.sh"
 "$repo/tools/windows/build-media.sh"
+"$repo/tools/windows/build-zip.sh"
 "$repo/tools/windows/build-engine.sh"
 
 configure "$repo/windows" "$root/app" \
@@ -65,7 +66,7 @@ mv "$work/$installer" "$work/SHA256SUMS" "$destination/"
 # Test these against the installed DLLs on the Windows job. Only the
 # installer and source archives go to the release.
 mkdir -p "$destination/Tests"
-cp "$root/app/"{Profile,History,Update,Signature,CompactHeap,Scale,MP4Audio,AudioTempo,PlaybackTimer,RunLoop}Tests.exe "$destination/Tests/"
+cp "$root/app/"{Profile,History,Update,Signature,ExtensionArchiveInstall,CompactHeap,Scale,MP4Audio,AudioTempo,PlaybackTimer,RunLoop}Tests.exe "$destination/Tests/"
 cp "$root/app/ContextBench.exe" "$destination/Tests/"
 cp "$root/app/"{SyncVault,SyncRecords,SyncPanel,SyncService,SavedDetails}Tests.exe "$root/app/sync-webdav.exe" "$destination/Tests/"
 # Unmodified upstream tarballs and the configure command accompany the DLLs.

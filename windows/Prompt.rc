@@ -51,3 +51,33 @@ BEGIN
     PUSHBUTTON "", IDOK, 164, 151, 80, 17
     DEFPUSHBUTTON "Cancel", IDCANCEL, 250, 151, 61, 17
 END
+
+106 DIALOGEX 0, 0, 442, 260
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Summit - Extensions"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "&Installed extensions", -1, 11, 11, 152, 11
+    LISTBOX 510, 11, 25, 169, 142, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL
+    LTEXT "Package and &access", -1, 189, 11, 242, 11
+    EDITTEXT 511, 189, 25, 242, 142, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Install from file...", 512, 11, 174, 95, 17
+    PUSHBUTTON "&Disable", 513, 189, 174, 69, 17
+    PUSHBUTTON "&Update from file...", 514, 263, 174, 94, 17
+    PUSHBUTTON "&Remove...", 515, 362, 174, 69, 17
+    LTEXT "", 516, 11, 199, 420, 26, SS_NOPREFIX
+    AUTOCHECKBOX "De&veloper mode (allow unsigned packages)", 517, 11, 233, 286, 13, WS_TABSTOP
+    DEFPUSHBUTTON "Close", IDCANCEL, 362, 230, 69, 18
+END
+
+107 DIALOGEX 0, 0, 352, 256
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Summit - Review extension"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", 520, 11, 10, 330, 24, SS_NOPREFIX
+    EDITTEXT 521, 11, 37, 330, 152, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Only allow extensions you trust. Access is limited to regular windows. Extensions cannot run in private windows or read local files.", -1, 11, 197, 330, 23
+    PUSHBUTTON "&Install", IDOK, 196, 229, 70, 17
+    DEFPUSHBUTTON "Cancel", IDCANCEL, 271, 229, 70, 17
+END

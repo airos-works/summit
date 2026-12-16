@@ -89,6 +89,7 @@ def stage(root, dest, commit):
     licenses.mkdir()
     shutil.copy2(app / "summit-rclone.exe.notices.txt", licenses / "SummitSync.txt")
     source = root / "webkit/Source"
+    shutil.copy2(root / "zip/prefix/LICENSE", licenses / "libzip.txt")
     shutil.copy2(repo / "LICENSE", licenses / "Summit.txt")
     shutil.copy2(repo / "vendor/nanosvg/LICENSE.txt", licenses / "NanoSVG.txt")
     shutil.copy2(repo / "vendor/nlohmann/LICENSE.MIT", licenses / "JSON.txt")

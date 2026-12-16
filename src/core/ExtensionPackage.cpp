@@ -12,8 +12,10 @@
 #include <memory>
 #include <fcntl.h>
 #include <fstream>
+#ifndef _WIN32
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -372,6 +374,7 @@ void AddIconCandidates(const nlohmann::json& icons, int size, std::vector<std::s
 
 // Package staging preserves internal directory links. Resolve their destination
 // inside the installed package, then open each component relative to its parent.
+#ifndef _WIN32
 static std::optional<std::string> ReadDirectoryMember(const fs::path& package, const std::string& name, size_t limit)
 {
     std::error_code error;
@@ -409,6 +412,8 @@ static std::optional<std::string> ReadDirectoryMember(const fs::path& package, c
     return contents;
 }
 
+#endif
+
 std::optional<std::string> ReadZipMember(std::string_view bytes, std::string_view name, size_t limit)
 {
     Archive archive;
@@ -433,8 +438,10 @@ std::optional<std::string> ReadExtensionPackageFile(const fs::path& package, std
         start = next + 1;
     }
     std::error_code error;
+#ifndef _WIN32
     if (fs::is_directory(package, error))
         return ReadDirectoryMember(package, name, limit);
+#endif
     if (!fs::is_regular_file(package, error)) return std::nullopt;
     return ReadArchiveMember(package, name, limit);
 }

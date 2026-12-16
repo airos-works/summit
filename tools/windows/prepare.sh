@@ -1,14 +1,14 @@
 #!/bin/bash
 # Two trees under the runner's private cache. Only the first is a Git
 # checkout. Keep the timestamps of unchanged C++ inputs in the second so
-# a small change to either patch doesn't invalidate a full engine build.
+# a small change to a patch doesn't invalidate a full engine build.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 cd "$repo"
 pin=$(python3 -c 'import json; print(json.load(open("engine/sources.lock.json"))["upstream"]["commit"])')
 [[ "$pin" =~ ^[a-f0-9]{40}$ ]] || exit 1
 windows="$repo/engine/windows/port.patch"
-fingerprint=$(sha256sum engine/sources.lock.json engine/patches/*.patch engine/windows/port.patch engine/windows/sync.patch \
+fingerprint=$(sha256sum engine/sources.lock.json engine/patches/*.patch engine/windows/*.patch \
     tools/windows/prepare.sh | sha256sum | cut -d' ' -f1)
 # Never reset or synchronize over an existing developer's tree.
 if [[ -L "$src" || ( -e "$src" && ! -f "$root/.summit-windows-source" ) ]]; then
@@ -39,6 +39,7 @@ git -C "$checkout" sparse-checkout add WebKitLibraries/toolchains WebKitLibrarie
 git -C "$checkout" apply --check "$windows"
 git -C "$checkout" apply "$windows"
 git -C "$checkout" apply "$repo/engine/windows/sync.patch"
+git -C "$checkout" apply "$repo/engine/windows/extensions.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"

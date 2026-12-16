@@ -78,6 +78,8 @@ that directory. Quit Summit before uninstalling.
 * Ctrl+Shift+N opens a private window with a separate, ephemeral data store.
   Closing the last private window discards that store. Files you download
   and bookmarks you deliberately add remain on disk.
+* Ctrl+Shift+X opens [Manage extensions](#extensions) in a regular window.
+  Alt+X opens the toolbar menu with actions for the current tab.
 * **Settings → Summit Sync** connects your normal profile to an
   [encrypted vault on your drive](sync.md). You can opt in to addresses,
   form history, website passwords and eligible Summit passkeys. Unlock
@@ -95,8 +97,7 @@ This is a native Win32 shell around the same pinned WebKit revision as the
 other Summit builds. It shares profile handling, address parsing, search,
 history, bookmarks, filter lists, update verification and other browser
 logic in [src/core](../src/core). Features in the main README describe the
-other ports too. In particular, extension management,
-Tor integration, WebRTC calls, the WebCodecs API and protected video
+other ports too. Tor integration, WebRTC calls, the WebCodecs API and protected video
 requiring a DRM module are unavailable in this preview.
 
 **Known playback issue.** Some YouTube videos stop within the first
@@ -105,6 +106,36 @@ decoding did not prevent it. We reproduced it in Edge on both Windows
 guests and in Summit and Edge on a separate Linux workstation.
 See the [playback comparison](#youtube-playback-comparison) for
 measurements and a local test that works offline.
+
+## Extensions
+
+1. In a regular window, select **Extensions → Manage extensions**.
+   Choose **Install** and open a package from disk. By default Summit
+   requires a Chrome Web Store signature on a CRX3 package or a Mozilla
+   signature on an XPI.
+2. Check the publisher verification, extension name, identifier, version,
+   requested permissions and websites. A site grant covers the whole site,
+   even when the extension automatically runs a script on only some
+   pages. Cancel to leave the installation unchanged. If you approve,
+   reload open pages where you want the extension to run.
+3. Open **Extensions** on the toolbar to choose an action for this tab.
+   Extensions have no access to private windows. The
+   [Windows API notes](extensions.md#windows) list current limitations.
+4. To update, select the running extension and choose a newer file for
+   the same extension. Review any new access before you approve it.
+   Updates are manual. Installing a new version of Summit keeps extensions
+   and their settings in the profile.
+5. **Disable** stops the extension and keeps its settings for **Enable**.
+   **Remove** asks before deleting its package and saved settings.
+   Reload open tabs to clear changes a script has already made to a page.
+
+For local development, **Developer mode** also accepts unsigned ZIPs, XPIs
+and CRX3 packages without a verified store publisher. Use only packages
+you trust. An unsigned package can claim another extension's identity.
+Turning this option off restores the signature requirement for new
+installs and updates. It does not disable packages you already approved.
+A broken signature still fails in developer mode. Summit stores its own
+copy and refuses to start a changed package.
 
 ## Building on Linux
 
@@ -158,12 +189,15 @@ and attempt. Each build performs these steps.
 1. Run the host tests for history, release signatures and update selection. Apply
    [the shared engine patch](../engine/patches/0001-haiku-port.patch)
    to the [pinned upstream](../engine/sources.lock.json), then apply
-   [the Windows overlay](../engine/windows/port.patch) and
-   [the Win32 bindings for saved details and passkeys](../engine/windows/sync.patch).
+   [the Windows overlay](../engine/windows/port.patch),
+   [the bindings for saved details and passkeys](../engine/windows/sync.patch)
+   and [the WebExtensions bindings](../engine/windows/extensions.patch).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL
    port supplies the Windows libraries built on the Linux host.
+   [build-zip.sh](../tools/windows/build-zip.sh) checks the pinned libzip
+   source digest and links the static library with the same zlib as WebKit.
 3. Reuse the engine when the last successful build has matching inputs
    and a Ninja dry run reports no work. Otherwise acquire the shared
    WebKit build lock for configuration and compilation. Use clang-cl, Ninja and
@@ -618,6 +652,87 @@ numbers these pages consecutively, so iterations 1, 9 and 17 include
 startup. `PrivateMiB` sums private commit across the browser and WebKit
 processes. It includes memory Windows has promised but may never have
 to page in.
+
+#### Testing extensions
+
+Use a disposable Windows account. Prepare the
+[reading light fixture](../tests/fixtures/extensions/windows-action)
+and start the loopback test server on the QEMU host.
+
+```sh
+python3 tests/windows/extension-fixtures.py /tmp/reading-light
+python3 tests/windows/serve.py --port 19605 /tmp/reading-light
+```
+
+Copy the three ZIPs into the guest. Visit
+`http://10.0.2.2:19605/extensions.html?run=light` (use `127.0.0.1`
+when serving on Windows itself). The page reports its initial title
+and subsequent changes to the server.
+
+1. Open **Manage extensions** and check that Summit refuses `light.zip`
+   by default. Turn on **Developer mode** in the test account. Try the
+   same file, check the storage and website access, and cancel. The
+   installed list should still be empty.
+2. Install `light.zip`, reload and check for **Cool light**. The title
+   should end in `win` after the worker replies. Choose
+   **Toggle reading light** in the toolbar menu. Check for **Warm light**.
+   Open the same URL in a private window and check for **No reading light**.
+3. Close Summit, run a newer Summit installer, then reopen the page.
+   The extension should still be enabled with **Warm light** selected.
+   Update it with `update.zip`. Check that the new `tabs` access is
+   shown. Cancel once, then approve. Reload and check for version 2.0
+   and the saved colour. The title should end in `win active tab` once
+   the background worker finds the sender using `tabs.query`.
+4. Disable, reload, quit and relaunch. Check that the page stays
+   unchanged. Enable again and reload. Update to `popup.zip` and check
+   that the action opens a popup displaying the saved colour. Remove
+   the extension, reload and relaunch. No content script or action
+   should remain. Turn off **Developer mode**.
+
+On Windows 10 and 11, upgrading between local Summit builds 0.1.104.1
+and 0.1.105.1 preserved the setting. Reinstalling the extension after
+removal started with **Cool light** again. Both guests showed a Mozilla
+signature for Old Reddit Redirect 4.0.0 at review and rejected a copy
+with a changed manifest. Replacing the installed reading light archive
+outside Summit also stopped it from loading on the next launch.
+
+For comparable launch and idle measurements, use one ordinary tab with
+session restore off. Run this in the guest from the test script directory,
+first without any extension and then with `light.zip` enabled. Close
+Summit before each series and give each run a distinct name.
+
+```powershell
+.\Startup.ps1 -Server http://10.0.2.2:19605 -Run bare -Samples 4 -IdleDelaySeconds 60 -IdleSeconds 15
+```
+
+The startup page is outside the content script's match list. The delay
+allows time for startup tasks such as indexing the filter lists. The script
+measures processor time as a percentage of one core and sums private
+commit and working sets at the end of the sample. It skips the idle
+reading if the set of browser processes changes during that interval.
+
+On both guests, enabling the reading light added one idle process and
+about 22 MiB of private commit. These are medians from four launches per
+configuration of the same local x64 build (0.1.104.1), with an untimed
+visit before each series. Each guest used one profile with content blocking
+on, session restore off and browser update checks off. We timed each launch
+from the call to the launcher until the second animation frame on the
+local HTTP page. The other columns describe the idle sample.
+
+| Guest | Extension | Launch (ms) | Processes | Private (MiB) | Working set (MiB) | CPU, one core |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Windows 11 | None | 671 | 3 | 140.8 | 179.4 | 0.16% |
+| Windows 11 | Reading light 1.0 | 797.5 | 4 | 162.9 | 205.9 | 0.05% |
+| Windows 10 | None | 622.5 | 3 | 143.4 | 160.4 | 0.00% |
+| Windows 10 | Reading light 1.0 | 780 | 4 | 165.0 | 190.9 | 0.00% |
+
+Both guests ran on QEMU/KVM with standard VGA and writeback disk
+caching. Windows 11 had eight virtual CPUs and 6 GiB of RAM. Windows 10
+had four virtual CPUs and 5 GiB. The four Windows 10 launches with the
+extension took 808, 752, 661 and 2,399 ms. The table includes the slow
+launch. The sample is small and CPU readings near zero are limited by
+the guest's timer resolution. Summed working sets can count shared
+pages more than once.
 
 #### YouTube playback comparison
 

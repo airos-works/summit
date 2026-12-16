@@ -60,6 +60,10 @@ private:
     friend class ExtensionCatalog;
     explicit StagedExtensionPackage(std::filesystem::path directory);
     std::filesystem::path fDirectory, fPath;
+#ifdef _WIN32
+    struct HeldArchive;
+    std::unique_ptr<HeldArchive> fArchive;
+#endif
     bool fInstalled = false;
 };
 
@@ -71,6 +75,9 @@ public:
     explicit ExtensionCatalog(std::filesystem::path root);
     bool Load(std::vector<InstalledExtension>&, std::string& error) const;
     bool MayOverrideStartup() const;
+    // The identity becomes a storage directory. Check for invalid names
+    // and filesystem aliases before loading a new installation.
+    static void CheckNewIdentity(const std::vector<InstalledExtension>&, const std::string& identifier);
     static uint64_t NextInstallationOrder(const std::vector<InstalledExtension>&);
     std::unique_ptr<StagedExtensionPackage> Stage(const std::filesystem::path& source, std::string& error) const;
     bool Install(StagedExtensionPackage&, InstalledExtension, std::string& error) const;

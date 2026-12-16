@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Summit reading light",
+  "description": "Windows toolbar, content script and local storage test",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": { "id": "reading-light@fixtures.summitbrowser.works" }
+  },
+  "permissions": ["storage"],
+  "action": { "default_title": "Toggle reading light" },
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": ["http://10.0.2.2/extensions.html*", "http://127.0.0.1/extensions.html*"],
+    "js": ["content.js"],
+    "run_at": "document_end"
+  }]
+}

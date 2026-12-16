@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Extensions.h"
 #include "Sync.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
@@ -144,6 +145,7 @@ void Window::select(size_t index)
     if (!selected->page && !selected->record.url.empty())
         selected->navigate(selected->record.url);
     selected->show(!minimized);
+    if (app.extensions) app.extensions->changed(*this);
     chrome();
     if (!selected->page) focusAddress();
     else SetFocus(selected->child);
@@ -420,6 +422,13 @@ void Window::command(unsigned id)
     case Menu:
     case BookmarksMenu: menu(id); break;
     case HistoryMenu: showHistory(); break;
+    case ExtensionMenu:
+    case ManageExtensions:
+        if (!privateMode && app.extensions) {
+            if (id == ExtensionMenu) app.extensions->menu(*this);
+            else app.extensions->manage(*this);
+        }
+        break;
     case Downloads: {
         PWSTR folder = nullptr;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &folder))) {
@@ -522,6 +531,7 @@ bool Window::handle(MSG& msg)
         case 'J': id = Downloads; break;
         case 'O': id = OpenFile; break;
         case 'I': if (shift) id = Inspect; break;
+        case 'X': if (shift && !privateMode) id = ManageExtensions; break;
         case VK_TAB: id = shift ? PreviousTab : NextTab; break;
         case VK_NEXT: id = NextTab; break;
         case VK_PRIOR: id = PreviousTab; break;
@@ -549,6 +559,7 @@ bool Window::handle(MSG& msg)
         case VK_RIGHT: id = Forward; break;
         case 'D': id = AddressBar; break;
         case 'F': id = Menu; break;
+        case 'X': if (!privateMode) id = ExtensionMenu; break;
         case VK_HOME: id = Home; break;
         }
     } else {
@@ -667,8 +678,13 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_EXITSIZEMOVE:
         if (!privateMode) app.schedule();
         break;
+    case syncExtensionTabs:
+        extensionRefresh = false;
+        if (app.extensions) app.extensions->sync(*this);
+        return 0;
     case WM_ACTIVATE:
         if (!LOWORD(w)) dismiss();
+        if (app.extensions) app.extensions->changed(*this);
         break;
     case WM_SETFOCUS:
         if (tab()) SetFocus(tab()->child && !tab()->failed && !editing ? tab()->child : address);
@@ -775,6 +791,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             return 0;
         app.save();
         closing = true;
+        if (app.extensions) app.extensions->closed(*this);
         fullscreenTab = nullptr;
         hideFullscreenHint();
         tabs.clear();

@@ -77,7 +77,7 @@ $web = $null
 try {
     $env:PATH = "$install\app-$Version;$path"
     foreach ($test in 'ProfileTests','HistoryTests','UpdateTests','SignatureTests','MP4AudioTests','AudioTempoTests','PlaybackTimerTests','RunLoopTests',
-                        'SyncVaultTests','SyncRecordsTests','SyncPanelTests','SavedDetailsTests') {
+                        'ExtensionArchiveInstallTests','SyncVaultTests','SyncRecordsTests','SyncPanelTests','SavedDetailsTests') {
         & (Join-Path $BuildDirectory "Tests\$test.exe")
         if ($LASTEXITCODE -ne 0) { throw "$test failed." }
     }

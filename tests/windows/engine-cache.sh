@@ -71,4 +71,9 @@ build
 echo test >>engine/windows/sync.patch
 build
 [[ $(xargs <steps) == 'configure compile configure compile configure configure' ]]
+echo test >>engine/windows/extensions.patch
+build
+echo '# New archive reader build' >>tools/windows/build-zip.sh
+build
+[[ $(xargs <steps) == 'configure compile configure compile configure configure configure configure' ]]
 echo 'Windows engine cache and lock tests passed.'

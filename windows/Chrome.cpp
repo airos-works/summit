@@ -86,8 +86,11 @@ void Window::layout()
     button(Reload, px(77), toolbar + px(8), L"\uE72C", L"Reload or stop (Ctrl+R)");
     button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
     button(Star, width - px(79), toolbar + px(8), L"\uE734", L"Bookmark this page (Ctrl+D)");
+    bool extensions = !privateMode && app.extensions;
+    if (extensions)
+        button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
     button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
-    addressRect = { px(152), toolbar + px(6), width - px(87), toolbar + px(42) };
+    addressRect = { px(152), toolbar + px(6), width - px(extensions ? 125 : 87), toolbar + px(42) };
     MoveWindow(address, addressRect.left + px(34), toolbar + px(14),
         std::max<LONG>(1, addressRect.right - addressRect.left - px(46)), px(21), TRUE);
     if (finding) {
@@ -321,6 +324,7 @@ void Window::menu(unsigned kind)
             add(compatibility, agent++, wide(item.name).c_str(), true, profile.userAgent == item.id);
         auto settings = submenu(L"S&ettings");
         if (!privateMode) {
+            add(settings, ManageExtensions, L"Manage e&xtensions…\tCtrl+Shift+X", !!app.extensions);
             add(settings, CloudSync, L"Summit &Sync…", !!app.sync);
             add(settings, SavedSignIns, L"Saved sign-ins…", !!app.sync);
             separator(settings);

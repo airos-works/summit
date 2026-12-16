@@ -7,6 +7,8 @@ param(
     [ValidatePattern('^http://(10\.0\.2\.2|127\.0\.0\.1|localhost):[0-9]+$')] [string]$Server = 'http://10.0.2.2:18993',
     [ValidateRange(1, 32)] [int]$Tabs = 1,
     [ValidateRange(0, 32)] [int]$RestoredTabs = 0,
+    [ValidateRange(0, 300)] [int]$IdleSeconds = 0,
+    [ValidateRange(0, 300)] [int]$IdleDelaySeconds = 60,
     [switch]$Trace,
     [string]$Launcher = (Join-Path $env:LOCALAPPDATA 'Programs\Summit\Summit.exe')
 )
@@ -99,6 +101,31 @@ for ($i = 1; $i -le $Samples; ++$i) {
         WorkingSetMiB = [int](($apps | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
         PrivateMiB = [int](($apps | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB)
         CpuSeconds = ($apps | Measure-Object CPU -Sum).Sum
+    }
+    if ($IdleSeconds) {
+        # Content blocking can still be indexing its lists during startup.
+        Start-Sleep -Seconds $IdleDelaySeconds
+        $beforeIdle = @(Get-Process -Name 'Summit','WebKit*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and (Split-Path $_.Path) -eq (Split-Path $window.Path) })
+        $cpuAtRest = ($beforeIdle | Measure-Object CPU -Sum).Sum
+        $row.IdleDelaySeconds = $IdleDelaySeconds
+        # Compare the same browser and helper processes at both ends.
+        # Drop a sample if a helper exits, starts or is replaced.
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        Start-Sleep -Seconds $IdleSeconds
+        $after = @(Get-Process -Name 'Summit','WebKit*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and (Split-Path $_.Path) -eq (Split-Path $window.Path) })
+        $watch.Stop()
+        if (!$beforeIdle.Count -or !$after.Count -or (Compare-Object @($beforeIdle.Id) @($after.Id))) {
+            Write-Warning 'Process set changed during the idle interval. Omitting the idle sample.'
+        } else {
+            $cpu = ($after | Measure-Object CPU -Sum).Sum - $cpuAtRest
+            $row.IdleProcesses = $after.Count
+            $row.IdleSeconds = [Math]::Round($watch.Elapsed.TotalSeconds, 3)
+            $row.IdleCpuPercentOfOneCore = [Math]::Round(100 * $cpu / $watch.Elapsed.TotalSeconds, 2)
+            $row.IdlePrivateMiB = [Math]::Round(($after | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB, 1)
+            $row.IdleWorkingSetMiB = [Math]::Round(($after | Measure-Object WorkingSet64 -Sum).Sum / 1MB, 1)
+        }
     }
     if ($Trace) {
         if ($counter) { $row.SystemReadMiB = [Math]::Round($bytes / 1MB, 1) }
