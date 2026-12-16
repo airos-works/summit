@@ -231799,10 +231799,10 @@ index ad27a3a825c89c5ad26127b06563360ec1348ef1..63bc6247ca6ecf227d4c933012d21531
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee06cfceaaa 100644
+index 78fc83c2919e8cc91376e39d7581a91414e63d27..37eb6f02172bc40564ba51611588473b9c70e953 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-@@ -43,6 +43,22 @@
+@@ -43,6 +43,23 @@
  #include "Display.h"
  #endif
  
@@ -231810,6 +231810,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
 +#include <grp.h>
 +#include <mutex>
 +#include <pwd.h>
++#include <sys/socket.h>
 +#include <sys/stat.h>
 +#include <sys/sysmacros.h>
 +#include <wtf/HashMap.h>
@@ -231825,7 +231826,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  #if !defined(MFD_ALLOW_SEALING) && HAVE(LINUX_MEMFD_H)
  #include <linux/memfd.h>
  #endif
-@@ -411,6 +427,26 @@ static const char* environmentVariableValue(const char* name, const char* defaul
+@@ -411,6 +428,26 @@ static const char* environmentVariableValue(const char* name, const char* defaul
      return value ? value : defaultValue;
  }
  
@@ -231852,7 +231853,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  static void bindGStreamerData(Vector<UTF8CString>& args)
  {
      if (!bindPathVar(args, "GST_PLUGIN_PATH_1_0"))
-@@ -419,12 +455,26 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
+@@ -419,12 +456,26 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
      if (!bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH_1_0"))
          bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH");
  
@@ -231879,7 +231880,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  
      bindPathVar(args, "GST_PRESET_PATH");
  
-@@ -473,6 +523,11 @@ static void bindOpenGL(Vector<UTF8CString>& args)
+@@ -473,6 +524,11 @@ static void bindOpenGL(Vector<UTF8CString>& args)
          "--dev-bind-try"_s, "/dev/nvidiactl"_s, "/dev/nvidiactl"_s,
          "--dev-bind-try"_s, "/dev/nvidia0"_s, "/dev/nvidia0"_s,
          "--dev-bind-try"_s, "/dev/nvidia"_s, "/dev/nvidia"_s,
@@ -231891,7 +231892,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
          // Adreno
          "--dev-bind-try"_s, "/dev/kgsl-3d0"_s, "/dev/kgsl-3d0"_s,
          "--dev-bind-try"_s, "/dev/ion"_s, "/dev/ion"_s,
-@@ -485,6 +540,96 @@ static void bindOpenGL(Vector<UTF8CString>& args)
+@@ -485,6 +541,96 @@ static void bindOpenGL(Vector<UTF8CString>& args)
      });
  }
  
@@ -231988,7 +231989,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  static void bindV4l(Vector<UTF8CString>& args)
  {
      args.appendList({
-@@ -510,6 +655,7 @@ static void bindV4l(Vector<UTF8CString>& args)
+@@ -510,6 +656,7 @@ static void bindV4l(Vector<UTF8CString>& args)
          });
      }
  }
@@ -231996,7 +231997,61 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  
  static bool enableDebugPermissions()
  {
-@@ -740,6 +886,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
+@@ -545,7 +692,41 @@ static const char* seccompStrerror(int negativeErrno)
+     return g_strerror(-negativeErrno);
+ }
+ 
++#if USE(SUMMIT)
++// Summit's web processes have no network duties. WebRTC sockets belong
++// to the network process. Keep local IPC and the netlink queries used by
++// device libraries. An explicitly networked inspector still needs TCP.
++static void restrictWebProcessSummit(scmp_filter_ctx filter, bool localOnly)
++{
++    auto check = [](int result) {
++        if (result < 0)
++            g_error("Failed to install Summit web process rules: %s", seccompStrerror(result));
++    };
++    // Report the async I/O interface as unavailable so libraries use
++    // ordinary I/O. The process doesn't need kernel programming, filesystem
++    // handles or access to another process's memory or descriptors.
++    for (int call : { SCMP_SYS(io_uring_setup), SCMP_SYS(io_uring_register), SCMP_SYS(io_uring_enter) })
++        check(seccomp_rule_add(filter, SCMP_ACT_ERRNO(ENOSYS), call, 0));
++    for (int call : { SCMP_SYS(userfaultfd), SCMP_SYS(bpf), SCMP_SYS(process_vm_readv), SCMP_SYS(process_vm_writev),
++             SCMP_SYS(open_by_handle_at), SCMP_SYS(fanotify_init), SCMP_SYS(pidfd_getfd) })
++        check(seccomp_rule_add(filter, SCMP_ACT_ERRNO(EPERM), call, 0));
++    if (!localOnly)
++        return;
++    // libseccomp permits only one comparison per argument in each rule.
++    // Cover future address families too, without assuming today's AF_MAX.
++    static_assert(AF_UNIX < AF_NETLINK);
++    for (unsigned domain = 0; domain < AF_NETLINK; ++domain) {
++        if (domain != AF_UNIX)
++            check(seccomp_rule_add(filter, SCMP_ACT_ERRNO(EAFNOSUPPORT), SCMP_SYS(socket), 1, SCMP_A0(SCMP_CMP_EQ, domain, 0)));
++    }
++    check(seccomp_rule_add(filter, SCMP_ACT_ERRNO(EAFNOSUPPORT), SCMP_SYS(socket), 1, SCMP_A0(SCMP_CMP_GT, AF_NETLINK, 0)));
++    check(seccomp_rule_add(filter, SCMP_ACT_ERRNO(EAFNOSUPPORT), SCMP_SYS(socketpair), 1, SCMP_A0(SCMP_CMP_NE, AF_UNIX, 0)));
++}
++
++static int setupSeccomp(bool webProcess, bool localOnly)
++#else
+ static int setupSeccomp()
++#endif
+ {
+     // NOTE: This is shared code (flatpak-run.c - LGPLv2.1+)
+     // There are today a number of different Linux container
+@@ -670,6 +851,11 @@ static int setupSeccomp()
+     if (!seccomp)
+         g_error("Failed to init seccomp");
+ 
++#if USE(SUMMIT)
++    if (webProcess)
++        restrictWebProcessSummit(seccomp, localOnly);
++#endif
++
+     for (auto& rule : syscallBlockList) {
+         int r;
+         if (rule.arg)
+@@ -740,6 +926,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
      }
  #endif
  
@@ -232009,7 +232064,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
      // Otherwise, only the network process should have network access. If we are the network
      // process, then we are not sandboxed and have already bailed out before this point.
      return true;
-@@ -766,6 +918,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+@@ -766,6 +958,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
      return std::nullopt;
  }
  
@@ -232181,7 +232236,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
  {
      for (const auto& pathAndPermission : paths) {
-@@ -780,19 +1097,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -780,19 +1137,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  {
      ASSERT(launcher);
  
@@ -232222,7 +232277,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
          "--dev"_s, "/dev"_s,
          "--proc"_s, "/proc"_s,
          "--tmpfs"_s, "/tmp"_s,
-@@ -801,11 +1139,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -801,11 +1179,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--setenv"_s, "XDG_RUNTIME_DIR"_s, runDir,
          "--symlink"_s, "../run"_s, "/var/run"_s,
          "--symlink"_s, "../tmp"_s, "/var/tmp"_s,
@@ -232236,7 +232291,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  
          "--ro-bind-try"_s, "/usr/share"_s, "/usr/share"_s,
          "--ro-bind-try"_s, "/usr/local/share"_s, "/usr/local/share"_s,
-@@ -833,6 +1173,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -833,6 +1213,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--ro-bind-try"_s, ASCIILiteral { PKGLIBEXECDIR }, ASCIILiteral { PKGLIBEXECDIR },
      };
  
@@ -232269,7 +232324,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
      if (enableDebugPermissions()) {
          auto rrOutputDir = makeUTF8CString(FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s));
  
-@@ -872,6 +1238,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -872,6 +1278,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
                  "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
              });
          }
@@ -232284,7 +232339,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  #endif
      }
  
-@@ -898,7 +1272,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -898,7 +1312,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      // The easiest method is for us to pretend to be a flatpak and if that
      // fails just blocking portals entirely as it just becomes a sandbox escape.
      GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
@@ -232298,7 +232353,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
      if (flatpakInfoFd != -1) {
          g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
          sandboxArgs.appendList<UTF8CString>({
-@@ -940,8 +1320,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -940,8 +1360,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          bindGStreamerData(sandboxArgs);
          bindOpenGL(sandboxArgs);
  
@@ -232309,7 +232364,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
  
  #if USE(ATSPI)
          auto accessibilityBusAddress = launchOptions.extraInitializationData.get("accessibilityBusAddress"_s);
-@@ -958,6 +1340,25 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -958,6 +1380,25 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc"_s);
@@ -232335,6 +232390,18 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee0
      }
  
  #if ENABLE(DEVELOPER_MODE)
+@@ -975,7 +1416,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+     }
+ #endif
+ 
++#if USE(SUMMIT)
++    int seccompFd = setupSeccomp(launchOptions.processType == ProcessLauncher::ProcessType::Web, shouldUnshareNetwork(launchOptions.processType, argv));
++#else
+     int seccompFd = setupSeccomp();
++#endif
+     g_subprocess_launcher_take_fd(launcher, seccompFd, seccompFd);
+     sandboxArgs.appendList<UTF8CString>({ "--seccomp"_s, makeUTF8CString(String::number(seccompFd)) });
+ 
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
 index 712700e62fafc5cc14f44ada42953142a9da0acb..2ad30cfc5c33008639e53378742f5c8888695588 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp

@@ -1514,8 +1514,15 @@ What a web process gets (#486, `BubblewrapLauncher.cpp`):
   programs for every site, and without a GPU process no other process can be
   the cache's only writer. The sandbox never gave web processes that folder
   anyway.
-- The seccomp filter is still WebKit's (Flatpak's) list of refused system
-  calls.
+- **Seccomp** adds renderer rules to WebKit's filter. Web processes in a
+  private network namespace can open Unix and netlink sockets and Unix
+  socket pairs. WebRTC uses the network process. A remote inspector with
+  host networking keeps TCP. All web processes report `io_uring` unavailable
+  so libraries fall back to ordinary I/O. The filter also refuses
+  `userfaultfd`, `bpf`, `process_vm_readv`, `process_vm_writev`,
+  `open_by_handle_at`, `fanotify_init` and `pidfd_getfd`. This remains a
+  deny-list. Run `linux/tests/WebProcessFilter.sh /path/to/patched/WebKit`
+  in the Linux build image to check the socket rules.
 
 `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` (all sandboxing off) and
 `SUMMIT_NETWORK_SANDBOX=0` (the network process unconfined) are ignored by
