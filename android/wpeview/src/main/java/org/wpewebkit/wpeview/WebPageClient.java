@@ -29,6 +29,12 @@ import org.wpewebkit.wpe.WebKitWebView;
  * the constants of {@link WPEResourceError}.
  */
 public class WebPageClient {
+    /** Return true to stop an HTTP(S) page or frame before its request, including app loads and form submissions. */
+    public boolean shouldCancelNavigation(@NonNull WebPage page, @NonNull String uri, @NonNull String method,
+                                          boolean mainFrame) {
+        return mainFrame && shouldCancelMainFrameNavigation(page, uri, method);
+    }
+
     /** Check the site's session boundary for all HTTP(S) main-frame loads, including form submissions. */
     public boolean shouldCancelMainFrameNavigation(@NonNull WebPage page, @NonNull String uri, @NonNull String method) {
         return false;

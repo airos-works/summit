@@ -724,10 +724,18 @@ profile format matches the compiler's.
   Each new call takes the current policy, including in already open tabs.
   Extensions can override it with `privacy.network.webRTCIPHandlingPolicy`.
   Private tabs have their own overrides. Tor tabs keep WebRTC off.
+- **Site warnings** (#435) check pages, redirects, frames and downloads
+  against the same [local lists](safe-browsing.md) as the desktops. Settings
+  › Security › *Warn about fraudulent and malicious websites* is on by
+  default. *Update lists now* refreshes all three feeds. A warning offers
+  *Go Back* and, for a GET only, *Visit Anyway* for one request in that tab.
+  A listed download is still cancelled. No visited address is sent to a
+  service for checking.
 - **Privacy statistics** (#342, core `PrivacyStats`, as air/OS's and
   Linux's): the blocker's events on normal tabs' pages (blocked, stand-ins,
   uncloaked trackers; not cookie notices or annoyances), refused cross-site
-  cookies, HTTPS upgrades and removed tracking parameters, per day for 30
+  cookies, dangerous sites and downloads stopped, HTTPS upgrades and
+  removed tracking parameters, per day for 30
   days in `profile/privacy-stats.json` (written at most every 30 s,
   `PrivacyReportJni.cpp`). A new normal tab shows the card (trackers and ads
   blocked, data saved) with *Privacy Report* and *Hide* (the profile's

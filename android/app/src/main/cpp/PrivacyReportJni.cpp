@@ -64,6 +64,7 @@ json TotalsJson(const summit::PrivacyStats::Totals& totals)
         { "parametersStripped", totals.parametersStripped }, { "httpsUpgrades", totals.httpsUpgrades },
         { "trackersText", summit::FormatCount(totals.trackers) }, { "adsText", summit::FormatCount(totals.ads) },
         { "savedText", summit::FormatBytes(totals.bytesSaved) }, { "cookiesText", summit::FormatCount(totals.cookiesRefused) },
+        { "dangerousBlocked", totals.dangerousBlocked }, { "dangerousText", summit::FormatCount(totals.dangerousBlocked) },
         { "parametersText", summit::FormatCount(totals.parametersStripped) },
         { "fingerprinting", totals.fingerprinting }, { "fingerprintingText", summit::FormatCount(totals.fingerprinting) },
         { "httpsText", summit::FormatCount(totals.httpsUpgrades) } };
@@ -133,6 +134,14 @@ SUMMIT_REPORT_JNI(void, parametersStripped)(JNIEnv*, jclass)
     if (gStatsPath.empty())
         return;
     gStats.RecordParametersStripped(Now());
+    gStatsDirty = true;
+}
+
+SUMMIT_REPORT_JNI(void, dangerousBlocked)(JNIEnv*, jclass)
+{
+    std::lock_guard lock(gStatsLock);
+    if (gStatsPath.empty()) return;
+    gStats.RecordDangerousBlocked(Now());
     gStatsDirty = true;
 }
 

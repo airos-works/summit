@@ -1,4 +1,4 @@
-#include "core/ListsManifest.h"
+#include "core/SafeBrowsingUpdate.h"
 #include "SafeBrowsingService.h"
 #include "core/BuildTarget.h"
 #include <WebKit/WebKitView.h>
@@ -33,9 +33,6 @@ using safebrowsing::Threat;
 constexpr int64 kUpdateInterval = 60 * 60;
 // After a failed update, the next try.
 constexpr int64 kRetryInterval = 30 * 60;
-// A list with fewer entries than this is not the real one (a captive portal's
-// page, a truncated file): it does not replace the list Summit has.
-constexpr size_t kMinimumEntries = 1000;
 // The lists are a few MB; a response far larger is not one.
 constexpr size_t kMaximumDownload = 96 * 1024 * 1024;
 
@@ -142,11 +139,6 @@ Download Fetch(const std::string& url, const std::string& etag, const std::strin
     else if (download.tooLarge) error = "the list was larger than expected";
     else if (result != CURLE_OK) error = curl_easy_strerror(result);
     return download;
-}
-
-std::filesystem::path ListPath(const std::filesystem::path& directory, const char* name)
-{
-    return directory / (std::string(name) + ".bin");
 }
 
 // "152,158".
@@ -302,26 +294,12 @@ void SafeBrowsingService::LoadSettings()
     fEnabled = settings.value("enabled", true);
     fLastUpdate = settings.value("lastUpdate", int64(0));
     fLastError = settings.value("lastError", std::string());
-    if (const auto feeds = settings.find("feeds"); feeds != settings.end() && feeds->is_object()) {
-        for (auto& feed : fFeeds) {
-            const auto saved = feeds->find(feed.name);
-            // A list from another address (a test feed, or the default after
-            // one) is downloaded afresh.
-            if (saved == feeds->end() || !saved->is_object() || saved->value("url", std::string()) != feed.urls.front()) continue;
-            feed.etag = saved->value("etag", std::string());
-            feed.lastModified = saved->value("lastModified", std::string());
-            feed.verifiedDigest = saved->value("verifiedDigest", std::string());
-            feed.updated = saved->value("updated", int64(0));
-        }
-    }
+    safebrowsing::RestoreFeeds(fFeeds, settings);
 }
 
 void SafeBrowsingService::SaveSettings()
 {
-    json feeds = json::object();
-    for (const auto& feed : fFeeds)
-        feeds[feed.name] = { {"url", feed.urls.front()}, {"etag", feed.etag}, {"lastModified", feed.lastModified},
-            {"verifiedDigest", feed.verifiedDigest}, {"updated", feed.updated} };
+    const auto feeds = safebrowsing::SaveFeeds(fFeeds);
     const json settings = { {"enabled", fEnabled.load()}, {"lastUpdate", fLastUpdate}, {"lastError", fLastError}, {"feeds", feeds} };
     const auto path = fDirectory / "settings.json";
     {
@@ -335,55 +313,25 @@ void SafeBrowsingService::SaveSettings()
 
 bool SafeBrowsingService::UpdateFeed(Feed& feed, ListMirror& mirror, std::string& error)
 {
-    const auto path = ListPath(fDirectory, feed.name);
-    // Without the file, nothing to be conditional on.
-    const bool have = fDatabase.Count(feed.list) && std::filesystem::exists(path);
-    std::string reasons;
-    for (const auto& url : feed.urls) {
-        std::string failure;
-        const bool conditional = have && url == feed.urls.front();
-        std::string digest = have ? feed.verifiedDigest : "";
-        Download download;
-        if (feed.custom || !mirror.Try(std::string("safe-") + feed.name, download, [&](const auto& address, auto& reason) {
-                return Fetch(address, "", "", false, fStopping, reason);
-            }, failure, url, { {}, &digest }))
-            download = Fetch(url, conditional ? feed.etag : "", conditional ? feed.lastModified : "", feed.custom, fStopping, failure);
-        if (fStopping) return false;
-        if (failure.empty() && have && download.status == 304) {
-            std::fprintf(stderr, "Summit: safe browsing %s list unchanged\n", feed.name);
-            return true;
-        }
-        if (failure.empty() && download.status != 200) failure = "HTTP status " + std::to_string(download.status);
-        safebrowsing::HashList list;
-        if (failure.empty()) {
-            list = safebrowsing::HashList(safebrowsing::ParseList(download.body, feed.list));
-            if (list.Size() < (feed.custom ? 1 : kMinimumEntries))
-                failure = "only " + std::to_string(list.Size()) + " entries";
-        }
-        if (failure.empty()) list.Save(path, failure);
-        if (!failure.empty()) {
-            reasons += (reasons.empty() ? "" : "; ") + url + ": " + failure;
-            continue;
-        }
-        std::fprintf(stderr, "Summit: safe browsing %s list updated from %s: %zu entries\n", feed.name, url.c_str(), list.Size());
-        fDatabase.SetList(feed.list, std::move(list));
-        std::lock_guard lock(fMutex);
-        // Only the first address's validators mean anything to it.
-        feed.etag = url == feed.urls.front() ? download.etag : "";
-        feed.lastModified = url == feed.urls.front() ? download.lastModified : "";
-        feed.verifiedDigest = std::move(digest);
-        feed.updated = Now();
+    auto next = feed;
+    auto source = safebrowsing::UpdateFeed(next, fDirectory, fDatabase, mirror, Fetch, fStopping, error);
+    if (!source) return false;
+    if (source->empty()) {
+        std::fprintf(stderr, "Summit: safe browsing %s list unchanged\n", feed.name);
         return true;
     }
-    error = std::string("the ") + feed.name + " list could not be downloaded (" + reasons + ")";
-    return false;
+    std::fprintf(stderr, "Summit: safe browsing %s list updated from %s: %zu entries\n",
+        feed.name, source->c_str(), fDatabase.Count(feed.list));
+    std::lock_guard lock(fMutex);
+    feed = std::move(next);
+    return true;
 }
 
 void SafeBrowsingService::Run()
 {
     for (const auto& feed : fFeeds) {
         std::string error;
-        if (auto list = safebrowsing::HashList::Load(ListPath(fDirectory, feed.name), error))
+        if (auto list = safebrowsing::HashList::Load(safebrowsing::ListPath(fDirectory, feed), error))
             fDatabase.SetList(feed.list, std::move(*list));
     }
     const bool complete = std::all_of(fFeeds.begin(), fFeeds.end(), [this](const Feed& feed) {

@@ -393,7 +393,7 @@ public:
         , m_onWebProcessTerminated(getMethod<void(jint)>("onWebProcessTerminated"))
         , m_onCreateWindow(getMethod<jlong(jboolean)>("onCreateWindow"))
         , m_onRequestOffTheRecord(getMethod<jboolean(jstring)>("onRequestOffTheRecord"))
-        , m_shouldCancelMainFrameNavigation(getMethod<jboolean(jstring, jstring)>("shouldCancelMainFrameNavigation"))
+        , m_shouldCancelNavigation(getMethod<jboolean(jstring, jstring, jboolean)>("shouldCancelNavigation"))
         , m_shouldOverrideUrlLoading(
               getMethod<jboolean(jstring, jstring, jboolean, jboolean, jboolean)>("shouldOverrideUrlLoading"))
         , m_onDownloadStarted(
@@ -498,7 +498,7 @@ public:
     const JNI::Method<void(jint)> m_onWebProcessTerminated;
     const JNI::Method<jlong(jboolean)> m_onCreateWindow;
     const JNI::Method<jboolean(jstring)> m_onRequestOffTheRecord;
-    const JNI::Method<jboolean(jstring, jstring)> m_shouldCancelMainFrameNavigation;
+    const JNI::Method<jboolean(jstring, jstring, jboolean)> m_shouldCancelNavigation;
     const JNI::Method<jboolean(jstring, jstring, jboolean, jboolean, jboolean)> m_shouldOverrideUrlLoading;
     const JNI::Method<void(jlong, jstring, jstring, jstring, jlong, jboolean, jstring)> m_onDownloadStarted;
     const JNI::Method<void(jstring, jint, jstring)> m_onDownloadFailedBeforeResponse;
@@ -1186,15 +1186,15 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
             bridge->m_windowLoadUri.clear();
             bridge->m_windowLoadGesture = false;
         }
-        // A site-bound session must also check redirects, form submissions
-        // and history loads that shouldOverrideUrlLoading does not handle.
+        // Local safety checks and site-bound sessions also cover app loads,
+        // frames, forms and history that shouldOverrideUrlLoading skips.
         // A new window will decide on its own main frame.
-        if (isMainFrame && !isNewWindow && uri && (g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://"))) {
+        if (!isNewWindow && uri && (g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://"))) {
             const char* method = webkit_uri_request_get_http_method(request);
             auto jUri = JNI::String(uri);
             auto jMethod = JNI::String(method ? method : "GET");
-            if (getJNIWebKitWebViewCache().m_shouldCancelMainFrameNavigation.invoke(bridge->m_javaRef.get(),
-                    static_cast<jstring>(jUri), static_cast<jstring>(jMethod))) {
+            if (getJNIWebKitWebViewCache().m_shouldCancelNavigation.invoke(bridge->m_javaRef.get(),
+                    static_cast<jstring>(jUri), static_cast<jstring>(jMethod), static_cast<jboolean>(isMainFrame))) {
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
             }

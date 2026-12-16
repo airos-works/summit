@@ -253,6 +253,25 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             )
           }
         }
+        if (panel == Panel.Page && tab != null) tab.safetyWarning?.let { warning ->
+          val host = android.net.Uri.parse(warning.url).host.orEmpty().take(160)
+          val dismiss = { browser.answerSafetyWarning(tab, warning, false) }
+          androidx.compose.material3.AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(if (warning.malware) "Dangerous Website Warning" else "Deceptive Website Warning",
+              color = MaterialTheme.colorScheme.error) },
+            text = {
+              Text(if (warning.malware) "This address on $host may install software that steals your information."
+                else "This page on $host may impersonate a trusted site to steal your passwords or payment details.")
+            },
+            confirmButton = { TextButton(onClick = dismiss) { Text("Go Back") } },
+            dismissButton = {
+              if (warning.canVisit) TextButton(onClick = { browser.answerSafetyWarning(tab, warning, true) }) {
+                Text("Visit Anyway")
+              }
+            },
+          )
+        }
         browser.permissionPrompt?.let { PermissionPromptDialog(browser, it) }
         works.airos.summit.core.SignIns.pending?.let {
           PasskeyDialog(browser, it, panel == Panel.Page && tab?.page?.engineHandle == it.view)

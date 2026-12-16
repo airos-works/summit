@@ -633,6 +633,23 @@ private fun Connection(name: String, description: String) {
 private fun SecuritySettings(browser: Browser) {
   val context = LocalContext.current
   Heading("Security")
+  val safe = browser.safeBrowsing
+  AndroidToggle("Warn about fraudulent and malicious websites", AndroidSettings.SAFE_BROWSING,
+    "Checks pages, frames and downloads against lists stored on this device. Summit checks for new lists hourly.",
+    default = true, onChange = safe::setActive)
+  if (safe.enabled) {
+    val status = when {
+      safe.updating -> "Updating lists…"
+      safe.failed -> "Could not update all lists. Summit will try again."
+      safe.updated > 0 -> "Lists updated " + java.text.DateFormat.getDateTimeInstance(
+        java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(safe.updated))
+      else -> "Waiting for the first update"
+    }
+    Text(status, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+    TextButton(onClick = safe::updateNow, enabled = !safe.updating, modifier = Modifier.padding(horizontal = 8.dp)) {
+      Text("Update lists now")
+    }
+  }
   val screenLock = remember { browser.deviceSecure() }
   AndroidToggle("Lock private tabs when you leave Summit", AndroidSettings.LOCK_PRIVATE_TABS,
     if (screenLock) "They open again with your fingerprint, face or screen lock."

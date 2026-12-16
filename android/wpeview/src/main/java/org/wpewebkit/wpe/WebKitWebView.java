@@ -459,6 +459,9 @@ public final class WebKitWebView {
         WebKitWebView onCreateWindow(boolean isUserGesture);
 
         default boolean onRequestOffTheRecord(@NonNull String uri) { return false; }
+        default boolean shouldCancelNavigation(@NonNull String uri, @NonNull String method, boolean mainFrame) {
+            return mainFrame && shouldCancelMainFrameNavigation(uri, method);
+        }
         default boolean shouldCancelMainFrameNavigation(@NonNull String uri, @NonNull String method) { return false; }
 
         boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
@@ -633,9 +636,9 @@ public final class WebKitWebView {
     }
 
     @Keep
-    private boolean shouldCancelMainFrameNavigation(String uri, String method) {
+    private boolean shouldCancelNavigation(String uri, String method, boolean mainFrame) {
         Listener currentListener = listener;
-        return currentListener != null && currentListener.shouldCancelMainFrameNavigation(uri, method);
+        return currentListener != null && currentListener.shouldCancelNavigation(uri, method, mainFrame);
     }
 
     @Keep

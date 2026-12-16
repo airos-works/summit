@@ -65,10 +65,12 @@ These direct sources were evaluated on 1 November 2026.
   `shared.example/SignIn?from=mail`. It leaves `shared.example/signin`,
   `shared.example/SignIn/other` and `sub.shared.example/SignIn` alone.
   Wildcards, exceptions and host-only rules in this feed are ignored.
-- `src/ui/SafeBrowsingService.{h,cpp}`: the lists, their updater thread
-  (libcurl; a download with fewer than 1,000 entries never replaces a list),
-  `settings.json` (on/off, validators, last update) and Preferences ›
-  Security.
+- `src/core/SafeBrowsingUpdate.h` handles signed updates for all three
+  ports. A production download with fewer than 1,000 distinct entries
+  leaves the last good copy in place. Validators apply only to the first
+  publisher and only after successfully loading the corresponding cache.
+  `src/ui/SafeBrowsingService.{h,cpp}` supplies the air/OS transport,
+  updater thread, `settings.json` and Preferences › Security.
 - The engine (`BWebKitSetNavigationCheck`, `B_WEBKIT_HAS_NAVIGATION_CHECK` in
   `WebKitView.h`) asks the browser about every main-frame http(s)
   navigation and each of its server redirects in
@@ -113,6 +115,23 @@ The same lists, checks and warning (#483, `linux/common/SafeBrowsing.cpp`):
 - Stops in normal windows count in the Privacy Report.
 - The same test variables as on air/OS (`SUMMIT_SAFE_BROWSING_TEST_URLS`, the
   `_FEED` ones).
+
+## Android
+
+Settings › Security › **Warn about fraudulent and malicious websites**
+controls local checks and periodic downloads. The worker in
+`browser/SafeBrowsing.kt` reads cached hashes on startup, checks for
+updates hourly and retries a failed refresh after 30 minutes. The first
+navigation waits only for the cached read. An empty profile has no
+coverage until the first lists arrive.
+
+WPE calls `WebPageClient.shouldCancelNavigation` before HTTP(S) loads,
+including app loads, redirects, forms, history and subframes. A blocked
+frame leaves its parent in place. For a blocked page, a native dialog in
+that tab offers **Go Back** and, for a GET, **Visit Anyway**. This allows
+one GET of the same address in that tab. Form submissions cannot be
+replayed. Summit separately cancels listed downloads before saving them.
+Only normal tabs contribute to the Privacy Report.
 
 ## Tests
 

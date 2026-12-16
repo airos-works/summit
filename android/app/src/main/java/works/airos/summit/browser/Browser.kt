@@ -131,6 +131,7 @@ class Browser private constructor(private val appContext: Context) {
   val contentBlocker = ContentBlocker(appContext, this)
   /** Clearing and forgetting, link tracking protection, HTTPS-Only and Block scripts (#529). */
   val privacy: Privacy by lazy { Privacy.get(this, appContext) }
+  val safeBrowsing = SafeBrowsing(appContext)
   private val notifications = PageNotifications(appContext)
 
   /** The view of the activity's window, which shows the selected tab's page. */
@@ -680,6 +681,16 @@ class Browser private constructor(private val appContext: Context) {
     navigateResolved(target, resolved)
   }
 
+  /** Only a tap in this tab's current warning may retry its GET. Never replay a form. */
+  fun answerSafetyWarning(tab: Tab, warning: SafeBrowsing.Warning, visit: Boolean) {
+    if (tab.safetyWarning !== warning || tab !== visibleTab) return
+    tab.safetyWarning = null
+    if (visit && warning.canVisit) {
+      tab.allowedNavigation = warning.url
+      navigateResolved(tab, warning.url)
+    }
+  }
+
   fun navigateResolved(target: Tab, resolved: String) {
     if ((target !in tabs && target !== preview) || resolved.isEmpty()) return
     if (target.visit != null && OffTheRecordNative.visitSite(resolved) != target.visit.site)
@@ -821,6 +832,8 @@ class Browser private constructor(private val appContext: Context) {
       override fun onPageStarted(page: WebPage, url: String) {
         visitAwaitingTitle = 0L
         translation.invalidate(tab)
+        tab.safetyWarning = null
+        tab.allowedNavigation = null
         offTheRecord.navigationStarted(tab, url)
         tab.awaitingResponse = url.startsWith("https://")
         if (tab === visibleTab) savedDetails.pageStarted()
@@ -857,6 +870,11 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onRequestOffTheRecord(page: WebPage, uri: String) =
         offTheRecord.interceptResponse(tab, page, uri)
+
+      override fun shouldCancelNavigation(page: WebPage, uri: String, method: String, mainFrame: Boolean): Boolean {
+        if (mainFrame && shouldCancelMainFrameNavigation(page, uri, method)) return true
+        return safeBrowsing.stopNavigation(tab, page, uri, method, mainFrame)
+      }
 
       override fun shouldCancelMainFrameNavigation(page: WebPage, uri: String, method: String): Boolean {
         val visit = tab.visit ?: return false
@@ -1480,6 +1498,10 @@ class Browser private constructor(private val appContext: Context) {
    * Block cancels them.
    */
   private fun pageDownload(tab: Tab, download: WPEDownload) {
+    if (safeBrowsing.stopDownload(tab, download.url.toString())) {
+      download.cancel()
+      return
+    }
     val site = (if (tab.url.startsWith("http")) contentBlocker.shieldChoices(tab.url).optString("site") else "")
       .ifEmpty { download.url.host.orEmpty() }
     if (download.hasGesture()) {

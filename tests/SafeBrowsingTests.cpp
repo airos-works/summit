@@ -1,4 +1,4 @@
-#include "core/SafeBrowsing.h"
+#include "core/SafeBrowsingUpdate.h"
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -166,6 +166,53 @@ int main()
         Expect(database.Check("https://shared.example/?doc=One") == Threat::Malware, "malware still takes precedence");
         database.SetList(List::Phishing, HashList(ParseList("phish.example")));
         Expect(database.Count(List::PhishingURLs) == 4, "replacing domains preserves pages");
+    }
+
+    // The three ports use the same updater. No network or real list needed.
+    {
+        const auto directory = std::filesystem::temp_directory_path() / ("summit-feed-" + std::to_string(getpid()));
+        std::filesystem::create_directories(directory);
+        Database database;
+        summit::ListMirror mirror(directory);
+        std::atomic<bool> stopping { false };
+        std::string error;
+        struct Download {
+            int status;
+            std::string body, etag, lastModified;
+        };
+        static Download reply;
+        static std::vector<std::string> validators;
+        auto fetch = +[](const std::string&, const std::string& etag, const std::string&, bool,
+                         const std::atomic<bool>&, std::string&) {
+            validators.push_back(etag);
+            return reply;
+        };
+        auto feeds = Feeds();
+        auto& feed = *std::find_if(feeds.begin(), feeds.end(), [](const auto& f) { return f.list == List::PhishingURLs; });
+        feed.custom = true;
+        feed.urls = { "https://test.example/addresses" };
+        auto update = [&] { return UpdateFeed(feed, directory, database, mirror, fetch, stopping, error); };
+        reply = { 200, "||shared.example/SignIn^$all\n", "tag", "date" };
+        Expect(update() == feed.urls.front() && validators.back().empty(), "initial page rules");
+        const nlohmann::json settings = { { "feeds", SaveFeeds(feeds) } };
+        auto restored = Feeds();
+        RestoreFeeds(restored, settings);
+        for (const auto& f : restored) Expect(f.etag.empty(), "never transfer a validator to another publisher");
+        feed.etag.clear();
+        RestoreFeeds(feeds, settings);
+        reply = { 304, "", "", "" };
+        Expect(update() == "" && validators.back() == "tag", "conditional update");
+        reply = { 200, "||shared.example^$all", "other", "other" };
+        feed.urls.push_back("https://other.example/addresses");
+        Expect(!update() && validators.back().empty(), "ignore a list without pages, no validators on alternate");
+        Expect(feed.etag == "tag" && database.Check("https://shared.example/SignIn") == Threat::Phishing, "keep last good rules");
+        database.SetList(List::PhishingURLs, HashList());
+        reply = { 304, "", "", "" };
+        Expect(!update() && validators[validators.size() - 2].empty(), "no 304 when cache not loaded");
+        stopping = true;
+        const auto count = validators.size();
+        Expect(!update() && validators.size() == count, "cancelled update makes no requests");
+        std::filesystem::remove_all(directory);
     }
 
     // Saved and loaded.

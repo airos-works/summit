@@ -17,6 +17,7 @@ object PrivacyReportNative {
   @JvmStatic external fun load(path: String)
   @JvmStatic external fun countPage(page: Long, counted: Boolean)
   @JvmStatic external fun parametersStripped()
+  @JvmStatic external fun dangerousBlocked()
   @JvmStatic external fun saveIfChanged(): Boolean
   @JvmStatic external fun forgetSince(since: Long)
   @JvmStatic external fun forgetSite(site: String)
@@ -79,6 +80,14 @@ class PrivacyReport private constructor(appContext: Context) {
   /** Link tracking protection removed parameters from a normal tab's navigation. */
   fun parametersStripped(tab: Tab) {
     if (!tab.private && !tab.tor) PrivacyReportNative.parametersStripped()
+  }
+
+  /** Ordered after the initial load even when the first attempted page was stopped. */
+  fun dangerousBlocked() {
+    writer.execute {
+      PrivacyReportNative.dangerousBlocked()
+      handler.post { changes++ }
+    }
   }
 
   /** Clear Browsing Data with history (seconds since 1970, 0 for all time), as air/OS's Clear History. */

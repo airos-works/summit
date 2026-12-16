@@ -27,6 +27,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var awaitingResponse = false
   /** The previous page is still safe to restore if Android stops us during that load. */
   var lastCommittedUrl = ""
+  internal var safetyWarning by mutableStateOf<SafeBrowsing.Warning?>(null)
+  internal var allowedNavigation: String? = null
   var url by mutableStateOf(url)
   var title by mutableStateOf(title)
   var progress by mutableIntStateOf(0)

@@ -9,7 +9,7 @@
 // works.airos.summit.browser.PrivacyNative.
 #include "core/ContentBlockerService.h"
 #include "core/LinkPrivacy.h"
-#include "core/ListsManifest.h"
+#include "core/SafeBrowsingUpdate.h"
 #include "core/LoadError.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
@@ -39,9 +39,17 @@ extern summit::ProfileWriter gProfileWriter;
 extern std::mutex gLock;
 extern summit::Profile gProfile;
 // ContentBlockerJni.cpp: a list fetched as Summit's own request (no cookies).
+summit::ContentBlockerPlatform::Download SummitFetchSafeList(const std::string&, const std::string&,
+    const std::string&, bool, const std::atomic<bool>&, std::string&);
 summit::ContentBlockerPlatform::Download SummitFetchList(const std::string& url, std::string& error);
 
 namespace {
+
+namespace safe = summit::safebrowsing;
+safe::Database gSafeBrowsing;
+std::atomic<bool> gStopSafeUpdate { false };
+// Only the single list worker reads or changes the feed metadata.
+std::vector<safe::Feed> gSafeFeeds = safe::Feeds();
 
 // Brave's lists, as Linux's and air/OS's LinkPrivacyService fetch them.
 constexpr const char* kLinkListBase = "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/";
@@ -454,6 +462,61 @@ SUMMIT_PRIVACY_JNI(jint, loadLinkRules)(JNIEnv* env, jclass, jstring directorySt
     std::lock_guard lock(gPrivacyLock);
     gRules = std::move(rules);
     return static_cast<jint>(count);
+}
+
+// Read the cached hash prefixes before the first navigation. The caller
+// schedules the network refresh separately. Zero means a list is missing.
+SUMMIT_PRIVACY_JNI(jlong, loadSafeBrowsing)(JNIEnv* env, jclass, jstring directoryString)
+{
+    const std::filesystem::path directory = ToString(env, directoryString);
+    const auto settings = json::parse(ReadText(directory / "settings.json"), nullptr, false);
+    safe::RestoreFeeds(gSafeFeeds, settings);
+    bool complete = true;
+    for (const auto& feed : gSafeFeeds) {
+        std::string error;
+        auto list = safe::HashList::Load(safe::ListPath(directory, feed), error);
+        if (list && !list->Empty()) gSafeBrowsing.SetList(feed.list, std::move(*list));
+        else complete = false;
+    }
+    auto last = settings.find("lastUpdate");
+    return complete && last != settings.end() && last->is_number_integer() ? last->get<int64_t>() : 0;
+}
+
+SUMMIT_PRIVACY_JNI(void, stopSafeBrowsingUpdate)(JNIEnv*, jclass, jboolean stop)
+{
+    gStopSafeUpdate.store(stop);
+}
+
+SUMMIT_PRIVACY_JNI(jboolean, updateSafeBrowsing)(JNIEnv* env, jclass, jstring directoryString)
+{
+    const std::filesystem::path directory = ToString(env, directoryString);
+    std::error_code code;
+    std::filesystem::create_directories(directory, code);
+    if (code) return false;
+    summit::ListMirror mirror(directory);
+    bool complete = true;
+    for (auto& feed : gSafeFeeds) {
+        std::string error;
+        if (!safe::UpdateFeed(feed, directory, gSafeBrowsing, mirror, SummitFetchSafeList, gStopSafeUpdate, error))
+            complete = false;
+        if (gStopSafeUpdate) break;
+    }
+    const json settings = { { "feeds", safe::SaveFeeds(gSafeFeeds) }, { "lastUpdate", complete ? std::time(nullptr) : 0 } };
+    const auto path = directory / "settings.json";
+    {
+        std::ofstream out(path.string() + ".new", std::ios::trunc);
+        out << settings.dump() << '\n';
+        out.close();
+        if (!out) return false;
+    }
+    std::filesystem::rename(path.string() + ".new", path, code);
+    return complete && !code;
+}
+
+SUMMIT_PRIVACY_JNI(jstring, safeBrowsingThreat)(JNIEnv* env, jclass, jstring url)
+{
+    const auto* name = safe::ThreatName(gSafeBrowsing.Check(ToString(env, url)));
+    return name ? ToJava(env, name) : nullptr;
 }
 
 // When the lists in directory were fetched (seconds since 1970; 0 never).

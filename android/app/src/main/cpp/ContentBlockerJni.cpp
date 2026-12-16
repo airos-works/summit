@@ -350,6 +350,15 @@ json ListJson(const summit::ContentBlockerService::ListState& state)
 
 } // namespace
 
+// Safe Browsing shares the blocker's transport and cancellation support.
+// Android only uses built-in HTTPS publishers.
+summit::ContentBlockerPlatform::Download SummitFetchSafeList(const std::string& url, const std::string& etag,
+    const std::string& lastModified, bool, const std::atomic<bool>& stopping, std::string& error)
+{
+    PlatformAndroid platform;
+    return platform.Fetch(url, etag, lastModified, false, stopping, error);
+}
+
 // Also PrivacyJni.cpp's: link privacy's lists (#529), fetched as the
 // blocker's are (Summit's own request, no cookies). Blocking.
 summit::ContentBlockerPlatform::Download SummitFetchList(const std::string& url, std::string& error)

@@ -1273,8 +1273,8 @@ public final class WebPage {
         }
 
         @Override
-        public boolean shouldCancelMainFrameNavigation(@NonNull String uri, @NonNull String method) {
-            return client.shouldCancelMainFrameNavigation(WebPage.this, uri, method);
+        public boolean shouldCancelNavigation(@NonNull String uri, @NonNull String method, boolean mainFrame) {
+            return client.shouldCancelNavigation(WebPage.this, uri, method, mainFrame);
         }
 
         @Override

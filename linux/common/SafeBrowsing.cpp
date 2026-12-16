@@ -1,4 +1,4 @@
-#include "core/ListsManifest.h"
+#include "core/SafeBrowsingUpdate.h"
 #include "SafeBrowsing.h"
 
 #include "Protections.h"
@@ -32,18 +32,10 @@ using summit::safebrowsing::Threat;
 // the hour; an unchanged list costs a small conditional request (304).
 constexpr int64_t kUpdateInterval = 60 * 60;
 constexpr int64_t kRetryInterval = 30 * 60;
-// A list with fewer entries is not the real one (a captive portal's page, a
-// truncated file): it does not replace the list Summit has.
-constexpr size_t kMinimumEntries = 1000;
 
 int64_t Now()
 {
     return static_cast<int64_t>(std::time(nullptr));
-}
-
-std::filesystem::path ListPath(const std::filesystem::path& directory, const char* name)
-{
-    return directory / (std::string(name) + ".bin");
 }
 
 std::string When(int64_t when)
@@ -183,27 +175,12 @@ void SafeBrowsing::loadSettings()
     fEnabled = settings.value("enabled", true);
     fLastUpdate = settings.value("lastUpdate", int64_t(0));
     fLastError = settings.value("lastError", std::string());
-    if (const auto feeds = settings.find("feeds"); feeds != settings.end() && feeds->is_object()) {
-        for (auto& feed : fFeeds) {
-            const auto saved = feeds->find(feed.name);
-            // A list from another address (a test feed, or the default after
-            // one) is downloaded afresh.
-            if (saved == feeds->end() || !saved->is_object() || saved->value("url", std::string()) != feed.urls.front())
-                continue;
-            feed.etag = saved->value("etag", std::string());
-            feed.lastModified = saved->value("lastModified", std::string());
-            feed.verifiedDigest = saved->value("verifiedDigest", std::string());
-            feed.updated = saved->value("updated", int64_t(0));
-        }
-    }
+    safebrowsing::RestoreFeeds(fFeeds, settings);
 }
 
 void SafeBrowsing::saveSettings()
 {
-    json feeds = json::object();
-    for (const auto& feed : fFeeds)
-        feeds[feed.name] = { { "url", feed.urls.front() }, { "etag", feed.etag }, { "lastModified", feed.lastModified },
-            { "verifiedDigest", feed.verifiedDigest }, { "updated", feed.updated } };
+    const auto feeds = safebrowsing::SaveFeeds(fFeeds);
     const json settings = { { "enabled", fEnabled.load() }, { "lastUpdate", fLastUpdate }, { "lastError", fLastError }, { "feeds", feeds } };
     const auto path = fDirectory / "settings.json";
     {
@@ -218,58 +195,25 @@ void SafeBrowsing::saveSettings()
 
 bool SafeBrowsing::updateFeed(Feed& feed, ListMirror& mirror, std::string& error)
 {
-    const auto path = ListPath(fDirectory, feed.name);
-    // Without the file, nothing to be conditional on.
-    const bool have = fDatabase.Count(feed.list) && std::filesystem::exists(path);
-    std::string reasons;
-    for (const auto& url : feed.urls) {
-        std::string failure;
-        const bool conditional = have && url == feed.urls.front();
-        std::string digest = have ? feed.verifiedDigest : "";
-        summit::ContentBlockerPlatform::Download download;
-        if (feed.custom || !mirror.Try(std::string("safe-") + feed.name, download, [&](const auto& address, auto& reason) {
-                return DownloadBlockList(address, "", "", false, fStopping, reason);
-            }, failure, url, { {}, &digest }))
-            download = DownloadBlockList(url, conditional ? feed.etag : "", conditional ? feed.lastModified : "", feed.custom, fStopping, failure);
-        if (fStopping)
-            return false;
-        if (failure.empty() && have && download.status == 304) {
-            g_message("Summit: safe browsing %s list unchanged", feed.name);
-            return true;
-        }
-        if (failure.empty() && download.status != 200)
-            failure = "HTTP status " + std::to_string(download.status);
-        summit::safebrowsing::HashList list;
-        if (failure.empty()) {
-            list = summit::safebrowsing::HashList(summit::safebrowsing::ParseList(download.body, feed.list));
-            if (list.Size() < (feed.custom ? 1 : kMinimumEntries))
-                failure = "only " + std::to_string(list.Size()) + " entries";
-        }
-        if (failure.empty())
-            list.Save(path, failure);
-        if (!failure.empty()) {
-            reasons += (reasons.empty() ? "" : "; ") + url + ": " + failure;
-            continue;
-        }
-        g_message("Summit: safe browsing %s list updated from %s: %zu entries", feed.name, url.c_str(), list.Size());
-        fDatabase.SetList(feed.list, std::move(list));
-        std::lock_guard lock(fMutex);
-        // Only the first address's validators mean anything to it.
-        feed.etag = url == feed.urls.front() ? download.etag : "";
-        feed.lastModified = url == feed.urls.front() ? download.lastModified : "";
-        feed.verifiedDigest = std::move(digest);
-        feed.updated = Now();
+    auto next = feed;
+    auto source = safebrowsing::UpdateFeed(next, fDirectory, fDatabase, mirror, DownloadBlockList, fStopping, error);
+    if (!source) return false;
+    if (source->empty()) {
+        g_message("Summit: safe browsing %s list unchanged", feed.name);
         return true;
     }
-    error = std::string("the ") + feed.name + " list could not be downloaded (" + reasons + ")";
-    return false;
+    g_message("Summit: safe browsing %s list updated from %s: %zu entries",
+        feed.name, source->c_str(), fDatabase.Count(feed.list));
+    std::lock_guard lock(fMutex);
+    feed = std::move(next);
+    return true;
 }
 
 void SafeBrowsing::run()
 {
     for (const auto& feed : fFeeds) {
         std::string error;
-        if (auto list = summit::safebrowsing::HashList::Load(ListPath(fDirectory, feed.name), error))
+        if (auto list = summit::safebrowsing::HashList::Load(safebrowsing::ListPath(fDirectory, feed), error))
             fDatabase.SetList(feed.list, std::move(*list));
     }
     const bool complete = std::all_of(fFeeds.begin(), fFeeds.end(), [this](const Feed& feed) {

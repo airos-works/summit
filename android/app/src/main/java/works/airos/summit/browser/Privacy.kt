@@ -21,6 +21,10 @@ object PrivacyNative {
     System.loadLibrary("summit")
   }
 
+  @JvmStatic external fun loadSafeBrowsing(directory: String): Long
+  @JvmStatic external fun stopSafeBrowsingUpdate(stop: Boolean)
+  @JvmStatic external fun updateSafeBrowsing(directory: String): Boolean
+  @JvmStatic external fun safeBrowsingThreat(url: String): String?
   @JvmStatic external fun settings(): String
   @JvmStatic external fun setSetting(key: String, value: String): Boolean
   @JvmStatic external fun forgetHistorySince(since: Long): Int
