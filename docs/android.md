@@ -738,12 +738,17 @@ profile format matches the compiler's.
   for HTTP requests to devices on the local network and to servers on this
   device. Site Permissions lists both. Android's app-wide network permission
   still applies. See [Local network access](link-and-network-privacy.md).
-- **Updates** (#481): side-loaded release builds look at the
-  `latest-android` release once a day (Settings › Security › *Check for
-  updates*) and offer a newer build in the page menu, which opens the
-  release page with the APKs and their SHA-256. Play installs and local
-  builds (version code 1) do not check. Installing the APK from Summit itself
-  would need `REQUEST_INSTALL_PACKAGES`, which Google Play restricts.
+- **Updates** (#481). Side-loaded release builds check `latest-android`
+  once a day. Turn this off in Settings › Security › *Check for updates*.
+  Play installs and local builds (version code 1) skip the check.
+  Summit verifies the release signature on `SHA256SUMS`, selects the APK
+  for the running ABI and compares its UTC commit minute to the installed
+  version code. If there is a newer build, choose **Download Summit** in
+  the page menu. The same menu lets you cancel. Summit checks the file's
+  SHA-256, package name, version and side-load signing certificate before
+  saving it to Downloads. Use **Show Summit update in Downloads** to open
+  Android's Downloads and tap the APK to install it. Summit does not request
+  `REQUEST_INSTALL_PACKAGES`.
 
 ### Tabs and memory
 

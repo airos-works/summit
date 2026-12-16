@@ -103,6 +103,13 @@ struct WindowsInstaller {
 };
 std::optional<WindowsInstaller> ParseWindowsInstaller(std::string_view checksums, std::string_view installedVersion);
 
+// Select the APK for the running process from a verified latest-android
+// SHA256SUMS. The CI timestamp in its file name determines the version code.
+struct AndroidInstaller {
+    std::string fileName, version, sha256;
+};
+std::optional<AndroidInstaller> ParseAndroidInstaller(std::string_view checksums, std::string_view abi);
+
 // One package of a release, and the pair a build installs.
 struct ReleasePackage {
     std::string name;

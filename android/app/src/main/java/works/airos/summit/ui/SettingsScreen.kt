@@ -595,7 +595,13 @@ private fun SecuritySettings(browser: Browser) {
     "Off: private tabs cannot be captured and are blank in Recents.")
   if (BuildConfig.VERSION_CODE > 1 && !UpdateCheck.fromPlay(context)) {
     AndroidToggle("Check for updates", AndroidSettings.CHECK_FOR_UPDATES,
-      "Once a day Summit asks GitHub whether a newer build was published, and offers it in the menu.", default = true)
+      "Once a day Summit checks the signed release on GitHub and offers newer builds in the menu.", default = true,
+      onChange = {
+        if (it) browser.updateCheck.checkIfDue() else {
+          browser.updateCheck.cancelDownload()
+          browser.updateOffer = null
+        }
+      })
   }
   val installed = remember { UserCertificates.count() }
   AndroidToggle("Trust certificate authorities you installed", AndroidSettings.TRUST_USER_CAS,

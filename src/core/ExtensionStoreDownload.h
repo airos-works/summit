@@ -26,4 +26,8 @@ bool FetchExtensionBlocklist(const std::filesystem::path& root, const std::atomi
 // failure.
 bool FetchStoreText(const std::string& url, size_t limit, const std::atomic<bool>& cancelled, std::string& text,
     std::string& error, long* status = nullptr);
+// Download a release asset into a caller-owned temporary file. Only
+// publish that file after success. expectedSHA256 comes from signed sums.
+bool FetchVerifiedPackage(const std::string& url, const std::filesystem::path& temporary, size_t limit,
+    const std::string& expectedSHA256, const std::atomic<bool>& cancelled);
 }

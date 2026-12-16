@@ -952,10 +952,14 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
   }
   ActionSheet(onDismiss, Modifier.verticalScroll(rememberScrollState())) {
     browser.updateOffer?.let { offer ->
-      // #481: a newer build was published; its release page has the APKs.
-      SheetAction("Update Summit to ${offer.version}") {
-        browser.go(offer.pageUrl, browser.newTab())
-        onDismiss()
+      val updates = browser.updateCheck
+      when {
+        updates.downloading -> SheetAction("Cancel Summit update download") { updates.cancelDownload(); onDismiss() }
+        updates.savedVersion == offer.version -> SheetAction("Show Summit update in Downloads") { browser.downloads.showAll(); onDismiss() }
+        else -> SheetAction("Download Summit ${offer.version}") {
+          updates.download(offer, browser.downloads)
+          onDismiss()
+        }
       }
       HorizontalDivider()
     }

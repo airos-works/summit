@@ -12,6 +12,7 @@
 #include "core/ContentBlocker.h"
 #include "core/DownloadText.h"
 #include "core/ExtensionBrowserData.h"
+#include "core/ExtensionStoreDownload.h"
 #include "core/Fingerprinting.h"
 #include "core/HistoryVisits.h"
 #include "core/LoadError.h"
@@ -23,7 +24,9 @@
 #include "core/ProfileWriter.h"
 #include "core/Protocol.h"
 #include "core/ReadingList.h"
+#include "core/ReleaseSignature.h"
 #include "core/Suggest.h"
+#include "core/UpdateCheck.h"
 #include "core/UserAgent.h"
 
 #include <android/log.h>
@@ -577,6 +580,46 @@ SUMMIT_JNI(jstring, userAgentPresets)(JNIEnv* env, jclass)
     for (const auto& preset : summit::UserAgentPresets())
         result.push_back({{"id", preset.id}, {"name", preset.name}, {"agent", preset.agent}});
     return ToJava(env, result.dump());
+}
+
+namespace {
+const std::string androidReleaseBase = "https://github.com/airos-works/summit/releases/download/latest-android/";
+std::atomic<bool> cancelAndroidDownload { false };
+}
+
+// Use the same bounded, cookie-free HTTPS requests as store updates. The
+// release notes, the API response and redirects cannot choose an APK.
+SUMMIT_JNI(jstring, androidUpdate)(JNIEnv* env, jclass)
+{
+    const std::atomic<bool> cancelled { false };
+    std::string sums, signature, comment, error;
+    if (!summit::FetchStoreText(androidReleaseBase + "SHA256SUMS", 16384, cancelled, sums, error)
+        || !summit::FetchStoreText(androidReleaseBase + "SHA256SUMS.minisig", 4096, cancelled, signature, error)
+        || !summit::VerifyMinisign(sums, signature, summit::ReleaseSigningKeys(), error, &comment)
+        || comment.rfind("summit release latest-android ", 0) != 0)
+        return nullptr;
+#if defined(__aarch64__)
+    constexpr auto abi = "arm64-v8a";
+#elif defined(__x86_64__)
+    constexpr auto abi = "x86_64";
+#else
+    constexpr auto abi = "";
+#endif
+    auto apk = summit::ParseAndroidInstaller(sums, abi);
+    if (!apk)
+        return nullptr;
+    return ToJava(env, json { { "version", apk->version }, { "name", apk->fileName }, { "sha256", apk->sha256 } }.dump());
+}
+
+SUMMIT_JNI(void, cancelAndroidDownload)(JNIEnv*, jclass, jboolean cancel)
+{
+    cancelAndroidDownload = cancel;
+}
+
+SUMMIT_JNI(jboolean, downloadAndroidUpdate)(JNIEnv* env, jclass, jstring name, jstring sha256, jstring path)
+{
+    return summit::FetchVerifiedPackage(androidReleaseBase + ToString(env, name), ToString(env, path),
+        384 * 1024 * 1024, ToString(env, sha256), cancelAndroidDownload);
 }
 
 SUMMIT_JNI(jstring, mobileUserAgent)(JNIEnv* env, jclass)

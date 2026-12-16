@@ -82,6 +82,21 @@ int main()
         check(!windows(bad), "invalid Windows version");
     check(!ParseWindowsInstaller(winHash + "  Summit-0.1.10.1-x64-Setup.exe\nextra\n", "0.1.9.1"),
         "Windows signed file must name just the installer");
+    const std::string apkName = "summit-0.1.0.git20261214.0748";
+    const std::string arm = std::string(64, 'b') + "  " + apkName + "-arm64-v8a.apk\n";
+    const std::string x86 = std::string(64, 'c') + "  " + apkName + "-x86_64.apk\n";
+    const auto android = winHash + "  " + apkName + "-universal.apk\n" + arm + x86 + winHash + "  " + apkName + ".aab\n";
+    const auto armApk = ParseAndroidInstaller(android, "arm64-v8a");
+    const auto x86Apk = ParseAndroidInstaller(android, "x86_64");
+    check(armApk && armApk->version == "0.1.0.git20261214.0748" && armApk->sha256 == std::string(64, 'b'),
+        "signed Android ARM64 entry");
+    check(x86Apk && x86Apk->fileName == apkName + "-x86_64.apk" && x86Apk->sha256 == std::string(64, 'c'),
+        "signed Android x86_64 entry");
+    check(!ParseAndroidInstaller(android, "universal") && !ParseAndroidInstaller(arm, "x86_64"), "require process ABI");
+    for (const auto& bad : { x86 + x86, x86 + "garbage\n", x86.substr(1), x86 + "extra",
+            x86 + winHash + "  summit-0.1.0.git20261215.0748-x86_64.apk\n",
+            winHash + "  summit-../path-x86_64.apk\n", winHash + "  summit-a?b-x86_64.apk\n" })
+        check(!ParseAndroidInstaller(bad, "x86_64"), "reject ambiguous or malformed Android sums");
     auto version = [](const char* text) { return *PackageVersion::Parse(text); };
     auto compare = [&](const char* a, const char* b) { return ComparePackageVersions(version(a), version(b)); };
 

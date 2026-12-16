@@ -363,6 +363,35 @@ std::optional<WindowsInstaller> ParseWindowsInstaller(std::string_view checksums
     return WindowsInstaller {name, version, hash, *offered > *installed};
 }
 
+std::optional<AndroidInstaller> ParseAndroidInstaller(std::string_view checksums, std::string_view abi)
+{
+    if (abi != "arm64-v8a" && abi != "x86_64")
+        return std::nullopt;
+    constexpr std::string_view prefix = "summit-";
+    const auto suffix = "-" + std::string(abi) + ".apk";
+    const auto sums = ParseChecksums(checksums);
+    // ParseChecksums also accepts tables and repeated names. Require the
+    // unambiguous sha256sum output that the Android release job signs.
+    if (sums.empty() || checksums.back() != '\n'
+        || sums.size() != static_cast<size_t>(std::count(checksums.begin(), checksums.end(), '\n')))
+        return std::nullopt;
+    std::optional<AndroidInstaller> result;
+    for (const auto& [name, hash] : sums) {
+        auto offset = checksums.find(hash + "  " + name + "\n");
+        if (offset == checksums.npos || (offset && checksums[offset - 1] != '\n'))
+            return std::nullopt;
+        if (!EndsWith(name, suffix))
+            continue;
+        if (result || !StartsWith(name, prefix) || name.size() <= prefix.size() + suffix.size())
+            return std::nullopt;
+        auto version = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+        if (version.find_first_not_of("0123456789.git") != std::string::npos)
+            return std::nullopt;
+        result = AndroidInstaller { name, version, hash };
+    }
+    return result;
+}
+
 std::string AssetName(std::string_view packageFileName)
 {
     std::string name(packageFileName);

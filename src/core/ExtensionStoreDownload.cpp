@@ -231,6 +231,23 @@ bool FetchStoreText(const std::string& url, size_t limit, const std::atomic<bool
     }
 }
 
+bool FetchVerifiedPackage(const std::string& url, const std::filesystem::path& temporary, size_t limit,
+    const std::string& expectedSHA256, const std::atomic<bool>& cancelled)
+{
+    if (cancelled || expectedSHA256.size() != 64)
+        return false;
+    try {
+        std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(temporary.c_str(), "w+b"), std::fclose);
+        if (!file)
+            return false;
+        Transfer transfer { cancelled, file.get(), {}, 0, limit };
+        Get(url, transfer);
+        return !cancelled && !std::fflush(file.get()) && SHA256(file.get()) == "sha256:" + expectedSHA256;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 void CheckExtensionStoreUpdate(ExtensionUpdateCheck& check, const ExtensionCatalog& catalog, const std::filesystem::path& downloadRoot,
     const std::atomic<bool>& cancelled)
 {

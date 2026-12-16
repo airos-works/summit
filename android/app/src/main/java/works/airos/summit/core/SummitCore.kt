@@ -72,6 +72,10 @@ object SummitCore {
   @JvmStatic external fun neverTranslate(url: String, never: Boolean)
   @JvmStatic external fun searchEngines(): String
   @JvmStatic external fun userAgentPresets(): String
+  /** Signed latest-android release for this ABI. Blocks on HTTPS. */
+  @JvmStatic external fun androidUpdate(): String?
+  @JvmStatic external fun cancelAndroidDownload(cancel: Boolean)
+  @JvmStatic external fun downloadAndroidUpdate(name: String, sha256: String, path: String): Boolean
   @JvmStatic external fun mobileUserAgent(): String
   @JvmStatic external fun shortAddress(url: String): String
   @JvmStatic external fun riskyToOpen(name: String): Boolean

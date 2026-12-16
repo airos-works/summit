@@ -195,6 +195,9 @@ class Downloads(private val context: Context) {
   fun mimeTypeOf(file: File) =
     java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
 
+  internal fun saveUpdate(file: File, name: String) =
+    publishUri(file, name, "application/vnd.android.package-archive") != null
+
   private fun publishUri(file: File, name: String, mimeType: String, from: String? = null, referrer: String? = null): android.net.Uri? = runCatching {
     val values = ContentValues().apply {
       if (from != null && from.startsWith("http")) put(MediaStore.Downloads.DOWNLOAD_URI, from)
@@ -206,11 +209,17 @@ class Downloads(private val context: Context) {
     }
     val resolver = context.contentResolver
     val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-    resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: return null
-    values.clear()
-    values.put(MediaStore.Downloads.IS_PENDING, 0)
-    resolver.update(uri, values, null, null)
-    uri
+    try {
+      val written = requireNotNull(resolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
+      check(written == file.length())
+      values.clear()
+      values.put(MediaStore.Downloads.IS_PENDING, 0)
+      check(resolver.update(uri, values, null, null) == 1)
+      uri
+    } catch (error: Exception) {
+      resolver.delete(uri, null, null)
+      throw error
+    }
   }.getOrElse {
     Log.w("Summit", "saving download $name: $it")
     null
