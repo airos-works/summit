@@ -2799,7 +2799,13 @@ void BrowserWindow::UnloadTabsIfMemoryIsLow()
     // kernel gives up when something needs them. Not info.free_memory: that
     // counts the swap file too, so with swap on it stayed far above the
     // limit while the RAM filled and the machine paged.
-    const int64 available = static_cast<int64>(info.max_pages - std::min(info.used_pages, info.max_pages)) * B_PAGE_SIZE;
+    const int64 freeRam = static_cast<int64>(info.max_pages - std::min(info.used_pages, info.max_pages)) * B_PAGE_SIZE;
+    // Nor only the RAM: the kernel refuses memory once what it has promised
+    // (committed) reaches the RAM and swap, however much RAM no page uses
+    // yet. Without swap the commit ran out first: in a 16 GB VM with 24 tabs
+    // page faults failed and web processes and the browser died with 5 GB
+    // of RAM free (16 December). info.free_memory is what is left of it.
+    const int64 available = std::min(freeRam, std::max<int64>(0, info.free_memory));
     const int64 below = setting("SUMMIT_UNLOAD_BELOW_MIB", std::max<int64>(512, total / 10 / (1024 * 1024))) * 1024 * 1024;
     const int64 after = setting("SUMMIT_UNLOAD_AFTER_S", 300) * 1000000;
     // Reclaim cached icons even if Preferences disables unloading tabs.
