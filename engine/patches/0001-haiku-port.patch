@@ -48624,6 +48624,28 @@ index 21c9a91acd37ea8cdd747b95338a885f83cc6cd8..ff7b0457aad2a1766ee00276c01d3852
  
  #if HAVE(DISPLAY_LINK)
      // ScrollingTree
+diff --git a/Source/WebCore/page/scrolling/coordinated/ScrollingTreeOverflowScrollingNodeCoordinated.cpp b/Source/WebCore/page/scrolling/coordinated/ScrollingTreeOverflowScrollingNodeCoordinated.cpp
+index 96357fc07b5a521d3d8446a5c787dd2ed976f0f0..a7984d882aee268c6d49816ecdec153bd53486f0 100644
+--- a/Source/WebCore/page/scrolling/coordinated/ScrollingTreeOverflowScrollingNodeCoordinated.cpp
++++ b/Source/WebCore/page/scrolling/coordinated/ScrollingTreeOverflowScrollingNodeCoordinated.cpp
+@@ -65,11 +65,12 @@ bool ScrollingTreeOverflowScrollingNodeCoordinated::commitStateBeforeChildren(co
+ 
+ void ScrollingTreeOverflowScrollingNodeCoordinated::repositionScrollingLayers()
+ {
+-    auto* scrollLayer = static_cast<CoordinatedPlatformLayer*>(scrollContainerLayer());
+-    ASSERT(scrollLayer);
+-
+-    auto scrollOffset = currentScrollOffset();
+-    scrollLayer->setBoundsOriginForScrolling(scrollOffset);
++    // A committed node can be without its scroll container layer; there is
++    // nothing to move then. The frame scrolling node checks the same; this
++    // one dereferenced null and ended web processes in random browsing
++    // (main thread, applying layer positions).
++    if (auto* scrollLayer = static_cast<CoordinatedPlatformLayer*>(scrollContainerLayer()))
++        scrollLayer->setBoundsOriginForScrolling(currentScrollOffset());
+ 
+     delegate().updateVisibleLengths();
+ }
 diff --git a/Source/WebCore/platform/AudioDecoder.cpp b/Source/WebCore/platform/AudioDecoder.cpp
 index a853fc0af04964b41d462d630f918b8b5ea74e66..1b2c73f103a7250aaea1031fbcde4666447669b2 100644
 --- a/Source/WebCore/platform/AudioDecoder.cpp
