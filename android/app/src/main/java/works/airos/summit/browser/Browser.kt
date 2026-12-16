@@ -102,7 +102,7 @@ class Browser private constructor(private val appContext: Context) {
   var privateLocked by mutableStateOf(false)
   /** A newer Summit for Android (#481), offered in the page menu. */
   var updateOffer by mutableStateOf<UpdateCheck.Offer?>(null)
-  val updateCheck = UpdateCheck(appContext) { updateOffer = it }
+  val updateCheck = UpdateCheck(appContext, { host }) { updateOffer = it }
   /** Summit's window is under a file picker or permission question it opened: leaving it so does not lock. */
   var leftForResult = false
   /** Whether the shown page has an element in fullscreen. */

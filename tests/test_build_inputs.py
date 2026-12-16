@@ -4,6 +4,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +40,26 @@ class BuildInputs(unittest.TestCase):
         check = app / "java/works/airos/summit/browser/UpdateCheck.kt"
         self.assertIn(f'SIDELOAD_CERT = "{cert.group(1)}"', check.read_text())
         self.assertNotIn("REQUEST_INSTALL_PACKAGES", (app / "AndroidManifest.xml").read_text())
+
+    def test_only_sideload_apks_declare_the_installer(self):
+        source = ROOT / "android/app/src"
+        key = "{http://schemas.android.com/apk/res/android}"
+        variant = source / "sideload/AndroidManifest.xml"
+        for path in sorted(source.glob("*/AndroidManifest.xml")):
+            manifest = ET.parse(path)
+            permissions = {node.get(key + "name") for node in manifest.findall("uses-permission")}
+            self.assertEqual("android.permission.REQUEST_INSTALL_PACKAGES" in permissions, path == variant, path)
+            receivers = [node for node in manifest.findall("application/receiver")
+                         if node.get(key + "name", "").endswith(".UpdateResult")]
+            self.assertEqual(len(receivers), int(path == variant), path)
+            for receiver in receivers:
+                self.assertEqual(receiver.get(key + "exported"), "false")
+        self.assertTrue(variant.is_file())
+        build = (ANDROID / "ci-build-apk.sh").read_text()
+        self.assertIn(":app:assembleSideload", build)
+        self.assertIn("apk/sideload/app-$apkabi-sideload-unsigned.apk", build)
+        self.assertIn("apk/sideload/app-universal-sideload-unsigned.apk", build)
+        self.assertIn("bundle/release/app-release.aab", build)
 
     def test_cerbero_patches_are_mail(self):
         # patch -p1 accepts bare diffs on Linux. Cerbero uses git am, which

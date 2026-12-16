@@ -98,18 +98,19 @@ export SUMMIT_ANDROID_VERSION_NAME="0.1.0.git$(TZ=UTC git -C "$ROOT" log -1 --fo
 export SUMMIT_ANDROID_VERSION_CODE="$(( $(git -C "$ROOT" log -1 --format=%ct) / 60 ))"
 echo "== version $SUMMIT_ANDROID_VERSION_NAME ($SUMMIT_ANDROID_VERSION_CODE)"
 (cd "$ROOT/android" && ./gradlew --no-daemon -q -Psummit.universalApk=true \
-    :app:assembleDebug :app:assembleRelease :app:bundleRelease)
+    :app:assembleDebug :app:assembleSideload :app:bundleRelease)
 cp "$ROOT/android/app/build/outputs/bundle/release/app-release.aab" "$OUT/summit-release-unsigned.aab"
 
 for abi in "${ABIS[@]}"; do
     case "$abi" in arm64) apkabi=arm64-v8a ;; *) apkabi=$abi ;; esac
     cp "$ROOT/android/app/build/outputs/apk/debug/app-$apkabi-debug.apk" "$OUT/summit-$apkabi-debug.apk"
-    cp "$ROOT/android/app/build/outputs/apk/release/app-$apkabi-release-unsigned.apk" "$OUT/summit-$apkabi-release-unsigned.apk"
-    python3 "$ROOT/tools/android/check-hardening.py" "$OUT/summit-$apkabi-release-unsigned.apk" "$apkabi"
+    cp "$ROOT/android/app/build/outputs/apk/sideload/app-$apkabi-sideload-unsigned.apk" "$OUT/summit-$apkabi-release-unsigned.apk"
+    python3 "$ROOT/tools/android/check-hardening.py" "$OUT/summit-$apkabi-release-unsigned.apk" "$apkabi" \
+        --play-bundle "$OUT/summit-release-unsigned.aab"
 done
 # Every ABI in one APK (the download page's): only when all of them were built.
 if [ ${#ABIS[@]} -ge 2 ]; then
-    cp "$ROOT/android/app/build/outputs/apk/release/app-universal-release-unsigned.apk" "$OUT/summit-universal-release-unsigned.apk"
+    cp "$ROOT/android/app/build/outputs/apk/sideload/app-universal-sideload-unsigned.apk" "$OUT/summit-universal-release-unsigned.apk"
 fi
 {
     echo "version $SUMMIT_ANDROID_VERSION_NAME ($SUMMIT_ANDROID_VERSION_CODE)"

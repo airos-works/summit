@@ -25,7 +25,7 @@ MODULES = {"libWPEInjectedBundle.so", "libgioopenssl.so", "libgstcoreelements.so
            "libgstplayback.so", "libgstandroidmedia.so"}
 
 
-def check_manifest(apk):
+def check_manifest(apk, play_bundle=None):
     analyzer = Path(os.environ["ANDROID_HOME"]) / "cmdline-tools/latest/bin/apkanalyzer"
     manifest = ET.fromstring(subprocess.check_output([analyzer, "manifest", "print", apk]))
     app = manifest.find("application")
@@ -36,8 +36,28 @@ def check_manifest(apk):
         yield "missing asynchronous memory tagging"
     if app.get(ANDROID + "debuggable") == "true":
         yield "debuggable release"
+    if app.get(ANDROID + "testOnly") == "true":
+        yield "test-only APK cannot be installed by the Android package installer"
     if any(p.get(ANDROID + "shell") == "true" for p in app.findall("profileable")):
         yield "shell profiling enabled"
+    if play_bundle:
+        permission = "android.permission.REQUEST_INSTALL_PACKAGES"
+        receiver = "works.airos.summit.browser.UpdateResult"
+        if not any(p.get(ANDROID + "name") == permission for p in manifest.findall("uses-permission")):
+            yield "side-loaded APK missing install permission"
+        callbacks = [r for r in app.findall("receiver") if r.get(ANDROID + "name") == receiver]
+        if len(callbacks) != 1 or callbacks[0].get(ANDROID + "exported") != "false":
+            yield "side-loaded APK must have one private update receiver"
+        # AAB manifests are protobufs with UTF-8 string fields. Check the
+        # merged manifests, including any permissions pulled in by libraries.
+        with zipfile.ZipFile(play_bundle) as bundle:
+            manifests = [path for path in bundle.namelist() if path.endswith("/manifest/AndroidManifest.xml")]
+            if "base/manifest/AndroidManifest.xml" not in manifests:
+                yield "Play bundle missing its base manifest"
+            for name in manifests:
+                data = bundle.read(name)
+                if permission.encode() in data or receiver.encode() in data:
+                    yield f"Play bundle contains a side-load installer declaration in {name}"
 
 
 def check_library(path, arm64):
@@ -69,9 +89,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
     parser.add_argument("abi", choices=("arm64-v8a", "x86_64"))
+    parser.add_argument("--play-bundle", type=Path, help="check the installer declarations against the Play bundle")
     args = parser.parse_args()
     os.environ["LC_ALL"] = "C"
-    errors = list(check_manifest(args.apk))
+    errors = list(check_manifest(args.apk, args.play_bundle))
     required = {f"lib/{args.abi}/{name}" for name in BRANCH_PROTECTED | FORTIFIED | MODULES | {"libZ.so", "libsummit_rclone.so"}}
     with zipfile.ZipFile(args.apk) as apk, tempfile.TemporaryDirectory() as directory:
         for name in sorted(required.difference(apk.namelist())):

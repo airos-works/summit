@@ -955,9 +955,9 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
       val updates = browser.updateCheck
       when {
         updates.downloading -> SheetAction("Cancel Summit update download") { updates.cancelDownload(); onDismiss() }
-        updates.savedVersion == offer.version -> SheetAction("Show Summit update in Downloads") { browser.downloads.showAll(); onDismiss() }
-        else -> SheetAction("Download Summit ${offer.version}") {
-          updates.download(offer, browser.downloads)
+        updates.ready -> SheetAction("Install Summit ${offer.version}") { updates.install(); onDismiss() }
+        else -> SheetAction("Update Summit to ${offer.version}") {
+          updates.download(offer)
           onDismiss()
         }
       }

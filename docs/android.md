@@ -233,7 +233,7 @@ from an upload-key APK still takes side-load-signed ones: that is the
 lineage.) To put a local build over a side-loaded install, sign it with the
 side-load key:
 
-- **Recommended:** `tools/android/sideload-sign.sh app-arm64-v8a-release-unsigned.apk`
+- **Recommended:** `tools/android/sideload-sign.sh app-arm64-v8a-sideload-unsigned.apk`
   from any machine with ssh and sudo on airos-summit. The APK goes to the
   server, `ci-sign.sh sideload` signs it there as `ghrunner` (the key and
   lineage never leave `/data2/signing`; the same checks as CI), and
@@ -269,7 +269,7 @@ Gradle). After changing a dependency or plugin version, regenerate the file
 where the Android build runs (the SDK on .97) and review the diff:
 
     cd android && ./gradlew --write-verification-metadata sha256 \
-        :app:assembleRelease :app:bundleRelease :app:assembleDebug
+        :app:assembleSideload :app:bundleRelease :app:assembleDebug
 
 (A full build: tasks that do not run do not resolve their dependencies.)
 
@@ -292,8 +292,13 @@ store cannot update each other.
 
 ### Release builds
 
-`./gradlew :app:assembleRelease` makes `app-<abi>-release-unsigned.apk` (R8,
-not debuggable). For tests, sign it with the debug key so that it replaces a
+`./gradlew :app:assembleSideload` makes `app-<abi>-sideload-unsigned.apk`
+with release optimization and Android's install permission. CI signs and
+publishes these APKs under the existing release names. The Play bundle
+comes from `:app:bundleRelease`. The `release` and `debug` variants omit
+the install permission and the installer callback.
+
+For tests, sign the APK with the debug key so that it replaces a
 debug install: `zipalign -p 4` then `apksigner sign --ks ~/.android/debug.keystore
 --ks-pass pass:android`. Measure CPU, battery and speed with release builds: a
 debug APK runs the Compose UI largely in ART's interpreter (a browsing session
@@ -752,12 +757,14 @@ profile format matches the compiler's.
   Play installs and local builds (version code 1) skip the check.
   Summit verifies the release signature on `SHA256SUMS`, selects the APK
   for the running ABI and compares its UTC commit minute to the installed
-  version code. If there is a newer build, choose **Download Summit** in
+  version code. If there is a newer build, choose **Update Summit** in
   the page menu. The same menu lets you cancel. Summit checks the file's
   SHA-256, package name, version and side-load signing certificate before
-  saving it to Downloads. Use **Show Summit update in Downloads** to open
-  Android's Downloads and tap the APK to install it. Summit does not request
-  `REQUEST_INSTALL_PACKAGES`.
+  handing a private copy to Android's package installer. Android asks for
+  confirmation on every update. On first use, Android may also ask you to
+  allow Summit to install apps. If you leave Summit while it downloads the
+  update, return to the menu and choose **Install Summit**.
+  Only the `sideload` variant declares `REQUEST_INSTALL_PACKAGES`.
 
 ### Tabs and memory
 

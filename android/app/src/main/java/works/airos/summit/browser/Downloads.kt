@@ -195,9 +195,6 @@ class Downloads(private val context: Context) {
   fun mimeTypeOf(file: File) =
     java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
 
-  internal fun saveUpdate(file: File, name: String) =
-    publishUri(file, name, "application/vnd.android.package-archive") != null
-
   private fun publishUri(file: File, name: String, mimeType: String, from: String? = null, referrer: String? = null): android.net.Uri? = runCatching {
     val values = ContentValues().apply {
       if (from != null && from.startsWith("http")) put(MediaStore.Downloads.DOWNLOAD_URI, from)

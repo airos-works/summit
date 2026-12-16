@@ -38,6 +38,12 @@ android {
       isMinifyEnabled = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
+    // Only the downloadable APKs can ask Android to install a verified update.
+    // The Play bundle stays on release, with no install permission.
+    create("sideload") {
+      initWith(getByName("release"))
+      matchingFallbacks += "release"
+    }
   }
 
   compileOptions {

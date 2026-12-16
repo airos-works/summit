@@ -9,7 +9,7 @@
 # there as the key store's owner (ghrunner, through sudo) with the side-load
 # key and its lineage, exactly as CI does, and the signed APK comes back
 # (default OUT: APP-sideload.apk). Needs ssh to the server with sudo.
-# APP.apk: a release build (assembleRelease's -unsigned.apk, or one signed
+# APP.apk: a release build (assembleSideload's -unsigned.apk, or one signed
 # with another key: its signature is replaced).
 set -euo pipefail
 IN="${1:?usage: tools/android/sideload-sign.sh APP.apk [OUT.apk]}"

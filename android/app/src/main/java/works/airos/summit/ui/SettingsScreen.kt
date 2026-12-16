@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import works.airos.summit.browser.AndroidSettings
 import works.airos.summit.browser.Browser
-import works.airos.summit.BuildConfig
 import works.airos.summit.browser.UpdateCheck
 import works.airos.summit.browser.UserCertificates
 import works.airos.summit.core.SummitCore
@@ -593,7 +592,7 @@ private fun SecuritySettings(browser: Browser) {
   if (screenLock) PrivateLockDelaySetting()
   AndroidToggle("Allow screenshots of private tabs", AndroidSettings.PRIVATE_SCREENSHOTS,
     "Off: private tabs cannot be captured and are blank in Recents.")
-  if (BuildConfig.VERSION_CODE > 1 && !UpdateCheck.fromPlay(context)) {
+  if (UpdateCheck.supported(context)) {
     AndroidToggle("Check for updates", AndroidSettings.CHECK_FOR_UPDATES,
       "Once a day Summit checks the signed release on GitHub and offers newer builds in the menu.", default = true,
       onChange = {
