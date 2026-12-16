@@ -29,6 +29,7 @@
 #include <cstring>
 #include <poll.h>
 #include <unistd.h>
+#include <utility>
 
 // Each view shows its buffers on a layer of its own, made with its first frame in a toplevel with a window, under the
 // root of that toplevel. So each buffer is released by the layer that showed it. The view keeps its layer and its last
@@ -59,6 +60,44 @@ G_DEFINE_FINAL_TYPE(WPEViewAndroid, wpe_view_android, WPE_TYPE_VIEW)
 namespace {
 
 constexpr const char* presentationCopy = "summit-presentation-copy";
+
+// An isolated renderer paints into shared memory. SurfaceFlinger reads
+// our copy, so its fence stays here when WebKit releases the SHM buffer.
+// The next draw into this slot can be several refreshes later (#477).
+struct PresentationCopy {
+    AHardwareBuffer* buffer;
+    int releaseFence {-1};
+    bool submitted {false};
+
+    explicit PresentationCopy(AHardwareBuffer* buffer)
+        : buffer(buffer)
+    {
+    }
+    ~PresentationCopy()
+    {
+        if (releaseFence != -1)
+            close(releaseFence);
+        AHardwareBuffer_release(buffer);
+    }
+    PresentationCopy(const PresentationCopy&) = delete;
+    PresentationCopy& operator=(const PresentationCopy&) = delete;
+
+    bool ready()
+    {
+        if (releaseFence == -1)
+            return true;
+        pollfd fd { releaseFence, POLLIN, 0 };
+        if (poll(&fd, 1, 0) != 1 || fd.revents != POLLIN)
+            return false;
+        close(std::exchange(releaseFence, -1));
+        return true;
+    }
+};
+
+static PresentationCopy* softwareCopy(WPEBuffer* buffer)
+{
+    return static_cast<PresentationCopy*>(g_object_get_data(G_OBJECT(buffer), presentationCopy));
+}
 
 // The callbacks of a transaction hold the view weakly: the view owns the layer that the transaction holds until it
 // completes, and a view that WebKit let go has nobody to tell anymore.
@@ -179,18 +218,13 @@ static void wpeViewAndroidOnTransactionCompleted(void* context, ASurfaceTransact
         nullptr, G_PRIORITY_DEFAULT,
         +[](gpointer userData) -> gboolean {
             auto* data = static_cast<BufferReleasedCallbackData*>(userData);
-            if (data->releaseFence != -1) {
-                if (WPE_IS_BUFFER_SHM(data->buffer)) {
-                    // The fence belongs to our presentation copy. If still in
-                    // use, retire it without blocking the Android UI thread.
-                    pollfd fd { data->releaseFence, POLLIN, 0 };
-                    if (poll(&fd, 1, 0) != 1 || fd.revents != POLLIN)
-                        g_object_set_data(G_OBJECT(data->buffer), presentationCopy, nullptr);
-                } else {
-                    wpe_buffer_set_release_fence(data->buffer, data->releaseFence);
-                    data->releaseFence = -1;
+            if (WPE_IS_BUFFER_SHM(data->buffer)) {
+                if (auto* copy = softwareCopy(data->buffer); copy && copy->submitted) {
+                    copy->releaseFence = std::exchange(data->releaseFence, -1);
+                    copy->submitted = false;
                 }
-            }
+            } else if (data->releaseFence != -1)
+                wpe_buffer_set_release_fence(data->buffer, std::exchange(data->releaseFence, -1));
             g_autoptr(GObject) view = static_cast<GObject*>(g_weak_ref_get(&data->view));
             if (view)
                 wpe_view_buffer_released(WPE_VIEW(view), data->buffer);
@@ -406,8 +440,17 @@ static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image)
     desc.layers = 1;
     desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
     desc.usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
-    auto* target = static_cast<AHardwareBuffer*>(g_object_get_data(G_OBJECT(buffer), presentationCopy));
-    bool reused = target;
+    auto* copy = softwareCopy(buffer);
+    if (copy && copy->submitted)
+        return nullptr;
+    // Poll only at reuse. If the display still owns the pixels or the
+    // fence failed, retire the copy without waiting on the UI thread.
+    if (copy && !copy->ready()) {
+        g_object_set_data(G_OBJECT(buffer), presentationCopy, nullptr);
+        copy = nullptr;
+    }
+    auto* target = copy ? copy->buffer : nullptr;
+    bool reused = copy;
     if (!target) {
         desc.usage |= AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
         if (AHardwareBuffer_allocate(&desc, &target)) {
@@ -415,8 +458,9 @@ static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image)
             if (AHardwareBuffer_allocate(&desc, &target))
                 return nullptr;
         }
-        g_object_set_data_full(G_OBJECT(buffer), presentationCopy, target, [](gpointer value) {
-            AHardwareBuffer_release(static_cast<AHardwareBuffer*>(value));
+        copy = new PresentationCopy(target);
+        g_object_set_data_full(G_OBJECT(buffer), presentationCopy, copy, [](gpointer value) {
+            delete static_cast<PresentationCopy*>(value);
         });
     }
     AHardwareBuffer_describe(target, &desc);
@@ -450,6 +494,7 @@ static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image)
         g_object_set_data(G_OBJECT(buffer), presentationCopy, nullptr);
         return nullptr;
     }
+    copy->submitted = true;
     if (start)
         Logging::logDebug("frame: software %dx%d %s lock %" G_GINT64_FORMAT " copy %" G_GINT64_FORMAT " unlock %" G_GINT64_FORMAT " us",
             w, h, reused ? "cached" : "new", locked - start, copied - locked, g_get_monotonic_time() - copied);

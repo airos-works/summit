@@ -1024,10 +1024,13 @@ use the app UID.
   denies new programs, tracing and several kernel interfaces. The Linux
   host test `summit_renderer_sandbox` exercises existing and new threads.
 - WebGL runs in the GPU process. The renderer paints in software. The
-  app copies shared frames into Android hardware buffers, waiting for
-  release before reuse. `SUMMIT_TRACE_FRAMES=1` records buffer lock, copy
-  and unlock times. Never treat a successful WebGL readback as proof the
-  frame reached the screen.
+  app copies shared frames into Android hardware buffers. The display
+  reads that copy, so its release fence stays with the copy when the
+  renderer gets the shared buffer back. The app polls the fence at
+  the next draw into that slot. A busy or failed fence retires the
+  copy without stalling input. `SUMMIT_TRACE_FRAMES=1` records buffer
+  lock, copy and unlock times. Check the screen too, since a WebGL
+  readback only sees the contents of the canvas.
 - The GPU process plays media files and sends the latest decoded frame
   through a read-only bitmap. Only one frame can be in flight. Live
   streams and Media Source Extensions keep their GStreamer graphs in the
@@ -1058,10 +1061,21 @@ ffmpeg -f lavfi -i testsrc2=s=320x180:r=24 -f lavfi -i anullsrc=r=48000:cl=stere
   -movflags frag_keyframe+empty_moov+default_base_moof av.mp4
 ```
 
-Isolation remains opt-in. Check real camera and microphone use and
-measure scrolling, video, WebGL and power consumption on phones before
-making it the default. The additional full-screen copy costs frame
-time on the software emulator.
+On the POCO C95 Pro (Android 16, ARM64 debug build, 16 December 2026)
+we traced the [cube probe](webgl.md#android-poco-c95-pro) followed by
+`tools/bench/pages/scroll.html?frames=300&idleFrames=60`. Checking the
+fence at completion had discarded almost every copy. We saw 542 new
+allocations in 544 frames. Checking at reuse needed four allocations
+in each of two runs, with 432 and 438 reuses. In the same 720 × 1486
+view the median allocation and lock time fell from 2.56 ms to 0.12 ms.
+The pixel copy still took about 1.5 ms. Scrolling went from 46.77 fps
+to 49.12 and 49.51 fps, with 58.2 fps in the ordinary renderer.
+
+The phone passed the 18 stream checks and all 11 playback checks
+above. The WebGL 2 context recovered after each of two GPU service exits.
+Isolation remains opt-in. Software painting still costs time, especially
+on WebGL pages. Check physical camera and microphone use, sustained
+video playback and power consumption before making it the default.
 
 ## Automated tests (WebDriver)
 
