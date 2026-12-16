@@ -1,0 +1,158 @@
+"""Offline checks for the list job. No signing key or network required."""
+import json
+import pathlib
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import mirror
+
+
+class MirrorTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = pathlib.Path(temp.name)
+        self.previous = self.root / 'previous'
+        self.previous.mkdir()
+        self.sources = [dict(name='easylist', urls=['https://example.org/list'], limit=128,
+                             licence='CC BY-SA 3.0', homepage='https://example.org/')]
+        self.body = b'valid filter list'
+        self.commands = []
+        self.release = dict(apiUrl='https://api.github.com/fixture', isDraft=False, isPrerelease=True)
+        self.assets = b''
+        for mock in (patch.object(mirror, 'run', self.run_command), patch.object(mirror.time, 'time', return_value=200)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def run_command(self, *command, **options):
+        self.commands.append(command)
+        output = b''
+        if command == ('checker',):
+            output = json.dumps(self.sources).encode()
+        elif command[0] == 'curl':
+            if command[-1].endswith('unavailable'):
+                raise subprocess.CalledProcessError(22, command)
+            command[command.index('--output') + 1].write_bytes(self.body)
+        elif command[:2] == ('checker', 'easylist') and self.body.startswith(b'invalid'):
+            raise subprocess.CalledProcessError(1, command)
+        elif command[0] == 'checker' and command[1] in ('--verify', '--verify-previous'):
+            if command[3].read_text() != 'test':
+                raise subprocess.CalledProcessError(1, command)
+        elif command[:2] == ('minisign', '-S'):
+            command[command.index('-x') + 1].write_text('test')
+        elif command[:3] == ('gh', 'release', 'view'):
+            output = json.dumps(self.release).encode()
+        elif command[:2] == ('gh', 'api'):
+            output = self.assets
+        return subprocess.CompletedProcess(command, 0, stdout=output)
+
+    def refresh(self):
+        self.keep = mirror.refresh('checker', self.root, self.previous)
+        return json.loads((self.root / 'lists.json').read_text())['lists'][0]
+
+    def test_preserve_last_good(self):
+        old = dict(name='easylist', file='list-easylist-1234567890123456', size=100, expires=604900, fetched=100)
+        (self.previous / 'lists.json').write_text(json.dumps(dict(issued=100, lists=[old])))
+        (self.previous / 'lists.json.minisig').write_text('test')
+        for body in (b'short', b'invalid' * 15, b'large' * 30, b''):
+            self.body = body
+            self.assertEqual(self.refresh(), old)
+            self.assertEqual(self.keep, {old['file']})
+            self.assertFalse(list(self.root.glob('list-*')))
+        self.assertEqual(self.commands[1][:2], ('checker', '--verify-previous'))
+
+    def test_previous_requires_valid_signature(self):
+        (self.previous / 'lists.json').write_text('{}')
+        (self.previous / 'lists.json.minisig').write_text('wrong')
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.refresh()
+        self.assertFalse(any(cmd[0] == 'curl' for cmd in self.commands))
+
+    def test_reject_bad_first_copy(self):
+        self.body = b'invalid'
+        with self.assertRaises(RuntimeError):
+            self.refresh()
+        self.assertFalse((self.root / 'lists.json').exists())
+
+    def test_fallback_publisher(self):
+        self.sources[0]['urls'].insert(0, 'https://example.org/unavailable')
+        self.assertEqual(self.refresh()['url'], 'https://example.org/list')
+
+    def test_unreviewed_is_digest_only(self):
+        self.sources[0]['name'] = 'another-list'
+        entry = self.refresh()
+        self.assertEqual(entry['file'], '')
+        self.assertEqual(len(entry['sha256']), 64)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['lists.json', 'notes.md', 'previous'])
+
+    def test_publisher_lifetime_can_be_shorter_than_mirror_interval(self):
+        self.sources[0]['name'] = 'safe-phishing'
+        self.body = b'# Expires: 4 hours\n# Generated: 1970-01-01T00:01:00Z\n'
+        entry = self.refresh()
+        self.assertEqual(entry['publisherRefresh'], 60 + 4 * 3600)
+        self.assertEqual(entry['expires'], 200 + 7 * 86400)
+        self.body = b'! Updated: 1969-12-31T12:00:00Z\n! Expires: 12 hours (update frequency)\n'
+        with self.assertRaises(RuntimeError):
+            self.refresh()
+
+    def test_empty_release_needs_draft(self):
+        with self.assertRaises(RuntimeError):
+            mirror.previous_release(self.previous)
+        self.release['isDraft'] = True
+        self.assertEqual(mirror.previous_release(self.previous), {})
+        self.assets = b'lists.json\tsha256:abc\n'
+        with self.assertRaises(RuntimeError):
+            mirror.previous_release(self.previous)
+
+    def prepare(self):
+        entry = self.refresh()
+        self.assertEqual(entry['expires'], 200 + 7 * 86400)
+        self.assertFalse(any(cmd[0] == 'gh' for cmd in self.commands))
+        (self.root / 'LIST-LICENCES.txt').write_text('notices')
+        mirror.sign('checker', self.root)
+        return entry
+
+    def test_publication_order(self):
+        entry = self.prepare()
+        mirror.publish('checker', self.root, {}, self.keep)
+        uploads = [cmd[-1].name for cmd in self.commands if cmd[:3] == ('gh', 'release', 'upload')]
+        self.assertEqual(uploads, [entry['file'], 'LIST-LICENCES.txt', 'lists.json.minisig', 'lists.json'])
+        self.assertIn('summit lists 1970-01-01', next(cmd for cmd in self.commands if cmd[0] == 'minisign'))
+
+    def test_changed_local_bytes_stop_publication(self):
+        entry = self.prepare()
+        (self.root / entry['file']).write_bytes(b'changed')
+        with self.assertRaises(RuntimeError):
+            mirror.publish('checker', self.root, {}, self.keep)
+        self.assertFalse(any(cmd[0] == 'gh' for cmd in self.commands))
+
+    def test_restore_previous_manifest_on_interrupted_upload(self):
+        self.prepare()
+        old = self.previous / 'lists.json'
+        signature = self.previous / 'lists.json.minisig'
+        old.write_text('previous')
+        signature.write_text('test')
+
+        def fail_once(*cmd, **options):
+            if cmd[:3] == ('gh', 'release', 'upload') and cmd[-1] == self.root / 'lists.json':
+                raise subprocess.CalledProcessError(1, cmd)
+            return self.run_command(*cmd, **options)
+
+        with patch.object(mirror, 'run', fail_once), self.assertRaises(subprocess.CalledProcessError):
+            mirror.publish('checker', self.root, {}, self.keep)
+        self.assertEqual([cmd[-1] for cmd in self.commands[-2:]], [signature, old])
+
+    def test_keep_live_and_previous_assets_only(self):
+        entry = self.prepare()
+        old, older = 'list-easylist-1234567890123456', 'list-easylist-9876543210123456'
+        assets = {entry['file']: 'sha256:' + entry['sha256'], old: 'x', older: 'y', 'other': 'z'}
+        mirror.publish('checker', self.root, assets, {old})
+        deleted = [cmd[4] for cmd in self.commands if cmd[:3] == ('gh', 'release', 'delete-asset')]
+        self.assertEqual(deleted, [older])
+        self.assertFalse(any(self.root / entry['file'] in cmd for cmd in self.commands))
+
+
+if __name__ == '__main__':
+    unittest.main()

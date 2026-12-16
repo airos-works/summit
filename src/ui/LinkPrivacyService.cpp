@@ -1,3 +1,4 @@
+#include "core/ListsManifest.h"
 #include "LinkPrivacyService.h"
 #include "SafeBrowsingService.h"
 #include "core/PrivacyStats.h"
@@ -262,9 +263,14 @@ void LinkPrivacyService::Load()
 bool LinkPrivacyService::Update(std::string& error)
 {
     bool any = false;
+    summit::ListMirror mirror(fDirectory);
     for (const auto& list : kLists) {
         const auto path = fDirectory / list.file;
-        const auto download = DownloadBlockList(std::string(kListBase) + list.file, "", "", false, fStopping, error);
+        BlockListDownload download;
+        if (!mirror.Try(list.file, download, [&](const auto& address, auto& reason) {
+                return DownloadBlockList(address, "", "", false, fStopping, reason);
+            }, error))
+            download = DownloadBlockList(std::string(kListBase) + list.file, "", "", false, fStopping, error);
         if (!error.empty() || download.status != 200) {
             if (error.empty()) error = "HTTP " + std::to_string(download.status);
             return false;

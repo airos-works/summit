@@ -1,3 +1,4 @@
+#include "core/ListsManifest.h"
 #include "SafeBrowsingService.h"
 #include "core/BuildTarget.h"
 #include <WebKit/WebKitView.h>
@@ -320,6 +321,7 @@ void SafeBrowsingService::LoadSettings()
             if (saved == feeds->end() || !saved->is_object() || saved->value("url", std::string()) != feed.urls.front()) continue;
             feed.etag = saved->value("etag", std::string());
             feed.lastModified = saved->value("lastModified", std::string());
+            feed.verifiedDigest = saved->value("verifiedDigest", std::string());
             feed.updated = saved->value("updated", int64(0));
         }
     }
@@ -330,7 +332,7 @@ void SafeBrowsingService::SaveSettings()
     json feeds = json::object();
     for (const auto& feed : fFeeds)
         feeds[feed.name] = { {"url", feed.urls.front()}, {"etag", feed.etag}, {"lastModified", feed.lastModified},
-            {"updated", feed.updated} };
+            {"verifiedDigest", feed.verifiedDigest}, {"updated", feed.updated} };
     const json settings = { {"enabled", fEnabled.load()}, {"lastUpdate", fLastUpdate}, {"lastError", fLastError}, {"feeds", feeds} };
     const auto path = fDirectory / "settings.json";
     {
@@ -348,9 +350,15 @@ bool SafeBrowsingService::UpdateFeed(Feed& feed, std::string& error)
     // Without the file, nothing to be conditional on.
     const bool have = std::filesystem::exists(path);
     std::string reasons;
+    summit::ListMirror mirror(fDirectory);
     for (const auto& url : feed.urls) {
         std::string failure;
-        const auto download = Fetch(url, have ? feed.etag : "", have ? feed.lastModified : "", feed.custom, fStopping, failure);
+        std::string digest = have && fDatabase.Count(feed.threat) ? feed.verifiedDigest : "";
+        Download download;
+        if (feed.custom || !mirror.Try(std::string("safe-") + feed.name, download, [&](const auto& address, auto& reason) {
+                return Fetch(address, "", "", false, fStopping, reason);
+            }, failure, url, { {}, &digest }))
+            download = Fetch(url, have ? feed.etag : "", have ? feed.lastModified : "", feed.custom, fStopping, failure);
         if (fStopping) return false;
         if (failure.empty() && download.status == 304) {
             std::fprintf(stderr, "Summit: safe browsing %s list unchanged\n", feed.name);
@@ -374,6 +382,7 @@ bool SafeBrowsingService::UpdateFeed(Feed& feed, std::string& error)
         // Only the first address's validators mean anything to it.
         feed.etag = url == feed.urls.front() ? download.etag : "";
         feed.lastModified = url == feed.urls.front() ? download.lastModified : "";
+        feed.verifiedDigest = std::move(digest);
         feed.updated = Now();
         return true;
     }

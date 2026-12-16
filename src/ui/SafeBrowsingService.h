@@ -78,7 +78,7 @@ private:
         const char* name;
         std::vector<std::string> urls;
         bool custom = false;
-        std::string etag, lastModified;
+        std::string etag {}, lastModified {}, verifiedDigest {};
         int64 updated = 0;
     };
     SafeBrowsingService() = default;

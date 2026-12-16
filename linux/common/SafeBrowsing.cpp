@@ -1,3 +1,4 @@
+#include "core/ListsManifest.h"
 #include "SafeBrowsing.h"
 
 #include "Protections.h"
@@ -205,6 +206,7 @@ void SafeBrowsing::loadSettings()
                 continue;
             feed.etag = saved->value("etag", std::string());
             feed.lastModified = saved->value("lastModified", std::string());
+            feed.verifiedDigest = saved->value("verifiedDigest", std::string());
             feed.updated = saved->value("updated", int64_t(0));
         }
     }
@@ -214,7 +216,8 @@ void SafeBrowsing::saveSettings()
 {
     json feeds = json::object();
     for (const auto& feed : fFeeds)
-        feeds[feed.name] = { { "url", feed.urls.front() }, { "etag", feed.etag }, { "lastModified", feed.lastModified }, { "updated", feed.updated } };
+        feeds[feed.name] = { { "url", feed.urls.front() }, { "etag", feed.etag }, { "lastModified", feed.lastModified },
+            { "verifiedDigest", feed.verifiedDigest }, { "updated", feed.updated } };
     const json settings = { { "enabled", fEnabled.load() }, { "lastUpdate", fLastUpdate }, { "lastError", fLastError }, { "feeds", feeds } };
     const auto path = fDirectory / "settings.json";
     {
@@ -233,9 +236,15 @@ bool SafeBrowsing::updateFeed(Feed& feed, std::string& error)
     // Without the file, nothing to be conditional on.
     const bool have = std::filesystem::exists(path);
     std::string reasons;
+    summit::ListMirror mirror(fDirectory);
     for (const auto& url : feed.urls) {
         std::string failure;
-        const auto download = DownloadBlockList(url, have ? feed.etag : "", have ? feed.lastModified : "", feed.custom, fStopping, failure);
+        std::string digest = have && fDatabase.Count(feed.threat) ? feed.verifiedDigest : "";
+        summit::ContentBlockerPlatform::Download download;
+        if (feed.custom || !mirror.Try(std::string("safe-") + feed.name, download, [&](const auto& address, auto& reason) {
+                return DownloadBlockList(address, "", "", false, fStopping, reason);
+            }, failure, url, { {}, &digest }))
+            download = DownloadBlockList(url, have ? feed.etag : "", have ? feed.lastModified : "", feed.custom, fStopping, failure);
         if (fStopping)
             return false;
         if (failure.empty() && download.status == 304) {
@@ -262,6 +271,7 @@ bool SafeBrowsing::updateFeed(Feed& feed, std::string& error)
         // Only the first address's validators mean anything to it.
         feed.etag = url == feed.urls.front() ? download.etag : "";
         feed.lastModified = url == feed.urls.front() ? download.lastModified : "";
+        feed.verifiedDigest = std::move(digest);
         feed.updated = Now();
         return true;
     }

@@ -10,7 +10,7 @@ set(root "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(core "${root}/src/core")
 set(sources CloudSync SyncPanel SyncRecords SyncTransport SyncVault SavedDetails LocalSignIns AutoFill FormHistory ExtensionPrivacy
     Address BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText
-    Favicon HistoryVisits InternalPages LinkPrivacy NetworkSettings PrivacyStats Profile ProfileWriter Protocol
+    Favicon HistoryVisits InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     ReadingList ReleaseSignature Suggest Tor UpdateCheck UserAgent Zoom)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")

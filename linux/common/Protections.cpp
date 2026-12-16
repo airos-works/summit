@@ -1,4 +1,5 @@
 #include "Protections.h"
+#include "core/ListsManifest.h"
 
 #include "Browser.h"
 
@@ -389,8 +390,13 @@ void Protections::updateLinkLists()
         static const std::atomic<bool> never { false };
         std::string error;
         std::vector<std::pair<std::string, std::string>> lists;
+        summit::ListMirror mirror(directory);
         for (const char* name : kLinkLists) {
-            auto download = PlatformLinux::FetchList(std::string(kLinkListBase) + name, { }, { }, false, never, error);
+            summit::ContentBlockerPlatform::Download download;
+            if (!mirror.Try(name, download, [](const auto& url, auto& reason) {
+                    return PlatformLinux::FetchList(url, { }, { }, false, never, reason);
+                }, error))
+                download = PlatformLinux::FetchList(std::string(kLinkListBase) + name, { }, { }, false, never, error);
             if (error.empty() && download.status != 200)
                 error = "HTTP " + std::to_string(download.status);
             summit::linkprivacy::Rules probe;

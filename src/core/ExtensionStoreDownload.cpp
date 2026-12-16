@@ -1,3 +1,5 @@
+#include "core/ExtensionBlocklist.h"
+#include "core/ListsManifest.h"
 #include "core/ExtensionStoreDownload.h"
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
@@ -191,6 +193,26 @@ bool ResolveFirefoxStoreItem(const ExtensionStoreItem& item, std::string& identi
         error = exception.what();
         return false;
     }
+}
+
+bool FetchExtensionBlocklist(const std::filesystem::path& root, const std::atomic<bool>& cancelled,
+    std::string& text, std::string& error)
+{
+    const auto url = ExtensionBlocklistURL();
+    if (url == kExtensionBlocklistURL) {
+        ListMirror mirror(root);
+        auto body = mirror.Get("extensions", [&](const auto& address) -> std::optional<std::string> {
+            std::string result, reason;
+            if (!FetchStoreText(address, 8u << 20, cancelled, result, reason)) return {};
+            return result;
+        }, std::time(nullptr), error, url);
+        if (body) {
+            text = std::move(*body);
+            return true;
+        }
+        if (!error.empty()) return false;
+    }
+    return FetchStoreText(url, 8u << 20, cancelled, text, error);
 }
 
 bool FetchStoreText(const std::string& url, size_t limit, const std::atomic<bool>& cancelled, std::string& text,

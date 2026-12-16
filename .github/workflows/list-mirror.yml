@@ -1,0 +1,28 @@
+name: Signed runtime lists
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+concurrency: summit-list-mirror
+jobs:
+  mirror:
+    # Publication can be suspended independently of software releases.
+    if: github.repository == 'airos-works/summit' && github.ref == 'refs/heads/main' && vars.SUMMIT_LIST_MIRROR == 'enabled'
+    runs-on: [self-hosted, airos-summit]
+    permissions:
+      contents: write
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build and test the browser's list parsers
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/list-check" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/list-check" --target summit_list_check summit_lists_tests -j4
+          "$RUNNER_TEMP/list-check/summit_lists_tests"
+          python3 -B tools/lists/test_mirror.py
+      - name: Refresh and sign the runtime lists
+        run: python3 -B tools/lists/mirror.py "$RUNNER_TEMP/list-check/summit_list_check" --publish
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,4 +1,5 @@
 #include "core/ContentBlockerService.h"
+#include "core/ListsManifest.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
@@ -1080,6 +1081,7 @@ void ContentBlockerService::PageLoadStarted()
 
 bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
 {
+    ListMirror mirror(fDirectory);
     std::vector<FilterList> lists;
     std::map<std::string, Source> sources;
     {
@@ -1097,14 +1099,19 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
         const bool have = ReadFile(path, current) && contentblocker::LooksLikeFilterList(current, !list.bundled);
         if (!have) current.clear();
         const auto info = have ? contentblocker::ParseListInfo(current) : contentblocker::ListInfo();
-        const bool due = !have ? !list.bundled || all || Now() >= source.updated + Expiry(source.expires) : all || Now() >= source.updated + Expiry(source.expires);
-        // Differential update first (uBlock Origin's lists and its copies
-        // of EasyList): the patch its Diff-Path names exists once the list
-        // changed; a missing patch means it did not.
-        if (have && !info.diffPath.empty() && !list.urls.empty()) {
+        bool due = (!have && !list.bundled) || all || Now() >= source.updated + Expiry(source.expires);
+        // Keep the publisher's shorter check interval for lists offering
+        // differential updates. For signed lists compare the local bytes to
+        // the signed digest and fetch changes in full. Only custom
+        // subscriptions can apply an unsigned patch.
+        const bool custom = list.category == Category::Custom;
+        if (have && !info.diffPath.empty()) {
             const int64_t diffExpires = std::max<int64_t>(info.diffExpires, kShortestDiffExpiry);
             const int64_t patchTime = contentblocker::DiffPatchTime(info.diffPath, diffExpires);
-            if (all || (patchTime && Now() >= patchTime && Now() >= source.updated + kShortestDiffExpiry) || due) {
+            const bool patchDue = patchTime && Now() >= patchTime && Now() >= source.updated + kShortestDiffExpiry;
+            if (!custom)
+                due = due || patchDue;
+            else if (patchDue || due) {
                 std::string text = current;
                 contentblocker::ListInfo next = info;
                 bool patched = false;
@@ -1154,10 +1161,19 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
             std::string failure;
             const bool first = url == list.urls.front();
             const bool plainHTTP = url.rfind("http://", 0) == 0;
-            const auto download = fPlatform->Fetch(url, have && first ? source.etag : "", have && first ? source.lastModified : "", plainHTTP,
-                fStopping, failure);
+            ContentBlockerPlatform::Download download;
+            const bool verified = !custom && mirror.Try(list.name, download, [&](const auto& address, auto& error) {
+                return fPlatform->Fetch(address, "", "", false, fStopping, error);
+            }, failure, url, { current });
+            if (!verified)
+                download = fPlatform->Fetch(url, have && first ? source.etag : "", have && first ? source.lastModified : "", plainHTTP,
+                    fStopping, failure);
             if (fStopping) return changed;
             if (failure.empty() && download.status == 304) {
+                if (verified) {
+                    source.etag.clear();
+                    source.lastModified.clear();
+                }
                 source.updated = Now();
                 source.error.clear();
                 done = true;
@@ -1173,7 +1189,8 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
                 continue;
             }
             const auto fresh = contentblocker::ParseListInfo(download.body);
-            std::fprintf(stderr, "Summit: content blocker: %s updated from %s (%s)\n", list.name.c_str(), url.c_str(), fresh.version.c_str());
+            std::fprintf(stderr, "Summit: content blocker: %s updated from %s (%s)\n", list.name.c_str(),
+                verified ? "signed list" : url.c_str(), fresh.version.c_str());
             source.etag = first ? download.etag : "";
             source.lastModified = first ? download.lastModified : "";
             source.updated = Now();

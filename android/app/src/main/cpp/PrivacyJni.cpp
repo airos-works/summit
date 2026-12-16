@@ -9,6 +9,7 @@
 // works.airos.summit.browser.PrivacyNative.
 #include "core/ContentBlockerService.h"
 #include "core/LinkPrivacy.h"
+#include "core/ListsManifest.h"
 #include "core/LoadError.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
@@ -473,8 +474,11 @@ SUMMIT_PRIVACY_JNI(jstring, updateLinkLists)(JNIEnv* env, jclass, jstring direct
     const std::filesystem::path directory = ToString(env, directoryString);
     std::string error;
     std::vector<std::pair<std::string, std::string>> lists;
+    summit::ListMirror mirror(directory);
     for (const char* name : kLinkLists) {
-        auto download = SummitFetchList(std::string(kLinkListBase) + name, error);
+        summit::ContentBlockerPlatform::Download download;
+        if (!mirror.Try(name, download, SummitFetchList, error))
+            download = SummitFetchList(std::string(kLinkListBase) + name, error);
         if (error.empty() && download.status != 200)
             error = "HTTP " + std::to_string(download.status);
         summit::linkprivacy::Rules probe;

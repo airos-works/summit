@@ -190,8 +190,8 @@ void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
         // Only the list is due: fetch it without a status line.
         fWork = work;
         try {
-            fThread = std::thread([work, target = BMessenger(this)] {
-                if (!FetchStoreText(ExtensionBlocklistURL(), 8 * 1024 * 1024, work->cancelled, work->blocklist, work->blocklistError))
+            fThread = std::thread([work, root, target = BMessenger(this)] {
+                if (!FetchExtensionBlocklist(root, work->cancelled, work->blocklist, work->blocklistError))
                     work->blocklist.clear();
                 BMessage done(workDone);
                 target.SendMessage(&done, static_cast<BHandler*>(nullptr), 0);
@@ -212,9 +212,9 @@ void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
     for (const auto& candidate : work->candidates) fNotes.erase(candidate.identifier);
     fWork = work;
     try {
-        fThread = std::thread([work, catalog = fCatalog, downloadRoot = fDownloadRoot, test, target = BMessenger(this)] {
+        fThread = std::thread([work, root, catalog = fCatalog, downloadRoot = fDownloadRoot, test, target = BMessenger(this)] {
             if (work->fetchBlocklist
-                && !FetchStoreText(ExtensionBlocklistURL(), 8 * 1024 * 1024, work->cancelled, work->blocklist, work->blocklistError))
+                && !FetchExtensionBlocklist(root, work->cancelled, work->blocklist, work->blocklistError))
                 work->blocklist.clear();
             for (const auto& candidate : work->candidates) {
                 if (work->cancelled) break;

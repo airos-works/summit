@@ -156,9 +156,61 @@ checks a **signature** made with a key that is not on GitHub.
   uploads the signature in the same `gh release create`, so a release is
   never visible unsigned (`latest`, `latest-haiku`). The Linux build signs
   `latest-linux` the same way (`tools/linux/sign-repo.sh`).
-- **Not signed yet:** the lists Summit downloads at run time (Safe Browsing,
-  the content blocker's filter lists, link-privacy rules). They come from
-  their publishers over HTTPS; the plan for a signed mirror is #526.
+
+### Signed runtime lists (#526)
+
+Summit checks the content blocker's subscriptions, Safe Browsing feeds,
+link-privacy rules and malicious extension IDs against the
+[lists release](https://github.com/airos-works/summit/releases/tag/lists).
+`src/core/ListsManifest.cpp` verifies `lists.json.minisig` with the separate
+public key in `ListSigningKeys()`. The signed comment must match
+`summit lists YYYY-MM-DD` for the UTC issue date. A future timestamp beyond
+five minutes, a rollback behind the saved `lists-issued` time, an invalid
+signature or a file with the wrong size or SHA-256 stops that update.
+Summit keeps the last good local copy.
+
+Each entry expires seven days after its successful fetch. When a list or
+manifest is missing, unreachable or expired, Summit logs the fallback and
+uses the original HTTPS publisher. A custom subscription always goes
+straight to its owner. Downloads use the platform's existing network
+settings and cancellation. Summit can reuse an unchanged filter file or
+Safe Browsing database after checking its source digest. Differential
+patches remain available for custom subscriptions.
+
+The release notes credit the publishers and link to their terms.
+`tools/lists/licences.py` names the sources reviewed for redistribution.
+Other entries have an empty `file` field. Summit verifies those bytes
+at the built-in publisher URL, without storing a public copy on GitHub.
+Where a feed gives its generation time and lifetime, `publisherRefresh`
+marks the earlier time at which a digest alone can become stale.
+Review the original terms and attribution before adding a file to the
+hosted set.
+
+The `Signed runtime lists` workflow runs on `airos-summit` every six hours.
+The repository variable `SUMMIT_LIST_MIRROR` must equal `enabled` for it
+to run. The runner uses `/data2/signing/summit-lists.key` for lists only.
+To rotate it, add the next public key to `ListSigningKeys()` and ship that
+change before switching the signer. Package verification uses only
+`ReleaseSigningKeys()`.
+
+The publishing job checks the prior signature, tries the catalogue's
+fallback URLs and runs Summit's parsers. A failed check or a file smaller
+than 75% of its previous size leaves its earlier entry and expiry in place.
+A new subscription needs a valid first copy. List filenames include a digest
+prefix so uploading changes preserves the live release. The job uploads the
+signature and manifest last and retains the preceding generation.
+
+To exercise the publisher locally without a signing key, run the following
+in a host build. The final command downloads the sources into a temporary
+directory and makes no release changes.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target summit_list_check summit_lists_tests -j4
+build/summit_lists_tests
+python3 -B tools/lists/test_mirror.py
+python3 -B tools/lists/mirror.py build/summit_list_check
+```
 
 ### Where the key is
 
