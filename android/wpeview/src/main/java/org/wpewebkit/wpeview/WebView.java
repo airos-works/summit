@@ -1731,6 +1731,8 @@ public class WebView extends FrameLayout {
                                                             MotionEvent.BUTTON_SECONDARY, x, y);
                     performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
                     longPressed = true;
+                    if (longPressListener != null)
+                        longPressListener.onLongPress(x, y);
                 }
             });
             // The second tap of a double tap is a tap too.
@@ -1870,6 +1872,17 @@ public class WebView extends FrameLayout {
             return true;
         }
     }
+
+    /** A long press on the page, besides its context menu (which WebKit gives only for a link, an image or media). */
+    public interface LongPressListener {
+        /** Where, in the view's logical pixels (the page's coordinates at scale 1). */
+        void onLongPress(float x, float y);
+    }
+
+    @Nullable private LongPressListener longPressListener;
+
+    /** The app selects the text at a long press that has no context menu (summit TextSelection). */
+    public void setLongPressListener(@Nullable LongPressListener listener) { longPressListener = listener; }
 
     // Whether a field of the page the view shows has the focus of the input method. Package-private: read by the
     // surface inner class (avoids a synthetic accessor).

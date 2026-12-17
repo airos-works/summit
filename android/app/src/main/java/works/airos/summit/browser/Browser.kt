@@ -78,6 +78,8 @@ class Browser private constructor(private val appContext: Context) {
     private const val COVER_SETTLE_MS = 250L
     /** How soon after a change of the tabs the session is saved (Firefox saves it every 15 s). */
     private const val SESSION_SAVE_DELAY_MS = 3000L
+    /** How long the page must have stopped scrolling before a selection's handles come back. */
+    private const val TEXT_SELECTION_SETTLE_MS = 150L
 
     @Volatile private var instance: Browser? = null
 
@@ -215,6 +217,14 @@ class Browser private constructor(private val appContext: Context) {
       override fun onExitFullscreen(view: WebView) {
         fullscreen = false
       }
+    }
+    // A long press on text selects the word there (TextSelection); selection.js declines links, images, media and
+    // fields, whose context menu (onContextMenu) or editing the press is for.
+    v.setLongPressListener { x, y ->
+      val tab = visibleTab
+      val page = tab?.page
+      if (tab != null && page != null && v.page === page && tab !== preview && !(tab.private && privateLocked))
+        selectText(tab, page, x, y)
     }
     view = v
     visibleTab?.let { show(it) }
@@ -462,6 +472,7 @@ class Browser private constructor(private val appContext: Context) {
     // At the bottom of a page the layout moves the scroll position by the change: not the person's scrolling.
     if (page === selected?.page) scrollSettledAt = maxOf(scrollSettledAt, SystemClock.uptimeMillis() + COVER_SETTLE_MS)
     obscuredBottomSupported = page.setObscuredBottom(coverPx / scale)
+    if (textSelection?.tab?.page === page) textSelectionMoved()
   }
 
   private fun hideToolbars(hidden: Boolean) {
@@ -504,6 +515,7 @@ class Browser private constructor(private val appContext: Context) {
   /** The selected page scrolled to y (CSS pixels): far enough down hides the toolbars, far enough up shows them. */
   private fun pageScrolled(tab: Tab, y: Int) {
     if (tab !== selected) return
+    if (textSelection?.tab === tab) textSelectionMoved()
     lastScrollAt = SystemClock.uptimeMillis()
     // The page lays out for the toolbars' place only once scrolling has stopped.
     if (handler.hasCallbacks(applyCover)) {
@@ -801,6 +813,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** Makes the tab's page live (again, if it was discarded), shows it and keeps within the budget. */
   private fun show(tab: Tab) {
+    if (textSelection?.tab !== tab) textSelection?.end()
     tab.lastShown = SystemClock.uptimeMillis()
     scheduleBudgetCheck()
     val v = view ?: return
@@ -864,6 +877,7 @@ class Browser private constructor(private val appContext: Context) {
     var visitAwaitingTitle = 0L
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
+        if (textSelection?.tab === tab) textSelection?.end(clearPage = false)
         visitAwaitingTitle = 0L
         translation.invalidate(tab)
         tab.safetyWarning = null
@@ -977,9 +991,11 @@ class Browser private constructor(private val appContext: Context) {
         }
         // Extensions' items (menus / contextMenus) for what was pressed, as air/OS's context menu has them.
         val extensionMenus = extensions.contextMenuItems()
-        if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty() || extensionMenus.isNotEmpty())
+        if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty() || extensionMenus.isNotEmpty()) {
+          // A long press on a link's text selected it too (TextSelection): the menu is for the link.
+          if (textSelection?.tab === tab) textSelection?.end()
           contextMenu = ContextMenu(tab, menu, extensionMenus)
-        else
+        } else
           extensions.contextMenuClosed()
       }
 
@@ -1493,6 +1509,49 @@ class Browser private constructor(private val appContext: Context) {
   var filePicker: FilePicker? = null
 
   // ---------------------------------------------------------------- context menus
+
+  /** Text selected by a long press on the shown page (TextSelection), with its handles and bar. */
+  var textSelection by mutableStateOf<TextSelection?>(null)
+    private set
+
+  private fun selectText(tab: Tab, page: WebPage, x: Float, y: Float) {
+    textSelection?.end()
+    val selection = TextSelection(tab, page, appContext.assets) { ended ->
+      if (textSelection === ended) textSelection = null
+    }
+    textSelection = selection
+    selection.start(x, y)
+  }
+
+  /** Searches for text (the selection's Web search) in a new tab after `after`, of the same kind. */
+  fun searchInNewTab(after: Tab, text: String) {
+    if (text.isBlank() || (after.private && privateLocked)) return
+    val tab = newTab(private = after.private, after = after, tor = after.tor, container = after.container)
+    tab.focusAddress = false
+    go(text, tab)
+  }
+
+  fun endTextSelection() {
+    textSelection?.end()
+  }
+
+  // Scrolling moves the selection with the page: its handles wait until the page stops, then look where it is. The
+  // page lays out again for the toolbars' new place once scrolling stops (applyCover), which moves what it reports
+  // (not what it shows): look after that.
+  private val refreshTextSelection = object : Runnable {
+    override fun run() {
+      if (handler.hasCallbacks(applyCover)) handler.postDelayed(this, TEXT_SELECTION_SETTLE_MS)
+      else textSelection?.refresh()
+    }
+  }
+
+  /** The shown page scrolled, was touched or laid out again: the selection's handles wait, then look again. */
+  fun textSelectionMoved() {
+    val selection = textSelection ?: return
+    selection.moving = true
+    handler.removeCallbacks(refreshTextSelection)
+    handler.postDelayed(refreshTextSelection, TEXT_SELECTION_SETTLE_MS)
+  }
 
   /** A long press on a link, an image or a video (WebPageChromeClient.onContextMenu), shown by the interface. */
   class ContextMenu(val tab: Tab, val menu: org.wpewebkit.wpeview.WPEContextMenu,
