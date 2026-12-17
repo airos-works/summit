@@ -25,6 +25,7 @@
 #include "core/BookmarkIcons.h"
 #include "core/BrowserProfiles.h"
 #include "core/TabTiling.h"
+#include "core/TabHygiene.h"
 #include "common/Mcp.h"
 #include "common/Pages.h"
 #include "common/WebApps.h"
@@ -93,6 +94,9 @@ enum TabChange : unsigned {
     // An off-the-record visit started or ended (Tab::offTheRecord): the
     // address field's mask.
     OffTheRecordChanged = 1 << 19,
+    // The tab got its page or let it go (Tab::unloaded): drawn faded while
+    // it has none (#632).
+    UnloadedChanged = 1 << 20,
 };
 
 // What a page can capture (#439), and its state: off, on, paused.
@@ -132,8 +136,21 @@ public:
     WebKitWebView* view() const { return fView; }
     const std::string& url() const { return fUrl; }
     const std::string& title() const { return fTitle; }
-    // The title, or for an untitled page its short address.
+    // What lists of tabs show (#632): a pinned tab's own name (Edit Pin…),
+    // else the title without its unread count (shown as a badge), else for
+    // an untitled page its short address.
     std::string displayTitle() const;
+    // A pinned tab's unread count from its title (#632, ParseUnreadTitle),
+    // when Preferences show them for its site; count 0 for none.
+    summit::UnreadTitle unread() const;
+    // The site Show Unread Count is for: the pinned page's host.
+    std::string unreadSite() const;
+    // A pinned tab's own name from Edit Pin… (#632), empty for the page's title.
+    const std::string& pinTitle() const { return fPinTitle; }
+    // When the tab was last used (#633, TabUseNow): seconds since the epoch.
+    int64_t lastUsed() const { return fLastUsed; }
+    // No page (never shown yet, or unloaded): lists of tabs draw it faded.
+    bool unloaded() const { return !fView; }
     bool loading() const { return fLoading; }
     double progress() const { return fProgress; }
     bool canGoBack() const { return fCanGoBack; }
@@ -228,6 +245,8 @@ private:
     int64_t fLastShown = 0, fPageCreated = 0;
     uint64_t fSelectionOrder = 0;
     std::string fPinTarget;
+    std::string fPinTitle;
+    int64_t fLastUsed = 0;
     std::vector<gulong> fSignals;
     // Extensions (Extensions.h): a page that names the tab while it has none
     // (never loaded), what the engine was told of that, whether the page is an
@@ -454,6 +473,15 @@ public:
         std::function<void()> run;
     };
     virtual void actionNotice(const std::string& text, std::vector<NoticeAction> actions) { notice(text); }
+    // Tabs closed together (Close Other Tabs, Close Duplicate Tabs, the
+    // clean-up, ...): the message with an Undo (Window::undoClose).
+    virtual void offerUndoClose(const std::string& message) { notice(message); }
+    // Link preview (#645, Window::previewLink): show the preview's page
+    // (preview.view()) over the selected tab's, with its site, Open as Tab,
+    // Split and Close; and take it away (its widget only: Open as Tab moves
+    // the page into a tab, which pageCreated shows there).
+    virtual void showLinkPreview(Tab& preview) { }
+    virtual void closeLinkPreview(Tab& preview) { }
     // The VPN button (#333, Vpn.h): its state changed, or whether it shows
     // (profile.showVpnButton).
     virtual void vpnChanged(const VpnState&) { }
@@ -569,6 +597,52 @@ public:
     void commandChosen(const std::string& typed, std::string_view id);
     void updatePin(Tab&);
     void backToPin(Tab&);
+    // A person's close of a tab (Ctrl+W, a middle click, its close button,
+    // Close Tab; #632): a pinned tab unloads, going back to its pinned page,
+    // or only unloads, as Preferences say (summit::DecideTabClose). Other
+    // closes (pages, extensions, windows) are close(). True when it closed.
+    bool closeByUser(Tab&);
+    // Edit Pin… (#632): the pin's own name (empty: the page's title) and its
+    // address (a WebActionURL; an empty one keeps the pinned page).
+    void editPin(Tab&, const std::string& title, const std::string& address);
+    // Separate from Pin (#632): the pinned tab's page, with its back and
+    // forward list, in a normal tab after the pinned ones; the pin unloads
+    // back to its pinned page.
+    void separateFromPin(Tab&);
+    // Where the New Tab command puts its tab (Browser::openNewTab): after
+    // the selected tab when Preferences say "Open new tabs next to the
+    // current tab" (#633), else nullptr for the end.
+    Tab* newTabAfter() const;
+    // Tab menu (#633): Close Duplicate Tabs (how many closed), Sort Tabs by
+    // site or title, Unload Other Tabs, Close Tabs to the Left (not pinned
+    // ones), and Copy Address(es): the clicked tab's, or each highlighted
+    // tab's when it is one of them, a line each.
+    size_t closeDuplicateTabs();
+    void sortTabs(summit::TabSort);
+    void unloadOtherTabs(Tab& keep);
+    void closeTabsToLeft(Tab&);
+    std::string addresses(const Tab& clicked) const;
+    // Undo for tabs closed together: back in their places.
+    bool canUndoClose() const { return !fUndo.empty(); }
+    void undoClose();
+    // The window's tabs as TabHygiene's rules see them.
+    std::vector<summit::HygieneTab> hygieneTabs() const;
+    // "Close tabs not used for" (#633): one timer, aimed at when the next
+    // tab falls due; re-aimed when that changes. Never in private windows.
+    void scheduleCleanUp();
+    // Link preview (#645, core/LinkPreview.h): one page per window, outside
+    // the tab list, for a link of the selected tab, in its session and
+    // container. previewLink: false when it cannot (one is shown, source is
+    // not selected, an off-the-record visit's other site). keepPreview
+    // moves the live page into a new tab next to its source (split: tiled
+    // right of the source); closePreview ends it. Both only for the preview
+    // they name (0: any). Selecting another tab or closing the source
+    // closes it.
+    Tab* preview() const { return fPreview.get(); }
+    uint64_t previewSource() const { return fPreviewSource; }
+    bool previewLink(Tab& source, const std::string& link);
+    Tab* keepPreview(uint64_t preview, bool split);
+    void closePreview(uint64_t preview = 0);
     bool cycleTab(bool reverse);
     bool endCycle(bool cancel);
     void closeAll();
@@ -692,6 +766,29 @@ private:
     bool fGroupsBusy = false;
     void groupsChanged();
     void applyOrder(const std::vector<Tab*>&);
+    // closeByUser's Unload and Reset (#632): the selected tab gives way to
+    // its neighbour first (a new tab when it is the only one).
+    void unloadPinned(Tab&, bool reset);
+    // Tabs closed together, with an Undo (cleaned: by the clean-up, kept in
+    // Recently Cleaned rather than closed tabs).
+    struct ClosedPlace {
+        summit::PageRecord page;
+        size_t index = 0;
+        uint32_t container = 0;
+        bool pinned = false;
+        std::string pinTarget, pinTitle;
+    };
+    std::vector<ClosedPlace> fUndo;
+    bool fUndoCleaned = false;
+    void closeTogether(const std::vector<uint64_t>& ids, const std::string& message, bool cleaned = false);
+    // Inside the clean-up's close: not recorded as closed tabs.
+    bool fCleaning = false;
+    summit::OpenerReturn fOpenerReturn;
+    guint fCleanUpSource = 0;
+    int64_t fCleanUpDue = 0;
+    void cleanUp();
+    std::unique_ptr<Tab> fPreview;
+    uint64_t fPreviewSource = 0;
     int64_t fNextTiling = 1;
     summit::TabTiling* tilingOf(uint64_t tab);
     // Takes tab out of its tiling (ending a tiling of one); the tile beside
@@ -1131,6 +1228,15 @@ public:
     void discard(Tab&);
     // Pins or unpins the tab: pinned tabs come first in their window.
     void setPinned(Tab&, bool pinned, std::optional<std::string> restoredTarget = {});
+    // A tab of the saved session (window's index'th) as it was: pinned,
+    // with its pinned page and own name, and its last use (#632, #633).
+    void restoreTab(Tab&, const summit::WindowSession& window, size_t index);
+    // Preferences › Tabs changed (profile.tabPreferences): the lists of tabs
+    // and the clean-up timers follow.
+    void tabPreferencesChanged();
+    // Recently Cleaned (#633, profile.recentlyCleaned, newest last): opens
+    // one (its index) or all of them again in window and takes them out.
+    void reopenCleaned(Window&, std::optional<size_t> index);
     // Moves the tab, with its page, into another window of the same kind (at
     // index, clamped); false when it cannot go there.
     bool transferTab(Tab&, Window& target, size_t index);
@@ -1507,6 +1613,11 @@ private:
     bool fSafeMode = false, fSafeModeTaken = false, fKeepSavedSession = false;
     // The windows' tabs changed (extensions learn of it soon).
     void tabsChanged();
+    // The keys held with a click (Control, Shift, Alt and Meta of its
+    // WPEModifiers), and whether they are exactly link preview's (#645,
+    // tabPreferences.linkPreviewClick).
+    static unsigned keyboardModifiers(unsigned modifiers);
+    static bool previewClick(unsigned modifiers);
     // The pages' settings; those of the sites whose scripts are off (the
     // shield) differ in that only.
     // The pages' settings: the shield's Block scripts has its own, and

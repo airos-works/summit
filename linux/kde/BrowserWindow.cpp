@@ -237,6 +237,13 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         m_pressed = -1;
+        // A middle click closes the tab (a pinned one as Preferences say, #632).
+        if (event->button() == Qt::MiddleButton) {
+            if (const int index = tabAt(event->position().toPoint()); index >= 0) {
+                Q_EMIT tabCloseRequested(index);
+                return;
+            }
+        }
         QTabBar::mouseReleaseEvent(event);
     }
 private:
@@ -319,6 +326,9 @@ public:
     }
     QIcon badge;
     std::function<void()> badgeClicked;
+    // A pinned tab's unread count (#632): the badge's text ("" a dot), or
+    // none; shown at the top left.
+    std::optional<QString> unread;
 protected:
     QRect badgeRect() const { return QRect(width() - 15, 1, 14, 14); }
     void paintEvent(QPaintEvent*) override
@@ -341,6 +351,21 @@ protected:
         icon().paint(&painter, QRect(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size));
         if (!badge.isNull())
             badge.paint(&painter, badgeRect().adjusted(1, 1, -1, -1));
+        if (unread) {
+            QFont font = painter.font();
+            font.setPixelSize(9);
+            font.setBold(true);
+            painter.setFont(font);
+            const int width = unread->isEmpty() ? 8 : std::max(14, QFontMetrics(font).horizontalAdvance(*unread) + 6);
+            const QRectF pill = unread->isEmpty() ? QRectF(3, 3, 8, 8) : QRectF(1, 1, width, 14);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(0xe0, 0x1b, 0x24));
+            painter.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
+            if (!unread->isEmpty()) {
+                painter.setPen(Qt::white);
+                painter.drawText(pill, Qt::AlignCenter, *unread);
+            }
+        }
     }
     void mousePressEvent(QMouseEvent* event) override
     {
@@ -416,6 +441,38 @@ QIcon iconFor(const summit::desktop::Icon& icon)
         return {};
     QImage image(icon.pixels.data(), icon.width, icon.height, icon.stride, QImage::Format_ARGB32_Premultiplied);
     return QIcon(QPixmap::fromImage(image.copy()));
+}
+
+// A tab's icon (#632): faded (grey, half opacity) while the tab has no page,
+// with a red dot at its top right while a pinned tab has unread items.
+QIcon TabIcon(const summit::desktop::Icon& icon, bool faded, bool unread)
+{
+    // A site without an icon still shows its unread mark: the dot alone.
+    if (icon.empty() && !unread)
+        return {};
+    QImage image = icon.empty() ? QImage(32, 32, QImage::Format_ARGB32_Premultiplied)
+        : QImage(icon.pixels.data(), icon.width, icon.height, icon.stride, QImage::Format_ARGB32_Premultiplied).copy();
+    if (icon.empty())
+        image.fill(Qt::transparent);
+    if (faded) {
+        for (int y = 0; y < image.height(); ++y) {
+            auto* pixel = reinterpret_cast<uint8_t*>(image.scanLine(y));
+            for (int x = 0; x < image.width(); ++x, pixel += 4) {
+                const auto grey = static_cast<uint8_t>((0.11 * pixel[0] + 0.59 * pixel[1] + 0.3 * pixel[2]) * 0.45);
+                pixel[0] = pixel[1] = pixel[2] = grey;
+                pixel[3] = static_cast<uint8_t>(pixel[3] * 0.45);
+            }
+        }
+    }
+    if (unread) {
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0xe0, 0x1b, 0x24));
+        const double radius = std::max(image.width(), image.height()) * 0.22;
+        painter.drawEllipse(QPointF(image.width() - radius - 0.5, radius + 0.5), radius, radius);
+    }
+    return QIcon(QPixmap::fromImage(image));
 }
 
 QString permissionQuestion(const PermissionPrompt& prompt)
@@ -899,6 +956,13 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_noticeTimer = new QTimer(this);
     m_noticeTimer->setSingleShot(true);
     connect(m_noticeTimer, &QTimer::timeout, m_notice, &QWidget::hide);
+    // showUndoNotice's link: tabs closed together come back.
+    connect(m_notice, &QLabel::linkActivated, this, [this](const QString& link) {
+        if (link != QLatin1String("summit:undo"))
+            return;
+        m_notice->hide();
+        m_model->undoClose();
+    });
     layout->addWidget(m_notice);
     // Translation's offer and progress, over the page.
     m_translationBar = new QFrame(central);
@@ -1154,7 +1218,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     });
     connect(m_tabBar, &QTabBar::tabCloseRequested, this, [this](int index) {
         if (auto* tab = tabAt(index))
-            m_model->close(*tab);
+            m_model->closeByUser(*tab);
     });
     connect(m_tabBar, &QTabBar::tabMoved, this, [this](int, int to) {
         if (m_updatingTabs)
@@ -1449,7 +1513,7 @@ void BrowserWindow::buildMenus()
     add(file, QStringLiteral("Close &Window"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W) }, [this] { close(); }, "window-close");
     add(file, QStringLiteral("&Close Tab"), { QKeySequence(Qt::CTRL | Qt::Key_W), QKeySequence(Qt::CTRL | Qt::Key_F4) }, [this] {
         if (auto* tab = selectedTab())
-            m_model->close(*tab);
+            m_model->closeByUser(*tab);
     }, "tab-close");
     add(file, QStringLiteral("&Quit"), { QKeySequence(Qt::CTRL | Qt::Key_Q) }, [] {
         browser().quit();
@@ -1669,6 +1733,28 @@ void BrowserWindow::buildMenus()
     add(go, QStringLiteral("Show &History"), { QKeySequence(Qt::CTRL | Qt::Key_H) }, [this] {
         browser().pages().show(*m_model, summit::kHistoryPage);
     }, "view-history");
+    // Tabs the clean-up closed (#633), newest first; filled as it opens.
+    if (!m_model->isPrivate()) {
+        auto* cleaned = go->addMenu(QStringLiteral("Recently &Cleaned"));
+        connect(cleaned, &QMenu::aboutToShow, this, [this, cleaned] {
+            cleaned->clear();
+            const auto& pages = browser().profile().recentlyCleaned;
+            for (size_t i = pages.size(); i-- > 0 && pages.size() - i <= 30;) {
+                QString label = qt(pages[i].title.empty() ? pages[i].url : pages[i].title);
+                if (label.size() > 60)
+                    label = label.left(57) + QStringLiteral("…");
+                cleaned->addAction(label.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, i] {
+                    browser().reopenCleaned(*m_model, i);
+                });
+            }
+            if (pages.empty()) {
+                cleaned->addAction(QStringLiteral("No Tabs Cleaned Up"))->setEnabled(false);
+                return;
+            }
+            cleaned->addSeparator();
+            cleaned->addAction(QStringLiteral("Reopen All"), this, [this] { browser().reopenCleaned(*m_model, std::nullopt); });
+        });
+    }
     add(go, QStringLiteral("Show &Feeds"), {}, [this] {
         browser().feeds().show(*m_model);
     }, "application-rss+xml");
@@ -2471,7 +2557,11 @@ void BrowserWindow::updateTab(Tab& tab)
                     title = qt(group->title) + QStringLiteral(" · ") + title;
                 break;
             }
-    m_tabBar->setTabTextColor(index, tab.highlighted() ? palette().color(QPalette::Highlight) : QColor());
+    // Unloaded tabs are drawn faded (#632).
+    const bool faded = tab.unloaded() && &tab != selectedTab();
+    const auto unread = tab.unread();
+    m_tabBar->setTabTextColor(index, tab.highlighted() ? palette().color(QPalette::Highlight)
+            : faded ? palette().color(QPalette::Disabled, QPalette::WindowText) : QColor());
     m_tabBar->setAccessibleTabName(index, title);
     // An indicator that stays operable when the title is hidden.
     auto* mute = qobject_cast<QToolButton*>(m_tabBar->tabButton(index, QTabBar::LeftSide));
@@ -2502,10 +2592,12 @@ void BrowserWindow::updateTab(Tab& tab)
     m_tabBar->setTabText(index, title);
     const auto* container = browser().findContainer(tab.container());
     QString tooltip = container ? qt(tab.displayTitle() + " — " + container->name) : qt(tab.displayTitle());
+    if (unread.count > 0)
+        tooltip += QStringLiteral(" (%1 unread)").arg(unread.count);
     if (group)
         tooltip += QStringLiteral("\nGroup: ") + (group->title.empty() ? QStringLiteral("Unnamed group") : qt(group->title));
     m_tabBar->setTabToolTip(index, tooltip);
-    QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : iconFor(tab.icon());
+    QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : TabIcon(tab.icon(), faded, unread.count != 0);
     if (m_tabBar->vertical() && icon.isNull())
         icon = style()->standardIcon(QStyle::SP_FileIcon);
     m_tabBar->setTabIcon(index, icon);
@@ -2808,6 +2900,14 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
     if (object == m_stack && m_tileDrop)
         if (tileDropEvent(event))
             return true;
+    // The link preview (#645): follows the page area; Escape closes it.
+    if (object == m_stack && event->type() == QEvent::Resize)
+        layoutPreview();
+    if (m_previewPage && object == m_previewPage && event->type() == QEvent::KeyPress
+        && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        m_model->closePreview();
+        return true;
+    }
     if (pinnedTileEvent(object, event))
         return true;
     // A sidebar bookmark's middle click: in a new tab (a folder: all of it).
@@ -3247,7 +3347,12 @@ void BrowserWindow::tabSelected(Tab& tab)
 void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
 {
     using namespace summit::desktop;
-    if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged | HighlightChanged))
+    if (&tab == m_model->preview()) {
+        if (changes & (AddressChanged | TitleChanged))
+            updatePreviewBar();
+        return;
+    }
+    if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged | HighlightChanged | UnloadedChanged))
         updateTab(tab);
     if (&tab != selectedTab())
         return;
@@ -3532,6 +3637,26 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
             menu.addAction(QStringLiteral("Use Current Page as Pin"), this, [this, id] {
                 if (auto* tab = m_model->find(id)) m_model->updatePin(*tab);
             });
+        // #632: the page to a tab of its own, the pin back to its page.
+        if (!tab->url().empty())
+            menu.addAction(QStringLiteral("Separate from Pin"), this, [this, id] {
+                if (auto* tab = m_model->find(id)) m_model->separateFromPin(*tab);
+            });
+    }
+    if (tab->pinned() && !tab->offTheRecord()) {
+        menu.addAction(QStringLiteral("Edit Pin…"), this, [this, id] { editPin(id); });
+        if (browser().profile().tabPreferences.unreadBadges) {
+            const std::string site = tab->unreadSite();
+            auto* unread = menu.addAction(QStringLiteral("Show Unread Count"), this, [site] {
+                // On or off for the pinned site.
+                auto& off = browser().profile().tabPreferences.unreadBadgesOff;
+                if (!off.erase(site))
+                    off.insert(site);
+                browser().tabPreferencesChanged();
+            });
+            unread->setCheckable(true);
+            unread->setChecked(!browser().profile().tabPreferences.unreadBadgesOff.count(site));
+        }
     }
     // As air/OS's tab menu: frees what the page holds (it loads again
     // when selected), and Forget This Site… for the tab's site (#328).
@@ -3540,6 +3665,19 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
             browser().discard(*tab);
     });
     unload->setEnabled(tab->view() && !m_model->onScreen(*tab));
+    menu.addAction(QStringLiteral("Unload Other Tabs"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            m_model->unloadOtherTabs(*tab);
+    });
+    // Copy Address, or the highlighted tabs' addresses (#633).
+    const bool several = tab->highlighted() || (tab == selectedTab()
+        && std::any_of(m_model->tabs().begin(), m_model->tabs().end(), [](auto& other) { return other->highlighted(); }));
+    auto* copy = menu.addAction(several ? QStringLiteral("Copy Addresses") : QStringLiteral("Copy Address"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            if (const auto text = m_model->addresses(*tab); !text.empty())
+                QGuiApplication::clipboard()->setText(qt(text));
+    });
+    copy->setEnabled(!tab->url().empty());
     if (!m_model->isPrivate()) {
         const std::string site = Browser::shieldSite(*tab);
         auto* forget = menu.addAction(QStringLiteral("Forget This Site…"), this, [this, site] {
@@ -3654,18 +3792,32 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
     move->setEnabled(m_model->tabs().size() > 1);
     menu.addAction(QStringLiteral("Close Tab"), this, [this, id] {
         if (auto* tab = m_model->find(id))
-            m_model->close(*tab);
+            m_model->closeByUser(*tab);
     });
     auto* others = menu.addAction(QStringLiteral("Close Other Tabs"), this, [this, id] {
         if (auto* tab = m_model->find(id))
             m_model->closeOtherTabs(*tab);
     });
     others->setEnabled(m_model->tabs().size() > 1);
+    auto* left = menu.addAction(QStringLiteral("Close Tabs to the Left"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            m_model->closeTabsToLeft(*tab);
+    });
+    left->setEnabled(std::any_of(m_model->tabs().begin(), m_model->tabs().end(),
+        [tab, before = true](auto& other) mutable { return (before = before && other.get() != tab) && !other->pinned(); }));
     auto* right = menu.addAction(QStringLiteral("Close Tabs to the Right"), this, [this, id] {
         if (auto* tab = m_model->find(id))
             m_model->closeTabsToRight(*tab);
     });
     right->setEnabled(m_model->tabs().back().get() != tab);
+    // Tab hygiene (#633).
+    menu.addAction(QStringLiteral("Close Duplicate Tabs"), this, [this] {
+        if (!m_model->closeDuplicateTabs())
+            showNotice(QStringLiteral("No tab shows the same page as another."));
+    });
+    auto* sort = menu.addMenu(QStringLiteral("Sort Tabs"));
+    sort->addAction(QStringLiteral("By Site"), this, [this] { m_model->sortTabs(summit::TabSort::Site); });
+    sort->addAction(QStringLiteral("By Title"), this, [this] { m_model->sortTabs(summit::TabSort::Title); });
     menu.addAction(QStringLiteral("Bookmark All Tabs"), this, [this] {
         const auto [added, folder] = browser().bookmarkTabs(*m_model);
         statusBar()->showMessage(added ? QStringLiteral("%1 tabs bookmarked in Other Bookmarks › %2").arg(added).arg(qt(folder))
@@ -3872,13 +4024,19 @@ void BrowserWindow::updatePinnedTile(Tab& tab)
     if (it == m_pinnedTiles.end())
         return;
     auto* tile = static_cast<PinnedTile*>(it->second);
-    QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : iconFor(tab.icon());
+    // Faded while unloaded; its unread count as a badge (#632).
+    const bool faded = tab.unloaded() && &tab != selectedTab();
+    const auto unread = tab.unread();
+    QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : TabIcon(tab.icon(), faded, false);
     if (icon.isNull())
         icon = style()->standardIcon(QStyle::SP_FileIcon);
     tile->setIcon(icon);
     tile->badge = tab.muted() ? style()->standardIcon(QStyle::SP_MediaVolumeMuted)
         : tab.playingAudio() ? style()->standardIcon(QStyle::SP_MediaVolume) : QIcon();
-    const QString title = qt(tab.displayTitle());
+    tile->unread = unread.count ? std::optional<QString>(qt(summit::UnreadBadgeText(unread.count))) : std::nullopt;
+    QString title = qt(tab.displayTitle());
+    if (unread.count > 0)
+        title += QStringLiteral(" (%1 unread)").arg(unread.count);
     tile->setToolTip(tab.muted() ? title + QStringLiteral(" (muted)") : title);
     tile->setAccessibleName(title);
     tile->setChecked(m_model->selected() == &tab);
@@ -3903,6 +4061,12 @@ bool BrowserWindow::pinnedTileEvent(QObject* object, QEvent* event)
         m_tilePress = mouse->button() == Qt::LeftButton ? mouse->position().toPoint() : QPoint();
         return false;
     }
+    case QEvent::MouseButtonRelease:
+        // A middle click: as Preferences say for a pinned tab (#632).
+        if (static_cast<QMouseEvent*>(event)->button() != Qt::MiddleButton)
+            return false;
+        m_model->closeByUser(*tab);
+        return true;
     case QEvent::MouseMove: {
         // Dragged as a row is: onto another tile (its place), or onto the
         // page (tiled) or another window.
@@ -3969,7 +4133,8 @@ void BrowserWindow::fillAllTabsMenu(QMenu* menu)
             if (auto* tab = m_model->find(id))
                 m_model->select(*tab);
         });
-        if (QIcon icon = iconFor(tab->icon()); !icon.isNull())
+        // Unloaded tabs faded (#632).
+        if (QIcon icon = TabIcon(tab->icon(), tab->unloaded() && tab.get() != m_model->selected(), tab->unread().count != 0); !icon.isNull())
             item->setIcon(icon);
         item->setCheckable(true);
         item->setChecked(tab.get() == m_model->selected());
@@ -4506,6 +4671,114 @@ void BrowserWindow::notice(const std::string& text)
         showNotice(qt(text));
 }
 
+void BrowserWindow::offerUndoClose(const std::string& text)
+{
+    showUndoNotice(qt(text));
+}
+
+void BrowserWindow::showLinkPreview(Tab& preview)
+{
+    // A card over the pages (m_stack): the site, Open as Tab, Split and
+    // Close above the preview's page. Escape closes it.
+    closeLinkPreview(preview);
+    if (!preview.view())
+        return;
+    const uint64_t id = preview.id();
+    m_preview = new QFrame(m_stack);
+    static_cast<QFrame*>(m_preview)->setFrameShape(QFrame::StyledPanel);
+    m_preview->setAutoFillBackground(true);
+    auto* layout = new QVBoxLayout(m_preview);
+    layout->setContentsMargins(1, 1, 1, 1);
+    layout->setSpacing(0);
+    auto* bar = new QHBoxLayout;
+    bar->setContentsMargins(8, 4, 4, 4);
+    m_previewSite = new QLabel(m_preview);
+    m_previewSite->setTextFormat(Qt::PlainText);
+    bar->addWidget(m_previewSite, 1);
+    auto button = [&](const QString& label, std::function<void()> run) {
+        auto* push = new QPushButton(label, m_preview);
+        connect(push, &QPushButton::clicked, this, std::move(run));
+        bar->addWidget(push);
+        return push;
+    };
+    button(QStringLiteral("Open as Tab"), [this, id] { m_model->keepPreview(id, false); })->setDefault(true);
+    button(QStringLiteral("Split"), [this, id] { m_model->keepPreview(id, true); });
+    button(QStringLiteral("Close"), [this, id] { m_model->closePreview(id); });
+    layout->addLayout(bar);
+    auto* page = new WebViewWidget(preview.view(), m_preview);
+    page->installEventFilter(this);
+    m_previewPage = page;
+    layout->addWidget(page, 1);
+    layoutPreview();
+    m_preview->show();
+    m_preview->raise();
+    updatePreviewBar();
+    page->setFocus();
+}
+
+void BrowserWindow::closeLinkPreview(Tab&)
+{
+    // Its page widget goes with it (the page may live on in a tab).
+    if (!m_preview)
+        return;
+    // Later: this can run inside its own button's click. A page that moves
+    // into a tab is attached to that tab's widget first (WebViewWidget).
+    m_preview->hide();
+    std::exchange(m_preview, nullptr)->deleteLater();
+    m_previewSite = nullptr;
+    m_previewPage = nullptr;
+    if (auto* tab = selectedTab())
+        if (auto* page = pageWidget(*tab))
+            page->setFocus();
+}
+
+void BrowserWindow::layoutPreview()
+{
+    if (m_preview)
+        m_preview->setGeometry(m_stack->rect().adjusted(48, 24, -48, -24));
+}
+
+void BrowserWindow::updatePreviewBar()
+{
+    auto* preview = m_model ? m_model->preview() : nullptr;
+    if (!m_previewSite || !preview)
+        return;
+    const std::string site = summit::AddressHost(preview->url());
+    m_previewSite->setText(qt(site.empty() ? preview->displayTitle() : site));
+    m_previewSite->setToolTip(qt(preview->url()));
+}
+
+void BrowserWindow::editPin(uint64_t id)
+{
+    // Edit Pin… (#632): the pin's name (empty: its page's title) and its
+    // address, which must be a web address.
+    Tab* tab = m_model->find(id);
+    if (!tab || !tab->pinned())
+        return;
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Edit Pin"));
+    auto* form = new QFormLayout(&dialog);
+    auto* title = new QLineEdit(qt(tab->pinTitle()), &dialog);
+    title->setPlaceholderText(qt(tab->title()));
+    auto* address = new QLineEdit(qt(tab->pinTarget()), &dialog);
+    form->addRow(QStringLiteral("Title:"), title);
+    form->addRow(QStringLiteral("Address:"), address);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto check = [buttons, address] {
+        buttons->button(QDialogButtonBox::Save)->setEnabled(!summit::WebActionURL(address->text().toStdString()).empty());
+    };
+    check();
+    connect(address, &QLineEdit::textChanged, &dialog, check);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const auto url = summit::WebActionURL(address->text().toStdString());
+    if (Tab* edited = m_model->find(id); edited && !url.empty())
+        m_model->editPin(*edited, title->text().toStdString(), url);
+}
+
 void BrowserWindow::chooseFile(const std::string& title, bool save, const std::string& suggestedName,
     std::function<void(const std::string&)> answer)
 {
@@ -4568,6 +4841,12 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                             tileWithMessage(m_model->openTiled(*tab, address.toStdString(), follower));
                     });
             }
+            // Link preview (#645), for the selected tab's links.
+            if (info.tab == selectedTab() && !m_model->preview() && !summit::WebActionURL(address.toStdString()).empty())
+                menu->addAction(QStringLiteral("Preview Link"), this, [this, address] {
+                    if (auto* tab = selectedTab(); tab && !m_model->previewLink(*tab, address.toStdString()))
+                        showNotice(QStringLiteral("This link cannot be previewed here."));
+                });
         }
         // As air/OS's: Save … As… asks where; the download goes to Downloads.
         if (!address.startsWith(QLatin1String("blob:")))

@@ -370,8 +370,8 @@ bool OpenSessionWindows(GApplication* application, const std::vector<summit::Win
             // In its container again (#528), unless that is gone.
             auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
                 i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
-            if (i < saved.pinned)
-                Browser::shared().setPinned(tab, true, saved.PinTarget(i));
+            // Pinned, with its page and name; its last use (#632, #633).
+            Browser::shared().restoreTab(tab, saved, i);
         }
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
@@ -539,6 +539,66 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), home);
     summit::gnome::AddUpdateCheckRow(ADW_PREFERENCES_GROUP(startup));
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(startup));
+
+    // Tabs (#632, #633, #645): profile.tabPreferences, as air/OS's.
+    {
+        auto* tabs = adw_preferences_group_new();
+        adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(tabs), "Tabs");
+        const auto& preferences = profile.tabPreferences;
+        auto toggle = [&](const char* title, bool on, void (*set)(bool)) {
+            auto* row = adw_switch_row_new();
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+            adw_switch_row_set_active(ADW_SWITCH_ROW(row), on);
+            g_signal_connect(row, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer set) {
+                reinterpret_cast<void (*)(bool)>(set)(adw_switch_row_get_active(row));
+                Browser::shared().tabPreferencesChanged();
+            }), reinterpret_cast<gpointer>(set));
+            adw_preferences_group_add(ADW_PREFERENCES_GROUP(tabs), row);
+        };
+        // A choice of labels; set takes the chosen one's index.
+        auto choice = [&](const char* title, std::initializer_list<const char*> labels, guint selected, void (*set)(guint)) {
+            auto* list = gtk_string_list_new(nullptr);
+            for (const char* label : labels)
+                gtk_string_list_append(list, label);
+            auto* row = adw_combo_row_new();
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+            adw_combo_row_set_model(ADW_COMBO_ROW(row), G_LIST_MODEL(list));
+            g_object_unref(list);
+            adw_combo_row_set_selected(ADW_COMBO_ROW(row), selected);
+            g_signal_connect(row, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer set) {
+                reinterpret_cast<void (*)(guint)>(set)(adw_combo_row_get_selected(row));
+                Browser::shared().tabPreferencesChanged();
+            }), reinterpret_cast<gpointer>(set));
+            adw_preferences_group_add(ADW_PREFERENCES_GROUP(tabs), row);
+        };
+        toggle("Open new tabs next to the current tab", preferences.newTabsNextToCurrent,
+            [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
+        toggle("Return to the opener when closing a tab", preferences.returnToOpener,
+            [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
+        guint hours = 0;
+        for (guint i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
+            if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))
+                hours = i;
+        choice("Close tabs not used for", { "Never", "12 hours", "1 day", "7 days", "30 days" }, hours, [](guint index) {
+            if (index < std::size(summit::kCloseUnusedChoices))
+                Browser::shared().profile().tabPreferences.closeUnusedHours = summit::kCloseUnusedChoices[index];
+        });
+        choice("When closing a pinned tab", { "Unload and go back to its page", "Unload only", "Close" },
+            static_cast<guint>(summit::ParsePinnedClose(preferences.pinnedClose)), [](guint index) {
+                static constexpr summit::PinnedClose choices[] = { summit::PinnedClose::Reset, summit::PinnedClose::Unload, summit::PinnedClose::Close };
+                if (index < std::size(choices))
+                    Browser::shared().profile().tabPreferences.pinnedClose = summit::PinnedCloseName(choices[index]);
+            });
+        toggle("Show unread counts on pinned tabs", preferences.unreadBadges,
+            [](bool on) { Browser::shared().profile().tabPreferences.unreadBadges = on; });
+        choice("Preview links with", { "Shift+click", "Alt+click", "Off" },
+            static_cast<guint>(summit::ParsePreviewClick(preferences.linkPreviewClick)), [](guint index) {
+                static constexpr summit::PreviewClick choices[] = { summit::PreviewClick::Shift, summit::PreviewClick::Alt, summit::PreviewClick::Off };
+                if (index < std::size(choices))
+                    Browser::shared().profile().tabPreferences.linkPreviewClick = summit::PreviewClickName(choices[index]);
+            });
+        adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(tabs));
+    }
 
     auto* searching = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(searching), "Browsing");

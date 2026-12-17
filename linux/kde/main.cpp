@@ -88,8 +88,8 @@ bool openSessionWindows(const std::vector<summit::WindowSession>& session)
             // In its container again (#528), unless that is gone.
             auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
                 i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
-            if (i < saved.pinned)
-                Browser::shared().setPinned(tab, true, saved.PinTarget(i));
+            // Pinned, with its page and name; its last use (#632, #633).
+            Browser::shared().restoreTab(tab, saved, i);
         }
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
@@ -290,6 +290,61 @@ void showPreferences(QWidget* parent, const std::string& page)
     startingForm->addRow(QStringLiteral("Home page:"), home);
     startingForm->addRow(updateCheckBox(starting));
     layout->addWidget(starting);
+    // Tabs (#632, #633, #645): profile.tabPreferences, as air/OS's.
+    {
+        auto* tabs = new QGroupBox(QStringLiteral("Tabs"), dialog);
+        auto* form = new QFormLayout(tabs);
+        const auto& preferences = profile.tabPreferences;
+        auto toggle = [&](const QString& title, bool on, void (*set)(bool)) {
+            auto* box = new QCheckBox(title, tabs);
+            box->setChecked(on);
+            QObject::connect(box, &QCheckBox::toggled, dialog, [set](bool on) {
+                set(on);
+                Browser::shared().tabPreferencesChanged();
+            });
+            form->addRow(box);
+        };
+        auto choice = [&](const QString& title, const QStringList& labels, int selected, void (*set)(int)) {
+            auto* combo = new QComboBox(tabs);
+            combo->addItems(labels);
+            combo->setCurrentIndex(selected);
+            QObject::connect(combo, &QComboBox::currentIndexChanged, dialog, [set](int index) {
+                set(index);
+                Browser::shared().tabPreferencesChanged();
+            });
+            form->addRow(title, combo);
+        };
+        toggle(QStringLiteral("Open new tabs next to the current tab"), preferences.newTabsNextToCurrent,
+            [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
+        toggle(QStringLiteral("Return to the opener when closing a tab"), preferences.returnToOpener,
+            [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
+        int hours = 0;
+        for (size_t i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
+            if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))
+                hours = static_cast<int>(i);
+        choice(QStringLiteral("Close tabs not used for:"),
+            { QStringLiteral("Never"), QStringLiteral("12 hours"), QStringLiteral("1 day"), QStringLiteral("7 days"), QStringLiteral("30 days") },
+            hours, [](int index) {
+                if (index >= 0 && static_cast<size_t>(index) < std::size(summit::kCloseUnusedChoices))
+                    Browser::shared().profile().tabPreferences.closeUnusedHours = summit::kCloseUnusedChoices[index];
+            });
+        choice(QStringLiteral("When closing a pinned tab:"),
+            { QStringLiteral("Unload and go back to its page"), QStringLiteral("Unload only"), QStringLiteral("Close") },
+            static_cast<int>(summit::ParsePinnedClose(preferences.pinnedClose)), [](int index) {
+                static constexpr summit::PinnedClose choices[] = { summit::PinnedClose::Reset, summit::PinnedClose::Unload, summit::PinnedClose::Close };
+                if (index >= 0 && static_cast<size_t>(index) < std::size(choices))
+                    Browser::shared().profile().tabPreferences.pinnedClose = summit::PinnedCloseName(choices[index]);
+            });
+        toggle(QStringLiteral("Show unread counts on pinned tabs"), preferences.unreadBadges,
+            [](bool on) { Browser::shared().profile().tabPreferences.unreadBadges = on; });
+        choice(QStringLiteral("Preview links with:"), { QStringLiteral("Shift+click"), QStringLiteral("Alt+click"), QStringLiteral("Off") },
+            static_cast<int>(summit::ParsePreviewClick(preferences.linkPreviewClick)), [](int index) {
+                static constexpr summit::PreviewClick choices[] = { summit::PreviewClick::Shift, summit::PreviewClick::Alt, summit::PreviewClick::Off };
+                if (index >= 0 && static_cast<size_t>(index) < std::size(choices))
+                    Browser::shared().profile().tabPreferences.linkPreviewClick = summit::PreviewClickName(choices[index]);
+            });
+        layout->addWidget(tabs);
+    }
     layout->addWidget(summit::kde::translationGroup(dialog));
     layout->addWidget(summit::kde::sinceLastVisitGroup(dialog));
     layout->addWidget(summit::kde::profilesGroup(dialog));

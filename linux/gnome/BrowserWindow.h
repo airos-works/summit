@@ -101,6 +101,9 @@ public:
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
+    void offerUndoClose(const std::string&) override;
+    void showLinkPreview(summit::desktop::Tab&) override;
+    void closeLinkPreview(summit::desktop::Tab&) override;
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
@@ -128,6 +131,15 @@ private:
     void tabGroupsChanged() override;
     // Name Group… (as air/OS's): asks for the group's title.
     void nameGroup(int64_t id);
+    // Edit Pin… (#632): the pin's name and address.
+    void editPin(uint64_t tab);
+    // The link preview's bar (#645): its page's site.
+    void updatePreviewBar();
+    GtkWidget* fPageOverlay = nullptr;
+    GtkWidget* fPreview = nullptr; // the preview's scrim and card, over the page
+    GtkWidget* fPreviewSite = nullptr;
+    GMenu* fCleanedMenu = nullptr; // the main menu's Recently Cleaned ▸ (#633)
+    GMenu* fCopyAddressMenu = nullptr; // the tab menu's Copy Address(es) (#633)
     summit::TileRect tileAreaRect() const override;
     void applyTiling();
     // A tab dragged from the strip onto the page (as air/OS): the panel shows

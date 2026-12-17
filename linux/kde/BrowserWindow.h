@@ -155,6 +155,17 @@ public:
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
+    void offerUndoClose(const std::string&) override;
+    void showLinkPreview(summit::desktop::Tab&) override;
+    void closeLinkPreview(summit::desktop::Tab&) override;
+    // Edit Pin… (#632): the pin's name and address.
+    void editPin(uint64_t tab);
+    // The link preview (#645): its card over the pages, and its bar.
+    void layoutPreview();
+    void updatePreviewBar();
+    QWidget* m_preview = nullptr;
+    QLabel* m_previewSite = nullptr;
+    QWidget* m_previewPage = nullptr;
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
@@ -303,6 +314,8 @@ private:
     void fillExtensionsList();
     void closeExtensionOptions();
     void showNotice(const QString&);
+    // A notice with an Undo link (Window::undoClose).
+    void showUndoNotice(const QString&);
     // The shield (BrowserWindowShield.cpp, #483).
     void buildShieldButton();
     // The VPN button (#333); its menu is made each time it opens.

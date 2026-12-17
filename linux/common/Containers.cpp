@@ -217,13 +217,13 @@ Tab& Browser::openNewTab(Window& window)
 {
     const int64_t choice = fProfile.newTabContainer;
     if (window.isPrivate() || !window.webApp().empty() || choice == summit::kNewTabsNoContainer)
-        return window.newTab();
+        return window.newTab({}, true, window.newTabAfter());
     if (choice == summit::kNewTabsTemporary) {
         if (const uint32_t made = newTemporaryContainer())
-            return window.newTab({}, true, nullptr, 0, made);
-        return window.newTab();
+            return window.newTab({}, true, window.newTabAfter(), 0, made);
+        return window.newTab({}, true, window.newTabAfter());
     }
-    return window.newTab({}, true, nullptr, 0, choice > 0 && choice <= UINT32_MAX ? static_cast<uint32_t>(choice) : 0);
+    return window.newTab({}, true, window.newTabAfter(), 0, choice > 0 && choice <= UINT32_MAX ? static_cast<uint32_t>(choice) : 0);
 }
 
 void Browser::reopenInContainer(Tab& tab, int64_t choice)

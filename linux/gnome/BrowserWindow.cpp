@@ -68,6 +68,56 @@ GdkTexture* IconTexture(const summit::desktop::Icon& icon)
     return texture;
 }
 
+// A tab's icon (#632): faded (grey, half opacity) while the tab has no page,
+// with a red dot at its top right while a pinned tab has unread items. Null
+// for no icon (the tab view's default).
+GdkTexture* TabIconTexture(const summit::desktop::Icon& given, bool faded, bool unread)
+{
+    // A site without an icon still shows its unread mark: the dot alone.
+    summit::desktop::Icon blank;
+    if (given.empty() && unread) {
+        blank.width = blank.height = 32;
+        blank.stride = 32 * 4;
+        blank.pixels.assign(32 * 32 * 4, 0);
+    }
+    const auto& icon = given.empty() ? blank : given;
+    if (icon.empty())
+        return nullptr;
+    if (!faded && !unread)
+        return IconTexture(icon);
+    std::vector<uint8_t> pixels(static_cast<size_t>(icon.width) * icon.height * 4);
+    for (int y = 0; y < icon.height; ++y) {
+        for (int x = 0; x < icon.width; ++x) {
+            const uint8_t* from = &icon.pixels[static_cast<size_t>(y) * icon.stride + x * 4];
+            uint8_t* to = &pixels[(static_cast<size_t>(y) * icon.width + x) * 4];
+            double b = from[0], g = from[1], r = from[2], a = from[3];
+            if (faded) {
+                const double grey = (0.11 * b + 0.59 * g + 0.3 * r) * 0.45;
+                b = g = r = grey;
+                a *= 0.45;
+            }
+            if (unread) {
+                // Premultiplied red over the pixel, smoothed over a pixel.
+                const double radius = std::max(icon.width, icon.height) * 0.22;
+                const double dx = x + 0.5 - (icon.width - radius - 0.5), dy = y + 0.5 - (radius + 0.5);
+                const double cover = std::clamp(radius + 0.5 - std::sqrt(dx * dx + dy * dy), 0.0, 1.0);
+                b = 0x24 * cover + b * (1 - cover);
+                g = 0x1b * cover + g * (1 - cover);
+                r = 0xe0 * cover + r * (1 - cover);
+                a = 255 * cover + a * (1 - cover);
+            }
+            to[0] = static_cast<uint8_t>(b);
+            to[1] = static_cast<uint8_t>(g);
+            to[2] = static_cast<uint8_t>(r);
+            to[3] = static_cast<uint8_t>(a);
+        }
+    }
+    GBytes* bytes = g_bytes_new(pixels.data(), pixels.size());
+    GdkTexture* texture = gdk_memory_texture_new(icon.width, icon.height, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, icon.width * 4);
+    g_bytes_unref(bytes);
+    return texture;
+}
+
 // A container's mark (#528): a dot of its colour ("#rrggbb"), the tab's
 // indicator, as Firefox marks a container's tabs with its colour; a
 // temporary container's (#634) is a ring.
@@ -309,7 +359,8 @@ void AttachTabControls(GtkWidget* widget, AdwTabView* view)
         auto* row = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
         auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(row), "page"));
         const auto button = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
-        if (button == GDK_BUTTON_MIDDLE && !adw_tab_page_get_pinned(page))
+        // The tab view's close-page applies Preferences to a pinned tab (#632).
+        if (button == GDK_BUTTON_MIDDLE)
             adw_tab_view_close_page(view, page);
         if (button != GDK_BUTTON_SECONDARY)
             return;
@@ -413,6 +464,15 @@ GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, GO
     BindExpanded(collapsed, title);
     g_object_bind_property(page, "title", title, "label", G_BINDING_SYNC_CREATE);
     g_object_bind_property(page, "tooltip", row, "tooltip-markup", G_BINDING_SYNC_CREATE);
+    // An unloaded tab's title is dimmed, as its icon (updateTabPage).
+    auto faded = +[](AdwTabPage* page, GParamSpec*, GtkWidget* title) {
+        if (g_object_get_data(G_OBJECT(page), "summit-faded"))
+            gtk_widget_add_css_class(title, "dim-label");
+        else
+            gtk_widget_remove_css_class(title, "dim-label");
+    };
+    faded(page, nullptr, title);
+    g_signal_connect_object(page, "notify::icon", G_CALLBACK(faded), title, G_CONNECT_DEFAULT);
     gtk_box_append(GTK_BOX(row), icon);
     gtk_box_append(GTK_BOX(row), title);
 
@@ -455,6 +515,26 @@ GtkWidget* PinnedTile(AdwTabView* view, AdwTabPage* page)
     gtk_widget_set_halign(badge, GTK_ALIGN_END);
     gtk_widget_set_valign(badge, GTK_ALIGN_START);
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), badge);
+    // Its unread count (#632, updateTabPage's "summit-unread"): a number, or
+    // a dot for unread items without one; at the top left (the indicator
+    // has the top right).
+    auto* unread = gtk_label_new(nullptr);
+    gtk_widget_add_css_class(unread, "summit-unread-badge");
+    gtk_widget_set_halign(unread, GTK_ALIGN_START);
+    gtk_widget_set_valign(unread, GTK_ALIGN_START);
+    gtk_widget_set_can_target(unread, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), unread);
+    auto showUnread = +[](AdwTabPage* page, GParamSpec*, GtkWidget* unread) {
+        const auto* text = static_cast<const char*>(g_object_get_data(G_OBJECT(page), "summit-unread"));
+        gtk_widget_set_visible(unread, text != nullptr);
+        gtk_label_set_text(GTK_LABEL(unread), text ? text : "");
+        if (text && !*text)
+            gtk_widget_add_css_class(unread, "summit-unread-dot");
+        else
+            gtk_widget_remove_css_class(unread, "summit-unread-dot");
+    };
+    showUnread(page, nullptr, unread);
+    g_signal_connect_object(page, "notify::icon", G_CALLBACK(showUnread), unread, G_CONNECT_DEFAULT);
     gtk_button_set_child(GTK_BUTTON(tile), overlay);
     g_object_bind_property(page, "tooltip", tile, "tooltip-markup", G_BINDING_SYNC_CREATE);
     auto update = +[](AdwTabPage* page, GParamSpec*, GtkWidget* tile) {
@@ -554,6 +634,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             }
         }
         if (self->fModel && keyval == GDK_KEY_Escape && self->fModel->endCycle(true)) return TRUE;
+        // A link preview (#645) closes with Escape wherever the focus is.
+        if (self->fModel && keyval == GDK_KEY_Escape && self->fPreview && self->fModel->preview()) {
+            self->fModel->closePreview();
+            return TRUE;
+        }
         if (keyval == GDK_KEY_Escape && self->fFullscreenPage) {
             // Let the WPE toplevel report the transition even when the web
             // view does not receive Escape (e.g. focus in a sidebar).
@@ -744,6 +829,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     section = g_menu_new();
     g_menu_append(section, "Home", "win.home");
     g_menu_append(section, "History", "win.history");
+    // Tabs the clean-up closed (#633), filled as the menu opens.
+    if (!isPrivate) {
+        fCleanedMenu = g_menu_new();
+        g_menu_append_submenu(section, "Recently Cleaned", G_MENU_MODEL(fCleanedMenu));
+        g_object_unref(fCleanedMenu);
+    }
     // As air/OS's and KDE's Bookmarks menu: its commands, then the
     // bookmarks; and the Reading List's unread pages (fillMainMenus).
     fBookmarksMenu = g_menu_new();
@@ -991,6 +1082,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
 
     auto* overlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(overlay), fTabView);
+    // The link preview (#645) goes over it all (showLinkPreview).
+    fPageOverlay = overlay;
     // Tab tiling (#336): over the tab view while the selected tab is tiled.
     {
         const uint64_t windowId = fModel->id();
@@ -1281,6 +1374,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 " box-shadow: inset 0 0 0 1px alpha(@accent_bg_color, 0.6); }"
                 "button.summit-pinned-badge { min-width: 14px; min-height: 14px; padding: 0; margin: 1px; }"
                 "button.summit-pinned-badge image { -gtk-icon-size: 10px; }"
+                ".summit-unread-badge { background-color: @error_bg_color; color: @error_fg_color; border-radius: 7px;"
+                " font-size: 8pt; font-weight: bold; min-width: 14px; min-height: 14px; padding: 0 3px; margin: 1px; }"
+                ".summit-unread-badge.summit-unread-dot { min-width: 8px; min-height: 8px; padding: 0; border-radius: 4px; margin: 3px; }"
                 ".summit-sidebar-bookmarks { padding: 2px 6px; }"
                 ".summit-sidebar-bookmarks > button { padding: 4px 8px; min-height: 24px; font-weight: normal; }"
                 ".summit-sidebar-bookmarks > separator { margin: 3px 8px; }"
@@ -1516,13 +1612,14 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             self->fModel->select(*tab);
     }), this);
     g_signal_connect(fTabView, "close-page", G_CALLBACK(+[](AdwTabView* view, AdwTabPage* page, BrowserWindow* self) -> gboolean {
+        // A person's close (the close button, a middle click): a pinned tab
+        // may unload instead (#632), its page staying.
         Tab* tab = self->tabForPage(page);
-        if (tab)
-            self->fModel->close(*tab);
+        const bool closed = !tab || self->fModel->closeByUser(*tab);
         // The model's close asked to close this page again, which the view
         // ignores while it closes it: finish it here.
         if (adw_tab_view_get_page(view, adw_tab_page_get_child(page)) == page)
-            adw_tab_view_close_page_finish(view, page, TRUE);
+            adw_tab_view_close_page_finish(view, page, closed);
         return GDK_EVENT_STOP;
     }), this);
     g_signal_connect(fTabView, "page-reordered", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, int position, BrowserWindow* self) {
@@ -1549,6 +1646,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     // As air/OS's tab menu: frees what the page holds (it loads again when
     // selected), and Forget This Site… for the tab's site (#328).
     g_menu_append(tabSection, "Unload Tab", "win.tab-unload");
+    g_menu_append(tabSection, "Unload Other Tabs", "win.tab-unload-others");
+    // Copy Address, or Copy Addresses for highlighted tabs (#633): the
+    // label is set as the menu opens.
+    fCopyAddressMenu = g_menu_new();
+    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fCopyAddressMenu));
+    g_object_unref(fCopyAddressMenu);
     if (!fModel->isPrivate())
         g_menu_append(tabSection, "Forget This Site…", "win.tab-forget-site");
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
@@ -1581,7 +1684,17 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(tabSection, "Move Tab to New Window", "win.tab-move-window");
     g_menu_append(tabSection, "Close Tab", "win.tab-close");
     g_menu_append(tabSection, "Close Other Tabs", "win.tab-close-others");
+    g_menu_append(tabSection, "Close Tabs to the Left", "win.tab-close-left");
     g_menu_append(tabSection, "Close Tabs to the Right", "win.tab-close-right");
+    // Tab hygiene (#633).
+    g_menu_append(tabSection, "Close Duplicate Tabs", "win.tab-close-duplicates");
+    {
+        auto* sort = g_menu_new();
+        AppendItem(sort, "By Site", "win.tab-sort", "site");
+        AppendItem(sort, "By Title", "win.tab-sort", "title");
+        g_menu_append_submenu(tabSection, "Sort Tabs", G_MENU_MODEL(sort));
+        g_object_unref(sort);
+    }
     g_menu_append(tabSection, "Bookmark All Tabs", "win.bookmark-all-tabs");
     g_menu_append(tabSection, "Reopen Closed Tab", "win.reopen-tab");
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
@@ -1612,6 +1725,22 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 g_menu_append(self->fPinMenu, ("Back to Pinned Page · " + summit::AddressHost(tab->pinTarget())).c_str(), "win.back-to-pin");
             if (!summit::WebActionURL(tab->url()).empty())
                 g_menu_append(self->fPinMenu, "Use Current Page as Pin", "win.update-pin");
+            // #632: the page to a tab of its own, the pin back to its page.
+            if (!tab->url().empty())
+                g_menu_append(self->fPinMenu, "Separate from Pin", "win.tab-separate-pin");
+        }
+        if (tab->pinned() && !tab->offTheRecord()) {
+            g_menu_append(self->fPinMenu, "Edit Pin…", "win.tab-edit-pin");
+            if (browser().profile().tabPreferences.unreadBadges) {
+                g_menu_append(self->fPinMenu, "Show Unread Count", "win.tab-unread");
+                state("tab-unread", !browser().profile().tabPreferences.unreadBadgesOff.count(tab->unreadSite()));
+            }
+        }
+        g_menu_remove_all(self->fCopyAddressMenu);
+        {
+            const bool several = tab->highlighted() || (tab == self->selectedTab()
+                && std::any_of(self->fModel->tabs().begin(), self->fModel->tabs().end(), [](auto& other) { return other->highlighted(); }));
+            g_menu_append(self->fCopyAddressMenu, several ? "Copy Addresses" : "Copy Address", "win.tab-copy-address");
         }
         state("tab-muted", tab->muted());
         g_menu_remove_all(self->fTileWithMenu);
@@ -1669,6 +1798,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         enable("tab-group-remove", tab->group() != 0);
         enable("tab-close-others", self->fModel->tabs().size() > 1);
         enable("tab-close-right", !self->fModel->tabs().empty() && self->fModel->tabs().back().get() != tab);
+        enable("tab-close-left", std::any_of(self->fModel->tabs().begin(), self->fModel->tabs().end(),
+            [tab, before = true](auto& other) mutable { return (before = before && other.get() != tab) && !other->pinned(); }));
+        enable("tab-copy-address", !tab->url().empty());
         enable("tab-unload", tab->view() && !self->fModel->onScreen(*tab));
         enable("tab-forget-site", !Browser::shieldSite(*tab).empty());
     }), this);
@@ -1844,7 +1976,7 @@ void BrowserWindow::installActions()
         }, "s" },
         { "close-tab", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
-                self->fModel->close(*tab);
+                self->fModel->closeByUser(*tab);
         } },
         { "back", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
@@ -2447,8 +2579,56 @@ void BrowserWindow::installActions()
         } },
         { "tab-close", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab())
-                self->fModel->close(*tab);
+                self->fModel->closeByUser(*tab);
         } },
+        { "tab-close-left", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                self->fModel->closeTabsToLeft(*tab);
+        } },
+        { "tab-close-duplicates", [](BrowserWindow* self, GVariant*) {
+            if (!self->fModel->closeDuplicateTabs())
+                self->toast("No tab shows the same page as another");
+        } },
+        { "tab-sort", [](BrowserWindow* self, GVariant* parameter) {
+            self->fModel->sortTabs(g_strcmp0(g_variant_get_string(parameter, nullptr), "title") ? summit::TabSort::Site : summit::TabSort::Title);
+        }, "s" },
+        { "tab-unload-others", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                self->fModel->unloadOtherTabs(*tab);
+        } },
+        { "tab-copy-address", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab()) {
+                const auto text = self->fModel->addresses(*tab);
+                if (!text.empty())
+                    gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), text.c_str());
+            }
+        } },
+        { "tab-edit-pin", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                self->editPin(tab->id());
+        } },
+        { "tab-separate-pin", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->menuTab())
+                self->fModel->separateFromPin(*tab);
+        } },
+        { "undo-close", [](BrowserWindow* self, GVariant*) { self->fModel->undoClose(); } },
+        { "reopen-cleaned", [](BrowserWindow* self, GVariant* parameter) {
+            browser().reopenCleaned(*self->fModel, static_cast<size_t>(g_ascii_strtoull(g_variant_get_string(parameter, nullptr), nullptr, 10)));
+        }, "s" },
+        { "reopen-all-cleaned", [](BrowserWindow* self, GVariant*) { browser().reopenCleaned(*self->fModel, std::nullopt); } },
+        { "preview-link", [](BrowserWindow* self, GVariant* parameter) {
+            if (auto* tab = self->selectedTab(); tab && !self->fModel->previewLink(*tab, g_variant_get_string(parameter, nullptr)))
+                self->toast("This link cannot be previewed here");
+        }, "s" },
+        { "preview-open", [](BrowserWindow* self, GVariant* parameter) {
+            self->fModel->keepPreview(g_ascii_strtoull(g_variant_get_string(parameter, nullptr), nullptr, 10), false);
+        }, "s" },
+        { "preview-split", [](BrowserWindow* self, GVariant* parameter) {
+            self->fModel->keepPreview(g_ascii_strtoull(g_variant_get_string(parameter, nullptr), nullptr, 10), true);
+        }, "s" },
+        { "preview-close", [](BrowserWindow* self, GVariant* parameter) {
+            self->fModel->closePreview(g_ascii_strtoull(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
         { "tab-close-others", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab())
                 self->fModel->closeOtherTabs(*tab);
@@ -2600,7 +2780,7 @@ void BrowserWindow::installActions()
         g_object_unref(rule);
     }
     // The tab menu's check items: the state setup-menu gave them.
-    for (const char* name : { "tab-pinned", "tab-muted" }) {
+    for (const char* name : { "tab-pinned", "tab-muted", "tab-unread" }) {
         GSimpleAction* toggle = g_simple_action_new_stateful(name, nullptr, g_variant_new_boolean(FALSE));
         g_signal_connect(toggle, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, BrowserWindow* self) {
             auto* tab = self->fModel ? self->menuTab() : nullptr;
@@ -2608,7 +2788,13 @@ void BrowserWindow::installActions()
                 return;
             if (!strcmp(g_action_get_name(G_ACTION(action)), "tab-pinned"))
                 browser().setPinned(*tab, !tab->pinned());
-            else
+            else if (!strcmp(g_action_get_name(G_ACTION(action)), "tab-unread")) {
+                // Show Unread Count (#632): on or off for the pinned site.
+                auto& off = browser().profile().tabPreferences.unreadBadgesOff;
+                if (!off.erase(tab->unreadSite()))
+                    off.insert(tab->unreadSite());
+                browser().tabPreferencesChanged();
+            } else
                 browser().setMuted(*tab, !tab->muted());
         }), this);
         g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(toggle));
@@ -2639,6 +2825,158 @@ void BrowserWindow::notice(const std::string& text)
 {
     if (!text.empty())
         toast(text);
+}
+
+void BrowserWindow::offerUndoClose(const std::string& text)
+{
+    auto* toast = adw_toast_new(text.c_str());
+    adw_toast_set_button_label(toast, "Undo");
+    adw_toast_set_action_name(toast, "win.undo-close");
+    adw_toast_set_timeout(toast, 8);
+    adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
+}
+
+void BrowserWindow::showLinkPreview(Tab& preview)
+{
+    // Over the page area: a dimmed scrim (a click on it closes the preview)
+    // and a card with the site, Open as Tab, Split and Close over the page.
+    closeLinkPreview(preview);
+    if (!fPageOverlay || !preview.view())
+        return;
+    const std::string id = std::to_string(preview.id());
+    fPreview = gtk_overlay_new();
+    gtk_widget_add_css_class(fPreview, "summit-preview-scrim");
+    auto* scrim = gtk_label_new(nullptr);
+    gtk_widget_set_hexpand(scrim, TRUE);
+    gtk_widget_set_vexpand(scrim, TRUE);
+    gtk_overlay_set_child(GTK_OVERLAY(fPreview), scrim);
+    auto* scrimClick = gtk_gesture_click_new();
+    g_signal_connect(scrimClick, "released", G_CALLBACK(+[](GtkGestureClick*, int, double, double, BrowserWindow* self) {
+        self->fModel->closePreview();
+    }), this);
+    gtk_widget_add_controller(scrim, GTK_EVENT_CONTROLLER(scrimClick));
+    auto* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(card, "card");
+    gtk_widget_add_css_class(card, "summit-preview");
+    gtk_widget_set_overflow(card, GTK_OVERFLOW_HIDDEN);
+    gtk_widget_set_margin_start(card, 48);
+    gtk_widget_set_margin_end(card, 48);
+    gtk_widget_set_margin_top(card, 24);
+    gtk_widget_set_margin_bottom(card, 24);
+    auto* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_add_css_class(bar, "toolbar");
+    fPreviewSite = gtk_label_new(nullptr);
+    gtk_label_set_ellipsize(GTK_LABEL(fPreviewSite), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_xalign(GTK_LABEL(fPreviewSite), 0);
+    gtk_widget_set_hexpand(fPreviewSite, TRUE);
+    gtk_widget_set_margin_start(fPreviewSite, 6);
+    gtk_box_append(GTK_BOX(bar), fPreviewSite);
+    static const std::pair<const char*, const char*> buttons[] = {
+        { "Open as Tab", "win.preview-open" }, { "Split", "win.preview-split" }, { "Close", "win.preview-close" } };
+    for (const auto& [label, action] : buttons) {
+        auto* button = gtk_button_new_with_label(label);
+        gtk_actionable_set_action_name(GTK_ACTIONABLE(button), action);
+        gtk_actionable_set_action_target_value(GTK_ACTIONABLE(button), g_variant_new_string(id.c_str()));
+        if (!strcmp(action, "win.preview-open"))
+            gtk_widget_add_css_class(button, "suggested-action");
+        gtk_box_append(GTK_BOX(bar), button);
+    }
+    gtk_box_append(GTK_BOX(card), bar);
+    auto* page = summit_web_view_widget_new(preview.view());
+    gtk_widget_set_vexpand(page, TRUE);
+    gtk_box_append(GTK_BOX(card), page);
+    // Escape closes it: the window's key controller.
+    gtk_overlay_add_overlay(GTK_OVERLAY(fPreview), card);
+    {
+        static bool styled = false;
+        if (!styled) {
+            styled = true;
+            auto* provider = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(provider,
+                ".summit-preview-scrim { background-color: alpha(black, 0.35); }"
+                ".summit-preview { box-shadow: 0 4px 24px alpha(black, 0.4); }");
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(provider);
+        }
+    }
+    gtk_overlay_add_overlay(GTK_OVERLAY(fPageOverlay), fPreview);
+    updatePreviewBar();
+    gtk_widget_grab_focus(page);
+}
+
+void BrowserWindow::closeLinkPreview(Tab&)
+{
+    // Its page widget goes with it (the page may live on in a tab).
+    if (!fPreview)
+        return;
+    gtk_overlay_remove_overlay(GTK_OVERLAY(fPageOverlay), fPreview);
+    fPreview = nullptr;
+    fPreviewSite = nullptr;
+    if (auto* tab = selectedTab())
+        if (auto* widget = webWidget(*tab))
+            gtk_widget_grab_focus(widget);
+}
+
+void BrowserWindow::updatePreviewBar()
+{
+    auto* preview = fModel ? fModel->preview() : nullptr;
+    if (!fPreviewSite || !preview)
+        return;
+    const std::string site = summit::AddressHost(preview->url());
+    gtk_label_set_text(GTK_LABEL(fPreviewSite), (site.empty() ? preview->displayTitle() : site).c_str());
+    gtk_widget_set_tooltip_text(fPreviewSite, preview->url().c_str());
+}
+
+void BrowserWindow::editPin(uint64_t id)
+{
+    // Edit Pin… (#632): the pin's name (empty: its page's title) and its
+    // address, which must be a web address.
+    Tab* tab = fModel->find(id);
+    if (!tab || !tab->pinned())
+        return;
+    auto* dialog = adw_alert_dialog_new("Edit Pin", nullptr);
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    auto* title = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(title), tab->title().empty() ? "Title" : tab->title().c_str());
+    gtk_editable_set_text(GTK_EDITABLE(title), tab->pinTitle().c_str());
+    gtk_entry_set_activates_default(GTK_ENTRY(title), TRUE);
+    auto* address = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(address), "Address");
+    gtk_editable_set_text(GTK_EDITABLE(address), tab->pinTarget().c_str());
+    gtk_entry_set_activates_default(GTK_ENTRY(address), TRUE);
+    gtk_box_append(GTK_BOX(box), gtk_label_new("Title"));
+    gtk_box_append(GTK_BOX(box), title);
+    gtk_box_append(GTK_BOX(box), gtk_label_new("Address"));
+    gtk_box_append(GTK_BOX(box), address);
+    for (auto* child = gtk_widget_get_first_child(box); child; child = gtk_widget_get_next_sibling(child))
+        if (GTK_IS_LABEL(child))
+            gtk_label_set_xalign(GTK_LABEL(child), 0);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_object_set_data(G_OBJECT(dialog), "summit-title", title);
+    g_object_set_data(G_OBJECT(dialog), "summit-address", address);
+    g_object_set_data(G_OBJECT(dialog), "summit-tab", GSIZE_TO_POINTER(static_cast<gsize>(id)));
+    // Save only with a web address.
+    auto check = +[](GtkEditable* address, AdwAlertDialog* dialog) {
+        adw_alert_dialog_set_response_enabled(dialog, "save", !summit::WebActionURL(gtk_editable_get_text(address)).empty());
+    };
+    check(GTK_EDITABLE(address), ADW_ALERT_DIALOG(dialog));
+    g_signal_connect_object(address, "changed", G_CALLBACK(check), dialog, G_CONNECT_DEFAULT);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, BrowserWindow* self) {
+        if (g_strcmp0(response, "save"))
+            return;
+        auto* title = GTK_EDITABLE(g_object_get_data(G_OBJECT(dialog), "summit-title"));
+        auto* address = GTK_EDITABLE(g_object_get_data(G_OBJECT(dialog), "summit-address"));
+        const auto url = summit::WebActionURL(gtk_editable_get_text(address));
+        if (Tab* tab = self->fModel->find(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(dialog), "summit-tab"))); tab && !url.empty())
+            self->fModel->editPin(*tab, gtk_editable_get_text(title), url);
+    }), this);
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
+    adw_dialog_set_focus(ADW_DIALOG(dialog), title);
 }
 
 void BrowserWindow::chooseFile(const std::string& title, bool save, const std::string& suggestedName,
@@ -3513,17 +3851,29 @@ void BrowserWindow::updateTabPage(Tab& tab)
             }
     const std::string groupName = group ? (group->title.empty() ? std::string("Unnamed group") : group->title) : std::string();
     adw_tab_page_set_title(page, firstOfGroup && !group->title.empty() ? (group->title + " · " + title).c_str() : title.c_str());
+    // A pinned tab's unread count (#632): a badge, and in its tooltip.
+    const auto unread = tab.unread();
     std::string tooltip = container ? title + " — " + container->name : title;
+    if (unread.count > 0)
+        tooltip += " (" + std::to_string(unread.count) + " unread)";
     if (group)
         tooltip += "\nGroup: " + groupName;
     g_autofree char* escaped = g_markup_escape_text(tooltip.c_str(), -1);
     adw_tab_page_set_tooltip(page, escaped);
     adw_tab_page_set_loading(page, tab.loading());
-    if (GdkTexture* icon = IconTexture(tab.icon())) {
+    // An unloaded tab is drawn faded (#632). The sidebar's rows and tiles
+    // read these when the icon changes.
+    const bool faded = tab.unloaded() && &tab != selectedTab();
+    g_object_set_data(G_OBJECT(page), "summit-faded", GINT_TO_POINTER(faded));
+    g_object_set_data_full(G_OBJECT(page), "summit-unread",
+        unread.count ? g_strdup(summit::UnreadBadgeText(unread.count).c_str()) : nullptr, g_free);
+    if (GdkTexture* icon = TabIconTexture(tab.icon(), faded, unread.count != 0)) {
         adw_tab_page_set_icon(page, G_ICON(icon));
         g_object_unref(icon);
-    } else
+    } else {
         adw_tab_page_set_icon(page, nullptr);
+        g_object_notify(G_OBJECT(page), "icon");
+    }
     if (tab.playingAudio() || tab.muted()) {
         GIcon* indicator = g_themed_icon_new(tab.muted() ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic");
         adw_tab_page_set_indicator_icon(page, indicator);
@@ -3894,7 +4244,12 @@ void BrowserWindow::tabSelected(Tab& tab)
 void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
 {
     using namespace summit::desktop;
-    if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged | HighlightChanged))
+    if (&tab == fModel->preview()) {
+        if (changes & (AddressChanged | TitleChanged))
+            updatePreviewBar();
+        return;
+    }
+    if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged | HighlightChanged | UnloadedChanged))
         updateTabPage(tab);
     if (&tab != selectedTab())
         return;
@@ -4943,6 +5298,9 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         }
         AppendItem(part, "Open Link in Tiled Tab", "win.open-link-tiled", info.linkUrl);
         AppendItem(part, "Open Link in Tiled Follower Tab", "win.open-link-follower", info.linkUrl);
+        // Link preview (#645), for the selected tab's links.
+        if (info.tab == selectedTab() && !fModel->preview() && !summit::WebActionURL(info.linkUrl).empty())
+            AppendItem(part, "Preview Link", "win.preview-link", info.linkUrl);
         if (!fModel->isTor() && (g_str_has_prefix(info.linkUrl.c_str(), "http://") || g_str_has_prefix(info.linkUrl.c_str(), "https://")))
             AppendItem(part, "Open Link in New Tor Window", "win.open-tor-window", info.linkUrl);
         AppendItem(part, "Download Linked File", "win.download", info.linkUrl);
@@ -5485,6 +5843,27 @@ void BrowserWindow::closeActionNotice()
 
 void BrowserWindow::fillMainMenus()
 {
+    if (fCleanedMenu) {
+        // Newest first; choosing one opens it in a new tab (#633).
+        g_menu_remove_all(fCleanedMenu);
+        const auto& cleaned = browser().profile().recentlyCleaned;
+        auto* pages = g_menu_new();
+        for (size_t i = cleaned.size(); i-- > 0 && cleaned.size() - i <= 30;) {
+            const auto& page = cleaned[i];
+            g_autofree char* label = g_utf8_substring((page.title.empty() ? page.url : page.title).c_str(), 0, 60);
+            AppendItem(pages, label, "win.reopen-cleaned", std::to_string(i));
+        }
+        if (cleaned.empty())
+            g_menu_append(pages, "No Tabs Cleaned Up", nullptr);
+        g_menu_append_section(fCleanedMenu, nullptr, G_MENU_MODEL(pages));
+        g_object_unref(pages);
+        if (!cleaned.empty()) {
+            auto* all = g_menu_new();
+            g_menu_append(all, "Reopen All", "win.reopen-all-cleaned");
+            g_menu_append_section(fCleanedMenu, nullptr, G_MENU_MODEL(all));
+            g_object_unref(all);
+        }
+    }
     if (fBookmarksMenu) {
         g_menu_remove_all(fBookmarksMenu);
         auto* commands = g_menu_new();

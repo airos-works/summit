@@ -253,6 +253,16 @@ Json TabJson(const Window& window, const Tab& tab)
         { "container", tab.container() },
         { "crashed", tab.crashed() }, { "audio", tab.playingAudio() }, { "muted", tab.muted() }, { "zoom", tab.zoom() },
         { "reader", tab.readerActive() }, { "has_page", tab.view() != nullptr } };
+    // Pinned tabs (#632): the title the strip shows (a pin title, or the
+    // page's without its unread count), the pinned address and the count.
+    if (tab.pinned()) {
+        entry["display_title"] = tab.displayTitle();
+        entry["pin_target"] = tab.pinTarget();
+        entry["pin_title"] = tab.pinTitle();
+        const auto unread = tab.unread();
+        if (unread.count)
+            entry["unread"] = unread.count;
+    }
     if (tab.view())
         entry["progress"] = webkit_web_view_get_estimated_load_progress(tab.view());
     // Tab tiling (#336): its tiling's lines of tiles (tab ids), and this
@@ -492,6 +502,21 @@ std::string PngFromBgra(int width, int height, int stride, const uint8_t* pixels
 // ---------------------------------------------------------------- input
 
 constexpr WPEModifiers kNoModifiers = static_cast<WPEModifiers>(0);
+
+// "Ctrl+Shift" -> { "Ctrl", "Shift" } (click's modifiers).
+std::vector<std::string> SplitModifiers(const std::string& text)
+{
+    std::vector<std::string> names;
+    for (size_t start = 0; start < text.size();) {
+        size_t plus = text.find('+', start);
+        if (plus == std::string::npos)
+            plus = text.size();
+        if (plus > start)
+            names.push_back(text.substr(start, plus - start));
+        start = plus + 1;
+    }
+    return names;
+}
 
 uint32_t NowTime()
 {
@@ -860,7 +885,14 @@ void McpService::registerTools()
                     for (const auto& tab : window->tabs())
                         tabs.push_back(TabJson(*window, *tab));
                     Json entry = { { "id", window->id() }, { "private", window->isPrivate() }, { "web_app", window->webApp() },
-                        { "active", window->delegate() && window->delegate()->windowIsActive() }, { "tabs", tabs } };
+                        { "active", window->delegate() && window->delegate()->windowIsActive() }, { "tabs", tabs },
+                        { "can_undo_close", window->canUndoClose() } };
+                    // A link preview (#645): its page and the tab it is over.
+                    if (const Tab* preview = window->preview()) {
+                        const Tab* source = window->find(window->previewSource());
+                        entry["preview"] = { { "id", preview->id() }, { "url", CurrentURL(*preview) }, { "title", preview->title() },
+                            { "source", source ? TabId(*window, *source) : std::string() } };
+                    }
                     // A private window with Tor (#556), and how tor is doing.
                     if (window->isTor()) {
                         const auto& tor = browser.torState();
@@ -1201,7 +1233,8 @@ void McpService::registerTools()
                             "scrolled into view) or a point in the view (x, y; dom outline gives both).",
         Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("selector", "A CSS selector.")
             .Number("x", "View pixels from the left.").Number("y", "View pixels from the top.")
-            .Enum("button", "left (default), middle or right.", { "left", "middle", "right" }).Integer("count", "2 for a double click."),
+            .Enum("button", "left (default), middle or right.", { "left", "middle", "right" }).Integer("count", "2 for a double click.")
+            .String("modifiers", "Keys held during the click: Shift, Ctrl, Alt or Meta, joined with + (\"Ctrl+Shift\")."),
         [&browser](const Json& arguments) {
             const auto id = mcp::StringArgument(arguments, "tab");
             const auto selector = mcp::StringArgument(arguments, "selector");
@@ -1209,6 +1242,19 @@ void McpService::registerTools()
             const auto buttonName = mcp::StringArgument(arguments, "button", "left");
             const guint button = buttonName == "right" ? 3 : buttonName == "middle" ? 2 : 1;
             const int count = static_cast<int>(mcp::IntegerArgument(arguments, "count", 1, 1, 3));
+            unsigned modifiers = kNoModifiers;
+            for (const auto& name : SplitModifiers(mcp::StringArgument(arguments, "modifiers"))) {
+                if (name == "Ctrl" || name == "Control")
+                    modifiers |= WPE_MODIFIER_KEYBOARD_CONTROL;
+                else if (name == "Shift")
+                    modifiers |= WPE_MODIFIER_KEYBOARD_SHIFT;
+                else if (name == "Alt")
+                    modifiers |= WPE_MODIFIER_KEYBOARD_ALT;
+                else if (name == "Meta" || name == "Super")
+                    modifiers |= WPE_MODIFIER_KEYBOARD_META;
+                else
+                    throw ToolError("Unknown modifier " + name + ".");
+            }
             Json target = { { "x", x }, { "y", y } };
             if (!selector.empty()) {
                 target = OnMain([&browser, id, selector](auto reply, auto fail) {
@@ -1221,16 +1267,17 @@ void McpService::registerTools()
             }
             if (target.value("x", -1.0) < 0 || target.value("y", -1.0) < 0)
                 throw ToolError("Give selector, or x and y.");
-            Sync([&browser, id, target, button, count] {
+            Sync([&browser, id, target, button, count, modifiers] {
                 Tab& tab = ResolveTab(browser, id);
                 WPEView* view = ViewOf(tab);
                 const double zoom = std::max(0.1, tab.zoom());
                 const double px = target["x"].get<double>() * zoom, py = target["y"].get<double>() * zoom;
-                Send(view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers, px, py, 0, 0));
+                const auto held = static_cast<WPEModifiers>(modifiers);
+                Send(view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), held, px, py, 0, 0));
                 for (int press = 1; press <= count; ++press) {
-                    Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers,
+                    Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), held,
                         button, px, py, press));
-                    Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers,
+                    Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), held,
                         button, px, py, press));
                 }
                 return Json();
