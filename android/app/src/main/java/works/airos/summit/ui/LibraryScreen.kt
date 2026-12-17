@@ -1,6 +1,12 @@
 package works.airos.summit.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,11 +30,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.Browser
 import works.airos.summit.core.SummitCore
 import java.text.DateFormat
+import java.util.Calendar
 import java.util.Date
 
 /** Bookmarks, Reading List and History: the profile air/OS's Summit keeps, in the same format. */
@@ -37,12 +47,20 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
   var section by remember { mutableIntStateOf(initialSection) }
   var revision by remember { mutableIntStateOf(0) }
   var confirmClear by remember { mutableStateOf(false) }
-  val pages = remember(section, revision) {
+  var query by remember(section) { mutableStateOf("") }
+  val searching = query.isNotBlank()
+  // History lists the latest 400 visits; a search looks through all of them.
+  val all = remember(section, revision, searching) {
     when (section) {
       0 -> SummitCore.bookmarkPages()
       1 -> SummitCore.readingListPages()
-      else -> SummitCore.historyPages()
+      else -> SummitCore.historyPages(if (searching) 0 else 400)
     }
+  }
+  val pages = remember(all, query) {
+    val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.isEmpty()) all
+    else all.filter { page -> words.all { page.title.contains(it, ignoreCase = true) || page.url.contains(it, ignoreCase = true) } }
   }
 
   Column(Modifier.fillMaxSize()) {
@@ -52,25 +70,40 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
       if (section == 2) TextButton(onClick = { confirmClear = true }) { Text("Clear") }
       TextButton(onClick = onDone) { Text("Done") }
     }
+    LibrarySearch(query, listOf("Search bookmarks", "Search the reading list", "Search history")[section]) { query = it }
     LazyColumn(Modifier.weight(1f)) {
       if (pages.isEmpty()) {
         item {
           Text(
-            listOf("No bookmarks yet. Tap ☆ or Add Bookmark to keep a page here.",
+            if (searching) "Nothing matches \u201c${query.trim()}\u201d."
+            else listOf("No bookmarks yet. Tap ☆ or Add Bookmark to keep a page here.",
               "Pages saved to read later appear here.", "Pages you visit appear here.")[section],
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(24.dp),
           )
         }
       }
-      items(pages) { page ->
+      // History in days, newest first, each visit with its time, as Chrome's and Firefox's.
+      var day = ""
+      for (page in pages) {
+        if (section == 2 && page.visited > 0) {
+          val label = dayLabel(page.visited * 1000)
+          if (label != day) {
+            day = label
+            item(key = "day:$label") {
+              Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp))
+            }
+          }
+        }
+        item {
         Row(Modifier.fillMaxWidth().clickable { onOpen(page.url) }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
           verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
             Text(page.title.ifBlank { page.url }, maxLines = 1, overflow = TextOverflow.Ellipsis,
               style = MaterialTheme.typography.bodyLarge)
             val detail = if (section == 2 && page.visited > 0)
-              DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(page.visited * 1000)) + " · " +
+              DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(page.visited * 1000)) + " · " +
                 SummitCore.shortAddress(page.url)
             else SummitCore.shortAddress(page.url)
             Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
@@ -89,6 +122,7 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
             }) { Icon(SummitIcons.Close, "Remove") }
           }
         }
+        }
       }
     }
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -102,5 +136,34 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
   // Clear History for a time range, and the other browsing data if wanted (#529).
   if (confirmClear) {
     ClearBrowsingDataDialog(browser, onDismiss = { confirmClear = false }, historyOnly = true, onCleared = { revision++ })
+  }
+}
+
+/** "Today", "Yesterday", or the date of the day of a time (milliseconds). */
+private fun dayLabel(millis: Long): String {
+  val day = Calendar.getInstance().apply { timeInMillis = millis }
+  val today = Calendar.getInstance()
+  fun same(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+  if (same(day, today)) return "Today"
+  today.add(Calendar.DAY_OF_YEAR, -1)
+  if (same(day, today)) return "Yesterday"
+  return DateFormat.getDateInstance(DateFormat.FULL).format(Date(millis))
+}
+
+/** The Library's search field: filters the list shown by title and address. */
+@Composable
+private fun LibrarySearch(query: String, hint: String, onChange: (String) -> Unit) {
+  Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp))
+    .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(start = 12.dp),
+    verticalAlignment = Alignment.CenterVertically) {
+    Icon(SummitIcons.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 10.dp)) {
+      if (query.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      BasicTextField(query, onChange, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
+    }
+    if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(SummitIcons.Close, "Clear search", Modifier.size(18.dp)) }
   }
 }
