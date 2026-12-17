@@ -41,6 +41,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -106,6 +108,7 @@ private enum class Panel { Page, Tabs, Library, Settings, Extensions, SignIns }
  * unfolded foldables (600 dp and wider) get one toolbar and a row of tabs at
  * the top, like the desktop.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) -> Unit, onPrivateShown: (Boolean) -> Unit = {}) {
   val preview = browser.preview
@@ -139,10 +142,25 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     browser.contextMenu == null && browser.permissionPrompt == null && browser.savedDetails.pending == null
   SideEffect { browser.pageUncovered = uncovered }
 
+  // Editing the address ends as in Chrome: when its keyboard is put away (Back) or with Back once it is away (a
+  // hardware keyboard). It stayed on before, hiding every toolbar button but Reload, and the next Back left Summit.
+  // Focus goes to the page: cleared, it would go straight back to the address field (see the field's onGo).
+  val focusManager = LocalFocusManager.current
+  fun endEditing() {
+    if (!browser.focusPage()) focusManager.clearFocus()
+  }
+  val imeVisible = WindowInsets.isImeVisible
+  var imeWasVisible by remember { mutableStateOf(false) }
+  LaunchedEffect(imeVisible) {
+    if (imeWasVisible && !imeVisible && editing) endEditing()
+    imeWasVisible = imeVisible
+  }
+
   BackHandler(enabled = panel != Panel.Page || menuOpen || editing || browser.shieldPanel || tab?.canGoBack == true || tab != null) {
     when {
       fullscreen -> browser.exitFullscreen()
       menuOpen -> menuOpen = false
+      editing && panel == Panel.Page -> endEditing()
       browser.shieldPanel -> browser.shieldPanel = false
       browser.pickingElement != null -> browser.pickingElement = null
       browser.findMatches != null -> browser.endFind()
