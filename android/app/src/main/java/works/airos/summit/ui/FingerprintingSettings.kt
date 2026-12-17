@@ -60,7 +60,7 @@ fun FingerprintingSettings(browser: Browser) {
       modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
     Row(Modifier.fillMaxWidth().clickable { protection(!on) }.padding(horizontal = 16.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically) {
-      Text("Protect against fingerprinting", modifier = Modifier.weight(1f))
+      Text("Protect against fingerprinting", modifier = Modifier.weight(1f).padding(end = 12.dp))
       Switch(checked = on, onCheckedChange = ::protection)
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -183,7 +183,7 @@ fun FingerprintingSiteSwitch(browser: Browser, tab: Tab, onChanged: () -> Unit) 
   }
   Row(Modifier.fillMaxWidth().clickable { change(!on) }.padding(vertical = 4.dp),
     verticalAlignment = Alignment.CenterVertically) {
-    Text("Fingerprinting Protection", modifier = Modifier.weight(1f))
+    Text("Fingerprinting Protection", modifier = Modifier.weight(1f).padding(end = 12.dp))
     Switch(checked = on, onCheckedChange = { change(it) })
   }
 }

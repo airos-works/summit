@@ -249,7 +249,7 @@ private fun SinceLastVisitSettings() {
     SummitCore.setSetting("sinceLastVisit", enabled.toString())
     SummitCore.save()
   }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-    Text("Show what changed since my last visit", modifier = Modifier.weight(1f))
+    Text("Show what changed since my last visit", modifier = Modifier.weight(1f).padding(end = 12.dp))
     Switch(checked = enabled, onCheckedChange = {
       enabled = it
       SummitCore.setSetting("sinceLastVisit", it.toString())
@@ -331,7 +331,7 @@ private fun Toggle(label: String, key: String, detail: String? = null) {
     on = !on
     SummitCore.setSetting(key, on.toString())
   }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) {
+    Column(Modifier.weight(1f).padding(end = 12.dp)) {
       Text(label)
       if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -377,7 +377,7 @@ private fun TrackersAndAds(browser: Browser, onFilterLists: () -> Unit) {
       on = !on
       blocker.setSwitch(name, on)
     }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text(label, modifier = Modifier.weight(1f))
+      Text(label, modifier = Modifier.weight(1f).padding(end = 12.dp))
       Switch(checked = on, onCheckedChange = {
         on = it
         blocker.setSwitch(name, it)
@@ -553,7 +553,7 @@ private fun TorSettings(browser: Browser) {
   val automatic = settings.optBoolean("openOnionAutomatically")
   Row(Modifier.fillMaxWidth().clickable { change("openOnionAutomatically", !automatic) }
     .padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-    Text("Open sites' .onion addresses automatically in Tor tabs", modifier = Modifier.weight(1f))
+    Text("Open sites' .onion addresses automatically in Tor tabs", modifier = Modifier.weight(1f).padding(end = 12.dp))
     Switch(checked = automatic, onCheckedChange = { change("openOnionAutomatically", it) })
   }
   Text(
@@ -577,7 +577,7 @@ private fun AndroidToggle(label: String, key: String, detail: String? = null, de
   }
   Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { set(!on) }.padding(horizontal = 16.dp, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) {
+    Column(Modifier.weight(1f).padding(end = 12.dp)) {
       Text(label)
       if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

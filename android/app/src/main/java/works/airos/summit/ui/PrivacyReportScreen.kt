@@ -185,7 +185,7 @@ private fun SettingSwitch(label: String, detail: String, initial: Boolean, onCha
     on = !on
     onChange(on)
   }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) {
+    Column(Modifier.weight(1f).padding(end = 12.dp)) {
       Text(label)
       Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

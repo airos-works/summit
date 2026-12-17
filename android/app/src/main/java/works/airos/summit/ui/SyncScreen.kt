@@ -200,7 +200,7 @@ internal fun SyncScreen(browser: Browser, onDone: () -> Unit) {
               "choice" -> {
                 val enabled = fields[i] == "1"
                 Row(Modifier.fillMaxWidth().clickable { fields[i] = if (enabled) "0" else "1" }, verticalAlignment = Alignment.CenterVertically) {
-                  Text(label, modifier = Modifier.weight(1f))
+                  Text(label, modifier = Modifier.weight(1f).padding(end = 12.dp))
                   Switch(checked = enabled, onCheckedChange = { fields[i] = if (it) "1" else "0" })
                 }
               }

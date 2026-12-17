@@ -91,7 +91,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
     Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
       Text(site.ifEmpty { "This page" }, style = MaterialTheme.typography.titleMedium)
       Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Shields for this site", modifier = Modifier.weight(1f))
+        Text("Shields for this site", modifier = Modifier.weight(1f).padding(end = 12.dp))
         Switch(checked = up, enabled = !forced && blocker.level() != "off" && site.isNotEmpty(), onCheckedChange = { on ->
           change("shields", if (on) -1 else 0)
         })
@@ -240,7 +240,7 @@ private fun SiteProtections(browser: Browser, tab: Tab, choices: JSONObject, gen
 @Composable
 private fun SiteSwitch(label: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
   Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) {
+    Column(Modifier.weight(1f).padding(end = 12.dp)) {
       Text(label)
       if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

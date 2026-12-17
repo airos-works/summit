@@ -143,12 +143,12 @@ private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Inst
   Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 12.dp)) {
     if (extension.entry.optString("source").isNotEmpty()) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Update automatically", modifier = Modifier.weight(1f))
+        Text("Update automatically", modifier = Modifier.weight(1f).padding(end = 12.dp))
         Switch(checked = extension.autoUpdate, onCheckedChange = { extensions.setAutoUpdate(extension, it) })
       }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      Text("Allow in private tabs", modifier = Modifier.weight(1f))
+      Text("Allow in private tabs", modifier = Modifier.weight(1f).padding(end = 12.dp))
       Switch(checked = extension.allowPrivateBrowsing, enabled = !extension.entry.optBoolean("restrictPrivateBrowsing"),
         onCheckedChange = { extensions.setPrivateAccess(extension, it) })
     }
@@ -207,7 +207,7 @@ private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Inst
     // userScripts: off until the person turns it on, as in Chrome and Firefox.
     if (state.userScriptsRequested) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
           Text("Allow user scripts")
           Text("Scripts you add to it, on the sites it may change.", style = small, color = muted)
         }
