@@ -100,6 +100,10 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var onionLocation by mutableStateOf("")
   /** The onion address the tab could not load outside Tor (its error page's Open in a Tor Tab). */
   var blockedOnion = ""
+  /** The address whose main-frame load failed and whose error page shows (or is about to): not a visit. */
+  var failedLoad = ""
+  /** The error page's own load (loadAlternateHtml) has yet to start. */
+  var errorPageComing = false
   /** HTTPS-Only (#529): the https address it sent the tab to instead of an http one, until that loads or fails. */
   var httpsOnlyUrl = ""
   /** The http address the HTTPS-Only page shown in the tab offers. */

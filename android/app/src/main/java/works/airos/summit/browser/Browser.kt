@@ -882,6 +882,9 @@ class Browser private constructor(private val appContext: Context) {
     var visitAwaitingTitle = 0L
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
+        // The error page of a failed load starts at the failed address; any other load ends the failure.
+        if (tab.errorPageComing && url == tab.failedLoad) tab.errorPageComing = false
+        else tab.failedLoad = ""
         if (textSelection?.tab === tab) textSelection?.end(clearPage = false)
         visitAwaitingTitle = 0L
         translation.invalidate(tab)
@@ -909,7 +912,9 @@ class Browser private constructor(private val appContext: Context) {
         tab.connection = Connection.parse(page.getTLSInfo())
         tab.loading = false
         tab.progress = 100
-        if (!tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http")) {
+        // A failed load and its error page are no visit: they would fill History and the address suggestions with
+        // "Can't connect" and "Secure connection failed" under the address.
+        if (!tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad) {
           val time = SummitCore.visit(url, tab.title)
           if (!page.hasDocumentTitle() && page.url == url) visitAwaitingTitle = time
           hardened.refreshFamiliarHosts()
@@ -967,6 +972,11 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onReceivedError(page: WebPage, request: WPEResourceRequest, error: WPEResourceError) {
+        // Each main-frame failure shows an error page at its address (below).
+        if (request.isForMainFrame) {
+          tab.failedLoad = request.url.toString()
+          tab.errorPageComing = true
+        }
         // HTTPS-Only's https address failed (#529): its page offers the http one. A bad certificate keeps its own page
         // (as Linux's certificate warning); a server that answers https with http is a failed handshake like others.
         if (request.isForMainFrame && privacy.showHttpsOnlyPage(tab, request.url.toString(),
