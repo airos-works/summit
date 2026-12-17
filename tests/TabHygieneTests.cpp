@@ -1,0 +1,213 @@
+// Pinned tabs, unread counts, clean-up, duplicates, sorting and the link
+// preview click (#632, #633, #645): src/core/TabHygiene.
+#include "core/Profile.h"
+#include "core/TabHygiene.h"
+#include <nlohmann/json.hpp>
+#include <iostream>
+
+using namespace summit;
+
+namespace {
+int failures = 0;
+
+void Expect(bool condition, const std::string& what)
+{
+    if (condition) return;
+    std::cerr << "FAIL: " << what << "\n";
+    ++failures;
+}
+
+void Unread(std::string_view title, int count, std::string_view shown)
+{
+    const auto parsed = ParseUnreadTitle(title);
+    Expect(parsed.count == count && parsed.title == shown, "ParseUnreadTitle(\"" + std::string(title) + "\") = "
+        + std::to_string(parsed.count) + " \"" + parsed.title + "\", expected " + std::to_string(count) + " \"" + std::string(shown) + "\"");
+}
+
+HygieneTab Tab(int64_t id, std::string url, int64_t lastUsed = 1000, std::string title = {})
+{
+    HygieneTab tab;
+    tab.id = id;
+    tab.url = std::move(url);
+    tab.title = std::move(title);
+    tab.lastUsed = lastUsed;
+    return tab;
+}
+}
+
+int main()
+{
+    // Unread counts (#632).
+    Unread("(3) Inbox", 3, "Inbox");
+    Unread("[12] Chat", 12, "Chat");
+    Unread("(99+) Feed", 99, "Feed");
+    Unread("(0) Inbox", 0, "Inbox");
+    Unread("Inbox (3) - someone@example.com - Mail", 3, "Inbox - someone@example.com - Mail");
+    Unread("Mail | 4 unread", 4, "Mail");
+    Unread("4 unread messages - Mail", 4, "Mail");
+    Unread("Chat \xE2\x80\x93 2 new messages", 2, "Chat");
+    Unread("\xE2\x80\xA2 Discord", kUnreadDot, "Discord");
+    Unread("1234567 (ticket)", 0, "1234567 (ticket)");
+    // Years, dates, times and versions are not counts.
+    Unread("(2024) Best films", 0, "(2024) Best films");
+    Unread("[1999] Archive", 0, "[1999] Archive");
+    Unread("Song title (2025) - Videos", 0, "Song title (2025) - Videos");
+    Unread("(12/25) Holiday plan", 0, "(12/25) Holiday plan");
+    Unread("[2024-12-25] Notes", 0, "[2024-12-25] Notes");
+    Unread("(10:30) Meeting", 0, "(10:30) Meeting");
+    Unread("Version (1.2) notes", 0, "Version (1.2) notes");
+    Unread("12 new features in 2025 - Blog", 0, "12 new features in 2025 - Blog");
+    Unread("(3)Inbox", 0, "(3)Inbox");
+    Unread("Plain title", 0, "Plain title");
+    Unread("", 0, "");
+    Expect(UnreadBadgeText(3) == "3" && UnreadBadgeText(99) == "99" && UnreadBadgeText(100) == "99+"
+        && UnreadBadgeText(0).empty() && UnreadBadgeText(kUnreadDot).empty(), "UnreadBadgeText");
+
+    // Closing pinned tabs (#632).
+    Expect(DecideTabClose(false, PinnedClose::Reset, false, false) == CloseAction::Close, "unpinned tab closes");
+    Expect(DecideTabClose(true, PinnedClose::Reset, false, false) == CloseAction::Reset, "pinned tab resets");
+    Expect(DecideTabClose(true, PinnedClose::Reset, false, true) == CloseAction::Reset, "loaded pinned tab at its page unloads");
+    Expect(DecideTabClose(true, PinnedClose::Reset, true, false) == CloseAction::Reset, "unloaded pinned tab elsewhere resets");
+    Expect(DecideTabClose(true, PinnedClose::Reset, true, true) == CloseAction::Close, "second close removes the pin");
+    Expect(DecideTabClose(true, PinnedClose::Unload, false, false) == CloseAction::Unload, "unload only");
+    Expect(DecideTabClose(true, PinnedClose::Unload, true, false) == CloseAction::Close, "unload only, then close");
+    Expect(DecideTabClose(true, PinnedClose::Close, false, true) == CloseAction::Close, "close policy");
+    Expect(ParsePinnedClose("unload") == PinnedClose::Unload && ParsePinnedClose("close") == PinnedClose::Close
+        && ParsePinnedClose("") == PinnedClose::Reset && ParsePinnedClose("bogus") == PinnedClose::Reset
+        && std::string(PinnedCloseName(PinnedClose::Reset)) == "reset", "pinned close names");
+    Expect(LeavesPinnedSite("https://mail.example.com/inbox", "https://news.other.org/"), "another site");
+    Expect(!LeavesPinnedSite("https://mail.example.com/inbox", "https://calendar.example.com/"), "same site, another host");
+    Expect(!LeavesPinnedSite("https://news.bbc.co.uk/", "https://www.bbc.co.uk/sport"), "same registrable domain");
+    Expect(LeavesPinnedSite("https://a.github.io/", "https://b.github.io/"), "hosting suffix");
+    Expect(!LeavesPinnedSite("https://mail.example.com/", "mailto:someone@example.com"), "not a web link");
+    Expect(!LeavesPinnedSite("summit:home", "https://example.com/"), "not a web page");
+    Expect(LeavesPinnedSite("http://192.168.1.2:8080/", "http://192.168.1.3/"), "addresses compare whole");
+
+    // Duplicate keys (#633).
+    Expect(DuplicateKey("https://Example.com/a/#section") == "https://example.com/a", "fragment and trailing slash");
+    Expect(DuplicateKey("https://example.com/") == "https://example.com", "root slash");
+    Expect(DuplicateKey("https://example.com/a/?q=1") == "https://example.com/a?q=1", "slash before query");
+    Expect(DuplicateKey("https://app.example.com/#/inbox") == "https://app.example.com/#/inbox", "#/ route kept");
+    Expect(DuplicateKey("https://app.example.com/#!/inbox") == "https://app.example.com/#!/inbox", "#!/ route kept");
+    Expect(DuplicateKey("https://example.com/A") != DuplicateKey("https://example.com/a"), "path keeps case");
+    Expect(DuplicateKey("").empty() && DuplicateKey("about:blank").empty(), "no address");
+
+    {
+        std::vector<HygieneTab> tabs { Tab(1, "https://example.com/a"), Tab(2, "https://example.com/a/", 3000),
+            Tab(3, "https://example.com/a#top", 2000), Tab(4, "https://other.org/"), Tab(5, "https://app.example.com/#/one"),
+            Tab(6, "https://app.example.com/#/two"), Tab(7, "https://other.org"), Tab(8, "") , Tab(9, "") };
+        tabs[6].pinned = true;
+        auto closing = DuplicateTabs(tabs);
+        // Of 1, 2, 3 the most recent (2) stays; of 4 and 7 the pinned one.
+        Expect(closing == std::vector<int64_t>({ 1, 3, 4 }), "DuplicateTabs keeps the most recent and the pinned");
+        tabs[0].shown = true;
+        closing = DuplicateTabs(tabs);
+        Expect(closing == std::vector<int64_t>({ 2, 3, 4 }), "DuplicateTabs keeps the shown tab");
+        tabs[1].audible = true;
+        closing = DuplicateTabs(tabs);
+        Expect(closing == std::vector<int64_t>({ 3, 4 }), "DuplicateTabs never closes audible or shown tabs");
+    }
+
+    // Clean-up candidates and the timer (#633).
+    {
+        const int64_t day = 24 * 3600, now = 100 * day;
+        std::vector<HygieneTab> tabs { Tab(1, "https://a.example/", now - 8 * day), Tab(2, "https://b.example/", now - 2 * day),
+            Tab(3, "https://c.example/", now - 9 * day), Tab(4, "https://d.example/", now - 10 * day),
+            Tab(5, "https://e.example/", now - 10 * day), Tab(6, "https://f.example/", now - 10 * day),
+            Tab(7, "https://g.example/", now - 10 * day), Tab(8, "https://h.example/", now - 10 * day),
+            Tab(9, "https://i.example/", 0), Tab(10, "https://j.example/", now - 10 * day) };
+        tabs[3].pinned = true;
+        tabs[4].grouped = true;
+        tabs[5].tiled = true;
+        tabs[6].audible = true;
+        tabs[7].capturing = true;
+        tabs[9].shown = true;
+        Expect(TabsToCleanUp(tabs, now, 7 * day) == std::vector<int64_t>({ 3, 1 }), "TabsToCleanUp: oldest first, exclusions");
+        Expect(TabsToCleanUp(tabs, now, 0).empty(), "Never closes nothing");
+        Expect(NextCleanUpTime(tabs, 7 * day) == now - 2 * day, "NextCleanUpTime: the oldest candidate's");
+        Expect(NextCleanUpTime(tabs, 0) == 0, "NextCleanUpTime: never");
+        Expect(TabsToCleanUp(tabs, now, 30 * day).empty() && NextCleanUpTime(tabs, 30 * day) == now + 21 * day, "30 days");
+        Expect(CleanUpDelay(0, now) == -1 && CleanUpDelay(now - 5, now) == 1 && CleanUpDelay(now + 30, now) == 30
+            && CleanUpDelay(now + 5 * day, now) == 3600, "CleanUpDelay");
+        // #626 can use the same bookkeeping with its own rule.
+        auto anyUnpinned = [](const HygieneTab& tab) { return !tab.pinned && !tab.shown; };
+        Expect(DueTabs(tabs, now, 9 * day, anyUnpinned).size() == 5, "DueTabs with another rule");
+        Expect(CloseUnusedHours(168) == 168 && CloseUnusedHours(5) == 0 && CloseUnusedHours(720) == 720, "CloseUnusedHours");
+    }
+
+    // Sorting (#633).
+    {
+        std::vector<HygieneTab> tabs { Tab(1, "https://pinned.example/"), Tab(2, "https://www.zeta.example/", 1, "Zeta"),
+            Tab(3, "https://alpha.example/b", 1, "beta"), Tab(4, "https://news.alpha.example/", 1, "Alpha news"),
+            Tab(5, "https://tiled.example/", 1, "Tiled"), Tab(6, "https://mid.example/", 1, "middle"),
+            Tab(7, "https://zz.example/", 1, "Group z"), Tab(8, "https://aa.example/", 1, "Group a") };
+        tabs[0].pinned = true;
+        tabs[4].tiled = true;
+        tabs[6].grouped = tabs[7].grouped = true;
+        tabs[6].group = tabs[7].group = 42;
+        Expect(SortedTabs(tabs, TabSort::Site) == std::vector<int64_t>({ 1, 3, 4, 6, 5, 2, 8, 7 }), "SortedTabs by site");
+        Expect(SortedTabs(tabs, TabSort::Title) == std::vector<int64_t>({ 1, 4, 3, 6, 5, 2, 8, 7 }), "SortedTabs by title");
+    }
+
+    Expect(AddressLines({ "https://a.example/", "", "https://b.example/" }) == "https://a.example/\nhttps://b.example/", "AddressLines");
+    Expect(ParsePreviewClick("alt") == PreviewClick::Alt && ParsePreviewClick("off") == PreviewClick::Off
+        && ParsePreviewClick("shift") == PreviewClick::Shift && ParsePreviewClick("x") == PreviewClick::Shift
+        && std::string(PreviewClickName(PreviewClick::Off)) == "off", "preview click names");
+
+    // Back to the opener (#633).
+    {
+        OpenerReturn opener;
+        opener.Opened(5, 2);
+        Expect(opener.AfterClose(5, true) == 2 && opener.AfterClose(5, false) == 0 && opener.AfterClose(3, true) == 0, "opener after close");
+        opener.Selected(2);
+        opener.Selected(5);
+        Expect(opener.AfterClose(5, true) == 2, "moving between the two keeps it");
+        opener.Selected(7);
+        Expect(opener.AfterClose(5, true) == 0, "selecting another tab forgets it");
+        opener.Opened(5, 2);
+        opener.Forget(2);
+        Expect(opener.AfterClose(5, true) == 0, "a closed opener is forgotten");
+    }
+
+    // The profile keeps the preferences, pins' names, last use and Recently Cleaned.
+    {
+        Profile profile;
+        WindowSession window;
+        window.tabs = { { "https://mail.example/", "Mail" }, { "https://news.example/", "News" } };
+        window.pinned = 1;
+        window.pinTargets = { "https://mail.example/" };
+        window.pinTitles = { "Work mail" };
+        window.lastUsed = { 1700000000, 1700000500 };
+        profile.windows.push_back(window);
+        profile.tabPreferences.pinnedClose = "unload";
+        profile.tabPreferences.unreadBadgesOff = { "chat.example" };
+        profile.tabPreferences.closeUnusedHours = 168;
+        profile.tabPreferences.newTabsNextToCurrent = true;
+        profile.tabPreferences.returnToOpener = true;
+        profile.tabPreferences.linkPreviewClick = "alt";
+        std::vector<PageRecord> cleaned;
+        for (int i = 0; i < 105; ++i) cleaned.push_back({ "https://old.example/" + std::to_string(i), "Old" });
+        profile.RecordCleanedTabs(cleaned, 1700001000);
+        Expect(profile.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned
+            && profile.recentlyCleaned.front().url == "https://old.example/5" && profile.recentlyCleaned.back().visited == 1700001000,
+            "Recently Cleaned keeps the newest 100");
+        std::string error;
+        auto read = Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
+        Expect(error.empty() && read.tabPreferences == profile.tabPreferences, "tab preferences survive a restart");
+        Expect(read.windows.size() == 1 && read.windows[0].PinTitle(0) == "Work mail" && read.windows[0].PinTitle(1).empty()
+            && read.windows[0].lastUsed == window.lastUsed, "pin names and last use survive a restart");
+        Expect(read.recentlyCleaned == profile.recentlyCleaned, "Recently Cleaned survives a restart");
+        read.ForgetClosedPages([](const PageRecord& page, int64_t) { return page.url.ends_with("/7"); });
+        Expect(read.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned - 1, "forgetting pages reaches Recently Cleaned");
+        Expect(Profile().tabPreferences.pinnedClose == "reset" && Profile().tabPreferences.closeUnusedHours == 0
+            && !Profile().tabPreferences.newTabsNextToCurrent && !Profile().tabPreferences.returnToOpener
+            && Profile().tabPreferences.linkPreviewClick == "shift" && Profile().tabPreferences.unreadBadges, "defaults");
+    }
+
+    if (failures) {
+        std::cerr << failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "tab hygiene tests passed\n";
+    return 0;
+}

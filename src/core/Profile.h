@@ -36,6 +36,16 @@ struct WindowSession {
     {
         return index < pinned && index < pinTargets.size() ? pinTargets[index] : std::string();
     }
+    // Each pin's own name from Edit Pin… (#632), empty for the page's title;
+    // parallel to pinTargets, possibly shorter.
+    std::vector<std::string> pinTitles;
+    std::string PinTitle(size_t index) const
+    {
+        return index < pinned && index < pinTitles.size() ? pinTitles[index] : std::string();
+    }
+    // When each tab was last used (#633, TabHygiene.h TabUseNow), seconds
+    // since the epoch; parallel to tabs, possibly shorter (0: unknown).
+    std::vector<int64_t> lastUsed;
     // Each tab's container (Firefox's contextualIdentities), 0 for none;
     // parallel to tabs, possibly shorter (older sessions).
     std::vector<uint32_t> containers;
@@ -340,6 +350,27 @@ struct Profile {
     // (or the system shut down), where they were; otherwise with one window.
     bool restoreSession = true;
     bool recentTabOrder = false;
+    // Tabs (#632, #633, #645; "tabPreferences" in profile.json; TabHygiene.h
+    // parses the names): what closing a pinned tab does ("reset", "unload",
+    // "close"); unread counts from pinned tabs' titles as badges, except on
+    // these sites (host names); "Close tabs not used for" in hours (0:
+    // never); new tabs next to the current one; closing a tab returns to the
+    // tab that opened it; the click that previews a link ("shift", "alt", "off").
+    struct TabPreferences {
+        std::string pinnedClose = "reset";
+        bool unreadBadges = true;
+        std::set<std::string> unreadBadgesOff;
+        int closeUnusedHours = 0;
+        bool newTabsNextToCurrent = false;
+        bool returnToOpener = false;
+        std::string linkPreviewClick = "shift";
+        bool operator==(const TabPreferences&) const = default;
+    } tabPreferences;
+    // Recently Cleaned (#633): tabs "Close tabs not used for" closed, oldest
+    // first, at most kMaxRecentlyCleaned; each one's visited is when.
+    std::vector<PageRecord> recentlyCleaned;
+    static constexpr size_t kMaxRecentlyCleaned = 100;
+    void RecordCleanedTabs(std::vector<PageRecord> tabs, int64_t now);
     // Push messages (#148) arrive only while Summit runs: closing the last
     // window leaves it running without windows while a site may notify.
     // File › Quit still quits.

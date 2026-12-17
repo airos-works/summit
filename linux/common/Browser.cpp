@@ -2094,6 +2094,7 @@ std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since)
         return [](summit::Profile& profile) {
             profile.history.clear();
             profile.closedSessions.clear();
+            profile.recentlyCleaned.clear();
             profile.commandPicks.clear();
         };
     }

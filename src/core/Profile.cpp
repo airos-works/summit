@@ -412,6 +412,17 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                         if (window.pinTargets.size() == window.pinned) break;
                         window.pinTargets.push_back(target.is_string() ? WebActionURL(target.get_ref<const std::string&>()) : "");
                     }
+                // #632, #633: pins' own names and the tabs' last use.
+                if (auto titles = item.find("pinTitles"); titles != item.end() && titles->is_array())
+                    for (const auto& title : *titles) {
+                        if (window.pinTitles.size() == window.pinned) break;
+                        window.pinTitles.push_back(title.is_string() ? title.get<std::string>().substr(0, 1024) : "");
+                    }
+                if (auto used = item.find("lastUsed"); used != item.end() && used->is_array())
+                    for (const auto& time : *used) {
+                        if (window.lastUsed.size() >= window.tabs.size()) break;
+                        window.lastUsed.push_back(time.is_number_integer() ? std::max<int64_t>(0, time.get<int64_t>()) : 0);
+                    }
                 if (auto containers = item.find("containers"); containers != item.end() && containers->is_array())
                     for (const auto& container : *containers) {
                         if (window.containers.size() >= window.tabs.size()) break;
@@ -570,6 +581,28 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.spellingLanguage = language->get<std::string>();
         if (auto restore = j.find("restoreSession"); restore != j.end()) profile.restoreSession = restore->get<bool>();
         if (auto order = j.find("recentTabOrder"); order != j.end() && order->is_boolean()) profile.recentTabOrder = order->get<bool>();
+        if (auto tabs = j.find("tabPreferences"); tabs != j.end() && tabs->is_object()) {
+            auto& prefs = profile.tabPreferences;
+            auto text = [&](const char* name, std::string& into) {
+                if (auto value = tabs->find(name); value != tabs->end() && value->is_string() && value->get_ref<const std::string&>().size() < 16)
+                    into = value->get<std::string>();
+            };
+            auto flag = [&](const char* name, bool& into) {
+                if (auto value = tabs->find(name); value != tabs->end() && value->is_boolean()) into = value->get<bool>();
+            };
+            text("pinnedClose", prefs.pinnedClose);
+            text("linkPreviewClick", prefs.linkPreviewClick);
+            flag("unreadBadges", prefs.unreadBadges);
+            flag("newTabsNextToCurrent", prefs.newTabsNextToCurrent);
+            flag("returnToOpener", prefs.returnToOpener);
+            if (auto hours = tabs->find("closeUnusedHours"); hours != tabs->end() && hours->is_number_integer())
+                prefs.closeUnusedHours = std::clamp(hours->get<int>(), 0, 365 * 24);
+            if (auto off = tabs->find("unreadBadgesOff"); off != tabs->end() && off->is_array() && off->size() <= 10000)
+                for (const auto& host : *off)
+                    if (host.is_string() && host.get_ref<const std::string&>().size() < 256) prefs.unreadBadgesOff.insert(host.get<std::string>());
+        }
+        if (auto cleaned = j.find("recentlyCleaned"); cleaned != j.end() && cleaned->is_array() && cleaned->size() <= kMaxRecentlyCleaned)
+            profile.recentlyCleaned = Decode(*cleaned, kMaxRecentlyCleaned);
         if (auto save = j.find("savePasswords"); save != j.end() && save->is_boolean()) profile.savePasswords = *save;
         if (auto never = j.find("passwordNever"); never != j.end() && never->is_array() && never->size() <= 10000)
             for (const auto& origin : *never) if (origin.is_string()) profile.passwordNever.insert(origin.get<std::string>());
@@ -1483,6 +1516,10 @@ std::string Profile::Serialize() const
             if (window.pinned) item["pinned"] = window.pinned;
             for (size_t i = 0; i < std::min(window.pinned, window.pinTargets.size()); ++i)
                 item["pinTargets"].push_back(SyncAuthorizationURL(window.pinTargets[i]) ? "" : WebActionURL(window.pinTargets[i]));
+            if (std::any_of(window.pinTitles.begin(), window.pinTitles.end(), [](const std::string& title) { return !title.empty(); }))
+                for (size_t i = 0; i < std::min(window.pinned, window.pinTitles.size()); ++i) item["pinTitles"].push_back(window.pinTitles[i]);
+            if (std::any_of(window.lastUsed.begin(), window.lastUsed.end(), [](int64_t time) { return time != 0; }))
+                item["lastUsed"] = window.lastUsed;
             if (std::any_of(window.containers.begin(), window.containers.end(), [](uint32_t container) { return container != 0; }))
                 item["containers"] = window.containers;
             if (!window.groups.empty()) {
@@ -1550,6 +1587,11 @@ std::string Profile::Serialize() const
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"shiftContextMenu", shiftContextMenu}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"recentTabOrder", recentTabOrder},
+            {"tabPreferences", {{"pinnedClose", tabPreferences.pinnedClose}, {"unreadBadges", tabPreferences.unreadBadges},
+                {"unreadBadgesOff", tabPreferences.unreadBadgesOff}, {"closeUnusedHours", tabPreferences.closeUnusedHours},
+                {"newTabsNextToCurrent", tabPreferences.newTabsNextToCurrent}, {"returnToOpener", tabPreferences.returnToOpener},
+                {"linkPreviewClick", tabPreferences.linkPreviewClick}}},
+            {"recentlyCleaned", Encode(recentlyCleaned)},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
@@ -1807,6 +1849,18 @@ bool Profile::ForgetExtensionSearchEngine(const std::string& identifier)
     return searchEngine == "extension:" + identifier && ChooseSearchEngine(searchEngineFallback);
 }
 
+void Profile::RecordCleanedTabs(std::vector<PageRecord> tabs, int64_t now)
+{
+    for (auto& page : tabs) {
+        if (page.url.empty() || page.url == "about:blank" || page.url.size() > 65536 || page.title.size() > 65536
+            || page.url.find('\0') != std::string::npos || SyncAuthorizationURL(page.url)) continue;
+        // Only the address and title: a cleaned tab comes back as a new page.
+        recentlyCleaned.push_back({page.url, page.title, now});
+    }
+    if (recentlyCleaned.size() > kMaxRecentlyCleaned)
+        recentlyCleaned.erase(recentlyCleaned.begin(), recentlyCleaned.end() - kMaxRecentlyCleaned);
+}
+
 void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, size_t index)
 {
     // Use the same limits as the on-disk tab decoder. A large page title
@@ -1875,6 +1929,8 @@ size_t Profile::ForgetClosedPages(const std::function<bool(const PageRecord&, in
         for (auto& tab : session.tabs) tab.sessionState.clear();
         return session.tabs.empty();
     });
+    // Recently Cleaned (#633) holds closed pages too.
+    removed += std::erase_if(recentlyCleaned, [&](const PageRecord& page) { return matches(page, page.visited); });
     return removed;
 }
 

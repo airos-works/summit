@@ -338,6 +338,7 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
         std::lock_guard lock(fMutex);
         fProfile.history.clear();
         fProfile.closedSessions.clear();
+        fProfile.recentlyCleaned.clear();
         fProfile.commandPicks.clear();
         for (const auto& bookmark : fProfile.bookmarks.Pages()) {
             const auto key = FaviconKey(bookmark.url);
@@ -349,7 +350,7 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
     }
     std::string error;
     Save(error);
-    ScrubCopies([](Profile& profile) { profile.history.clear(); profile.closedSessions.clear(); profile.commandPicks.clear(); });
+    ScrubCopies([](Profile& profile) { profile.history.clear(); profile.closedSessions.clear(); profile.recentlyCleaned.clear(); profile.commandPicks.clear(); });
     const auto directory = fPath.parent_path();
     std::error_code ignored;
     fSinceLastVisit->ForgetAll();
