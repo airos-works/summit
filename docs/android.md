@@ -368,8 +368,17 @@ profile format matches the compiler's.
   Forward, Share, Bookmarks and Tabs at the bottom (as on air/OS Mobile).
   Windows 600 dp and wider (tablets, unfolded foldables, desktop mode) get one
   toolbar with a row of tabs under it by default. **Settings › Appearance ›
-  Vertical tabs** puts the tabs beside the page at these widths. Tap the
-  arrow to collapse them to icons or show their titles again. The activity handles size, density
+  Vertical tabs** puts the tabs beside the page at these widths, laid out as
+  on air/OS and Linux: a header with the sidebar toggle, New tab and All tabs
+  (a menu of every tab), then pinned tabs as icon tiles, the Bookmarks Bar
+  folder's bookmarks (**Settings › Appearance › Bookmarks bar**; a folder
+  opens as a menu, a long press opens a bookmark in a new tab), a divider and
+  the other tabs. A long press on a tab offers Pin/Unpin and Close. Drag the
+  handle on the sidebar's edge to resize it (150-480 dp, at most half the
+  window); dragging it under 120 dp collapses it to icons and dragging a
+  collapsed one past that expands it. The width and the collapsed state are the
+  profile's (`verticalTabsWidth`, `verticalTabsCollapsed`), shared with the
+  other front ends. The activity handles size, density
   and posture changes itself, so folding, rotating and resizing keep the
   pages.
 - **Tabs**: each tab owns an engine page (`WebPage`); the window's one

@@ -244,6 +244,10 @@ struct Profile {
     bool showBookmarksBar = true;
     bool verticalTabs = false;
     bool verticalTabsCollapsed = false;
+    // The expanded tab sidebar's width in points (at 100 %, before any
+    // interface scale); 0 for the front end's own default. Dragging the
+    // sidebar under its minimum collapses it instead (verticalTabsCollapsed).
+    int verticalTabsWidth = 0;
     // The toolbar's VPN button (#333): shown unless the user hid it.
     bool showVpnButton = true;
     TranslationPreferences translation;

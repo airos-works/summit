@@ -353,6 +353,34 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         post(B_MOUSE_UP, end, 0);
         return json{{"from", {start.x, start.y}}, {"to", {end.x, end.y}}}.dump();
     }
+    if (action == "sidebar_drag") {
+        // Testing the tab sidebar: its edge pressed and dragged across by
+        // position pixels, synthesized as app_server delivers it.
+        if (!fTabStrip->Vertical()) return fail("the tabs are not in the sidebar (View › Vertical Tabs)");
+        const BRect bounds = fTabStrip->Bounds();
+        const BPoint start(bounds.right - 1, std::floor((bounds.top + bounds.bottom) / 2));
+        const BPoint end = start + BPoint(request.value("position", 0.0f), 0);
+        auto post = [this](uint32 what, BPoint at, int32 buttons) {
+            BMessage event(what);
+            event.AddInt64("when", system_time());
+            const BPoint screen = fTabStrip->ConvertToScreen(at);
+            event.AddPoint("screen_where", screen);
+            event.AddPoint("where", ConvertFromScreen(screen));
+            event.AddPoint("be:view_where", at);
+            event.AddInt32("buttons", buttons);
+            event.AddInt32("modifiers", 0);
+            if (what == B_MOUSE_DOWN) event.AddInt32("clicks", 1);
+            if (what == B_MOUSE_MOVED) event.AddInt32("be:transit", B_INSIDE_VIEW);
+            event.AddInt32("_view_token", _get_object_token_(fTabStrip));
+            PostMessage(&event, fTabStrip);
+        };
+        post(B_MOUSE_MOVED, start, 0);
+        post(B_MOUSE_DOWN, start, B_PRIMARY_MOUSE_BUTTON);
+        for (int step = 1; step <= 12; ++step)
+            post(B_MOUSE_MOVED, start + BPoint((end.x - start.x) * step / 12, 0), B_PRIMARY_MOUSE_BUTTON);
+        post(B_MOUSE_UP, end, 0);
+        return json{{"from", start.x}, {"to", end.x}, {"width", bounds.Width() + 1}}.dump();
+    }
     if (action == "strip_drag" || action == "strip_release") {
         // Testing Split View: a drag along the tab strip, synthesized as
         // app_server delivers it (the pointer does not move): from the

@@ -684,6 +684,26 @@ they carry the run's random token and come from the page itself.
   47-pixel header bar and 46-pixel tab bar. With vertical tabs, in pop-ups,
   web apps and full screen there is no strip, and the toolbar has the
   window's buttons.
+- **Vertical tabs' sidebar** (View › Vertical Tabs, Ctrl+Alt+V), laid out
+  as Arc's: a fixed header with the sidebar toggle (Collapse Sidebar /
+  Expand Sidebar, also View › Collapse Sidebar, Ctrl+Alt+B) at its start
+  and New Tab, extensions' tab-strip actions and List All Tabs (a menu of
+  every tab, the selected one marked) at its end; then, scrolling
+  together, the pinned tabs as a grid of icon tiles (the selected one
+  highlighted, the audio state as a badge that mutes, the tab menu, drag to
+  reorder or onto the page), the bookmarks bar's items while the bar is on
+  (icon and title, folders open as menus beside them, a middle click or
+  Ctrl+click opens a new tab; the horizontal bar is not shown while
+  vertical tabs are on), a divider and the other tabs. Collapsed, it is a
+  column of icons (the header's icons stacked, one tile per row; rows lose
+  their close buttons: middle click or the menu closes them). The inner
+  edge drags: 150 to 480 points wide, narrower than 120 collapses it, a
+  collapsed one dragged wider than 120 expands; the width is saved when
+  the drag ends (`verticalTabsWidth`, 0 for the default 220) and expanding
+  restores it. GNOME: a GtkPaned edge, AdwTabView's pages filtered into a
+  GtkFlowBox of tiles and the GtkListView of rows; KDE: the QTabBar's rows
+  (pinned tabs hidden) under the tiles in a QScrollArea, a drawn edge.
+  Full screen, pop-ups and web apps have no sidebar.
 - **Keyboard Shortcuts**: GNOME's menu › Keyboard Shortcuts; KDE's Help ›
   Keyboard Shortcuts (Ctrl+?), every menu command with keys, read from the
   menus.

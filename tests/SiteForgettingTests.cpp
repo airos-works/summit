@@ -65,7 +65,7 @@ int main()
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
         "translation", "externalApplications", "closedSessions" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
-        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
+        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "unloadWhenMemoryIsLow", "restoreSession", "recentTabOrder", "backgroundNotifications", "interfaceStyle",
         "searchEngine", "searchEngineFallback", "userAgent", "unpinnedExtensions", "extensionActionAreas", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",
         "contentBlockingNoticeShown", "fingerprintingProtection", "showPrivacyStats", "removeTrackingParameters",

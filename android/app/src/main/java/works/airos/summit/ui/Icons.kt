@@ -1,6 +1,7 @@
 package works.airos.summit.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
@@ -8,9 +9,9 @@ import androidx.compose.ui.unit.dp
 
 /** The few toolbar glyphs Summit needs (Material icon paths, Apache 2.0), without the icon library. */
 object SummitIcons {
-  private fun icon(name: String, path: String): ImageVector =
+  private fun icon(name: String, path: String, fillType: PathFillType = PathFillType.NonZero): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
-      .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.Black))
+      .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.Black), pathFillType = fillType)
       .build()
 
   val Back = icon("back", "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z")
@@ -58,6 +59,23 @@ object SummitIcons {
     "shield_outline",
     "M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5L12,1zM19,11c0,4.52 -2.98,8.69 -7,9.93" +
       " -4.02,-1.24 -7,-5.41 -7,-9.93V6.3l7,-3.11 7,3.11V11z",
+  )
+  /** The vertical tabs' toggle: a window with a sidebar line near its left side, as on the desktop. */
+  val Sidebar = icon(
+    "sidebar",
+    "M5,4h14a2,2 0 0,1 2,2v12a2,2 0 0,1 -2,2H5a2,2 0 0,1 -2,-2V6a2,2 0 0,1 2,-2z" +
+      "M5,6v12h3V6zM10,6v12h9V6z",
+    PathFillType.EvenOdd,
+  )
+  val ChevronDown = icon("expand_more", "M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z")
+  val Folder = icon(
+    "folder",
+    "M10,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2z",
+  )
+  val Audio = icon(
+    "volume_up",
+    "M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02z" +
+      "M14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z",
   )
   val Warning = icon("warning", "M1,21h22L12,2 1,21zM13,18h-2v-2h2v2zM13,14h-2v-4h2v4z")
   val Home = icon("home", "M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z")

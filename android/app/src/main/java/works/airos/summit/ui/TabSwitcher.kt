@@ -167,27 +167,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, onOpen: () -> 
           Icon(SummitIcons.More, if (tab.pinned) "Pinned tab options" else "Tab options", Modifier.size(18.dp))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-          DropdownMenuItem(text = { Text(if (tab.pinned) "Unpin tab" else "Pin tab") }, onClick = {
-            menu = false
-            browser.setPinned(tab, !tab.pinned)
-          })
-          if (tab.pinned && tab.url != tab.pinTarget) {
-            if (tab.pinTarget.isNotEmpty()) {
-              DropdownMenuItem(text = { Text("Back to pinned page · " + android.net.Uri.parse(tab.pinTarget).host) }, onClick = {
-                menu = false
-                if (tab in browser.tabs && tab.pinned) {
-                  browser.navigateResolved(tab, tab.pinTarget)
-                  onOpen()
-                }
-              })
-            }
-            if (SummitCore.webActionURL(tab.url).isNotEmpty()) {
-              DropdownMenuItem(text = { Text("Use current page as pin") }, onClick = {
-                menu = false
-                tab.pinTarget = SummitCore.webActionURL(tab.url)
-              })
-            }
-          }
+          PinMenuItems(browser, tab, dismiss = { menu = false }, onOpen = onOpen)
         }
       }
       IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(SummitIcons.Close, "Close", Modifier.size(16.dp)) }
@@ -202,6 +182,32 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, onOpen: () -> 
           style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(10.dp))
       }
+    }
+  }
+}
+
+/** A tab's pin choices, in the switcher's tab menu and the vertical tabs' (BrowserScreen). */
+@Composable
+internal fun PinMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpen: () -> Unit) {
+  DropdownMenuItem(text = { Text(if (tab.pinned) "Unpin tab" else "Pin tab") }, onClick = {
+    dismiss()
+    browser.setPinned(tab, !tab.pinned)
+  })
+  if (tab.pinned && tab.url != tab.pinTarget) {
+    if (tab.pinTarget.isNotEmpty()) {
+      DropdownMenuItem(text = { Text("Back to pinned page · " + android.net.Uri.parse(tab.pinTarget).host) }, onClick = {
+        dismiss()
+        if (tab in browser.tabs && tab.pinned) {
+          browser.navigateResolved(tab, tab.pinTarget)
+          onOpen()
+        }
+      })
+    }
+    if (SummitCore.webActionURL(tab.url).isNotEmpty()) {
+      DropdownMenuItem(text = { Text("Use current page as pin") }, onClick = {
+        dismiss()
+        tab.pinTarget = SummitCore.webActionURL(tab.url)
+      })
     }
   }
 }

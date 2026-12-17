@@ -1062,6 +1062,9 @@ public:
     // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
     void setVerticalTabs(bool);
     void setVerticalTabsCollapsed(bool);
+    // The expanded sidebar's width in logical pixels (Profile::verticalTabsWidth);
+    // saved without telling the windows, whose sidebar was just dragged.
+    void setVerticalTabsWidth(int);
     bool bookmarksBarShown() const { return fProfile.showBookmarksBar; }
     void setBookmarksBarShown(bool);
     // Bookmarks › Add to Bookmarks Bar: the tab's page at the bar's end

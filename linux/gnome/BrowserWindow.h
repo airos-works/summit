@@ -239,11 +239,40 @@ private:
     GtkWidget* fTitleBar = nullptr; // GtkWindowHandle: controls, tabs, controls
     GtkWidget* fToolbar = nullptr; // AdwHeaderBar: back, address, menu
     GtkWidget* fNewTabButton = nullptr; // first in fTabActions
-    GtkWidget* fTabColumn = nullptr;
-    GtkWidget* fTabList = nullptr;
+    // The vertical-tab sidebar (Arc's layout): a fixed header (the sidebar
+    // toggle, New Tab and the extensions' tab-strip actions, List All Tabs),
+    // then, scrolling together, the pinned tabs as a grid of icon tiles, the
+    // bookmarks bar's items (when the bar is on) and the other tabs' list.
+    GtkWidget* fTabSidebar = nullptr; // the paned's start child (shrinkable)
+    GtkWidget* fTabColumn = nullptr; // header and sections
+    GtkWidget* fTabHeader = nullptr;
+    GtkWidget* fTabHeaderSpace = nullptr;
+    GtkWidget* fAllTabsButton = nullptr; // GtkMenuButton: List All Tabs
+    GtkWidget* fTabSections = nullptr; // GtkScrolledWindow
+    GtkWidget* fPinnedGrid = nullptr; // GtkFlowBox
+    GtkWidget* fSidebarBookmarks = nullptr; // GtkBox of bookmark rows
+    GtkWidget* fSidebarDivider = nullptr;
+    GtkWidget* fTabList = nullptr; // GtkListView: the tabs that are not pinned
+    GtkSelectionModel* fTabSelection = nullptr; // over the unpinned pages
+    GtkFilter* fPinnedFilter = nullptr;
+    GtkFilter* fUnpinnedFilter = nullptr;
     GtkWidget* fTabPanes = nullptr;
-    GtkWidget* fCollapseTabs = nullptr;
-    int fExpandedTabWidth = 230;
+    GtkWidget* fCollapseTabs = nullptr; // the header's sidebar toggle
+    // The expanded sidebar's width (Profile::verticalTabsWidth, else 220),
+    // and the inner edge's drag: dragged narrower than kCollapseTabWidth it
+    // collapses, a collapsed one dragged wider expands.
+    int fExpandedTabWidth = 220;
+    bool fSettingTabWidth = false;
+    bool fTabWidthDragged = false;
+    bool fTabPanePressed = false; // a button held in the panes (the edge's drag)
+    bool fSyncingTabSelection = false;
+    void tabPanePositionChanged();
+    void tabPaneDragEnded();
+    void syncTabSelection();
+    GtkWidget* sidebarBookmark(const summit::BookmarkNode&, bool collapsed);
+    // A bookmarks bar button's middle click (a new tab), menu and drag.
+    void attachBookmarkControls(GtkWidget* button, int64_t id);
+    void fillAllTabsMenu();
     GtkWidget* fBack = nullptr;
     GtkWidget* fForward = nullptr;
     GtkWidget* fReload = nullptr;

@@ -41,7 +41,11 @@ constexpr uint32 kRemoveBookmark = 'dbkm';
 constexpr uint32 kBookmarkButton = 'bkbt';
 constexpr uint32 kToggleBookmarksBar = 'tbkb';
 constexpr uint32 kToggleVerticalTabs = 'tvtb';
+// Toggles the tab sidebar's collapsed state; with "collapsed" (bool) sets it
+// (the sidebar's edge was dragged past its minimum).
 constexpr uint32 kCollapseVerticalTabs = 'tcvt';
+// The tab sidebar's edge was let go: "width" (int32, points at 100 %).
+constexpr uint32 kVerticalTabsWidth = 'tvtw';
 // Bookmarks and folders by "id" (int64, Bookmarks' node ids), to the window.
 // Edit: opens the editor ("id"; without one the current page's bookmark).
 constexpr uint32 kEditBookmark = 'edbk';

@@ -85,6 +85,7 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       }
       Heading("Appearance")
       Toggle("Vertical tabs", "verticalTabs", "Show tabs on the left on tablets and unfolded screens.")
+      Toggle("Bookmarks bar", "showBookmarksBar", "Show the Bookmarks Bar folder above the vertical tabs.")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Search Engine")
       var engine by remember { mutableStateOf(SummitCore.setting("searchEngine")) }

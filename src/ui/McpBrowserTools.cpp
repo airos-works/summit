@@ -356,17 +356,19 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         "Tab tiling (Split View, up to 4 x 4): tile (puts the tab beside the tab with, on side left, right, top or bottom), "
         "join (as dropping the tab onto the tab with in the tab strip: into its tiling, a grid from four tiles), "
         "strip_drag (testing: drags the tab in the tab strip to share 0-1 of the way along the tab with and drops it; hold keeps "
-        "the button down until strip_release), splitter_drag (testing: as splitter, by a pointer drag in the page area), untile, arrange "
+        "the button down until strip_release), splitter_drag (testing: as splitter, by a pointer drag in the page area), "
+        "sidebar_drag (testing: drags the vertical tab sidebar's edge position pixels, negative narrower; past its minimum it "
+        "collapses, a collapsed one dragged out expands), untile, arrange "
         "(arrangement side-by-side, stacked or grid), follower (on: links clicked in the first tile load in the second), "
         "splitter (moves splitter index of the tiling to position, in the page area's pixels).",
         Schema().Enum("action", "What to do", {"reload", "stop", "back", "forward", "select", "close", "zoom", "devtools",
-                "tile", "join", "untile", "arrange", "follower", "splitter", "splitter_drag", "strip_drag", "strip_release"}, true)
+                "tile", "join", "untile", "arrange", "follower", "splitter", "splitter_drag", "strip_drag", "strip_release", "sidebar_drag"}, true)
             .String("tab", kTabArgument).Number("factor", "Zoom factor for zoom").Boolean("activate", "For select: raise the window")
             .String("panel", "For devtools: elements, network, console or storage")
             .String("with", "For tile and join: the tab to tile beside (same window)")
             .Enum("side", "For tile: where the tab goes (default right)", {"left", "right", "top", "bottom"})
             .Enum("arrangement", "For arrange", {"side-by-side", "stacked", "grid"})
-            .Boolean("on", "For follower").Integer("splitter", "For splitter: its index").Number("position", "For splitter")
+            .Boolean("on", "For follower").Integer("splitter", "For splitter: its index").Number("position", "For splitter; for sidebar_drag how far")
             .Number("share", "For strip_drag: where along the tab with (0-1, default 0.5)").Boolean("hold", "For strip_drag: keep the button down"),
         [](const Json& arguments) {
             Json request = {{"action", mcp::StringArgument(arguments, "action")}};

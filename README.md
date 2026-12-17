@@ -144,13 +144,19 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
 **Tabs, windows and pages**
 
 - Tabs start in a horizontal row. Choose **View → Vertical Tabs** on air/OS
-  desktop, GNOME or KDE to put them on the left. Use the button above the
-  list to switch between titles and icons. Hover over an icon for its title.
+  desktop, GNOME or KDE to put them in a sidebar on the left, laid out like
+  Arc's. Its header holds the sidebar toggle, New Tab and a menu of every
+  tab. Below it come your pinned tabs as icon tiles, the bookmarks bar's
+  bookmarks (while the bar is shown; the bar itself then hides), a divider
+  and the other tabs. Drag the sidebar's edge to make it wider or narrower.
+  Drag it past its narrowest and it collapses to icons; drag a collapsed
+  sidebar out again to expand it. Hover over an icon for its title.
   Command+Option+V switches layouts on air/OS and Command+Option+B collapses
-  or expands the list. On Linux use Ctrl+Alt+V and Ctrl+Alt+B. Both choices
-  are saved. On wide Android windows, turn on **Vertical tabs** in
-  **Appearance**. Folding back to a narrow screen restores the phone controls
-  without changing the preference.
+  or expands the sidebar. On Linux use Ctrl+Alt+V and Ctrl+Alt+B. The
+  layout, the collapsed state and the width are saved. On wide Android
+  windows, turn on **Vertical tabs** in **Appearance**. Folding back to a
+  narrow screen restores the phone controls without changing the
+  preference.
 - Tabs that can be dragged between windows, pinned, muted, grouped, and
   [unloaded](docs/tab-discarding.md) (by hand, or when memory runs low);
   windows with many tabs shrink, scroll and list them. A tab that plays

@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
@@ -278,12 +279,15 @@ class Browser private constructor(private val appContext: Context) {
   var showSyncAuthorization: (() -> Unit)? = null
   var syncedSettings by mutableStateOf(0L)
     private set
+  /** Counts bookmark edits (the toolbar, the Library, extensions, sync), for views that list bookmarks. */
+  var bookmarksVersion by mutableIntStateOf(0)
   private val syncPump = object : Runnable {
     override fun run() {
       val state = SummitCore.syncTick()
       savedDetails.enabled(state ushr 12)
       // Familiarity depends on the mode, bookmarks and retained history.
       if (state and (1 or 2 or 4) != 0) hardened.refreshFamiliarHosts()
+      if (state and 2 != 0) bookmarksVersion++
       if (state and 1 != 0) {
         syncedSettings++
         contentBlocker.refreshPolicies()

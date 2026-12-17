@@ -14,6 +14,13 @@
 #include "core/Tor.h"
 #include <QPlainTextEdit>
 #include <QSplitter>
+#include <QScrollArea>
+#include <QGridLayout>
+#include <QListWidgetItem>
+#include <QWheelEvent>
+#include <QActionGroup>
+#include <QContextMenuEvent>
+#include <QGuiApplication>
 #include <QComboBox>
 #include <QPageLayout>
 #include <QFile>
@@ -137,9 +144,16 @@ protected:
     {
         if (!vertical())
             return QTabBar::tabSizeHint(index);
-        const int compactWidth = iconSize().width() + 2 * style()->pixelMetric(QStyle::PM_TabCloseIndicatorWidth) + 36;
-        return QSize(compact() ? compactWidth : std::clamp(fontMetrics().horizontalAdvance('M') * 19, 180, 300),
-            std::max(34, fontMetrics().height() + 16));
+        // As wide as the sidebar, which sets the bar's width.
+        return QSize(std::max(width(), 40), std::max(34, fontMetrics().height() + 16));
+    }
+    // In the sidebar the wheel scrolls the sidebar, not the selected tab.
+    void wheelEvent(QWheelEvent* event) override
+    {
+        if (vertical())
+            event->ignore();
+        else
+            QTabBar::wheelEvent(event);
     }
     QSize minimumTabSizeHint(int index) const override
     {
@@ -156,6 +170,8 @@ protected:
             // pass clips neighbours of the selected tab along the wrong axis.
             QPainter painter(this);
             for (int i = 0; i < count(); ++i) {
+                if (!isTabVisible(i))
+                    continue; // a pinned tab, in the sidebar's grid
                 const QRect row = tabRect(i);
                 // Qt normally positions side buttons for rotated labels. Use
                 // the same scrolled, horizontal row for paint and hit testing.
@@ -176,6 +192,8 @@ protected:
         if (containerColor || groupColor) {
             QPainter painter(this);
             for (int i = 0; i < count(); ++i) {
+                if (!isTabVisible(i))
+                    continue;
                 const QRect tab = tabRect(i);
                 if (const QColor color = containerColor ? containerColor(i) : QColor(); color.isValid())
                     painter.fillRect(QRect(tab.left() + 4, tab.bottom() - 2, tab.width() - 8, 3), color);
@@ -216,6 +234,132 @@ private:
     bool m_compact = false;
     int m_pressed = -1, m_shown = -1;
 };
+
+// The vertical tabs' sidebar's widths (points): collapsed, the expanded
+// one's range and default, and the edge drag that collapses or expands it.
+constexpr int kCollapsedTabWidth = 64;
+constexpr int kMinimumTabWidth = 150;
+constexpr int kMaximumTabWidth = 480;
+constexpr int kDefaultTabWidth = 220;
+constexpr int kCollapseTabWidth = 120;
+
+// The sidebar's inner edge: a splitter handle's drag sizes the sidebar
+// (BrowserWindow::tabEdgeDragged), and its line separates it from the page.
+class SidebarEdge final : public QWidget {
+public:
+    SidebarEdge(BrowserWindow* window, QWidget* sidebar, QWidget* parent)
+        : QWidget(parent)
+        , m_window(window)
+        , m_sidebar(sidebar)
+    {
+        setCursor(Qt::SplitHCursor);
+        setFixedWidth(4);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    }
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        QColor line = palette().color(QPalette::WindowText);
+        line.setAlphaF(m_dragging ? 0.35 : 0.15);
+        painter.fillRect(QRect(0, 0, 1, height()), line);
+    }
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() != Qt::LeftButton)
+            return QWidget::mousePressEvent(event);
+        m_dragging = true;
+        update();
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (!m_dragging)
+            return;
+        const int left = m_sidebar->mapToGlobal(QPoint(0, 0)).x();
+        m_window->tabEdgeDragged(static_cast<int>(event->globalPosition().x()) - left);
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (!m_dragging || event->button() != Qt::LeftButton)
+            return;
+        m_dragging = false;
+        update();
+        m_window->tabEdgeReleased();
+    }
+private:
+    BrowserWindow* m_window;
+    QWidget* m_sidebar;
+    bool m_dragging = false;
+};
+
+// A pinned tab in the sidebar's grid (Arc's favourites): its site's icon on a
+// rounded tile, highlighted while selected (checked), its audio state as a
+// badge (which mutes or unmutes it).
+class PinnedTile final : public QToolButton {
+public:
+    explicit PinnedTile(QWidget* parent)
+        : QToolButton(parent)
+    {
+        setCheckable(true);
+        setAutoRaise(true);
+        setAttribute(Qt::WA_Hover);
+        setFixedSize(40, 34);
+        setIconSize(QSize(16, 16));
+        setAcceptDrops(true);
+    }
+    QIcon badge;
+    std::function<void()> badgeClicked;
+protected:
+    QRect badgeRect() const { return QRect(width() - 15, 1, 14, 14); }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QColor highlight = palette().color(QPalette::Highlight);
+        QColor fill = palette().color(QPalette::WindowText);
+        fill.setAlphaF(isDown() ? 0.18 : underMouse() ? 0.12 : 0.07);
+        if (isChecked()) {
+            fill = highlight;
+            fill.setAlphaF(0.28);
+        }
+        QColor border = highlight;
+        border.setAlphaF(hasFocus() ? 1.0 : 0.7);
+        painter.setPen(isChecked() || hasFocus() ? QPen(border, 1) : Qt::NoPen);
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
+        const QSize size = iconSize();
+        icon().paint(&painter, QRect(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size));
+        if (!badge.isNull())
+            badge.paint(&painter, badgeRect().adjusted(1, 1, -1, -1));
+    }
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton && !badge.isNull() && badgeClicked && badgeRect().contains(event->position().toPoint())) {
+            badgeClicked();
+            return;
+        }
+        QToolButton::mousePressEvent(event);
+    }
+};
+
+// The sidebar header's toggle: the theme's sidebar icon, else one drawn in
+// the text colour (a rounded rectangle with a line near its left side).
+QIcon SidebarIcon(const QColor& color)
+{
+    for (const char* name : { "sidebar-show", "sidebar-show-symbolic", "view-split-left-right" }) {
+        QIcon icon = QIcon::fromTheme(QString::fromLatin1(name));
+        if (!icon.isNull())
+            return icon;
+    }
+    QPixmap pixmap(32, 32);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(color, 2.5));
+    painter.drawRoundedRect(QRectF(4, 6, 24, 20), 4, 4);
+    painter.drawLine(QPointF(12, 6), QPointF(12, 26));
+    return QIcon(pixmap);
+}
 
 // A tab's drag from the strip: "window:tab".
 constexpr auto kTabMime = "application/x-summit-tab";
@@ -402,49 +546,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     // The secondary button: the bookmark's or folder's menu, as air/OS's.
     connect(m_bookmarksBar, &QToolBar::customContextMenuRequested, this, [this](const QPoint& where) {
         QAction* action = m_bookmarksBar->actionAt(where);
-        const int64_t id = action ? action->data().toLongLong() : 0;
-        const auto* node = id ? browser().profile().bookmarks.Find(id) : nullptr;
-        QMenu menu(this);
-        auto newFolder = [this](int64_t parent) {
-            bool ok = false;
-            const QString name = QInputDialog::getText(this, QStringLiteral("New Folder"), QStringLiteral("Folder name:"), QLineEdit::Normal,
-                QStringLiteral("New Folder"), &ok);
-            if (!ok)
-                return;
-            const auto error = browser().newBookmarkFolder(parent, name.toStdString());
-            if (!error.empty())
-                statusBar()->showMessage(QString::fromStdString(error), 4000);
-        };
-        if (node && node->separator) {
-            menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Separator"), this, [id] { browser().deleteBookmark(id); });
-            menu.addSeparator();
-        } else if (node && node->folder) {
-            menu.addAction(QStringLiteral("Open All in Tabs"), this, [this, id] { browser().openFolderInTabs(*m_model, id); });
-            menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Folder…"), this, [this, id] { editBookmark(id); });
-            menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("New Folder…"), this, [newFolder, id] { newFolder(id); });
-            menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Folder"), this, [id] { browser().deleteBookmark(id); });
-            menu.addSeparator();
-        } else if (!node) {
-            menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("New Folder…"), this,
-                [newFolder] { newFolder(summit::kBookmarksBarFolder); });
-            menu.addSeparator();
-        } else if (node) {
-            const std::string url = node->url;
-            menu.addAction(QStringLiteral("Open"), this, [this, url] { m_model->go(url); });
-            menu.addAction(QStringLiteral("Open in New Tab"), this, [this, url] { m_model->newTab(url, false, selectedTab()); });
-            menu.addAction(QStringLiteral("Copy Address"), this, [url] { QGuiApplication::clipboard()->setText(QString::fromStdString(url)); });
-            menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Bookmark…"), this, [this, id] { editBookmark(id); });
-            menu.addAction(QStringLiteral("Remove from Bookmarks Bar"), this, [this, id] {
-                const auto message = browser().removeFromBookmarksBar(id);
-                if (!message.empty())
-                    statusBar()->showMessage(QString::fromStdString(message), 4000);
-            });
-            menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Bookmark"), this, [id] { browser().deleteBookmark(id); });
-            menu.addSeparator();
-        }
-        menu.addAction(QStringLiteral("Show All Bookmarks"), this, [this] { browser().pages().show(*m_model, summit::kBookmarksPage); });
-        menu.addAction(QStringLiteral("Hide Bookmarks Bar"), this, [] { browser().setBookmarksBarShown(false); });
-        menu.exec(m_bookmarksBar->mapToGlobal(where));
+        showBookmarkMenu(action ? action->data().toLongLong() : 0, m_bookmarksBar->mapToGlobal(where));
     });
 
     m_address = new QLineEdit(this);
@@ -641,24 +743,127 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_tabRow = new QWidget(central);
     auto* tabRow = new QHBoxLayout(m_tabRow);
     tabRow->setContentsMargins(0, 0, 0, 0);
-    m_collapseButton = new QToolButton(m_tabRow);
-    m_collapseButton->setAutoRaise(true);
-    m_collapseButton->setFocusPolicy(Qt::StrongFocus);
-    m_collapseButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    m_collapseButton->hide();
-    tabRow->addWidget(m_collapseButton);
     tabRow->addWidget(m_tabBar, 1);
     auto* newTab = new QToolButton(central);
+    m_newTabButton = newTab;
     newTab->setIcon(QIcon::fromTheme(QStringLiteral("tab-new")));
     if (newTab->icon().isNull())
         newTab->setText(QStringLiteral("+"));
     newTab->setAutoRaise(true);
     newTab->setToolTip(QStringLiteral("New Tab"));
+    newTab->setAccessibleName(QStringLiteral("New Tab"));
     connect(newTab, &QToolButton::clicked, this, [this] { m_model->newTab(); });
     tabRow->addWidget(newTab);
     m_tabActions = actionBar(central);
     tabRow->addWidget(m_tabActions);
     layout->addWidget(m_tabRow);
+    // The vertical tabs' sidebar (Arc's layout), left of the pages: a fixed
+    // header, then the pinned tabs' tiles, the bookmarks bar's items, a
+    // divider and the other tabs, which scroll together.
+    m_tabSidebar = new QWidget(central);
+    m_tabSidebar->setObjectName(QStringLiteral("tabSidebar"));
+    m_tabSidebar->hide();
+    {
+        auto* sidebarLayout = new QVBoxLayout(m_tabSidebar);
+        sidebarLayout->setContentsMargins(0, 0, 0, 0);
+        sidebarLayout->setSpacing(0);
+        m_tabHeader = new QWidget(m_tabSidebar);
+        m_tabHeader->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        auto* header = new QBoxLayout(QBoxLayout::LeftToRight, m_tabHeader);
+        header->setContentsMargins(4, 4, 4, 2);
+        header->setSpacing(2);
+        m_collapseButton = new QToolButton(m_tabHeader);
+        m_collapseButton->setAutoRaise(true);
+        m_collapseButton->setFocusPolicy(Qt::StrongFocus);
+        m_collapseButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        header->addWidget(m_collapseButton);
+        header->addStretch(1);
+        m_allTabsButton = new QToolButton(m_tabHeader);
+        m_allTabsButton->setAutoRaise(true);
+        m_allTabsButton->setIcon(QIcon::fromTheme(QStringLiteral("arrow-down"), QIcon::fromTheme(QStringLiteral("go-down"),
+            style()->standardIcon(QStyle::SP_ArrowDown))));
+        m_allTabsButton->setToolTip(QStringLiteral("List All Tabs"));
+        m_allTabsButton->setAccessibleName(QStringLiteral("List All Tabs"));
+        connect(m_allTabsButton, &QToolButton::clicked, this, [this] {
+            QMenu menu(this);
+            fillAllTabsMenu(&menu);
+            m_allTabsButton->setDown(true);
+            menu.exec(m_allTabsButton->mapToGlobal(QPoint(0, m_allTabsButton->height())));
+            m_allTabsButton->setDown(false);
+        });
+        header->addWidget(m_allTabsButton);
+        sidebarLayout->addWidget(m_tabHeader);
+        m_tabScroll = new QScrollArea(m_tabSidebar);
+        m_tabScroll->setFrameShape(QFrame::NoFrame);
+        m_tabScroll->setWidgetResizable(true);
+        m_tabScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_tabScroll->viewport()->setAutoFillBackground(false);
+        auto* sections = new QWidget(m_tabScroll);
+        sections->setAutoFillBackground(false);
+        m_tabSections = new QVBoxLayout(sections);
+        m_tabSections->setContentsMargins(0, 0, 0, 0);
+        m_tabSections->setSpacing(0);
+        m_pinnedGrid = new QWidget(sections);
+        auto* grid = new QGridLayout(m_pinnedGrid);
+        grid->setContentsMargins(8, 4, 8, 4);
+        grid->setSpacing(4);
+        m_pinnedGrid->hide();
+        m_tabSections->addWidget(m_pinnedGrid);
+        // In a box that gives the rows the tiles' margins.
+        auto* bookmarksBox = new QWidget(sections);
+        auto* bookmarksLayout = new QVBoxLayout(bookmarksBox);
+        bookmarksLayout->setContentsMargins(6, 0, 6, 0);
+        m_sidebarBookmarks = new QListWidget(bookmarksBox);
+        bookmarksLayout->addWidget(m_sidebarBookmarks);
+        m_sidebarBookmarks->setFrameShape(QFrame::NoFrame);
+        m_sidebarBookmarks->setSelectionMode(QAbstractItemView::NoSelection);
+        m_sidebarBookmarks->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_sidebarBookmarks->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_sidebarBookmarks->setTextElideMode(Qt::ElideRight);
+        m_sidebarBookmarks->setIconSize(QSize(16, 16));
+        m_sidebarBookmarks->setMouseTracking(true);
+        m_sidebarBookmarks->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        m_sidebarBookmarks->setContextMenuPolicy(Qt::CustomContextMenu);
+        m_sidebarBookmarks->viewport()->setAutoFillBackground(false);
+        m_sidebarBookmarks->viewport()->installEventFilter(this);
+        {
+            QPalette palette = m_sidebarBookmarks->palette();
+            palette.setColor(QPalette::Base, Qt::transparent);
+            m_sidebarBookmarks->setPalette(palette);
+        }
+        connect(m_sidebarBookmarks, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+            sidebarBookmarkActivated(item, QGuiApplication::keyboardModifiers() & Qt::ControlModifier);
+        });
+        connect(m_sidebarBookmarks, &QListWidget::itemActivated, this, [this](QListWidgetItem* item) {
+            // Enter (a click is itemClicked's).
+            if (QGuiApplication::mouseButtons() == Qt::NoButton)
+                sidebarBookmarkActivated(item, QGuiApplication::keyboardModifiers() & Qt::ControlModifier);
+        });
+        connect(m_sidebarBookmarks, &QListWidget::customContextMenuRequested, this, [this](const QPoint& where) {
+            QListWidgetItem* item = m_sidebarBookmarks->itemAt(where);
+            if (!item)
+                return;
+            showBookmarkMenu(item->data(Qt::UserRole).toLongLong(), m_sidebarBookmarks->viewport()->mapToGlobal(where));
+        });
+        bookmarksBox->hide();
+        m_tabSections->addWidget(bookmarksBox);
+        m_sidebarDivider = new QFrame(sections);
+        m_sidebarDivider->setFrameShape(QFrame::HLine);
+        m_sidebarDivider->setFrameShadow(QFrame::Sunken);
+        m_sidebarDivider->setContentsMargins(10, 0, 10, 0);
+        m_tabSections->addSpacing(2);
+        m_tabSections->addWidget(m_sidebarDivider);
+        m_tabSections->addSpacing(2);
+        m_tabSections->addStretch(1);
+        m_tabScroll->setWidget(sections);
+        sidebarLayout->addWidget(m_tabScroll, 1);
+    }
+    m_tabEdge = new SidebarEdge(this, m_tabSidebar, central);
+    m_tabEdge->hide();
+    if (const int width = browser().profile().verticalTabsWidth)
+        m_expandedTabWidth = std::clamp(width, kMinimumTabWidth, kMaximumTabWidth);
+    else
+        m_expandedTabWidth = kDefaultTabWidth;
     m_bookmarkActions = actionBar(central);
     layout->addWidget(m_bookmarkActions);
     m_bookmarkActions->hide();
@@ -727,6 +932,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_sidebarSplitter->setCollapsible(1, false);
     m_pageRow = new QHBoxLayout;
     m_pageRow->setSpacing(0);
+    m_pageRow->addWidget(m_tabSidebar);
+    m_pageRow->addWidget(m_tabEdge);
     m_pageRow->addWidget(m_sidebarSplitter, 1);
     layout->addLayout(m_pageRow, 1);
     {
@@ -914,176 +1121,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     });
     m_tabBar->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_tabBar, &QTabBar::customContextMenuRequested, this, [this](const QPoint& point) {
-        Tab* tab = tabAt(m_tabBar->tabAt(point));
-        if (!tab)
-            return;
-        uint64_t id = tab->id();
-        QMenu menu(this);
-        menu.addAction(QStringLiteral("Reload"), this, [this, id] {
-            if (auto* tab = m_model->find(id))
-                browser().reload(*tab);
-        });
-        menu.addAction(tab->muted() ? QStringLiteral("Unmute Tab") : QStringLiteral("Mute Tab"), this, [this, id] {
-            if (auto* tab = m_model->find(id))
-                browser().setMuted(*tab, !tab->muted());
-        });
-        menu.addAction(QStringLiteral("Duplicate Tab"), this, [this, id] {
-            if (auto* tab = m_model->find(id); tab && !tab->url().empty())
-                m_model->newTab(tab->url(), true, tab, 0, tab->container());
-        });
-        menu.addAction(tab->pinned() ? QStringLiteral("Unpin Tab") : QStringLiteral("Pin Tab"), this, [this, id] {
-            if (auto* tab = m_model->find(id))
-                browser().setPinned(*tab, !tab->pinned());
-        });
-        if (tab->pinned() && !tab->offTheRecord() && tab->pinTarget() != tab->url()) {
-            if (!tab->pinTarget().empty())
-                menu.addAction(QStringLiteral("Back to Pinned Page · ") + qt(summit::AddressHost(tab->pinTarget())), this, [this, id] {
-                    if (auto* tab = m_model->find(id)) m_model->backToPin(*tab);
-                });
-            if (!summit::WebActionURL(tab->url()).empty())
-                menu.addAction(QStringLiteral("Use Current Page as Pin"), this, [this, id] {
-                    if (auto* tab = m_model->find(id)) m_model->updatePin(*tab);
-                });
-        }
-        // As air/OS's tab menu: frees what the page holds (it loads again
-        // when selected), and Forget This Site… for the tab's site (#328).
-        auto* unload = menu.addAction(QStringLiteral("Unload Tab"), this, [this, id] {
-            if (auto* tab = m_model->find(id); tab && !m_model->onScreen(*tab))
-                browser().discard(*tab);
-        });
-        unload->setEnabled(tab->view() && !m_model->onScreen(*tab));
-        if (!m_model->isPrivate()) {
-            const std::string site = Browser::shieldSite(*tab);
-            auto* forget = menu.addAction(QStringLiteral("Forget This Site…"), this, [this, site] {
-                confirm("Forget " + site + "?",
-                    "Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and protection "
-                    "choices are removed. Saved passwords stay.", "Forget", [site](bool forget) {
-                        if (forget)
-                            browser().forgetSite(site);
-                    });
-            });
-            forget->setEnabled(!site.empty());
-        }
-        // Off the record (#345), as air/OS's tab menu.
-        if (tab->offTheRecord())
-            menu.addAction(QStringLiteral("End Off-the-Record Visit"), this, [this, id] {
-                if (auto* tab = m_model->find(id))
-                    browser().endOffTheRecord(*tab);
-            });
-        else if (browser().canGoOffTheRecord(*tab))
-            menu.addAction(QStringLiteral("Reload Off the Record"), this, [this, id] {
-                if (auto* tab = m_model->find(id))
-                    browser().reloadOffTheRecord(*tab);
-            });
-        // Tab tiling (#336).
-        menu.addSeparator();
-        auto* tileWith = menu.addMenu(QStringLiteral("Tile with"));
-        for (const auto& other : m_model->tabs()) {
-            if (other.get() == tab)
-                continue;
-            QString label = qt(other->title().empty() ? (other->url().empty() ? std::string("New Tab") : other->url()) : other->title());
-            if (label.size() > 60)
-                label = label.left(57) + QStringLiteral("…");
-            const uint64_t otherId = other->id();
-            tileWith->addAction(label, this, [this, id, otherId] {
-                auto* anchor = m_model->find(id);
-                auto* tile = m_model->find(otherId);
-                if (anchor && tile)
-                    tileWithMessage(m_model->tile(*tile, *anchor));
-            });
-        }
-        tileWith->setEnabled(m_model->tabs().size() > 1);
-        auto* untile = menu.addAction(QStringLiteral("Untile Tab"), this, [this, id] {
-            if (auto* tab = m_model->find(id))
-                m_model->untile(*tab);
-        });
-        untile->setEnabled(m_model->tilingOf(*tab) != nullptr);
-        // Tab groups, as air/OS's: a new one or one of the window's; pinned
-        // tabs are in none.
-        menu.addSeparator();
-        auto* groups = menu.addMenu(QStringLiteral("Add Tab to Group"));
-        groups->addAction(QStringLiteral("New Group"), this, [this, id] {
-            if (auto* tab = m_model->find(id))
-                if (int64_t group = m_model->groupTabs({ tab }))
-                    nameGroup(group);
-        });
-        bool separated = false;
-        for (const auto& group : m_model->groups()) {
-            if (group.id == tab->group())
-                continue;
-            if (!separated) {
-                groups->addSeparator();
-                separated = true;
-            }
-            QPixmap swatch(12, 12);
-            swatch.fill(QColor(QRgb(summit::desktop::TabGroupRGB(group.color))));
-            const int64_t groupId = group.id;
-            groups->addAction(QIcon(swatch), group.title.empty() ? QStringLiteral("Unnamed group") : qt(group.title), this, [this, id, groupId] {
-                if (auto* tab = m_model->find(id))
-                    m_model->groupTabs({ tab }, groupId);
-            });
-        }
-        groups->setEnabled(!tab->pinned());
-        if (const auto* group = m_model->group(tab->group())) {
-            menu.addAction(QStringLiteral("Remove from Group"), this, [this, id] {
-                if (auto* tab = m_model->find(id))
-                    m_model->ungroupTabs({ tab });
-            });
-            const int64_t groupId = group->id;
-            auto* groupMenu = menu.addMenu(QStringLiteral("Group “%1”").arg(group->title.empty() ? QStringLiteral("Unnamed group") : qt(group->title)));
-            groupMenu->addAction(QStringLiteral("Name Group…"), this, [this, groupId] { nameGroup(groupId); });
-            auto* colors = groupMenu->addMenu(QStringLiteral("Color"));
-            for (const auto& color : summit::desktop::kTabGroupColors) {
-                QPixmap swatch(12, 12);
-                swatch.fill(QColor(QRgb(color.rgb)));
-                auto* item = colors->addAction(QIcon(swatch), QString::fromLatin1(color.label), this, [this, groupId, name = std::string(color.name)] {
-                    m_model->updateGroup(groupId, std::nullopt, name, std::nullopt);
-                });
-                item->setCheckable(true);
-                item->setChecked(group->color == color.name);
-            }
-            groupMenu->addAction(QStringLiteral("New Tab in Group"), this, [this, groupId] { m_model->newTabInGroup(groupId); });
-            groupMenu->addAction(QStringLiteral("Tile Group"), this, [this, groupId] {
-                if (auto message = m_model->tileGroup(groupId); !message.empty())
-                    showNotice(qt(message));
-            });
-            groupMenu->addSeparator();
-            groupMenu->addAction(QStringLiteral("Ungroup"), this, [this, groupId] { m_model->ungroupAll(groupId); });
-            groupMenu->addAction(QStringLiteral("Close Group"), this, [this, groupId] { m_model->closeGroup(groupId); });
-        }
-        menu.addSeparator();
-        auto* move = menu.addAction(QStringLiteral("Move Tab to New Window"), this, [this, id] {
-            auto* tab = m_model->find(id);
-            if (!tab || m_model->tabs().size() < 2)
-                return;
-            auto* window = new BrowserWindow(m_model->isPrivate());
-            if (browser().transferTab(*tab, window->window(), 0))
-                window->show();
-            else
-                window->close();
-        });
-        move->setEnabled(m_model->tabs().size() > 1);
-        menu.addAction(QStringLiteral("Close Tab"), this, [this, id] {
-            if (auto* tab = m_model->find(id))
-                m_model->close(*tab);
-        });
-        auto* others = menu.addAction(QStringLiteral("Close Other Tabs"), this, [this, id] {
-            if (auto* tab = m_model->find(id))
-                m_model->closeOtherTabs(*tab);
-        });
-        others->setEnabled(m_model->tabs().size() > 1);
-        auto* right = menu.addAction(QStringLiteral("Close Tabs to the Right"), this, [this, id] {
-            if (auto* tab = m_model->find(id))
-                m_model->closeTabsToRight(*tab);
-        });
-        right->setEnabled(m_model->tabs().back().get() != tab);
-        menu.addAction(QStringLiteral("Bookmark All Tabs"), this, [this] {
-            const auto [added, folder] = browser().bookmarkTabs(*m_model);
-            statusBar()->showMessage(added ? QStringLiteral("%1 tabs bookmarked in Other Bookmarks › %2").arg(added).arg(qt(folder))
-                                           : QStringLiteral("None of these tabs can be bookmarked."), 5000);
-        });
-        menu.addAction(m_reopenTab);
-        menu.exec(m_tabBar->mapToGlobal(point));
+        showTabMenu(tabAt(m_tabBar->tabAt(point)), m_tabBar->mapToGlobal(point));
     });
 
     buildMenus();
@@ -1502,7 +1540,7 @@ void BrowserWindow::buildMenus()
         browser().setVerticalTabs(!browser().profile().verticalTabs);
     });
     m_verticalTabs->setCheckable(true);
-    m_collapseTabs = add(view, QStringLiteral("Collapse Tab List"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B) }, [] {
+    m_collapseTabs = add(view, QStringLiteral("Collapse Sidebar"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B) }, [] {
         browser().setVerticalTabsCollapsed(!browser().profile().verticalTabsCollapsed);
     });
     m_collapseButton->setDefaultAction(m_collapseTabs);
@@ -2403,8 +2441,10 @@ void BrowserWindow::updateTab(Tab& tab)
     // A pinned tab has no close button. In the top row it shows just its icon.
     if (tab.pinned() && !m_tabBar->vertical())
         m_tabBar->setTabText(index, QString());
+    // Collapsed rows are icons (middle click and the menu close them).
     if (auto* close = m_tabBar->tabButton(index, QTabBar::RightSide))
-        close->setVisible(!tab.pinned());
+        close->setVisible(!tab.pinned() && !m_tabBar->compact() && m_tabBar->isTabVisible(index));
+    updatePinnedTile(tab);
 }
 
 // ---------------------------------------------------------------- address field
@@ -2697,6 +2737,14 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
     if (object == m_stack && m_tileDrop)
         if (tileDropEvent(event))
             return true;
+    if (pinnedTileEvent(object, event))
+        return true;
+    // A sidebar bookmark's middle click: in a new tab (a folder: all of it).
+    if (m_sidebarBookmarks && object == m_sidebarBookmarks->viewport() && event->type() == QEvent::MouseButtonRelease
+        && static_cast<QMouseEvent*>(event)->button() == Qt::MiddleButton) {
+        sidebarBookmarkActivated(m_sidebarBookmarks->itemAt(static_cast<QMouseEvent*>(event)->position().toPoint()), true);
+        return true;
+    }
     if (object == m_bookmarksBar && barDropEvent(event))
         return true;
     if (barDragEvent(object, event))
@@ -2928,8 +2976,12 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     m_updatingTabs = true;
     int at = m_tabBar->insertTab(static_cast<int>(index), QString());
     m_tabBar->setTabData(at, QVariant::fromValue<qulonglong>(tab.id()));
+    // A pinned tab is a tile in the sidebar, not a row.
+    m_tabBar->setTabVisible(at, !(m_tabBar->vertical() && tab.pinned()));
     m_updatingTabs = false;
     updateTab(tab);
+    if (tab.pinned())
+        updatePinnedTiles();
 }
 
 void BrowserWindow::tabRemoving(Tab& tab)
@@ -2942,6 +2994,12 @@ void BrowserWindow::tabRemoving(Tab& tab)
     if (index >= 0)
         m_tabBar->removeTab(index);
     m_updatingTabs = false;
+    if (m_pinnedTiles.count(tab.id())) {
+        m_pinnedTiles[tab.id()]->hide();
+        m_pinnedTiles[tab.id()]->deleteLater();
+        m_pinnedTiles.erase(tab.id());
+        layoutPinnedTiles();
+    }
     if (auto* box = container(tab)) {
         m_stack->removeWidget(box);
         box->deleteLater();
@@ -2958,6 +3016,9 @@ void BrowserWindow::tabSelected(Tab& tab)
     if (index >= 0)
         m_tabBar->setCurrentIndex(index);
     m_updatingTabs = false;
+    for (auto& [id, tile] : m_pinnedTiles)
+        tile->setChecked(id == tab.id());
+    revealSelectedTab();
     if (auto* box = container(tab))
         m_stack->setCurrentWidget(box);
     m_editingAddress = false;
@@ -3054,39 +3115,612 @@ void BrowserWindow::tabMoved(Tab& tab, size_t index)
     m_updatingTabs = true;
     m_tabBar->moveTab(from, static_cast<int>(index));
     m_updatingTabs = false;
+    if (tab.pinned())
+        layoutPinnedTiles();
+}
+
+void BrowserWindow::showBookmarkMenu(int64_t id, const QPoint& global)
+{
+    // As air/OS's bar buttons' menus (the bar's own for id 0).
+    const auto* node = id ? browser().profile().bookmarks.Find(id) : nullptr;
+    QMenu menu(this);
+    auto newFolder = [this](int64_t parent) {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QStringLiteral("New Folder"), QStringLiteral("Folder name:"), QLineEdit::Normal,
+            QStringLiteral("New Folder"), &ok);
+        if (!ok)
+            return;
+        const auto error = browser().newBookmarkFolder(parent, name.toStdString());
+        if (!error.empty())
+            statusBar()->showMessage(QString::fromStdString(error), 4000);
+    };
+    if (node && node->separator) {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Separator"), this, [id] { browser().deleteBookmark(id); });
+        menu.addSeparator();
+    } else if (node && node->folder) {
+        menu.addAction(QStringLiteral("Open All in Tabs"), this, [this, id] { browser().openFolderInTabs(*m_model, id); });
+        menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Folder…"), this, [this, id] { editBookmark(id); });
+        menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("New Folder…"), this, [newFolder, id] { newFolder(id); });
+        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Folder"), this, [id] { browser().deleteBookmark(id); });
+        menu.addSeparator();
+    } else if (!node) {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("New Folder…"), this,
+            [newFolder] { newFolder(summit::kBookmarksBarFolder); });
+        menu.addSeparator();
+    } else if (node) {
+        const std::string url = node->url;
+        menu.addAction(QStringLiteral("Open"), this, [this, url] { m_model->go(url); });
+        menu.addAction(QStringLiteral("Open in New Tab"), this, [this, url] { m_model->newTab(url, false, selectedTab()); });
+        menu.addAction(QStringLiteral("Copy Address"), this, [url] { QGuiApplication::clipboard()->setText(QString::fromStdString(url)); });
+        menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Bookmark…"), this, [this, id] { editBookmark(id); });
+        menu.addAction(QStringLiteral("Remove from Bookmarks Bar"), this, [this, id] {
+            const auto message = browser().removeFromBookmarksBar(id);
+            if (!message.empty())
+                statusBar()->showMessage(QString::fromStdString(message), 4000);
+        });
+        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Bookmark"), this, [id] { browser().deleteBookmark(id); });
+        menu.addSeparator();
+    }
+    menu.addAction(QStringLiteral("Show All Bookmarks"), this, [this] { browser().pages().show(*m_model, summit::kBookmarksPage); });
+    menu.addAction(QStringLiteral("Hide Bookmarks Bar"), this, [] { browser().setBookmarksBarShown(false); });
+    menu.exec(global);
+}
+
+void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
+{
+    if (!tab)
+        return;
+    uint64_t id = tab->id();
+    QMenu menu(this);
+    menu.addAction(QStringLiteral("Reload"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            browser().reload(*tab);
+    });
+    menu.addAction(tab->muted() ? QStringLiteral("Unmute Tab") : QStringLiteral("Mute Tab"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            browser().setMuted(*tab, !tab->muted());
+    });
+    menu.addAction(QStringLiteral("Duplicate Tab"), this, [this, id] {
+        if (auto* tab = m_model->find(id); tab && !tab->url().empty())
+            m_model->newTab(tab->url(), true, tab, 0, tab->container());
+    });
+    menu.addAction(tab->pinned() ? QStringLiteral("Unpin Tab") : QStringLiteral("Pin Tab"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            browser().setPinned(*tab, !tab->pinned());
+    });
+    if (tab->pinned() && !tab->offTheRecord() && tab->pinTarget() != tab->url()) {
+        if (!tab->pinTarget().empty())
+            menu.addAction(QStringLiteral("Back to Pinned Page · ") + qt(summit::AddressHost(tab->pinTarget())), this, [this, id] {
+                if (auto* tab = m_model->find(id)) m_model->backToPin(*tab);
+            });
+        if (!summit::WebActionURL(tab->url()).empty())
+            menu.addAction(QStringLiteral("Use Current Page as Pin"), this, [this, id] {
+                if (auto* tab = m_model->find(id)) m_model->updatePin(*tab);
+            });
+    }
+    // As air/OS's tab menu: frees what the page holds (it loads again
+    // when selected), and Forget This Site… for the tab's site (#328).
+    auto* unload = menu.addAction(QStringLiteral("Unload Tab"), this, [this, id] {
+        if (auto* tab = m_model->find(id); tab && !m_model->onScreen(*tab))
+            browser().discard(*tab);
+    });
+    unload->setEnabled(tab->view() && !m_model->onScreen(*tab));
+    if (!m_model->isPrivate()) {
+        const std::string site = Browser::shieldSite(*tab);
+        auto* forget = menu.addAction(QStringLiteral("Forget This Site…"), this, [this, site] {
+            confirm("Forget " + site + "?",
+                "Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and protection "
+                "choices are removed. Saved passwords stay.", "Forget", [site](bool forget) {
+                    if (forget)
+                        browser().forgetSite(site);
+                });
+        });
+        forget->setEnabled(!site.empty());
+    }
+    // Off the record (#345), as air/OS's tab menu.
+    if (tab->offTheRecord())
+        menu.addAction(QStringLiteral("End Off-the-Record Visit"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                browser().endOffTheRecord(*tab);
+        });
+    else if (browser().canGoOffTheRecord(*tab))
+        menu.addAction(QStringLiteral("Reload Off the Record"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                browser().reloadOffTheRecord(*tab);
+        });
+    // Tab tiling (#336).
+    menu.addSeparator();
+    auto* tileWith = menu.addMenu(QStringLiteral("Tile with"));
+    for (const auto& other : m_model->tabs()) {
+        if (other.get() == tab)
+            continue;
+        QString label = qt(other->title().empty() ? (other->url().empty() ? std::string("New Tab") : other->url()) : other->title());
+        if (label.size() > 60)
+            label = label.left(57) + QStringLiteral("…");
+        const uint64_t otherId = other->id();
+        tileWith->addAction(label, this, [this, id, otherId] {
+            auto* anchor = m_model->find(id);
+            auto* tile = m_model->find(otherId);
+            if (anchor && tile)
+                tileWithMessage(m_model->tile(*tile, *anchor));
+        });
+    }
+    tileWith->setEnabled(m_model->tabs().size() > 1);
+    auto* untile = menu.addAction(QStringLiteral("Untile Tab"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            m_model->untile(*tab);
+    });
+    untile->setEnabled(m_model->tilingOf(*tab) != nullptr);
+    // Tab groups, as air/OS's: a new one or one of the window's; pinned
+    // tabs are in none.
+    menu.addSeparator();
+    auto* groups = menu.addMenu(QStringLiteral("Add Tab to Group"));
+    groups->addAction(QStringLiteral("New Group"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            if (int64_t group = m_model->groupTabs({ tab }))
+                nameGroup(group);
+    });
+    bool separated = false;
+    for (const auto& group : m_model->groups()) {
+        if (group.id == tab->group())
+            continue;
+        if (!separated) {
+            groups->addSeparator();
+            separated = true;
+        }
+        QPixmap swatch(12, 12);
+        swatch.fill(QColor(QRgb(summit::desktop::TabGroupRGB(group.color))));
+        const int64_t groupId = group.id;
+        groups->addAction(QIcon(swatch), group.title.empty() ? QStringLiteral("Unnamed group") : qt(group.title), this, [this, id, groupId] {
+            if (auto* tab = m_model->find(id))
+                m_model->groupTabs({ tab }, groupId);
+        });
+    }
+    groups->setEnabled(!tab->pinned());
+    if (const auto* group = m_model->group(tab->group())) {
+        menu.addAction(QStringLiteral("Remove from Group"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                m_model->ungroupTabs({ tab });
+        });
+        const int64_t groupId = group->id;
+        auto* groupMenu = menu.addMenu(QStringLiteral("Group “%1”").arg(group->title.empty() ? QStringLiteral("Unnamed group") : qt(group->title)));
+        groupMenu->addAction(QStringLiteral("Name Group…"), this, [this, groupId] { nameGroup(groupId); });
+        auto* colors = groupMenu->addMenu(QStringLiteral("Color"));
+        for (const auto& color : summit::desktop::kTabGroupColors) {
+            QPixmap swatch(12, 12);
+            swatch.fill(QColor(QRgb(color.rgb)));
+            auto* item = colors->addAction(QIcon(swatch), QString::fromLatin1(color.label), this, [this, groupId, name = std::string(color.name)] {
+                m_model->updateGroup(groupId, std::nullopt, name, std::nullopt);
+            });
+            item->setCheckable(true);
+            item->setChecked(group->color == color.name);
+        }
+        groupMenu->addAction(QStringLiteral("New Tab in Group"), this, [this, groupId] { m_model->newTabInGroup(groupId); });
+        groupMenu->addAction(QStringLiteral("Tile Group"), this, [this, groupId] {
+            if (auto message = m_model->tileGroup(groupId); !message.empty())
+                showNotice(qt(message));
+        });
+        groupMenu->addSeparator();
+        groupMenu->addAction(QStringLiteral("Ungroup"), this, [this, groupId] { m_model->ungroupAll(groupId); });
+        groupMenu->addAction(QStringLiteral("Close Group"), this, [this, groupId] { m_model->closeGroup(groupId); });
+    }
+    menu.addSeparator();
+    auto* move = menu.addAction(QStringLiteral("Move Tab to New Window"), this, [this, id] {
+        auto* tab = m_model->find(id);
+        if (!tab || m_model->tabs().size() < 2)
+            return;
+        auto* window = new BrowserWindow(m_model->isPrivate());
+        if (browser().transferTab(*tab, window->window(), 0))
+            window->show();
+        else
+            window->close();
+    });
+    move->setEnabled(m_model->tabs().size() > 1);
+    menu.addAction(QStringLiteral("Close Tab"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            m_model->close(*tab);
+    });
+    auto* others = menu.addAction(QStringLiteral("Close Other Tabs"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            m_model->closeOtherTabs(*tab);
+    });
+    others->setEnabled(m_model->tabs().size() > 1);
+    auto* right = menu.addAction(QStringLiteral("Close Tabs to the Right"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            m_model->closeTabsToRight(*tab);
+    });
+    right->setEnabled(m_model->tabs().back().get() != tab);
+    menu.addAction(QStringLiteral("Bookmark All Tabs"), this, [this] {
+        const auto [added, folder] = browser().bookmarkTabs(*m_model);
+        statusBar()->showMessage(added ? QStringLiteral("%1 tabs bookmarked in Other Bookmarks › %2").arg(added).arg(qt(folder))
+                                       : QStringLiteral("None of these tabs can be bookmarked."), 5000);
+    });
+    menu.addAction(m_reopenTab);
+    menu.exec(global);
 }
 
 void BrowserWindow::updateTabLayout()
 {
     const bool vertical = browser().profile().verticalTabs;
     const bool compact = vertical && browser().profile().verticalTabsCollapsed;
+    const bool shown = !m_fullscreenPage && m_model->type() != "popup" && m_model->webApp().empty();
     m_verticalTabs->setChecked(vertical);
     m_collapseTabs->setEnabled(vertical);
-    m_collapseTabs->setText(compact ? QStringLiteral("Expand Tab List") : QStringLiteral("Collapse Tab List"));
-    m_collapseTabs->setIcon(style()->standardIcon(compact ? QStyle::SP_ArrowRight : QStyle::SP_ArrowLeft));
+    m_collapseTabs->setText(compact ? QStringLiteral("Expand Sidebar") : QStringLiteral("Collapse Sidebar"));
+    m_collapseTabs->setIcon(SidebarIcon(palette().color(QPalette::WindowText)));
+    m_collapseButton->setToolTip(m_collapseTabs->text());
     m_collapseButton->setAccessibleName(m_collapseTabs->text());
-    m_collapseButton->setVisible(vertical);
     static_cast<QBoxLayout*>(m_tabActions->layout())->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    if (vertical != m_tabBar->vertical() || compact != m_tabBar->compact()) {
-        auto* top = static_cast<QVBoxLayout*>(centralWidget()->layout());
+    // Collapsed, the header's icons stack.
+    static_cast<QBoxLayout*>(m_tabHeader->layout())->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    if (vertical != m_tabBar->vertical()) {
+        // The tabs, New Tab and the tab actions: in the sidebar, or the strip.
         auto* row = static_cast<QBoxLayout*>(m_tabRow->layout());
-        if (vertical)
-            top->removeWidget(m_tabRow);
-        else
-            m_pageRow->removeWidget(m_tabRow);
-        row->setDirection(vertical ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        auto* header = static_cast<QBoxLayout*>(m_tabHeader->layout());
+        for (QWidget* widget : { static_cast<QWidget*>(m_tabBar), static_cast<QWidget*>(m_newTabButton), m_tabActions }) {
+            row->removeWidget(widget);
+            header->removeWidget(widget);
+            m_tabSections->removeWidget(widget);
+        }
+        if (vertical) {
+            // After the divider, before the stretch.
+            m_tabSections->insertWidget(m_tabSections->count() - 1, m_tabBar);
+            const int at = header->indexOf(m_allTabsButton);
+            header->insertWidget(at, m_newTabButton);
+            header->insertWidget(at + 1, m_tabActions);
+        } else {
+            row->addWidget(m_tabBar, 1);
+            row->addWidget(m_newTabButton);
+            row->addWidget(m_tabActions);
+        }
         m_tabBar->setShape(vertical ? QTabBar::RoundedWest : QTabBar::RoundedNorth);
-        m_tabBar->setCompact(compact);
-        m_tabBar->setSizePolicy(vertical ? QSizePolicy::Fixed : QSizePolicy::Expanding,
-            vertical ? QSizePolicy::Expanding : QSizePolicy::Fixed);
-        if (vertical)
-            m_pageRow->insertWidget(0, m_tabRow);
-        else
-            top->insertWidget(0, m_tabRow);
-        for (const auto& tab : m_model->tabs())
-            updateTab(*tab);
+        m_tabBar->setSizePolicy(vertical ? QSizePolicy::Ignored : QSizePolicy::Expanding, QSizePolicy::Fixed);
+        m_tabBar->setUsesScrollButtons(!vertical);
     }
-    m_tabRow->setVisible(!m_fullscreenPage && m_model->type() != "popup" && m_model->webApp().empty());
+    m_tabBar->setCompact(compact);
+    // Pinned tabs are the grid's tiles in the sidebar, not its rows. The
+    // selected one stays the bar's current tab (hidden: no row selected).
+    m_updatingTabs = true;
+    for (int i = 0; i < m_tabBar->count(); ++i) {
+        const Tab* tab = tabAt(i);
+        m_tabBar->setTabVisible(i, !(vertical && tab && tab->pinned()));
+    }
+    if (const Tab* selected = m_model->selected(); selected && indexOf(*selected) >= 0)
+        m_tabBar->setCurrentIndex(indexOf(*selected));
+    m_updatingTabs = false;
+    for (const auto& tab : m_model->tabs())
+        updateTab(*tab);
+    m_tabBar->updateGeometry();
+    m_tabRow->setVisible(shown && !vertical);
+    m_tabSidebar->setVisible(shown && vertical);
+    m_tabEdge->setVisible(shown && vertical);
+    if (!m_tabWidthDragged && !compact) {
+        // Expanding restores the width last dragged (in any window).
+        if (const int width = browser().profile().verticalTabsWidth)
+            m_expandedTabWidth = std::clamp(width, kMinimumTabWidth, kMaximumTabWidth);
+    }
+    setTabSidebarWidth(compact ? kCollapsedTabWidth : m_expandedTabWidth);
+    updatePinnedTiles();
+    fillSidebarBookmarks();
+    revealSelectedTab();
+}
+
+void BrowserWindow::setTabSidebarWidth(int width)
+{
+    if (m_tabSidebar->minimumWidth() == width && m_tabSidebar->maximumWidth() == width)
+        return;
+    m_tabSidebar->setFixedWidth(width);
+    layoutPinnedTiles();
+    // Icon-only bookmarks keep their grid cells as wide as the column.
+    if (m_sidebarBookmarks->viewMode() == QListView::IconMode)
+        m_sidebarBookmarks->setGridSize(QSize(width - 12, 30));
+}
+
+void BrowserWindow::tabEdgeDragged(int width)
+{
+    if (!browser().profile().verticalTabs)
+        return;
+    m_tabWidthDragged = true;
+    if (browser().profile().verticalTabsCollapsed) {
+        // Wider than the threshold: expanded, following the pointer.
+        if (width > kCollapseTabWidth) {
+            m_expandedTabWidth = std::clamp(width, kMinimumTabWidth, kMaximumTabWidth);
+            browser().setVerticalTabsCollapsed(false);
+        }
+        return;
+    }
+    if (width < kCollapseTabWidth) {
+        browser().setVerticalTabsCollapsed(true);
+        return;
+    }
+    m_expandedTabWidth = std::clamp(width, kMinimumTabWidth, kMaximumTabWidth);
+    setTabSidebarWidth(m_expandedTabWidth);
+}
+
+void BrowserWindow::tabEdgeReleased()
+{
+    if (!m_tabWidthDragged)
+        return;
+    m_tabWidthDragged = false;
+    // The expanded width is remembered when the drag ends.
+    if (!browser().profile().verticalTabsCollapsed)
+        browser().setVerticalTabsWidth(m_expandedTabWidth);
+}
+
+void BrowserWindow::revealSelectedTab()
+{
+    // The selected tab's row, scrolled into the sidebar's view.
+    const Tab* tab = m_model ? m_model->selected() : nullptr;
+    if (!tab || tab->pinned() || !m_tabBar->vertical())
+        return;
+    const uint64_t id = tab->id();
+    QTimer::singleShot(0, this, [this, id] {
+        const Tab* tab = m_model ? m_model->find(id) : nullptr;
+        const int index = tab ? indexOf(*tab) : -1;
+        if (index < 0 || !m_tabBar->vertical())
+            return;
+        const QRect row = m_tabBar->tabRect(index).translated(m_tabBar->pos());
+        m_tabScroll->ensureVisible(row.center().x(), row.center().y(), 0, row.height() / 2 + 2);
+    });
+}
+
+void BrowserWindow::tabPinnedChanged(Tab& tab)
+{
+    updateTabLayout();
+    updateTab(tab);
+}
+
+void BrowserWindow::updatePinnedTiles()
+{
+    for (auto& entry : m_pinnedTiles) {
+        entry.second->hide();
+        entry.second->deleteLater();
+    }
+    m_pinnedTiles.clear();
+    if (m_tabBar->vertical()) {
+        for (const auto& tab : m_model->tabs()) {
+            if (!tab->pinned())
+                continue;
+            auto* tile = new PinnedTile(m_pinnedGrid);
+            const uint64_t id = tab->id();
+            tile->setProperty(kTabId, QVariant::fromValue<qulonglong>(id));
+            tile->installEventFilter(this);
+            connect(tile, &QToolButton::clicked, this, [this, id] {
+                if (auto* tab = m_model->find(id))
+                    m_model->select(*tab);
+                // Checked while selected only (a click on the selected one).
+                if (auto it = m_pinnedTiles.find(id); it != m_pinnedTiles.end())
+                    it->second->setChecked(m_model->selected() && m_model->selected()->id() == id);
+            });
+            tile->badgeClicked = [this, id] {
+                if (auto* tab = m_model->find(id))
+                    browser().setMuted(*tab, !tab->muted());
+            };
+            m_pinnedTiles.emplace(id, tile);
+            updatePinnedTile(*tab);
+        }
+    }
+    layoutPinnedTiles();
+}
+
+void BrowserWindow::layoutPinnedTiles()
+{
+    auto* grid = static_cast<QGridLayout*>(m_pinnedGrid->layout());
+    while (auto* item = grid->takeAt(0))
+        delete item;
+    for (int column = 0; column < grid->columnCount(); ++column)
+        grid->setColumnStretch(column, 0);
+    m_pinnedGrid->setVisible(!m_pinnedTiles.empty() && m_tabBar->vertical());
+    if (m_pinnedTiles.empty())
+        return;
+    // As many tiles in a row as fit (one when collapsed), in the tabs' order.
+    const QMargins margins = grid->contentsMargins();
+    const int room = m_tabSidebar->minimumWidth() - margins.left() - margins.right();
+    const int columns = browser().profile().verticalTabsCollapsed ? 1 : std::max(1, (room + grid->spacing()) / (40 + grid->spacing()));
+    int at = 0;
+    for (const auto& tab : m_model->tabs()) {
+        auto it = m_pinnedTiles.find(tab->id());
+        if (it == m_pinnedTiles.end())
+            continue;
+        grid->addWidget(it->second, at / columns, at % columns, columns == 1 ? Qt::AlignHCenter : Qt::Alignment());
+        it->second->show();
+        ++at;
+    }
+    if (columns > 1)
+        grid->setColumnStretch(columns, 1);
+}
+
+void BrowserWindow::updatePinnedTile(Tab& tab)
+{
+    auto it = m_pinnedTiles.find(tab.id());
+    if (it == m_pinnedTiles.end())
+        return;
+    auto* tile = static_cast<PinnedTile*>(it->second);
+    QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : iconFor(tab.icon());
+    if (icon.isNull())
+        icon = style()->standardIcon(QStyle::SP_FileIcon);
+    tile->setIcon(icon);
+    tile->badge = tab.muted() ? style()->standardIcon(QStyle::SP_MediaVolumeMuted)
+        : tab.playingAudio() ? style()->standardIcon(QStyle::SP_MediaVolume) : QIcon();
+    const QString title = qt(tab.displayTitle());
+    tile->setToolTip(tab.muted() ? title + QStringLiteral(" (muted)") : title);
+    tile->setAccessibleName(title);
+    tile->setChecked(m_model->selected() == &tab);
+    tile->update();
+}
+
+bool BrowserWindow::pinnedTileEvent(QObject* object, QEvent* event)
+{
+    auto* tile = qobject_cast<QToolButton*>(object);
+    const QVariant id = object->property(kTabId);
+    if (!tile || !id.isValid() || tile->parentWidget() != m_pinnedGrid)
+        return false;
+    Tab* tab = m_model->find(id.toULongLong());
+    if (!tab)
+        return false;
+    switch (event->type()) {
+    case QEvent::ContextMenu:
+        showTabMenu(tab, static_cast<QContextMenuEvent*>(event)->globalPos());
+        return true;
+    case QEvent::MouseButtonPress: {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        m_tilePress = mouse->button() == Qt::LeftButton ? mouse->position().toPoint() : QPoint();
+        return false;
+    }
+    case QEvent::MouseMove: {
+        // Dragged as a row is: onto another tile (its place), or onto the
+        // page (tiled) or another window.
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (!(mouse->buttons() & Qt::LeftButton) || m_tilePress.isNull()
+            || (mouse->position().toPoint() - m_tilePress).manhattanLength() < QApplication::startDragDistance())
+            return false;
+        m_tilePress = {};
+        tile->setDown(false);
+        if (m_tabBar->dragOut)
+            m_tabBar->dragOut(indexOf(*tab), m_tabBar->currentIndex());
+        return true;
+    }
+    case QEvent::DragEnter:
+    case QEvent::DragMove: {
+        auto* drag = static_cast<QDropEvent*>(event);
+        const Tab* dragged = draggedTab(drag->mimeData());
+        if (!dragged || !dragged->pinned())
+            return false;
+        drag->setDropAction(Qt::MoveAction);
+        drag->accept();
+        return true;
+    }
+    case QEvent::Drop: {
+        auto* drop = static_cast<QDropEvent*>(event);
+        const Tab* dragged = draggedTab(drop->mimeData());
+        if (!dragged || !dragged->pinned())
+            return false;
+        drop->setDropAction(Qt::MoveAction);
+        drop->accept();
+        // After the drag: moving remakes the tiles, this one too.
+        const uint64_t from = dragged->id(), to = tab->id();
+        QTimer::singleShot(0, this, [this, from, to] {
+            Tab* moved = m_model->find(from);
+            Tab* target = m_model->find(to);
+            if (!moved || !target)
+                return;
+            if (const int index = indexOf(*target); index >= 0 && moved != target)
+                m_model->move(*moved, static_cast<size_t>(index));
+            m_model->select(*moved);
+        });
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+void BrowserWindow::fillAllTabsMenu(QMenu* menu)
+{
+    // List All Tabs: every tab of the window (pinned ones first), the
+    // selected one checked.
+    auto* group = new QActionGroup(menu);
+    bool pinned = true;
+    for (const auto& tab : m_model->tabs()) {
+        if (pinned && !tab->pinned() && !menu->isEmpty())
+            menu->addSeparator();
+        pinned = tab->pinned();
+        QString title = qt(tab->displayTitle());
+        if (title.size() > 60)
+            title = title.left(57) + QStringLiteral("…");
+        const uint64_t id = tab->id();
+        auto* item = menu->addAction(title.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                m_model->select(*tab);
+        });
+        if (QIcon icon = iconFor(tab->icon()); !icon.isNull())
+            item->setIcon(icon);
+        item->setCheckable(true);
+        item->setChecked(tab.get() == m_model->selected());
+        group->addAction(item);
+    }
+}
+
+void BrowserWindow::fillSidebarBookmarks()
+{
+    // The bookmarks bar's items in the vertical tabs' sidebar, while the bar
+    // is on: rows of icon and title (icons alone when collapsed).
+    m_sidebarBookmarks->clear();
+    m_sidebarBookmarkIcons.clear();
+    const auto& bar = browser().profile().bookmarks.Bar();
+    const bool shown = browser().bookmarksBarShown() && browser().profile().verticalTabs && m_model->type() != "popup"
+        && m_model->webApp().empty() && !bar.children.empty();
+    m_sidebarBookmarks->parentWidget()->setVisible(shown);
+    if (!shown)
+        return;
+    const bool compact = browser().profile().verticalTabsCollapsed;
+    const int width = m_tabSidebar->minimumWidth() - 12;
+    m_sidebarBookmarks->setViewMode(compact ? QListView::IconMode : QListView::ListMode);
+    m_sidebarBookmarks->setMovement(QListView::Static);
+    m_sidebarBookmarks->setFlow(QListView::TopToBottom);
+    m_sidebarBookmarks->setWrapping(false);
+    m_sidebarBookmarks->setGridSize(compact ? QSize(width, 30) : QSize());
+    const int rowHeight = compact ? 30 : std::max(28, fontMetrics().height() + 12);
+    int height = 0;
+    for (const auto& node : bar.children) {
+        auto* item = new QListWidgetItem(m_sidebarBookmarks);
+        item->setData(Qt::UserRole, QVariant::fromValue<qlonglong>(node.id));
+        if (node.separator) {
+            item->setFlags(Qt::NoItemFlags);
+            item->setSizeHint(QSize(compact ? width : 10, 9));
+            auto* line = new QFrame;
+            line->setFrameShape(QFrame::HLine);
+            line->setFrameShadow(QFrame::Sunken);
+            line->setContentsMargins(10, 0, 10, 0);
+            m_sidebarBookmarks->setItemWidget(item, line);
+            height += compact ? rowHeight : 9; // a grid cell when collapsed
+            continue;
+        }
+        const bool folder = node.folder || summit::IsBookmarkQueryURL(node.url);
+        const QString title = qt(node.title.empty() ? (node.folder ? "Untitled Folder" : summit::ShortAddress(node.url)) : node.title);
+        if (!compact)
+            item->setText(title);
+        item->setToolTip(folder ? title : title + QStringLiteral("\n") + qt(node.url));
+        item->setData(Qt::AccessibleTextRole, title);
+        if (folder)
+            item->setIcon(QIcon::fromTheme(node.folder ? QStringLiteral("folder") : QStringLiteral("folder-saved-search"),
+                style()->standardIcon(QStyle::SP_DirIcon)));
+        else {
+            item->setData(Qt::UserRole + 1, qt(node.url));
+            auto icon = browser().siteIcon(node.url);
+            item->setIcon(icon ? iconFor(*icon) : QIcon::fromTheme(QStringLiteral("text-html"), style()->standardIcon(QStyle::SP_FileIcon)));
+            m_sidebarBookmarkIcons.emplace(node.url, item);
+        }
+        item->setSizeHint(QSize(compact ? width : 10, rowHeight));
+        height += rowHeight;
+    }
+    m_sidebarBookmarks->setFixedHeight(height + 4);
+    if (!m_model->isPrivate())
+        browser().loadSiteIcons();
+}
+
+void BrowserWindow::sidebarBookmarkActivated(QListWidgetItem* item, bool newTab)
+{
+    const auto* node = item ? browser().profile().bookmarks.Find(item->data(Qt::UserRole).toLongLong()) : nullptr;
+    if (!node || node->separator)
+        return;
+    if (node->folder || summit::IsBookmarkQueryURL(node->url)) {
+        if (newTab) {
+            browser().openFolderInTabs(*m_model, node->id);
+            return;
+        }
+        // Its menu beside it, as the bar's folder buttons open theirs.
+        QMenu menu(this);
+        FillBookmarkMenuLive(&menu, node->id, this, [this](const std::string& url) { m_model->go(url); },
+            [this](int64_t id) { browser().openFolderInTabs(*m_model, id); });
+        const QRect rect = m_sidebarBookmarks->visualItemRect(item);
+        menu.exec(m_sidebarBookmarks->viewport()->mapToGlobal(QPoint(rect.right() + 4, rect.top())));
+        return;
+    }
+    if (newTab)
+        m_model->newTab(node->url, false, selectedTab());
+    else
+        m_model->go(node->url);
 }
 
 void BrowserWindow::windowChromeChanged()
@@ -3095,6 +3729,8 @@ void BrowserWindow::windowChromeChanged()
         updateTabLayout();
     extensionActionsChanged();
     updateToolbar();
+    // Vertical tabs take the bookmarks bar's items into their sidebar.
+    updateBookmarksBar();
 }
 
 void BrowserWindow::requestClose()
@@ -3108,7 +3744,8 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
     m_sidebar->setVisible(!fullscreen && m_sidebarView);
     menuBar()->setVisible(!fullscreen);
     m_toolbar->setVisible(!fullscreen);
-    m_tabRow->setVisible(!fullscreen && m_model && m_model->type() != "popup" && m_model->webApp().empty());
+    if (m_model)
+        updateTabLayout(); // the tab strip or sidebar hides too
     statusBar()->setVisible(!fullscreen && !statusBar()->currentMessage().isEmpty());
     if (fullscreen)
         setWindowState(windowState() | Qt::WindowFullScreen);
@@ -3910,12 +4547,13 @@ void FillBookmarkMenuLive(QMenu* menu, int64_t id, BrowserWindow* window,
 
 void BrowserWindow::siteIconChanged(const std::string& url, const summit::desktop::Icon& icon)
 {
-    auto [first, last] = m_bookmarkIcons.equal_range(url);
-    if (first == last)
-        return;
     const auto pixmap = iconFor(icon);
+    auto [first, last] = m_bookmarkIcons.equal_range(url);
     for (; first != last; ++first)
         first->second->setIcon(pixmap);
+    auto [row, end] = m_sidebarBookmarkIcons.equal_range(url);
+    for (; row != end; ++row)
+        row->second->setIcon(pixmap);
 }
 
 void BrowserWindow::updateBookmarksBar()
@@ -3924,8 +4562,11 @@ void BrowserWindow::updateBookmarksBar()
         return;
     if (m_bookmarksBarToggle)
         m_bookmarksBarToggle->setChecked(browser().bookmarksBarShown());
-    // Not in pop-ups and web apps, as air/OS's.
-    const bool shown = browser().bookmarksBarShown() && m_model->type() != "popup" && m_model->webApp().empty();
+    // Not in pop-ups and web apps, as air/OS's; with vertical tabs, the items
+    // are in the tabs' sidebar instead.
+    fillSidebarBookmarks();
+    const bool shown = browser().bookmarksBarShown() && m_model->type() != "popup" && m_model->webApp().empty()
+        && !browser().profile().verticalTabs;
     m_bookmarksBar->setVisible(shown);
     m_bookmarkIcons.clear();
     // clear() detaches actions. The toolbar still owns the old actions

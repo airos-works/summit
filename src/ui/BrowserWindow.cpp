@@ -1395,6 +1395,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     std::tie(fBookmarksBarVisible, fInterfaceStyle, fVerticalTabs, fVerticalTabsCollapsed) = fShared->Read([](const Profile& profile) {
         return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs, profile.verticalTabsCollapsed);
     });
+    fVerticalTabsWidth = fShared->Read([](const Profile& profile) { return profile.verticalTabsWidth; });
     // A private window shows icons it already knows but writes none.
     fFavicons = std::make_unique<FaviconCache>(fShared->Path().parent_path() / "Favicons", !fPrivate);
 #if SUMMIT_MODERN_WEBKIT
@@ -1484,7 +1485,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     view->AddItem(fBookmarksBarItem);
 #if SUMMIT_MODERN_WEBKIT
     fVerticalTabsItem = new BMenuItem("Vertical Tabs", new BMessage(kToggleVerticalTabs), 'V', B_OPTION_KEY);
-    fCollapseTabsItem = new BMenuItem("Collapse Tab List", new BMessage(kCollapseVerticalTabs), 'B', B_OPTION_KEY);
+    fCollapseTabsItem = new BMenuItem("Collapse Sidebar", new BMessage(kCollapseVerticalTabs), 'B', B_OPTION_KEY);
     view->AddItem(fVerticalTabsItem);
     view->AddItem(fCollapseTabsItem);
 #endif
@@ -1668,6 +1669,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fProgress = new ProgressLine();
     fBookmarksBar = new BookmarksBar();
     fBookmarksBar->SetMenusCancelled(&fMenusCancelled);
+    fTabStrip->SetMenusCancelled(&fMenusCancelled);
 #if SUMMIT_MODERN_WEBKIT
     auto actionRow = [](const char* name, BView* content, BGroupView*& actions) {
         auto* row = new BGroupView(name, B_HORIZONTAL, 0);
@@ -1677,9 +1679,6 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         return row;
     };
     fTabRow = actionRow("tab-row", fTabStrip, fTabActions);
-    fCollapseTabsButton = new BButton("collapse-tab-list", "Collapse", new BMessage(kCollapseVerticalTabs));
-    fCollapseTabsButton->Hide();
-    static_cast<BGroupView*>(fTabRow)->GroupLayout()->AddView(0, fCollapseTabsButton, 0);
     fBookmarksRow = actionRow("bookmarks-row", fBookmarksBar, fBookmarkActions);
 #else
     fTabRow = fTabStrip;
@@ -4351,7 +4350,7 @@ void BrowserWindow::ExtensionActionsReceived(const BMessage& message)
     auto container = [this](const BMessage& action) {
         const std::string area = action.GetString("action_area", "");
         if (area == "tabstrip") return fTabActions;
-        if (area == "personaltoolbar") return fBookmarkActions;
+        if (area == "personaltoolbar") return fTabSidebar ? fTabActions : fBookmarkActions;
         return fExtensionActions;
     };
     // Shown page actions that are not pinned are in the overflow menu too.
@@ -5255,18 +5254,27 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         const auto [bar, style, vertical, collapsed] = fShared->Read([](const Profile& profile) {
             return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs, profile.verticalTabsCollapsed);
         });
+        const int width = fShared->Read([](const Profile& profile) { return profile.verticalTabsWidth; });
         if (bar != fBookmarksBarVisible) {
             fBookmarksBarVisible = bar;
-            if (!fMobile && bar && fBookmarksRow->IsHidden(fBookmarksRow) && fWebApp.empty() && !fPopup) fBookmarksRow->Show();
-            else if (!bar && !fBookmarksRow->IsHidden(fBookmarksRow)) fBookmarksRow->Hide();
+            UpdateBookmarksRow();
             fBookmarksBarItem->SetLabel(bar ? "Hide Bookmarks Bar" : "Show Bookmarks Bar");
         }
-        if (style != fInterfaceStyle || vertical != fVerticalTabs || collapsed != fVerticalTabsCollapsed) {
+        if (style != fInterfaceStyle || vertical != fVerticalTabs) {
             fVerticalTabs = vertical;
             fVerticalTabsCollapsed = collapsed;
+            fVerticalTabsWidth = width;
             fInterfaceStyle = style;
             ApplyInterfaceStyle();
             RefreshChrome();
+        } else if (collapsed != fVerticalTabsCollapsed || width != fVerticalTabsWidth) {
+            // Only the sidebar's width: it stays where it is (its edge may
+            // be held: the strip must not leave the window mid-drag).
+            fVerticalTabsCollapsed = collapsed;
+            fVerticalTabsWidth = width;
+#if SUMMIT_MODERN_WEBKIT
+            if (!fMobile) UpdateTabSidebar();
+#endif
         }
 #if SUMMIT_MODERN_WEBKIT
         SetUpVpnButton();
@@ -5476,10 +5484,16 @@ void BrowserWindow::ShowTabListMenu(const BMessage& message)
         menu->Go(where, true, false, true);
         return;
     }
-    // Right-aligned with the button, which sits at the window's right edge.
+    // Right-aligned with the button at the window's right edge; in the tab
+    // sidebar, at the window's left, left-aligned with it. Either way it
+    // starts inside the window: a menu opens on the screen its corner is
+    // on, which next to a window at a screen's edge was another screen.
     float width = 0, height = 0;
     menu->GetPreferredSize(&width, &height);
-    where.x = std::min(where.x, button.right + 1 - width);
+    if (!fTabStrip->Vertical()) where.x = std::min(where.x, button.right + 1 - width);
+    else where.x = button.left;
+    const BRect frame = Frame();
+    where.x = std::clamp(where.x, frame.left, std::max(frame.left, frame.right - 1));
     menu->Go(where, true, false, button, true);
 }
 
@@ -5689,17 +5703,9 @@ void BrowserWindow::ApplyInterfaceStyle()
     fTabRow->RemoveSelf();
 #if SUMMIT_MODERN_WEBKIT
     const bool vertical = fVerticalTabs && !fPopup && fWebApp.empty();
-    const bool compact = vertical && fVerticalTabsCollapsed;
     fVerticalTabsItem->SetEnabled(!fPopup && fWebApp.empty());
     fVerticalTabsItem->SetMarked(vertical);
-    fCollapseTabsItem->SetEnabled(vertical);
-    fCollapseTabsItem->SetLabel(compact ? "Expand Tab List" : "Collapse Tab List");
-    fCollapseTabsButton->SetLabel(compact ? "Expand" : "Collapse");
-    fCollapseTabsButton->SetToolTip(fCollapseTabsItem->Label());
-    if (vertical && fCollapseTabsButton->IsHidden(fCollapseTabsButton)) fCollapseTabsButton->Show();
-    else if (!vertical && !fCollapseTabsButton->IsHidden(fCollapseTabsButton)) fCollapseTabsButton->Hide();
-    fTabStrip->SetVertical(vertical, compact);
-    fTabActions->GroupLayout()->SetOrientation(compact ? B_VERTICAL : B_HORIZONTAL);
+    UpdateTabSidebar();
     static_cast<BGroupView*>(fTabRow)->GroupLayout()->SetOrientation(vertical ? B_VERTICAL : B_HORIZONTAL);
     if (vertical) {
         fTabSplit->AddChild(0, fTabRow, 0.23f);
@@ -5894,13 +5900,44 @@ void BrowserWindow::CloseSidebar()
     UpdateSplitters();
 }
 
+void BrowserWindow::UpdateTabSidebar()
+{
+    const bool vertical = fVerticalTabs && !fPopup && fWebApp.empty();
+    const bool compact = vertical && fVerticalTabsCollapsed;
+    fCollapseTabsItem->SetEnabled(vertical);
+    fCollapseTabsItem->SetLabel(compact ? "Expand Sidebar" : "Collapse Sidebar");
+    if (!fTabStrip->Resizing()) {
+        fTabStrip->SetSidebarWidth(fVerticalTabsWidth);
+        fTabStrip->SetVertical(vertical, compact);
+    }
+    fTabActions->GroupLayout()->SetOrientation(compact ? B_VERTICAL : B_HORIZONTAL);
+    const bool changed = vertical != fTabSidebar;
+    fTabSidebar = vertical;
+    fTabStrip->SetSidebarBookmarks(vertical && fBookmarksBarVisible ? fBookmarksBar->Bookmarks() : nullptr);
+    UpdateBookmarksRow();
+    // The bookmarks toolbar's extension buttons move to the sidebar and back.
+    if (changed && fExtensionActionRevision) RefreshExtensionActions();
+}
+#endif
+void BrowserWindow::UpdateBookmarksRow()
+{
+    // In the tab sidebar the bookmarks bar's bookmarks are the sidebar's.
+    const bool shown = fBookmarksBarVisible && !fMobile && fWebApp.empty() && !fPopup && !fTabSidebar;
+    if (shown && fBookmarksRow->IsHidden(fBookmarksRow)) fBookmarksRow->Show();
+    else if (!shown && !fBookmarksRow->IsHidden(fBookmarksRow)) fBookmarksRow->Hide();
+#if SUMMIT_MODERN_WEBKIT
+    fTabStrip->SetSidebarBookmarks(fTabSidebar && fBookmarksBarVisible ? fBookmarksBar->Bookmarks() : nullptr);
+#endif
+}
+#if SUMMIT_MODERN_WEBKIT
 // BSplitLayout lays out the splitter beside a hidden item too, drawn and
 // draggable, so each split holds one pane that can be hidden and has no
 // splitter while that pane is hidden.
 void BrowserWindow::UpdateSplitters()
 {
     if (!fContentSplit || !fSideSplit || !fPageSplit) return;
-    fTabSplit->SetSplitterSize(fTabRow->Parent() == fTabSplit && !fTabRow->IsHidden(fTabRow) ? fSplitterSize : 0);
+    // The tab sidebar has an edge of its own to drag (TabStrip).
+    fTabSplit->SetSplitterSize(0);
     fContentSplit->SetSplitterSize(fSidebar->IsHidden(fSidebar) ? 0 : fSplitterSize);
     fSideSplit->SetSplitterSize(fSideDock->IsHidden(fSideDock) ? 0 : fSplitterSize);
     fPageSplit->SetSplitterSize(fDock->IsHidden(fDock) ? 0 : fSplitterSize);
@@ -6194,6 +6231,9 @@ void BrowserWindow::RefreshBookmarks()
     for (auto& button : bar->children)
         if (!button.folder && !button.separator) button.icon = fFavicons->Icon(button.url);
     fBookmarksBar->SetBookmarks(std::move(bar));
+#if SUMMIT_MODERN_WEBKIT
+    fTabStrip->SetSidebarBookmarks(fTabSidebar && fBookmarksBarVisible ? fBookmarksBar->Bookmarks() : nullptr);
+#endif
 }
 void BrowserWindow::SetBookmarksBarVisible(bool visible)
 {
@@ -6911,6 +6951,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case B_WEBKIT_EXTENSION_MENU: ExtensionMenuReceived(*message); break;
         case BookmarksBar::kBookmarkBarMenu: {
+            // A separator or smart folder of the tab sidebar: the bar's own menu.
+            if (!message->GetInt64("bookmark", 0)) {
+                fBookmarksBar->ShowContextMenu(message->GetInt32("index", -1), message->GetPoint("where", BPoint()));
+                break;
+            }
             // The extensions' "bookmark" items for the bookmark (#374).
             auto* tab = ActiveTab();
             const std::string bookmark = std::to_string(message->GetInt64("bookmark", 0));
@@ -7954,10 +7999,22 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kToggleBookmarksBar: SetBookmarksBarVisible(!fBookmarksBarVisible); break;
 #if SUMMIT_MODERN_WEBKIT
         case kToggleVerticalTabs:
-        case kCollapseVerticalTabs:
-            fShared->Change([collapse = message->what == kCollapseVerticalTabs](Profile& profile) -> uint32 {
-                if (collapse) profile.verticalTabsCollapsed = !profile.verticalTabsCollapsed;
+        case kCollapseVerticalTabs: {
+            // The sidebar's edge dragged past its minimum sets the state;
+            // the toggle and the menu flip it.
+            bool collapsed = false;
+            const bool set = message->FindBool("collapsed", &collapsed) == B_OK;
+            fShared->Change([collapse = message->what == kCollapseVerticalTabs, set, collapsed](Profile& profile) -> uint32 {
+                if (collapse) profile.verticalTabsCollapsed = set ? collapsed : !profile.verticalTabsCollapsed;
                 else profile.verticalTabs = !profile.verticalTabs;
+                return SharedProfile::kSettingsChanged;
+            }, BMessenger(this));
+            break;
+        }
+        case kVerticalTabsWidth:
+            fShared->Change([width = std::clamp(message->GetInt32("width", 0), int32(0), int32(1000))](Profile& profile) -> uint32 {
+                if (profile.verticalTabsWidth == width) return 0;
+                profile.verticalTabsWidth = width;
                 return SharedProfile::kSettingsChanged;
             }, BMessenger(this));
             break;

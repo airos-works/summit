@@ -463,6 +463,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto tabs = j.find("verticalTabs"); tabs != j.end() && tabs->is_boolean()) profile.verticalTabs = tabs->get<bool>();
         if (auto collapsed = j.find("verticalTabsCollapsed"); collapsed != j.end() && collapsed->is_boolean())
             profile.verticalTabsCollapsed = collapsed->get<bool>();
+        if (auto width = j.find("verticalTabsWidth"); width != j.end() && width->is_number_integer())
+            profile.verticalTabsWidth = std::clamp(width->get<int>(), 0, 1000);
         if (auto bar = j.find("showBookmarksBar"); bar != j.end()) profile.showBookmarksBar = bar->get<bool>();
         if (auto vpn = j.find("showVpnButton"); vpn != j.end() && vpn->is_boolean()) profile.showVpnButton = vpn->get<bool>();
         if (auto translation = j.find("translation"); translation != j.end() && translation->is_object())
@@ -1335,7 +1337,7 @@ std::string Profile::Serialize() const
                 return list;
             }()},
             {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"verticalTabs", verticalTabs},
-            {"verticalTabsCollapsed", verticalTabsCollapsed}, {"showVpnButton", showVpnButton},
+            {"verticalTabsCollapsed", verticalTabsCollapsed}, {"verticalTabsWidth", verticalTabsWidth}, {"showVpnButton", showVpnButton},
             {"translation", TranslationToJSON(translation)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},

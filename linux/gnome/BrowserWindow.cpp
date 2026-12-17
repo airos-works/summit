@@ -281,62 +281,19 @@ GtkWidget* ShortcutsWindow()
     return window;
 }
 
-GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, GtkWidget* collapse)
+// The vertical tabs' sidebar's widths (logical pixels): collapsed, the
+// expanded one's range and default, and the edge drag that collapses or
+// expands it (as Arc's).
+constexpr int kCollapsedTabWidth = 64;
+constexpr int kMinimumTabWidth = 150;
+constexpr int kMaximumTabWidth = 480;
+constexpr int kDefaultTabWidth = 220;
+constexpr int kCollapseTabWidth = 120;
+
+// The secondary-button menu, middle click, drag and drop of a vertical tab
+// row or a pinned tab's tile (its "page" data), as the tab bar has them.
+void AttachTabControls(GtkWidget* widget, AdwTabView* view)
 {
-    auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
-    auto* icon = gtk_image_new();
-    auto* title = gtk_label_new(nullptr);
-    gtk_label_set_xalign(GTK_LABEL(title), 0);
-    gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
-    gtk_widget_set_hexpand(title, TRUE);
-    g_object_bind_property_full(page, "icon", icon, "gicon", G_BINDING_SYNC_CREATE,
-        [](GBinding*, const GValue* value, GValue* result, gpointer view) -> gboolean {
-            auto* icon = g_value_get_object(value);
-            g_value_set_object(result, icon ? icon : adw_tab_view_get_default_icon(ADW_TAB_VIEW(view)));
-            return TRUE;
-        }, nullptr, view, nullptr);
-    // GtkListView recycles its items. Bind the accessible name through this
-    // row's label so a recycled row never receives its previous page's title.
-    g_signal_connect_object(title, "notify::label", G_CALLBACK(+[](GtkLabel* label, GParamSpec*, GtkListItem* item) {
-        gtk_list_item_set_accessible_label(item, gtk_label_get_text(label));
-    }), item, G_CONNECT_DEFAULT);
-    g_object_bind_property(collapse, "active", title, "visible", GBindingFlags(G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN));
-    g_object_bind_property(page, "title", title, "label", G_BINDING_SYNC_CREATE);
-    g_object_bind_property(page, "tooltip", row, "tooltip-markup", G_BINDING_SYNC_CREATE);
-    gtk_box_append(GTK_BOX(row), icon);
-    gtk_box_append(GTK_BOX(row), title);
-
-    auto* indicator = gtk_button_new();
-    auto* image = gtk_image_new();
-    gtk_button_set_child(GTK_BUTTON(indicator), image);
-    gtk_widget_add_css_class(indicator, "flat");
-    gtk_widget_add_css_class(indicator, "circular");
-    g_object_bind_property(page, "indicator-icon", image, "gicon", G_BINDING_SYNC_CREATE);
-    g_object_bind_property(page, "indicator-tooltip", indicator, "tooltip-text", G_BINDING_SYNC_CREATE);
-    g_object_bind_property(page, "indicator-activatable", indicator, "can-target", G_BINDING_SYNC_CREATE);
-    g_object_bind_property_full(page, "indicator-icon", indicator, "visible", G_BINDING_SYNC_CREATE,
-        [](GBinding*, const GValue* value, GValue* visible, gpointer) -> gboolean {
-            g_value_set_boolean(visible, g_value_get_object(value) != nullptr);
-            return TRUE;
-        }, nullptr, nullptr, nullptr);
-    auto* close = gtk_button_new_from_icon_name("window-close-symbolic");
-    gtk_widget_add_css_class(close, "flat");
-    gtk_widget_add_css_class(close, "circular");
-    gtk_widget_set_tooltip_text(close, "Close Tab");
-    g_object_bind_property(page, "pinned", close, "visible", GBindingFlags(G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN));
-    gtk_box_append(GTK_BOX(row), indicator);
-    gtk_box_append(GTK_BOX(row), close);
-    g_object_set_data_full(G_OBJECT(row), "page", g_object_ref(page), g_object_unref);
-    g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkWidget* button, AdwTabView* view) {
-        auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(gtk_widget_get_parent(button)), "page"));
-        adw_tab_view_close_page(view, page);
-    }), view);
-    g_signal_connect(indicator, "clicked", G_CALLBACK(+[](GtkWidget* button, AdwTabView* view) {
-        auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(gtk_widget_get_parent(button)), "page"));
-        if (adw_tab_page_get_indicator_activatable(page))
-            g_signal_emit_by_name(view, "indicator-activated", page);
-    }), view);
-
     // Reuse the strip's menu, including the target tab and group actions.
     auto* click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
@@ -348,6 +305,7 @@ GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, Gt
             adw_tab_view_close_page(view, page);
         if (button != GDK_BUTTON_SECONDARY)
             return;
+        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
         g_signal_emit_by_name(view, "setup-menu", page);
         auto* menu = gtk_popover_menu_new_from_model(adw_tab_view_get_menu_model(view));
         gtk_widget_set_parent(menu, row);
@@ -359,14 +317,14 @@ GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, Gt
         }), view, G_CONNECT_DEFAULT);
         gtk_popover_popup(GTK_POPOVER(menu));
     })), view);
-    gtk_widget_add_controller(row, GTK_EVENT_CONTROLLER(click));
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
 
     auto* drag = gtk_drag_source_new();
     gtk_drag_source_set_actions(drag, GDK_ACTION_MOVE);
-    auto* content = gdk_content_provider_new_typed(ADW_TYPE_TAB_PAGE, page);
+    auto* content = gdk_content_provider_new_typed(ADW_TYPE_TAB_PAGE, g_object_get_data(G_OBJECT(widget), "page"));
     gtk_drag_source_set_content(drag, content);
     g_object_unref(content);
-    gtk_widget_add_controller(row, GTK_EVENT_CONTROLLER(drag));
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(drag));
     auto* drop = gtk_drop_target_new(ADW_TYPE_TAB_PAGE, GDK_ACTION_MOVE);
     g_signal_connect(drop, "drop", G_CALLBACK(+[](GtkDropTarget* target, const GValue* value, double, double, AdwTabView* view) -> gboolean {
         auto* row = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(target));
@@ -377,8 +335,135 @@ GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, Gt
             return FALSE;
         return adw_tab_view_reorder_page(view, source, adw_tab_view_get_page_position(view, dest));
     }), view);
-    gtk_widget_add_controller(row, GTK_EVENT_CONTROLLER(drop));
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(drop));
+}
+
+// The page's icon, or the view's default one.
+void BindPageIcon(AdwTabView* view, AdwTabPage* page, GtkWidget* image)
+{
+    g_object_bind_property_full(page, "icon", image, "gicon", G_BINDING_SYNC_CREATE,
+        [](GBinding*, const GValue* value, GValue* result, gpointer view) -> gboolean {
+            auto* icon = g_value_get_object(value);
+            g_value_set_object(result, icon ? icon : adw_tab_view_get_default_icon(ADW_TAB_VIEW(view)));
+            return TRUE;
+        }, nullptr, view, nullptr);
+}
+
+// The page's indicator (audio, muted, group, container), a button while it
+// is activatable (mute), as the tab bar shows it.
+GtkWidget* PageIndicator(AdwTabView* view, AdwTabPage* page)
+{
+    auto* indicator = gtk_button_new();
+    auto* image = gtk_image_new();
+    gtk_button_set_child(GTK_BUTTON(indicator), image);
+    gtk_widget_add_css_class(indicator, "flat");
+    gtk_widget_add_css_class(indicator, "circular");
+    g_object_set_data_full(G_OBJECT(indicator), "page", g_object_ref(page), g_object_unref);
+    g_object_bind_property(page, "indicator-icon", image, "gicon", G_BINDING_SYNC_CREATE);
+    g_object_bind_property(page, "indicator-tooltip", indicator, "tooltip-text", G_BINDING_SYNC_CREATE);
+    g_object_bind_property(page, "indicator-activatable", indicator, "can-target", G_BINDING_SYNC_CREATE);
+    g_object_bind_property_full(page, "indicator-icon", indicator, "visible", G_BINDING_SYNC_CREATE,
+        [](GBinding*, const GValue* value, GValue* visible, gpointer) -> gboolean {
+            g_value_set_boolean(visible, g_value_get_object(value) != nullptr);
+            return TRUE;
+        }, nullptr, nullptr, nullptr);
+    g_signal_connect(indicator, "clicked", G_CALLBACK(+[](GtkWidget* button, AdwTabView* view) {
+        auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(button), "page"));
+        if (adw_tab_page_get_indicator_activatable(page))
+            g_signal_emit_by_name(view, "indicator-activated", page);
+    }), view);
+    return indicator;
+}
+
+// Visible while the sidebar is expanded: bound to win.collapse-tabs' state.
+void BindExpanded(GObject* collapsed, GtkWidget* widget)
+{
+    if (!collapsed)
+        return;
+    g_object_bind_property_full(collapsed, "state", widget, "visible", G_BINDING_SYNC_CREATE,
+        [](GBinding*, const GValue* value, GValue* visible, gpointer) -> gboolean {
+            GVariant* state = g_value_get_variant(value);
+            g_value_set_boolean(visible, !(state && g_variant_get_boolean(state)));
+            return TRUE;
+        }, nullptr, nullptr, nullptr);
+}
+
+GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, GObject* collapsed)
+{
+    auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+    auto* icon = gtk_image_new();
+    auto* title = gtk_label_new(nullptr);
+    gtk_label_set_xalign(GTK_LABEL(title), 0);
+    gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(title, TRUE);
+    BindPageIcon(view, page, icon);
+    // GtkListView recycles its items. Bind the accessible name through this
+    // row's label so a recycled row never receives its previous page's title.
+    g_signal_connect_object(title, "notify::label", G_CALLBACK(+[](GtkLabel* label, GParamSpec*, GtkListItem* item) {
+        gtk_list_item_set_accessible_label(item, gtk_label_get_text(label));
+    }), item, G_CONNECT_DEFAULT);
+    BindExpanded(collapsed, title);
+    g_object_bind_property(page, "title", title, "label", G_BINDING_SYNC_CREATE);
+    g_object_bind_property(page, "tooltip", row, "tooltip-markup", G_BINDING_SYNC_CREATE);
+    gtk_box_append(GTK_BOX(row), icon);
+    gtk_box_append(GTK_BOX(row), title);
+
+    auto* indicator = PageIndicator(view, page);
+    auto* close = gtk_button_new_from_icon_name("window-close-symbolic");
+    gtk_widget_add_css_class(close, "flat");
+    gtk_widget_add_css_class(close, "circular");
+    gtk_widget_set_tooltip_text(close, "Close Tab");
+    // Pinned tabs are the grid's; collapsed, the row is the icon (and its
+    // indicator): middle click and the menu close it.
+    BindExpanded(collapsed, close);
+    gtk_box_append(GTK_BOX(row), indicator);
+    gtk_box_append(GTK_BOX(row), close);
+    g_object_set_data_full(G_OBJECT(row), "page", g_object_ref(page), g_object_unref);
+    g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkWidget* button, AdwTabView* view) {
+        auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(gtk_widget_get_parent(button)), "page"));
+        adw_tab_view_close_page(view, page);
+    }), view);
+    AttachTabControls(row, view);
     return row;
+}
+
+// A pinned tab in the sidebar's grid (Arc's favourites): its site's icon on
+// a rounded tile, highlighted while selected, its indicator as a badge.
+GtkWidget* PinnedTile(AdwTabView* view, AdwTabPage* page)
+{
+    auto* tile = gtk_button_new();
+    gtk_widget_add_css_class(tile, "flat");
+    gtk_widget_add_css_class(tile, "summit-pinned-tile");
+    g_object_set_data_full(G_OBJECT(tile), "page", g_object_ref(page), g_object_unref);
+    auto* overlay = gtk_overlay_new();
+    auto* icon = gtk_image_new();
+    gtk_image_set_pixel_size(GTK_IMAGE(icon), 16);
+    gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(icon, GTK_ALIGN_CENTER);
+    BindPageIcon(view, page, icon);
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), icon);
+    auto* badge = PageIndicator(view, page);
+    gtk_widget_add_css_class(badge, "summit-pinned-badge");
+    gtk_widget_set_halign(badge, GTK_ALIGN_END);
+    gtk_widget_set_valign(badge, GTK_ALIGN_START);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), badge);
+    gtk_button_set_child(GTK_BUTTON(tile), overlay);
+    g_object_bind_property(page, "tooltip", tile, "tooltip-markup", G_BINDING_SYNC_CREATE);
+    auto update = +[](AdwTabPage* page, GParamSpec*, GtkWidget* tile) {
+        gtk_accessible_update_property(GTK_ACCESSIBLE(tile), GTK_ACCESSIBLE_PROPERTY_LABEL, adw_tab_page_get_title(page), -1);
+        if (adw_tab_page_get_selected(page))
+            gtk_widget_add_css_class(tile, "summit-selected");
+        else
+            gtk_widget_remove_css_class(tile, "summit-selected");
+    };
+    update(page, nullptr, tile);
+    g_signal_connect_object(page, "notify::title", G_CALLBACK(update), tile, G_CONNECT_DEFAULT);
+    g_signal_connect_object(page, "notify::selected", G_CALLBACK(update), tile, G_CONNECT_DEFAULT);
+    g_signal_connect(tile, "clicked", G_CALLBACK(+[](GtkWidget* tile, AdwTabView* view) {
+        adw_tab_view_set_selected_page(view, ADW_TAB_PAGE(g_object_get_data(G_OBJECT(tile), "page")));
+    }), view);
+    AttachTabControls(tile, view);
+    return tile;
 }
 
 } // namespace
@@ -619,7 +704,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(aids, "Override Page Colours", "win.aid-override-colors");
     auto* viewMenu = g_menu_new();
     g_menu_append(viewMenu, "Vertical Tabs", "win.vertical-tabs");
-    g_menu_append(viewMenu, "Collapse Tab List", "win.collapse-tabs");
+    g_menu_append(viewMenu, "Collapse Sidebar", "win.collapse-tabs");
     g_menu_append(viewMenu, "Bookmarks Bar", "win.bookmarks-bar");
     g_menu_append_submenu(section, "View", G_MENU_MODEL(viewMenu));
     g_object_unref(viewMenu);
@@ -1132,37 +1217,143 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_paned_set_shrink_start_child(GTK_PANED(fSidebarPaned), FALSE);
     gtk_paned_set_shrink_end_child(GTK_PANED(fSidebarPaned), FALSE);
     gtk_paned_set_position(GTK_PANED(fSidebarPaned), 300);
-    // Both presentations use AdwTabView's own pages and selection model.
+    // The vertical tabs' sidebar (Arc's layout), from top to bottom: a fixed
+    // header (the sidebar toggle; New Tab, the extensions' tab-strip actions
+    // and List All Tabs at its end), then, scrolling together, the pinned
+    // tabs' tiles, the bookmarks bar's items, a divider and the other tabs.
+    {
+        static bool styled = false;
+        if (!styled) {
+            styled = true;
+            auto* provider = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(provider,
+                ".summit-tab-sidebar-header { padding: 4px 6px; }"
+                ".summit-tab-sidebar-header button { min-width: 28px; min-height: 28px; padding: 2px; }"
+                ".summit-pinned-grid { padding: 4px 8px 2px 8px; }"
+                ".summit-pinned-grid > flowboxchild { padding: 2px; background: none; }"
+                "button.summit-pinned-tile { min-width: 36px; min-height: 32px; padding: 0; border-radius: 8px;"
+                " background-color: alpha(currentColor, 0.07); }"
+                "button.summit-pinned-tile:hover { background-color: alpha(currentColor, 0.12); }"
+                "button.summit-pinned-tile:active { background-color: alpha(currentColor, 0.18); }"
+                "button.summit-pinned-tile.summit-selected { background-color: alpha(@accent_bg_color, 0.28);"
+                " box-shadow: inset 0 0 0 1px alpha(@accent_bg_color, 0.6); }"
+                "button.summit-pinned-badge { min-width: 14px; min-height: 14px; padding: 0; margin: 1px; }"
+                "button.summit-pinned-badge image { -gtk-icon-size: 10px; }"
+                ".summit-sidebar-bookmarks { padding: 2px 6px; }"
+                ".summit-sidebar-bookmarks > button { padding: 4px 8px; min-height: 24px; font-weight: normal; }"
+                ".summit-sidebar-bookmarks > separator { margin: 3px 8px; }"
+                ".summit-sidebar-divider { margin: 4px 12px; }"
+                ".summit-tab-sidebar.collapsed .navigation-sidebar > row { padding-left: 4px; padding-right: 4px; }"
+                ".summit-tab-sidebar.collapsed .navigation-sidebar button.circular { min-width: 20px; min-height: 20px; padding: 0; }");
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(provider);
+        }
+    }
+    fTabHeader = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_widget_add_css_class(fTabHeader, "summit-tab-sidebar-header");
+    fCollapseTabs = gtk_button_new_from_icon_name("sidebar-show-symbolic");
+    gtk_widget_add_css_class(fCollapseTabs, "flat");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(fCollapseTabs), "win.collapse-tabs");
+    fTabHeaderSpace = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_hexpand(fTabHeaderSpace, TRUE);
+    fAllTabsButton = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fAllTabsButton), "pan-down-symbolic");
+    gtk_widget_add_css_class(fAllTabsButton, "flat");
+    gtk_widget_set_tooltip_text(fAllTabsButton, "List All Tabs");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(fAllTabsButton), GTK_ACCESSIBLE_PROPERTY_LABEL, "List All Tabs", -1);
+    // Made when it opens: the tabs as they are then.
+    gtk_menu_button_set_create_popup_func(GTK_MENU_BUTTON(fAllTabsButton), +[](GtkMenuButton*, gpointer data) {
+        static_cast<BrowserWindow*>(data)->fillAllTabsMenu();
+    }, this, nullptr);
+    gtk_box_append(GTK_BOX(fTabHeader), fCollapseTabs);
+    gtk_box_append(GTK_BOX(fTabHeader), fTabHeaderSpace);
+    gtk_box_append(GTK_BOX(fTabHeader), fAllTabsButton);
+
+    fPinnedFilter = GTK_FILTER(gtk_custom_filter_new(+[](gpointer page, gpointer) -> gboolean {
+        return adw_tab_page_get_pinned(ADW_TAB_PAGE(page));
+    }, nullptr, nullptr));
+    fUnpinnedFilter = GTK_FILTER(gtk_custom_filter_new(+[](gpointer page, gpointer) -> gboolean {
+        return !adw_tab_page_get_pinned(ADW_TAB_PAGE(page));
+    }, nullptr, nullptr));
+    // The window keeps them (and the list's selection, below).
+    g_object_set_data_full(G_OBJECT(fWindow), "summit-pinned-filter", fPinnedFilter, g_object_unref);
+    g_object_set_data_full(G_OBJECT(fWindow), "summit-unpinned-filter", fUnpinnedFilter, g_object_unref);
+    fPinnedGrid = gtk_flow_box_new();
+    gtk_widget_add_css_class(fPinnedGrid, "summit-pinned-grid");
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(fPinnedGrid), GTK_SELECTION_NONE);
+    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(fPinnedGrid), TRUE);
+    gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(fPinnedGrid), 1);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(fPinnedGrid), 12);
+    gtk_widget_set_visible(fPinnedGrid, FALSE);
+    fSidebarBookmarks = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(fSidebarBookmarks, "summit-sidebar-bookmarks");
+    gtk_widget_set_visible(fSidebarBookmarks, FALSE);
+    fSidebarDivider = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_add_css_class(fSidebarDivider, "summit-sidebar-divider");
+    // Both presentations use AdwTabView's own pages (the list, those not
+    // pinned, in a selection kept in step with the view's).
     auto* factory = gtk_signal_list_item_factory_new();
     g_signal_connect(factory, "bind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer data) {
         auto* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
         auto* self = static_cast<BrowserWindow*>(data);
-        gtk_list_item_set_child(item, VerticalTab(ADW_TAB_VIEW(self->fTabView), page, item, self->fCollapseTabs));
+        gtk_list_item_set_child(item, VerticalTab(ADW_TAB_VIEW(self->fTabView), page, item,
+            G_OBJECT(g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "collapse-tabs"))));
     }), this);
     g_signal_connect(factory, "unbind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer) {
         gtk_list_item_set_child(item, nullptr);
     }), nullptr);
     fTabList = gtk_list_view_new(nullptr, factory);
     gtk_widget_add_css_class(fTabList, "navigation-sidebar");
-    auto* scroll = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), fTabList);
-    gtk_widget_set_vexpand(scroll, TRUE);
+    auto* sections = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(sections), fPinnedGrid);
+    gtk_box_append(GTK_BOX(sections), fSidebarBookmarks);
+    gtk_box_append(GTK_BOX(sections), fSidebarDivider);
+    gtk_box_append(GTK_BOX(sections), fTabList);
+    fTabSections = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fTabSections), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fTabSections), sections);
+    gtk_widget_set_vexpand(fTabSections, TRUE);
     fTabColumn = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_size_request(fTabColumn, 160, -1);
-    fCollapseTabs = gtk_toggle_button_new();
-    gtk_widget_add_css_class(fCollapseTabs, "flat");
-    gtk_actionable_set_action_name(GTK_ACTIONABLE(fCollapseTabs), "win.collapse-tabs");
-    gtk_box_append(GTK_BOX(fTabColumn), fCollapseTabs);
-    gtk_box_append(GTK_BOX(fTabColumn), scroll);
+    gtk_widget_add_css_class(fTabColumn, "summit-tab-sidebar");
+    gtk_box_append(GTK_BOX(fTabColumn), fTabHeader);
+    gtk_box_append(GTK_BOX(fTabColumn), fTabSections);
+    // The paned's start child may be narrower than what it holds while its
+    // edge is dragged (to collapse it), so it holds them in a scroller with
+    // no horizontal minimum.
+    fTabSidebar = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fTabSidebar), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fTabSidebar), fTabColumn);
+    gtk_widget_set_size_request(fTabSidebar, kCollapsedTabWidth, -1);
+    const int savedWidth = browser().profile().verticalTabsWidth;
+    fExpandedTabWidth = savedWidth ? std::clamp(savedWidth, kMinimumTabWidth, kMaximumTabWidth) : kDefaultTabWidth;
     auto* panes = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
     fTabPanes = panes;
-    gtk_paned_set_start_child(GTK_PANED(panes), fTabColumn);
+    gtk_paned_set_start_child(GTK_PANED(panes), fTabSidebar);
     gtk_paned_set_end_child(GTK_PANED(panes), fSidebarPaned);
     gtk_paned_set_resize_start_child(GTK_PANED(panes), FALSE);
     gtk_paned_set_shrink_start_child(GTK_PANED(panes), FALSE);
     gtk_paned_set_shrink_end_child(GTK_PANED(panes), FALSE);
     gtk_paned_set_position(GTK_PANED(panes), fExpandedTabWidth);
+    // The inner edge's drag: collapses, expands and sizes the sidebar.
+    g_signal_connect(panes, "notify::position", G_CALLBACK(+[](GtkPaned*, GParamSpec*, BrowserWindow* self) {
+        self->tabPanePositionChanged();
+    }), this);
+    {
+        auto* release = gtk_event_controller_legacy_new();
+        gtk_event_controller_set_propagation_phase(release, GTK_PHASE_CAPTURE);
+        g_signal_connect(release, "event", G_CALLBACK(+[](GtkEventControllerLegacy*, GdkEvent* event, BrowserWindow* self) -> gboolean {
+            const auto type = gdk_event_get_event_type(event);
+            if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN)
+                self->fTabPanePressed = true;
+            else if (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL) {
+                self->fTabPanePressed = false;
+                self->tabPaneDragEnded();
+            }
+            return FALSE;
+        }), this);
+        gtk_widget_add_controller(panes, release);
+    }
     adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(fToolbarView), panes);
     updateTabLayout();
     adw_toolbar_view_set_top_bar_style(ADW_TOOLBAR_VIEW(fToolbarView), ADW_TOOLBAR_RAISED);
@@ -1276,6 +1467,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_signal_connect(fTabView, "notify::selected-page", G_CALLBACK(+[](AdwTabView* view, GParamSpec*, BrowserWindow* self) {
         if (self->fRemovingTabPage)
             return;
+        self->syncTabSelection();
         self->revealSelectedTab();
         auto* tab = self->tabForPage(adw_tab_view_get_selected_page(view));
         if (tab && tab != self->fModel->selected())
@@ -2256,6 +2448,18 @@ void BrowserWindow::installActions()
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(toggle));
         g_object_unref(toggle);
+    }
+    // List All Tabs' items: a tab's id; its state, the selected tab's (the
+    // menu marks it).
+    {
+        auto* show = g_simple_action_new_stateful("show-tab", G_VARIANT_TYPE_STRING, g_variant_new_string(""));
+        g_signal_connect(show, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, BrowserWindow* self) {
+            const auto id = std::strtoull(g_variant_get_string(parameter, nullptr), nullptr, 10);
+            if (Tab* tab = self->fModel->find(id))
+                self->fModel->select(*tab);
+        }), this);
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(show));
+        g_object_unref(show);
     }
     // View › Bookmarks Bar (Ctrl+Shift+B), the profile's for every window.
     {
@@ -3525,18 +3729,133 @@ void BrowserWindow::tabPinnedChanged(Tab& tab)
 {
     if (auto* page = pageForTab(tab); page && adw_tab_page_get_pinned(page) != tab.pinned())
         adw_tab_view_set_page_pinned(ADW_TAB_VIEW(fTabView), page, tab.pinned());
+    // The sidebar's grid and list sort the pages by it.
+    gtk_filter_changed(fPinnedFilter, GTK_FILTER_CHANGE_DIFFERENT);
+    gtk_filter_changed(fUnpinnedFilter, GTK_FILTER_CHANGE_DIFFERENT);
+    syncTabSelection();
 }
 
 void BrowserWindow::revealSelectedTab()
 {
-    auto* view = ADW_TAB_VIEW(fTabView);
-    auto* page = adw_tab_view_get_selected_page(view);
-    if (page && gtk_widget_get_visible(fTabColumn))
-        gtk_list_view_scroll_to(GTK_LIST_VIEW(fTabList), adw_tab_view_get_page_position(view, page), GTK_LIST_SCROLL_NONE, nullptr);
+    // The selected tab's row, scrolled into the sidebar's view (the list
+    // does not scroll itself: the sections scroll together).
+    auto* page = adw_tab_view_get_selected_page(ADW_TAB_VIEW(fTabView));
+    if (!page || !gtk_widget_get_visible(fTabSidebar) || adw_tab_page_get_pinned(page))
+        return;
+    for (GtkWidget* item = gtk_widget_get_first_child(fTabList); item; item = gtk_widget_get_next_sibling(item)) {
+        GtkWidget* row = gtk_widget_get_first_child(item);
+        if (!row || g_object_get_data(G_OBJECT(row), "page") != page)
+            continue;
+        auto* viewport = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(fTabSections));
+        graphene_rect_t bounds;
+        if (!viewport || !gtk_widget_compute_bounds(item, viewport, &bounds))
+            return;
+        auto* adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(fTabSections));
+        const double value = gtk_adjustment_get_value(adjustment), size = gtk_adjustment_get_page_size(adjustment);
+        // Bounds in the viewport's coordinates, which scroll with the value.
+        const double top = bounds.origin.y + value, bottom = top + bounds.size.height;
+        if (top < value)
+            gtk_adjustment_set_value(adjustment, top);
+        else if (bottom > value + size)
+            gtk_adjustment_set_value(adjustment, bottom - size);
+        return;
+    }
+}
+
+void BrowserWindow::syncTabSelection()
+{
+    // The list's selection follows the view's selected page (none while a
+    // pinned tab, in the grid, is selected).
+    if (!fTabSelection || fSyncingTabSelection)
+        return;
+    auto* page = adw_tab_view_get_selected_page(ADW_TAB_VIEW(fTabView));
+    guint position = GTK_INVALID_LIST_POSITION;
+    const guint count = g_list_model_get_n_items(G_LIST_MODEL(fTabSelection));
+    for (guint i = 0; page && i < count; ++i) {
+        auto* item = g_list_model_get_item(G_LIST_MODEL(fTabSelection), i);
+        g_object_unref(item);
+        if (item == page) {
+            position = i;
+            break;
+        }
+    }
+    if (gtk_single_selection_get_selected(GTK_SINGLE_SELECTION(fTabSelection)) == position)
+        return;
+    fSyncingTabSelection = true;
+    gtk_single_selection_set_selected(GTK_SINGLE_SELECTION(fTabSelection), position);
+    fSyncingTabSelection = false;
+}
+
+void BrowserWindow::tabPanePositionChanged()
+{
+    // Only the person's drags (a button held: not the paned keeping the
+    // page's room in a narrow window), the sidebar shown, and not set here.
+    if (fSettingTabWidth || !fTabPanePressed || !gtk_widget_get_visible(fTabSidebar) || !browser().profile().verticalTabs)
+        return;
+    auto* panes = GTK_PANED(fTabPanes);
+    const int position = gtk_paned_get_position(panes);
+    auto set = [&](int width) {
+        if (width == position)
+            return;
+        fSettingTabWidth = true;
+        gtk_paned_set_position(panes, width);
+        fSettingTabWidth = false;
+    };
+    fTabWidthDragged = true;
+    if (browser().profile().verticalTabsCollapsed) {
+        if (position > kCollapseTabWidth) {
+            // Wider than the threshold: expanded, following the pointer.
+            fExpandedTabWidth = std::clamp(position, kMinimumTabWidth, kMaximumTabWidth);
+            browser().setVerticalTabsCollapsed(false);
+        } else
+            set(kCollapsedTabWidth);
+        return;
+    }
+    if (position < kCollapseTabWidth) {
+        browser().setVerticalTabsCollapsed(true);
+        return;
+    }
+    fExpandedTabWidth = std::clamp(position, kMinimumTabWidth, kMaximumTabWidth);
+    set(fExpandedTabWidth);
+}
+
+void BrowserWindow::tabPaneDragEnded()
+{
+    if (!fTabWidthDragged)
+        return;
+    fTabWidthDragged = false;
+    // The expanded width is remembered when the drag ends.
+    if (!browser().profile().verticalTabsCollapsed)
+        browser().setVerticalTabsWidth(fExpandedTabWidth);
+}
+
+void BrowserWindow::fillAllTabsMenu()
+{
+    // List All Tabs: every tab of the window, the selected one marked
+    // (win.show-tab's state).
+    auto* menu = g_menu_new();
+    auto* pinned = g_menu_new();
+    auto* others = g_menu_new();
+    for (const auto& tab : fModel->tabs()) {
+        g_autofree char* label = g_utf8_substring(tab->displayTitle().c_str(), 0, 60);
+        AppendItem(tab->pinned() ? pinned : others, label, "win.show-tab", std::to_string(tab->id()));
+    }
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(pinned));
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(others));
+    g_object_unref(pinned);
+    g_object_unref(others);
+    if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "show-tab")) {
+        const Tab* selected = selectedTab();
+        g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_string(selected ? std::to_string(selected->id()).c_str() : ""));
+    }
+    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(fAllTabsButton), G_MENU_MODEL(menu));
+    g_object_unref(menu);
 }
 
 void BrowserWindow::updateTabLayout()
 {
+    if (!fTabSidebar)
+        return;
     const bool shown = fModel && fModel->type() != "popup" && fModel->webApp().empty() && !fFullscreenPage;
     const bool vertical = browser().profile().verticalTabs;
     const bool collapsed = browser().profile().verticalTabsCollapsed;
@@ -3546,36 +3865,80 @@ void BrowserWindow::updateTabLayout()
         g_simple_action_set_enabled(G_SIMPLE_ACTION(action), vertical);
         g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(collapsed));
     }
-    const char* description = collapsed ? "Expand Tab List" : "Collapse Tab List";
-    gtk_button_set_icon_name(GTK_BUTTON(fCollapseTabs), collapsed ? "go-next-symbolic" : "go-previous-symbolic");
+    const char* description = collapsed ? "Expand Sidebar" : "Collapse Sidebar";
     gtk_accessible_update_property(GTK_ACCESSIBLE(fCollapseTabs), GTK_ACCESSIBLE_PROPERTY_LABEL, description, -1);
     gtk_widget_set_tooltip_text(fCollapseTabs, description);
-    auto* panes = GTK_PANED(fTabPanes);
-    const auto oldWidth = gtk_paned_get_position(panes);
-    if (oldWidth >= 160 && gtk_widget_get_visible(fTabColumn))
-        fExpandedTabWidth = oldWidth;
-    gtk_widget_set_size_request(fTabColumn, collapsed ? 80 : 160, -1);
-    gtk_paned_set_position(panes, collapsed ? 80 : fExpandedTabWidth);
+    // Collapsed: the header's icons stacked, one column of tiles, icons only.
+    if (collapsed)
+        gtk_widget_add_css_class(fTabColumn, "collapsed");
+    else
+        gtk_widget_remove_css_class(fTabColumn, "collapsed");
+    gtk_orientable_set_orientation(GTK_ORIENTABLE(fTabHeader), collapsed ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_visible(fTabHeaderSpace, !collapsed);
+    gtk_widget_set_halign(fCollapseTabs, collapsed ? GTK_ALIGN_CENTER : GTK_ALIGN_FILL);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(fPinnedGrid), collapsed ? 1 : 12);
+    if (!fTabWidthDragged && !collapsed) {
+        // Expanding restores the width last dragged (in any window).
+        if (const int width = browser().profile().verticalTabsWidth)
+            fExpandedTabWidth = std::clamp(width, kMinimumTabWidth, kMaximumTabWidth);
+    }
+    fSettingTabWidth = true;
+    gtk_paned_set_position(GTK_PANED(fTabPanes), collapsed ? kCollapsedTabWidth : fExpandedTabWidth);
+    fSettingTabWidth = false;
     gtk_orientable_set_orientation(GTK_ORIENTABLE(fTabActions),
         vertical && collapsed ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
     // The strip has the window's buttons; without it, the toolbar has them.
     gtk_widget_set_visible(fTitleBar, shown && !vertical);
     adw_header_bar_set_show_start_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
     adw_header_bar_set_show_end_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
-    gtk_widget_set_visible(fTabColumn, shown && vertical);
-    if (vertical != !!gtk_list_view_get_model(GTK_LIST_VIEW(fTabList))) {
+    gtk_widget_set_visible(fTabSidebar, shown && vertical);
+    if (vertical != !!fTabSelection) {
         if (vertical) {
+            // The view's pages: the pinned ones as the grid's tiles, the
+            // others as the list's rows.
             auto* pages = adw_tab_view_get_pages(ADW_TAB_VIEW(fTabView));
-            gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), pages);
-            g_object_unref(pages);
-        } else
+            auto* pinned = gtk_filter_list_model_new(G_LIST_MODEL(g_object_ref(pages)), GTK_FILTER(g_object_ref(fPinnedFilter)));
+            gtk_flow_box_bind_model(GTK_FLOW_BOX(fPinnedGrid), G_LIST_MODEL(pinned), +[](gpointer page, gpointer data) -> GtkWidget* {
+                return PinnedTile(ADW_TAB_VIEW(static_cast<BrowserWindow*>(data)->fTabView), ADW_TAB_PAGE(page));
+            }, this, nullptr);
+            // The grid shows only with pinned tabs.
+            g_signal_connect_object(pinned, "items-changed", G_CALLBACK(+[](GListModel* model, guint, guint, guint, GtkWidget* grid) {
+                gtk_widget_set_visible(grid, g_list_model_get_n_items(model) > 0);
+            }), fPinnedGrid, G_CONNECT_DEFAULT);
+            gtk_widget_set_visible(fPinnedGrid, g_list_model_get_n_items(G_LIST_MODEL(pinned)) > 0);
+            g_object_unref(pinned);
+            auto* unpinned = gtk_filter_list_model_new(G_LIST_MODEL(pages), GTK_FILTER(g_object_ref(fUnpinnedFilter)));
+            auto* selection = gtk_single_selection_new(G_LIST_MODEL(unpinned));
+            gtk_single_selection_set_autoselect(selection, FALSE);
+            gtk_single_selection_set_can_unselect(selection, TRUE);
+            fTabSelection = GTK_SELECTION_MODEL(selection);
+            g_signal_connect(selection, "notify::selected-item", G_CALLBACK(+[](GtkSingleSelection* selection, GParamSpec*, BrowserWindow* self) {
+                if (self->fSyncingTabSelection)
+                    return;
+                auto* page = ADW_TAB_PAGE(gtk_single_selection_get_selected_item(selection));
+                if (page && page != adw_tab_view_get_selected_page(ADW_TAB_VIEW(self->fTabView)))
+                    adw_tab_view_set_selected_page(ADW_TAB_VIEW(self->fTabView), page);
+                else if (!page)
+                    self->syncTabSelection();
+            }), this);
+            g_signal_connect_after(selection, "items-changed", G_CALLBACK(+[](GListModel*, guint, guint, guint, BrowserWindow* self) {
+                self->syncTabSelection();
+            }), this);
+            g_object_set_data_full(G_OBJECT(fWindow), "summit-tab-selection", fTabSelection, g_object_unref);
+            syncTabSelection();
+            gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), fTabSelection);
+        } else {
             gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), nullptr);
+            gtk_flow_box_bind_model(GTK_FLOW_BOX(fPinnedGrid), nullptr, nullptr, nullptr, nullptr);
+            fTabSelection = nullptr;
+            g_object_set_data(G_OBJECT(fWindow), "summit-tab-selection", nullptr);
+        }
         g_object_ref(fTabActions);
         if (vertical) {
             adw_tab_bar_set_end_action_widget(ADW_TAB_BAR(fTabBar), nullptr);
-            gtk_box_append(GTK_BOX(fTabColumn), fTabActions);
+            gtk_box_insert_child_after(GTK_BOX(fTabHeader), fTabActions, fTabHeaderSpace);
         } else {
-            gtk_box_remove(GTK_BOX(fTabColumn), fTabActions);
+            gtk_box_remove(GTK_BOX(fTabHeader), fTabActions);
             adw_tab_bar_set_end_action_widget(ADW_TAB_BAR(fTabBar), fTabActions);
         }
         g_object_unref(fTabActions);
@@ -3599,6 +3962,8 @@ void BrowserWindow::windowChromeChanged()
     updateTabLayout();
     extensionActionsChanged();
     updateToolbar();
+    // Vertical tabs take the bookmarks bar's items into their sidebar.
+    updateBookmarksBar();
 }
 
 void BrowserWindow::reportWindowState()
@@ -4827,22 +5192,38 @@ void BrowserWindow::siteIconChanged(const std::string& url, const summit::deskto
 
 void BrowserWindow::updateBookmarksBar()
 {
-    if (!fBookmarksRow)
+    if (!fBookmarksRow || !fSidebarBookmarks)
         return;
     auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "bookmarks-bar");
     if (action)
         g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(browser().bookmarksBarShown()));
-    // Not in pop-ups and web apps (as air/OS's), unless extensions' actions are there.
-    const bool barShown = browser().bookmarksBarShown() && fModel->type() != "popup" && fModel->webApp().empty();
+    // Not in pop-ups and web apps (as air/OS's), unless extensions' actions
+    // are there. With vertical tabs, the items are in the tabs' sidebar
+    // instead (when the bar is on).
+    const bool normal = fModel->type() != "popup" && fModel->webApp().empty();
+    const bool vertical = browser().profile().verticalTabs;
+    const bool barShown = browser().bookmarksBarShown() && normal && !vertical;
+    const bool sidebarShown = browser().bookmarksBarShown() && normal && vertical;
     const bool actions = gtk_widget_get_visible(fBookmarkActions) && gtk_widget_get_first_child(fBookmarkActions);
     gtk_widget_set_visible(fBookmarksRow, barShown || actions);
     gtk_widget_set_visible(fBookmarksScroll, barShown);
     fBookmarkImages.clear();
     while (auto* child = gtk_widget_get_first_child(fBookmarksBox))
         gtk_box_remove(GTK_BOX(fBookmarksBox), child);
+    while (auto* child = gtk_widget_get_first_child(fSidebarBookmarks))
+        gtk_box_remove(GTK_BOX(fSidebarBookmarks), child);
+    const auto& bar = browser().profile().bookmarks.Bar();
+    gtk_widget_set_visible(fSidebarBookmarks, sidebarShown && !bar.children.empty());
+    if (sidebarShown) {
+        const bool collapsed = browser().profile().verticalTabsCollapsed;
+        for (const auto& item : bar.children)
+            if (auto* row = sidebarBookmark(item, collapsed))
+                gtk_box_append(GTK_BOX(fSidebarBookmarks), row);
+        if (!fModel->isPrivate())
+            browser().loadSiteIcons();
+    }
     if (!barShown)
         return;
-    const auto& bar = browser().profile().bookmarks.Bar();
     if (bar.children.empty()) {
         auto* hint = gtk_label_new("Add favourite pages here with the menu’s Add to Bookmarks Bar");
         gtk_widget_add_css_class(hint, "dim-label");
@@ -4896,49 +5277,7 @@ void BrowserWindow::updateBookmarksBar()
             gtk_actionable_set_action_target_value(GTK_ACTIONABLE(button), g_variant_new_string(item.url.c_str()));
         }
         gtk_widget_add_css_class(button, "flat");
-        // A middle click: a new tab; the secondary button: the item's menu.
-        auto* clicks = gtk_gesture_click_new();
-        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(clicks), 0);
-        g_object_set_data(G_OBJECT(clicks), "summit-id", GINT_TO_POINTER(0));
-        g_object_set_data_full(G_OBJECT(button), "summit-bookmark-id", g_strdup(std::to_string(item.id).c_str()), g_free);
-        g_signal_connect(clicks, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int, double x, double y, BrowserWindow* self) {
-            const guint which = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
-            auto* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
-            const char* id = static_cast<const char*>(g_object_get_data(G_OBJECT(widget), "summit-bookmark-id"));
-            const auto* node = id ? browser().profile().bookmarks.Find(std::strtoll(id, nullptr, 10)) : nullptr;
-            if (!node || (which != GDK_BUTTON_MIDDLE && which != GDK_BUTTON_SECONDARY))
-                return;
-            gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-            if (which == GDK_BUTTON_MIDDLE) {
-                if (node->folder || summit::IsBookmarkQueryURL(node->url))
-                    browser().openFolderInTabs(*self->fModel, node->id);
-                else
-                    self->fModel->newTab(node->url, false, self->selectedTab());
-            } else
-                self->showBookmarkMenu(widget, *node, x, y);
-        }), this);
-        gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(clicks));
-        // Dragged: to another place on the bar or into a folder (its
-        // address elsewhere, as a link).
-        auto* drag = gtk_drag_source_new();
-        gtk_drag_source_set_actions(drag, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
-        g_object_set_data(G_OBJECT(drag), "summit-bookmark", GSIZE_TO_POINTER(static_cast<gsize>(item.id)));
-        g_signal_connect(drag, "prepare", G_CALLBACK(+[](GtkDragSource* source, double, double, gpointer) -> GdkContentProvider* {
-            const auto id = static_cast<int64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(source), "summit-bookmark")));
-            const auto* node = browser().profile().bookmarks.Find(id);
-            if (!node)
-                return nullptr;
-            return gdk_content_provider_new_typed(G_TYPE_STRING, (node->folder ? node->title : node->url).c_str());
-        }), nullptr);
-        g_signal_connect(drag, "drag-begin", G_CALLBACK(+[](GtkDragSource* source, GdkDrag*, gpointer) {
-            sDraggedBookmark = static_cast<int64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(source), "summit-bookmark")));
-            auto* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(source));
-            GdkPaintable* paintable = gtk_widget_paintable_new(widget);
-            gtk_drag_source_set_icon(source, paintable, 0, 0);
-            g_object_unref(paintable);
-        }), nullptr);
-        g_signal_connect(drag, "drag-end", G_CALLBACK(+[](GtkDragSource*, GdkDrag*, gboolean, gpointer) { sDraggedBookmark = 0; }), nullptr);
-        gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(drag));
+        attachBookmarkControls(button, item.id);
         gtk_box_append(GTK_BOX(fBookmarksBox), button);
     }
     if (!fModel->isPrivate())
@@ -4963,6 +5302,116 @@ void BrowserWindow::updateBookmarksBar()
     g_object_unref(part);
     gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(fBookmarksOverflow), G_MENU_MODEL(all));
     g_object_unref(all);
+}
+
+void BrowserWindow::attachBookmarkControls(GtkWidget* button, int64_t id)
+{
+    // A middle click: a new tab; the secondary button: the item's menu.
+    auto* clicks = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(clicks), 0);
+    g_object_set_data(G_OBJECT(clicks), "summit-id", GINT_TO_POINTER(0));
+    g_object_set_data_full(G_OBJECT(button), "summit-bookmark-id", g_strdup(std::to_string(id).c_str()), g_free);
+    g_signal_connect(clicks, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int, double x, double y, BrowserWindow* self) {
+        const guint which = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+        auto* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+        const char* id = static_cast<const char*>(g_object_get_data(G_OBJECT(widget), "summit-bookmark-id"));
+        const auto* node = id ? browser().profile().bookmarks.Find(std::strtoll(id, nullptr, 10)) : nullptr;
+        if (!node || (which != GDK_BUTTON_MIDDLE && which != GDK_BUTTON_SECONDARY))
+            return;
+        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+        if (which == GDK_BUTTON_MIDDLE) {
+            if (node->folder || summit::IsBookmarkQueryURL(node->url))
+                browser().openFolderInTabs(*self->fModel, node->id);
+            else
+                self->fModel->newTab(node->url, false, self->selectedTab());
+        } else
+            self->showBookmarkMenu(widget, *node, x, y);
+    }), this);
+    gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(clicks));
+    // Dragged: to another place on the bar or into a folder (its
+    // address elsewhere, as a link).
+    auto* drag = gtk_drag_source_new();
+    gtk_drag_source_set_actions(drag, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
+    g_object_set_data(G_OBJECT(drag), "summit-bookmark", GSIZE_TO_POINTER(static_cast<gsize>(id)));
+    g_signal_connect(drag, "prepare", G_CALLBACK(+[](GtkDragSource* source, double, double, gpointer) -> GdkContentProvider* {
+        const auto id = static_cast<int64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(source), "summit-bookmark")));
+        const auto* node = browser().profile().bookmarks.Find(id);
+        if (!node)
+            return nullptr;
+        return gdk_content_provider_new_typed(G_TYPE_STRING, (node->folder ? node->title : node->url).c_str());
+    }), nullptr);
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(+[](GtkDragSource* source, GdkDrag*, gpointer) {
+        sDraggedBookmark = static_cast<int64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(source), "summit-bookmark")));
+        auto* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(source));
+        GdkPaintable* paintable = gtk_widget_paintable_new(widget);
+        gtk_drag_source_set_icon(source, paintable, 0, 0);
+        g_object_unref(paintable);
+    }), nullptr);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(+[](GtkDragSource*, GdkDrag*, gboolean, gpointer) { sDraggedBookmark = 0; }), nullptr);
+    gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(drag));
+}
+
+GtkWidget* BrowserWindow::sidebarBookmark(const summit::BookmarkNode& item, bool collapsed)
+{
+    // A bookmarks bar item in the vertical tabs' sidebar: a row of its icon
+    // and title (the icon alone when collapsed, its title the tooltip); a
+    // folder opens its menu beside it; middle click or Ctrl: a new tab.
+    if (item.separator) {
+        auto* separator = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+        g_object_set_data_full(G_OBJECT(separator), "summit-bookmark-id", g_strdup(std::to_string(item.id).c_str()), g_free);
+        return separator;
+    }
+    const bool folder = item.folder || summit::IsBookmarkQueryURL(item.url);
+    const std::string title = item.title.empty() ? (item.folder ? "Untitled Folder" : summit::ShortAddress(item.url)) : item.title;
+    auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget* image;
+    if (folder)
+        image = gtk_image_new_from_icon_name(item.folder ? "folder-symbolic" : "folder-saved-search-symbolic");
+    else {
+        image = gtk_image_new_from_icon_name("web-browser-symbolic");
+        fBookmarkImages.emplace(item.url, GTK_IMAGE(image));
+        if (auto icon = browser().siteIcon(item.url)) {
+            if (auto* texture = IconTexture(*icon)) {
+                gtk_image_set_from_paintable(GTK_IMAGE(image), GDK_PAINTABLE(texture));
+                g_object_unref(texture);
+            }
+        }
+    }
+    gtk_image_set_pixel_size(GTK_IMAGE(image), 16);
+    gtk_box_append(GTK_BOX(box), image);
+    auto* label = gtk_label_new(title.c_str());
+    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_widget_set_hexpand(label, TRUE);
+    gtk_widget_set_visible(label, !collapsed);
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_widget_set_halign(box, collapsed ? GTK_ALIGN_CENTER : GTK_ALIGN_FILL);
+    GtkWidget* button;
+    if (folder) {
+        button = gtk_menu_button_new();
+        gtk_menu_button_set_child(GTK_MENU_BUTTON(button), box);
+        gtk_menu_button_set_direction(GTK_MENU_BUTTON(button), GTK_ARROW_RIGHT);
+        gtk_menu_button_set_create_popup_func(GTK_MENU_BUTTON(button), FillFolderButton,
+            GSIZE_TO_POINTER(static_cast<gsize>(item.id)), nullptr);
+        gtk_widget_set_tooltip_text(button, title.c_str());
+    } else {
+        button = gtk_button_new();
+        gtk_button_set_child(GTK_BUTTON(button), box);
+        gtk_widget_set_tooltip_text(button, (title + "\n" + item.url).c_str());
+        g_object_set_data_full(G_OBJECT(button), "summit-url", g_strdup(item.url.c_str()), g_free);
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkWidget* button, BrowserWindow* self) {
+            const char* url = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-url"));
+            GdkDevice* keyboard = gdk_seat_get_keyboard(gdk_display_get_default_seat(gtk_widget_get_display(button)));
+            if (keyboard && (gdk_device_get_modifier_state(keyboard) & GDK_CONTROL_MASK))
+                self->fModel->newTab(url, false, self->selectedTab());
+            else
+                self->fModel->go(url);
+        }), this);
+    }
+    gtk_accessible_update_property(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_PROPERTY_LABEL, title.c_str(), -1);
+    gtk_widget_add_css_class(button, "flat");
+    attachBookmarkControls(button, item.id);
+    return button;
 }
 
 BrowserWindow::BarDrop BrowserWindow::barDropAt(double x) const

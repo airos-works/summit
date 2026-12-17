@@ -117,6 +117,10 @@ object SummitCore {
     val tabID: Long = 0, val label: String = "")
   data class Matches(val fillText: String, val fillUrl: String, val pages: List<Page>, val engines: List<Choice>)
   data class Choice(val id: String, val name: String)
+  /** A bookmark (url) or a folder (children, url empty). */
+  data class BookmarkItem(val id: Long, val title: String, val url: String, val children: List<BookmarkItem> = emptyList()) {
+    val folder get() = url.isEmpty()
+  }
 
   fun resolve(input: String): Resolved {
     val o = JSONObject(resolveAddress(input))
@@ -157,6 +161,23 @@ object SummitCore {
   fun engines(): List<Choice> = choices(JSONArray(searchEngines()))
 
   fun flag(key: String): Boolean = setting(key) == "true"
+
+  /** A number setting ("verticalTabsWidth", "minimumFontSize"); 0 when unset or unknown. */
+  fun number(key: String): Int = setting(key).toIntOrNull() ?: 0
+
+  /** The Bookmarks Bar folder's items, as the desktop's bar shows them (folders keep their children). */
+  fun barBookmarks(): List<BookmarkItem> {
+    fun item(node: JSONObject): BookmarkItem? = when {
+      node.has("children") -> {
+        val children = node.getJSONArray("children")
+        BookmarkItem(node.optLong("id"), node.optString("title"), "",
+          (0 until children.length()).mapNotNull { item(children.getJSONObject(it)) })
+      }
+      node.has("url") -> BookmarkItem(node.optLong("id"), node.optString("title"), node.getString("url"))
+      else -> null // a separator
+    }
+    return item(JSONObject(bookmarks()).getJSONObject("bar"))?.children.orEmpty()
+  }
 
   private fun choices(array: JSONArray) =
     (0 until array.length()).map { array.getJSONObject(it) }.map { Choice(it.getString("id"), it.getString("name")) }

@@ -782,6 +782,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** The browser changed the bookmarks: their events to extensions. */
   fun bookmarksChanged() {
+    browser.bookmarksVersion++
     browser.hardened.refreshFamiliarHosts()
     if (ready) forwardBookmarkEvents(JSONArray(SummitCore.bookmarkChanges()))
   }
@@ -1869,7 +1870,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
         val answer = JSONObject(SummitCore.browserData(kind, fields.string("method"), fields.string("arguments").ifEmpty { "{}" }))
         if (works.airos.summit.BuildConfig.DEBUG) Log.d(TAG, "$kind.${fields.string("method")}: ${answer.toString().take(300)}")
         val history = answer.optJSONArray("historyEvents") ?: JSONArray()
-        if (history.length() > 0 || (answer.optJSONArray("bookmarkEvents")?.length() ?: 0) > 0)
+        val bookmarkEvents = answer.optJSONArray("bookmarkEvents")?.length() ?: 0
+        if (bookmarkEvents > 0) browser.bookmarksVersion++
+        if (history.length() > 0 || bookmarkEvents > 0)
           browser.hardened.refreshFamiliarHosts()
         for (i in 0 until history.length()) {
           val event = history.getJSONObject(i)

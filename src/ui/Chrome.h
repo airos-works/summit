@@ -232,6 +232,7 @@ struct TabGroupLabel {
             && color.green == other.color.green && color.blue == other.color.blue && color.alpha == other.color.alpha;
     }
 };
+struct BookmarkButton;
 // Draws a site icon, or a neutral globe when there is none.
 void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop);
 // Tabs of a window. A tab can be dragged along the strip to reorder it
@@ -251,11 +252,24 @@ void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop);
 // into a tiling with it (kTileCommand "join"); past the far part of a tab
 // it takes that tab's place as before, a tiling's entry moving as a whole;
 // a tile dragged away from its entry leaves its tiling.
+// In a column (vertical tabs) the strip is the window's tab sidebar, as in
+// Arc: a header with the sidebar's toggle, New Tab and List All Tabs, then
+// the pinned tabs as a grid of icon tiles, the bookmarks bar's bookmarks,
+// a divider and the other tabs, all of it but the header scrolling. Its
+// edge can be dragged: past the minimum width the sidebar collapses to a
+// column of icons (kCollapseVerticalTabs "collapsed"), dragged out again it
+// expands; the width is told when the edge is let go (kVerticalTabsWidth).
 class TabStrip : public BView {
 public:
     TabStrip();
     ~TabStrip() override;
     void SetVertical(bool, bool collapsed = false);
+    // The expanded sidebar's width in points at 100 % (0: the default).
+    void SetSidebarWidth(int points);
+    // The bookmarks bar's folder for the sidebar (null: no bookmarks there).
+    void SetSidebarBookmarks(std::shared_ptr<const BookmarkButton> bar);
+    // The window's current menu-cancel flag, for the bookmark folders' menus.
+    void SetMenusCancelled(const std::shared_ptr<std::atomic<bool>>* flag) { fMenusCancelled = flag; }
     BHandler* ResolveSpecifier(BMessage*, int32, BMessage*, int32, const char*) override;
     status_t GetSupportedSuites(BMessage*) override;
     void SetThemeFrame(const char* package, const char* resource);
@@ -264,6 +278,8 @@ public:
     // when it is not in sight. For testing drags (MCP strip_drag).
     BRect TabFrame(int64 id) const;
     bool Vertical() const { return fVertical; }
+    // Its edge is being dragged: it keeps the state the drag gave it.
+    bool Resizing() const { return fResizing; }
     void Draw(BRect update) override;
     void MouseDown(BPoint where) override;
     void MouseUp(BPoint where) override;
@@ -279,6 +295,26 @@ private:
     std::string fTitleTip;
     std::string TabName(size_t) const;
     float CompactWidth() const { return std::ceil(78 * Scale()); }
+    // The expanded sidebar: its width, its narrowest and widest, and the
+    // width under which a dragged edge collapses it.
+    float SidebarWidth() const;
+    float MinimumSidebarWidth() const { return std::ceil(150 * Scale()); }
+    float MaximumSidebarWidth() const { return std::ceil(480 * Scale()); }
+    float CollapseWidth() const { return std::ceil(120 * Scale()); }
+    int fSidebarPoints = 0;
+    std::shared_ptr<const BookmarkButton> fBookmarks;
+    const std::shared_ptr<std::atomic<bool>>* fMenusCancelled = nullptr;
+    // The sidebar's bookmarks (none without a bookmarks folder).
+    const std::vector<BookmarkButton>& SidebarBookmarks() const;
+    // The draggable edge, and a drag of it: the pointer's screen x and the
+    // width when it was pressed.
+    BRect EdgeRect() const;
+    bool fResizing = false, fHoverEdge = false;
+    float fResizeFromX = 0, fResizeFromWidth = 0;
+    void ResizeTo(BPoint where, bool done);
+    bool fHoverToggle = false;
+    int32 fHoverBookmark = -1, fPressedBookmark = -1;
+    uint32 fPressedButtons = 0;
     // Positions and widths in Layout are distances along the strip. Rectangles
     // are always in view coordinates. In a column pinned tabs scroll too.
     size_t FixedTabs() const { return fVertical ? 0 : PinnedCount(); }
@@ -290,6 +326,11 @@ private:
         float width = 0;     // of an unpinned tab
         bool overflow = false;
         BRect scrollLeft, scrollRight, newTab, list;
+        // The sidebar (vertical): its toggle in the header; where its
+        // bookmarks start along the scrolled part and how tall each is;
+        // the divider before the tabs (negative: none).
+        BRect toggle;
+        float bookmarksAt = 0, bookmarkHeight = 0, dividerAt = -1;
         // Where each unpinned tab (by index; pinned ones 0) and each group's
         // label start, from the start of the scrolled part, and how wide
         // they are (0: a tab of a collapsed group, not drawn).
@@ -331,6 +372,11 @@ private:
     void DrawDropTarget(const Layout&);
     BRect CloseRect(size_t index) const;
     BRect AudioRect(size_t index) const;
+    // A sidebar bookmark's row, and the bookmark under a point (-1: none).
+    BRect BookmarkRect(const Layout&, size_t index) const;
+    int32 BookmarkAt(BPoint where) const;
+    void ShowBookmarkFolder(size_t index);
+    void DrawSidebar(const Layout&, rgb_color base, rgb_color text);
     BRect NewTabRect() const;
     float Height() const;
     // Haiku look: sizes follow the plain font (12 points is 1).
@@ -429,6 +475,7 @@ public:
     BookmarksBar();
     // The bar's folder: its children are the buttons.
     void SetBookmarks(std::shared_ptr<const BookmarkButton> bar);
+    std::shared_ptr<const BookmarkButton> Bookmarks() const { return fBar; }
     // The window's current menu-cancel flag (it is replaced when a close is cancelled).
     void SetMenusCancelled(const std::shared_ptr<std::atomic<bool>>* flag) { fMenusCancelled = flag; }
     void Draw(BRect update) override;

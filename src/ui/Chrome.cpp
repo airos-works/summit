@@ -852,6 +852,8 @@ void TabStrip::SetVertical(bool vertical, bool collapsed)
     if (fVertical == vertical && fCollapsed == collapsed) return;
     fVertical = vertical;
     fCollapsed = vertical && collapsed;
+    fHoverToggle = fHoverEdge = false;
+    fHoverBookmark = fPressedBookmark = -1;
     fTitleTip.clear();
     SetToolTip(static_cast<const char*>(nullptr));
     StopRepeat();
@@ -861,9 +863,44 @@ void TabStrip::SetVertical(bool vertical, bool collapsed)
     InvalidateLayout();
     Invalidate();
 }
-BSize TabStrip::MinSize() { return fVertical ? BSize(fCollapsed ? CompactWidth() : 160, 4 * Height()) : BSize(200, Height()); }
-BSize TabStrip::MaxSize() { return fVertical ? BSize(fCollapsed ? CompactWidth() : 360 * Scale(), B_SIZE_UNLIMITED) : BSize(B_SIZE_UNLIMITED, Height()); }
-BSize TabStrip::PreferredSize() { return fVertical ? BSize(fCollapsed ? CompactWidth() : 220 * Scale(), 400) : BSize(400, Height()); }
+// The sidebar is as wide as it was made (its edge dragged); the window's
+// split keeps it so as the window is resized.
+BSize TabStrip::MinSize() { return fVertical ? BSize((fCollapsed ? CompactWidth() : SidebarWidth()) - 1, 4 * Height()) : BSize(200, Height()); }
+BSize TabStrip::MaxSize() { return fVertical ? BSize((fCollapsed ? CompactWidth() : SidebarWidth()) - 1, B_SIZE_UNLIMITED) : BSize(B_SIZE_UNLIMITED, Height()); }
+BSize TabStrip::PreferredSize() { return fVertical ? BSize((fCollapsed ? CompactWidth() : SidebarWidth()) - 1, 400) : BSize(400, Height()); }
+float TabStrip::SidebarWidth() const
+{
+    const float width = fSidebarPoints > 0 ? std::ceil(fSidebarPoints * Scale()) : std::ceil(220 * Scale());
+    return std::clamp(width, MinimumSidebarWidth(), MaximumSidebarWidth());
+}
+void TabStrip::SetSidebarWidth(int points)
+{
+    // Not while its edge is dragged: the drag's own width is the newer one.
+    if (points == fSidebarPoints || fResizing) return;
+    fSidebarPoints = points;
+    if (fVertical && !fCollapsed) InvalidateLayout();
+}
+void TabStrip::SetSidebarBookmarks(std::shared_ptr<const BookmarkButton> bar)
+{
+    if (bar == fBookmarks) return;
+    fBookmarks = std::move(bar);
+    fHoverBookmark = fPressedBookmark = -1;
+    if (fVertical) {
+        fScroll = std::clamp(fScroll, 0.0f, MaxScroll());
+        Invalidate();
+    }
+}
+const std::vector<BookmarkButton>& TabStrip::SidebarBookmarks() const
+{
+    static const std::vector<BookmarkButton> none;
+    return fVertical && fBookmarks ? fBookmarks->children : none;
+}
+BRect TabStrip::EdgeRect() const
+{
+    if (!fVertical) return BRect();
+    const BRect bounds = Bounds();
+    return BRect(bounds.right - 3, bounds.top, bounds.right, bounds.bottom);
+}
 void TabStrip::SetTabs(std::vector<TabLabel> tabs, int64 selected, std::vector<TabGroupLabel> groups)
 {
     // The window sends the whole list for every state change of any tab
@@ -942,21 +979,23 @@ TabStrip::Layout TabStrip::ComputeLayout() const
     // then List All Tabs.
     float left, right, arrow;
     if (fVertical) {
+        // The sidebar's header: its toggle, then New Tab and List All Tabs at
+        // the far end, as plain icons; collapsed, the three side by side.
+        // The rest scrolls under it, wheel and drags moving it (no arrows).
         const float height = Height() + 2;
-        const float top = bounds.bottom - height + 1;
-        layout.newTab = BRect(4, top, 40, bounds.bottom);
-        layout.list = BRect(bounds.right - 36, top, bounds.right - 4, bounds.bottom);
-        layout.scrollLeft = BRect(44, top, 74, bounds.bottom);
-        layout.scrollRight = BRect(76, top, 106, bounds.bottom);
         if (fCollapsed) {
-            const auto middle = std::floor(bounds.Width() / 2);
-            layout.newTab = BRect(0, top, middle, bounds.bottom);
-            layout.list = BRect(middle + 1, top, bounds.right, bounds.bottom);
-            layout.scrollLeft = BRect(0, top - height, middle, top - 1);
-            layout.scrollRight = BRect(middle + 1, top - height, bounds.right, top - 1);
+            const float cell = std::floor((bounds.Width() - 5) / 3);
+            layout.toggle = BRect(1, 0, cell, height - 1);
+            layout.newTab = layout.toggle.OffsetByCopy(cell, 0);
+            layout.list = layout.newTab.OffsetByCopy(cell, 0);
+        } else {
+            const float cell = std::ceil(30 * scale);
+            layout.toggle = BRect(4, 0, 4 + cell - 1, height - 1);
+            layout.list = BRect(bounds.right - 5 - cell, 0, bounds.right - 6, height - 1);
+            layout.newTab = layout.list.OffsetByCopy(-cell, 0);
         }
-        left = 0;
-        right = std::max(height, top);
+        left = height;
+        right = std::max(height, bounds.bottom - height + 1);
         arrow = 0;
     } else if (haiku) {
         layout.list = BRect(bounds.right - 25, bounds.top + 3, bounds.right - 5, bounds.bottom - 3);
@@ -977,7 +1016,10 @@ TabStrip::Layout TabStrip::ComputeLayout() const
     std::vector<float> chip(fTabs.size(), 0);
     size_t count = 0;
     float chips = 0;
-    for (size_t i = pinned; i < fTabs.size(); ++i) {
+    // In the sidebar the pinned tabs are tiles before the bookmarks.
+    const size_t tiles = fVertical ? PinnedCount() : 0;
+    for (size_t i = 0; i < tiles; ++i) shown[i] = true;
+    for (size_t i = pinned + tiles; i < fTabs.size(); ++i) {
         const TabGroupLabel* group = fTabs[i].group ? Group(fTabs[i].group) : nullptr;
         if (group && (i == pinned || fTabs[i - 1].group != fTabs[i].group)) chips += chip[i] = fVertical ? Height() : ChipWidth(*group);
         shown[i] = !group || !group->collapsed || fTabs[i].id == fSelected;
@@ -994,7 +1036,33 @@ TabStrip::Layout TabStrip::ComputeLayout() const
         layout.crossRight.assign(total, 1);
         layout.chips.clear();
         float x = 0;
-        for (size_t i = pinned; i < total; ++i) {
+        if (fVertical) {
+            // Pinned tabs: a grid of icon tiles (Arc's favourites), one a
+            // row in a collapsed sidebar.
+            if (tiles) {
+                const float tile = layout.width + 4;
+                // As many as fit a row, sharing it when there are fewer.
+                const size_t columns = fCollapsed ? 1
+                    : std::min(tiles, std::max<size_t>(1, size_t((bounds.Width() - 6) / std::ceil(50 * scale))));
+                for (size_t k = 0; k < tiles; ++k) {
+                    layout.tabLeft[k] = x + 2 + (k / columns) * tile;
+                    layout.tabWidth[k] = tile;
+                    layout.crossLeft[k] = float(k % columns) / columns;
+                    layout.crossRight[k] = float(k % columns + 1) / columns;
+                }
+                x += 2 + ((tiles + columns - 1) / columns) * tile + 2;
+            }
+            // The bookmarks bar's bookmarks, a row each.
+            layout.bookmarksAt = x;
+            layout.bookmarkHeight = std::max(20.0f, Height() - 2);
+            x += SidebarBookmarks().size() * layout.bookmarkHeight;
+            // A line between them and the tabs.
+            if (x > 0 && tiles < total) {
+                layout.dividerAt = x + 5;
+                x += 11;
+            }
+        }
+        for (size_t i = pinned + tiles; i < total; ++i) {
             if (chip[i] > 0) {
                 layout.chips.push_back({fTabs[i].group, x, chip[i]});
                 x += chip[i];
@@ -1032,7 +1100,6 @@ TabStrip::Layout TabStrip::ComputeLayout() const
     if (fVertical) {
         layout.width = Height() + 2;
         layout.overflow = place() > right;
-        if (layout.overflow && fCollapsed) right = std::max(layout.width, layout.scrollLeft.top);
     } else if (count ? layout.width < minimum : chips > available) {
         layout.overflow = true;
         layout.scrollLeft = BRect(left, bounds.top, left + arrow - 1, bounds.bottom);
@@ -1043,13 +1110,15 @@ TabStrip::Layout TabStrip::ComputeLayout() const
         // As many whole tabs as fit, so that an arrow steps by whole tabs.
         layout.width = available / std::max(1.0f, std::floor(available / minimum));
     }
-    layout.area = fVertical ? BRect(0, 0, bounds.right, right - 1) : BRect(left, bounds.top, left + available - 1, bounds.bottom);
+    layout.area = fVertical ? BRect(0, left, bounds.right, bounds.bottom) : BRect(left, bounds.top, left + available - 1, bounds.bottom);
     layout.contentWidth = place();
     return layout;
 }
 bool TabStrip::CloseShown(size_t index) const
 {
     if (index >= fTabs.size() || fTabs[index].pinned) return false;
+    // A collapsed sidebar shows only icons (a middle click or the menu closes).
+    if (fCollapsed) return false;
     if (fTabs[index].id == fSelected) return true;
     const Layout layout = ComputeLayout();
     if (fVertical) {
@@ -1238,7 +1307,11 @@ BRect TabStrip::AudioRect(size_t index) const
     const BRect tab = TabRect(index);
     float middle;
     float left;
-    if (fVertical || HaikuInterfaceStyle()) {
+    if (fVertical && (fTabs[index].pinned || fCollapsed)) {
+        // A tile's speaker, after its icon in the middle.
+        middle = std::floor((tab.top + tab.bottom) / 2);
+        left = std::floor((tab.left + tab.right) / 2) + 2;
+    } else if (fVertical || HaikuInterfaceStyle()) {
         middle = std::floor((tab.top + (Raised(index) ? 2 : 4) + tab.bottom) / 2);
         left = tab.left + 8 + 19;
     } else {
@@ -1288,7 +1361,17 @@ void TabStrip::DrawButtons(const Layout& layout, rgb_color ink, rgb_color base, 
     SetHighColor(fHoverList ? ink : Mix(ink, base, 0.35f));
     SetPenSize(fHoverList ? 2.0f : 1.6f);
     StrokeChevron(this, centre(layout.list) + BPoint(0, 1), 0, 4);
-    if (layout.overflow) {
+    if (layout.overflow && fVertical) {
+        // No arrows: a tab opened out of sight lights the end it is past.
+        SetPenSize(1);
+        SetHighColor(attention);
+        for (const int64 id : fAttention) {
+            const int32 index = IndexOf(id);
+            if (index < 0) continue;
+            const float y = Start(TabRect(index)) < Start(layout.area) ? layout.area.top : layout.area.bottom - 1;
+            FillRect(BRect(layout.area.left + 8, y, layout.area.right - 8, y + 1));
+        }
+    } else if (layout.overflow) {
         // The arrows: faint at an end, lit for a tab opened out of sight.
         bool attentionLeft = false, attentionRight = false;
         for (const int64 id : fAttention) {
@@ -1321,9 +1404,10 @@ void TabStrip::Draw(BRect update)
 }
 std::pair<size_t, size_t> TabStrip::EntryOf(size_t index) const
 {
-    if (index >= fTabs.size() || !fTabs[index].tiling || (!fVertical && fTabs[index].pinned)) return {index, index};
+    // Pinned tabs are tabs (in a row) or tiles (in the sidebar) of their own.
+    if (index >= fTabs.size() || !fTabs[index].tiling || fTabs[index].pinned) return {index, index};
     auto joins = [&](size_t other) {
-        return fTabs[other].tiling == fTabs[index].tiling && fTabs[other].group == fTabs[index].group && (fVertical || !fTabs[other].pinned);
+        return fTabs[other].tiling == fTabs[index].tiling && fTabs[other].group == fTabs[index].group && !fTabs[other].pinned;
     };
     size_t first = index, last = index;
     while (first > 0 && joins(first - 1)) --first;
@@ -1478,6 +1562,143 @@ void TabStrip::DrawTilings(const Layout& layout, rgb_color base)
             top + std::max(2.0f, std::floor(3 * scale)) - 1));
     }
 }
+static void DrawFolderIcon(BView* view, BPoint leftTop, rgb_color ink, bool haiku);
+BRect TabStrip::BookmarkRect(const Layout& layout, size_t index) const
+{
+    if (index >= SidebarBookmarks().size()) return BRect();
+    const float top = std::floor(layout.area.top + layout.bookmarksAt + index * layout.bookmarkHeight - fScroll);
+    return BRect(3, top, Bounds().right - 4, top + layout.bookmarkHeight - 2);
+}
+int32 TabStrip::BookmarkAt(BPoint where) const
+{
+    const auto& bookmarks = SidebarBookmarks();
+    if (bookmarks.empty()) return -1;
+    const Layout layout = ComputeLayout();
+    if (!layout.area.Contains(where) || EdgeRect().Contains(where)) return -1;
+    for (size_t i = 0; i < bookmarks.size(); ++i)
+        if (BookmarkRect(layout, i).Contains(where)) return int32(i);
+    return -1;
+}
+void TabStrip::ShowBookmarkFolder(size_t index)
+{
+    const auto& bookmarks = SidebarBookmarks();
+    if (index >= bookmarks.size() || !Window()) return;
+    HideToolTip();
+    BPopUpMenu* menu;
+    if (fMenusCancelled && *fMenusCancelled) menu = new CancellableMenu("bookmark-folder", *fMenusCancelled);
+    else menu = new BPopUpMenu("bookmark-folder", false, false);
+    AddBookmarkItems(menu, fBookmarks, bookmarks[index], BMessenger(Window()));
+    menu->SetAsyncAutoDestruct(true);
+    // Beside the row, over the page, as a submenu opens; a click keeps it open.
+    const BRect row = BookmarkRect(ComputeLayout(), index);
+    menu->Go(ConvertToScreen(BPoint(row.right + 1, row.top)), true, true, ConvertToScreen(row), true);
+}
+// The bookmarks and the divider (clipped to the scrolled part), then the
+// header's toggle and the edge, over everything.
+void TabStrip::DrawSidebar(const Layout& layout, rgb_color base, rgb_color text)
+{
+    font_height metrics;
+    GetFontHeight(&metrics);
+    const auto& bookmarks = SidebarBookmarks();
+    const bool haiku = HaikuInterfaceStyle();
+    for (size_t i = 0; i < bookmarks.size(); ++i) {
+        const BRect row = BookmarkRect(layout, i);
+        if (row.bottom < layout.area.top || row.top > layout.area.bottom) continue;
+        const auto& item = bookmarks[i];
+        const float middle = std::floor((row.top + row.bottom) / 2);
+        if (item.separator) {
+            SetHighColor(Mix(text, base, 0.75f));
+            StrokeLine(BPoint(row.left + 8, middle), BPoint(row.right - 8, middle));
+            continue;
+        }
+        if (int32(i) == fHoverBookmark || int32(i) == fPressedBookmark) {
+            SetHighColor(Mix(base, text, int32(i) == fPressedBookmark ? 0.16f : 0.09f));
+            FillRoundRect(row, 5, 5);
+        }
+        const BPoint icon(fCollapsed ? std::floor((row.left + row.right) / 2) - 8 : row.left + 8, middle - 8);
+        if (item.folder) DrawFolderIcon(this, icon, text, haiku);
+        else DrawSiteIcon(this, item.icon.get(), icon);
+        if (fCollapsed) continue;
+        BString title((item.title.empty() ? item.url : item.title).c_str());
+        const float textLeft = row.left + 30;
+        // A folder opens to the side: a chevron says so.
+        const float textRight = item.folder ? row.right - 18 : row.right - 6;
+        TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, textRight - textLeft));
+        SetHighColor(Mix(text, base, 0.2f));
+        SetDrawingMode(B_OP_OVER);
+        DrawString(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
+        SetDrawingMode(B_OP_COPY);
+        if (item.folder) {
+            SetHighColor(Mix(text, base, 0.45f));
+            SetPenSize(1.4f);
+            StrokeChevron(this, BPoint(row.right - 9.5f, middle + 0.5f), 1, 3.5f);
+            SetPenSize(1);
+        }
+    }
+    if (layout.dividerAt >= 0) {
+        const float y = std::floor(layout.area.top + layout.dividerAt - fScroll);
+        SetHighColor(Mix(text, base, 0.8f));
+        StrokeLine(BPoint(10, y), BPoint(Bounds().right - 11, y));
+    }
+    ConstrainClippingRegion(nullptr);
+    // Content scrolled under the header: a line under it.
+    if (fScroll > 0.5f) {
+        SetHighColor(Mix(text, base, 0.85f));
+        StrokeLine(BPoint(0, layout.area.top - 1), BPoint(Bounds().right, layout.area.top - 1));
+    }
+    // The toggle: a window with its sidebar, darker under the pointer, as
+    // the "+" and the chevron are.
+    const BRect toggle = layout.toggle;
+    const BPoint c(std::floor((toggle.left + toggle.right) / 2) + 0.5f, std::floor((toggle.top + toggle.bottom) / 2) + 0.5f);
+    const rgb_color ink = fHoverToggle ? text : Mix(text, base, 0.35f);
+    SetHighColor(ink);
+    SetPenSize(fHoverToggle ? 1.6f : 1.3f);
+    const BRect frame(c.x - 8, c.y - 6, c.x + 8, c.y + 6);
+    StrokeRoundRect(frame, 2.5f, 2.5f);
+    StrokeLine(BPoint(frame.left + 5.5f, frame.top + 1), BPoint(frame.left + 5.5f, frame.bottom - 1));
+    SetPenSize(1);
+    // The edge to drag, lit while it is held or under the pointer.
+    const BRect edge = EdgeRect();
+    if (fResizing || fHoverEdge) {
+        SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
+        FillRect(BRect(edge.right - 1, edge.top, edge.right, edge.bottom));
+    } else {
+        SetHighColor(Mix(text, base, 0.82f));
+        StrokeLine(BPoint(edge.right, edge.top), BPoint(edge.right, edge.bottom));
+    }
+}
+void TabStrip::ResizeTo(BPoint where, bool done)
+{
+    // Wider or narrower by as far as the pointer went; under the minimum
+    // the sidebar collapses, and a collapsed one dragged out expands.
+    const float width = fResizeFromWidth + ConvertToScreen(where).x - fResizeFromX;
+    const bool collapse = width < CollapseWidth();
+    if (collapse != fCollapsed) {
+        BMessage message(kCollapseVerticalTabs);
+        message.AddBool("collapsed", collapse);
+        Window()->PostMessage(&message);
+        SetVertical(true, collapse);
+        fResizing = true;
+    }
+    if (!collapse) {
+        const float scale = Scale();
+        const int points = int(std::lround(std::clamp(width, MinimumSidebarWidth(), MaximumSidebarWidth()) / scale));
+        if (points != fSidebarPoints) {
+            fSidebarPoints = points;
+            InvalidateLayout();
+        }
+    }
+    if (done) {
+        fResizing = false;
+        if (!collapse) {
+            BMessage message(kVerticalTabsWidth);
+            message.AddInt32("width", fSidebarPoints);
+            Window()->PostMessage(&message);
+        }
+        SetViewCursor(B_CURSOR_SYSTEM_DEFAULT);
+    }
+    Invalidate();
+}
 void TabStrip::SetThemeFrame(const char* package, const char* resource)
 {
     fThemeFrame.reset();
@@ -1573,9 +1794,10 @@ void TabStrip::DrawHaiku(BRect update)
                 FillRoundRect(rect.InsetByCopy(2, 2), 4, 4);
             }
         } else if (fVertical) {
+            // A pinned tab is a tile, on a patch of its own.
             const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
             SetHighColor(selected ? ThemeColorFor(this, "tab_selected", Mix(base, accent, 0.32f))
-                : fTabs[i].highlighted ? Mix(base, accent, 0.15f) : base);
+                : fTabs[i].highlighted ? Mix(base, accent, 0.15f) : pinned ? Mix(base, text, 0.08f) : base);
             FillRoundRect(rect, 5, 5);
             if (selected) {
                 SetHighColor(accent);
@@ -1624,7 +1846,13 @@ void TabStrip::DrawHaiku(BRect update)
         content.left += 8;
         content.right = CloseShown(i) ? CloseRect(i).left - 4 : rect.right - 4;
         const float middle = std::floor((content.top + content.bottom) / 2);
-        const BPoint icon(content.left, middle - 8);
+        BPoint icon(content.left, middle - 8);
+        if (fVertical && (pinned || fCollapsed)) {
+            // A tile, or a collapsed sidebar's row: its icon in the middle
+            // (beside its speaker).
+            const float centre = std::floor((rect.left + rect.right) / 2);
+            icon = BPoint(centre - (fTabs[i].audio != TabAudio::None ? 17 : 8), std::floor((rect.top + rect.bottom) / 2) - 8);
+        }
         if (fTabs[i].loading && !fTabs[i].icon) {
             SetHighColor(Mix(text, base, 0.35f));
             FillEllipse(icon + BPoint(7.5f, 7.5f), 2.5f, 2.5f);
@@ -1643,7 +1871,7 @@ void TabStrip::DrawHaiku(BRect update)
             FillEllipse(icon + BPoint(1, 15), 3, 3);
         }
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : Mix(text, base, 0.25f));
-        if (pinned && !fVertical) continue;
+        if (pinned) continue;
         BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
         const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
@@ -1670,6 +1898,7 @@ void TabStrip::DrawHaiku(BRect update)
     ConstrainClippingRegion(&scrolled);
     DrawGroups(layout, base, true);
     DrawTilings(layout, base);
+    if (fVertical) DrawSidebar(layout, base, text);
     ConstrainClippingRegion(nullptr);
     if (!fVertical && layout.overflow) {
         // Where the scrolled tabs are cut off, a tab's edge between them and the arrows.
@@ -1786,6 +2015,16 @@ void TabStrip::MouseDown(BPoint point)
         message->FindInt32("clicks", &clicks);
     }
     const Layout layout = ComputeLayout();
+    if (fVertical && (buttons & B_PRIMARY_MOUSE_BUTTON) && EdgeRect().Contains(point)) {
+        // The sidebar's edge: dragged, it makes the sidebar narrower or wider.
+        fResizing = true;
+        fResizeFromX = ConvertToScreen(point).x;
+        fResizeFromWidth = Bounds().Width() + 1;
+        SetMouseEventMask(B_POINTER_EVENTS, B_LOCK_WINDOW_FOCUS | B_NO_POINTER_HISTORY);
+        Invalidate();
+        return;
+    }
+    if (layout.toggle.Contains(point)) { Window()->PostMessage(kCollapseVerticalTabs); return; }
     if (layout.newTab.Contains(point)) { Window()->PostMessage(kNewTab); return; }
     if (layout.list.Contains(point)) {
         // The menu opens under the button; a click on the button keeps it open.
@@ -1801,6 +2040,25 @@ void TabStrip::MouseDown(BPoint point)
         StepScroll(direction);
         StartRepeat(direction, 90000);
         SetMouseEventMask(B_POINTER_EVENTS, B_NO_POINTER_HISTORY);
+        return;
+    }
+    if (const int32 bookmark = BookmarkAt(point); bookmark >= 0) {
+        // A bookmark of the sidebar, as on the bookmarks bar: its menu (the
+        // bar's, with the extensions' items), or opened when let go.
+        const auto& item = SidebarBookmarks()[bookmark];
+        if (buttons & B_SECONDARY_MOUSE_BUTTON) {
+            BMessage menu(BookmarksBar::kBookmarkBarMenu);
+            menu.AddInt32("index", bookmark);
+            menu.AddPoint("where", ConvertToScreen(point));
+            menu.AddInt64("bookmark", item.separator || item.queryContents ? 0 : item.id);
+            Window()->PostMessage(&menu);
+            return;
+        }
+        if (item.separator) return;
+        fPressedBookmark = bookmark;
+        fPressedButtons = buttons;
+        SetMouseEventMask(B_POINTER_EVENTS, B_LOCK_WINDOW_FOCUS);
+        Invalidate();
         return;
     }
     if (const int64 group = ChipAt(point)) {
@@ -1846,6 +2104,23 @@ void TabStrip::MouseDown(BPoint point)
 }
 void TabStrip::MouseUp(BPoint where)
 {
+    if (fResizing) { ResizeTo(where, true); return; }
+    if (const int32 pressed = std::exchange(fPressedBookmark, -1); pressed >= 0) {
+        const auto& bookmarks = SidebarBookmarks();
+        if (BookmarkAt(where) == pressed && size_t(pressed) < bookmarks.size()) {
+            const auto& item = bookmarks[pressed];
+            if (item.folder) ShowBookmarkFolder(pressed);
+            else {
+                BMessage open(kOpenBookmark);
+                open.AddString("url", item.url.c_str());
+                open.AddInt64("id", item.id);
+                open.AddBool("new_tab", (fPressedButtons & B_TERTIARY_MOUSE_BUTTON) || (modifiers() & B_COMMAND_KEY));
+                Window()->PostMessage(&open);
+            }
+        }
+        Invalidate();
+        return;
+    }
     StopRepeat();
     if (fHoverSent) {
         BMessage hover(kTabDragHover);
@@ -1904,6 +2179,13 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
         }
         return;
     }
+    if (fResizing) {
+        uint32 buttons = 0;
+        if (auto* message = Window()->CurrentMessage()) message->FindInt32("buttons", reinterpret_cast<int32*>(&buttons));
+        ResizeTo(where, !(buttons & B_PRIMARY_MOUSE_BUTTON));
+        return;
+    }
+    if (fPressedBookmark >= 0) return;
     if (fDragTab) {
         uint32 buttons = 0;
         if (auto* message = Window()->CurrentMessage()) message->FindInt32("buttons", reinterpret_cast<int32*>(&buttons));
@@ -1918,12 +2200,16 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
         return;
     }
     int64 hoverClose = 0;
-    bool hoverNewTab = false, hoverList = false;
+    bool hoverNewTab = false, hoverList = false, hoverToggle = false, hoverEdge = false;
+    int32 hoverBookmark = -1;
     int hoverArrow = 0;
     std::string tip;
     if (transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW) {
         const Layout layout = ComputeLayout();
         hoverList = layout.list.Contains(where);
+        hoverToggle = layout.toggle.Contains(where);
+        hoverEdge = EdgeRect().Contains(where);
+        hoverBookmark = hoverEdge ? -1 : BookmarkAt(where);
         if (layout.overflow) hoverArrow = layout.scrollLeft.Contains(where) ? -1 : layout.scrollRight.Contains(where) ? 1 : 0;
         if (fVertical || HaikuInterfaceStyle()) {
             hoverNewTab = layout.newTab.Contains(where);
@@ -1937,6 +2223,13 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
                         tip = (fTabs[i].audio == TabAudio::Muted ? "Unmute " : "Mute ") + tip;
                 } else if (const auto* group = Group(ChipAt(where)))
                     tip = group->title.empty() ? "Unnamed group" : group->title;
+                else if (hoverBookmark >= 0) {
+                    const auto& item = SidebarBookmarks()[hoverBookmark];
+                    tip = item.separator ? std::string() : item.folder || item.title.empty() ? item.title
+                        : fCollapsed ? item.title : item.url;
+                    if (tip.empty() && !item.separator) tip = item.url;
+                } else if (hoverToggle) tip = fCollapsed ? "Expand Sidebar" : "Collapse Sidebar";
+                else if (hoverEdge) tip = fCollapsed ? "Drag to expand the sidebar" : "Drag to resize the sidebar";
                 else if (hoverNewTab) tip = "New Tab";
                 else if (hoverList) tip = "List All Tabs";
                 else if (hoverArrow) tip = hoverArrow < 0 ? "Scroll Up" : "Scroll Down";
@@ -1949,8 +2242,18 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
     }
     // An arrow held down stops when the pointer leaves it.
     if (fRepeatDirection && hoverArrow != fRepeatDirection) StopRepeat();
-    if (hoverClose == fHoverClose && hoverNewTab == fHoverNewTab && hoverList == fHoverList && hoverArrow == fHoverArrow)
+    if (hoverEdge != fHoverEdge) {
+        if (hoverEdge) {
+            BCursor resize(B_CURSOR_ID_RESIZE_EAST_WEST);
+            SetViewCursor(&resize);
+        } else SetViewCursor(B_CURSOR_SYSTEM_DEFAULT);
+    }
+    if (hoverClose == fHoverClose && hoverNewTab == fHoverNewTab && hoverList == fHoverList && hoverArrow == fHoverArrow
+        && hoverToggle == fHoverToggle && hoverEdge == fHoverEdge && hoverBookmark == fHoverBookmark)
         return;
+    fHoverToggle = hoverToggle;
+    fHoverEdge = hoverEdge;
+    fHoverBookmark = hoverBookmark;
     fHoverClose = hoverClose;
     fHoverNewTab = hoverNewTab;
     fHoverList = hoverList;
@@ -2007,7 +2310,10 @@ void TabStrip::DragTo(BPoint where)
         if (i == partStart && along < Start(rect)) to = int32(i);
         if (i + 1 == partEnd && along > End(rect)) to = int32(i);
     }
-    if (target >= 0 && target != from) {
+    if (fVertical && pinned && target >= 0 && target != from) {
+        // The sidebar's tiles: a tile takes the place of the one it is over.
+        to = target;
+    } else if (target >= 0 && target != from) {
         // Split View: over the middle of another tab the dragged one would
         // be dropped onto it (onto a tile of its own tiling: they change
         // places); only past the far part of it does it take that tab's

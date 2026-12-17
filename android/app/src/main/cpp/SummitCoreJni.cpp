@@ -478,6 +478,9 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "autoplay") value = gProfile.autoplay;
     else if (key == "restoreSession") value = flag(gProfile.restoreSession);
     else if (key == "verticalTabs") value = flag(gProfile.verticalTabs);
+    else if (key == "verticalTabsCollapsed") value = flag(gProfile.verticalTabsCollapsed);
+    else if (key == "verticalTabsWidth") value = std::to_string(gProfile.verticalTabsWidth);
+    else if (key == "showBookmarksBar") value = flag(gProfile.showBookmarksBar);
     else if (key == "recentTabOrder") value = flag(gProfile.recentTabOrder);
     else if (key == "httpsFirst") value = flag(gProfile.httpsFirst);
     else if (key == "preventCrossSiteTracking") value = flag(gProfile.preventCrossSiteTracking);
@@ -539,6 +542,10 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "autoplay") gProfile.autoplay = value;
     else if (key == "restoreSession") gProfile.restoreSession = on;
     else if (key == "verticalTabs") gProfile.verticalTabs = on;
+    else if (key == "verticalTabsCollapsed") gProfile.verticalTabsCollapsed = on;
+    // Logical pixels (dp), 0 for the front end's default; as Profile::FromJSON clamps it.
+    else if (key == "verticalTabsWidth") gProfile.verticalTabsWidth = std::clamp(std::atoi(value.c_str()), 0, 1000);
+    else if (key == "showBookmarksBar") gProfile.showBookmarksBar = on;
     else if (key == "recentTabOrder") gProfile.recentTabOrder = on;
     else if (key == "httpsFirst") gProfile.httpsFirst = on;
     else if (key == "preventCrossSiteTracking") gProfile.preventCrossSiteTracking = on;

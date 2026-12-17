@@ -700,9 +700,10 @@ int main()
     CHECK(!profile.SetProtocolHandler("https", mail));
     profile.declinedProtocolHandlers["web+demo"].insert("https://demo.example/?url=%s");
     profile.homeURL = "https://home.example/";
-    CHECK(!profile.verticalTabs && !profile.verticalTabsCollapsed);
+    CHECK(!profile.verticalTabs && !profile.verticalTabsCollapsed && !profile.verticalTabsWidth);
     profile.verticalTabs = true;
     profile.verticalTabsCollapsed = true;
+    profile.verticalTabsWidth = 264;
     profile.showBookmarksBar = false;
     profile.showVpnButton = false;
     profile.translation.offer = false;
@@ -732,7 +733,7 @@ int main()
     CHECK(loaded.history.front().visits == 2 && loaded.history.back().visits == 0);
     CHECK(loaded.bookmarks.Count() == 2 && loaded.bookmarks.Pages()[0].bar && loaded.bookmarks.Pages()[0].url == "https://bar.example/");
     CHECK(loaded.homeURL == "https://home.example/" && !loaded.showBookmarksBar && loaded.verticalTabs && !loaded.restoreSession);
-    CHECK(loaded.verticalTabsCollapsed);
+    CHECK(loaded.verticalTabsCollapsed && loaded.verticalTabsWidth == 264);
     CHECK(loaded.recentTabOrder && loaded.windows.front().PinTarget(0) == "https://example.com/inbox");
     CHECK(loaded.windows.front().tabs.front().url == "https://example.com/" && loaded.windows.back().PinTarget(0).empty());
     CHECK(!loaded.showVpnButton);

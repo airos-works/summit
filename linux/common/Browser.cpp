@@ -3908,6 +3908,15 @@ void Browser::setVerticalTabsCollapsed(bool collapsed)
     }
 }
 
+void Browser::setVerticalTabsWidth(int width)
+{
+    width = std::clamp(width, 0, 1000);
+    if (fProfile.verticalTabsWidth == width)
+        return;
+    fProfile.verticalTabsWidth = width;
+    saveSoon();
+}
+
 void Browser::setBookmarksBarShown(bool shown)
 {
     if (fProfile.showBookmarksBar == shown)

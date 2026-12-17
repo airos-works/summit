@@ -25,9 +25,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import org.json.JSONArray
 import org.json.JSONObject
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
@@ -68,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -160,8 +158,16 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         // Settings detaches the page's SurfaceView. Reattach it at its previous size
         // before resizing it, so WPE updates the buffers as well as the page layout.
         var verticalTabs by remember { mutableStateOf(SummitCore.flag("verticalTabs")) }
+        // The sidebar's state is the profile's, shared with air/OS and Linux: collapsed, its width, and whether
+        // the Bookmarks Bar's bookmarks show in it.
+        var collapsed by remember { mutableStateOf(SummitCore.flag("verticalTabsCollapsed")) }
+        var savedWidth by remember { mutableIntStateOf(SummitCore.number("verticalTabsWidth")) }
+        var sidebarBookmarks by remember { mutableStateOf(SummitCore.flag("showBookmarksBar")) }
         LaunchedEffect(panel, browser.syncedSettings) {
           if (panel == Panel.Page) {
+            collapsed = SummitCore.flag("verticalTabsCollapsed")
+            savedWidth = SummitCore.number("verticalTabsWidth")
+            sidebarBookmarks = SummitCore.flag("showBookmarksBar")
             val preference = SummitCore.flag("verticalTabs")
             if (preference != verticalTabs) {
               withFrameNanos { }
@@ -170,8 +176,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           }
         }
         val vertical = wide && verticalTabs
-        var collapsed by rememberSaveable { mutableStateOf(false) }
-        val tabWidth = if (collapsed) 56.dp else (maxWidth * 0.26f).coerceIn(168.dp, 240.dp)
+        val windowWidth = maxWidth
         if (fullscreen) {
           SideEffect {
             browser.setToolbarCover(0, now = true)
@@ -233,10 +238,16 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               },
               sidebar = {
                 if (vertical && preview == null && !(browser.privateLocked && tab?.private == true)) {
-                  Box(Modifier.width(tabWidth).fillMaxHeight()) {
-                    ExtensionToolbarTheme(browser, tab) {
-                      VerticalTabs(browser, collapsed) { collapsed = !collapsed }
-                    }
+                  ExtensionToolbarTheme(browser, tab) {
+                    VerticalTabs(browser, windowWidth, collapsed, savedWidth, sidebarBookmarks,
+                      onCollapsed = {
+                        collapsed = it
+                        SummitCore.setSetting("verticalTabsCollapsed", it.toString())
+                      },
+                      onWidth = {
+                        savedWidth = it
+                        SummitCore.setSetting("verticalTabsWidth", it.toString())
+                      })
                   }
                 }
               },
@@ -848,62 +859,7 @@ private fun TabCountButton(count: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun VerticalTabs(browser: Browser, collapsed: Boolean, toggle: () -> Unit) {
-  val selected = browser.selected
-  val tabs = browser.tabs.filter { it.private == (selected?.private == true) }
-  val scroll = rememberScrollState()
-  val rowHeight = with(LocalDensity.current) { 48.dp.roundToPx() }
-  val index = tabs.indexOf(selected)
-  LaunchedEffect(selected, index, rowHeight, scroll.viewportSize) {
-    if (index < 0 || scroll.viewportSize == 0) return@LaunchedEffect
-    val top = index * rowHeight
-    val bottom = top + rowHeight
-    if (top < scroll.value) scroll.scrollTo(top)
-    else if (bottom > scroll.value + scroll.viewportSize) scroll.scrollTo(bottom - scroll.viewportSize)
-  }
-  Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 4.dp)) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      IconButton(onClick = toggle) {
-        Icon(if (collapsed) SummitIcons.Forward else SummitIcons.Back,
-          if (collapsed) "Expand tabs" else "Collapse tabs")
-      }
-      if (!collapsed) Text("Tabs", style = MaterialTheme.typography.titleSmall)
-    }
-    Column(Modifier.weight(1f).verticalScroll(scroll)) {
-      for ((i, tab) in tabs.withIndex()) {
-        val current = tab === selected
-        Row(
-          Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp))
-            .background(tabColor(tab, current))
-            .containerMark(tab.container)
-            .selectable(current, role = Role.Tab) { browser.select(tab) },
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Box(Modifier.width(if (collapsed) 48.dp else 36.dp), contentAlignment = Alignment.Center) {
-            val icon = tab.icon
-            if (icon != null) Image(icon, if (collapsed) tab.displayTitle else null, Modifier.size(20.dp))
-            else Text((i + 1).toString(), style = MaterialTheme.typography.labelMedium)
-          }
-          if (!collapsed) {
-            Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
-              style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-            IconButton(onClick = { browser.close(tab) }) {
-              Icon(SummitIcons.Close, "Close ${tab.displayTitle}", Modifier.size(18.dp))
-            }
-          }
-        }
-      }
-    }
-    TextButton(onClick = { browser.newTab(private = selected?.private == true, tor = selected?.tor == true) },
-      modifier = Modifier.fillMaxWidth().height(48.dp)) {
-      Icon(SummitIcons.Add, if (collapsed) "New tab" else null)
-      if (!collapsed) Text("New tab", Modifier.padding(start = 6.dp))
-    }
-  }
-}
-
-@Composable
-private fun tabColor(tab: Tab, current: Boolean) = when {
+internal fun tabColor(tab: Tab, current: Boolean) = when {
   current -> MaterialTheme.colorScheme.secondaryContainer
   tab.highlighted -> MaterialTheme.colorScheme.surfaceContainerHighest
   else -> MaterialTheme.colorScheme.surfaceContainer

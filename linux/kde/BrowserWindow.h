@@ -17,6 +17,10 @@ class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QListWidgetItem;
+class QMenu;
+class QScrollArea;
+class QVBoxLayout;
 class QMessageBox;
 class QPlainTextEdit;
 class QMimeData;
@@ -139,7 +143,7 @@ public:
     }
     void downloadsChanged() override;
     void downloadStarted() override;
-    void tabPinnedChanged(summit::desktop::Tab& tab) override { updateTab(tab); }
+    void tabPinnedChanged(summit::desktop::Tab& tab) override;
     void windowChromeChanged() override;
     void confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer) override;
     void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept, const std::string& option,
@@ -216,7 +220,47 @@ private:
     QAction* m_bookmarksBarToggle = nullptr;
     QAction* m_verticalTabs = nullptr;
     QAction* m_collapseTabs = nullptr;
-    QToolButton* m_collapseButton = nullptr;
+    QToolButton* m_collapseButton = nullptr; // the sidebar header's toggle
+    // The vertical tabs' sidebar (Arc's layout): a fixed header (the toggle;
+    // New Tab, the extensions' tab-strip actions and List All Tabs at its
+    // end), then, scrolling together, the pinned tabs as a grid of icon
+    // tiles, the bookmarks bar's items (when the bar is on), a divider and
+    // the other tabs (m_tabBar, its pinned tabs hidden). Its inner edge
+    // (m_tabEdge) sizes, collapses and expands it.
+    QWidget* m_tabSidebar = nullptr;
+    QWidget* m_tabHeader = nullptr;
+    QScrollArea* m_tabScroll = nullptr;
+    QVBoxLayout* m_tabSections = nullptr;
+    QWidget* m_pinnedGrid = nullptr;
+    QListWidget* m_sidebarBookmarks = nullptr;
+    QFrame* m_sidebarDivider = nullptr;
+    QWidget* m_tabEdge = nullptr;
+    QToolButton* m_newTabButton = nullptr;
+    QToolButton* m_allTabsButton = nullptr; // List All Tabs
+    std::multimap<std::string, QListWidgetItem*> m_sidebarBookmarkIcons;
+    std::map<uint64_t, QToolButton*> m_pinnedTiles; // by tab id
+    QPoint m_tilePress; // a tile's press, for its drag
+    int m_expandedTabWidth = 220;
+    bool m_tabWidthDragged = false;
+    void updatePinnedTiles(); // the grid, made again
+    void updatePinnedTile(summit::desktop::Tab&);
+    void layoutPinnedTiles();
+    bool pinnedTileEvent(QObject*, QEvent*);
+    void fillSidebarBookmarks();
+    void sidebarBookmarkActivated(QListWidgetItem*, bool newTab);
+    void fillAllTabsMenu(QMenu*);
+    void revealSelectedTab();
+    void setTabSidebarWidth(int width);
+public:
+    // The sidebar edge's drag (SidebarEdge): the width under the pointer, and its end.
+    void tabEdgeDragged(int width);
+    void tabEdgeReleased();
+private:
+    // The menu of a tab (its row, or its tile) at a point on the screen.
+    void showTabMenu(summit::desktop::Tab*, const QPoint& global);
+    // A bookmarks bar item's menu (a separator's, a folder's, a bookmark's or
+    // the bar's own for id 0) at a point on the screen.
+    void showBookmarkMenu(int64_t id, const QPoint& global);
     void updateCapture();
     void updateFeed();
     void updateOnion();
@@ -362,6 +406,6 @@ private:
 };
 
 // The extensions' items of a context menu, added to menu.
-void addExtensionMenus(class QMenu* menu, const std::vector<summit::desktop::Extensions::ExtensionMenu>&);
+void addExtensionMenus(QMenu* menu, const std::vector<summit::desktop::Extensions::ExtensionMenu>&);
 
 } // namespace summit::kde
