@@ -76,6 +76,8 @@ class Browser private constructor(private val appContext: Context) {
     private const val TOOLBARS_SETTLE_MS = 700L
     /** How long scrolling must have stopped before the page lays out again for the toolbars' new place. */
     private const val COVER_SETTLE_MS = 250L
+    /** How soon after a change of the tabs the session is saved (Firefox saves it every 15 s). */
+    private const val SESSION_SAVE_DELAY_MS = 3000L
 
     @Volatile private var instance: Browser? = null
 
@@ -378,6 +380,7 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   fun saveSession(wait: Boolean = false) {
+    handler.removeCallbacks(saveChangedSession)
     val normal = tabs.filter { !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty()) }
     val session = JSONObject()
     session.put("tabs", JSONArray().apply {
@@ -392,6 +395,17 @@ class Browser private constructor(private val appContext: Context) {
     SummitCore.setSession(session.toString())
     val error = SummitCore.save(wait)
     if (error.isNotEmpty()) Log.w(TAG, "saving the profile: $error")
+  }
+
+  // The session was saved only when Summit went to the background or a tab closed: when its process ended while it
+  // was in front (a crash, or Android ending it), the tabs opened or navigated since were gone. A change saves it a
+  // little later, once for a burst of changes; the profile is written on its writer's thread.
+  private val saveChangedSession = Runnable { saveSession() }
+
+  private fun sessionChanged(tab: Tab) {
+    if (tab.private) return
+    handler.removeCallbacks(saveChangedSession)
+    handler.postDelayed(saveChangedSession, SESSION_SAVE_DELAY_MS)
   }
 
   fun homeUrl(): String = SummitCore.setting("homeURL").ifBlank { "about:blank" }
@@ -412,6 +426,7 @@ class Browser private constructor(private val appContext: Context) {
     // After the pinned tabs, as Chrome opens them.
     tabs.add(index.coerceIn(tabs.count { it.pinned }, tabs.size), tab)
     if (select) select(tab, focusWindow = focusWindow)
+    sessionChanged(tab)
     return tab
   }
 
@@ -585,6 +600,7 @@ class Browser private constructor(private val appContext: Context) {
       savedDetails.dismiss()
       selected = tab
       showingPrivate = tab.private
+      sessionChanged(tab)
     }
     show(tab)
   }
@@ -739,6 +755,7 @@ class Browser private constructor(private val appContext: Context) {
     val pinnedCount = tabs.count { it.pinned }
     val target = if (index < 0) tabs.size else index.coerceAtMost(tabs.size)
     tabs.add(if (tab.pinned) target.coerceAtMost(pinnedCount) else target.coerceAtLeast(pinnedCount), tab)
+    sessionChanged(tab)
     extensions.syncTabs(tab)
   }
 
@@ -749,6 +766,7 @@ class Browser private constructor(private val appContext: Context) {
     tab.pinTarget = if (pinned) SummitCore.webActionURL(tab.url) else ""
     val pinnedCount = tabs.count { it.pinned }
     tabs.add(pinnedCount.coerceAtMost(tabs.size), tab)
+    sessionChanged(tab)
     extensions.syncTabs(tab)
   }
 
@@ -916,6 +934,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.url = url
         tab.canGoBack = page.canGoBack()
         tab.canGoForward = page.canGoForward()
+        sessionChanged(tab)
       }
 
       override fun onReceivedError(page: WebPage, request: WPEResourceRequest, error: WPEResourceError) {
