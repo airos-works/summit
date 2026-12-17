@@ -43046,7 +43046,7 @@ index 4fce0c19e406305473076d00ede7c7bdb0cb534b..0ec9b9b729b192e5d23c0f63f00d2481
  
      // FIXME: Do we need to consult the content security policy here about blocked plug-ins?
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
-index b607f92d7cbffbf3cf202dd334536a0aca80810e..90a635c747292a0c220ff00639f4146f0ecb55f4 100644
+index b607f92d7cbffbf3cf202dd334536a0aca80810e..6381578f32c22265721a76a462bb6d59a45346dd 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
 +++ b/Source/WebCore/loader/FrameLoader.cpp
 @@ -36,6 +36,7 @@
@@ -43082,7 +43082,22 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..90a635c747292a0c220ff00639f4146f
  void FrameLoader::reportBlockedLoadFailed(LocalFrame& frame, const URL& url)
  {
      ASSERT(!url.isEmpty());
-@@ -3753,6 +3765,45 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
+@@ -3585,7 +3597,14 @@ String FrameLoader::userAgent(const URL& url) const
+ 
+     InspectorInstrumentation::applyUserAgentOverride(protect(m_frame), userAgent);
+ 
++#if USE(SUMMIT)
++    // Summit's per-site user agent (#639) comes as the website policies'
++    // custom agent of the page's loader, and wins over the view's own
++    // custom agent (the user's choice for every site).
++    if (userAgent.isEmpty() || (m_client->hasCustomUserAgent() && m_frame->mainFrame().customUserAgent().isEmpty()))
++#else
+     if (userAgent.isEmpty() || m_client->hasCustomUserAgent())
++#endif
+         userAgent = m_client->userAgent(url);
+ 
+     if (m_frame->settings().needsSiteSpecificQuirks()) {
+@@ -3753,6 +3772,45 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
      return document.firstPartyForCookies();
  }
  
@@ -43128,7 +43143,7 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..90a635c747292a0c220ff00639f4146f
  void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceRequest& request, IsMainResource mainResource, FrameLoadType loadType, ShouldUpdateAppInitiatedValue shouldUpdate, IsServiceWorkerNavigationLoad isServiceWorkerNavigationLoad, WillOpenInNewWindow willOpenInNewWindow, Document* initiator)
  {
      ASSERT(isServiceWorkerNavigationLoad == IsServiceWorkerNavigationLoad::No || mainResource != IsMainResource::Yes);
-@@ -3833,6 +3884,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
+@@ -3833,6 +3891,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
  
      applyUserAgentIfNeeded(request);
  
@@ -43144,7 +43159,7 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..90a635c747292a0c220ff00639f4146f
      if (isMainResource)
          request.setHTTPHeaderField(HTTPHeaderName::Accept, CachedResourceRequest::acceptHeaderValueFromType(CachedResource::Type::MainResource, request.url().protocolIsSecure()));
  
-@@ -4009,7 +4069,7 @@ void FrameLoader::loadPostRequest(FrameLoadRequest&& request, const String& refe
+@@ -4009,7 +4076,7 @@ void FrameLoader::loadPostRequest(FrameLoadRequest&& request, const String& refe
      });
  }
  
@@ -43153,7 +43168,7 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..90a635c747292a0c220ff00639f4146f
  {
      ASSERT(m_frame->document());
      String referrer = SecurityPolicy::generateReferrerHeader(m_frame->document()->referrerPolicy(), request.url(), outgoingReferrerURL(), OriginAccessPatternsForWebProcess::singleton());
-@@ -4569,8 +4629,17 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
+@@ -4569,8 +4636,17 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
  #endif
  
      if (auto pendingDispatchNavigateEvent = m_policyDocumentLoader ? m_policyDocumentLoader->triggeringAction().takePendingDispatchNavigateEvent() : NavigationAction::DispatchNavigateEventFunction { }) {
@@ -177853,10 +177868,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..617bbe8921a3f479b5a02468f50d974832ddeab3
+index 0000000000000000000000000000000000000000..5ee81b10c254edabe29d98a39f60a40d5089215b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2080 @@
+@@ -0,0 +1,2099 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -179406,6 +179421,25 @@ index 0000000000000000000000000000000000000000..617bbe8921a3f479b5a02468f50d9748
 +    });
 +}
 +
++void BWebKitContext::SetSiteUserAgent(const char* site, const char* agent)
++{
++#if USE(SUMMIT)
++    if (m_status != B_OK || !site || !*site)
++        return;
++    auto operation = [context = m_context, site = String::fromUTF8(site).isolatedCopy(),
++        agent = String::fromUTF8(agent ? agent : "").isolatedCopy()] {
++        context->setSiteUserAgent(site, agent);
++    };
++    if (RunLoop::isMain())
++        operation();
++    else
++        RunLoop::mainSingleton().dispatch(WTF::move(operation));
++#else
++    UNUSED_PARAM(site);
++    UNUSED_PARAM(agent);
++#endif
++}
++
 +void BWebKitContext::SetFingerprintingScriptHosts(const std::vector<std::string>& sites)
 +{
 +    if (m_status != B_OK)
@@ -179939,10 +179973,10 @@ index 0000000000000000000000000000000000000000..617bbe8921a3f479b5a02468f50d9748
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d3e0a4128146f22778df2c807f1f0eaddab09e8
+index 0000000000000000000000000000000000000000..4ad12c2eb45c5e146f69a32a15abea2bebb491db
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,1151 @@
+@@ -0,0 +1,1157 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -181005,6 +181039,12 @@ index 0000000000000000000000000000000000000000..2d3e0a4128146f22778df2c807f1f0ea
 +    //               is 1: a main-frame navigation to another host is not
 +    //               made in it but handed to the host ("leave").
 +    void SetSitePermission(const char* permission, const char* origin, int32 state);
++    // Summit's per-site user agent (#639): main-frame navigations to site
++    // ("example.com", covering its subdomains) send agent, in the request's
++    // User-Agent header and as navigator.userAgent, and so do the page's
++    // subresources and frames; it wins over the view's SetCustomUserAgent.
++    // An empty or null agent removes the site's entry. Any thread.
++    void SetSiteUserAgent(const char* site, const char* agent);
 +    // Known fingerprinting scripts (#323): sites ("example.com") whose
 +    // scripts, loaded as third parties into a page under fingerprinting
 +    // protection, lose canvas and audio read-back, the screen, speech voices
@@ -259533,10 +259573,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d85799664a95e8bc6e9cc5d4315cb86e28a90196
+index 0000000000000000000000000000000000000000..587a9c4e5de754e3c538b39719530452e320c40f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4479 @@
+@@ -0,0 +1,4492 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -260890,6 +260930,19 @@ index 0000000000000000000000000000000000000000..d85799664a95e8bc6e9cc5d4315cb86e
 +            if (popUps)
 +                policies->setPopUpPolicy(*popUps);
 +        }
++#if USE(SUMMIT)
++        // Summit's per-site user agent (#639): the page's request, its
++        // navigator.userAgent, subresources and frames (FrameLoader::userAgent
++        // prefers it to the view's own agent). Not for WebDriver sessions.
++        if (auto state = m_state.lock(); state && state->context && action->targetFrame() && action->targetFrame()->isMainFrame()
++            && action->request().url().protocolIsInHTTPFamily() && !page.isControlledByAutomation()) {
++            if (auto agent = state->context->siteUserAgentForHost(action->request().url().host().toString()); !agent.isEmpty()) {
++                if (!policies)
++                    policies = page.configuration().defaultWebsitePolicies().copy();
++                policies->setCustomUserAgent(WTF::move(agent));
++            }
++        }
++#endif
 +#if ENABLE(CONTENT_EXTENSIONS)
 +#if USE(SUMMIT)
 +        // The lists a main-frame navigation leaves off: every one when the
@@ -264018,10 +264071,10 @@ index 0000000000000000000000000000000000000000..d85799664a95e8bc6e9cc5d4315cb86e
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bbff284635be6874d27bad0b588628eabfba254f
+index 0000000000000000000000000000000000000000..d23029c1a7206096b6aae404896f1f5c26a82f6b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,768 @@
+@@ -0,0 +1,804 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -264437,6 +264490,42 @@ index 0000000000000000000000000000000000000000..bbff284635be6874d27bad0b588628ea
 +    return value && !*value;
 +}
 +
++#if USE(SUMMIT)
++void WebViewContextHaiku::setSiteUserAgent(const String& site, const String& agent)
++{
++    ASSERT(RunLoop::isMain());
++    if (m_container) {
++        m_extensionOwner->setSiteUserAgent(site, agent);
++        return;
++    }
++    if (site.isEmpty())
++        return;
++    if (agent.isEmpty())
++        m_siteUserAgents.remove(site.convertToASCIILowercase());
++    else
++        m_siteUserAgents.set(site.convertToASCIILowercase(), agent);
++}
++
++String WebViewContextHaiku::siteUserAgentForHost(const String& host) const
++{
++    ASSERT(RunLoop::isMain());
++    if (m_container)
++        return m_extensionOwner->siteUserAgentForHost(host);
++    if (m_siteUserAgents.isEmpty() || host.isEmpty())
++        return { };
++    // example.com covers www.example.com and its other subdomains.
++    String name = host.convertToASCIILowercase();
++    while (true) {
++        if (auto found = m_siteUserAgents.find(name); found != m_siteUserAgents.end())
++            return found->value;
++        auto dot = name.find('.');
++        if (dot == notFound)
++            return { };
++        name = name.substring(dot + 1);
++    }
++}
++#endif
++
 +bool WebViewContextHaiku::fingerprintingProtectionFor(const String& host) const
 +{
 +    ASSERT(RunLoop::isMain());
@@ -264792,10 +264881,10 @@ index 0000000000000000000000000000000000000000..bbff284635be6874d27bad0b588628ea
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2ac6f643c3f2a939720153032cc0809c224e90de
+index 0000000000000000000000000000000000000000..dc7acbf77e52a61273d6db603380aca62aaee8d7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,190 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -264907,6 +264996,13 @@ index 0000000000000000000000000000000000000000..2ac6f643c3f2a939720153032cc0809c
 +    // Whether the user turned Summit's content blocker off for host's site
 +    // ("content-blocker" 0 for the host or a domain it is under, #318).
 +    bool contentBlockerOffFor(const String& host) const;
++#if USE(SUMMIT)
++    // Summit's per-site user agent (#639): the agent a main-frame navigation
++    // to host's site gets (its own entry or a domain it is under), or empty.
++    // An empty agent removes the site's entry. Application thread only.
++    void setSiteUserAgent(const String& site, const String& agent);
++    String siteUserAgentForHost(const String& host) const;
++#endif
 +    // Fingerprinting protection (#322, #323): "fingerprinting" 1 for "*"
 +    // protects every site (0 or no entry: none), and 0 or 1 for a host name
 +    // ("example.com" covers its subdomains) excepts a site or protects it.
@@ -264962,6 +265058,9 @@ index 0000000000000000000000000000000000000000..2ac6f643c3f2a939720153032cc0809c
 +    std::shared_ptr<ContextualIdentitiesHaiku> m_containers;
 +    HashMap<String, HashSet<String>> m_allowedServerCertificates;
 +    HashMap<String, HashMap<String, int32_t>> m_sitePolicies;
++#if USE(SUMMIT)
++    HashMap<String, String> m_siteUserAgents;
++#endif
 +    mutable std::optional<std::array<uint8_t, 32>> m_fingerprintingSecret;
 +    bool m_sendsGlobalPrivacyControl { false };
 +    bool m_isTorHaiku { false };
