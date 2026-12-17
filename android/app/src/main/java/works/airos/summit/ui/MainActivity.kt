@@ -223,8 +223,14 @@ class MainActivity : ComponentActivity() {
     }
     ProcessLifecycleOwner.get().lifecycle.addObserver(appLifecycle)
     setContent {
-      SummitTheme {
-        BrowserScreen(browser, onExit = { moveTaskToBack(true) }, onFullscreen = ::setFullscreen, onPrivateShown = ::setPrivateShown)
+      // The window handles density changes itself (Display size, another screen): measured layouts such as
+      // BrowserScreen's wide/narrow choice kept the old density, one change behind (a phone at 420 dpi showed the
+      // tablet's toolbars after a change from 240 dpi). The screen is made again for the new density; what it shows
+      // lives in Browser.
+      androidx.compose.runtime.key(androidx.compose.ui.platform.LocalDensity.current) {
+        SummitTheme {
+          BrowserScreen(browser, onExit = { moveTaskToBack(true) }, onFullscreen = ::setFullscreen, onPrivateShown = ::setPrivateShown)
+        }
       }
     }
   }
