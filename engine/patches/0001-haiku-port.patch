@@ -6453,10 +6453,10 @@ index 0000000000000000000000000000000000000000..8c108d90e1cc50a099c7a4633fc1baa9
 +using WTF::setProcessBackgroundedHaiku;
 diff --git a/Source/WTF/wtf/haiku/RunLoopHaiku.cpp b/Source/WTF/wtf/haiku/RunLoopHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef7c5d537c4a5023549f152014b498688f1b6182
+index 0000000000000000000000000000000000000000..6ec678a87cec19b3bc1ba6661cc030b45dae2f8c
 --- /dev/null
 +++ b/Source/WTF/wtf/haiku/RunLoopHaiku.cpp
-@@ -0,0 +1,594 @@
+@@ -0,0 +1,632 @@
 +/*
 + * Copyright (C) 2014, 2024 Haiku, Inc
 + *
@@ -6501,13 +6501,47 @@ index 0000000000000000000000000000000000000000..ef7c5d537c4a5023549f152014b49868
 +#include <chrono>
 +#include <condition_variable>
 +#include <cstdio>
++#include <cstdlib>
 +#include <map>
 +#include <memory>
 +#include <mutex>
++#include <string>
 +#include <thread>
++#include <unistd.h>
 +#include <unordered_map>
 +
 +namespace WTF {
++
++// SUMMIT_TIMER_TRACE=SECONDS: every SECONDS (at the next timer that fires) the
++// process writes to stderr which run-loop timers fired since the last report
++// and how often, and how many dispatch wake-ups its loops took: what wakes an
++// idle process (#621). Off by default; the check is one cached flag.
++static double timerTraceInterval()
++{
++    static const double interval = [] {
++        const char* value = std::getenv("SUMMIT_TIMER_TRACE");
++        return value && *value ? std::max(1.0, std::atof(value)) : 0.0;
++    }();
++    return interval;
++}
++
++static void traceTimerFired(const char* name)
++{
++    static std::mutex lock;
++    static std::map<std::string, unsigned> counts;
++    static MonotonicTime since = MonotonicTime::now();
++    std::lock_guard locker(lock);
++    ++counts[name ? name : "(unnamed)"];
++    auto now = MonotonicTime::now();
++    if ((now - since).seconds() < timerTraceInterval())
++        return;
++    std::string line;
++    for (auto& [timer, count] : counts)
++        line += " " + timer + " x" + std::to_string(count);
++    std::fprintf(stderr, "Summit timers: team %d, %.1f s:%s\n", static_cast<int>(getpid()), (now - since).seconds(), line.c_str());
++    counts.clear();
++    since = now;
++}
 +
 +// BMessageRunner registers every timer with the registrar through synchronous
 +// messages, and cancels it the same way. WebKit arms and cancels timers constantly
@@ -6749,6 +6783,8 @@ index 0000000000000000000000000000000000000000..ef7c5d537c4a5023549f152014b49868
 +    void MessageReceived(BMessage* message) override
 +    {
 +        if (message->what == 'loop') {
++            if (timerTraceInterval()) [[unlikely]]
++                traceTimerFired("(dispatch)");
 +            m_runLoop.performWork();
 +            return;
 +        }
@@ -6788,6 +6824,8 @@ index 0000000000000000000000000000000000000000..ef7c5d537c4a5023549f152014b49868
 +            } else
 +                timers.erase(found);
 +        }
++        if (timerTraceInterval()) [[unlikely]]
++            traceTimerFired(timer->description().characters());
 +        timer->fired();
 +    }
 +
@@ -60751,7 +60789,7 @@ index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..ac45a27ae9e7e603043a2cb48e7f3cef
      unsigned m_renderTarget { 0 };
      unsigned m_binding { 0 };
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp b/Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp
-index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e533ec669 100644
+index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73cea4be3906 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp
 +++ b/Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp
 @@ -27,6 +27,24 @@
@@ -60813,7 +60851,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e
      , m_releaseUnusedTexturesTimerInterval(s_releaseUnusedTexturesTimerInterval)
  {
  #if USE(GLIB)
-@@ -68,29 +104,165 @@ BitmapTexturePool::BitmapTexturePool()
+@@ -68,33 +104,172 @@ BitmapTexturePool::BitmapTexturePool()
  #endif
  }
  
@@ -60981,15 +61019,21 @@ index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e
      }
  
      enterLimitExceededModeIfNeeded();
-@@ -128,15 +300,35 @@ void BitmapTexturePool::releaseAllTextures()
+ 
++#if USE(SUMMIT)
++    m_idleReleaseChecksSummit = 0;
++#endif
+     scheduleReleaseUnusedTextures();
+ 
+     selectedEntry->markIsInUse();
+@@ -128,15 +303,46 @@ void BitmapTexturePool::releaseAllTextures()
  void BitmapTexturePool::scheduleReleaseUnusedTextures()
  {
      assertIsHeld(m_lock);
 -    if (m_releaseUnusedTexturesTimer.isActive())
 +    if (m_releaseTimerActive && !m_releaseTimerImmediate)
-         return;
- 
--    m_releaseUnusedTexturesTimer.startOneShot(m_releaseUnusedTexturesTimerInterval);
++        return;
++
 +    // A worker may hold m_lock while the timer fires on the main thread. The
 +    // timer's Haiku RunLoop operations take the main BLooper lock, so doing
 +    // them here from that worker deadlocks against the timer callback waiting
@@ -61003,13 +61047,25 @@ index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e
 +            m_releaseTimerSchedulePending = false;
 +            scheduleReleaseUnusedTextures();
 +        });
-+        return;
+         return;
 +    }
-+
+ 
+-    m_releaseUnusedTexturesTimer.startOneShot(m_releaseUnusedTexturesTimerInterval);
 +    bool immediate = m_releaseTimerImmediate;
 +    m_releaseTimerImmediate = false;
 +    m_releaseTimerActive = true;
-+    m_releaseUnusedTexturesTimer.startOneShot(immediate ? 0_s : m_releaseUnusedTexturesTimerInterval);
++    Seconds interval = m_releaseUnusedTexturesTimerInterval;
++#if USE(SUMMIT)
++    // An idle page keeps its tiles, and the check found nothing to release
++    // twice a second for as long as the page stayed open: one wake-up of its
++    // web process after another (#621). While checks release nothing, each
++    // waits twice as long as the last, up to 8 s; a texture taken from the
++    // pool, or one released, brings back the usual interval. Not while the
++    // pool is over its size limit.
++    if (!m_onLimitExceededMode)
++        interval = std::min(interval * (1u << std::min(m_idleReleaseChecksSummit, 4u)), std::max(interval, 8_s));
++#endif
++    m_releaseUnusedTexturesTimer.startOneShot(immediate ? 0_s : interval);
  }
  
  void BitmapTexturePool::releaseUnusedTexturesTimerFired()
@@ -61019,7 +61075,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e
  
      auto hasTextures = [this] -> bool {
          assertIsHeld(m_lock);
-@@ -150,12 +342,28 @@ void BitmapTexturePool::releaseUnusedTexturesTimerFired()
+@@ -150,12 +356,34 @@ void BitmapTexturePool::releaseUnusedTexturesTimerFired()
      if (!hasTextures())
          return;
  
@@ -61036,11 +61092,17 @@ index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e
 +    });
 +#endif
 +    if (!hasReleasableTextures) {
++#if USE(SUMMIT)
++        m_idleReleaseChecksSummit = std::min(m_idleReleaseChecksSummit + 1, 16u);
++#endif
 +        scheduleReleaseUnusedTextures();
 +        return;
 +    }
 +#endif
 +
++#if USE(SUMMIT)
++    unsigned released = 0;
++#endif
      auto releaseTexturesIfNeeded = [&] {
          assertIsHeld(m_lock);
          if (!m_textures.isEmpty()) {
@@ -61050,7 +61112,25 @@ index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e
              auto matchCount = m_textures.removeAllMatching([this, &minUsedTime](const Entry& entry) {
                  assertIsHeld(m_lock);
                  if (entry.canBeReleased(minUsedTime)) {
-@@ -176,13 +384,29 @@ void BitmapTexturePool::releaseUnusedTexturesTimerFired()
+@@ -167,24 +395,52 @@ void BitmapTexturePool::releaseUnusedTexturesTimerFired()
+ 
+             if (matchCount)
+                 exitLimitExceededModeIfNeeded();
++#if USE(SUMMIT)
++            released += matchCount;
++#endif
+         }
+ 
+         if (!m_imageTextures.isEmpty()) {
++#if USE(SUMMIT)
++            size_t before = m_imageTextures.size();
++#endif
+             m_imageTextures.removeAllMatching([](const BitmapTexture& texture) {
+                 return texture.refCount() == 1;
+             });
++#if USE(SUMMIT)
++            released += before - m_imageTextures.size();
++#endif
          }
      };
  
@@ -61077,11 +61157,16 @@ index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e
          GLContext::ScopedGLContextCurrent scopedCurrent(*context);
          releaseTexturesIfNeeded();
      }
-+#endif
  #endif
++#endif
  
++#if USE(SUMMIT)
++    m_idleReleaseChecksSummit = released ? 0 : std::min(m_idleReleaseChecksSummit + 1, 16u);
++#endif
      if (hasTextures())
-@@ -203,7 +427,7 @@ void BitmapTexturePool::enterLimitExceededModeIfNeeded()
+         scheduleReleaseUnusedTextures();
+ }
+@@ -203,7 +459,7 @@ void BitmapTexturePool::enterLimitExceededModeIfNeeded()
          m_onLimitExceededMode = true;
          m_releaseUnusedSecondsTolerance = s_releaseUnusedSecondsToleranceOnLimitExceeded;
          m_releaseUnusedTexturesTimerInterval = s_releaseUnusedTexturesTimerIntervalOnLimitExceeded;
@@ -61090,7 +61175,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e
      }
  }
  
-@@ -217,7 +441,7 @@ void BitmapTexturePool::exitLimitExceededModeIfNeeded()
+@@ -217,7 +473,7 @@ void BitmapTexturePool::exitLimitExceededModeIfNeeded()
      // exit the limit exceeded mode and set the default values for interval and tolerance again.
      if (m_poolSizeInBytes <= s_poolSizeLimitInBytes) {
          m_onLimitExceededMode = false;
@@ -61100,7 +61185,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..9a7a71eae59cc16a5e856498c773662e
      }
  }
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexturePool.h b/Source/WebCore/platform/graphics/egl/BitmapTexturePool.h
-index c905b73fca0cd33b7fb715d8b67c27aeff0b31a1..86c0ec6683fc55f41a4fde7f55d5d24f16644b5b 100644
+index c905b73fca0cd33b7fb715d8b67c27aeff0b31a1..0e9634e73cccef11d87ca07ff3978c6228c4b9cd 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexturePool.h
 +++ b/Source/WebCore/platform/graphics/egl/BitmapTexturePool.h
 @@ -51,6 +51,17 @@ public:
@@ -61132,7 +61217,7 @@ index c905b73fca0cd33b7fb715d8b67c27aeff0b31a1..86c0ec6683fc55f41a4fde7f55d5d24f
      void scheduleReleaseUnusedTextures();
      void enterLimitExceededModeIfNeeded();
      void exitLimitExceededModeIfNeeded();
-@@ -86,6 +101,9 @@ private:
+@@ -86,8 +101,15 @@ private:
      Vector<Entry> m_textures WTF_GUARDED_BY_LOCK(m_lock);
      Vector<Ref<BitmapTexture>> m_imageTextures WTF_GUARDED_BY_LOCK(m_lock);
      RunLoop::Timer m_releaseUnusedTexturesTimer WTF_GUARDED_BY_LOCK(m_lock);
@@ -61141,7 +61226,13 @@ index c905b73fca0cd33b7fb715d8b67c27aeff0b31a1..86c0ec6683fc55f41a4fde7f55d5d24f
 +    bool m_releaseTimerImmediate WTF_GUARDED_BY_LOCK(m_lock) { false };
      uint64_t m_poolSizeInBytes WTF_GUARDED_BY_LOCK(m_lock) { 0 };
      bool m_onLimitExceededMode WTF_GUARDED_BY_LOCK(m_lock) { false };
++#if USE(SUMMIT)
++    // Checks in a row that released nothing (#621): the next waits longer.
++    unsigned m_idleReleaseChecksSummit WTF_GUARDED_BY_LOCK(m_lock) { 0 };
++#endif
      Seconds m_releaseUnusedSecondsTolerance WTF_GUARDED_BY_LOCK(m_lock);
+     Seconds m_releaseUnusedTexturesTimerInterval WTF_GUARDED_BY_LOCK(m_lock);
+ };
 diff --git a/Source/WebCore/platform/graphics/egl/GLContext.cpp b/Source/WebCore/platform/graphics/egl/GLContext.cpp
 index 040b8687816b2dfd0ea3298bd7b9be0c6fa00b40..d14e6c274e8ddae5f1ce09f37ca401ff1091036d 100644
 --- a/Source/WebCore/platform/graphics/egl/GLContext.cpp
@@ -306070,7 +306161,7 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..bbbd8a8abc035ed67131913b9b027205
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c874bfb08e3 100644
+index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3554ba3ba 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -28,10 +28,14 @@
@@ -306170,7 +306261,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  }
  
  uint64_t LayerTreeHost::surfaceID() const
-@@ -129,20 +188,170 @@ uint64_t LayerTreeHost::surfaceID() const
+@@ -129,21 +188,207 @@ uint64_t LayerTreeHost::surfaceID() const
      return m_compositor->surfaceID();
  }
  
@@ -306209,6 +306300,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  
 +#if PLATFORM(HAIKU)
 +    m_lastScheduleRequestHaiku = MonotonicTime::now();
++    armLivenessHaiku();
 +    static bool traceLayerUpdates = [] {
 +        const char* value = std::getenv("SUMMIT_LAYER_UPDATE_TRACE");
 +        return value && value[0] == '1' && !value[1];
@@ -306235,12 +306327,12 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
 +#if PLATFORM(HAIKU)
 +        checkRenderingStallHaiku();
 +#endif
-+        return;
-+    }
-+
-+    scheduleRenderingUpdateRunLoopObserver();
-+}
-+
+         return;
+     }
+ 
+     scheduleRenderingUpdateRunLoopObserver();
+ }
+ 
 +#if PLATFORM(HAIKU)
 +// A page that still runs but has waited seconds for the composition it asked
 +// for has stopped drawing (typing showed only after a tab switch). Asking for
@@ -306260,8 +306352,8 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
 +    if (waited < 2_s) {
 +        if (!m_stallWatchdogHaiku.isActive())
 +            m_stallWatchdogHaiku.startOneShot(2_s - waited);
-         return;
-     }
++        return;
++    }
 +    if (!m_stallRecoveryStartedAtHaiku)
 +        m_stallRecoveryStartedAtHaiku = now;
 +    if (now - *m_stallRecoveryStartedAtHaiku < 2_s) {
@@ -306276,7 +306368,16 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
 +    m_scheduledWhileWaitingForRenderer = false;
 +    scheduleRenderingUpdateRunLoopObserver();
 +}
- 
++
++void LayerTreeHost::armLivenessHaiku()
++{
++    if (m_livenessFastHaiku)
++        return;
++    m_livenessFastHaiku = true;
++    m_livenessIdleChecksHaiku = 0;
++    m_livenessTimerHaiku.startRepeating(1_s);
++}
++
 +// Once a second: a page in view that something asked to draw but that has had
 +// no rendering update for two seconds has stalled somewhere between WebCore's
 +// refresh timer, this host's update observer and the compositor (typed text
@@ -306287,10 +306388,27 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
 +{
 +    Ref webPage = m_webPage;
 +    RefPtr corePage = webPage->corePage();
-+    if (!corePage || m_isUpdatingRendering || !webPage->isVisible()) {
++    if (!corePage || !webPage->isVisible()) {
++        // A hidden page is not checked: it woke its web process every second
++        // for nothing (#621). Shown again (resume()) or asked to render
++        // (scheduleRenderingUpdate()), it is checked again.
++        m_blockedInViewSinceHaiku = std::nullopt;
++        m_livenessFastHaiku = false;
++        m_livenessTimerHaiku.stop();
++        return;
++    }
++    if (m_isUpdatingRendering) {
 +        m_blockedInViewSinceHaiku = std::nullopt;
 +        return;
 +    }
++    // Nothing asked of a page in view for a few checks: every 10 s until
++    // something is (#621).
++    auto idle = [&] {
++        if (m_livenessFastHaiku && ++m_livenessIdleChecksHaiku >= 5) {
++            m_livenessFastHaiku = false;
++            m_livenessTimerHaiku.startRepeating(10_s);
++        }
++    };
 +    auto now = MonotonicTime::now();
 +    if (m_isSuspended || m_layerTreeStateIsFrozen) {
 +        // A page in view whose rendering stays suspended (or frozen longer
@@ -306303,24 +306421,33 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
 +        // cache (WebPage::suspendForProcessSwap()) is frozen for good and
 +        // still thinks it is in view; it is not the one being shown.
 +        auto freezeReasons = webPage->layerTreeFreezeReasons();
-+        if (freezeReasons.contains(WebPage::LayerTreeFreezeReason::PageSuspended))
++        if (freezeReasons.contains(WebPage::LayerTreeFreezeReason::PageSuspended)) {
++            idle();
 +            return;
++        }
 +        if (blocked >= (m_isSuspended ? 2_s : 10_s) && !std::exchange(m_reportedLivenessStallHaiku, true)) {
 +            std::fprintf(stderr, "Summit page stall: pid=%d in view but rendering %s for %.1f s (freeze reasons %#x); WebCore scheduler: %s\n",
 +                static_cast<int>(getpid()), m_isSuspended ? "suspended" : "frozen", blocked.seconds(), freezeReasons.toRaw(),
 +                makeUTF8CString(describeRenderingUpdateSchedulerHaiku(*corePage)).legacyCStringPointer());
 +        }
++        if (m_reportedLivenessStallHaiku)
++            idle();
 +        return;
 +    }
 +    m_blockedInViewSinceHaiku = std::nullopt;
 +    Seconds sinceUpdate = now - m_lastRenderingUpdateHaiku;
-+    if (sinceUpdate < 2_s)
++    if (sinceUpdate < 2_s) {
++        m_livenessIdleChecksHaiku = 0;
 +        return;
++    }
 +    bool refreshPending = isRenderingUpdateSchedulerPendingHaiku(*corePage);
 +    bool requested = m_lastScheduleRequestHaiku > m_lastRenderingUpdateHaiku;
 +    bool observerScheduled = m_renderingUpdateRunLoopObserver->isScheduled();
-+    if (!refreshPending && !requested && !observerScheduled && !m_isWaitingForRenderer)
++    if (!refreshPending && !requested && !observerScheduled && !m_isWaitingForRenderer) {
++        idle();
 +        return;
++    }
++    armLivenessHaiku();
 +    if (!std::exchange(m_reportedLivenessStallHaiku, true)) {
 +        std::fprintf(stderr, "Summit page stall: pid=%d no rendering update for %.1f s; WebCore scheduler: %s; drawing asked for %s; update observer %s; waiting for the compositor %s\n",
 +            static_cast<int>(getpid()), sinceUpdate.seconds(), makeUTF8CString(describeRenderingUpdateSchedulerHaiku(*corePage)).legacyCStringPointer(),
@@ -306335,13 +306462,14 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
 +        restartRenderingUpdateSchedulerHaiku(*corePage);
 +    if (m_renderingUpdateRunLoopObserver->isScheduled())
 +        m_renderingUpdateRunLoopObserver->invalidate();
-     scheduleRenderingUpdateRunLoopObserver();
- }
++    scheduleRenderingUpdateRunLoopObserver();
++}
 +#endif
- 
++
  void LayerTreeHost::scheduleRenderingUpdateRunLoopObserver()
  {
-@@ -159,14 +368,79 @@ bool LayerTreeHost::canUpdateRendering() const
+     FrameRenderer::scheduleRenderingUpdateRunLoopObserver();
+@@ -159,14 +404,79 @@ bool LayerTreeHost::canUpdateRendering() const
  
  void LayerTreeHost::updateRendering()
  {
@@ -306421,7 +306549,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
      TraceScope traceScope(LayerTreeHostRenderingUpdateStart, LayerTreeHostRenderingUpdateEnd);
  
      m_renderingUpdateID++;
-@@ -175,8 +449,46 @@ void LayerTreeHost::updateRendering()
+@@ -175,8 +485,46 @@ void LayerTreeHost::updateRendering()
  
      Ref page = m_webPage;
      page->updateRendering();
@@ -306468,7 +306596,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  
      if (m_overlayCompositingLayer)
          m_overlayCompositingLayer->flushCompositingState(visibleContentsRect());
-@@ -189,6 +501,32 @@ void LayerTreeHost::updateRendering()
+@@ -189,6 +537,32 @@ void LayerTreeHost::updateRendering()
      flags.add(FinalizeRenderingUpdateFlags::ApplyScrollingTreeLayerPositions);
  #endif
      page->finalizeRenderingUpdate(flags);
@@ -306501,7 +306629,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  
      if (m_pendingResize)
          m_sceneState->setViewportSize(page->size(), page->deviceScaleFactor());
-@@ -205,6 +543,10 @@ void LayerTreeHost::updateRendering()
+@@ -205,6 +579,10 @@ void LayerTreeHost::updateRendering()
  
      bool didChangeSceneState = m_sceneState->flush(m_renderingUpdateID);
      m_tileManager->didFinishRenderingUpdate();
@@ -306512,7 +306640,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
      if (m_compositionRequired || m_pendingResize || m_forceFrameSync || didChangeSceneState)
          requestCompositionForRenderingUpdate();
  
-@@ -223,6 +565,17 @@ void LayerTreeHost::updateRendering()
+@@ -223,6 +601,17 @@ void LayerTreeHost::updateRendering()
          m_sceneState->waitUntilPaintingFinished();
          m_waitUntilPaintingFinished = false;
      }
@@ -306530,7 +306658,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  }
  
  void LayerTreeHost::updateRootLayer()
-@@ -257,6 +610,9 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
+@@ -257,6 +646,9 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
  
  void LayerTreeHost::updateRenderingWithForcedRepaint()
  {
@@ -306540,7 +306668,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
      if (m_webPage->size().isEmpty()) {
          m_pendingForceRepaint = false;
          if (m_forcedRepaintAsyncCallback)
-@@ -307,14 +663,119 @@ void LayerTreeHost::sizeDidChange()
+@@ -307,14 +699,120 @@ void LayerTreeHost::sizeDidChange()
          updateRendering();
  }
  
@@ -306646,6 +306774,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  void LayerTreeHost::resume()
  {
 +#if PLATFORM(HAIKU)
++    armLivenessHaiku();
 +    // Time spent hidden is not time spent waiting.
 +    m_waitingForRendererSinceHaiku = MonotonicTime::now();
 +    m_lastRenderingUpdateHaiku = m_waitingForRendererSinceHaiku;
@@ -306660,7 +306789,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
      m_compositor->resume();
      FrameRenderer::resume();
  }
-@@ -344,11 +805,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
+@@ -344,11 +842,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
          layer.setDamageInGlobalCoordinateSpace(m_damageInGlobalCoordinateSpace);
  
      m_sceneState->addLayer(layer);
@@ -306678,7 +306807,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  }
  
  void LayerTreeHost::notifyCompositionRequired()
-@@ -387,6 +854,18 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
+@@ -387,6 +891,18 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
  #endif
  }
  
@@ -306697,7 +306826,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  RunLoop* LayerTreeHost::compositingRunLoop() const
  {
      return m_compositor->runLoop();
-@@ -420,7 +899,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
+@@ -420,7 +936,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
  {
      auto nativeImageID = nativeImage->uniqueID();
      auto addResult = m_imageBackingStores.ensure(nativeImageID, [&] {
@@ -306709,7 +306838,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
      });
      return addResult.iterator->value;
  }
-@@ -430,14 +913,81 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+@@ -430,14 +950,81 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
      return adoptRef(*new GraphicsLayerCoordinated(layerType, client, CoordinatedPlatformLayer::create(*this)));
  }
  
@@ -306791,7 +306920,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
      Ref webPage = m_webPage;
      if (RefPtr drawingArea = webPage->drawingArea())
          drawingArea->didCompleteRenderingUpdateDisplay();
-@@ -449,9 +999,61 @@ void LayerTreeHost::didRenderFrame()
+@@ -449,9 +1036,61 @@ void LayerTreeHost::didRenderFrame()
  
  void LayerTreeHost::requestCompositionForRenderingUpdate()
  {
@@ -306853,7 +306982,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  
          if (!m_pendingForceRepaint && m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
-@@ -463,8 +1065,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
+@@ -463,8 +1102,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
                  updateRenderingWithForcedRepaint();
              else if (m_forcedRepaintAsyncCallback)
                  m_forcedRepaintAsyncCallback();
@@ -306869,7 +306998,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
  
          WTFEndSignpost(this, DidComposite);
      });
-@@ -607,6 +1215,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+@@ -607,6 +1252,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
@@ -306884,7 +307013,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a0b481a720d444138a4718401cec9c87
      m_compositor->releaseMemory(critical);
  }
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
-index dcbc79c5a984271e0946d30a5420412df4891ae5..390f5cf4c7b7c26d7528f8202ff364259fc75e36 100644
+index dcbc79c5a984271e0946d30a5420412df4891ae5..34d9cb5c9f67914ff36ac6e5538398f34d4c629f 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 @@ -43,6 +43,7 @@
@@ -306941,13 +307070,14 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..390f5cf4c7b7c26d7528f8202ff36425
      WebCore::GraphicsLayer* m_rootCompositingLayer { nullptr };
      WebCore::GraphicsLayer* m_overlayCompositingLayer { nullptr };
      bool m_pendingResize { false };
-@@ -150,6 +169,34 @@ private:
+@@ -150,6 +169,40 @@ private:
      bool m_waitUntilPaintingFinished { false };
      bool m_isWaitingForRenderer { false };
      bool m_scheduledWhileWaitingForRenderer { false };
 +#if PLATFORM(HAIKU)
 +    void checkRenderingStallHaiku();
 +    void checkLivenessHaiku();
++    void armLivenessHaiku();
 +    MonotonicTime m_waitingForRendererSinceHaiku;
 +    std::optional<MonotonicTime> m_stallRecoveryStartedAtHaiku;
 +    RunLoop::Timer m_stallWatchdogHaiku;
@@ -306955,6 +307085,11 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..390f5cf4c7b7c26d7528f8202ff36425
 +    MonotonicTime m_lastRenderingUpdateHaiku;
 +    MonotonicTime m_lastScheduleRequestHaiku;
 +    bool m_reportedLivenessStallHaiku { false };
++    // The liveness check runs every second while the page is in view and
++    // something is asked of it, every 10 s once nothing has been for a few
++    // checks, and not at all while the page is hidden (#621).
++    bool m_livenessFastHaiku { true };
++    unsigned m_livenessIdleChecksHaiku { 0 };
 +    bool m_renderingFrameStartedHaiku { false };
 +    std::optional<MonotonicTime> m_blockedInViewSinceHaiku;
 +    // SUMMIT_UPDATE_WAIT_TRACE=1: when the last rendering update started and
