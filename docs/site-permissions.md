@@ -55,10 +55,12 @@ nothing answered there reaches the profile.
 - **This visit** applies to the site's open tabs: once no tab of the window's
   kind (normal, private, Tor) shows the site (its registrable domain, the top
   site for cross-site cookies), and the answer is more than 10 seconds old,
-  it ends and the site asks again. Tabs report the sites they show every five
-  seconds (`kOpenSites`, now also from private and Tor windows, with a
-  "kind"); `App::EndSitePermissions` runs on each report and on the 5-second
-  forgetting pulse. It is never written to `profile.json`.
+  it ends and the site asks again. Windows report the sites their tabs show
+  about 2 s after anything happens in them (`kOpenSites`, now also from
+  private and Tor windows, with a "kind"; every five seconds until #621);
+  `App::EndSitePermissions` runs on each report and on the forgetting pulse,
+  which runs when the next answer is due to end (`NextVisitEnd()`) and at
+  least once a minute. It is never written to `profile.json`.
 - **For 24 hours / For a week** are saved with their end:
   `"sitePermissions": {"geolocation": {"https://example.com": {"allowed": true,
   "until": 1796600254}}}` (seconds since 1970). A plain `true`/`false` is

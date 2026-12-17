@@ -120,7 +120,9 @@ stuck and restarts it.
   is a full-screen capture (VNC or a screenshot tool) holding app_server, not
   the Aquarium (`BPrivate::get_display_layout()`, which the window thread
   asks for the scale, took 4 to 6 ms with the Aquarium running).
-- **What reports the next one.** Once a second, a page in view that has had
+- **What reports the next one.** Once a second (every 10 s after five checks
+  with nothing asked of the page, and not while it is hidden, since #621), a
+  page in view that has had
   no rendering update for two seconds while something asked for one prints a
   `Summit page stall` line to standard error: whether WebCore's rendering
   update scheduler has a refresh pending and whether its timer is running,

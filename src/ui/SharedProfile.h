@@ -147,7 +147,8 @@ public:
 
     // Each window publishes its tabs under its own key; windows are saved in
     // key order. A window closed while Summit keeps running is removed.
-    void SetWindowSession(uint64 key, const WindowSession& session);
+    // Whether it differs from the window's last one.
+    bool SetWindowSession(uint64 key, const WindowSession& session);
     void RemoveWindowSession(uint64 key);
     // The sessions of the windows closed as the last window closed, while
     // Summit kept running (#148), for its windows to open again; they are
@@ -278,6 +279,11 @@ public:
     // changes meanwhile: writing the profile (history, bookmarks, sessions)
     // and waiting for the disk took up to 100 ms on the window thread.
     void SaveSoon();
+    // As SaveSoon, for changes that may wait up to 5 s for others (a page's
+    // visit, the steps of a zoom). They were written with the windows'
+    // session check every 5 s, which no longer runs while nothing happens
+    // (#621).
+    void SaveLater();
     // Why the last save on the profile's thread failed, or nothing.
     std::string SaveError() const
     {
@@ -326,6 +332,10 @@ private:
     std::thread fSaver;
     std::condition_variable fSaveWanted;
     bool fSaveRequested = false, fStopping = false;
+    // The request is SaveLater()'s: written at fLazyDeadline, or sooner with
+    // a SaveSoon().
+    bool fSaveLazily = false;
+    std::chrono::steady_clock::time_point fLazyDeadline;
     std::string fSaveError;
     std::function<void(bool, const std::vector<std::string>&)> fHistoryRemovedHook;
     std::function<void(bool)> fBookmarkImportHook;

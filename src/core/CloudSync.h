@@ -102,7 +102,9 @@ struct Secrets {
 struct Stores {
     FormHistory* forms = nullptr;
     uint32_t available = 0;
-    // Enqueue a non-blocking pulse on the profile thread (optional).
+    // Enqueue a non-blocking pulse on the profile thread (optional): when
+    // the worker needs the profile or a sign-in link waits, and when an
+    // operation finishes (its owner then asks NextPulseDelay() again).
     std::function<void()> wake;
     // Controls eligibility only for future software registrations.
     std::function<void(bool)> enablePasskeyBackup;

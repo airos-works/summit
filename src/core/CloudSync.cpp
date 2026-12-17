@@ -365,6 +365,8 @@ struct Service::Impl {
                         status.message = message;
                     }
                     ScheduleNext(status.failed);
+                    // The owner's next pulse may now come at another time.
+                    if (stores.wake) stores.wake();
                     return;
                 }
                 step = Step::Idle;
@@ -392,6 +394,9 @@ struct Service::Impl {
                     status.lastSync = account->lastSync;
                 }
                 ScheduleNext(failed);
+                // Finished: owners that sleep until the next sync (#621)
+                // pulse once more to learn when that is.
+                if (stores.wake) stores.wake();
             });
         } catch (...) {
             status.busy = false;

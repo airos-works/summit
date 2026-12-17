@@ -1520,12 +1520,17 @@ std::string Browser::open(WPEDisplay* display)
         std::error_code error;
         auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
         const auto helper = error ? std::filesystem::path("/opt/summit/bin/summit-rclone") : exe.parent_path() / "summit-rclone";
-        fSync = std::make_unique<sync::Service>(fConfigDir, helper,
-            SyncStores(fAutoFill->formHistory(), sProfileID == summit::BrowserProfiles::kDefaultID));
-        fSyncSource = g_timeout_add(500, +[](gpointer browser) -> gboolean {
-            static_cast<Browser*>(browser)->serviceSync();
-            return G_SOURCE_CONTINUE;
-        }, this);
+        auto stores = SyncStores(fAutoFill->formHistory(), sProfileID == summit::BrowserProfiles::kDefaultID);
+        // The worker asks for a pulse when it needs the profile, has a
+        // sign-in link or has finished (from its own thread).
+        stores.wake = [this] {
+            g_idle_add_full(G_PRIORITY_DEFAULT, +[](gpointer browser) -> gboolean {
+                static_cast<Browser*>(browser)->wakeSync();
+                return G_SOURCE_REMOVE;
+            }, this, nullptr);
+        };
+        fSync = std::make_unique<sync::Service>(fConfigDir, helper, std::move(stores));
+        wakeSync();
     }
     // Fraudulent and malicious website warnings (#483).
     fSafeBrowsing = std::make_unique<SafeBrowsing>();
@@ -2374,6 +2379,29 @@ void Browser::serviceSync()
     else if (changes & sync::History) updateFamiliarHosts();
     if (changes & sync::History) fPages->refresh(summit::kHistoryPage);
     if (changes & sync::ReadingList) fPages->refresh(summit::kReadingListPage);
+}
+
+// Serviced at once, then again when the service says (#621): every 500 ms
+// while an operation runs or a save completes, at the next automatic sync,
+// or not until the worker wakes it. It was serviced every 500 ms for as long
+// as Summit ran.
+void Browser::wakeSync()
+{
+    if (fSyncSource)
+        g_source_remove(std::exchange(fSyncSource, 0));
+    serviceSync();
+    if (!fSync || fQuitting)
+        return;
+    const auto delay = fSync->NextPulseDelay();
+    if (!delay)
+        return;
+    const guint milliseconds = delay->count() > 0 ? static_cast<guint>(std::min<int64_t>(delay->count(), 24LL * 3600 * 1000)) : 500;
+    fSyncSource = g_timeout_add(milliseconds, +[](gpointer data) -> gboolean {
+        auto* browser = static_cast<Browser*>(data);
+        browser->fSyncSource = 0;
+        browser->wakeSync();
+        return G_SOURCE_REMOVE;
+    }, this);
 }
 
 void Browser::stopSync()

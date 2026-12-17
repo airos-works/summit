@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 
 namespace summit {
 namespace {
@@ -202,7 +203,13 @@ void VpnService::SetState(VpnState&& next)
 void VpnService::Schedule()
 {
     const VpnState state = State();
-    const bigtime_t interval = fListeners.empty() ? 0 : state.Busy() || (state.running && !state.answered) ? kBusyInterval : kIdleInterval;
+    // The app is asked only while it runs: its start and end come from the
+    // roster (B_SOME_APP_LAUNCHED, B_SOME_APP_QUIT). Without the app, the
+    // check every 3 s woke this thread and the registrar for nothing (#621).
+    if (!fListeners.empty() && !fWatchingRoster)
+        fWatchingRoster = be_roster->StartWatching(BMessenger(this), B_REQUEST_LAUNCHED | B_REQUEST_QUIT) == B_OK;
+    const bigtime_t interval = fListeners.empty() || (!state.running && fWatchingRoster) ? 0
+        : state.Busy() || (state.running && !state.answered) ? kBusyInterval : kIdleInterval;
     if (interval == fPollInterval) return;
     fPollInterval = interval;
     fPoll.reset();
@@ -214,6 +221,10 @@ void VpnService::MessageReceived(BMessage* message)
     switch (message->what) {
     case kPoll: Poll(message->GetBool("countries", false)); break;
     case kTrayState: Answered(*message); break;
+    case B_SOME_APP_LAUNCHED:
+    case B_SOME_APP_QUIT:
+        if (!fListeners.empty() && !strcasecmp(message->GetString("be:signature", ""), kAppSignature)) Poll(false);
+        break;
     case 'vpad': {
         BMessenger listener;
         if (message->FindMessenger("listener", &listener) == B_OK) {

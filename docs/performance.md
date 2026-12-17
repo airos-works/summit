@@ -1,5 +1,112 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 17 December 2026 — An idle Summit wakes the CPU less (#621)
+
+**What is counted.** A wake-up is a thread switched in after it blocked
+(not after it was preempted): each is a timer or message that got the CPU
+out of idle for that thread. On air/OS `tools/bench/wakeups/wakecount.cpp`
+counts them per team and thread from the kernel's system profiler
+scheduling events (what `scheduling_recorder` records) and reads each
+team's CPU time (user + kernel). On Linux `tools/bench/wakeups/wakes.py`
+reads each thread's `voluntary_ctxt_switches` (a thread that blocked on
+its own, which the next wake-up ends) and `utime + stime`. Each case ran
+for 300 s after 150 s of rest. On air/OS the VM ran hrev 3631 with
+llvmpipe, Summit CI 20261217.0529 against the same build with these
+changes. On Linux the latest-linux .deb (0529) ran in a Debian 13
+container under headless cage, against the same packages with the new
+`summit-gnome`. These are VM and container numbers: compare before with
+after, not with hardware. The MCP server was on in the air/OS runs (the
+test opened tabs with it), and in the Linux runs with tabs. Its thread is
+shown on its own line; it is off by default.
+
+### air/OS (VM)
+
+| Wake-ups/s (CPU in 300 s) | Before | After |
+| --- | --- | --- |
+| One window, about:blank: browser | 9.39 (354 ms), 5.39 without MCP | 0.53 (17 ms) |
+| its web process | 7.01 (225 ms) | 0.50 (15 ms) |
+| 20 static pages (21 web processes): browser | 12.25 (525 ms), 8.25 without MCP | 2.89 (84 ms) |
+| the 21 web processes together | 145.8 (3,676 ms) | 10.2 (377 ms) |
+| each hidden page's web process | 7.07 | 0.43-0.46 |
+| network process | 0.50 | 0.52 |
+| every user team of the VM | 216.9 | 66.5 (the idle system alone: about 50) |
+
+Where the browser's wake-ups went:
+
+- **The caret's pulse, 2/s per window.** Each text view asks its window
+  for a pulse twice a second, to blink a caret that only the focused view
+  of the active window shows. The window's pulse now runs only while a
+  text view has the focus in the active window (`UpdatePulse()`), so a
+  focused address field still blinks.
+- **Each window's session check, every 5 s.** The window compared its
+  session with the saved one every 5 s. It is now compared once, about 2 s
+  after any message the window handles (`ScheduleSessionSave()`): the
+  session only changes then. Pointer movement and pulses don't count. What
+  else waited for that check (a visit's history entry, the zoom steps)
+  goes through `SharedProfile::SaveLater()`, written within 5 s.
+- **Each window's memory check, every 5 s.** The application checks once
+  every 5 s for all windows (`BrowserWindow::MemoryIsShort()`); the
+  windows look at their tabs only when it is short.
+- **The forgetting pulse, every 5 s.** It now runs when something is due:
+  a closed site's grace time, the end of a timed or "this visit"
+  permission, private windows' lock or close time without input, the
+  bounce check (every 10 minutes while sites wait) and the name servers'
+  check (every minute).
+- **Sync, every 5 s with the forgetting pulse** (every 500 ms on Linux).
+  It is serviced when its worker asks (`Stores::wake`, now also when an
+  operation finishes), once a second (500 ms on Linux) while it works, and
+  at its next automatic sync, as Windows already did.
+- **The extension installer, once a second.** It polls only while an
+  install or update is pending.
+- **The Proton VPN check, every 3 s.** Without the app running, its start
+  and end come from the roster (`B_SOME_APP_LAUNCHED`/`B_SOME_APP_QUIT`).
+- **The MCP server, 4/s while on.** Its threads waited in 250 ms polls to
+  notice a stop; a pipe wakes them now.
+
+The web processes woke 7 times a second each, visible or hidden, on two
+engine timers that each fire on the "WebKit timers" thread and run on the
+main thread (two wake-ups a firing; `SUMMIT_TIMER_TRACE=SECONDS` prints
+each process's fired timers by name every SECONDS):
+
+- **`BitmapTexturePool`'s release check, twice a second** while the pool
+  holds textures, which an idle page keeps. While checks release nothing,
+  each now waits twice as long as the last, up to 8 s; a texture taken from
+  the pool or released brings back 500 ms. Not while the pool is over its
+  limit. (Linux's web processes showed no such wake-ups: drawn without the
+  GPU in the container.)
+- **`LayerTreeHost`'s liveness check, every second** (the page stall
+  report). It stops while the page is hidden and starts again when it is
+  shown or asked to render; a page in view with nothing asked of it for
+  five checks is checked every 10 s, and every second again as soon as
+  something is.
+
+What is left in the browser: the engine's memory pressure monitor (0.2/s),
+the application's memory check (0.2/s), the window's messages from its
+pages and the IPC threads.
+
+### Linux (container)
+
+| Wake-ups/s (CPU in 300 s) | Before | After |
+| --- | --- | --- |
+| One window, about:blank: `summit-gnome` | 3.32 (150 ms) | 0.42 (90 ms) |
+| 20 static pages, loaded: `summit-gnome` | 6.57 (260 ms), 2.57 without MCP | 0.57 (100 ms) |
+| the 20 web processes together | 0.99 (60 ms) | 0.99 (60 ms) |
+
+The main thread serviced sync every 500 ms (2.1/s). With a blank window the
+content blocker's thread also looked once a second for a first page load,
+to send the tracker hosts it holds back until then; `PageLoadStarted()`
+already woke it, so it now looks again only after 10 s in case that came
+just before it waited (1.32/s with only the sync change).
+
+### Checked
+
+Session restore after a crash: three tabs opened and one navigated 6 s
+before the browser team was killed came back on the next start. Tabs unload
+when memory is low (`SUMMIT_UNLOAD_BELOW_MIB` above what was free): the
+application's check reached the window and its background tabs unloaded.
+An extension package installed through the installer. Host unit tests
+pass.
+
 ## 16 December 2026 — Three SDK profiles compared on the same engine (#280)
 
 The [PGO release](https://github.com/airos-works/summit/releases/tag/pgo-profiles)

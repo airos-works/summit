@@ -97,6 +97,20 @@ void SharedProfile::SaveSoon()
         std::lock_guard lock(fMutex);
         if (fStopping || !fWritable || fRevision == fSavedRevision) return;
         fSaveRequested = true;
+        fSaveLazily = false;
+        if (!fSaver.joinable()) fSaver = std::thread([this] { SaveLoop(); });
+    }
+    fSaveWanted.notify_all();
+}
+
+void SharedProfile::SaveLater()
+{
+    {
+        std::lock_guard lock(fMutex);
+        if (fStopping || !fWritable || fRevision == fSavedRevision || fSaveRequested) return;
+        fSaveRequested = true;
+        fSaveLazily = true;
+        fLazyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         if (!fSaver.joinable()) fSaver = std::thread([this] { SaveLoop(); });
     }
     fSaveWanted.notify_all();
@@ -109,6 +123,11 @@ void SharedProfile::SaveLoop()
     while (true) {
         fSaveWanted.wait(lock, [this] { return fSaveRequested || fStopping; });
         if (fStopping) return;
+        if (fSaveLazily) {
+            fSaveWanted.wait_until(lock, fLazyDeadline, [this] { return fStopping || !fSaveLazily; });
+            if (fStopping) return;
+            fSaveLazily = false;
+        }
         // A page load changes history twice or more within a moment, and a
         // window's session with it: one write takes them all.
         fSaveWanted.wait_for(lock, std::chrono::milliseconds(250), [this] { return fStopping; });
@@ -164,6 +183,7 @@ void SharedProfile::Change(const std::function<uint32(Profile&)>& function, cons
     }
     if (!changes) return;
     if (saveNow) SaveSoon();
+    else SaveLater();
     Announce(changes, sender);
 }
 
@@ -196,11 +216,12 @@ void SharedProfile::SetSiteZoom(const std::string& key, double zoom, bool privat
             auto& zooms = fProfile.siteZoom;
             if (IsDefaultZoom(zoom)) zooms.erase(key);
             else if (zooms.size() < 5000 || zooms.contains(key)) zooms[key] = zoom;
-            // Saved with the next session save: a wheel turns through many steps.
+            // Saved a few seconds later: a wheel turns through many steps.
             ++fRevision;
             fUnsavedOtherChanges = true;
         }
     }
+    if (!privateBrowsing) SaveLater();
     BMessage details;
     details.AddString("zoom_key", key.c_str());
     details.AddBool("private", privateBrowsing);
@@ -477,11 +498,11 @@ void SharedProfile::SetInstalledExtensions(std::map<std::string, InstalledExtens
     Announce(kExtensionsInstalledChanged, BMessenger());
 }
 
-void SharedProfile::SetWindowSession(uint64 key, const WindowSession& session)
+bool SharedProfile::SetWindowSession(uint64 key, const WindowSession& session)
 {
     std::lock_guard lock(fMutex);
     auto found = fSessions.find(key);
-    if (found != fSessions.end() && SameSession(found->second, session)) return;
+    if (found != fSessions.end() && SameSession(found->second, session)) return false;
     // A tab whose title keeps changing (unread counts, a clock, a ticker) had
     // the whole profile, history and all, written every 5 s (#218). Only
     // titles changing waits for the next other change, or a minute.
@@ -489,6 +510,7 @@ void SharedProfile::SetWindowSession(uint64 key, const WindowSession& session)
     fSessions[key] = session;
     ++fRevision;
     if (!titlesOnly) fUnsavedOtherChanges = true;
+    return true;
 }
 
 void SharedProfile::RemoveWindowSession(uint64 key)

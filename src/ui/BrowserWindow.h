@@ -862,6 +862,11 @@ private:
     Tab* LeastRecentlyUsedTab();
     // Unloads the longest-unseen background tab when the system is short of memory.
     void UnloadTabsIfMemoryIsLow();
+public:
+    // The application's check every 5 s, for all windows (#621): whether
+    // memory is low or tight, when its windows are sent kCheckMemory.
+    static bool MemoryIsShort();
+private:
     void UnloadBloatedTabsIfMemoryIsTight(int64 available, int64 total, const std::function<int64(const char*, int64)>& setting);
     void UnloadTabsBeforeMemoryRunsOut(int64 missing, const std::function<int64(const char*, int64)>& setting);
     bigtime_t fLastBloatedTabCheck = 0, fLastCriticalUnload = 0;
@@ -1577,7 +1582,6 @@ private:
     void UpdateKeepScreenAwake();
     void KeepScreenAwake();
     std::unique_ptr<BMessageRunner> fKeepAwakeTimer;
-    std::unique_ptr<BMessageRunner> fMemoryCheck;
 #endif
     void SetBookmarksBarVisible(bool visible);
     std::string HomeAddress() const;
@@ -1786,7 +1790,10 @@ private:
     ToolButton* fReload;
     ProgressLine* fProgress;
     std::unique_ptr<BFilePanel> fOpenPanel;
+    // One shot: the session is saved about 2 s after the window's messages.
     std::unique_ptr<BMessageRunner> fSaveTimer;
+    void ScheduleSessionSave(uint32 what);
+    void UpdatePulse();
 #if SUMMIT_MODERN_WEBKIT
     // Reading List (#156, BrowserWindowReadingList.cpp).
     void ReadingListCommand(const BMessage& message);

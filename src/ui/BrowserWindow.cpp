@@ -1384,13 +1384,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #if SUMMIT_MODERN_WEBKIT
     // The bookmarks to compare the first change with.
     ReportBookmarkChanges();
-    {
-        BMessage check(kCheckMemory);
-        // Every 5 s: on the 16 GB laptop six new tabs of a heavy site took
-        // 4 GB in under 10 s, and a check every 30 s came after the machine
-        // had run out (6 November). A check is one get_system_info().
-        fMemoryCheck = std::make_unique<BMessageRunner>(BMessenger(this), &check, 5000000);
-    }
+    // Memory is checked by the application, once for all windows (#621):
+    // kCheckMemory comes when it is short (MemoryIsShort()).
 #endif
     std::tie(fBookmarksBarVisible, fInterfaceStyle, fVerticalTabs, fVerticalTabsCollapsed) = fShared->Read([](const Profile& profile) {
         return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs, profile.verticalTabsCollapsed);
@@ -2014,8 +2009,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         if (fTabs.empty()) CreateTab("summit:home");
     }
     RefreshBookmarks();
-    BMessage save(kSaveSession);
-    fSaveTimer = std::make_unique<BMessageRunner>(BMessenger(this), &save, 5000000);
+    // Saved again shortly after whatever changes it (ScheduleSessionSave).
     SaveSession();
     BMobileKit::PrepareWindow(this, [this](bool mobile) { SetMobileView(mobile); });
 }
@@ -2780,19 +2774,21 @@ BrowserWindow::Tab* BrowserWindow::LeastRecentlyUsedTab()
     return chosen;
 }
 
-void BrowserWindow::UnloadTabsIfMemoryIsLow()
+static int64 UnloadSetting(const char* name, int64 fallback)
 {
-    // Low: less than a tenth of the memory, and at least 512 MiB, is left.
-    // SUMMIT_UNLOAD_BELOW_MIB and SUMMIT_UNLOAD_AFTER_S change the limit and
-    // how long a tab must have been behind (default five minutes); 0 for
-    // either turns this off. Below half the limit the machine is seconds from
-    // running out: see UnloadTabsBeforeMemoryRunsOut().
-    auto setting = [](const char* name, int64 fallback) {
-        const char* value = std::getenv(name);
-        return value && *value ? std::strtoll(value, nullptr, 10) : fallback;
-    };
+    const char* value = std::getenv(name);
+    return value && *value ? std::strtoll(value, nullptr, 10) : fallback;
+}
+
+// What is left of the memory, and the limits below which tabs are unloaded.
+struct MemoryReading {
+    int64 total = 0, available = 0, below = 0;
+};
+
+static bool ReadMemory(MemoryReading& reading)
+{
     system_info info;
-    if (get_system_info(&info) != B_OK) return;
+    if (get_system_info(&info) != B_OK) return false;
     const int64 total = static_cast<int64>(info.max_pages) * B_PAGE_SIZE;
     // What is left of the RAM: free pages and the file cache's, which the
     // kernel gives up when something needs them. Not info.free_memory: that
@@ -2805,7 +2801,35 @@ void BrowserWindow::UnloadTabsIfMemoryIsLow()
     // page faults failed and web processes and the browser died with 5 GB
     // of RAM free (16 December). info.free_memory is what is left of it.
     const int64 available = std::min(freeRam, std::max<int64>(0, info.free_memory));
-    const int64 below = setting("SUMMIT_UNLOAD_BELOW_MIB", std::max<int64>(512, total / 10 / (1024 * 1024))) * 1024 * 1024;
+    reading.total = total;
+    reading.available = available;
+    reading.below = UnloadSetting("SUMMIT_UNLOAD_BELOW_MIB", std::max<int64>(512, total / 10 / (1024 * 1024))) * 1024 * 1024;
+    return true;
+}
+
+bool BrowserWindow::MemoryIsShort()
+{
+    // Every 5 s: on the 16 GB laptop six new tabs of a heavy site took 4 GB
+    // in under 10 s, and a check every 30 s came after the machine had run
+    // out (6 November). One get_system_info() for the application; the
+    // windows look at their tabs only when this says so.
+    MemoryReading reading;
+    if (!ReadMemory(reading)) return false;
+    const int64 percent = UnloadSetting("SUMMIT_UNLOAD_TIGHT_PERCENT", 25);
+    return reading.available < reading.below || (percent > 0 && reading.available * 100 < reading.total * percent);
+}
+
+void BrowserWindow::UnloadTabsIfMemoryIsLow()
+{
+    // Low: less than a tenth of the memory, and at least 512 MiB, is left.
+    // SUMMIT_UNLOAD_BELOW_MIB and SUMMIT_UNLOAD_AFTER_S change the limit and
+    // how long a tab must have been behind (default five minutes); 0 for
+    // either turns this off. Below half the limit the machine is seconds from
+    // running out: see UnloadTabsBeforeMemoryRunsOut().
+    auto setting = [](const char* name, int64 fallback) { return UnloadSetting(name, fallback); };
+    MemoryReading reading;
+    if (!ReadMemory(reading)) return;
+    const int64 total = reading.total, available = reading.available, below = reading.below;
     const int64 after = setting("SUMMIT_UNLOAD_AFTER_S", 300) * 1000000;
     // Reclaim cached icons even if Preferences disables unloading tabs.
     if (available < below) fFavicons->TrimForLowMemory();
@@ -4515,6 +4539,17 @@ bool BrowserWindow::CycleTabKey(const BMessage& message)
 void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
 {
     summit::StallScope scope("window", message ? message->what : 0);
+    // After the message, however it is handled: the session is saved soon,
+    // and the caret's pulse follows the focus (#621).
+    struct AfterDispatch {
+        BrowserWindow& window;
+        uint32 what;
+        ~AfterDispatch()
+        {
+            window.ScheduleSessionSave(what);
+            window.UpdatePulse();
+        }
+    } afterDispatch { *this, message ? message->what : 0 };
 #if SUMMIT_MODERN_WEBKIT
     if (message && (message->what == B_KEY_DOWN || fTabCycle.Active()) && CycleTabKey(*message)) return;
     // The user clicked or typed: the page's next download is theirs (#436).
@@ -4682,6 +4717,33 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
         }
     }
     BrowserWindowBase::DispatchMessage(message, handler);
+}
+
+// The window's state (its tabs, their addresses, its frame...) changes only
+// while it handles a message. The session was compared with the saved one
+// every 5 s in each window, also while nothing happened; it is now compared
+// once, about 2 s after a message (#621), and an idle window does nothing.
+// Pointer movement, pulses and the check's own message change nothing.
+void BrowserWindow::ScheduleSessionSave(uint32 what)
+{
+    if (fSaveTimer || what == kSaveSession || what == B_MOUSE_MOVED || what == B_PULSE
+#if SUMMIT_MODERN_WEBKIT
+        || what == kCheckMemory || fClosingWindow
+#endif
+        )
+        return;
+    BMessage save(kSaveSession);
+    fSaveTimer = std::make_unique<BMessageRunner>(BMessenger(this), &save, 2000000, 1);
+}
+
+// Every text view asks for the window's pulse, twice a second for as long as
+// the window is open, to blink a caret that only the focused one in the
+// active window shows: two wake-ups a second for each window, also in the
+// background (#621). The pulse runs only while there is a caret to blink.
+void BrowserWindow::UpdatePulse()
+{
+    const bigtime_t wanted = IsActive() && dynamic_cast<BTextView*>(CurrentFocus()) ? 500000 : 0;
+    if (PulseRate() != wanted) SetPulseRate(wanted);
 }
 
 void BrowserWindow::PreloadExtensionAction(const BMessage& message)
@@ -4933,6 +4995,7 @@ void BrowserWindow::ApplyExtensionColors()
 void BrowserWindow::WindowActivated(bool active)
 {
     BrowserWindowBase::WindowActivated(active);
+    UpdatePulse();
 #if SUMMIT_MODERN_WEBKIT
     if (!active && fTabCycle.Active()) { fTabCycle.Cancel(); fStatus->SetText(""); }
     if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
@@ -6817,8 +6880,11 @@ void BrowserWindow::SaveSession()
 #endif
     session.frame[0] = frame.left; session.frame[1] = frame.top;
     session.frame[2] = frame.right; session.frame[3] = frame.bottom;
-    fShared->SetWindowSession(fKey, session);
-    fShared->SaveSoon();
+    // A changed session is written at once (on the profile's thread); what
+    // else changed (visits, zoom) waits a few seconds for more, as it did
+    // for the session check every 5 s.
+    if (fShared->SetWindowSession(fKey, session)) fShared->SaveSoon();
+    else fShared->SaveLater();
     if (const auto error = fShared->SaveError(); !error.empty())
         fStatus->SetText(("Could not save session: " + error).c_str());
 }
@@ -8142,13 +8208,15 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kZoomOut: ChangeZoom(-1); break;
         case kZoomReset: ChangeZoom(0); break;
         case kSaveSession:
+            fSaveTimer.reset();
             SaveSession();
 #if SUMMIT_MODERN_WEBKIT
             ReportOpenSites();
 #endif
 #if SUMMIT_MODERN_WEBKIT
-            // Checked with each session save (every five seconds): pages of a
-            // window whose daemon is gone draw through app_server again.
+            // Checked with each session save (shortly after the window's
+            // messages): pages of a window whose daemon is gone draw through
+            // app_server again.
             if (!fDirectDaemonLostHandled && DirectDaemonLost()) {
                 fDirectDaemonLostHandled = true;
                 std::fprintf(stderr, "Summit: the window's direct daemon is gone; pages draw through app_server\n");

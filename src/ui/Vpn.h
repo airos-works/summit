@@ -79,6 +79,7 @@ private:
     VpnState fState;
     std::vector<BMessenger> fListeners;
     std::unique_ptr<BMessageRunner> fPoll;
+    bool fWatchingRoster = false;
     bigtime_t fPollInterval = 0;
     bigtime_t fCountriesAt = 0;
 };

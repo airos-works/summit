@@ -1092,9 +1092,13 @@ void ContentBlockerService::SendTrackerHosts(std::unique_lock<std::mutex>& lock,
 
 void ContentBlockerService::PageLoadStarted()
 {
-    // The service's thread looks at least every second while hosts wait.
-    if (!fPageLoadStarted.exchange(true))
+    // Without waiting for the lock: if the service's thread has it, it is
+    // working and looks at the flag before it waits again, or (rarely) it is
+    // about to wait and misses this, and looks 10 s later.
+    if (!fPageLoadStarted.exchange(true)) {
+        std::unique_lock lock(fMutex, std::try_to_lock);
         fWake.notify_all();
+    }
 }
 
 bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
@@ -1324,9 +1328,11 @@ void ContentBlockerService::Run()
             if (fStopping) break;
         }
         const int64_t wakeAt = rebuild ? std::min(next, rebuildAt) : next;
-        // PageLoadStarted takes no lock: while hosts wait, look every second.
+        // While hosts wait, PageLoadStarted() wakes this; in case it came
+        // just before the wait, look again after 10 s. (Every second until
+        // #621: a window left on a blank page woke this thread for good.)
         const bool waiting = fTrackerHostsPending && ListsWanted();
-        const int64_t waitFor = waiting ? 1 : std::clamp<int64_t>(wakeAt - Now(), 1, 3600);
+        const int64_t waitFor = std::clamp<int64_t>(wakeAt - Now(), 1, waiting ? 10 : 3600);
         fWake.wait_for(lock, std::chrono::seconds(waitFor), [&] {
             return fStopping || fUpdateRequested || fListsChanged || Now() >= wakeAt || (waiting && fPageLoadStarted.load());
         });

@@ -642,6 +642,19 @@ void SitePermissionService::EndVisits(const std::set<std::string>& openSites, in
     }
 }
 
+int64 SitePermissionService::NextVisitEnd(const std::set<std::string>& openSites, int64 now) const
+{
+    int64 next = 0;
+    for (const auto& [key, visit] : fTemporary) {
+        int64 end = 0;
+        if (visit.until > 0) end = visit.until;
+        else if (!openSites.count(visit.site))
+            end = now + std::max<int64>(0, (visit.given + 10 * 1000000LL - system_time() + 999999) / 1000000);
+        if (end && (!next || end < next)) next = end;
+    }
+    return next;
+}
+
 void SitePermissionService::Cancelled(const BMessage& message)
 {
     const uint64 identifier = message.GetUInt64("identifier", 0);

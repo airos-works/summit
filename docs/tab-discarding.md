@@ -31,9 +31,11 @@ engine's tab registry (`BrowserTabRegistryHaiku::setDiscarded`), which
 command answered with the new view.
 
 - **By itself when memory is low:** every 5 s (30 s until 6 November)
-  each window checks what the RAM has left (free pages and the file cache:
-  `max_pages - used_pages`); below a tenth of the total (and at least 512
-  MiB) it unloads its background tab unseen the longest, if that has been
+  the application checks what the RAM has left (free pages and the file
+  cache: `max_pages - used_pages`; `BrowserWindow::MemoryIsShort()`, once
+  for all windows since #621, each window's own check until then); when it
+  is short each window looks at its tabs: below a tenth of the total (and at
+  least 512 MiB) it unloads its background tab unseen the longest, if that has been
   at least five minutes, one tab a check while memory stays low, and says
   so in the status line. Until #163 this read `system_info.free_memory`,
   which counts the swap file, so with swap on it never fired while the RAM

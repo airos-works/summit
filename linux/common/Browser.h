@@ -1433,6 +1433,7 @@ private:
     std::unique_ptr<sync::Service> fSync;
     guint fSyncSource = 0;
     void serviceSync();
+    void wakeSync();
     void stopSync();
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     std::unique_ptr<Pages> fPages;

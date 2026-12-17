@@ -40,6 +40,9 @@ public:
     // more, and timed ones (private and Tor windows keep those here) whose
     // time is up.
     void EndVisits(const std::set<std::string>& openSites, int64 now);
+    // When EndVisits() next has one to end (seconds since the epoch, as now),
+    // or 0: the forgetting pulse runs then (#621).
+    int64 NextVisitEnd(const std::set<std::string>& openSites, int64 now) const;
     // How long an answer lasts, as the prompt offers it.
     enum Duration : int32 { kThisVisit = 0, kDay = 1, kWeek = 2, kAlways = 3 };
     void MessageReceived(BMessage*) override;
@@ -70,7 +73,7 @@ private:
     // Answers given to the context for a while only (#344): "this visit"
     // (until 0) for the site's tabs, and in private and Tor windows timed
     // ones too. given: when, so that a tab that has not reported its site
-    // yet (windows report every 5 seconds) does not end it at once.
+    // yet (windows report about 2 s after their messages) does not end it at once.
     struct Temporary {
         std::string site;
         int64 until = 0;

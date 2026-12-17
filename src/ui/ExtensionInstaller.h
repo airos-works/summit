@@ -59,8 +59,10 @@ private:
     std::function<void()> fChanged;
     std::shared_ptr<ImportWork> fWork;
     std::thread fThread;
+    // Runs only while something is pending (kBusyPoll).
     std::unique_ptr<BMessageRunner> fTimer;
     bigtime_t fPollInterval = 0;
+    bool fStarted = false;
     void SetPollInterval(bigtime_t interval);
     std::unique_ptr<Draft> fDraft;
     std::string fStatus;

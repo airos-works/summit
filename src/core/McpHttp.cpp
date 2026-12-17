@@ -200,6 +200,14 @@ struct HttpServer::State {
     std::atomic<uint64_t> requests { 0 };
     mutable std::mutex lock;
     std::string lastPeer;
+    // Stop() writes to it: the server's threads wait for their sockets and
+    // this, without waking four times a second to look at running (#621).
+    int stop[2] { -1, -1 };
+    ~State()
+    {
+        for (int fd : stop)
+            if (fd >= 0) close(fd);
+    }
 };
 
 HttpServer::HttpServer(std::shared_ptr<Server> server, HttpOptions options)
@@ -247,14 +255,19 @@ std::string HttpServer::Start()
     if (getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0) fBoundPort = ntohs(address.sin_port);
     auto state = std::make_shared<State>();
     state->listener = fd;
+    if (pipe(state->stop) != 0) {
+        close(fd);
+        return std::strerror(errno);
+    }
+    for (int end : state->stop) fcntl(end, F_SETFD, FD_CLOEXEC);
     state->running = true;
     fState = state;
     std::thread([state, server = fServer, options = fOptions] {
         while (state->running) {
-            pollfd wait { state->listener, POLLIN, 0 };
-            const int ready = poll(&wait, 1, 250);
+            pollfd waits[] { { state->listener, POLLIN, 0 }, { state->stop[0], POLLIN, 0 } };
+            const int ready = poll(waits, 2, -1);
             if (!state->running) break;
-            if (ready <= 0) continue;
+            if (ready <= 0 || !(waits[0].revents & POLLIN)) continue;
             sockaddr_in peer {};
             socklen_t peerLength = sizeof(peer);
             const int connection = accept(state->listener, reinterpret_cast<sockaddr*>(&peer), &peerLength);
@@ -272,11 +285,12 @@ std::string HttpServer::Start()
                     HttpRequest request;
                     int parsed = ParseHttpRequest(buffer, request);
                     while (parsed == 0 && state->running) {
-                        pollfd wait { connection, POLLIN, 0 };
-                        // Short polls notice Stop(); the idle limit is counted in them.
-                        int waited = 0, ready = 0;
-                        while (state->running && (ready = poll(&wait, 1, 250)) == 0 && (waited += 250) < kIdleMilliseconds) { }
-                        if (ready <= 0) { parsed = -1; break; }
+                        pollfd waits[] { { connection, POLLIN, 0 }, { state->stop[0], POLLIN, 0 } };
+                        // Stop() wakes it; an idle connection closes after kIdleMilliseconds.
+                        int ready = 0;
+                        do ready = poll(waits, 2, kIdleMilliseconds);
+                        while (ready < 0 && errno == EINTR);
+                        if (ready <= 0 || !state->running || !(waits[0].revents & (POLLIN | POLLHUP | POLLERR))) { parsed = -1; break; }
                         char chunk[65536];
                         const ssize_t got = recv(connection, chunk, sizeof(chunk), 0);
                         if (got <= 0) { parsed = -1; break; }
@@ -310,6 +324,8 @@ void HttpServer::Stop()
 {
     if (!fState) return;
     fState->running = false;
+    const char stop = 0;
+    if (fState->stop[1] >= 0 && write(fState->stop[1], &stop, 1) < 0) { }
     fState.reset();
 }
 

@@ -399,6 +399,7 @@ public:
             auto helper = std::filesystem::path(executable.Path()).parent_path() / "summit-rclone";
             if (!std::filesystem::exists(helper, error)) helper = resources / "summit-rclone";
             fShared->StartSync(helper, std::move(stores));
+            ScheduleSync();
         }
         // Install the route before any subscription worker can run. No
         // direct fallback, even while Tor is starting or missing (#417).
@@ -1628,12 +1629,27 @@ public:
             UnlockPrivateWindows(message->what == summit::kClosePrivateWindows);
             return;
         }
-        if (message->what == kForgettingPulse || message->what == kSyncPulse) {
-            if (message->what == kForgettingPulse) ForgettingPulse();
+        if (message->what == kForgettingPulse) {
+            fForgettingRunner.reset();
+            fForgettingDue = 0;
+            ForgettingPulse();
+            ScheduleForgetting();
+            return;
+        }
+        if (message->what == kSyncPulse) {
+            fSyncRunner.reset();
             if (!fQuitting && fShared && fShared->Sync()) {
                 if (auto url = fShared->Sync()->TakeAuthorizationURL(); !url.empty()) OpenInNormalWindow(url, true);
                 if (fShared->PulseSync() & summit::sync::Preferences) ApplySyncedPreferences();
+                ScheduleSync();
             }
+            return;
+        }
+        if (message->what == kMemoryCheck) {
+            // One check for the application (#621); the windows look at
+            // their tabs only when memory is short.
+            if (!fQuitting && summit::BrowserWindow::MemoryIsShort())
+                for (const auto& record : fWindows) record.messenger.SendMessage(summit::kCheckMemory);
             return;
         }
         if (message->what == summit::kBounceSeen) {
@@ -1643,6 +1659,7 @@ public:
                 fBounces.Interacted(site, now);
                 fBouncesDirty = true;
             }
+            ScheduleForgetting();
             return;
         }
         if (message->what == summit::kOpenSites) {
@@ -1662,6 +1679,8 @@ public:
             }
             if (kind == 0) UpdateClosedSites();
             EndSitePermissions();
+            // A closed site is forgotten when its grace time is up.
+            ScheduleForgetting();
             return;
         }
         if (message->what == summit::kForgetSite) {
@@ -1981,6 +2000,8 @@ public:
             }
             summit::LinkPrivacyService::Shared().Stop();
             fForgettingRunner.reset();
+            fSyncRunner.reset();
+            fMemoryCheck.reset();
             be_roster->StopWatching(BMessenger(this));
             BWebKitContext::SetExtensionProxyHandler(nullptr);
             BWebKitContext::SetExtensionPrivacyHandler(nullptr);
@@ -2778,7 +2799,7 @@ private:
         GiveNetworkSettings();
         CheckBlockerNotice();
     }
-    static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin';
+    static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin', kMemoryCheck = 'amem';
     // The choices the navigation filter follows (#324, #326).
     void GiveLinkPrivacyChoices()
     {
@@ -3059,8 +3080,11 @@ private:
         const auto text = ReadSmallFile(fProfile / "bounce-sites.json");
         if (!text.empty()) fBounces = summit::forgetting::Bounces::FromJSON(nlohmann::json::parse(text, nullptr, false));
         fBounces.Expire(std::time(nullptr));
-        BMessage pulse(kForgettingPulse);
-        fForgettingRunner = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, 5000000);
+        ScheduleForgetting();
+        // Memory, for all windows (BrowserWindow::MemoryIsShort()): every
+        // 5 s, once for the application rather than once per window (#621).
+        BMessage check(kMemoryCheck);
+        fMemoryCheck = std::make_unique<BMessageRunner>(BMessenger(this), &check, 5000000);
         // The screen saver starting locks private and Tor windows (#430).
         be_roster->StartWatching(BMessenger(this), B_REQUEST_LAUNCHED);
         // What the last quit could not finish (#328).
@@ -3147,6 +3171,58 @@ private:
         fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
             context.RemoveWebsiteDataOfSites(B_WEBKIT_DATA_ALL, sites, BMessenger(this), identifier);
         });
+    }
+    // The forgetting pulse (#328, #326, #344, #430) ran every 5 s. It now
+    // runs when something is due (#621): a closed site's grace time, a timed
+    // permission's end, private windows' lock or close time without input,
+    // the bounce check (every 10 minutes while sites wait) and the name
+    // servers' check (every minute).
+    void ScheduleForgetting()
+    {
+        if (!fShared) return;
+        const int64 now = std::time(nullptr);
+        int64 due = fLastNameServerCheck + 60;
+        if (const int64 closed = fClosedSites.NextDue()) due = std::min(due, closed);
+        if (fBounces.WaitingCount()) due = std::min(due, fLastBounceCheck + 600);
+        const auto [lockMinutes, closeMinutes, permissionsEnd] = fShared->Read([](const summit::Profile& profile) {
+            int64 end = 0;
+            for (const auto& [permission, untils] : profile.sitePermissionUntil)
+                for (const auto& [origin, until] : untils)
+                    if (!end || until < end) end = until;
+            return std::tuple { profile.lockPrivateWindowsMinutes, profile.closePrivateWindowsMinutes, end };
+        });
+        if (permissionsEnd) due = std::min(due, permissionsEnd);
+        // "This visit" answers end 10 s after their site's last tab closes.
+        const std::pair<summit::SitePermissionService*, int> visits[] = {
+            { fSitePermissions.get(), 0 }, { fPrivateSitePermissions.get(), 1 }, { fTorSitePermissions.get(), 2 } };
+        for (const auto& [service, kind] : visits)
+            if (service)
+                if (const int64 end = service->NextVisitEnd(OpenSites(kind), now)) due = std::min(due, end);
+        if (std::any_of(fWindows.begin(), fWindows.end(), [](const auto& record) { return record.privateBrowsing || record.tor; })) {
+            // Looked at again 5 s later at the soonest, as before, while
+            // windows asked to close have not yet.
+            const int64 idle = idle_time() / 1000000;
+            if (closeMinutes > 0) due = std::min(due, now + std::max<int64>(5, int64(closeMinutes) * 60 - idle));
+            if (lockMinutes > 0 && !fPrivateLock.IsValid()) due = std::min(due, now + std::max<int64>(5, int64(lockMinutes) * 60 - idle));
+        }
+        due = std::max(due, now + 1);
+        if (fForgettingRunner && fForgettingDue && fForgettingDue <= due) return;
+        BMessage pulse(kForgettingPulse);
+        fForgettingRunner = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, bigtime_t(due - now) * 1000000, 1);
+        fForgettingDue = due;
+    }
+    // Sync is serviced when its worker asks (Stores::wake, also when it
+    // finishes) or its next automatic sync is due; every second only while
+    // it works. It was serviced every 5 s with the forgetting pulse (#621).
+    void ScheduleSync()
+    {
+        fSyncRunner.reset();
+        if (fQuitting || !fShared || !fShared->Sync()) return;
+        const auto delay = fShared->Sync()->NextPulseDelay();
+        if (!delay) return;
+        const int64 milliseconds = std::min<int64>(delay->count(), 24LL * 3600 * 1000);
+        BMessage pulse(kSyncPulse);
+        fSyncRunner = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, milliseconds > 0 ? milliseconds * 1000 : 1000000, 1);
     }
     void ForgettingPulse()
     {
@@ -3359,7 +3435,8 @@ private:
     std::map<BMessenger, std::set<std::string>> fOpenSites;
     // Private (1) and Tor (2) windows' sites, for their "this visit" permissions (#344).
     std::map<int32, std::map<BMessenger, std::set<std::string>>> fOtherOpenSites;
-    std::unique_ptr<BMessageRunner> fForgettingRunner;
+    std::unique_ptr<BMessageRunner> fForgettingRunner, fSyncRunner, fMemoryCheck;
+    int64 fForgettingDue = 0;
     // Shown while private and Tor windows are locked (#430).
     BMessenger fPrivateLock;
     void LockPrivateWindows()

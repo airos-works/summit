@@ -88,20 +88,30 @@ ExtensionInstaller::~ExtensionInstaller()
 {
     if (fThread.joinable()) fThread.join();
 }
-// Ten times a second while something is pending, else once a second: the
-// installer polled at 10 Hz for the application's whole life (#219).
-static constexpr bigtime_t kBusyPoll = 100000, kIdlePoll = 1000000;
+// Ten times a second while something is pending, and not at all otherwise:
+// the installer polled at 10 Hz for the application's whole life (#219),
+// then once a second (#621). An import's thread and the engine's replies
+// come as messages; the poll is left for their deadlines and for the
+// engine's own preparations.
+static constexpr bigtime_t kBusyPoll = 100000;
 void ExtensionInstaller::Start()
 {
-    BMessage tick(pollImport);
-    fTimer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, kIdlePoll);
-    fPollInterval = kIdlePoll;
+    fStarted = true;
 }
 void ExtensionInstaller::SetPollInterval(bigtime_t interval)
 {
-    if (!fTimer || interval == fPollInterval) return;
+    if (!fStarted || interval == fPollInterval) return;
     fPollInterval = interval;
-    fTimer->SetInterval(interval);
+    if (!interval) {
+        fTimer.reset();
+        return;
+    }
+    BMessage tick(pollImport);
+    fTimer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, interval);
+    if (fTimer->InitCheck() != B_OK) {
+        fTimer.reset();
+        fPollInterval = 0;
+    }
 }
 void ExtensionInstaller::Changed() { if (fChanged) fChanged(); }
 bool ExtensionInstaller::IsBusy() const { return fWork || fDraft || fPending; }
@@ -145,7 +155,7 @@ bool ExtensionInstaller::ImportStoreURL(const std::string& url)
 }
 bool ExtensionInstaller::BeginImport(const std::filesystem::path& source, std::optional<ExtensionStoreItem> store)
 {
-    if (fStopping || IsBusy() || !fTimer || fTimer->InitCheck() != B_OK) return false;
+    if (fStopping || IsBusy() || !fStarted) return false;
     ++fGeneration;
     fCancelled = false;
     fStatus = store ? "Downloading extension from the store…" : "Reading extension package…";
@@ -203,7 +213,7 @@ void ExtensionInstaller::Poll()
     }
     if (fPending && system_time() - fPendingSince > PendingDeadline(fPending)) PendingTimedOut();
     bool pending = HasPendingWork();
-    SetPollInterval(pending ? kBusyPoll : kIdlePoll);
+    SetPollInterval(pending ? kBusyPoll : 0);
     if (pending != fHadWork) { fHadWork = pending; Changed(); }
 }
 void ExtensionInstaller::Await(uint32 operation)
