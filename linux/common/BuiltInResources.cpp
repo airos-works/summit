@@ -4,7 +4,7 @@
 // autofill helper (Passwords.cpp), and local translation (Translation.cpp: the
 // page script, the translator page, Bergamot's worker and the model registry),
 // Certificate Transparency's log list (Browser.cpp), and the sites that ask
-// for an off-the-record visit (OffTheRecord.cpp).
+// for an off-the-record visit (OffTheRecord.cpp), and Kagi's !bangs (Browser.cpp).
 // SUMMIT_RESOURCES is the repository's resources folder (CMakeLists.txt,
 // which also rebuilds this file when one of them changes).
 #include "Protections.h"
@@ -58,6 +58,7 @@ SUMMIT_INCBIN(summit_tr_wasm, "translation/bergamot/bergamot-translator-worker.w
 SUMMIT_INCBIN(summit_ct_logs, "ct/logs.cnf")
 SUMMIT_INCBIN(summit_tls_roots, "ct/roots.pem")
 SUMMIT_INCBIN(summit_request_otr, "request-otr/request-otr.json")
+SUMMIT_INCBIN(summit_bangs, "bangs/bangs.tsv")
 
 namespace summit::desktop {
 
@@ -107,6 +108,7 @@ const std::array kResources {
     SUMMIT_RESOURCE(summit_ct_logs, "ct/logs.cnf"),
     SUMMIT_RESOURCE(summit_tls_roots, "ct/roots.pem"),
     SUMMIT_RESOURCE(summit_request_otr, "request-otr/request-otr.json"),
+    SUMMIT_RESOURCE(summit_bangs, "bangs/bangs.tsv"),
 };
 
 } // namespace

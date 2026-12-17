@@ -90,7 +90,7 @@ SYNC_JNI(jint, syncTick)(JNIEnv*, jclass)
     std::lock_guard lock(gLock);
     if (!gService) return 0;
     const auto changed = gService->Process(gProfile, gProfileWriter, gPath);
-    if (changed & ss::Preferences) SetSearchEngine(gProfile.searchEngine, gProfile.searchEngineFallback);
+    if (changed & ss::Preferences) gProfile.ApplySearchSettings();
     // Keep pumping an in-flight transfer through the final save, even if
     // the activity stopped while the user was waiting.
     return static_cast<jint>(changed) | (gService->GetStatus().busy ? 0x100 : 0) | (Enabled() << 12);

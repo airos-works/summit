@@ -535,6 +535,62 @@ void ShowPreferences(GtkApplication* application)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), search);
 
+    // #624: private windows' own engine (built-in ones), and !bangs.
+    auto* privateEngines = gtk_string_list_new(nullptr);
+    auto* privateIDs = gtk_string_list_new(nullptr);
+    gtk_string_list_append(privateEngines, "Same as above");
+    gtk_string_list_append(privateIDs, "");
+    guint selectedPrivate = 0;
+    for (const auto& engine : summit::SearchEngines()) {
+        if (engine.id.starts_with("extension:"))
+            continue;
+        if (engine.id == profile.privateSearchEngine)
+            selectedPrivate = g_list_model_get_n_items(G_LIST_MODEL(privateIDs));
+        gtk_string_list_append(privateEngines, engine.name.c_str());
+        gtk_string_list_append(privateIDs, engine.id.c_str());
+    }
+    auto* privateSearch = adw_combo_row_new();
+    g_object_set_data_full(G_OBJECT(privateSearch), "search-engine-ids", privateIDs, g_object_unref);
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(privateSearch), "Search engine in private windows");
+    adw_combo_row_set_model(ADW_COMBO_ROW(privateSearch), G_LIST_MODEL(privateEngines));
+    adw_combo_row_set_selected(ADW_COMBO_ROW(privateSearch), selectedPrivate);
+    g_object_unref(privateEngines);
+    g_signal_connect(privateSearch, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        auto* ids = GTK_STRING_LIST(g_object_get_data(G_OBJECT(row), "search-engine-ids"));
+        const char* id = gtk_string_list_get_string(ids, adw_combo_row_get_selected(row));
+        if (!id)
+            return;
+        auto& profile = Browser::shared().profile();
+        profile.privateSearchEngine = id;
+        profile.ApplySearchSettings();
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), privateSearch);
+
+    auto* bangs = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(bangs), "Go straight to sites with !bangs");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(bangs), "Such as !w or !gh. Kagi's list comes with Summit: no search engine sees them.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(bangs), profile.bangs);
+    auto* bangsAI = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(bangsAI), "Include AI answer services, such as !chatgpt");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(bangsAI), profile.bangsAI);
+    gtk_widget_set_sensitive(bangsAI, profile.bangs);
+    g_signal_connect(bangs, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer ai) {
+        auto& profile = Browser::shared().profile();
+        profile.bangs = adw_switch_row_get_active(row);
+        gtk_widget_set_sensitive(GTK_WIDGET(ai), profile.bangs);
+        profile.ApplySearchSettings();
+        Browser::shared().saveSoon();
+    }), bangsAI);
+    g_signal_connect(bangsAI, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        auto& profile = Browser::shared().profile();
+        profile.bangsAI = adw_switch_row_get_active(row);
+        profile.ApplySearchSettings();
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), bangs);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), bangsAI);
+
     auto* autoplay = adw_combo_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(autoplay), "Media that play by themselves");
     const char* autoplayNames[] = { "Allow", "Only without sound", "Block", nullptr };

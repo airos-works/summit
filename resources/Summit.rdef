@@ -118,6 +118,9 @@ resource(1204, "link-privacy-debounce") #'RAWT' import "link-privacy/debounce.js
 // Sites offered an off-the-record visit (#345; resources/request-otr/README.md).
 resource(1401, "request-otr") #'RAWT' import "request-otr/request-otr.json";
 
+// !bangs, Kagi's list (#624; resources/bangs/README.md, tools/bangs.py).
+resource(1501, "bangs") #'RAWT' import "bangs/bangs.tsv";
+
 // HSTS preload list (#407; resources/hsts/README.md, tools/hsts-preload.py).
 resource(1301, "hsts-preload") #'RAWT' import "hsts/preload.bin";
 // Certificate Transparency log list (#408; resources/ct/README.md, tools/ct-log-list.py).

@@ -1,4 +1,5 @@
 #include "Profile.h"
+#include "Bangs.h"
 #include "TimeCompat.h"
 #include "HistoryVisits.h"
 #include "UserAgent.h"
@@ -616,6 +617,13 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             for (const auto& known : SearchEngines())
                 if (id == known.id) profile.searchEngine = id;
         }
+        if (auto engine = j.find("privateSearchEngine"); engine != j.end() && engine->is_string()) {
+            const auto id = engine->get<std::string>();
+            for (const auto& known : SearchEngines())
+                if (!known.id.starts_with("extension:") && id == known.id) profile.privateSearchEngine = id;
+        }
+        profile.bangs = j.value("bangs", true);
+        profile.bangsAI = j.value("bangsAI", true);
         if (auto zoom = j.find("siteZoom"); zoom != j.end()) {
             if (!zoom->is_object() || zoom->size() > 5000) throw std::runtime_error("Invalid site zoom list");
             for (const auto& [site, value] : zoom->items()) {
@@ -1402,6 +1410,7 @@ std::string Profile::Serialize() const
                 return apps;
             }()},
             {"interfaceStyle", interfaceStyle}, {"searchEngine", searchEngine}, {"searchEngineFallback", searchEngineFallback},
+            {"privateSearchEngine", privateSearchEngine}, {"bangs", bangs}, {"bangsAI", bangsAI},
             {"siteZoom", siteZoom}, {"unpinnedExtensions", unpinnedExtensions}, {"extensionActionAreas", extensionActionAreas},
             {"trustedCertificates", trusted}, {"sitePermissions", [&] {
                 json sites = json::object();
@@ -1557,6 +1566,13 @@ bool Profile::SetExtensionActionPinned(const std::string& id, bool pinned)
     else unpinnedExtensions.insert(id);
     extensionActionAreas[id] = pinned ? "navbar" : "menupanel";
     return true;
+}
+
+void Profile::ApplySearchSettings() const
+{
+    SetSearchEngine(searchEngine, searchEngineFallback);
+    SetPrivateSearchEngine(privateSearchEngine);
+    bangs::Configure(bangs, bangsAI);
 }
 
 bool Profile::ChooseSearchEngine(const std::string& id)

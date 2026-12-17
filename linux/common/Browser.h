@@ -516,6 +516,10 @@ public:
     void move(Tab&, size_t index);
     // Goes where the address field's text says: an address, a bookmark keyword or a search.
     void go(const std::string& text, Tab* tab = nullptr);
+    // What Enter does with typed text that is not a bookmark keyword: a
+    // !bang (#624; a bookmark keyword keeps its "!word"), an address, or a
+    // search with this window's engine (private windows may have their own).
+    summit::Address resolve(const std::string& text) const;
     void goResolved(const std::string& url);
     std::vector<OpenTab> suggestibleTabs() const;
     std::vector<SearchEngine> searchChoices(const std::string& text) const;

@@ -283,6 +283,13 @@ struct Profile {
     std::string interfaceStyle = "haiku";
     // The engine that searches text typed in the address field (SearchEngines()).
     std::string searchEngine = "duckduckgo", searchEngineFallback = "duckduckgo";
+    // Private windows' engine (#624): empty for the one above; a built-in one.
+    std::string privateSearchEngine;
+    // !bangs in the address field (#624, Bangs.h), and whether AI answer
+    // services are among them.
+    bool bangs = true, bangsAI = true;
+    // Gives the address field these settings (Address.h, Bangs.h).
+    void ApplySearchSettings() const;
     bool ChooseSearchEngine(const std::string& id);
     bool ForgetExtensionSearchEngine(const std::string& identifier);
     // Preferences › Compatibility: a UserAgentPresets() identifier.

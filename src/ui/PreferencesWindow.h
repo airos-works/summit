@@ -159,6 +159,10 @@ private:
     BTextControl* fHome;
     BStringView* fHint;
     BMenuField* fSearchEngine;
+    // #624: !bangs, AI answer bangs, and private windows' engine.
+    BCheckBox* fBangs;
+    BCheckBox* fBangsAI;
+    BMenuField* fPrivateSearchEngine;
     BCheckBox* fRestoreSession;
     BCheckBox* fRecentTabOrder;
     BCheckBox* fBackgroundNotifications;

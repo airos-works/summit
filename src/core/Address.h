@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9,6 +10,9 @@ struct Address {
     std::string url;
     std::string error;
     bool search = false;
+    // A search: the text it looks for (what was typed, or a bang's site
+    // search). A bang (#624): its site's name.
+    std::string terms = {}, bang = {};
 };
 std::string Trim(std::string_view text);
 std::string PercentEncode(std::string_view text);
@@ -30,8 +34,12 @@ std::vector<SearchEngine> SearchEngines();
 void SetExtensionSearchEngines(std::vector<SearchEngine>);
 void UpdateExtensionSearchEngine(const std::string& identifier, std::optional<SearchEngine>);
 void SetSearchEngine(std::string_view id, std::string_view fallback = "duckduckgo");
+// Private windows' own engine (#624, Orion's): empty for the normal one.
+// Only Summit's built-in engines: extensions' engines are not used there.
+void SetPrivateSearchEngine(std::string_view id);
 SearchEngine CurrentSearchEngine();
-SearchEngine SuggestionSearchEngine(bool torWindow);
+SearchEngine CurrentSearchEngine(bool privateMode);
+SearchEngine SuggestionSearchEngine(bool torWindow, bool privateMode = false);
 // An explicit web link suitable for immediate navigation from the clipboard
 // or a saved pin. Never expand keywords, local paths or search terms here.
 std::string WebActionURL(std::string_view input);
@@ -39,7 +47,12 @@ std::string WebActionURL(std::string_view input);
 std::vector<SearchEngine> SearchChoices(std::string_view text, bool privateMode);
 std::string SearchOnce(std::string_view id, std::string_view text, bool privateMode);
 std::string SearchURL(std::string_view text);
-Address ResolveAddress(std::string_view input);
+std::string SearchURL(std::string_view text, bool privateMode);
+// What Enter in the address field does with the text. A "!bang" (#624,
+// Bangs.h) goes to its site; `keyword` says whether a bookmark keyword owns
+// a "!word" (it then stays the keyword's: bookmark keywords and search
+// engines' keywords come first).
+Address ResolveAddress(std::string_view input, const std::function<bool(std::string_view)>& keyword = {});
 // An address another app gave (Android's VIEW, SEND and WEB_SEARCH intents,
 // #478): only http and https addresses are opened. Anything else (file:,
 // extension pages, summit: pages, local paths, other schemes) is searched

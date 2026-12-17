@@ -9,7 +9,7 @@ file(STRINGS ${CMAKE_SOURCE_DIR}/vendor/cld2/sources.list SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
 add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/core/SyncVault.cpp src/core/SyncRecords.cpp src/core/SyncTransport.cpp src/core/SyncPanel.cpp src/core/CloudSync.cpp
-    src/core/Address.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
+    src/core/Address.cpp src/core/Bangs.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionUpdateCheck.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
@@ -164,6 +164,9 @@ add_test(NAME summit_password_health COMMAND summit_password_health_tests)
 add_executable(summit_request_otr_tests tests/RequestOtrTests.cpp)
 target_link_libraries(summit_request_otr_tests PRIVATE summit_core)
 add_test(NAME summit_request_otr COMMAND summit_request_otr_tests ${CMAKE_SOURCE_DIR}/resources/request-otr)
+add_executable(summit_bangs_tests tests/BangsTests.cpp)
+target_link_libraries(summit_bangs_tests PRIVATE summit_core)
+add_test(NAME summit_bangs COMMAND summit_bangs_tests ${CMAKE_SOURCE_DIR}/resources/bangs)
 add_executable(summit_tor_tests tests/TorTests.cpp)
 target_link_libraries(summit_tor_tests PRIVATE summit_core)
 add_test(NAME summit_tor COMMAND summit_tor_tests)

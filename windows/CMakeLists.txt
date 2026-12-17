@@ -11,7 +11,7 @@ set(core "${root}/src/core")
 set(sources CloudSync SyncPanel SyncRecords SyncTransport SyncVault SavedDetails LocalSignIns AutoFill FormHistory ExtensionPrivacy
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
-    Address BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText
+    Address Bangs BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText
     Favicon HistoryVisits InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     ReadingList ReleaseSignature Suggest Tor UpdateCheck UserAgent Zoom)
 list(TRANSFORM sources PREPEND "${core}/")

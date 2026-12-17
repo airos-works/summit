@@ -51,6 +51,7 @@
 #include "ui/Profiles.h"
 #include "ui/TorService.h"
 #include "core/Tor.h"
+#include "core/Bangs.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/LinkPrivacy.h"
 #include "core/ExtensionPackage.h"
@@ -569,7 +570,18 @@ public:
         if (fWebKitContext->SetContainerListener(BMessenger(this)) == B_OK)
             summit::Containers::Shared().Sync(fWebKitContext);
 #endif
-        fShared->Read([](const summit::Profile& profile) { summit::SetSearchEngine(profile.searchEngine, profile.searchEngineFallback); });
+        fShared->Read([](const summit::Profile& profile) { profile.ApplySearchSettings(); });
+        // !bangs (#624): Kagi's list, read from the executable's resources
+        // the first time a bang is typed.
+        summit::bangs::SetListLoader([] {
+            app_info info;
+            if (be_app->GetAppInfo(&info) != B_OK) return std::string();
+            BFile executable(&info.ref, B_READ_ONLY);
+            BResources resources(&executable);
+            size_t size = 0;
+            const auto* bytes = static_cast<const char*>(resources.LoadResource('RAWT', "bangs", &size));
+            return bytes && size ? std::string(bytes, size) : std::string();
+        });
 #if SUMMIT_MODERN_WEBKIT
         fAwaitingStartupPage = fPermissionPrompts && fURLs.empty() && fPendingWebApps.empty()
             && fAutomation.empty() && !fRestoreAfterUpdate && !fNewWindowRequested
@@ -1341,6 +1353,15 @@ public:
                     changed = true;
                 }
                 if (hasEngine && profile.ChooseSearchEngine(engine)) changed = true;
+                // #624: !bangs and private windows' engine.
+                if (bool bangs = true; message->FindBool("bangs", &bangs) == B_OK && profile.bangs != bangs) { profile.bangs = bangs; changed = true; }
+                if (bool ai = true; message->FindBool("bangs_ai", &ai) == B_OK && profile.bangsAI != ai) { profile.bangsAI = ai; changed = true; }
+                if (const char* id = nullptr; message->FindString("private_search_engine", &id) == B_OK && id && profile.privateSearchEngine != id
+                    && std::strlen(id) < 64) {
+                    profile.privateSearchEngine = id;
+                    changed = true;
+                }
+                if (changed) profile.ApplySearchSettings();
                 return changed ? summit::SharedProfile::kSettingsChanged : 0;
             });
 #if SUMMIT_MODERN_WEBKIT
@@ -2787,7 +2808,7 @@ private:
     void ApplySyncedPreferences()
     {
         const auto autoplay = fShared->Read([](const summit::Profile& profile) {
-            summit::SetSearchEngine(profile.searchEngine, profile.searchEngineFallback);
+            profile.ApplySearchSettings();
             return AutoplayValue(profile.autoplay);
         });
         for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
@@ -4079,6 +4100,9 @@ private:
             state.AddBool("background_notifications", profile.backgroundNotifications);
             state.AddString("interface_style", profile.interfaceStyle.c_str());
             state.AddString("search_engine", profile.searchEngine.c_str());
+            state.AddString("private_search_engine", profile.privateSearchEngine.c_str());
+            state.AddBool("bangs", profile.bangs);
+            state.AddBool("bangs_ai", profile.bangsAI);
             state.AddInt32("history_count", static_cast<int32>(profile.history.size()));
             state.AddInt32("trusted_certificates", static_cast<int32>(profile.trustedCertificates.size()));
             state.AddBool("mcp_enabled", profile.mcpEnabled);

@@ -8,6 +8,7 @@
 #include "core/BookmarkQueries.h"
 #include "core/CertificateRevocations.h"
 #include "core/Address.h"
+#include "core/Bangs.h"
 #include "core/ContentBlockerService.h"
 #include "core/LoadError.h"
 #include "core/PrivacyTest.h"
@@ -1235,6 +1236,16 @@ bool Window::endCycle(bool cancel)
     return true;
 }
 
+summit::Address Window::resolve(const std::string& text) const
+{
+    auto address = summit::ResolveAddress(text, [this](std::string_view word) {
+        return fBrowser->fProfile.bookmarks.ResolveKeyword(word).has_value();
+    });
+    if (address.search && fPrivate && !fTor)
+        address.url = summit::SearchURL(address.terms.empty() ? summit::Trim(text) : address.terms, true);
+    return address;
+}
+
 void Window::go(const std::string& text, Tab* target)
 {
     std::string trimmed = summit::Trim(text);
@@ -1246,7 +1257,7 @@ void Window::go(const std::string& text, Tab* target)
     else if (auto tor = fTor ? Browser::torAddress(trimmed) : std::nullopt)
         url = *tor; // an onion site, or DuckDuckGo's onion service
     else
-        url = summit::ResolveAddress(trimmed).url;
+        url = resolve(trimmed).url;
     if (url.empty())
         return;
     Tab& tab = target ? *target : (fSelected ? *fSelected : newTab(url));
@@ -1426,7 +1437,9 @@ std::string Browser::open(WPEDisplay* display)
     fProfile = std::move(load.profile);
     fFamiliarHosts = fProfile.FamiliarHosts();
     fProfileWritable = load.writable;
-    summit::SetSearchEngine(fProfile.searchEngine, fProfile.searchEngineFallback);
+    fProfile.ApplySearchSettings();
+    // !bangs (#624): Kagi's list, built in, indexed when first typed.
+    summit::bangs::SetListLoader([] { return std::string(summit::desktop::BuiltInResource("bangs/bangs.tsv")); });
     applyMediaAids(true);
     loadOffTheRecordSites();
     watchPrivateLock();
@@ -2371,7 +2384,7 @@ void Browser::serviceSync()
     }
     const auto changes = fSync->Process(fProfile, fWriter, fProfilePath);
     if (changes & sync::Preferences) {
-        summit::SetSearchEngine(fProfile.searchEngine, fProfile.searchEngineFallback);
+        fProfile.ApplySearchSettings();
         applySettings();
         applyCrossSiteCookies();
     }
@@ -2687,7 +2700,8 @@ std::optional<std::string> Browser::torAddress(const std::string& text)
         return onion;
     auto resolved = summit::ResolveAddress(text);
     if (resolved.search) {
-        g_autofree char* escaped = g_uri_escape_string(text.c_str(), nullptr, FALSE);
+        // A !bang's site search (#624) looks for its own terms.
+        g_autofree char* escaped = g_uri_escape_string((resolved.terms.empty() ? text : resolved.terms).c_str(), nullptr, FALSE);
         return std::string(summit::tor::kTorSearchPrefix) + escaped;
     }
     return std::nullopt;

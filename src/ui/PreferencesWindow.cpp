@@ -70,6 +70,7 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     searchChosen = 'psrc', userAgentChosen = 'puac', clearHistory = 'pchi', clearHistoryConfirmed = 'pchc', clearCache = 'pcca',
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
+    bangsToggled = 'pbng', bangsAIToggled = 'pbai', privateSearchChosen = 'ppsx',
     recentTabOrderToggled = 'prto', restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
     mcpCopy = 'pmcc', mcpNewToken = 'pmnt', mcpNewTokenConfirmed = 'pmnc', checkForUpdatesToggled = 'pupd',
     siteBlock = 'pssb', siteRemove = 'pssr', siteDurationChosen = 'pssd', protocolSelected = 'ppse', protocolRemove = 'pprm',
@@ -120,6 +121,25 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fSearchEngine = new BMenuField("search-engine", "Search engine:", engines);
     auto* searchHint = new BStringView("search-hint", "Used for text typed in the address field that is not an address.");
     searchHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
+    // Private windows' own engine (#624): built-in engines only.
+    auto* privateEngines = new BPopUpMenu("private-search-engines");
+    auto addPrivateEngine = [&](const char* label, const std::string& id) {
+        auto* message = new BMessage(privateSearchChosen);
+        message->AddString("private_search_engine", id.c_str());
+        privateEngines->AddItem(new BMenuItem(label, message));
+    };
+    addPrivateEngine("Same as above", "");
+    for (const auto& engine : SearchEngines())
+        if (!engine.id.starts_with("extension:")) addPrivateEngine(engine.name.c_str(), engine.id);
+    privateEngines->ItemAt(0)->SetMarked(true);
+    fPrivateSearchEngine = new BMenuField("private-search-engine", "Private windows:", privateEngines);
+    // !bangs (#624): "!w summit" goes straight to Wikipedia.
+    fBangs = new BCheckBox("bangs", "Go straight to sites with !bangs, such as !w or !gh", new BMessage(bangsToggled));
+    fBangs->SetValue(B_CONTROL_ON);
+    fBangsAI = new BCheckBox("bangs-ai", "Include AI answer services, such as !chatgpt", new BMessage(bangsAIToggled));
+    fBangsAI->SetValue(B_CONTROL_ON);
+    auto* bangsHint = new BStringView("bangs-hint", "Kagi's list of bangs comes with Summit: no search engine sees them.");
+    bangsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fRestoreSession = new BCheckBox("restore-session", "Reopen the windows and tabs from last time when Summit starts",
         new BMessage(restoreSessionToggled));
     fRestoreSession->SetValue(state.restoreSession ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -259,6 +279,15 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .AddGlue()
             .End()
             .Add(searchHint)
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(fPrivateSearchEngine)
+                .AddGlue()
+            .End()
+            .Add(fBangs)
+            .AddGroup(B_VERTICAL, 0).SetInsets(20, 0, 0, 0)
+                .Add(fBangsAI)
+            .End()
+            .Add(bangsHint)
             .AddStrut(4)
             .Add(fRestoreSession)
             .Add(fRecentTabOrder)
@@ -1090,6 +1119,21 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&changed);
             break;
         }
+        case bangsToggled:
+        case bangsAIToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("bangs", fBangs->Value() == B_CONTROL_ON);
+            changed.AddBool("bangs_ai", fBangsAI->Value() == B_CONTROL_ON);
+            fBangsAI->SetEnabled(fBangs->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
+        case privateSearchChosen: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddString("private_search_engine", message->GetString("private_search_engine", ""));
+            fOwner.SendMessage(&changed);
+            break;
+        }
         case searchChosen: {
             BMessage changed(kPreferencesChanged);
             changed.AddString("search_engine", message->GetString("search_engine", "duckduckgo"));
@@ -1279,6 +1323,14 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             const char* style = nullptr;
             if (message->FindString("interface_style", &style) == B_OK && style)
                 (std::string(style) == "safari" ? fSafariStyle : fHaikuStyle)->SetValue(B_CONTROL_ON);
+            if (bool bangs = true; message->FindBool("bangs", &bangs) == B_OK) {
+                fBangs->SetValue(bangs ? B_CONTROL_ON : B_CONTROL_OFF);
+                fBangsAI->SetEnabled(bangs);
+            }
+            if (bool ai = true; message->FindBool("bangs_ai", &ai) == B_OK) fBangsAI->SetValue(ai ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (const char* id = nullptr; message->FindString("private_search_engine", &id) == B_OK && id)
+                for (int32 i = 0; auto* item = fPrivateSearchEngine->Menu()->ItemAt(i); ++i)
+                    item->SetMarked(item->Message() && std::string(item->Message()->GetString("private_search_engine", "")) == id);
             const char* engine = nullptr;
             if (message->FindString("search_engine", &engine) == B_OK && engine)
                 for (int32 i = 0; auto* item = fSearchEngine->Menu()->ItemAt(i); ++i)

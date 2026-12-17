@@ -290,6 +290,46 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     browsingForm->addRow(QStringLiteral("Search engine:"), search);
+    // #624: private windows' own engine (built-in ones), and !bangs.
+    auto* privateSearch = new QComboBox(browsing);
+    privateSearch->addItem(QStringLiteral("Same as above"), QString());
+    for (auto& engine : summit::SearchEngines()) {
+        if (engine.id.starts_with("extension:"))
+            continue;
+        privateSearch->addItem(QString::fromStdString(engine.name), QString::fromStdString(engine.id));
+        if (engine.id == profile.privateSearchEngine)
+            privateSearch->setCurrentIndex(privateSearch->count() - 1);
+    }
+    QObject::connect(privateSearch, &QComboBox::currentIndexChanged, dialog, [privateSearch](int index) {
+        if (index < 0)
+            return;
+        auto& profile = Browser::shared().profile();
+        profile.privateSearchEngine = privateSearch->itemData(index).toString().toStdString();
+        profile.ApplySearchSettings();
+        Browser::shared().saveSoon();
+    });
+    browsingForm->addRow(QStringLiteral("Private windows:"), privateSearch);
+    auto* bangs = new QCheckBox(QStringLiteral("Go straight to sites with !bangs, such as !w or !gh"), browsing);
+    bangs->setChecked(profile.bangs);
+    bangs->setToolTip(QStringLiteral("Kagi's list of bangs comes with Summit: no search engine sees them."));
+    auto* bangsAI = new QCheckBox(QStringLiteral("Include AI answer services, such as !chatgpt"), browsing);
+    bangsAI->setChecked(profile.bangsAI);
+    bangsAI->setEnabled(profile.bangs);
+    QObject::connect(bangs, &QCheckBox::toggled, dialog, [bangsAI](bool on) {
+        auto& profile = Browser::shared().profile();
+        profile.bangs = on;
+        bangsAI->setEnabled(on);
+        profile.ApplySearchSettings();
+        Browser::shared().saveSoon();
+    });
+    QObject::connect(bangsAI, &QCheckBox::toggled, dialog, [](bool on) {
+        auto& profile = Browser::shared().profile();
+        profile.bangsAI = on;
+        profile.ApplySearchSettings();
+        Browser::shared().saveSoon();
+    });
+    browsingForm->addRow(QString(), bangs);
+    browsingForm->addRow(QString(), bangsAI);
     auto* autoplay = new QComboBox(browsing);
     autoplay->addItems({ QStringLiteral("Allow"), QStringLiteral("Only without sound"), QStringLiteral("Block") });
     autoplay->setCurrentIndex(profile.autoplay == "allow" ? 0 : profile.autoplay == "block" ? 2 : 1);

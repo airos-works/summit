@@ -107,6 +107,7 @@
 #include "core/BookmarkQueries.h"
 #include "CertificateInfoWindow.h"
 #include "ReaderMode.h"
+#include "core/Bangs.h"
 #include "PageTranslation.h"
 #include "FeedService.h"
 #include "TranslateWindow.h"
@@ -2392,11 +2393,13 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     if (count >= 512) { fail("The session has reached its 512-tab limit."); return; }
 #if SUMMIT_MODERN_WEBKIT
     // The engine loads a page another page opened; its address is only shown.
-    const auto address = newPage ? Address { input, "", false } : ResolveAddress(input);
+    auto address = newPage ? Address { input, "", false } : ResolveAddress(input);
 #else
-    const auto address = ResolveAddress(input);
+    auto address = ResolveAddress(input);
 #endif
     if (!address.error.empty()) { fail(address.error); return; }
+    // Private windows may search with an engine of their own (#624).
+    if (fPrivate && !fTor && address.search) address.url = SearchURL(address.terms, true);
     if (IsExternalScheme(URLScheme(address.url))) {
 #if SUMMIT_MODERN_WEBKIT
         if (newPage || command) { fail("Open external links from the page or address field."); return; }
@@ -3522,12 +3525,15 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
         else ShowError("Save this smart folder in Bookmarks before opening it.");
         return;
     }
-    auto address = keyword ? Address{keyword->url, keyword->error, false} : ResolveAddress(text);
+    auto address = keyword ? Address{keyword->url, keyword->error, false} : ResolveAddress(text, BookmarkKeywordOwns());
     if (!address.error.empty()) { ShowError(address.error); return; }
 #if SUMMIT_MODERN_WEBKIT
     // Tor windows search DuckDuckGo's onion service (#330).
-    if (fTor && address.search) address.url = TorSearchURL(text);
+    if (fTor && address.search) address.url = TorSearchURL(address.terms.empty() ? text : address.terms);
+    else
 #endif
+    // Private windows may search with an engine of their own (#624).
+    if (fPrivate && address.search) address.url = SearchURL(address.terms.empty() ? Trim(text) : address.terms, true);
     if (keyword && IsBookmarkletURL(address.url)) { RunBookmarklet(address.url); return; }
     if (IsExternalScheme(URLScheme(address.url))) {
         if (auto* tab = ActiveTab()) fProtocolHandlers->Open(address.url, tab->id, tab->url);
@@ -3651,6 +3657,14 @@ void BrowserWindow::AddressModified()
     ShowSuggestions(text, forward);
 }
 
+std::function<bool(std::string_view)> BrowserWindow::BookmarkKeywordOwns() const
+{
+    // A "!word" a bookmark keyword has is the keyword's, not a bang (#624).
+    return [this](std::string_view word) {
+        return fShared->Read([&](const Profile& profile) { return profile.bookmarks.ResolveKeyword(word).has_value(); });
+    };
+}
+
 std::vector<OpenTab> BrowserWindow::SuggestibleTabs()
 {
     std::vector<OpenTab> tabs;
@@ -3728,11 +3742,11 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
     }
     std::vector<SuggestionRow> rows;
     // The first row is what Enter does with the text as it stands.
-    const auto address = ResolveAddress(typed);
+    const auto address = ResolveAddress(typed, BookmarkKeywordOwns());
     SuggestionRow search;
     search.kind = SuggestionRow::Kind::Search;
     search.title = Trim(typed);
-    const auto provider = SuggestionSearchEngine(fTor);
+    const auto provider = SuggestionSearchEngine(fTor, fPrivate);
     search.detail = std::string("Search with ") + provider.name;
     search.url = provider.URL(typed);
     search.fill = typed;
@@ -3745,6 +3759,16 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         row.url = typed;
         row.fill = typed;
         rows.push_back(std::move(row));
+    } else if (!address.bang.empty()) {
+        // A !bang (#624): where it goes, without a search engine.
+        SuggestionRow bang;
+        bang.kind = SuggestionRow::Kind::Search;
+        bang.title = address.bang;
+        bang.detail = address.search ? "Search with " + provider.name + " · " + address.terms
+            : "Bang · " + ShortAddress(address.url);
+        bang.url = typed;
+        bang.fill = typed;
+        rows.push_back(std::move(bang));
     } else if (!fAutofill.Empty()) {
         SuggestionRow visit;
         visit.kind = SuggestionRow::Kind::Visit;
@@ -3765,6 +3789,17 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         rows.push_back(search);
     }
     const std::string first = rows.empty() ? std::string() : rows.front().url;
+    // A bang being typed ("!g"): the shortest that match, with their sites.
+    if (!keyword)
+        for (const auto& match : bangs::Suggest(typed, 8)) {
+            if (match.fill == Trim(typed)) continue;
+            SuggestionRow row;
+            row.kind = SuggestionRow::Kind::Search;
+            row.title = "!" + match.trigger;
+            row.detail = match.name + " · " + match.host;
+            row.url = row.fill = match.fill;
+            rows.push_back(std::move(row));
+        }
     for (const auto& page : matches.pages) {
         if ((!page.tabID && page.url == first) || rows.size() >= 8) continue;
         SuggestionRow row;

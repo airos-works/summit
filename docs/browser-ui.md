@@ -106,6 +106,10 @@ working like Firefox's address bar:
   input keeps its usual behaviour.
 - For a single query, choose another provider under **Search with**. The
   next search uses your usual engine. Tor windows keep their onion search.
+- Type a **!bang** (`!w summit`, `summit !gh`): the site's own search opens
+  without a search engine in between, from Kagi's list that ships with
+  Summit. See `docs/bangs.md` (#624), which also describes the private
+  windows' search engine.
 - Choose **Paste and Go** from the address field menu. On Android, long
   press the address. An explicit HTTP or HTTPS link opens in the current
   tab. Ordinary words stay in the field until you submit them.

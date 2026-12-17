@@ -7,6 +7,7 @@
 #include "WebViewWidget.h"
 #include "core/BookmarkQueries.h"
 #include "core/Address.h"
+#include "core/Bangs.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
@@ -2846,12 +2847,21 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
         m_suggestions->addItem(item);
         return item;
     };
-    const auto provider = summit::SuggestionSearchEngine(m_model->isTor());
-    addItem(trimmed, QStringLiteral("Search %1").arg(qt(provider.name)), qt(provider.URL(trimmed.toStdString())), "edit-find");
+    const auto provider = summit::SuggestionSearchEngine(m_model->isTor(), m_model->isPrivate());
     auto& profile = browser().profile();
-    auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), trimmed.toStdString(), std::time(nullptr), 8, complete && trimmed == text);
     const auto query = trimmed.toStdString();
-    if (!profile.bookmarks.ResolveKeyword(query))
+    const bool keyword = profile.bookmarks.ResolveKeyword(query).has_value();
+    // A !bang (#624): where it goes, first; and bangs being typed.
+    if (const auto resolved = keyword ? summit::Address{} : m_model->resolve(query); !resolved.bang.empty())
+        addItem(qt(resolved.bang), qt(resolved.search ? "Search " + provider.name + " · " + resolved.terms
+            : "Bang · " + summit::ShortAddress(resolved.url)), trimmed, "edit-find");
+    addItem(trimmed, QStringLiteral("Search %1").arg(qt(provider.name)), qt(provider.URL(trimmed.toStdString())), "edit-find");
+    if (!keyword)
+        for (const auto& bang : summit::bangs::Suggest(query, 8))
+            if (bang.fill != query)
+                addItem(qt("!" + bang.trigger), qt(bang.name + " · " + bang.host), qt(bang.fill), "edit-find");
+    auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), query, std::time(nullptr), 8, complete && trimmed == text);
+    if (!keyword)
         summit::AddOpenTabs(matches, m_model->suggestibleTabs(), query, 8);
     for (const auto& engine : m_model->searchChoices(query)) {
         auto* item = addItem(QStringLiteral("Search with ") + qt(engine.name), trimmed, trimmed, "edit-find");

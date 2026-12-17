@@ -6,6 +6,7 @@
 // JSON strings.
 #include "SyncJni.h"
 #include "core/Address.h"
+#include "core/Bangs.h"
 #include "core/BrowserProfiles.h"
 #include "core/CertificateRevocations.h"
 #include "core/TabSelection.h"
@@ -30,6 +31,7 @@
 #include "core/UpdateCheck.h"
 #include "core/UserAgent.h"
 
+#include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <dlfcn.h>
 #include <jni.h>
@@ -144,7 +146,7 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper
     gWritable = load.writable;
     summit::android::OpenSync(env, gProfilePath, ToString(env, helper), gWritable && load.error.empty());
     gOpen = true;
-    summit::SetSearchEngine(gProfile.searchEngine, gProfile.searchEngineFallback);
+    gProfile.ApplySearchSettings();
     json result = {{"error", load.error}, {"restoredFrom", load.restoredFrom.string()}, {"writable", load.writable}};
     return ToJava(env, result.dump());
 }
@@ -195,6 +197,24 @@ SUMMIT_JNI(jlongArray, updateTabHighlight)(JNIEnv* env, jclass, jlongArray highl
     if (result && !members.empty())
         env->SetLongArrayRegion(result, 0, members.size(), members.data());
     return result;
+}
+
+// !bangs (#624): Kagi's list from the APK's assets (bangs/bangs.tsv), read
+// the first time a bang is typed.
+SUMMIT_JNI(void, useAssets)(JNIEnv* env, jclass, jobject assets)
+{
+    static jobject global = env->NewGlobalRef(assets);
+    AAssetManager* manager = AAssetManager_fromJava(env, global);
+    summit::bangs::SetListLoader([manager] {
+        std::string text;
+        if (AAsset* asset = manager ? AAssetManager_open(manager, "bangs/bangs.tsv", AASSET_MODE_BUFFER) : nullptr) {
+            const off64_t length = AAsset_getLength64(asset);
+            if (const void* data = AAsset_getBuffer(asset); data && length > 0)
+                text.assign(static_cast<const char*>(data), static_cast<size_t>(length));
+            AAsset_close(asset);
+        }
+        return text;
+    });
 }
 
 // {"url": ..., "search": bool, "error": ...} for what was typed in the address field.

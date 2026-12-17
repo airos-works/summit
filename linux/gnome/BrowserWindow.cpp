@@ -8,6 +8,7 @@
 #include "TileArea.h"
 #include "WebViewWidget.h"
 #include "core/Address.h"
+#include "core/Bangs.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
 #include "core/Tor.h"
@@ -3485,9 +3486,18 @@ std::string BrowserWindow::updateSuggestions(bool complete)
         return row;
     };
     std::string trimmed = summit::Trim(text);
-    const auto provider = summit::SuggestionSearchEngine(fModel->isTor());
+    const auto provider = summit::SuggestionSearchEngine(fModel->isTor(), fModel->isPrivate());
+    const bool keyword = profile.bookmarks.ResolveKeyword(trimmed).has_value();
+    // A !bang (#624): where it goes, first; and bangs being typed.
+    if (const auto resolved = keyword ? summit::Address{} : fModel->resolve(trimmed); !resolved.bang.empty())
+        addRow(resolved.bang, resolved.search ? "Search " + provider.name + " · " + resolved.terms
+            : "Bang · " + summit::ShortAddress(resolved.url), trimmed, "system-search-symbolic");
     addRow(trimmed, std::string("Search ") + provider.name, provider.URL(trimmed), "system-search-symbolic");
-    if (!profile.bookmarks.ResolveKeyword(trimmed))
+    if (!keyword)
+        for (const auto& bang : summit::bangs::Suggest(trimmed, 8))
+            if (bang.fill != trimmed)
+                addRow("!" + bang.trigger, bang.name + " · " + bang.host, bang.fill, "system-search-symbolic");
+    if (!keyword)
         summit::AddOpenTabs(matches, fModel->suggestibleTabs(), trimmed, 8);
     for (const auto& engine : fModel->searchChoices(trimmed)) {
         auto* row = addRow("Search with " + engine.name, trimmed, trimmed, "system-search-symbolic");

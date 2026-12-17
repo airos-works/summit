@@ -1524,6 +1524,7 @@ private:
     void NewTorCircuit(const BMessage& message);
     bool TorPageRequest(Tab& tab, const std::string& source, const std::string& url);
     std::string TorSearchURL(const std::string& text) const;
+    std::function<bool(std::string_view)> BookmarkKeywordOwns() const;
     void OnionLocationReceived(const BMessage& message);
     void OpenOnionLocation();
     // A new Tor window's page area is rounded down to Tor Browser's sizes

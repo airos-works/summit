@@ -1,4 +1,5 @@
 #include "Address.h"
+#include "Bangs.h"
 #include "Protocol.h"
 #include "Tor.h"
 #include <algorithm>
@@ -68,6 +69,7 @@ std::mutex engineLock;
 std::vector<SearchEngine> engines = builtinEngines;
 std::string chosenEngine = "duckduckgo";
 std::string fallbackEngine = "duckduckgo";
+std::string privateEngine;
 }
 
 std::vector<SearchEngine> SearchEngines()
@@ -100,6 +102,22 @@ void SetSearchEngine(std::string_view id, std::string_view fallback)
     fallbackEngine = fallback;
 }
 
+void SetPrivateSearchEngine(std::string_view id)
+{
+    std::lock_guard lock(engineLock);
+    privateEngine = id;
+}
+
+SearchEngine CurrentSearchEngine(bool privateMode)
+{
+    if (privateMode) {
+        std::lock_guard lock(engineLock);
+        for (const auto& engine : builtinEngines)
+            if (!privateEngine.empty() && engine.id == privateEngine) return engine;
+    }
+    return CurrentSearchEngine();
+}
+
 SearchEngine CurrentSearchEngine()
 {
     std::lock_guard lock(engineLock);
@@ -123,11 +141,11 @@ std::string SearchEngine::URL(std::string_view terms) const
     return url;
 }
 
-SearchEngine SuggestionSearchEngine(bool torWindow)
+SearchEngine SuggestionSearchEngine(bool torWindow, bool privateMode)
 {
     if (torWindow)
         return {"onion", tor::kTorSearchName, std::string(tor::kTorSearchPrefix) + "{searchTerms}", {}};
-    return CurrentSearchEngine();
+    return CurrentSearchEngine(privateMode);
 }
 
 std::string SearchURL(std::string_view text)
@@ -135,7 +153,12 @@ std::string SearchURL(std::string_view text)
     return CurrentSearchEngine().URL(text);
 }
 
-Address ResolveAddress(std::string_view input)
+std::string SearchURL(std::string_view text, bool privateMode)
+{
+    return CurrentSearchEngine(privateMode).URL(text);
+}
+
+Address ResolveAddress(std::string_view input, const std::function<bool(std::string_view)>& keyword)
 {
     const auto text = Trim(input);
     if (text.empty() || text == "summit:home") return {"summit:home", {}, false};
@@ -147,7 +170,22 @@ Address ResolveAddress(std::string_view input)
         std::lock_guard lock(engineLock);
         for (const auto& engine : engines) {
             if (!engine.keyword.empty() && engine.keyword == keyword)
-                return {engine.URL(std::string_view(text).substr(space + 1)), {}, true};
+                return {engine.URL(std::string_view(text).substr(space + 1)), {}, true, Trim(std::string_view(text).substr(space + 1))};
+        }
+    }
+    // A "!bang" (#624) unless a keyword owns its word.
+    if (text.find('!') != std::string::npos) {
+        const auto reserved = [&](std::string_view word) {
+            {
+                std::lock_guard lock(engineLock);
+                for (const auto& engine : engines)
+                    if (!engine.keyword.empty() && engine.keyword == word) return true;
+            }
+            return keyword && keyword(word);
+        };
+        if (auto bang = bangs::Resolve(text, reserved)) {
+            if (!bang->search.empty()) return {SearchURL(bang->search), {}, true, bang->search, bang->name};
+            return {bang->url, {}, false, {}, bang->name};
         }
     }
     const auto colon = text.find(':');
@@ -188,7 +226,7 @@ Address ResolveAddress(std::string_view input)
     std::transform(bareHost.begin(), bareHost.end(), bareHost.begin(), [](unsigned char c) { return std::tolower(c); });
     const bool onion = bareHost.size() > 6 && bareHost.ends_with(".onion");
     if (!whitespace && (local || domain)) return {(local || onion ? "http://" : "https://") + text, {}, false};
-    return {SearchURL(text), {}, true};
+    return {SearchURL(text), {}, true, text};
 }
 
 std::string WebActionURL(std::string_view input)
@@ -208,12 +246,12 @@ std::string WebActionURL(std::string_view input)
 std::vector<SearchEngine> SearchChoices(std::string_view text, bool privateMode)
 {
     const auto query = Trim(text);
-    if (!ResolveAddress(query).search) return {};
+    if (const auto address = ResolveAddress(query); !address.search || !address.bang.empty()) return {};
     const auto keyword = query.substr(0, query.find_first_of(" \t"));
     auto engines = SearchEngines();
     for (const auto& engine : engines)
         if (!engine.keyword.empty() && engine.keyword == keyword && keyword.size() != query.size()) return {};
-    const auto current = CurrentSearchEngine().id;
+    const auto current = CurrentSearchEngine(privateMode).id;
     std::erase_if(engines, [&](const auto& engine) {
         return engine.id == current || (privateMode && engine.id.starts_with("extension:"));
     });
@@ -237,7 +275,7 @@ Address ResolveExternalAddress(std::string_view input)
     if (address.url.empty() && !address.error.empty() && !address.error.starts_with("There is no Summit page")
         && !address.error.starts_with("This address type"))
         return address;
-    return {SearchURL(text), {}, true};
+    return {SearchURL(text), {}, true, text};
 }
 
 namespace {

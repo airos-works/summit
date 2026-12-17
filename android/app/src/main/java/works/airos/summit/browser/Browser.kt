@@ -193,6 +193,7 @@ class Browser private constructor(private val appContext: Context) {
     val result = JSONObject(SummitCore.open(Profiles.directory(appContext).absolutePath,
       appContext.applicationInfo.nativeLibraryDir + "/libsummit_rclone.so"))
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
+    SummitCore.useAssets(appContext.assets)
     // Before the network process starts: it reads the file once (#480).
     UserCertificates.update(appContext)
     Uploads.clear(appContext)

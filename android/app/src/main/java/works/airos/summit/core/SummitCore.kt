@@ -33,6 +33,8 @@ object SummitCore {
   @JvmStatic external fun takeClosedSession(id: String): String
   @JvmStatic external fun updateTabHighlight(members: LongArray, active: Long, target: Long, highlight: Boolean,
     activateHighlight: Boolean, keepLast: Boolean): LongArray
+  /** Where the bundled !bang list is (assets/bangs, #624): read when a bang is first typed. */
+  @JvmStatic external fun useAssets(assets: android.content.res.AssetManager)
   @JvmStatic external fun resolveAddress(input: String): String
   @JvmStatic external fun isExtensionPageURL(url: String): Boolean
   @JvmStatic external fun resolveExternalAddress(input: String): String
