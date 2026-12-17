@@ -365,7 +365,17 @@ profile format matches the compiler's.
   native entry points on each ABI. By default the services share the
   app's UID (#477).
 - **Window sizes**: phones get the address field at the top and Back,
-  Forward, Share, Bookmarks and Tabs at the bottom (as on air/OS Mobile).
+  Forward, Share, Bookmarks, Tabs and the ⋮ menu at the bottom (as on air/OS
+  Mobile). **Share** opens Android's share sheet directly with the page's
+  clean link (#529). The **⋮ menu** is laid out like Firefox's. It starts
+  with tiles for Bookmarks, History, Downloads (Android's Downloads) and saved
+  Sign-ins. Cards follow for this page (bookmark, Find on Page, Translate, a
+  Desktop Site switch, and **More** for Add to Reading List, Copy Clean Link,
+  Block Element…, off-the-record visits and a new Tor connection), for new
+  tabs (private, container, Tor), for Extensions (the extensions' toolbar
+  actions, then Manage Extensions) and Settings, and for Close Tab and Quit.
+  Phones get it as a sheet from the bottom; wide windows get a panel under
+  the toolbar's ⋮, next to its Share button.
   Windows 600 dp and wider (tablets, unfolded foldables, desktop mode) get one
   toolbar with a row of tabs under it by default. **Settings › Appearance ›
   Vertical tabs** puts the tabs beside the page at these widths, laid out as

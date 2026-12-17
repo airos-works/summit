@@ -33,8 +33,8 @@ import java.util.Date
 
 /** Bookmarks, Reading List and History: the profile air/OS's Summit keeps, in the same format. */
 @Composable
-fun LibraryScreen(browser: Browser, onOpen: (String) -> Unit, onDone: () -> Unit) {
-  var section by remember { mutableIntStateOf(0) }
+fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) -> Unit, onDone: () -> Unit) {
+  var section by remember { mutableIntStateOf(initialSection) }
   var revision by remember { mutableIntStateOf(0) }
   var confirmClear by remember { mutableStateOf(false) }
   val pages = remember(section, revision) {

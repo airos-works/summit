@@ -98,7 +98,7 @@ import kotlinx.coroutines.flow.first
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
 
-private enum class Panel { Page, Tabs, Library, Settings, Extensions }
+private enum class Panel { Page, Tabs, Library, Settings, Extensions, SignIns }
 
 /**
  * Summit's window. Phones get the address field at the top and the toolbar
@@ -125,6 +125,8 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     browser.showSyncAuthorization = { panel = Panel.Page }
   }
   var menuOpen by remember { mutableStateOf(false) }
+  // The Library's section to open with: the menu's Bookmarks and History tiles (0 and 2).
+  var librarySection by remember { mutableIntStateOf(0) }
   var editing by remember { mutableStateOf(false) }
   // The toolbars slide away as the page scrolls down (Browser.toolbarsHidden), unless something needs them.
   val barsHidden = preview == null && browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null && browser.pickingElement == null &&
@@ -188,10 +190,11 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
           when (panel) {
             Panel.Tabs -> TabSwitcher(browser, columns = if (wide) 4 else 2, onDone = { panel = Panel.Page })
-            Panel.Library -> LibraryScreen(browser, onOpen = { url ->
+            Panel.Library -> LibraryScreen(browser, librarySection, onOpen = { url ->
               browser.go(url)
               panel = Panel.Page
             }, onDone = { panel = Panel.Page })
+            Panel.SignIns -> SavedSignInsScreen(browser) { panel = Panel.Page }
             Panel.Settings -> SettingsScreen(browser, onDone = { panel = Panel.Page })
             Panel.Extensions -> {
               val context = LocalContext.current
@@ -214,7 +217,10 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 } else ExtensionToolbarTheme(browser, tab, header = true) {
                   Column {
                     Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
-                      onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                      onTabs = { panel = Panel.Tabs }, onLibrary = {
+                        librarySection = 0
+                        panel = Panel.Library
+                      }, onMenu = { menuOpen = true })
                     if (wide && !vertical) TabStrip(browser)
                     Progress(tab)
                     if (tab != null && !editing && browser.pickingElement !== tab) TranslationBar(browser, tab)
@@ -231,7 +237,10 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                       BottomBar(browser, tab, onTabs = {
                         tab?.let { browser.capturePicture(it) }
                         panel = Panel.Tabs
-                      }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                      }, onLibrary = {
+                        librarySection = 0
+                        panel = Panel.Library
+                      }, onMenu = { menuOpen = true })
                     }
                   }
                 }
@@ -310,16 +319,20 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             browser.shieldPanel = false
             panel = Panel.Settings
           })
-        if (menuOpen && tab != null) {
-          PageMenu(browser, tab, onDismiss = { menuOpen = false }, onSettings = {
+        if (menuOpen) {
+          MainMenu(browser, tab, top = wide, onDismiss = { menuOpen = false }, onSettings = {
             menuOpen = false
             panel = Panel.Settings
           }, onExtensions = {
             menuOpen = false
             panel = Panel.Extensions
-          }, onLibrary = {
+          }, onLibrary = { section ->
             menuOpen = false
+            librarySection = section
             panel = Panel.Library
+          }, onSignIns = {
+            menuOpen = false
+            panel = Panel.SignIns
           })
         }
       }
@@ -512,6 +525,7 @@ private fun Toolbar(
       if (!wide && !focused) ReloadStop(tab)
       if (wide && !focused) {
         BookmarkStar(browser, tab)
+        ShareButton(browser, tab)
         ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
         TabCountButton(browser.tabs.count { it.private == (tab?.private == true) }, onTabs)
         ToolIcon(SummitIcons.Add, "New tab") { browser.newTab(private = tab?.private == true, tor = tab?.tor == true) }
@@ -832,11 +846,19 @@ private fun BottomBar(browser: Browser, tab: Tab?, onTabs: () -> Unit, onLibrary
       verticalAlignment = Alignment.CenterVertically) {
       ToolIcon(SummitIcons.Back, "Back", enabled = tab?.canGoBack == true) { tab?.page?.goBack() }
       ToolIcon(SummitIcons.Forward, "Forward", enabled = tab?.canGoForward == true) { tab?.page?.goForward() }
-      ToolIcon(SummitIcons.Share, "Share and more", onClick = onMenu)
+      ShareButton(browser, tab)
       ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
       TabCountButton(browser.tabs.count { it.private == (tab?.private == true) }, onTabs)
+      ToolIcon(SummitIcons.More, "Menu", onClick = onMenu)
     }
   }
+}
+
+/** Share goes straight to Android's share sheet; everything else is in the ⋮ menu (MainMenu). */
+@Composable
+private fun ShareButton(browser: Browser, tab: Tab?) {
+  val context = LocalContext.current
+  ToolIcon(SummitIcons.Share, "Share", enabled = canShare(browser, tab)) { tab?.let { sharePage(context, browser, it) } }
 }
 
 @Composable
@@ -908,122 +930,6 @@ private fun TabStrip(browser: Browser) {
           }
         }
       }
-    }
-  }
-}
-
-@Composable
-private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: () -> Unit, onExtensions: () -> Unit,
-  onLibrary: () -> Unit) {
-  val context = LocalContext.current
-  val bookmarked = remember(tab.url) { SummitCore.isBookmarked(tab.url) }
-  var choosingContainer by remember(tab) { mutableStateOf(false) }
-  if (choosingContainer) {
-    ContainerPicker(link = false, outside = false, dismiss = onDismiss) { container ->
-      browser.newTab(container = container)
-      onDismiss()
-    }
-    return
-  }
-  ActionSheet(onDismiss, Modifier.verticalScroll(rememberScrollState())) {
-    browser.updateOffer?.let { offer ->
-      val updates = browser.updateCheck
-      when {
-        updates.downloading -> SheetAction("Cancel Summit update download") { updates.cancelDownload(); onDismiss() }
-        updates.ready -> SheetAction("Install Summit ${offer.version}") { updates.install(); onDismiss() }
-        else -> SheetAction("Update Summit to ${offer.version}") {
-          updates.download(offer)
-          onDismiss()
-        }
-      }
-      HorizontalDivider()
-    }
-    SheetAction(if (bookmarked) "Remove Bookmark" else "Add Bookmark") {
-      SummitCore.toggleBookmark(tab.url, tab.title)
-      browser.extensions.bookmarksChanged()
-      onDismiss()
-    }
-    SheetAction("Add to Reading List") {
-      SummitCore.addToReadingList(tab.url, tab.title)
-      onDismiss()
-    }
-    // The address without its tracking parameters (#529, Copy Clean Link as on air/OS and Linux).
-    val privacy = browser.privacy
-    SheetAction("Share…") {
-      val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, privacy.cleanLink(tab.url))
-        .putExtra(Intent.EXTRA_SUBJECT, tab.title)
-      context.startActivity(Intent.createChooser(send, null))
-      onDismiss()
-    }
-    if (tab.url.startsWith("http")) SheetAction("Copy Clean Link") {
-      context.getSystemService(android.content.ClipboardManager::class.java)
-        ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", privacy.cleanLink(tab.url)))
-      onDismiss()
-    }
-    if (tab.visit != null) SheetAction("End Off-the-Record Visit") {
-      browser.leaveVisit(tab)
-      onDismiss()
-    }
-    if (!tab.private && !tab.tor && !tab.extensionPage && tab.live && !tab.loading &&
-        (tab.url.startsWith("https://") || tab.url.startsWith("http://"))) {
-      SheetAction("Reload Off the Record") {
-        browser.visitOffTheRecord(tab, tab.url)
-        onDismiss()
-      }
-      if (browser.contentBlocker.canPick()) SheetAction("Block Element…") {
-        browser.endFind()
-        browser.pickingElement = tab
-        onDismiss()
-      }
-    }
-    SheetAction("Find on Page") {
-      browser.startFind()
-      onDismiss()
-    }
-    TranslationActions(browser, tab, onDismiss)
-    SheetAction(if (tab.desktopSite) "Request Mobile Site" else "Request Desktop Site") {
-      tab.desktopSite = !tab.desktopSite
-      browser.applySettings(tab)
-      tab.page?.reload()
-      onDismiss()
-    }
-    HorizontalDivider()
-    SheetAction("New Tab") {
-      browser.newTab()
-      onDismiss()
-    }
-    SheetAction("New Container Tab…") { choosingContainer = true }
-    SheetAction("New Private Tab") {
-      browser.newTab(private = true)
-      onDismiss()
-    }
-    if (browser.torAvailable) SheetAction("New Tor Tab") {
-      browser.newTorTab()
-      onDismiss()
-    }
-    if (tab.tor && tab.url.startsWith("http")) SheetAction("New Tor Connection for This Site") {
-      browser.newTorConnection(tab)
-      onDismiss()
-    }
-    // Extensions' toolbar actions, as on the desktop's toolbar.
-    for (action in browser.extensions.actions) {
-      SheetAction(action.name + if (action.badge.isNotEmpty()) "  (${action.badge})" else "") {
-        browser.extensions.activate(action)
-        onDismiss()
-      }
-    }
-    SheetAction("Extensions", onClick = onExtensions)
-    SheetAction("Bookmarks, Reading List and History", onClick = onLibrary)
-    SheetAction("Settings", onClick = onSettings)
-    HorizontalDivider()
-    SheetAction("Close Tab", destructive = true) {
-      browser.close(tab)
-      onDismiss()
-    }
-    // Settings › When Summit quits, clear (#529): offered while something is to be cleared, as Firefox for Android's.
-    if (privacy.quitChoices().isNotEmpty()) SheetAction("Quit", destructive = true) {
-      onDismiss()
-      (context as? android.app.Activity)?.let { privacy.quit(it) }
     }
   }
 }

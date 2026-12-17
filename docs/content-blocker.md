@@ -601,7 +601,7 @@ WebCore side (`SummitContentBlocker.cpp`, `USE(SUMMIT)`). What differs:
   by address, My filters with the lines Summit does not apply) and the sites
   with choices of their own. The profile's settings are air/OS's
   (`contentBlocking`, `siteShields`).
-- **Block Element…** (#547) is in **Share and more** on a loaded web
+- **Block Element…** (#547) is under the ⋮ menu's **More** on a loaded web
   page in a normal tab with blocking enabled. Tap an element to see
   the proposed rule and match count. **Wider** selects its parent and
   **Narrower** steps back down. Use **Preview** to try hiding the matches,

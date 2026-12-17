@@ -49,23 +49,24 @@ internal fun TranslationBar(browser: Browser, tab: Tab) {
   }
 }
 
-@Composable
-internal fun TranslationActions(browser: Browser, tab: Tab, onDismiss: () -> Unit) {
+/** The main menu's translation items for the tab: label and action, none when the page can't be translated. */
+internal fun translationMenuItems(browser: Browser, tab: Tab): List<Pair<String, () -> Unit>> {
   val translation = browser.translation
-  if (!translation.eligible(tab)) return
+  if (!translation.eligible(tab)) return emptyList()
   val state = tab.translation
-  when (state?.phase) {
-    Phase.Translated -> SheetAction("Show Original") { translation.restore(tab); onDismiss() }
-    Phase.Checking, Phase.Working -> SheetAction("Stop Translating") { translation.restore(tab); onDismiss() }
-    else -> SheetAction("Translate Page…") {
-      if (state?.phase == Phase.Offer) {
-        state.dismissed = false
-        state.confirm = true
-      } else translation.probe(tab, true)
-      onDismiss()
+  return buildList {
+    when (state?.phase) {
+      Phase.Translated -> add("Show Original" to { translation.restore(tab) })
+      Phase.Checking, Phase.Working -> add("Stop Translating" to { translation.restore(tab) })
+      else -> add("Translate Page…" to {
+        if (state?.phase == Phase.Offer) {
+          state.dismissed = false
+          state.confirm = true
+        } else translation.probe(tab, true)
+      })
     }
-  }
-  if (state != null && !state.never && state.site.isNotEmpty() && state.phase in listOf(Phase.Offer, Phase.Translated)) {
-    SheetAction("Never Translate ${state.site}") { translation.never(tab); onDismiss() }
+    if (state != null && !state.never && state.site.isNotEmpty() && state.phase in listOf(Phase.Offer, Phase.Translated)) {
+      add("Never Translate ${state.site}" to { translation.never(tab) })
+    }
   }
 }
