@@ -4759,8 +4759,12 @@ void BrowserWindow::editPin(uint64_t id)
     dialog.setWindowTitle(QStringLiteral("Edit Pin"));
     auto* form = new QFormLayout(&dialog);
     auto* title = new QLineEdit(qt(tab->pinTitle()), &dialog);
-    title->setPlaceholderText(qt(tab->title()));
+    // The page's title as the strip shows it, without an unread count.
+    title->setPlaceholderText(qt(summit::ParseUnreadTitle(tab->title()).title));
     auto* address = new QLineEdit(qt(tab->pinTarget()), &dialog);
+    // Room for an address (a dialog takes its size hint, as small as its
+    // line edits').
+    address->setMinimumWidth(address->fontMetrics().averageCharWidth() * 48);
     form->addRow(QStringLiteral("Title:"), title);
     form->addRow(QStringLiteral("Address:"), address);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);

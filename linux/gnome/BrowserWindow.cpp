@@ -2938,7 +2938,9 @@ void BrowserWindow::editPin(uint64_t id)
     auto* dialog = adw_alert_dialog_new("Edit Pin", nullptr);
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     auto* title = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(title), tab->title().empty() ? "Title" : tab->title().c_str());
+    // The page's title as the strip shows it, without an unread count.
+    const std::string pageTitle = summit::ParseUnreadTitle(tab->title()).title;
+    gtk_entry_set_placeholder_text(GTK_ENTRY(title), pageTitle.empty() ? "Title" : pageTitle.c_str());
     gtk_editable_set_text(GTK_EDITABLE(title), tab->pinTitle().c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(title), TRUE);
     auto* address = gtk_entry_new();
@@ -4334,6 +4336,8 @@ void BrowserWindow::tabPinnedChanged(Tab& tab)
 {
     if (auto* page = pageForTab(tab); page && adw_tab_page_get_pinned(page) != tab.pinned())
         adw_tab_view_set_page_pinned(ADW_TAB_VIEW(fTabView), page, tab.pinned());
+    // Only a pinned tab has an unread badge and a title without its count.
+    updateTabPage(tab);
     // The sidebar's grid and list sort the pages by it.
     gtk_filter_changed(fPinnedFilter, GTK_FILTER_CHANGE_DIFFERENT);
     gtk_filter_changed(fUnpinnedFilter, GTK_FILTER_CHANGE_DIFFERENT);
