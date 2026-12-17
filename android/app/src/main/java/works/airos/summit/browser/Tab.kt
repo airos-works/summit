@@ -123,6 +123,7 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
 
   val live: Boolean get() = page != null
 
+  /** A blank tab (about:blank, the new tab page) is a New Tab, as in Chrome, not its address. */
   val displayTitle: String
-    get() = title.ifBlank { url.ifBlank { if (tor) "Tor Tab" else "New Tab" } }
+    get() = title.ifBlank { url.takeUnless { it.isBlank() || it == "about:blank" } ?: if (tor) "Tor Tab" else "New Tab" }
 }

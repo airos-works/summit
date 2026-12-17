@@ -178,7 +178,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, onOpen: () -> 
         Image(picture, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter,
           modifier = Modifier.fillMaxSize())
       } else {
-        Text(tab.url.ifBlank { "New Tab" }, maxLines = 3, overflow = TextOverflow.Ellipsis,
+        Text(tab.url.takeUnless { it.isBlank() || it == "about:blank" } ?: "New Tab", maxLines = 3, overflow = TextOverflow.Ellipsis,
           style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(10.dp))
       }
