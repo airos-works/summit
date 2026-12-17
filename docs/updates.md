@@ -156,6 +156,14 @@ checks a **signature** made with a key that is not on GitHub.
   uploads the signature in the same `gh release create`, so a release is
   never visible unsigned (`latest`, `latest-haiku`). The Linux build signs
   `latest-linux` the same way (`tools/linux/sign-repo.sh`).
+- **Performance check (#613).** CI publishes every push, so the check is a
+  release step on the test machine, not a CI job: before a build is
+  announced or offered as a release, compare it with the previous release
+  with `tools/bench/compare-builds.py` (Speedometer in the defaults,
+  content blocker and extensions configurations, JetStream and MotionMark;
+  commands in [Before a release](performance.md#before-a-release)). Exit
+  status 3 (an interval wholly below -2 %) holds the release until the
+  loss is explained.
 
 ### Signed runtime lists (#526)
 

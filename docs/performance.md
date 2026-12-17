@@ -187,6 +187,128 @@ application's check reached the window and its background tabs unloaded.
 An extension package installed through the installer. Host unit tests
 pass.
 
+## 17 December 2026 — Comparing builds and the check before a release (#613)
+
+`tools/bench/compare-builds.py` compares two or more builds the way the
+ABBA tables in this file were made, without one-off scripts. It runs every
+build once per round, in rotated order (A B C, B C A, C A B, ...). Each run
+starts the build on a fresh copy of a profile that the same build warmed
+once (content blocker lists compiled, extensions installed and started),
+waits until the machine has used less than a quarter of a core for three
+seconds, runs the benchmark, and ends every process of the builds under
+test. The browser is driven through Summit's MCP server, which the test
+profile turns on (local only; the tool forwards the port over SSH). The
+report gives, for every build against the first, the paired change of the
+score and of every suite with a 95 % interval (Student's t over the rounds'
+log ratios) and each round's change, and warns, with exit status 3, when an
+interval lies wholly below -2 % (`--loss`).
+
+- **Benchmarks.** Speedometer 3.1 from the pristine checkout
+  (`serve-speedometer.py`, as `run-speedometer.py` serves it), JetStream 3.0
+  and MotionMark 1.3.2 from browserbench.org (`--benchmark jetstream|motionmark`),
+  or a page of `tools/bench/pages` that sets `summitBenchResult`
+  (`--benchmark page --page FILE`).
+- **Configurations.** `defaults` (the shipped profile: content blocker
+  Standard), `blocker`, `extensions` (packages given with `--xpi`, uBlock
+  Origin and 1Password for the release check) and `off`.
+- **Generic hiding.** EasyList's `$generichide` exceptions cover
+  browserbench.org and also 127.0.0.1, localhost, 192.168.\*, 10.0.0.\* and
+  10.1.1.\*, so where Speedometer is served decides whether element hiding
+  costs anything. By default it is served at 127.0.0.1 in the guest (an
+  `ssh -R` tunnel), like browserbench.org and in a secure context. `blocker`
+  and `--generic-hiding` serve it at `--host-address` instead (10.0.2.2 from
+  a QEMU guest), where both the built-in blocker's and uBlock Origin's
+  generic hiding apply; checked in the VM with an `.ADBAR` and an `#AD_300`
+  element, shown at 127.0.0.1 and hidden at 10.0.2.2. That page is not a
+  secure context; WebKit's `performance.now()` has 1 ms resolution either
+  way.
+- **Linux.** `--target linux` drives a machine or container through
+  `--shell`, with XDG folders per run and `SUMMIT_BENCH_RUN` in the
+  environment of every process it starts, so sandboxed helpers are ended
+  too. It was written to the Linux front ends' MCP server but has not been
+  run on Linux yet.
+- **Checking the tool.** `--self-test-slowdown NAME=PERCENT` makes build
+  NAME's Speedometer clock run PERCENT faster (the server injects a
+  wrapper of `performance.now()`), so every measured time is exactly that
+  much longer with the real noise left in. `qemu-throttle.py` is a `--hook`
+  that pauses the whole VM for some milliseconds every period during one
+  build's runs: a real slowdown of unknown size.
+
+### Validation in the air/OS VM
+
+Speedometer 3.1, 10 iterations, `defaults`, in the bench VM (six vCPUs of
+a shared 48-core host that other VMs and builds were using, llvmpipe,
+1280 × 685 CSS pixel viewport), 8 rounds of four builds: the installed
+Summit (`base`, CI build of 101ad05), a `cp -a` copy of it (`copy`), the
+same copy with the clock stretched 3 % (`slow3`: every time 3 % longer, a
+score 2.91 % lower) and the same copy with the VM paused 3 ms in every
+500 ms during its runs (`throttled`: paused 0.63 % of the time).
+
+Within an undisturbed run, Speedometer's iterations after the first stay
+within about 10 % of the run's median (a coefficient of variation of 2 to
+5 %). In this VM, 7 of the 32 runs had bursts of load from elsewhere on the
+host in which some iterations lost a third to a half of their score (32 to
+42 % below the median). The tool now treats a run with an iteration more
+than 15 % below its median (`--max-drop`) as disturbed, and so a run more
+than 15 % below its build's median score (from three runs of the build on:
+load all through the run): it runs it again (`--retries`, 2) and leaves it
+out. This run was made before that check; the report applies it
+afterwards:
+
+| Comparison | All 32 runs (`--max-drop 0`) | Disturbed runs left out |
+| --- | --- | --- |
+| copy vs base | −2.39 % [−10.94, +6.97], no difference | +0.46 % [−0.96, +1.90] over 6 rounds, no difference |
+| slow3 vs base (true −2.91 %) | −7.01 % [−12.26, −1.43], slower | −4.02 % [−5.82, −2.18] over 4 rounds, **LOSS beyond 2 %** |
+| throttled vs base | −3.82 % [−10.22, +3.03], no difference | −0.26 % [−1.62, +1.12] over 6 rounds, no difference |
+
+So the deliberate 3 % slowdown is reported, with the warning, and two
+copies of one build are not. With every run kept, the copy's single
+disturbed round (−25 %) made its interval 18 points wide, and the slow
+build's three disturbed rounds made its loss look like 7 %. A VM on a
+shared host can resolve a few percent only with the disturbed runs left
+out; for the release check use the test machine. The pause hook is not a
+calibrated slowdown: in a first try, pausing 3.3 % of the time (3 ms per
+100 ms) cost about 13 % of the score, which is why the self-test stretches
+the clock instead. `--robust` (median iteration instead of the mean) is a
+second view for noisy machines; it does not replace leaving disturbed runs
+out (over all 32 runs it gave −5.57 % [−7.63, −3.47] for slow3: a burst
+that covers most of a run moves its median too).
+
+### Before a release
+
+Run on the test machine (the X399 for air/OS; a VM only shows large
+changes), with nothing else running, the last release against the
+candidate in each configuration. Builds are bundle folders on the target
+(`Summit` and `lib/summit-webkit` side by side: a copy of an installed
+Summit, or `kit/bundle.sh`); the first `--build` is the baseline.
+
+```sh
+T=(--target airos --ssh 'ssh -p PORT user@HOST' --tunnel 18931 --work /Data/bench)
+B=(--build release=/Data/b/release --build candidate=/Data/b/candidate --rounds 8)
+python3 tools/bench/compare-builds.py run --out results/rc-defaults "${T[@]}" "${B[@]}"
+python3 tools/bench/compare-builds.py run --out results/rc-blocker "${T[@]}" "${B[@]}" --config blocker --host-address NAME
+python3 tools/bench/compare-builds.py run --out results/rc-extensions "${T[@]}" "${B[@]}" --config extensions \
+    --xpi /Data/xpi/ublock_origin-1.77.4.xpi --xpi /Data/xpi/1password-8.12.48.25.xpi
+python3 tools/bench/compare-builds.py run --out results/rc-jetstream "${T[@]}" "${B[@]}" --benchmark jetstream
+python3 tools/bench/compare-builds.py run --out results/rc-motionmark "${T[@]}" "${B[@]}" --benchmark motionmark
+```
+
+`NAME` is this machine as the target reaches it, outside EasyList's
+exceptions: not 127.0.0.1, localhost, 192.168.\*, 10.0.0.\* or 10.1.1.\* (on
+such a LAN, a host name for it in the target's hosts file). The XPIs are
+the current AMO releases, downloaded on the target. A comparison of two
+builds is 8 × 2 runs, each the benchmark plus about 20 s of start and
+settling, and a 30 s warm-up per build; in the VM a Speedometer run took
+about 2 minutes and a MotionMark run about 5.
+
+Exit status 3 and a `LOSS` line mean the candidate's interval lies wholly
+below -2 %: find the cause before publishing (the per-suite rows, then
+`--suites` and `--env` to narrow it). A `slower` line whose interval
+reaches past -2 % needs more rounds: `--rounds 12` with the same `--out`
+adds rounds to the same comparison. A Linux candidate is checked the same
+way with `--target linux` (see the tool's help; written for it but not yet
+run there).
+
 ## 16 December 2026 — Three SDK profiles compared on the same engine (#280)
 
 The [PGO release](https://github.com/airos-works/summit/releases/tag/pgo-profiles)
@@ -8999,7 +9121,9 @@ The three findings that matter most:
 
 | File | Purpose |
 |---|---|
-| `tools/bench/serve-speedometer.py` | Threaded static server (127.0.0.1) for the pristine checkout in `.cache/speedometer-3.1`; injects the result collector into the served `index.html`; receives results |
+| `tools/bench/compare-builds.py` | **Comparing builds (#613)**: two or more builds interleaved in rotated order, fresh copies of warmed profiles, settled machine, paired differences per suite with 95 % intervals, a warning below -2 %; Speedometer, JetStream, MotionMark or a page of `pages/`; air/OS over SSH or Linux. See [Comparing builds](#17-december-2026--comparing-builds-and-the-check-before-a-release-613) |
+| `tools/bench/qemu-throttle.py` | `compare-builds.py --hook` that pauses the test VM for a while every period during one build's runs (a real slowdown for checking the tool) |
+| `tools/bench/serve-speedometer.py` | Threaded static server (127.0.0.1) for the pristine checkout in `.cache/speedometer-3.1`; injects the result collector into the served `index.html`; receives results; `--slowdown` stretches the runner's clock (self-test of compare-builds.py) |
 | `tools/bench/run-speedometer.py` | One benchmark run: load check, server, browser launch with a fresh profile, window sizing, contamination/crash/hang detection, screenshots, JSON, shutdown of its own instance, summary table. `--official` for browserbench.org |
 | `tools/bench/run-probe.py` + `pages/probe.html` | Port-level diagnostic page: JIT tier check, allocation/DOM/layout kernels, timer and task latency, rAF cadence, the cost of Speedometer's "async window" |
 | `tools/bench/stress-browser.py` | Seeded random tab/navigation stress with memory/thread sampling and crash/hang detection |

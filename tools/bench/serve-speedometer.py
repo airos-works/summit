@@ -108,6 +108,19 @@ if (!client) {
 </script>
 '''
 
+# Self-test only (compare-builds.py, #613): every time the runner reads is
+# stretched by a known factor, so the reported times grow by exactly that much
+# and the score falls by 1 - 1/factor, with the run's real noise. Classic
+# script before the deferred modules, so the runner sees the wrapped clock.
+SLOWDOWN = '''<script id="summit-bench-slowdown">
+(() => {
+    const factor = /*FACTOR*/1;
+    const now = performance.now.bind(performance);
+    performance.now = () => now() * factor;
+})();
+</script>
+'''
+
 # Diagnostic only. Record the rAF-to-timer phases of each scored step without
 # editing the pinned Speedometer checkout. The injected result is marked
 # instrumented and must not be used as a standard benchmark score.
@@ -309,8 +322,10 @@ CODEMIRROR_MEASURE_TRACE = (
 
 
 class State:
-    def __init__(self, source, out_dir, cache_policy, progress, intersection_trace, intersection_defer_gap, raf_phase_trace):
+    def __init__(self, source, out_dir, cache_policy, progress, intersection_trace, intersection_defer_gap, raf_phase_trace,
+                 slowdown=0.0):
         self.source = source
+        self.slowdown = slowdown
         self.out_dir = out_dir
         self.cache_policy = cache_policy
         self.progress = progress
@@ -398,7 +413,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         base_is_source = not split.path.startswith('/__bench/')
         data = target.read_bytes()
         if is_entry:
-            script = COLLECTOR.replace('/*PROGRESS*/false', 'true' if (self.state.progress or self.state.intersection_trace or self.state.raf_phase_trace) else 'false')
+            instrumented = self.state.progress or self.state.intersection_trace or self.state.raf_phase_trace or self.state.slowdown
+            script = COLLECTOR.replace('/*PROGRESS*/false', 'true' if instrumented else 'false')
+            if self.state.slowdown:
+                script = SLOWDOWN.replace('/*FACTOR*/1', repr(1 + self.state.slowdown / 100)) + script
             script = script.replace('/*PROGRESS_HOOK*/', PROGRESS_HOOK if self.state.progress else '')
             marker = b'</head>'
             if data.count(marker) != 1:
@@ -493,6 +511,9 @@ def main():
                         help='deliver CodeMirror gap observer callbacks in the next animation frame (diagnostic only)')
     parser.add_argument('--raf-phase-trace', action='store_true',
                         help='record rAF, timer, and layout-read phases per test (diagnostic only)')
+    parser.add_argument('--slowdown', type=float, default=0.0, metavar='PERCENT',
+                        help='self-test of compare-builds.py: stretch every time the runner measures by PERCENT '
+                             '(result marked instrumented)')
     args = parser.parse_args()
     if args.intersection_defer_gap and not args.intersection_trace:
         parser.error('--intersection-defer-gap requires --intersection-trace')
@@ -501,7 +522,7 @@ def main():
         sys.exit(f'{source} is not a Speedometer checkout; see docs/performance.md')
     out_dir = (args.out_dir or ROOT / '.vm/bench' / time.strftime('manual-%Y%m%d-%H%M%S')).resolve()
     Handler.state = State(source, out_dir, args.cache_policy, args.progress_beacons,
-                          args.intersection_trace, args.intersection_defer_gap, args.raf_phase_trace)
+                          args.intersection_trace, args.intersection_defer_gap, args.raf_phase_trace, args.slowdown)
     server = Server((args.bind, args.port), Handler)
     print(f'[serve-speedometer] {source} on http://{args.bind}:{args.port}/'
           f' cache={args.cache_policy} out={out_dir}', flush=True)

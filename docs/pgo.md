@@ -174,6 +174,11 @@ python3 tools/bench/pgo-haiku.py measure results/candidate-1
 python3 tools/bench/pgo-haiku.py measure results/candidate-1-more --segment jetstream --segment motionmark --segment pageload
 ```
 
+With both builds as bundle folders on one target,
+`tools/bench/compare-builds.py` does the alternation, fresh profiles,
+settling and paired statistics in one command (see
+[Before a release](performance.md#before-a-release)).
+
 The runner checks all ten iterations and twenty suites, the benchmark’s
 validity flag, cross-origin isolation and visibility at completion. It
 keeps the raw score and the rounded display value. After Speedometer it
