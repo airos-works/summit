@@ -65,7 +65,12 @@ class MainActivity : ComponentActivity() {
     // the page's own handling and presenting a frame together (a third of the UI thread while scrolling).
     if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
       touchToPage = pageUnder(event)
-      if (touchToPage != null) onUserInteraction()
+      if (touchToPage != null) {
+        onUserInteraction()
+        // The gesture keeps the page's place at its start (pageUnder just measured it).
+        gestureOriginX = pageLocation[0].toFloat()
+        gestureOriginY = pageLocation[1].toFloat()
+      }
       tapStartX = event.rawX
       tapStartY = event.rawY
     }
@@ -80,16 +85,22 @@ class MainActivity : ComponentActivity() {
     if (event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
       touchToPage = null
     if (!page.isAttachedToWindow) return super.dispatchTouchEvent(event)
-    page.getLocationInWindow(pageLocation)
-    event.offsetLocation(-pageLocation[0].toFloat(), -pageLocation[1].toFloat())
+    // The page's view moves with the top toolbar as the toolbars slide away or back (BrowserScreen's SlidingBars).
+    // Measured from where the view is now, a finger held still would seem to move by the toolbar's height the other
+    // way: a slow drag that hid the toolbars then scrolled the page back, which showed them again, which scrolled
+    // it on, and so on, so the toolbars flickered for as long as the finger moved. The whole gesture is measured
+    // from where the view was when it started.
+    event.offsetLocation(-gestureOriginX, -gestureOriginY)
     try {
       return page.dispatchTouchEvent(event)
     } finally {
-      event.offsetLocation(pageLocation[0].toFloat(), pageLocation[1].toFloat())
+      event.offsetLocation(gestureOriginX, gestureOriginY)
     }
   }
 
   private var touchToPage: android.view.View? = null
+  private var gestureOriginX = 0f
+  private var gestureOriginY = 0f
   private var tapStartX = 0f
   private var tapStartY = 0f
   private val pageLocation = IntArray(2)

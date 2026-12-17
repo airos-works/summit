@@ -131,11 +131,12 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   // The toolbars slide away as the page scrolls down (Browser.toolbarsHidden), unless something needs them.
   val barsHidden = preview == null && browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null && browser.pickingElement == null &&
     tab != null && !tab.crashed
-  var barsMoving by remember { mutableStateOf(false) }
-  // What can cover the page in this composition; dialogs and the popup sheet are windows of their own. While the
-  // toolbars slide the page's view runs under the bottom one: touches go through Compose then.
+  // What can cover the page in this composition; dialogs and the popup sheet are windows of their own. The sliding
+  // toolbars are not in the way: touches on them miss the page's part of the window (Browser.pageTouchableHeight),
+  // and a gesture that starts on the page while they move must reach it directly, with the page's place fixed for
+  // the gesture (MainActivity.dispatchTouchEvent): through Compose it would see their movement as the finger's.
   val uncovered = panel == Panel.Page && !menuOpen && !editing && !browser.shieldPanel && tab != null && !tab.crashed &&
-    browser.contextMenu == null && browser.permissionPrompt == null && !barsMoving && browser.savedDetails.pending == null
+    browser.contextMenu == null && browser.permissionPrompt == null && browser.savedDetails.pending == null
   SideEffect { browser.pageUncovered = uncovered }
 
   BackHandler(enabled = panel != Panel.Page || menuOpen || editing || browser.shieldPanel || tab?.canGoBack == true || tab != null) {
@@ -210,7 +211,6 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               fullHeightPage = browser.obscuredBottomSupported,
               onCover = { browser.setToolbarCover(it) },
               onPageTouchable = { browser.pageTouchableHeight = it },
-              onMoving = { barsMoving = it },
               top = {
                 if (preview != null) {
                   if (!(preview.private && browser.privateLocked)) PreviewBar(browser, preview)
@@ -381,15 +381,12 @@ private fun SlidingBars(
   fullHeightPage: Boolean,
   onCover: (Int) -> Unit,
   onPageTouchable: (Int) -> Unit,
-  onMoving: (Boolean) -> Unit,
   top: @Composable () -> Unit,
   bottom: @Composable () -> Unit,
   sidebar: @Composable () -> Unit,
   page: @Composable () -> Unit,
 ) {
   val fraction by animateFloatAsState(if (hidden) 1f else 0f, tween(200, easing = FastOutSlowInEasing), label = "toolbars")
-  val moving by remember { derivedStateOf { fraction != 0f && fraction != 1f } }
-  LaunchedEffect(moving) { onMoving(moving) }
   Layout(contents = listOf(top, bottom, sidebar, page), modifier = Modifier.fillMaxSize().clipToBounds()) { (tops, bottoms, sides, pages), constraints ->
     val width = constraints.maxWidth
     val height = constraints.maxHeight
