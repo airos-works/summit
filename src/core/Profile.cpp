@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -71,6 +72,52 @@ static json TranslationToJSON(const TranslationPreferences& preferences)
     return {{"offer", preferences.offer}, {"autoBlendIn", preferences.autoBlendIn}, {"target", preferences.target}, {"always", preferences.always},
         {"never", preferences.never}, {"neverSites", preferences.neverSites}, {"keepHistory", preferences.keepHistory},
         {"history", history}};
+}
+
+static SinceLastVisitPreferences SinceLastVisitFromJSON(const json& value)
+{
+    SinceLastVisitPreferences preferences;
+    if (auto enabled = value.find("enabled"); enabled != value.end() && enabled->is_boolean()) preferences.enabled = *enabled;
+    if (auto style = value.find("style"); style != value.end() && style->is_string()
+        && (*style == "tint" || *style == "marks" || *style == "count"))
+        preferences.style = *style;
+    // Anything but a listed choice takes the nearest one.
+    auto nearest = [](const json& number, const auto& choices, int fallback) {
+        if (!number.is_number()) return fallback;
+        const double wanted = number.get<double>();
+        int best = fallback;
+        double distance = -1;
+        for (int choice : choices)
+            if (distance < 0 || std::abs(choice - wanted) < distance) { distance = std::abs(choice - wanted); best = choice; }
+        return best;
+    };
+    if (auto gap = value.find("gapMinutes"); gap != value.end())
+        preferences.gapMinutes = nearest(*gap, SinceLastVisitPreferences::kGapChoices, preferences.gapMinutes);
+    if (auto keep = value.find("keepDays"); keep != value.end())
+        preferences.keepDays = nearest(*keep, SinceLastVisitPreferences::kKeepChoices, preferences.keepDays);
+    if (auto sites = value.find("offSites"); sites != value.end() && sites->is_array() && sites->size() <= 10000)
+        for (const auto& site : *sites)
+            if (site.is_string())
+                if (auto host = CrossSiteCookieSite(site.get<std::string>()); !host.empty()) preferences.offSites.insert(host);
+    return preferences;
+}
+static json SinceLastVisitToJSON(const SinceLastVisitPreferences& preferences)
+{
+    return {{"enabled", preferences.enabled}, {"style", preferences.style}, {"gapMinutes", preferences.gapMinutes},
+        {"keepDays", preferences.keepDays}, {"offSites", preferences.offSites}};
+}
+
+bool SinceLastVisitOn(const SinceLastVisitPreferences& preferences, const std::string& site)
+{
+    if (!preferences.enabled) return false;
+    // A site's choice covers its subdomains.
+    for (std::string host = site; !host.empty();) {
+        if (preferences.offSites.contains(host)) return false;
+        const auto dot = host.find('.');
+        if (dot == std::string::npos) break;
+        host.erase(0, dot + 1);
+    }
+    return true;
 }
 
 TranslationOffer DecideTranslation(const TranslationPreferences& preferences, const std::string& language, const std::string& site,
@@ -470,6 +517,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto vpn = j.find("showVpnButton"); vpn != j.end() && vpn->is_boolean()) profile.showVpnButton = vpn->get<bool>();
         if (auto translation = j.find("translation"); translation != j.end() && translation->is_object())
             profile.translation = TranslationFromJSON(*translation);
+        if (auto since = j.find("sinceLastVisit"); since != j.end() && since->is_object())
+            profile.sinceLastVisit = SinceLastVisitFromJSON(*since);
         if (auto agent = j.find("userAgent"); agent != j.end() && agent->is_string())
             profile.userAgent = FindUserAgentPreset(agent->get<std::string>()).id;
         if (auto text = j.find("zoomTextOnly"); text != j.end() && text->is_boolean()) profile.zoomTextOnly = text->get<bool>();
@@ -1375,7 +1424,7 @@ std::string Profile::Serialize() const
             }()},
             {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"verticalTabs", verticalTabs},
             {"verticalTabsCollapsed", verticalTabsCollapsed}, {"verticalTabsWidth", verticalTabsWidth}, {"showVpnButton", showVpnButton},
-            {"translation", TranslationToJSON(translation)}, {"zoomTextOnly", zoomTextOnly},
+            {"translation", TranslationToJSON(translation)}, {"sinceLastVisit", SinceLastVisitToJSON(sinceLastVisit)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"recentTabOrder", recentTabOrder},
@@ -1774,6 +1823,7 @@ bool Profile::ForgetSite(const std::string& site)
     changed |= std::erase_if(siteZoom, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
     changed |= std::erase_if(passwordNever, ofSite) > 0;
     changed |= std::erase_if(translation.neverSites, ofSite) > 0;
+    changed |= std::erase_if(sinceLastVisit.offSites, ofSite) > 0;
     changed |= std::erase_if(protocolHandlers, [&](const auto& entry) {
         return entry.second.kind == "web" && (ofSite(entry.second.origin) || ofSite(entry.second.target));
     }) > 0;

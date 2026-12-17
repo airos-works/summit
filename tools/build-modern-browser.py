@@ -462,6 +462,8 @@ def main():
                    # Browser profiles (#157).
                    'src/core/BrowserProfiles.cpp', 'src/ui/Profiles.cpp', 'src/ui/BrowserWindowProfiles.cpp',
                    'src/core/ReadingList.cpp', 'src/ui/BrowserWindowReadingList.cpp', 'src/ui/ExtensionNamespaces.cpp',
+                   # Since Last Visit (docs/since-last-visit.md).
+                   'src/core/SinceLastVisit.cpp', 'src/core/SinceLastVisitScript.cpp', 'src/ui/BrowserWindowSinceLastVisit.cpp',
                    # The built-in ad and tracker blocker (#318).
                    'src/core/ContentBlocker.cpp', 'src/core/ContentBlockerService.cpp', 'src/ui/ContentBlockerPlatformHaiku.cpp', 'src/ui/ContentBlockerPreferences.cpp', 'src/ui/ProtectionEvents.cpp',
                    # Block Element… (#320).

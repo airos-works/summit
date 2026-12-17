@@ -200,6 +200,32 @@ struct TranslationPreferences {
     static constexpr size_t kHistoryLimit = 50, kHistoryTextLimit = 5000;
     bool operator==(const TranslationPreferences&) const = default;
 };
+// Since Last Visit (docs/since-last-visit.md), in profile.json as
+// "sinceLastVisit": when the person comes back to a page, what is new or
+// changed on it since their last visit is marked, with a counter to step
+// through it. What it remembers of pages is kept apart
+// (sincelastvisit::Store); these are only the choices.
+struct SinceLastVisitPreferences {
+    bool enabled = true;
+    // "tint" (the new text tinted, marks beside the scroll bar and the
+    // counter), "marks" (the marks and the counter; a change is tinted only
+    // while it is stepped to) or "count" (the counter only).
+    std::string style = "tint";
+    // How long the person must have been away for a load to count as a new
+    // visit; loads closer together compare with the same earlier visit, so
+    // that a reload keeps the marks.
+    int gapMinutes = 30;
+    // Pages not visited for this long are forgotten.
+    int keepDays = 90;
+    // Sites where it is off (CrossSiteCookieSite() names; a site covers its
+    // subdomains).
+    std::set<std::string> offSites;
+    static constexpr int kGapChoices[] = { 5, 30, 120, 720, 1440 };
+    static constexpr int kKeepChoices[] = { 7, 30, 90, 365 };
+    bool operator==(const SinceLastVisitPreferences&) const = default;
+};
+// Whether pages of site (a host) get it: on, and not turned off there.
+bool SinceLastVisitOn(const SinceLastVisitPreferences&, const std::string& host);
 enum class TranslationOffer { None, Offer, Automatic, AutomaticLocal };
 // What a page in language on site gets: the rules for the site, then for
 // the language, then whether pages are offered at all.
@@ -252,6 +278,7 @@ struct Profile {
     // The toolbar's VPN button (#333): shown unless the user hid it.
     bool showVpnButton = true;
     TranslationPreferences translation;
+    SinceLastVisitPreferences sinceLastVisit;
     // Preferences › Browsing › Spelling: the dictionary to check with ("de_DE");
     // empty for the system's language.
     std::string spellingLanguage;

@@ -13,7 +13,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTransport SyncVault SavedDetails
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     Address Bangs BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText
     Favicon HistoryVisits InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
-    ReadingList ReleaseSignature Suggest Tor UpdateCheck UserAgent Zoom)
+    ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")
 add_library(summit_core STATIC ${sources})
