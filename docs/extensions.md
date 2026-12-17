@@ -244,6 +244,28 @@ record says more):
   packages receive request events followed by `net::ERR_UNSAFE_PORT`. Firefox
   packages receive no events for the refused request. Redirects to a
   restricted port keep the original request ID.
+- **dns.resolve and held requests (#615).** uBlock Origin asks
+  `dns.resolve` for each new host while that host's request waits in
+  `onBeforeRequest`. These lookups used to run one at a time, so 20 new hosts
+  behind a 25 ms resolver added about half a second to a page. Now:
+  - Up to 8 lookups run at once, and calls waiting for the same name and
+    flags share one lookup.
+  - While a request is held, the network process looks up its own name in
+    the request's session, partition and Secure DNS settings, and the request
+    reads that answer when the listeners let it go. It is a lookup only and
+    never a connection: the listeners may still block the request. On Linux
+    the lookup goes to the system's resolver, as `rel=dns-prefetch` does.
+  - That lookup is skipped in Tor, private and (on air/OS) container sessions, through a
+    proxy that resolves names, when an extension's `proxy.onRequest` may still
+    choose a proxy, with Preferences › Privacy › Preload pages off, and for
+    names looked up in the last 30 seconds. It does run for hosts uBlock
+    Origin then blocks.
+  - Firefox packages get `proxyInfo` in their webRequest details on air/OS
+    (`type`, `host`, `port`, `proxyDNS`), so uBlock Origin looks no name up
+    for a request whose proxy resolves names. On Linux `proxyInfo` is still
+    null.
+  - `dns.resolve` still asks the system's resolver, not the session's DNS
+    over HTTPS.
 - **debugger:** `setBypassCSP`, timezone override, Tracing and the Profiler domain answer
   errors (WebKit has no equivalent).
 - **Extension search providers.** On air/OS, Android, GNOME and KDE,
