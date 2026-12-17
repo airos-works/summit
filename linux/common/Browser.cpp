@@ -9,6 +9,7 @@
 #include "core/CertificateRevocations.h"
 #include "core/Address.h"
 #include "core/Bangs.h"
+#include "core/Commands.h"
 #include "core/ContentBlockerService.h"
 #include "core/LoadError.h"
 #include "core/PrivacyTest.h"
@@ -1195,6 +1196,33 @@ void Window::acceptSuggestion(std::string text, uint64_t tabID, std::string engi
     } else go(text);
 }
 
+std::string_view preferencesPage(std::string_view section)
+{
+    if (section == "privacy" || section == "security" || section == "data" || section == "autofill" || section == "compatibility")
+        return "privacy";
+    if (section == "sites" || section == "links") return "sites";
+    if (section == "network") return "network";
+    if (section == "sync") return "sync";
+    return "general";
+}
+
+std::vector<summit::Suggestion> Window::commandRows(const std::string& typed, const std::function<bool(std::string_view)>& supported,
+    const std::function<std::string(std::string_view)>& shortcut) const
+{
+    if (!fWebApp.empty()) return {};
+    const auto& url = fSelected ? fSelected->url() : std::string();
+    const summit::commands::Where where{url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:"),
+        fPrivate, fTor};
+    return summit::commands::Suggest(typed, where, fBrowser->fProfile.commandPicks, std::time(nullptr), 5, supported, shortcut);
+}
+
+void Window::commandChosen(const std::string& typed, std::string_view id)
+{
+    if (fPrivate || fTor || (fSelected && fSelected->offTheRecord())) return;
+    summit::commands::RecordPick(fBrowser->fProfile.commandPicks, typed, id, std::time(nullptr));
+    fBrowser->saveSoon();
+}
+
 void Window::updatePin(Tab& tab)
 {
     const auto url = WebActionURL(tab.url());
@@ -2015,6 +2043,7 @@ std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since)
         return [](summit::Profile& profile) {
             profile.history.clear();
             profile.closedSessions.clear();
+            profile.commandPicks.clear();
         };
     }
     return [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); };

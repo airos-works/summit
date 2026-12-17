@@ -185,7 +185,7 @@ void openUrls(const std::vector<std::string>& urls)
 namespace summit::kde {
 
 // Preferences (the profile's settings, as air/OS's Preferences window has them).
-void showPreferences(QWidget* parent)
+void showPreferences(QWidget* parent, const std::string& page)
 {
     auto& browser = Browser::shared();
     auto& profile = browser.profile();
@@ -436,6 +436,11 @@ void showPreferences(QWidget* parent)
     tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));
     tabs->addTab(networkPage(tabs), QStringLiteral("Network"));
     tabs->addTab(syncPage(tabs), QStringLiteral("Sync"));
+    // A section the address field's settings rows name (#631).
+    if (!page.empty()) {
+        const auto name = summit::desktop::preferencesPage(page);
+        tabs->setCurrentIndex(name == "privacy" ? 1 : name == "sites" ? 2 : name == "network" ? 3 : name == "sync" ? 4 : 0);
+    }
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
@@ -600,7 +605,7 @@ int main(int argc, char** argv)
     }
     // Picture in Picture's window.
     Browser::shared().pictureInPicture().viewFactory = summit::kde::CreatePictureInPictureWindow;
-    Browser::shared().preferencesOpener = [] { summit::kde::showPreferences(activeWindow()); };
+    Browser::shared().preferencesOpener = [](const std::string& page) { summit::kde::showPreferences(activeWindow(), page); };
     Browser::shared().inspectorWindow = InspectorWindow::event;
     // Extensions' windows.create.
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {

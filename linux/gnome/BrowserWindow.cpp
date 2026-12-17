@@ -9,6 +9,7 @@
 #include "WebViewWidget.h"
 #include "core/Address.h"
 #include "core/Bangs.h"
+#include "core/Commands.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
 #include "core/Tor.h"
@@ -3436,6 +3437,24 @@ void BrowserWindow::activateAddress()
 {
     std::string text = gtk_editable_get_text(GTK_EDITABLE(fAddress));
     auto* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(fSuggestionList));
+    // The first row is what Enter does: the calculator's result, or a
+    // command chosen for this text before (#631).
+    if (!row && gtk_widget_get_visible(fSuggestions))
+        if (auto* first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fSuggestionList), 0);
+            first && (g_object_get_data(G_OBJECT(first), "summit-result") || g_object_get_data(G_OBJECT(first), "summit-command")))
+            row = first;
+    if (row && gtk_widget_get_visible(fSuggestions)) {
+        if (auto* result = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-result"))) {
+            gdk_clipboard_set_text(gtk_widget_get_clipboard(fWindow), result);
+            hideSuggestions();
+            toast(std::string("Copied ") + result);
+            return;
+        }
+        if (auto* command = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-command"))) {
+            runCommand(command, fTypedAddress);
+            return;
+        }
+    }
     uint64_t tabID = 0;
     std::string engine;
     if (row && gtk_widget_get_visible(fSuggestions)) {
@@ -3464,7 +3483,7 @@ std::string BrowserWindow::updateSuggestions(bool complete)
     auto& profile = browser().profile();
     auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), text, std::time(nullptr), 8, complete);
     // The search for the text first, as other browsers do.
-    auto addRow = [list](const std::string& title, const std::string& detail, const std::string& url, const char* icon) {
+    auto addRow = [list](const std::string& title, const std::string& detail, const std::string& url, const char* icon, int position = -1) {
         auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
         gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name(icon));
         auto* label = gtk_label_new(title.c_str());
@@ -3482,7 +3501,7 @@ std::string BrowserWindow::updateSuggestions(bool complete)
         auto* row = gtk_list_box_row_new();
         gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
         g_object_set_data_full(G_OBJECT(row), "summit-url", g_strdup(url.c_str()), g_free);
-        gtk_list_box_append(list, row);
+        gtk_list_box_insert(list, row, position);
         return row;
     };
     std::string trimmed = summit::Trim(text);
@@ -3512,10 +3531,105 @@ std::string BrowserWindow::updateSuggestions(bool complete)
         addRow(page.title.empty() ? summit::ShortAddress(page.url) : page.title, summit::ShortAddress(page.url), page.url,
             page.kind == summit::Suggestion::Kind::Bookmark ? "starred-symbolic" : "document-open-recent-symbolic");
     }
+    // The command palette (#631): the calculator's result first, a command
+    // chosen for this text before first too, the others after the search.
+    if (!keyword && !trimmed.starts_with("!")) {
+        int at = 1, calculated = 0;
+        for (const auto& found : fModel->commandRows(trimmed, [this](std::string_view id) { return hasCommand(id); },
+                 [this](std::string_view id) { return commandShortcut(id); })) {
+            if (found.kind == summit::Suggestion::Kind::Calculator) {
+                auto* row = addRow(found.title, "Enter copies " + found.url, trimmed, "accessories-calculator-symbolic", 0);
+                g_object_set_data_full(G_OBJECT(row), "summit-result", g_strdup(found.url.c_str()), g_free);
+                calculated = 1;
+                ++at;
+            } else if (found.kind == summit::Suggestion::Kind::QuickCreate) {
+                addRow(found.title, summit::ShortAddress(found.url), found.url, "document-new-symbolic", at++);
+            } else {
+                const auto* command = summit::commands::Find(found.command);
+                auto* row = addRow(found.title, command && summit::commands::IsSettings(*command) ? "Preferences" : found.label, trimmed,
+                    command && summit::commands::IsSettings(*command) ? "preferences-system-symbolic" : "system-run-symbolic",
+                    found.preferred ? calculated : at);
+                ++at;
+                g_object_set_data_full(G_OBJECT(row), "summit-command", g_strdup(found.command.c_str()), g_free);
+            }
+        }
+    }
     gtk_widget_set_size_request(fSuggestions, gtk_widget_get_width(fAddress), -1);
     if (addressHasFocus())
         gtk_popover_popup(GTK_POPOVER(fSuggestions));
     return std::move(matches.fill.text);
+}
+
+std::string BrowserWindow::commandAction(std::string_view id) const
+{
+    // The registry's ids (core/Commands.h) and this front end's actions.
+    static const std::pair<std::string_view, const char*> actions[] = {
+        {"new-tab", "win.new-tab"}, {"new-window", "app.new-window"}, {"new-private-window", "app.new-private-window"},
+        {"new-tor-window", "app.new-tor-window"}, {"new-tor-circuit", "win.new-tor-connection"},
+        {"reopen-closed-tab", "win.reopen-tab"}, {"close-tab", "win.close-tab"}, {"reload", "win.reload"},
+        {"reader", "win.reader"}, {"picture-in-picture", "win.picture-in-picture"}, {"translate-page", "win.translate-page"},
+        {"find", "win.find"}, {"print", "win.print"}, {"save-page", "win.save-page"}, {"save-pdf", "win.save-pdf"},
+        {"view-source", "win.view-source"}, {"developer-tools", "win.inspector"}, {"responsive-design", "win.responsive-design"},
+        {"zoom-in", "win.zoom-in"}, {"zoom-out", "win.zoom-out"}, {"actual-size", "win.zoom-reset"}, {"bookmark", "win.bookmark"},
+        {"show-bookmarks", "win.show-bookmarks"}, {"show-history", "win.history"}, {"clear-history", "app.clear-data"},
+        {"downloads", "win.downloads"}, {"extensions", "win.extensions"}, {"add-reading-list", "win.add-reading-list"},
+        {"show-reading-list", "win.reading-list"}, {"feeds", "win.feeds"}, {"privacy-report", "win.privacy-report"},
+        {"copy-clean-link", "win.copy-clean-link"}, {"start-speaking", "win.start-speaking"}, {"share", "win.share"},
+        {"install-app", "win.install-app"}, {"vertical-tabs", "win.vertical-tabs"}, {"bookmarks-bar", "win.bookmarks-bar"},
+        {"lock-private-windows", "win.lock-private-windows"}, {"preferences", "app.preferences"},
+    };
+    for (const auto& [command, action] : actions)
+        if (command == id) return action;
+    return {};
+}
+
+bool BrowserWindow::hasCommand(std::string_view id) const
+{
+    if (id.starts_with("settings:")) return true;
+    const auto action = commandAction(id);
+    if (action.empty()) return false;
+    // Only actions that take no parameter, and are enabled now.
+    GActionGroup* group = action.starts_with("app.") ? G_ACTION_GROUP(gtk_window_get_application(GTK_WINDOW(fWindow)))
+                                                     : G_ACTION_GROUP(fWindow);
+    const auto name = action.substr(4);
+    return group && g_action_group_has_action(group, name.c_str()) && !g_action_group_get_action_parameter_type(group, name.c_str())
+        && g_action_group_get_action_enabled(group, name.c_str());
+}
+
+std::string BrowserWindow::commandShortcut(std::string_view id) const
+{
+    const auto action = commandAction(id);
+    auto* application = gtk_window_get_application(GTK_WINDOW(fWindow));
+    if (action.empty() || !application) return {};
+    char** accels = gtk_application_get_accels_for_action(application, action.c_str());
+    std::string label;
+    guint key = 0;
+    GdkModifierType modifiers {};
+    if (accels && accels[0] && gtk_accelerator_parse(accels[0], &key, &modifiers))
+        if (char* text = gtk_accelerator_get_label(key, modifiers)) {
+            label = text;
+            g_free(text);
+        }
+    g_strfreev(accels);
+    return label;
+}
+
+void BrowserWindow::runCommand(const std::string& id, const std::string& typed)
+{
+    const auto* command = summit::commands::Find(id);
+    if (!command) return;
+    fModel->commandChosen(summit::Trim(typed), id);
+    hideSuggestions();
+    fEditingAddress = false;
+    updateAddress(true);
+    if (auto* tab = selectedTab(); tab && tab->view())
+        gtk_widget_grab_focus(tabContainer(*tab));
+    if (summit::commands::IsSettings(*command)) {
+        if (browser().preferencesOpener) browser().preferencesOpener(std::string(summit::commands::Section(*command)));
+        return;
+    }
+    if (const auto action = commandAction(id); !action.empty())
+        gtk_widget_activate_action(fWindow, action.c_str(), nullptr);
 }
 
 // GTK 4 gives the focus to the entry's text widget, not to the entry.

@@ -110,6 +110,7 @@ working like Firefox's address bar:
   without a search engine in between, from Kagi's list that ships with
   Summit. See `docs/bangs.md` (#624), which also describes the private
   windows' search engine.
+- Type what you want to do: **commands in the address field** below.
 - Choose **Paste and Go** from the address field menu. On Android, long
   press the address. An explicit HTTP or HTTPS link opens in the current
   tab. Ordinary words stay in the field until you submit them.
@@ -123,6 +124,52 @@ working like Firefox's address bar:
   go further back, or Shift+Tab to reverse. Release Ctrl to switch, or press
   Escape to cancel. The order resets on restart. This setting starts off
   and leaves the numbered shortcuts and the visible tab order alone.
+
+## Commands in the address field (#631)
+
+The address field doubles as a command palette (Zen's, Arc's and Ardia's
+command bars), on air/OS, GNOME and KDE:
+
+- **Commands.** Typing part of a command's name or another word for it
+  ("pip", "tor", "reader", "clear history", "translate", "devtools") lists
+  the command under the search row, with its keys at the end as the menu
+  shows them. Choosing the row (arrow keys and Enter, or a click) runs the
+  menu item, so it does what the menu does: Reader View, Picture in Picture,
+  Translate Page, New Private Window with Tor, Clear History… and about 40
+  more. A command the window cannot run now (a page command without a page,
+  New Tor Connection outside Tor windows, Install as App in a Tor window) is
+  not offered.
+- **Settings search.** Preferences sections are rows too, found by what is
+  in them: "adblock", "trackers" or "fingerprinting" offer Privacy Settings,
+  "proxy" or "doh" Network Settings, "camera" Site Permissions. Choosing one
+  opens Preferences at that section (on Linux, at the page that has it).
+- **Learning.** The command chosen for a text is remembered with that text
+  (lower case, at most 24 characters, 16 texts per command), weighing half as
+  much after 30 days. A command chosen for exactly this text within the last
+  30 days moves to the first row, where Enter runs it without the arrow keys.
+  Private and Tor windows and off-the-record tabs record nothing; clearing
+  history clears what was recorded in that time (`commandPicks` in
+  `profile.json`).
+- **Calculator.** Arithmetic ("2*(3+4)", "1,000 × 1.2", "2^10", "sqrt(2)",
+  "10 % 3") shows its result as the first row ("= 14"); Enter copies the
+  result. A small evaluator in `src/core/Calculator.cpp`, never JavaScript:
+  numbers, + − × ÷ % ^, parentheses, pi, e and sqrt, abs, round, floor,
+  ceil, exp, ln, log, sin, cos, tan. A plain number, an IP address or a
+  version ("1.2.3") is not a calculation; units are not done.
+- **Quick create.** "new doc", "new sheet", "new meeting", "new repo" and the
+  like offer the site's `.new` address (doc.new, sheet.new, meet.new,
+  repo.new: 19 of them), which opens a new document there.
+
+How it works: `src/core/Commands.{h,cpp}` is the registry (each command's
+stable id, label, synonyms, default keys and what it needs: a page, a Tor
+window…), the scorer (whole name, then its start, then a word's start, then
+letters in order with word starts and runs weighing more; Zen's threshold of
+92), the learning and the quick-create table. Front ends map ids to their own
+commands: air/OS to the menu items' messages
+(`src/ui/BrowserWindowCommands.cpp`, keys from the items), GNOME to its
+actions (keys from the application's accelerators), KDE to its menu actions.
+`tests/CommandsTests.cpp` covers the evaluator, the scorer, the five commands
+above, settings search, quick create and learning.
 
 ## How it works
 

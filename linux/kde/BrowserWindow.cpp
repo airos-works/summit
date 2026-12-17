@@ -8,6 +8,7 @@
 #include "core/BookmarkQueries.h"
 #include "core/Address.h"
 #include "core/Bangs.h"
+#include "core/Commands.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
@@ -2840,11 +2841,12 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
         hideSuggestions();
         return {};
     }
-    auto addItem = [this](const QString& title, const QString& detail, const QString& url, const char* icon) {
+    auto addItem = [this](const QString& title, const QString& detail, const QString& url, const char* icon, int row = -1) {
         auto* item = new QListWidgetItem(QIcon::fromTheme(QString::fromLatin1(icon)),
             detail.isEmpty() ? title : title + QStringLiteral("  —  ") + detail);
         item->setData(Qt::UserRole, url);
-        m_suggestions->addItem(item);
+        if (row < 0) m_suggestions->addItem(item);
+        else m_suggestions->insertItem(row, item);
         return item;
     };
     const auto provider = summit::SuggestionSearchEngine(m_model->isTor(), m_model->isPrivate());
@@ -2876,6 +2878,37 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
         addItem(qt(page.title.empty() ? summit::ShortAddress(page.url) : page.title), qt(summit::ShortAddress(page.url)), qt(page.url),
             page.kind == summit::Suggestion::Kind::Bookmark ? "bookmarks" : "view-history");
     }
+    // The command palette (#631): the calculator's result first, a command
+    // chosen for this text before first too, the others after the search.
+    if (!keyword && !query.starts_with("!")) {
+        int at = 1, calculated = 0;
+        auto has = [this](std::string_view id) {
+            if (id.starts_with("settings:")) return true;
+            auto* action = commandAction(id);
+            return action && action->isEnabled() && action->isVisible();
+        };
+        auto keys = [this](std::string_view id) {
+            auto* action = commandAction(id);
+            return action ? action->shortcut().toString(QKeySequence::NativeText).toStdString() : std::string();
+        };
+        for (const auto& found : m_model->commandRows(query, has, keys)) {
+            if (found.kind == summit::Suggestion::Kind::Calculator) {
+                auto* item = addItem(qt(found.title), qt("Enter copies " + found.url), trimmed, "accessories-calculator", 0);
+                item->setData(Qt::UserRole + 4, qt(found.url));
+                calculated = 1;
+                ++at;
+            } else if (found.kind == summit::Suggestion::Kind::QuickCreate) {
+                addItem(qt(found.title), qt(summit::ShortAddress(found.url)), qt(found.url), "document-new", at++);
+            } else {
+                const auto* command = summit::commands::Find(found.command);
+                const bool settings = command && summit::commands::IsSettings(*command);
+                auto* item = addItem(qt(found.title), settings ? QStringLiteral("Preferences") : qt(found.label), trimmed,
+                    settings ? "configure" : "system-run", found.preferred ? calculated : at);
+                ++at;
+                item->setData(Qt::UserRole + 3, qt(found.command));
+            }
+        }
+    }
     m_suggestions->setCurrentRow(-1);
     int rowHeight = m_suggestions->sizeHintForRow(0) > 0 ? m_suggestions->sizeHintForRow(0) : 24;
     QPoint origin = m_address->mapToGlobal(QPoint(0, m_address->height()));
@@ -2894,6 +2927,19 @@ void BrowserWindow::hideSuggestions()
 void BrowserWindow::acceptSuggestion()
 {
     auto* item = m_suggestions->currentItem();
+    // The command palette (#631): the calculator's result to the clipboard,
+    // or a command.
+    if (item && !item->data(Qt::UserRole + 4).toString().isEmpty()) {
+        const QString result = item->data(Qt::UserRole + 4).toString();
+        QGuiApplication::clipboard()->setText(result);
+        hideSuggestions();
+        statusBar()->showMessage(QStringLiteral("Copied ") + result, 4000);
+        return;
+    }
+    if (item && !item->data(Qt::UserRole + 3).toString().isEmpty()) {
+        runCommand(item->data(Qt::UserRole + 3).toString().toStdString(), m_typed.trimmed().toStdString());
+        return;
+    }
     QString url = item ? item->data(Qt::UserRole).toString() : m_address->text();
     hideSuggestions();
     m_editingAddress = false;
@@ -2909,11 +2955,74 @@ void BrowserWindow::activateAddress()
         acceptSuggestion();
         return;
     }
+    // The first row is what Enter does: the calculator's result, or a
+    // command chosen for this text before (#631).
+    if (auto* first = m_suggestions->isVisible() ? m_suggestions->item(0) : nullptr;
+        first && (!first->data(Qt::UserRole + 3).toString().isEmpty() || !first->data(Qt::UserRole + 4).toString().isEmpty())) {
+        m_suggestions->setCurrentRow(0);
+        acceptSuggestion();
+        return;
+    }
     hideSuggestions();
     m_editingAddress = false;
     m_model->go(m_address->text().toStdString());
     if (auto* tab = selectedTab(); tab && pageWidget(*tab))
         pageWidget(*tab)->setFocus();
+}
+
+QAction* BrowserWindow::commandAction(std::string_view id) const
+{
+    // The registry's ids (core/Commands.h) and the texts of the menu items
+    // that run them, without "&" and "…".
+    static const std::pair<std::string_view, const char*> texts[] = {
+        {"new-tab", "New Tab"}, {"new-window", "New Window"}, {"new-private-window", "New Private Window"},
+        {"new-tor-window", "New Private Window with Tor"}, {"new-tor-circuit", "New Tor Connection for This Site"},
+        {"reopen-closed-tab", "Reopen Closed Tab"}, {"close-tab", "Close Tab"}, {"picture-in-picture", "Picture in Picture"},
+        {"translate-page", "Translate Page"}, {"find", "Find"}, {"print", "Print"}, {"save-page", "Save Page As"},
+        {"save-pdf", "Save as PDF"}, {"view-source", "View Page Source"}, {"developer-tools", "Web Inspector"},
+        {"responsive-design", "Responsive Design Mode"}, {"zoom-in", "Zoom In"}, {"zoom-out", "Zoom Out"},
+        {"actual-size", "Actual Size"}, {"show-bookmarks", "Show All Bookmarks"}, {"show-history", "Show History"},
+        {"clear-history", "Clear History and Website Data"}, {"downloads", "Downloads"}, {"extensions", "Extensions"},
+        {"add-reading-list", "Add to Reading List"}, {"show-reading-list", "Show Reading List"}, {"feeds", "Show Feeds"},
+        {"privacy-report", "Privacy Report"}, {"copy-clean-link", "Copy Clean Link"}, {"start-speaking", "Start Speaking"},
+        {"share", "Share"}, {"install-app", "Install as App"}, {"vertical-tabs", "Vertical Tabs"},
+        {"bookmarks-bar", "Bookmarks Bar"}, {"lock-private-windows", "Lock Private Windows"}, {"preferences", "Configure Summit"},
+    };
+    // The toolbar's, whose texts change with the page.
+    if (id == "reader") return m_reader;
+    if (id == "reload") return m_reload && m_reload->text() == QStringLiteral("Reload") ? m_reload : nullptr;
+    if (id == "bookmark") return m_bookmark && m_bookmark->text() == QStringLiteral("Bookmark This Page") ? m_bookmark : nullptr;
+    const char* wanted = nullptr;
+    for (const auto& [command, text] : texts)
+        if (command == id) wanted = text;
+    if (!wanted) return nullptr;
+    const QString text = QString::fromUtf8(wanted);
+    auto plain = [](QString label) {
+        label.remove(QLatin1Char('&'));
+        if (label.endsWith(QChar(0x2026))) label.chop(1);
+        return label;
+    };
+    for (auto* action : menuBar()->findChildren<QAction*>())
+        if (!action->menu() && plain(action->text()) == text) return action;
+    return nullptr;
+}
+
+void BrowserWindow::runCommand(const std::string& id, const std::string& typed)
+{
+    const auto* command = summit::commands::Find(id);
+    if (!command) return;
+    m_model->commandChosen(typed, id);
+    hideSuggestions();
+    m_editingAddress = false;
+    updateAddress(true);
+    if (auto* tab = selectedTab(); tab && pageWidget(*tab))
+        pageWidget(*tab)->setFocus();
+    if (summit::commands::IsSettings(*command)) {
+        if (browser().preferencesOpener) browser().preferencesOpener(std::string(summit::commands::Section(*command)));
+        return;
+    }
+    if (auto* action = commandAction(id))
+        action->trigger();
 }
 
 void BrowserWindow::focusAddressField()

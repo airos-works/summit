@@ -414,7 +414,7 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
             const bool show = mcp::BooleanArgument(arguments, "show", false);
             return ToolResult::Data(Sync([b, show] {
                 if (show && b->preferencesOpener)
-                    b->preferencesOpener();
+                    b->preferencesOpener({});
                 const auto& profile = b->profile();
                 Json sites = Json::object();
                 for (const auto& [permission, origins] : profile.sitePermissions)

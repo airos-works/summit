@@ -100,7 +100,7 @@ BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* 
     return window;
 }
 
-void ShowPreferences(GtkApplication* application);
+void ShowPreferences(GtkApplication* application, const std::string& page = {});
 
 // A web app's window (#75): brought forward when open, else made.
 void OpenWebApp(GApplication* application, const std::string& id)
@@ -129,7 +129,7 @@ void Startup(GApplication* application, gpointer)
     std::string error = Browser::start(summit_wpe_display_gtk_get());
     if (!error.empty())
         g_warning("Summit: %s", error.c_str());
-    Browser::shared().preferencesOpener = [application] { ShowPreferences(GTK_APPLICATION(application)); };
+    Browser::shared().preferencesOpener = [application](const std::string& page) { ShowPreferences(GTK_APPLICATION(application), page); };
     Browser::shared().inspectorWindow = InspectorWindow;
     // Extensions' windows.create.
     Browser::shared().windowFactory = [application](bool isPrivate) -> summit::desktop::Window* {
@@ -430,13 +430,14 @@ void Open(GApplication* application, GFile** files, int count, const char*, gpoi
 }
 
 // Preferences (the profile's settings, as air/OS's Preferences window has them).
-void ShowPreferences(GtkApplication* application)
+void ShowPreferences(GtkApplication* application, const std::string& page)
 {
     auto& browser = Browser::shared();
     auto& profile = browser.profile();
     auto* dialog = adw_preferences_dialog_new();
     auto* general = adw_preferences_page_new();
     adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(general), "General");
+    adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(general), "general");
     adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(general), "preferences-system-symbolic");
     auto* startup = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(startup), "Starting");
@@ -681,6 +682,7 @@ void ShowPreferences(GtkApplication* application)
 
     auto* privacy = adw_preferences_page_new();
     adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(privacy), "Privacy");
+    adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(privacy), "privacy");
     adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(privacy), "security-high-symbolic");
     auto* tracking = adw_preferences_group_new();
     auto* crossSite = adw_switch_row_new();
@@ -753,6 +755,10 @@ void ShowPreferences(GtkApplication* application)
     summit::gnome::AddSitePermissionsPage(ADW_PREFERENCES_DIALOG(dialog));
     summit::gnome::AddNetworkPage(ADW_PREFERENCES_DIALOG(dialog));
     summit::gnome::AddSyncPage(ADW_PREFERENCES_DIALOG(dialog));
+    // A section the address field's settings rows name (#631).
+    if (!page.empty())
+        adw_preferences_dialog_set_visible_page_name(ADW_PREFERENCES_DIALOG(dialog),
+            std::string(summit::desktop::preferencesPage(page)).c_str());
 
     adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(gtk_application_get_active_window(application)));
 }

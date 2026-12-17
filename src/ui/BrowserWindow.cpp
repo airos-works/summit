@@ -3705,6 +3705,22 @@ bool BrowserWindow::ChooseAddressAction(int32 index)
         }
         return true;
     }
+#if SUMMIT_MODERN_WEBKIT
+    // The command palette (#631): a command runs; the calculator's result
+    // goes to the clipboard.
+    if (row.kind == SuggestionRow::Kind::Command) {
+        const std::string id = row.command, typed = row.fill;
+        if (!RunCommand(id, typed)) fStatus->SetText("That command is not available here");
+        return true;
+    }
+    if (row.kind == SuggestionRow::Kind::Calculator) {
+        const std::string result = row.url;
+        HideSuggestions();
+        CopyToClipboard(result);
+        fStatus->SetText(("Copied " + result).c_str());
+        return true;
+    }
+#endif
     if (row.engineID.empty()) return false;
     const auto url = fTor ? std::string() : SearchOnce(row.engineID, row.fill, Unrecorded(ActiveTab()));
     HideSuggestions();
@@ -3828,6 +3844,10 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
     }
     // A search stays one key away when the text reads as an address.
     if (!address.search && search.url != first && !Trim(typed).empty()) rows.push_back(search);
+#if SUMMIT_MODERN_WEBKIT
+    // Commands, Preferences sections, quick create and the calculator (#631).
+    if (!keyword && address.bang.empty()) AddCommandRows(typed, rows);
+#endif
     // Completing a page can warm its connection. Leave search providers
     // alone until the user has chosen one.
     if (!rows.empty() && !fAutofill.Empty()) PreconnectTo(rows.front().url);
@@ -7137,6 +7157,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (typed && fSuggestions->IsShowing()) {
                 const auto index = fSuggestions->Selected();
                 if (index >= 0 && fSuggestions->Rows()[index].fill == fAddress->Text() && ChooseAddressAction(index)) break;
+                // The first row is what Enter does: the calculator's result,
+                // or a command chosen for this text before (#631).
+                if (const auto& rows = fSuggestions->Rows(); index < 0 && !rows.empty() && rows.front().fill == fAddress->Text()
+                    && (rows.front().kind == SuggestionRow::Kind::Calculator || rows.front().kind == SuggestionRow::Kind::Command)
+                    && ChooseAddressAction(0))
+                    break;
             }
             const std::string target = typed ? AddressTarget() : std::string(url);
             NavigationTrace("window handles the address: %s", target.c_str());
@@ -7234,6 +7260,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (index < 0 || size_t(index) >= fSuggestions->Rows().size()) break;
             const auto& row = fSuggestions->Rows()[index];
             if (row.tabID != message->GetInt64("tabID", 0) || row.engineID != message->GetString("engineID", "")
+                || row.command != message->GetString("command", "")
                 || row.fill != message->GetString("fill", "") || ChooseAddressAction(index)) break;
 #if SUMMIT_MODERN_WEBKIT
             if (EnterOmnibox(message->GetInt32("index", -1), static_cast<uint32>(modifiers()))) break;

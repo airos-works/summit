@@ -524,6 +524,13 @@ public:
     std::vector<OpenTab> suggestibleTabs() const;
     std::vector<SearchEngine> searchChoices(const std::string& text) const;
     void acceptSuggestion(std::string text, uint64_t tabID, std::string engine);
+    // The command palette (#631, core/Commands.h): the calculator's row,
+    // quick create and the commands the front end has (`supported`), with
+    // its keys for them (`shortcut`); and a command chosen for typed text,
+    // learnt except in private and Tor windows and off-the-record tabs.
+    std::vector<summit::Suggestion> commandRows(const std::string& typed, const std::function<bool(std::string_view)>& supported,
+        const std::function<std::string(std::string_view)>& shortcut) const;
+    void commandChosen(const std::string& typed, std::string_view id);
     void updatePin(Tab&);
     void backToPin(Tab&);
     bool cycleTab(bool reverse);
@@ -736,7 +743,10 @@ public:
     // extensions' windows.create; set by the interface.
     std::function<Window*(bool isPrivate)> windowFactory;
     // Opens the Preferences window (the shells set it; MCP preferences show).
-    std::function<void()> preferencesOpener;
+    // Opens Preferences, at a page when one is named (air/OS's section ids,
+    // "privacy"; the command palette's settings rows, #631; see
+    // preferencesPage).
+    std::function<void(const std::string& page)> preferencesOpener;
     // Dismiss the initiating settings dialog when the sign-in tab is ready.
     std::function<void()> syncSignInReady;
     // Called whenever a window is made (the KDE interface leaves running
@@ -1458,5 +1468,9 @@ private:
     std::unique_ptr<WebApps> fWebApps;
     WebKitWebsitePolicies* websitePolicies(bool tor = false);
 };
+
+// The Linux Preferences page that has an air/OS Preferences section's
+// settings (#631): "general", "privacy", "sites", "network" or "sync".
+std::string_view preferencesPage(std::string_view section);
 
 } // namespace summit::desktop

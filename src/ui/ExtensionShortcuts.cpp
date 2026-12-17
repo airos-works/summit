@@ -62,6 +62,7 @@ static std::string KeyName(uint32 modifier, const char* fallback)
 }
 std::string ExtensionShortcuts::CommandKeyName() { return KeyName(B_LEFT_COMMAND_KEY, "Alt"); }
 std::string ExtensionShortcuts::ControlKeyName() { return KeyName(B_LEFT_CONTROL_KEY, "Ctrl"); }
+std::string ExtensionShortcuts::OptionKeyName() { return KeyName(B_LEFT_OPTION_KEY, "Win"); }
 std::string ExtensionShortcuts::Label(const ExtensionShortcutKeys& keys)
 {
     return ExtensionShortcutLabel(keys, CommandKeyName(), ControlKeyName());

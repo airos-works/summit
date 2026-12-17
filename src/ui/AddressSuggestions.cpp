@@ -82,7 +82,14 @@ public:
             }
             const float baseline = frame.top + std::floor((rowHeight + height.ascent - height.descent) / 2);
             float x = iconFrame.right + padding;
-            const float right = frame.right - padding;
+            float right = frame.right - padding;
+            // A command's keys, at the end as in a menu (#631).
+            if (!row.shortcut.empty()) {
+                const float width = StringWidth(row.shortcut.c_str());
+                SetHighColor(selected ? Mix(selectedText, selectedBackground, 0.25f) : Mix(background, text, 0.55f));
+                DrawString(row.shortcut.c_str(), BPoint(right - width, baseline));
+                right -= width + padding * 2;
+            }
             std::string title = row.title.empty() ? row.detail : row.title;
             if (!row.runs.empty()) {
                 // An extension's styled description: matches bold, dim text
@@ -115,7 +122,8 @@ public:
                 BString detail = (std::string(" — ") + row.detail).c_str();
                 TruncateString(&detail, B_TRUNCATE_END, right - x);
                 SetHighColor(selected ? Mix(selectedText, selectedBackground, 0.25f)
-                    : row.kind == SuggestionRow::Kind::Search ? Mix(background, text, 0.55f) : link);
+                    : row.kind == SuggestionRow::Kind::Search || row.kind == SuggestionRow::Kind::Command
+                        || row.kind == SuggestionRow::Kind::Calculator ? Mix(background, text, 0.55f) : link);
                 DrawString(detail.String(), BPoint(x, baseline));
             }
         }
@@ -138,6 +146,7 @@ public:
         chosen.AddInt32("index", row);
         chosen.AddInt64("tabID", fRows[row].tabID);
         chosen.AddString("engineID", fRows[row].engineID.c_str());
+        chosen.AddString("command", fRows[row].command.c_str());
         chosen.AddString("fill", fRows[row].fill.c_str());
         chosen.AddString("url", fRows[row].url.c_str());
         fOwner.SendMessage(&chosen);
@@ -149,7 +158,8 @@ private:
         const int32 row = static_cast<int32>(where.y / RowHeight());
         return where.y >= 0 && row < static_cast<int32>(fRows.size()) ? row : -1;
     }
-    // A clock for history, a star for bookmarks, a magnifier for a search.
+    // A clock for history, a star for bookmarks, a magnifier for a search,
+    // a prompt for a command, an equals sign for the calculator.
     void DrawGlyph(SuggestionRow::Kind kind, BRect frame, rgb_color color)
     {
         SetHighColor(color);
@@ -176,6 +186,16 @@ private:
             StrokeRoundRect(frame.InsetByCopy(1, 1), 2, 2);
             StrokeLine(BPoint(center.x - radius * 0.45f, center.y), BPoint(center.x + radius * 0.45f, center.y));
             StrokeLine(BPoint(center.x, center.y - radius * 0.45f), BPoint(center.x, center.y + radius * 0.45f));
+            break;
+        case SuggestionRow::Kind::Command:
+            StrokeRoundRect(frame.InsetByCopy(1, 1), 2, 2);
+            StrokeLine(BPoint(center.x - radius * 0.5f, center.y - radius * 0.4f), BPoint(center.x - radius * 0.1f, center.y));
+            StrokeLine(BPoint(center.x - radius * 0.1f, center.y), BPoint(center.x - radius * 0.5f, center.y + radius * 0.4f));
+            StrokeLine(BPoint(center.x + radius * 0.05f, center.y + radius * 0.4f), BPoint(center.x + radius * 0.5f, center.y + radius * 0.4f));
+            break;
+        case SuggestionRow::Kind::Calculator:
+            StrokeLine(BPoint(center.x - radius * 0.6f, center.y - radius * 0.3f), BPoint(center.x + radius * 0.6f, center.y - radius * 0.3f));
+            StrokeLine(BPoint(center.x - radius * 0.6f, center.y + radius * 0.3f), BPoint(center.x + radius * 0.6f, center.y + radius * 0.3f));
             break;
         case SuggestionRow::Kind::Visit:
         case SuggestionRow::Kind::History:

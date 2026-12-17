@@ -30,6 +30,8 @@ public:
     // of its Command and Control keys.
     static std::string Label(const ExtensionShortcutKeys&);
     static std::string CommandKeyName();
+    // The key for B_OPTION_KEY ("Win" in Haiku's keyboard mode).
+    static std::string OptionKeyName();
     static std::string ControlKeyName();
 private:
     void Resolve();

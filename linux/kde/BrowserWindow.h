@@ -38,7 +38,8 @@ class ThemeTabBar;
 
 // The profile's settings (main.cpp), and their privacy, site permission,
 // network and update parts (Preferences.cpp).
-void showPreferences(QWidget* parent);
+// page: a Preferences page by an air/OS section id (desktop::preferencesPage, #631).
+void showPreferences(QWidget* parent, const std::string& page = {});
 // air/OS's vault::RunWhenAllowed (#421): a finger first where fprintd knows
 // one ("Touch the fingerprint reader to WHAT."), then done(allowed).
 void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> done);
@@ -278,6 +279,10 @@ private:
     void acceptSuggestion();
     void hideSuggestions();
     void activateAddress();
+    // The command palette (#631): the action that runs a registry id (a
+    // menu's, found by its text), and running it.
+    QAction* commandAction(std::string_view id) const;
+    void runCommand(const std::string& id, const std::string& typed);
     void find(bool forward, bool again);
     void showFindBar(bool show);
     void openInNewWindow(const QString& url);

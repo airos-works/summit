@@ -132,6 +132,7 @@ void AddSyncPage(AdwPreferencesDialog* dialog)
 {
     auto* page = ADW_PREFERENCES_PAGE(adw_preferences_page_new());
     adw_preferences_page_set_title(page, "Sync");
+    adw_preferences_page_set_name(page, "sync");
     adw_preferences_page_set_icon_name(page, "emblem-synchronizing-symbolic");
     auto state = std::make_shared<SyncPage>(page);
     state->refresh();

@@ -49,6 +49,8 @@ public:
         // window's for the private session ("site", "private").
         kShieldsChanged = 1 << 11,
         kClosedSessionsChanged = 1 << 12,
+        // A command was chosen in the address field (#631); nothing to show.
+        kCommandPicksChanged = 1 << 13,
     };
     // An extension in the Extensions window, for the cards on store pages.
     struct InstalledExtensionInfo {

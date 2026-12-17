@@ -1,0 +1,212 @@
+#include "Calculator.h"
+#include <charconv>
+#include <cmath>
+#include <system_error>
+
+namespace summit {
+namespace {
+class Parser {
+public:
+    explicit Parser(std::string_view text) : fText(text) {}
+
+    std::optional<double> Run()
+    {
+        auto value = Sum();
+        Skip();
+        if (!value || fPosition != fText.size() || fDepth > 64) return std::nullopt;
+        return value;
+    }
+    bool Operated() const { return fOperated; }
+
+private:
+    void Skip()
+    {
+        while (fPosition < fText.size() && (fText[fPosition] == ' ' || fText[fPosition] == '\t')) ++fPosition;
+    }
+    // One of the operators, as typed: ASCII, or "×" "÷" "−" in UTF-8.
+    bool Take(std::string_view token)
+    {
+        Skip();
+        if (fText.substr(fPosition, token.size()) != token) return false;
+        fPosition += token.size();
+        return true;
+    }
+
+    std::optional<double> Sum()
+    {
+        auto value = Product();
+        while (value) {
+            if (Take("+")) { auto right = Product(); if (!right) return std::nullopt; *value += *right; }
+            else if (Take("-") || Take("\xe2\x88\x92")) { auto right = Product(); if (!right) return std::nullopt; *value -= *right; }
+            else break;
+            fOperated = true;
+        }
+        return value;
+    }
+
+    std::optional<double> Product()
+    {
+        auto value = Power();
+        while (value) {
+            char op = 0;
+            if (Skip(), fText.substr(fPosition, 2) == "**") break; // a power, Power's
+            if (Take("*") || Take("\xc3\x97")) op = '*';
+            else if (Take("/") || Take("\xc3\xb7")) op = '/';
+            else if (Take("%")) op = '%';
+            else break;
+            auto right = Power();
+            if (!right) return std::nullopt;
+            if (op == '*') *value *= *right;
+            else if (op == '/') { if (*right == 0) return std::nullopt; *value /= *right; }
+            else { if (*right == 0) return std::nullopt; *value = std::fmod(*value, *right); }
+            fOperated = true;
+        }
+        return value;
+    }
+
+    std::optional<double> Power()
+    {
+        auto base = Unary();
+        if (!base) return std::nullopt;
+        if (Take("^") || Take("**")) {
+            if (++fDepth > 64) return std::nullopt;
+            auto exponent = Power(); // right-associative
+            --fDepth;
+            if (!exponent) return std::nullopt;
+            fOperated = true;
+            return std::pow(*base, *exponent);
+        }
+        return base;
+    }
+
+    std::optional<double> Unary()
+    {
+        if (Take("-") || Take("\xe2\x88\x92")) {
+            if (++fDepth > 64) return std::nullopt;
+            auto value = Unary();
+            --fDepth;
+            return value ? std::optional<double>(-*value) : std::nullopt;
+        }
+        if (Take("+")) return Unary();
+        return Primary();
+    }
+
+    std::optional<double> Primary()
+    {
+        Skip();
+        if (fPosition >= fText.size()) return std::nullopt;
+        if (Take("(")) {
+            if (++fDepth > 64) return std::nullopt;
+            auto value = Sum();
+            --fDepth;
+            if (!value || !Take(")")) return std::nullopt;
+            return value;
+        }
+        const char c = fText[fPosition];
+        if ((c >= '0' && c <= '9') || c == '.') return Number();
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return Name();
+        return std::nullopt;
+    }
+
+    bool Thousands(size_t comma) const
+    {
+        const auto group = fText.substr(comma + 1, 3);
+        if (group.size() != 3 || group.find_first_not_of("0123456789") != std::string_view::npos) return false;
+        return comma + 4 >= fText.size() || fText[comma + 4] < '0' || fText[comma + 4] > '9';
+    }
+
+    std::optional<double> Number()
+    {
+        std::string digits;
+        bool point = false, exponent = false;
+        while (fPosition < fText.size()) {
+            const char c = fText[fPosition];
+            if (c >= '0' && c <= '9') digits += c;
+            else if (c == '.' && !point && !exponent) { point = true; digits += c; }
+            // "1,000": a thousands separator, followed by exactly three digits.
+            else if (c == ',' && !point && !exponent && !digits.empty() && Thousands(fPosition)) {}
+            else if ((c == 'e' || c == 'E') && !exponent && !digits.empty() && fPosition + 1 < fText.size()
+                && ((fText[fPosition + 1] >= '0' && fText[fPosition + 1] <= '9')
+                    || ((fText[fPosition + 1] == '-' || fText[fPosition + 1] == '+') && fPosition + 2 < fText.size()
+                        && fText[fPosition + 2] >= '0' && fText[fPosition + 2] <= '9'))) {
+                exponent = true;
+                digits += 'e';
+                if (fText[fPosition + 1] == '-' || fText[fPosition + 1] == '+') digits += fText[++fPosition];
+            } else break;
+            ++fPosition;
+        }
+        if (digits.empty() || digits == ".") return std::nullopt;
+        // A second decimal point ("1.2.3") is not a number.
+        if (fPosition < fText.size() && fText[fPosition] == '.') return std::nullopt;
+        // Not strtod: the locale's decimal separator must not matter.
+        double value = 0;
+        const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+        if (error != std::errc() || end != digits.data() + digits.size()) return std::nullopt;
+        return value;
+    }
+
+    std::optional<double> Name()
+    {
+        const auto start = fPosition;
+        while (fPosition < fText.size() && ((fText[fPosition] >= 'a' && fText[fPosition] <= 'z') || (fText[fPosition] >= 'A' && fText[fPosition] <= 'Z')))
+            ++fPosition;
+        std::string name(fText.substr(start, fPosition - start));
+        for (auto& c : name) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (name == "pi") return 3.14159265358979323846;
+        if (name == "e") return 2.71828182845904523536;
+        static const struct { const char* name; double (*function)(double); } functions[] = {
+            {"sqrt", [](double x) { return std::sqrt(x); }}, {"abs", [](double x) { return std::fabs(x); }},
+            {"round", [](double x) { return std::round(x); }}, {"floor", [](double x) { return std::floor(x); }},
+            {"ceil", [](double x) { return std::ceil(x); }}, {"exp", [](double x) { return std::exp(x); }},
+            {"ln", [](double x) { return std::log(x); }}, {"log", [](double x) { return std::log10(x); }},
+            {"sin", [](double x) { return std::sin(x); }}, {"cos", [](double x) { return std::cos(x); }},
+            {"tan", [](double x) { return std::tan(x); }},
+        };
+        for (const auto& function : functions) {
+            if (name != function.name) continue;
+            if (!Take("(")) return std::nullopt;
+            if (++fDepth > 64) return std::nullopt;
+            auto argument = Sum();
+            --fDepth;
+            if (!argument || !Take(")")) return std::nullopt;
+            fOperated = true;
+            return function.function(*argument);
+        }
+        return std::nullopt;
+    }
+
+    std::string_view fText;
+    size_t fPosition = 0;
+    int fDepth = 0;
+    bool fOperated = false;
+};
+}
+
+std::optional<double> Evaluate(std::string_view expression)
+{
+    if (expression.empty() || expression.size() > 256) return std::nullopt;
+    Parser parser(expression);
+    auto value = parser.Run();
+    if (!value || !std::isfinite(*value)) return std::nullopt;
+    return value;
+}
+
+std::optional<std::string> Calculate(std::string_view text)
+{
+    while (!text.empty() && (text.front() == ' ' || text.front() == '=')) text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '=')) text.remove_suffix(1);
+    if (text.empty() || text.size() > 256) return std::nullopt;
+    Parser parser(text);
+    auto value = parser.Run();
+    if (!value || !std::isfinite(*value) || !parser.Operated()) return std::nullopt;
+    double result = *value;
+    if (result == 0) result = 0; // no "-0"
+    // With a point whatever the locale (to_chars), 12 significant digits.
+    char shown[64];
+    const auto [end, error] = std::fabs(result) < 1e15 && result == std::floor(result)
+        ? std::to_chars(shown, shown + sizeof(shown), result, std::chars_format::fixed, 0)
+        : std::to_chars(shown, shown + sizeof(shown), result, std::chars_format::general, 12);
+    if (error != std::errc()) return std::nullopt;
+    return std::string(shown, end);
+}
+}

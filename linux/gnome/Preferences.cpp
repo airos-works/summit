@@ -1494,6 +1494,7 @@ void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
 {
     auto* page = adw_preferences_page_new();
     adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(page), "Site Permissions");
+    adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(page), "sites");
     adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "dialog-password-symbolic");
     auto* group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Saved answers");
@@ -1651,6 +1652,7 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
 {
     auto* page = adw_preferences_page_new();
     adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(page), "Network");
+    adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(page), "network");
     adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "network-wired-symbolic");
     auto* group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Proxy");

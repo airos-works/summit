@@ -12,7 +12,8 @@ class BWindow;
 namespace summit {
 // One line of the list under the address field.
 struct SuggestionRow {
-    enum class Kind { Visit, Search, History, Bookmark, Extension };
+    // Command and Calculator: the command palette (#631, core/Commands.h).
+    enum class Kind { Visit, Search, History, Bookmark, Extension, Command, Calculator };
     Kind kind = Kind::History;
     std::string title;
     // Dimmer text after the title: the short address, or "Search with …".
@@ -36,6 +37,9 @@ struct SuggestionRow {
     bool deletable = false;
     int64 tabID = 0;
     std::string engineID;
+    // Kind::Command: the command's id, and its keys, drawn at the row's end.
+    std::string command;
+    std::string shortcut;
 };
 
 // Chrome's suggestion markup (<match>, <dim>, <url>, nested, with XML

@@ -624,6 +624,15 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         }
         profile.bangs = j.value("bangs", true);
         profile.bangsAI = j.value("bangsAI", true);
+        if (auto picks = j.find("commandPicks"); picks != j.end() && picks->is_object() && picks->size() <= 512)
+            for (const auto& [command, prefixes] : picks->items()) {
+                if (command.empty() || command.size() > 64 || !prefixes.is_object()) continue;
+                for (const auto& [prefix, pick] : prefixes.items()) {
+                    if (prefix.empty() || prefix.size() > 24 || !pick.is_array() || pick.size() != 2
+                        || !pick[0].is_number() || !pick[1].is_number_integer()) continue;
+                    profile.commandPicks[command][prefix] = {pick[0].get<double>(), pick[1].get<int64_t>()};
+                }
+            }
         if (auto zoom = j.find("siteZoom"); zoom != j.end()) {
             if (!zoom->is_object() || zoom->size() > 5000) throw std::runtime_error("Invalid site zoom list");
             for (const auto& [site, value] : zoom->items()) {
@@ -1410,7 +1419,12 @@ std::string Profile::Serialize() const
                 return apps;
             }()},
             {"interfaceStyle", interfaceStyle}, {"searchEngine", searchEngine}, {"searchEngineFallback", searchEngineFallback},
-            {"privateSearchEngine", privateSearchEngine}, {"bangs", bangs}, {"bangsAI", bangsAI},
+            {"privateSearchEngine", privateSearchEngine}, {"bangs", bangs}, {"bangsAI", bangsAI}, {"commandPicks", [&] {
+                json picks = json::object();
+                for (const auto& [command, prefixes] : commandPicks)
+                    for (const auto& [prefix, pick] : prefixes) picks[command][prefix] = json::array({pick.count, pick.last});
+                return picks;
+            }()},
             {"siteZoom", siteZoom}, {"unpinnedExtensions", unpinnedExtensions}, {"extensionActionAreas", extensionActionAreas},
             {"trustedCertificates", trusted}, {"sitePermissions", [&] {
                 json sites = json::object();
@@ -1752,6 +1766,11 @@ bool Profile::ForgetSite(const std::string& site)
 size_t Profile::ForgetVisitsSince(int64_t since)
 {
     std::erase_if(closedSessions, [&](const ClosedSession& session) { return session.time >= since; });
+    // What was typed to choose commands then goes too (#631).
+    for (auto command = commandPicks.begin(); command != commandPicks.end();) {
+        std::erase_if(command->second, [&](const auto& pick) { return pick.second.last >= since; });
+        command = command->second.empty() ? commandPicks.erase(command) : std::next(command);
+    }
     size_t forgotten = 0;
     history.erase(std::remove_if(history.begin(), history.end(), [&](PageRecord& page) {
         auto times = HistoryVisitTimes(page);

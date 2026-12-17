@@ -1,0 +1,277 @@
+#include "Commands.h"
+#include "Calculator.h"
+#include <algorithm>
+#include <cmath>
+
+namespace summit::commands {
+namespace {
+// Labels as air/OS's menus have them (without "…"); the front ends run their
+// own menu command for each id they support.
+const std::vector<Command> kCommands {
+    {"new-tab", "New Tab", "open tab", "Mod+T", 0},
+    {"new-window", "New Window", "", "Mod+N", 0},
+    {"new-private-window", "New Private Window", "incognito, private browsing", "Mod+Shift+N", 0},
+    {"new-tor-window", "New Private Window with Tor", "tor, onion, anonymous", "Mod+Shift+Option+N", 0},
+    {"new-tor-circuit", "New Tor Connection for This Site", "tor circuit, new identity", "Mod+Shift+U", kTor | kPage},
+    {"reopen-closed-tab", "Reopen Closed Tab", "undo close tab, restore tab", "Mod+Shift+T", 0},
+    {"close-tab", "Close Tab", "", "Mod+W", 0},
+    {"duplicate-tab", "Duplicate Tab", "clone tab, copy tab", "", kPage},
+    {"reload", "Reload", "refresh", "Mod+R", kPage},
+    {"reader", "Reader View", "reader mode, reading view, article view", "", kPage},
+    {"picture-in-picture", "Picture in Picture", "pip, floating video, pop out video", "Mod+Shift+P", kPage},
+    {"translate-page", "Translate Page", "translation, translate, language", "", kPage},
+    {"find", "Find in Page", "search page, find text", "Mod+F", kPage},
+    {"print", "Print", "printer", "Mod+P", kPage},
+    {"save-page", "Save Page As", "download page, save as", "Mod+S", kPage},
+    {"save-pdf", "Save as PDF", "export pdf, pdf", "Mod+Shift+S", kPage},
+    {"view-source", "View Page Source", "source code, html source", "Mod+U", kPage},
+    {"developer-tools", "Developer Tools", "devtools, web inspector, inspector, console", "Mod+Shift+I", 0},
+    {"responsive-design", "Responsive Design Mode", "mobile view, device mode", "Mod+Option+R", kPage},
+    {"zoom-in", "Zoom In", "bigger, larger text", "Mod++", kPage},
+    {"zoom-out", "Zoom Out", "smaller, smaller text", "Mod+-", kPage},
+    {"actual-size", "Actual Size", "reset zoom, zoom 100%", "Mod+0", kPage},
+    {"bookmark", "Bookmark This Page", "add bookmark, favorite, star", "Mod+D", kPage},
+    {"show-bookmarks", "Show All Bookmarks", "bookmarks, bookmark manager", "Mod+B", 0},
+    {"show-history", "Show History", "history, browsing history", "Mod+Y", 0},
+    {"clear-history", "Clear History", "delete history, clear browsing data, erase history", "", 0},
+    {"downloads", "Downloads", "downloaded files", "Mod+J", 0},
+    {"extensions", "Extensions", "add-ons, addons, plugins", "", 0},
+    {"add-reading-list", "Add to Reading List", "read later", "Mod+Option+D", kPage},
+    {"show-reading-list", "Show Reading List", "reading list, read later", "", 0},
+    {"feeds", "Show Feeds", "rss, atom, news feeds", "", 0},
+    {"privacy-report", "Privacy Report", "trackers blocked, privacy statistics", "", 0},
+    {"copy-clean-link", "Copy Clean Link", "copy link without tracking", "Mod+Shift+L", kPage},
+    {"copy-address", "Copy Address", "copy url, copy link", "", kPage},
+    {"copy-markdown", "Copy as Markdown", "markdown link, copy title and address", "", kPage},
+    {"copy-highlight-link", "Copy Link with Highlight", "text fragment, quote link, link to selection", "", kPage},
+    {"start-speaking", "Read Aloud", "speak, speech, text to speech", "", kPage},
+    {"share", "Share", "send link", "", kPage},
+    {"install-app", "Install as App", "web app, pwa", "", kPage | kNotTor},
+    {"vertical-tabs", "Vertical Tabs", "tab sidebar, sidebar", "Mod+Option+V", 0},
+    {"bookmarks-bar", "Bookmarks Bar", "show bookmarks bar, hide bookmarks bar, favorites bar", "Mod+Shift+B", 0},
+    {"lock-private-windows", "Lock Private Windows", "lock private", "", 0},
+    {"preferences", "Preferences", "settings, options", "Mod+,", 0},
+    // Preferences sections (settings search), with what is in them.
+    {"settings:general", "General Settings",
+        "home page, search engine, default browser, restore session, startup, bookmarks bar, appearance, vertical tabs, updates, bangs", "", 0},
+    {"settings:profiles", "Profile Settings", "profiles, other profile", "", 0},
+    {"settings:sync", "Sync Settings", "sync, webdav, backup", "", 0},
+    {"settings:browsing", "Browsing Settings",
+        "autoplay, spell check, spelling, passwords, sign-ins, accounts, fonts, accessibility, reduce motion, contrast", "", 0},
+    {"settings:autofill", "AutoFill Settings", "addresses, credit cards, payment cards, forms", "", 0},
+    {"settings:languages", "Language Settings", "languages, translation settings", "", 0},
+    {"settings:compatibility", "Compatibility Settings", "user agent, website compatibility, browser identity", "", 0},
+    {"settings:privacy", "Privacy Settings",
+        "adblock, ad block, ads, trackers, content blocking, shields, fingerprinting, cookies, tor bridges, https only, "
+        "clean links, link tracking, global privacy control, do not track", "", 0},
+    {"settings:security", "Security Settings", "safe browsing, phishing, malware, fraudulent sites", "", 0},
+    {"settings:network", "Network Settings", "proxy, secure dns, dns over https, doh, vpn", "", 0},
+    {"settings:data", "History and Data Settings", "clear data, cache, site data, forget, storage", "", 0},
+    {"settings:sites", "Site Permissions", "camera, microphone, location, notifications, pop-ups, permissions", "", 0},
+    {"settings:links", "Link Handlers", "mailto, protocols, email links", "", 0},
+    {"settings:developer", "Developer Settings", "mcp, automation, debugging server, webdriver, extension developer mode", "", 0},
+};
+
+// Registered "*.new" sites (Google's .new domains).
+const std::vector<QuickCreate> kQuickCreates {
+    {"New Google Doc", "https://doc.new", "new doc, new document, new google doc"},
+    {"New Google Sheet", "https://sheet.new", "new sheet, new spreadsheet, new google sheet"},
+    {"New Google Slides", "https://slide.new", "new slides, new presentation, new deck"},
+    {"New Google Form", "https://form.new", "new form, new survey"},
+    {"New Google Meet", "https://meet.new", "new meeting, new meet, new video call"},
+    {"New Calendar Event", "https://cal.new", "new event, new calendar event, new appointment"},
+    {"New Google Site", "https://site.new", "new site, new website"},
+    {"New Keep Note", "https://keep.new", "new note, new keep note"},
+    {"New GitHub Repository", "https://repo.new", "new repo, new repository"},
+    {"New GitHub Gist", "https://gist.new", "new gist, new snippet"},
+    {"New Word Document", "https://word.new", "new word document, new word doc"},
+    {"New Excel Workbook", "https://excel.new", "new excel, new workbook"},
+    {"New PowerPoint Presentation", "https://powerpoint.new", "new powerpoint"},
+    {"New Figma Design", "https://figma.new", "new figma, new design"},
+    {"New Canva Design", "https://canva.new", "new canva"},
+    {"New Notion Page", "https://notion.new", "new notion page, new notion"},
+    {"New Linear Issue", "https://linear.new", "new linear issue, new issue"},
+    {"New CodePen", "https://pen.new", "new pen, new codepen"},
+    {"New Spotify Playlist", "https://playlist.new", "new playlist"},
+};
+
+constexpr double kHalfLife = 30 * 86400.0;
+constexpr size_t kPrefixLength = 24;
+constexpr size_t kPrefixesPerCommand = 16;
+// Below this a fuzzy match is noise (Zen's threshold for inline actions).
+constexpr double kMinimumScore = 92;
+// A match at a word's start (Score), a synonym's counting 0.9 of it.
+constexpr double kWordStartScore = 4e4;
+// A pick within the last half-life: the command becomes Enter's.
+constexpr double kPreferredWeight = 0.5;
+
+std::string Lower(std::string_view text)
+{
+    std::string lower;
+    bool space = false;
+    for (char c : text) {
+        if (c == ' ' || c == '\t') { space = !lower.empty(); continue; }
+        if (space) { lower += ' '; space = false; }
+        lower += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return lower;
+}
+
+bool WordStart(std::string_view text, size_t at)
+{
+    if (at == 0) return true;
+    const char before = text[at - 1];
+    return before == ' ' || before == '-' || before == '/' || before == '(';
+}
+
+double Decay(int64_t age)
+{
+    return std::pow(0.5, std::max<int64_t>(0, age) / kHalfLife);
+}
+
+template<class Visit>
+void EachSynonym(std::string_view synonyms, Visit visit)
+{
+    while (!synonyms.empty()) {
+        const auto comma = synonyms.find(',');
+        auto synonym = synonyms.substr(0, comma);
+        while (!synonym.empty() && synonym.front() == ' ') synonym.remove_prefix(1);
+        if (!synonym.empty()) visit(synonym);
+        if (comma == std::string_view::npos) break;
+        synonyms.remove_prefix(comma + 1);
+    }
+}
+
+double Best(std::string_view typed, std::string_view label, std::string_view synonyms)
+{
+    // A synonym counts a little less than the name itself.
+    double best = Score(typed, label);
+    EachSynonym(synonyms, [&](std::string_view synonym) { best = std::max(best, Score(typed, synonym) * 0.9); });
+    return best;
+}
+}
+
+const std::vector<Command>& All() { return kCommands; }
+const std::vector<QuickCreate>& QuickCreates() { return kQuickCreates; }
+
+const Command* Find(std::string_view id)
+{
+    for (const auto& command : kCommands)
+        if (command.id == id) return &command;
+    return nullptr;
+}
+
+bool Available(const Command& command, const Where& where)
+{
+    if ((command.needs & kPage) && !where.page) return false;
+    if ((command.needs & kOrdinary) && (where.privateWindow || where.tor)) return false;
+    if ((command.needs & kTor) && !where.tor) return false;
+    if ((command.needs & kNotTor) && where.tor) return false;
+    return true;
+}
+
+double Score(std::string_view typedText, std::string_view nameText)
+{
+    const auto typed = Lower(typedText), name = Lower(nameText);
+    if (typed.empty() || name.empty() || typed.size() > name.size()) return 0;
+    if (typed == name) return 1e6;
+    if (name.starts_with(typed)) return 1e5 - static_cast<double>(name.size());
+    for (size_t at = name.find(typed); at != std::string::npos; at = name.find(typed, at + 1))
+        if (WordStart(name, at)) return 5e4 - static_cast<double>(name.size());
+    double score = 0;
+    size_t from = 0, run = 0, last = std::string::npos;
+    for (char c : typed) {
+        if (c == ' ') continue;
+        const auto at = name.find(c, from);
+        if (at == std::string::npos) return 0;
+        score += 10;
+        if (WordStart(name, at)) score += 15;
+        if (last != std::string::npos && at == last + 1) {
+            ++run;
+            score += 20.0 * run;
+        } else {
+            run = 0;
+            if (last != std::string::npos) score -= std::min<double>(10, at - last - 1);
+        }
+        last = at;
+        from = at + 1;
+    }
+    return std::max(0.0, score);
+}
+
+void RecordPick(Picks& picks, std::string_view typed, std::string_view id, int64_t now)
+{
+    auto prefix = Lower(typed);
+    if (prefix.empty() || id.empty() || id.size() > 64) return;
+    if (prefix.size() > kPrefixLength) prefix.resize(kPrefixLength);
+    auto& prefixes = picks[std::string(id)];
+    auto& pick = prefixes[prefix];
+    pick.count = pick.count * Decay(now - pick.last) + 1;
+    pick.last = now;
+    // Keep the strongest few prefixes per command.
+    while (prefixes.size() > kPrefixesPerCommand) {
+        auto weakest = std::min_element(prefixes.begin(), prefixes.end(), [&](const auto& a, const auto& b) {
+            return a.second.count * Decay(now - a.second.last) < b.second.count * Decay(now - b.second.last);
+        });
+        prefixes.erase(weakest);
+    }
+}
+
+double PickWeight(const Picks& picks, std::string_view typed, std::string_view id, int64_t now)
+{
+    auto prefix = Lower(typed);
+    if (prefix.size() > kPrefixLength) prefix.resize(kPrefixLength);
+    const auto command = picks.find(std::string(id));
+    if (command == picks.end()) return 0;
+    const auto pick = command->second.find(prefix);
+    return pick == command->second.end() ? 0 : pick->second.count * Decay(now - pick->second.last);
+}
+
+std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, const Picks& picks, int64_t now, size_t limit,
+    const std::function<bool(std::string_view)>& supported, const std::function<std::string(std::string_view)>& shortcut)
+{
+    std::vector<Suggestion> rows;
+    std::string_view typed = typedText;
+    while (!typed.empty() && typed.front() == ' ') typed.remove_prefix(1);
+    while (!typed.empty() && typed.back() == ' ') typed.remove_suffix(1);
+    if (typed.empty() || typed.size() > 256) return rows;
+    if (auto result = Calculate(typed)) {
+        Suggestion row{*result, "= " + *result, Suggestion::Kind::Calculator};
+        rows.push_back(std::move(row));
+    }
+    // Words, not addresses: "github.com/x" or "a:b" is not a command.
+    if (typed.size() < 2 || typed.find_first_of("/:.?#@") != std::string_view::npos) return rows;
+    std::vector<Suggestion> found;
+    const auto lower = Lower(typed);
+    // Quick create only for a name's or a word's start ("new doc", "new
+    // spread"), not letters scattered through "new video call".
+    if (lower.starts_with("new "))
+        for (const auto& create : kQuickCreates) {
+            const double score = Best(typed, create.label, create.aliases);
+            if (score >= kWordStartScore)
+                found.push_back({std::string(create.url), std::string(create.label), Suggestion::Kind::QuickCreate, score});
+        }
+    for (const auto& command : kCommands) {
+        if (!Available(command, where) || (supported && !supported(command.id))) continue;
+        double score = Best(typed, command.label, command.synonyms);
+        if (score < kMinimumScore) continue;
+        // Chosen before for this text: ahead of commands that only match.
+        score *= 1 + PickWeight(picks, typed, command.id, now);
+        Suggestion row{{}, std::string(command.label), Suggestion::Kind::Command, score};
+        row.command = command.id;
+        row.label = shortcut ? shortcut(command.id) : std::string();
+        found.push_back(std::move(row));
+    }
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
+    if (found.size() > limit) found.resize(limit);
+    // Chosen for this text at least once lately (a weight of one: one pick
+    // within the half-life): the front ends put it first, where Enter runs it.
+    for (auto& row : found)
+        if (row.kind == Suggestion::Kind::Command && PickWeight(picks, typed, row.command, now) >= kPreferredWeight) {
+            row.preferred = true;
+            break;
+        }
+    for (auto& row : found) rows.push_back(std::move(row));
+    return rows;
+}
+}

@@ -290,6 +290,14 @@ struct Profile {
     bool bangs = true, bangsAI = true;
     // Gives the address field these settings (Address.h, Bangs.h).
     void ApplySearchSettings() const;
+    // Commands chosen in the address field (#631, Commands.h): by command
+    // and the text typed, how often (decaying with a 30-day half-life) and
+    // when last. Never from private or Tor windows.
+    struct CommandPick {
+        double count = 0;
+        int64_t last = 0;
+    };
+    std::map<std::string, std::map<std::string, CommandPick>> commandPicks;
     bool ChooseSearchEngine(const std::string& id);
     bool ForgetExtensionSearchEngine(const std::string& identifier);
     // Preferences › Compatibility: a UserAgentPresets() identifier.
@@ -551,7 +559,8 @@ struct Profile {
     // The destination name may arrive later. Never recreate cleared history.
     bool SetDownloadTitle(const std::string& url, int64_t startedMicros, const std::string& filename);
     // Forgets the visits from since (seconds since the epoch) on, and the
-    // pages visited only then; returns how many visits went.
+    // pages visited only then (and the commands chosen then, #631); returns
+    // how many visits went.
     size_t ForgetVisitsSince(int64_t since);
     // Forgets the pages of a site (registrable domain, #328 Forget This
     // Site); returns how many pages went.

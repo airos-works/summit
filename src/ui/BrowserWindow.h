@@ -71,6 +71,7 @@ class VpnButton;
 class ZoomButton;
 class BookmarksBar;
 class AddressSuggestions;
+struct SuggestionRow;
 class FaviconCache;
 class SharedProfile;
 struct BrowserDataAnswer;
@@ -874,6 +875,14 @@ private:
     void Navigate(const std::string& text, bool resolved = false);
     std::vector<OpenTab> SuggestibleTabs();
     bool ChooseAddressAction(int32 index);
+    // The command palette (#631, BrowserWindowCommands.cpp, core/Commands.h):
+    // the calculator's row goes first in rows, the commands' after the first
+    // row (first when chosen for this text before); running one runs its
+    // menu item, so it does what the menu does.
+    void AddCommandRows(const std::string& typed, std::vector<SuggestionRow>& rows);
+    bool RunCommand(const std::string& id, const std::string& typed);
+    BMenuItem* CommandMenuItem(std::string_view id) const;
+    std::string CommandShortcut(std::string_view id) const;
 #if SUMMIT_MODERN_WEBKIT
     std::vector<int64> RecentTabIDs();
     bool CycleTabKey(const BMessage&);
