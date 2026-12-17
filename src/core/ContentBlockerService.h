@@ -176,6 +176,13 @@ public:
     // far; true when it has.
     bool WaitForEmbedRules(std::chrono::milliseconds timeout);
 
+    // Web fonts (#639): every site's default ("allow", "third-party", "all")
+    // and the sites (registrable domains) with a choice of their own, from
+    // the profile. A change converts the annoyance group again (the
+    // generated list summit-fonts, contentblocker::FontRules), which is on
+    // only while some fonts are blocked. Applied from each page's next load.
+    void SetWebFonts(const std::string& global, const std::map<std::string, std::string>& sites);
+
     // The regional lists for the system's language that the first start
     // offers (none when the user already answered or none exists), and the
     // answer.
@@ -309,6 +316,8 @@ private:
     // Whether pages use the lists: the level is not Off, or private or Tor
     // sessions exist (SetPrivateSessions).
     bool ListsWanted() const;
+    // Whether the user blocks web fonts anywhere (#639). fMutex held.
+    bool FontsBlocked() const;
     void Apply();
     void LoadSettings();
     void SaveSettings();
@@ -345,6 +354,8 @@ private:
     std::map<std::string, bool> fChoices;
     std::vector<Custom> fCustom;
     std::set<std::string> fEmbedSites;
+    std::string fWebFonts = "allow";
+    std::map<std::string, std::string> fFontSites;
     std::set<std::pair<std::string, std::string>> fEmbedFrames;
     // Embed rule changes asked for, and those converted and applied.
     uint64_t fEmbedChanges = 0, fEmbedApplied = 0;

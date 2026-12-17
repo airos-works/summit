@@ -325,6 +325,58 @@ GtkWidget* BrowserWindow::buildShieldPanel()
         rows->window->updateToolbar();
     }), nullptr);
 
+    // #639: the site's user agent and web fonts, and Reader view always.
+    auto* agent = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(agent), "User agent");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(agent), "What this site is told the browser is, in its requests and to its scripts.");
+    std::vector<const char*> agentLabels;
+    guint agentChosen = 0;
+    for (const auto& choice : summit::SiteUserAgentChoices()) {
+        if (choices.shields.userAgent == choice.id)
+            agentChosen = guint(agentLabels.size());
+        agentLabels.push_back(choice.label);
+    }
+    agentLabels.push_back(nullptr);
+    auto* agentModel = gtk_string_list_new(agentLabels.data());
+    adw_combo_row_set_model(ADW_COMBO_ROW(agent), G_LIST_MODEL(agentModel));
+    g_object_unref(agentModel);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(agent), agentChosen);
+    add(agent, false);
+    g_signal_connect(agent, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer data) {
+        const guint index = adw_combo_row_get_selected(row);
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "user-agent", index ? int32_t(index) : -1);
+    })), reinterpret_cast<gpointer>(+change));
+
+    auto* fonts = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(fonts), "Web fonts");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(fonts), "Icons drawn with a font may show as boxes when web fonts are blocked.");
+    std::string fontsDefault = "Default";
+    for (const auto& choice : summit::WebFontChoices()) {
+        if (profile.webFonts == choice.id)
+            fontsDefault = std::string("Default (") + choice.label + ")";
+    }
+    std::vector<const char*> fontLabels { fontsDefault.c_str() };
+    guint fontsChosen = 0;
+    for (const auto& choice : summit::WebFontChoices()) {
+        if (choices.shields.webFonts == choice.id)
+            fontsChosen = guint(fontLabels.size());
+        fontLabels.push_back(choice.label);
+    }
+    fontLabels.push_back(nullptr);
+    auto* fontModel = gtk_string_list_new(fontLabels.data());
+    adw_combo_row_set_model(ADW_COMBO_ROW(fonts), G_LIST_MODEL(fontModel));
+    g_object_unref(fontModel);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(fonts), fontsChosen);
+    add(fonts, false);
+    g_signal_connect(fonts, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer data) {
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "web-fonts", int32_t(adw_combo_row_get_selected(row)) - 1);
+    })), reinterpret_cast<gpointer>(+change));
+
+    auto* reader = add(SwitchRow("Always use Reader on this site", "Its articles open in Reader view.", choices.shields.readerAlways), false);
+    g_signal_connect(reader, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "reader", adw_switch_row_get_active(row) ? 1 : -1);
+    }), reinterpret_cast<gpointer>(+change));
+
     auto* signedIn = add(SwitchRow("Stay signed in", "Keep its cookies when Summit clears data as it quits.", choices.shields.keepSignedIn), false);
     g_signal_connect(signedIn, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {
         reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "forget-on-close", adw_switch_row_get_active(row) ? 0 : -1);

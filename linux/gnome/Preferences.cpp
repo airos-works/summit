@@ -281,6 +281,30 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     })), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), blocking);
 
+    // Web fonts (#639): every site's default; the shield panel chooses for one.
+    auto* fonts = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(fonts), "Web fonts");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(fonts), "Blocked fonts save data on font-heavy sites; icons drawn with a font may show as boxes. "
+        "The shield button chooses for one site.");
+    std::vector<const char*> fontLabels;
+    for (const auto& choice : summit::WebFontChoices())
+        fontLabels.push_back(choice.label);
+    fontLabels.push_back(nullptr);
+    auto* fontModel = gtk_string_list_new(fontLabels.data());
+    adw_combo_row_set_model(ADW_COMBO_ROW(fonts), G_LIST_MODEL(fontModel));
+    g_object_unref(fontModel);
+    for (guint i = 0; i < summit::WebFontChoices().size(); ++i) {
+        if (profile.webFonts == summit::WebFontChoices()[i].id)
+            adw_combo_row_set_selected(ADW_COMBO_ROW(fonts), i);
+    }
+    g_signal_connect(fonts, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        const auto& choices = summit::WebFontChoices();
+        Browser::shared().profile().webFonts = choices[std::min<size_t>(adw_combo_row_get_selected(row), choices.size() - 1)].id;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    })), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), fonts);
+
     // Click to load (#469): the blocker stops embedded players and posts
     // and the page shows a placeholder.
     auto* embeds = adw_switch_row_new();

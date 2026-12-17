@@ -35,6 +35,31 @@ static int checks = 0, failures = 0;
 
 int main()
 {
+    // Per-site user agent, web fonts and Reader (#639).
+    {
+        summit::SiteShieldChoices choices;
+        CHECK(summit::ApplyShieldChange(choices, "user-agent", 4) && choices.shields.userAgent == "mobile");
+        CHECK(summit::ApplyShieldChange(choices, "web-fonts", 1) && choices.shields.webFonts == "third-party");
+        CHECK(summit::ApplyShieldChange(choices, "web-fonts", 0) && choices.shields.webFonts == "allow");
+        CHECK(summit::ApplyShieldChange(choices, "web-fonts", 2) && choices.shields.webFonts.empty());
+        CHECK(summit::ApplyShieldChange(choices, "web-fonts", 1));
+        CHECK(summit::ApplyShieldChange(choices, "reader", 1) && choices.shields.readerAlways);
+        CHECK(std::string(summit::SiteUserAgent("mobile")) == summit::MobileUserAgent() && !summit::SiteUserAgent("")
+                && std::string(summit::SiteUserAgent("safari")).find("Version/") != std::string::npos);
+        summit::Profile profile;
+        profile.webFonts = "third-party";
+        CHECK(profile.SetShieldChoices("www.cnn.com", choices));
+        std::string error;
+        auto read = summit::Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
+        const auto again = read.ShieldChoices("cnn.com").shields;
+        CHECK(again.userAgent == "mobile" && again.webFonts == "third-party" && again.readerAlways && read.webFonts == "third-party");
+        read.webFonts = "allow";
+        CHECK(read.WebFontsFor("cnn.com") == "third-party" && read.WebFontsFor("other.example") == "allow");
+        CHECK(summit::ApplyShieldChange(choices, "user-agent", -1) && choices.shields.userAgent.empty()
+                && summit::ApplyShieldChange(choices, "web-fonts", -1) && choices.shields.webFonts.empty()
+                && summit::ApplyShieldChange(choices, "reader", -1) && !choices.shields.readerAlways);
+    }
+
     using namespace summit;
     CHECK(std::string(FindUserAgentPreset("unknown").id) == "default");
     CHECK(std::string(FindUserAgentPreset("").agent).empty());

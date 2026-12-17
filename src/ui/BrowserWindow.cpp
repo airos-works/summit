@@ -10298,6 +10298,13 @@ void BrowserWindow::ReaderResult(const BMessage& message)
             ToggleReader();
             return;
         }
+        // Always Reader on this site (#639), once per page.
+        if (tab->readerAutoShown != tab->url) tab->readerAutoShown.clear();
+        if (tab->readerAvailable && tab->id == fSelected && !tab->readerActive && tab->readerAutoShown.empty()
+            && ShieldChoicesFor(CrossSiteCookieSite(tab->url), Unrecorded(*tab)).shields.readerAlways) {
+            ToggleReader();
+            return;
+        }
         RefreshChrome();
         return;
     }
@@ -10318,6 +10325,8 @@ void BrowserWindow::ReaderResult(const BMessage& message)
     // Keep one article per tab, in memory. Stale requests cannot retrieve a
     // previous tab's article, and private browsing creates no reader files.
     tab->readerSource = tab->url;
+    // Not opened by itself again for this page (#639).
+    tab->readerAutoShown = tab->url;
     tab->readerURL = std::move(url);
     tab->readerOriginals[tab->readerURL] = tab->readerSource;
     tab->readerHTML = std::move(html);

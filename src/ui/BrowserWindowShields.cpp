@@ -333,6 +333,17 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
     state.AddBool("link_tracking_off", !removeParameters && !Unrecorded(tab));
     state.AddInt32("forget_on_close", choices.shields.forgetOnClose ? 1 : choices.shields.keepSignedIn ? 0 : -1);
     state.AddBool("forget_all_on_close", forgetAll);
+    // #639: the index of the site's user agent and web fonts choices.
+    const auto& agents = SiteUserAgentChoices();
+    for (size_t i = 1; i < agents.size(); ++i)
+        if (choices.shields.userAgent == agents[i].id) state.AddInt32("user_agent", int32(i));
+    const auto& fonts = WebFontChoices();
+    const std::string fontsDefault = fShared->Read([](const Profile& profile) { return profile.webFonts; });
+    for (size_t i = 0; i < fonts.size(); ++i) {
+        if (choices.shields.webFonts == fonts[i].id) state.AddInt32("web_fonts", int32(i));
+        if (fontsDefault == fonts[i].id) state.AddString("web_fonts_default", fonts[i].label);
+    }
+    state.AddBool("reader_always", choices.shields.readerAlways);
     for (const auto& entry : page.sites) {
         BMessage row;
         row.AddString("site", entry.site.c_str());

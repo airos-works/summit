@@ -289,6 +289,48 @@ void BrowserWindow::showShieldPanel()
         }
         updateToolbar();
     });
+    // #639: the site's user agent and web fonts, and Reader view always.
+    auto* agentRow = new QWidget(panel);
+    auto* agentLayout = new QHBoxLayout(agentRow);
+    agentLayout->setContentsMargins(0, 0, 0, 0);
+    agentLayout->addWidget(new QLabel(QStringLiteral("User agent:"), agentRow));
+    auto* agent = new QComboBox(agentRow);
+    for (int index = 0; const auto& choice : summit::SiteUserAgentChoices()) {
+        agent->addItem(QString::fromUtf8(choice.label), index ? index : -1);
+        if (choices.shields.userAgent == choice.id)
+            agent->setCurrentIndex(index);
+        ++index;
+    }
+    agent->setToolTip(QStringLiteral("What this site is told the browser is, in its requests and to its scripts."));
+    agentLayout->addWidget(agent, 1);
+    layout->addWidget(agentRow);
+    connect(agent, &QComboBox::currentIndexChanged, panel, [agent, change](int) { change("user-agent", agent->currentData().toInt()); });
+    auto* fontsRow = new QWidget(panel);
+    auto* fontsLayout = new QHBoxLayout(fontsRow);
+    fontsLayout->setContentsMargins(0, 0, 0, 0);
+    fontsLayout->addWidget(new QLabel(QStringLiteral("Web fonts:"), fontsRow));
+    auto* fonts = new QComboBox(fontsRow);
+    QString fontsDefault = QStringLiteral("Default");
+    for (const auto& choice : summit::WebFontChoices()) {
+        if (profile.webFonts == choice.id)
+            fontsDefault = QStringLiteral("Default (%1)").arg(QString::fromUtf8(choice.label));
+    }
+    fonts->addItem(fontsDefault, -1);
+    for (int index = 0; const auto& choice : summit::WebFontChoices()) {
+        fonts->addItem(QString::fromUtf8(choice.label), index);
+        if (choices.shields.webFonts == choice.id)
+            fonts->setCurrentIndex(fonts->count() - 1);
+        ++index;
+    }
+    fonts->setToolTip(QStringLiteral("Icons drawn with a font may show as boxes when web fonts are blocked."));
+    fontsLayout->addWidget(fonts, 1);
+    layout->addWidget(fontsRow);
+    connect(fonts, &QComboBox::currentIndexChanged, panel, [fonts, change](int) { change("web-fonts", fonts->currentData().toInt()); });
+    auto* reader = new QCheckBox(QStringLiteral("Always use Reader on this site"), panel);
+    reader->setChecked(choices.shields.readerAlways);
+    layout->addWidget(reader);
+    connect(reader, &QCheckBox::toggled, panel, [change](bool on) { change("reader", on ? 1 : -1); });
+
     auto* signedIn = new QCheckBox(QStringLiteral("Stay signed in (keep its cookies when Summit clears data as it quits)"), panel);
     signedIn->setChecked(choices.shields.keepSignedIn);
     layout->addWidget(signedIn);

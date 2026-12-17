@@ -1,4 +1,4 @@
-# User-agent compatibility settings (#123)
+# User-agent compatibility settings (#123, #639)
 
 Preferences › Compatibility › User agent chooses how Summit identifies itself
 to websites. Chrome, Firefox and Edge have Windows and macOS presets; Safari
@@ -45,3 +45,38 @@ Local evidence: `.vm/issues-20261021/user-agent-runtime.log` and
 `compatibility{,-menu,-selected}.png` in that directory. The VM's initial SSH
 failure was a stock-kernel TCP panic in `sshd`; its log was preserved before
 restarting the VM, and the checks above ran after recovery.
+
+## A user agent for one site (#639)
+
+The shield panel's advanced controls have **User agent**: Default, Safari,
+Chrome, Firefox or Mobile (Chrome on Android), for the site of the page shown
+(its host without `www.`, as the shield's other choices; on air/OS the
+engine also applies it to the host's subdomains, as its other site
+policies). The page loads again with it. The site's choice wins over
+Preferences › Compatibility for that site only; every other site keeps the
+global choice. GNOME and KDE have the same row. On air/OS Preferences ›
+Privacy lists the site with "Firefox user agent" and the like. Forget This
+Site removes the choice.
+
+- Stored as `siteShields.<site>.userAgent` in `profile.json`: `safari`,
+  `chrome`, `firefox` or `mobile`, mapped to the `safari-macos`,
+  `chrome-windows` and `firefox-windows` presets and `MobileUserAgent()` by
+  `SiteUserAgent()` (`src/core/Profile.cpp`). Unknown values are dropped.
+- Applied where Summit picks the navigation's website policies, so the page's
+  request header, its subresources' and frames' headers and
+  `navigator.userAgent` all carry it. On air/OS the engine's navigation
+  policy (`Source/WebKit/UIProcess/haiku/WebView.cpp`) asks the context
+  (`BWebKitContext::SetSiteUserAgent`, kept per host and matched by domain
+  suffix) for main-frame http(s) navigations and sets the policies' custom
+  agent. On Linux `Browser::websitePolicies(tor, url, unrecorded)` adds
+  WebKitWebsitePolicies' `custom-user-agent` in the decide-policy handler.
+  In WebCore, `FrameLoader::userAgent` lets that agent win over the view's own
+  custom agent (`#if USE(SUMMIT)`): without it the global preset, set on the
+  view, would replace it.
+- Private windows start from the defaults, as for the shield's other choices
+  (#463): on air/OS a private window's own choice lasts for the private
+  session; on Linux private tabs cannot change the shield. Tor windows keep
+  Tor Browser's agent and have no per-site choice. WebDriver sessions keep
+  the driver's agent.
+- Responsive Design Mode's device agent is a view agent too, so a site's own
+  choice wins over it on that site.

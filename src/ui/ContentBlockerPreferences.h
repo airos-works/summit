@@ -46,6 +46,8 @@ private:
     void ShowSites();
     BMessenger fOwner;
     BMenuField* fLevel = nullptr;
+    // Web fonts on every site without its own choice (#639).
+    BMenuField* fWebFonts = nullptr;
     BStringView* fHint = nullptr;
     std::map<std::string, BCheckBox*> fSwitches;
     BStringView* fStatus = nullptr;

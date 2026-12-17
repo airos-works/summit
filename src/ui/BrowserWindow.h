@@ -327,6 +327,12 @@ private:
         // Opened by tabs.create({openInReaderMode}): show Reader view when the
         // first page's article check succeeds (the tab shown by then).
         bool openInReader = false;
+        // The page Reader view was last shown for: its site's "Always use
+        // Reader" (#639) does not open it again when the tab comes back to
+        // it (Back, or Reader view left), until another page. Set when the
+        // article is shown, as a page that changes its address (Wikipedia's
+        // replaceState) makes the first extraction stale.
+        std::string readerAutoShown;
         uint64 readerProbedGeneration = 0, readerRequest = 0, readerGeneration = 0;
         std::string readerRequestURL, readerSource, readerURL, readerHTML;
         // Older in-memory previews reopen their original web page when the

@@ -182,6 +182,22 @@ QWidget* protectionPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(QStringLiteral("Block trackers and ads:"), blocking);
+    // Web fonts (#639): every site's default; the shield panel chooses for one.
+    auto* fonts = new QComboBox(group);
+    for (const auto& choice : summit::WebFontChoices()) {
+        fonts->addItem(QString::fromUtf8(choice.label));
+        if (profile.webFonts == choice.id)
+            fonts->setCurrentIndex(fonts->count() - 1);
+    }
+    fonts->setToolTip(QStringLiteral("Blocked fonts save data on font-heavy sites; icons drawn with a font may show as boxes. "
+                                     "The shield button chooses for one site."));
+    QObject::connect(fonts, &QComboBox::currentIndexChanged, group, [](int index) {
+        const auto& choices = summit::WebFontChoices();
+        Browser::shared().profile().webFonts = choices[std::clamp<size_t>(size_t(std::max(index, 0)), 0, choices.size() - 1)].id;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Web fonts:"), fonts);
     // Click to load (#469): the blocker stops embedded players and posts
     // and the page shows a placeholder.
     auto* embeds = new QCheckBox(QStringLiteral("Click to load embedded videos and posts"), group);

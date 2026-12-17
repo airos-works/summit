@@ -2979,15 +2979,23 @@ std::string Browser::privacyTestErrorPage() const
            "<body style=\"font:15px sans-serif;margin:3em auto;max-width:40em\"><h1>Privacy test</h1><p>" + text + "</p></body></html>";
 }
 
-WebKitWebsitePolicies* Browser::websitePolicies(bool tor)
+WebKitWebsitePolicies* Browser::websitePolicies(bool tor, const std::string& url, bool unrecorded)
 {
+    // The site's own user agent (#639): the main frame's requests and
+    // navigator.userAgent, from this navigation on. Private and Tor tabs
+    // keep the window's.
+    const char* agent = nullptr;
+    if (!tor && !unrecorded && (url.starts_with("https://") || url.starts_with("http://"))) {
+        if (auto found = fProfile.siteShields.find(summit::CrossSiteCookieSite(url)); found != fProfile.siteShields.end())
+            agent = summit::SiteUserAgent(found->second.userAgent);
+    }
     // Autoplay, and Global Privacy Control (#325, #483: Sec-GPC and
     // navigator.globalPrivacyControl, Preferences › Privacy).
     return webkit_website_policies_new_with_policies("autoplay",
         fProfile.autoplay == "allow" ? WEBKIT_AUTOPLAY_ALLOW
             : fProfile.autoplay == "block" ? WEBKIT_AUTOPLAY_DENY : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
         "global-privacy-control", fProfile.network.gpc || tor ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET,
-        nullptr);
+        "custom-user-agent", agent, nullptr);
 }
 
 WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, WebKitNetworkSession* in, bool tabPage)
@@ -5023,8 +5031,9 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     }
     if (!web)
         return false;
-    // The page's website policies as Preferences say now (GPC, autoplay).
-    WebKitWebsitePolicies* policies = websitePolicies(tab.isTor());
+    // The page's website policies as Preferences say now (GPC, autoplay,
+    // the site's user agent).
+    WebKitWebsitePolicies* policies = websitePolicies(tab.isTor(), url, tab.unrecorded());
     webkit_policy_decision_use_with_policies(decision, policies);
     g_object_unref(policies);
     return true;

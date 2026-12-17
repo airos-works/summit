@@ -140,8 +140,15 @@ struct SiteShields {
     // Shields down leave it as it is: it protects the computer, not privacy.
     bool hardened = false;
     bool hardenedOff = false;
+    // #639: the site's user agent ("" the default; SiteUserAgentChoices()),
+    // its web fonts ("" the default, "allow", "third-party" blocks other
+    // sites' fonts; Profile::webFonts is the default) and Reader view
+    // whenever its page is an article.
+    std::string userAgent, webFonts;
+    bool readerAlways = false;
     bool empty() const { return !off && blocking.empty() && !scriptsOff && !httpsOnly && !cookieNoticesShown && !linkTrackingKept
-        && !forgetOnClose && !keepSignedIn && !hardened && !hardenedOff && !httpsOnlyOff; }
+        && !forgetOnClose && !keepSignedIn && !hardened && !hardenedOff && !httpsOnlyOff && userAgent.empty() && webFonts.empty()
+        && !readerAlways; }
     bool operator==(const SiteShields&) const = default;
 };
 // Everything the shield panel shows for a site: its SiteShields and its
@@ -164,6 +171,20 @@ struct SiteShieldChoices {
 // forgotten when its tabs close, 0 kept (stay signed in), -1 the default;
 // "forget" every choice gone. False for other permissions.
 bool ApplyShieldChange(SiteShieldChoices&, const std::string& permission, int32_t state);
+// A choice of a shield panel menu (#639): the value kept and its label.
+struct SiteChoice {
+    const char* id;
+    const char* label;
+};
+// The per-site user agents, "" (the default) first: "user-agent" changes
+// take the index of one.
+const std::vector<SiteChoice>& SiteUserAgentChoices();
+// The agent of a SiteShields::userAgent choice; nullptr for the default or
+// an unknown one.
+const char* SiteUserAgent(std::string_view choice);
+// The web font choices ("allow", "third-party"): "web-fonts" changes take
+// the index of one (-1 the default).
+const std::vector<SiteChoice>& WebFontChoices();
 // What the engine's contexts are told for a site with these choices: each
 // policy (BWebKitContext::SetSitePermission's permission) and its state, -1
 // for none of the site's own. Shields down turn the blocker, cross-site
@@ -333,6 +354,11 @@ struct Profile {
     bool ForgetExtensionSearchEngine(const std::string& identifier);
     // Preferences › Compatibility: a UserAgentPresets() identifier.
     std::string userAgent = "default";
+    // Web fonts on every site without a choice of its own (#639): "allow"
+    // or "third-party" (other sites' fonts blocked). A site's own fonts are
+    // never blocked: at Standard the engine spares a site's own requests
+    // from Summit's lists.
+    std::string webFonts = "allow";
     // Page zoom remembered per site (ZoomKey()); sites at 100% are not listed.
     std::map<std::string, double> siteZoom;
     // Extensions whose action button is not on the toolbar (their actions
@@ -435,6 +461,10 @@ struct Profile {
     // The sites whose blocker is off (contentBlockingOff) or whose shields
     // are down: the blocked page check (#636) leaves their pages alone.
     std::set<std::string> BlockerSitesOff() const;
+    // A site's web fonts (#639): its own choice, else webFonts.
+    std::string WebFontsFor(const std::string& site) const;
+    // The sites with web fonts of their own (#639): site -> choice.
+    std::map<std::string, std::string> WebFontSites() const;
     // Summit said once that its blocker and uBlock Origin were both on.
     bool contentBlockingNoticeShown = false;
     // Preferences › Privacy › Fingerprinting protection (#322, #323): pages

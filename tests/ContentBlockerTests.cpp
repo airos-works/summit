@@ -807,6 +807,23 @@ int main(int argc, char** argv)
         const auto blocked = BlockedHosts({ "||a.example^\n||b.example^$3p\n||c.example^$domain=x.com\n||d.example/path\n@@||b.example^\n0.0.0.0 e.example\n||A.example^\n||f.example^\n||f.example^$badfilter\n" });
         Expect(blocked == std::vector<std::string>({ "a.example", "e.example" }), "blocked hosts");
     }
+    // Web fonts (#639): Summit's own rules, content rules for fonts only.
+    {
+        Expect(FontRules("allow", { }).find('$') == std::string::npos, "fonts allowed: no rules");
+        const json third = One("|http$font,third-party");
+        Expect(third["trigger"]["resource-type"] == json::array({ "font" }) && third["trigger"]["load-type"] == json::array({ "third-party" })
+                && third["action"]["type"] == "block", "third-party fonts " + third.dump());
+        const std::string rules = FontRules("allow", { { "news.example", "third-party" }, { "ok.example", "allow" }, { "bad|x", "third-party" } });
+        Expect(rules.find("|http$font,third-party,domain=news.example\n") != std::string::npos && rules.find("ok.example") == std::string::npos
+                && rules.find("bad") == std::string::npos, "fonts per site: " + rules);
+        const json site = One("|http$font,third-party,domain=news.example");
+        Expect(site["trigger"]["if-domain"] == json::array({ "*news.example" }) && site["trigger"]["load-type"] == json::array({ "third-party" }),
+            "a site's fonts " + site.dump());
+        const std::string global = FontRules("third-party", { { "a.example", "allow" }, { "b.example", "third-party" } });
+        Expect(global.find("|http$font,third-party\n") != std::string::npos && global.find("@@|http$font,domain=a.example\n") != std::string::npos
+                && global.find("b.example") == std::string::npos, "fonts by default: " + global);
+        Expect(One("@@|http$font,domain=a.example")["action"]["type"] == "ignore-previous-rules", "a site allowed");
+    }
     // Pages the lists block whole (#636): $document, $doc and $all rules,
     // their exceptions, and rules with conditions left out.
     {

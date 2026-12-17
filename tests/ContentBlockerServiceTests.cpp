@@ -401,6 +401,19 @@ int main(int argc, char** argv)
         for (int i = 0; i < 10000; ++i) service.PageBlockedBy("https://www.example" + std::to_string(i) + ".com/articles/a-page?id=1", false);
         std::printf("page check: %.2f us a navigation\n",
             std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count() / 10000);
+        // Web fonts (#639): a blocked font file is the fonts list's, only
+        // while fonts are blocked; it is not one of the Filter Lists.
+        const std::string font = "https://fonts.gstatic.com/s/roboto/v1/a.WOFF2?v=2";
+        Expect(service.WhyBlocked(font, "summit-annoyances-network-1").title == "Annoyance lists", "fonts allowed: not the fonts list");
+        service.SetWebFonts("third-party", { { "example.com", "allow" } });
+        Expect(service.WhyBlocked(font, "summit-annoyances-network-1").list == contentblocker::kFontsList
+                && service.WhyBlocked("https://fonts.gstatic.com/a.css", "summit-annoyances-network-1").title == "Annoyance lists",
+            "blocked font file named");
+        const auto shown = service.Lists();
+        Expect(std::none_of(shown.begin(), shown.end(), [](const auto& state) { return state.list.name == contentblocker::kFontsList; }),
+            "fonts not in Filter Lists");
+        service.SetWebFonts("allow", { });
+        Expect(service.WhyBlocked(font, "summit-annoyances-network-1").title == "Annoyance lists", "fonts allowed again");
     }
 
     if (phase == "first") {

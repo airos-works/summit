@@ -2,6 +2,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "Chrome.h"
 #include "Messages.h"
+#include "core/Profile.h"
 #include <Application.h>
 #include <CheckBox.h>
 #include <ControlLook.h>
@@ -29,7 +30,8 @@ namespace {
 // The panel's own controls (to the panel).
 constexpr uint32 kSwitchToggled = 'sdsw', kAdvancedToggled = 'sdad', kBlockingChosen = 'sdbl', kCookiesChosen = 'sdck',
     kScriptsToggled = 'sdjs', kFingerprintingToggled = 'sdfp', kHttpsOnlyToggled = 'sdhs', kHardenedToggled = 'sdhd', kShowCookieNotice = 'sdcn',
-    kPrivacySettings = 'sdpv', kLinkTrackingToggled = 'sdlt', kForgetChosen = 'sdfc', kForgetSiteAsked = 'sdfs';
+    kPrivacySettings = 'sdpv', kLinkTrackingToggled = 'sdlt', kForgetChosen = 'sdfc', kForgetSiteAsked = 'sdfs',
+    kUserAgentChosen = 'sdua', kWebFontsChosen = 'sdwf', kReaderToggled = 'sdrd';
 // The list shows this many rows before it scrolls.
 constexpr int kShownRows = 9;
 // Advanced stays open once opened, until Summit quits.
@@ -309,6 +311,22 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
     forgetMenu->AddItem(ChoiceItem("Forget this site", kForgetChosen, 1));
     forgetMenu->AddItem(ChoiceItem("Keep it (stay signed in)", kForgetChosen, 0));
     fForget = new BMenuField("shield-forget", "When its tabs close:", forgetMenu);
+    // #639: by the index of their choices (SiteUserAgentChoices(),
+    // WebFontChoices()); -1 the default.
+    auto* agentMenu = new BPopUpMenu("user-agent");
+    for (int32 i = 0; const auto& choice : SiteUserAgentChoices()) {
+        agentMenu->AddItem(ChoiceItem(choice.label, kUserAgentChosen, i ? i : -1));
+        ++i;
+    }
+    fUserAgent = new BMenuField("shield-user-agent", "User agent:", agentMenu);
+    fUserAgent->SetToolTip("What this site is told the browser is, in its requests and to its scripts.");
+    auto* fontsMenu = new BPopUpMenu("web-fonts");
+    fontsMenu->AddItem(ChoiceItem("Default", kWebFontsChosen, -1));
+    for (int32 i = 0; const auto& choice : WebFontChoices()) fontsMenu->AddItem(ChoiceItem(choice.label, kWebFontsChosen, i++));
+    fWebFonts = new BMenuField("shield-web-fonts", "Web fonts:", fontsMenu);
+    fWebFonts->SetToolTip("Icons drawn with a font may show as boxes when web fonts are blocked.");
+    fReader = new BCheckBox("shield-reader", "Always use Reader on this site", new BMessage(kReaderToggled));
+    fReader->SetToolTip("Its articles open in Reader view.");
     fForgetSite = new BButton("shield-forget-site", "Forget This Site…", new BMessage(kForgetSiteAsked));
     fAdvanced = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
     BLayoutBuilder::Group<>(fAdvanced)
@@ -317,12 +335,15 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
             .AddMenuField(fBlocking, 0, 0)
             .AddMenuField(fCookies, 0, 1)
             .AddMenuField(fForget, 0, 2)
+            .AddMenuField(fUserAgent, 0, 3)
+            .AddMenuField(fWebFonts, 0, 4)
         .End()
         .Add(fScripts)
         .Add(fFingerprinting)
         .Add(fHttpsOnly)
         .Add(fHttpsState)
-        .Add(fLinkTracking);
+        .Add(fLinkTracking)
+        .Add(fReader);
     fPrivateNote = new BStringView("shield-private", "Changes here last until the private windows close.");
     BFont small(be_plain_font);
     small.SetSize(std::ceil(be_plain_font->Size() * 0.9f));
@@ -441,7 +462,17 @@ void ShieldPanel::ShowState(const BMessage& state)
         item->SetLabel(state.GetBool("forget_all_on_close", false) ? "Default (forget it)" : "Default (keep it)");
     fForgetState = state.GetInt32("forget_on_close", -1);
     MarkChoice(fForget, fForgetState);
+    // #639.
+    fUserAgentState = state.GetInt32("user_agent", -1);
+    MarkChoice(fUserAgent, fUserAgentState);
+    if (BMenuItem* item = fWebFonts->Menu()->ItemAt(0))
+        item->SetLabel((std::string("Default (") + state.GetString("web_fonts_default", "Allow") + ")").c_str());
+    fWebFontsState = state.GetInt32("web_fonts", -1);
+    MarkChoice(fWebFonts, fWebFontsState);
+    fReader->SetValue(state.GetBool("reader_always", false) ? B_CONTROL_ON : B_CONTROL_OFF);
     const bool privateWindow = state.GetBool("private", false);
+    // The blocker's font rules are every window's: chosen in normal windows.
+    SetShown(fWebFonts, !privateWindow);
     SetShown(fForget, !privateWindow);
     SetShown(fForgetSite, !privateWindow);
     // Shields down turn these off whatever they say; scripts and HTTPS keep
@@ -501,6 +532,18 @@ void ShieldPanel::MessageReceived(BMessage* message)
         Change("forget-on-close", state);
         break;
     }
+    case kUserAgentChosen:
+    case kWebFontsChosen: {
+        const int32 state = message->GetInt32("state", -1);
+        int32& current = message->what == kUserAgentChosen ? fUserAgentState : fWebFontsState;
+        if (state == current) break;
+        current = state;
+        Change(message->what == kUserAgentChosen ? "user-agent" : "web-fonts", state);
+        break;
+    }
+    case kReaderToggled:
+        Change("reader", fReader->Value() == B_CONTROL_ON ? 1 : -1);
+        break;
     case kForgetSiteAsked: {
         // The window asks first (the panel closes as the alert opens).
         BMessage ask(kForgetSiteRequested);

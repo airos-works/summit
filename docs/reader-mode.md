@@ -16,6 +16,21 @@ can display it again. If another article has replaced that cache, older Reader
 history entries reopen their original web page. Closing the tab releases its
 article. Private windows create no reader files or saved history entries.
 
+## Always use Reader on a site (#639)
+
+The shield panel's **Always use Reader on this site** (advanced controls on
+air/OS, a row on GNOME and KDE) opens the site's articles in Reader view by
+themselves: once the Readability probe answers that a page is an article,
+Summit extracts it as the book button would. Pages the probe turns down stay
+as they are. Leaving Reader view (the book button or Back) shows the page
+and keeps it: Summit remembers the page it opened Reader view for and does
+not open it again for that page until the tab shows another one. The choice
+is `siteShields.<site>.readerAlways` in `profile.json`, for the page's host
+without `www.`; Forget This Site removes it. On air/OS the probe runs for the tab
+shown, so a background tab switches when it is selected; on Linux every
+tab's probe can. Private windows start without the choice (#463): on air/OS a
+private window's own choice lasts for its session.
+
 ## Extraction and content boundaries
 
 [Mozilla Readability](https://github.com/mozilla/readability) extracts the

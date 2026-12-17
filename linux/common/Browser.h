@@ -228,6 +228,10 @@ private:
     uint64_t fReaderGeneration = 0;
     bool fReaderAvailable = false, fReaderActive = false;
     std::string fReaderSource, fReaderURL, fReaderHTML;
+    // The page Reader view was last shown for: its site's "Always use
+    // Reader" (#639) does not open it again when the tab comes back to it,
+    // until another page.
+    std::string fReaderAutoShown;
     const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL ? fReaderSource : fUrl; }
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
@@ -1501,7 +1505,9 @@ private:
     std::unique_ptr<McpService> fMcp;
     GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;
-    WebKitWebsitePolicies* websitePolicies(bool tor = false);
+    // url: the page a navigation goes to, whose site may have its own user
+    // agent (#639; not in private and Tor tabs).
+    WebKitWebsitePolicies* websitePolicies(bool tor = false, const std::string& url = { }, bool unrecorded = false);
 };
 
 // The Linux Preferences page that has an air/OS Preferences section's

@@ -1,4 +1,4 @@
-# Built-in ad and tracker blocker (#318; #319-#321, #337, #341, #342, #636)
+# Built-in ad and tracker blocker (#318; #319-#321, #337, #341, #342, #636, #639)
 
 Summit blocks trackers and ads by itself, without an extension, from the
 first start, in normal and private windows, containers and web apps. It reads
@@ -123,6 +123,50 @@ with a reply in that world (`ContentBlocker.attachEmbeds`,
   allowed, shields up) before it puts any placeholder up. Only clicks of the
   user load (`isTrusted`).
 
+### Web fonts (#639)
+
+Preferences › Privacy › **Web fonts** (Allow, the default, or Block other
+sites' fonts) and the shield panel's **Web fonts** row (Default, Allow or
+Block other sites' fonts, for the site shown) stop the fonts a page loads
+from other sites: data saved on font-heavy pages, and fewer requests to font
+hosts that see every page using them. Text then shows in the system's fonts,
+and icons drawn with a font (Font Awesome, Material Icons) may show as boxes
+or letters, which is why it is off by default. GNOME and KDE have the same
+menu and row. The shield counts the stopped fonts ("Blocked by Summit – Web
+fonts").
+
+- Rules: `contentblocker::FontRules()`, the generated list `summit-fonts`
+  (no file, no download, not in the Filter Lists window) in the annoyance
+  group, put in use only while some fonts are blocked
+  (`ContentBlockerService::SetWebFonts`, from `webFonts` and
+  `siteShields.<site>.webFonts` in `profile.json`). Blocking everywhere is
+  `|http$font,third-party` (WebKit: `resource-type: font`,
+  `load-type: third-party`) with `@@|http$font,domain=…` for the sites that
+  allow them (an `if-domain` exception); blocking on some sites only is
+  `|http$font,third-party,domain=a|b`. A change converts the annoyance group
+  again (milliseconds) and applies from each page's next load.
+- A site's own fonts are never blocked: at Standard the engine spares a
+  site's own requests from every Summit list, and first-party fonts are part
+  of a site's own content (Smashing Magazine's, from its own host, load
+  either way).
+- The rules are in the blocker's shared lists: private windows block the
+  fonts the user blocks in normal windows (a private window's shield panel
+  has no Web fonts row).
+- Measured in the VM (air/OS, 17 December 2026; fresh profile per load, cold
+  cache, Summit's own connections off, 30 seconds per load; `network` and
+  `page_protections` MCP tools, Navigation Timing):
+  - theguardian.com/international (fonts from `assets.guim.co.uk`): allowed,
+    8 font responses of 194.7 KB in 1.93-1.95 MB (3 loads); blocked, none in
+    1.754 MB (2 loads), 115-120 font requests stopped. Load event 2.8-3.4 s
+    allowed, 2.6-3.3 s blocked: within the run-to-run spread.
+  - nytimes.com (fonts from `g1.nyt.com`): allowed, 13 font responses of
+    338 KB (the page's 33-41 MB is mostly video); blocked, none.
+    DOMContentLoaded 6.4-7.5 s allowed (3 loads), 4.7-5.6 s blocked
+    (2 loads); its load event did not come within 30 s either way. Its 450
+    `@font-face` faces are asked for again each time its style sheets change,
+    so 7 410 font requests were stopped on one load (a fixed number: the page
+    then settles).
+
 ### Blocked page warning (#636)
 
 A rule with `$document` (`$doc`) or `$all` blocks a whole page, which a
@@ -133,8 +177,9 @@ stops such a page before it is requested and shows the same warning as Safe
 Browsing's in its place: **Dangerous Website Warning**, "*host* is on the
 *list* list as dangerous" (for a security list; for EasyList's few ad-network
 pages, **Blocked Page Warning**), with **Go Back** and **Visit This Site
-Anyway**. Visiting anyway is remembered for the site (registrable domain) with
-the profile (`pagesAllowed` in the blocker's `settings.json`); in a private
+Anyway**. Visiting anyway is remembered for the site (its host without
+`www.`, as the shield's choices) with the profile (`pagesAllowed` in the
+blocker's `settings.json`); in a private
 or Tor window it lasts until the last private window closes (on air/OS the
 site then passes in normal windows too while that session lasts: the
 engine's check is not told which window asks). The shield
@@ -173,7 +218,7 @@ the site's blocker off or its shields down.
   with the malware URL list too (229 000 patterns) 3.3 µs, built in 0.5 s
   on the blocker's thread; `PageBlockedBy` over the bundled default lists
   4.3 µs a navigation (`tests/ContentBlockerServiceTests.cpp`). The site's
-  registrable domain (for the user's choices) is computed only for a page
+  site (for the user's choices) is computed only for a page
   that matches.
 - Not on Android yet: the service answers there too, but its navigation
   policy (`SafeBrowsing.kt`) does not ask.

@@ -1274,6 +1274,25 @@ void Extensions::toggleReader(Tab& tab, std::function<void(const std::string&)> 
     evaluateReader(tab, true, std::move(done));
 }
 
+void Extensions::readerAlways(Tab& tab)
+{
+    const char* uri = webkit_web_view_get_uri(tab.view());
+    const std::string url = uri ? uri : "";
+    if (tab.fReaderAutoShown != url)
+        tab.fReaderAutoShown.clear();
+    // Private and Tor tabs start from the defaults (#463), as air/OS.
+    if (url.empty() || !tab.fReaderAutoShown.empty() || tab.unrecorded() || tab.isTor())
+        return;
+    const auto& shields = fBrowser.profile().siteShields;
+    auto found = shields.find(summit::CrossSiteCookieSite(url));
+    if (found == shields.end() || !found->second.readerAlways)
+        return;
+    evaluateReader(tab, true, [](const std::string& error) {
+        if (!error.empty())
+            g_message("Summit: Reader view for this site: %s", error.c_str());
+    });
+}
+
 void Extensions::evaluateReader(Tab& tab, bool extract, std::function<void(const std::string&)> done)
 {
     static const auto probe = MakeReaderProbeScript(BuiltInResource("reader/Readability-readerable.js"));
@@ -1299,7 +1318,10 @@ void Extensions::evaluateReader(Tab& tab, bool extract, std::function<void(const
                 return;
             }
             if (!request->extract) {
-                sInstance->reportReader(*tab, value && jsc_value_is_boolean(value) && jsc_value_to_boolean(value), false);
+                const bool available = value && jsc_value_is_boolean(value) && jsc_value_to_boolean(value);
+                sInstance->reportReader(*tab, available, false);
+                if (available)
+                    sInstance->readerAlways(*tab);
                 return;
             }
             g_autofree char* text = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
@@ -1312,6 +1334,8 @@ void Extensions::evaluateReader(Tab& tab, bool extract, std::function<void(const
             }
             g_autofree char* uuid = g_uuid_string_random();
             tab->fReaderSource = uri;
+            // Not opened by itself again for this page (#639).
+            tab->fReaderAutoShown = uri;
             tab->fReaderURL = std::string("summit-reader://") + uuid + "/";
             tab->fReaderHTML = std::move(html);
             webkit_web_view_load_uri(view, tab->fReaderURL.c_str());

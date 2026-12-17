@@ -463,6 +463,9 @@ std::vector<WebKitNetworkSession*> Protections::sessions() const
 void Protections::siteChanged(const std::string& site)
 {
     const auto choices = fBrowser.profile().ShieldChoices(site);
+    // Web fonts (#639): a change converts the font rules again.
+    if (fStarted)
+        summit::ContentBlockerService::Shared().SetWebFonts(fBrowser.profile().webFonts, fBrowser.profile().WebFontSites());
     for (const auto& [policy, value] : summit::ShieldSitePolicies(choices)) {
         // The profile's sessions only (containers' too, #528): private and
         // Tor windows are protected on every site (#463, as air/OS and Android).
@@ -724,6 +727,8 @@ void Protections::start(const std::filesystem::path& directory)
     auto& profile = fBrowser.profile();
     std::error_code ignored;
     std::filesystem::create_directories(directory, ignored);
+    // Web fonts the user blocks (#639), before the first conversion.
+    service.SetWebFonts(profile.webFonts, profile.WebFontSites());
     service.Start(directory, blocker::ParseLevel(profile.contentBlocking).value_or(blocker::Level::Standard));
     fStarted = true;
     webkit_summit_content_blocker_set_event_handler(protectionEvent, this);
@@ -860,6 +865,7 @@ void Protections::apply()
         auto level = blocker::ParseLevel(profile.contentBlocking).value_or(blocker::Level::Standard);
         if (level != summit::ContentBlockerService::Shared().CurrentLevel())
             summit::ContentBlockerService::Shared().SetLevel(level);
+        summit::ContentBlockerService::Shared().SetWebFonts(profile.webFonts, profile.WebFontSites());
         for (auto* session : sessions())
             webkit_summit_content_blocker_set_session_site_policy(session, "content-blocker", "*", LevelValue(profile.contentBlocking));
     }

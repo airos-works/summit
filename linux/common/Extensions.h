@@ -323,6 +323,9 @@ private:
     void refreshCommands();
     std::vector<summit::ExtensionCommandBinding> fCommands;
     void reportReader(Tab&, bool available, bool active);
+    // An article found on a page whose site is always shown in Reader view
+    // (#639): Reader view, once per page.
+    void readerAlways(Tab&);
     Tab* tabForPage(uint64_t page) const;
     std::vector<Tab*> tabsNamed(const nlohmann::json& fields, const char* field) const;
     Window* windowById(uint64_t) const;

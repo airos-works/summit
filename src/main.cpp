@@ -417,13 +417,16 @@ public:
         // apply from the first page; the sites the user excepted are given
         // to each context with its other site settings.
         {
-            auto [level, sitesOff, pageSitesOff] = fShared->Read([](const summit::Profile& profile) {
-                return std::make_tuple(profile.contentBlocking, profile.contentBlockingOff, profile.BlockerSitesOff());
+            auto [level, sitesOff, pageSitesOff, webFonts, fontSites] = fShared->Read([](const summit::Profile& profile) {
+                return std::make_tuple(profile.contentBlocking, profile.contentBlockingOff, profile.BlockerSitesOff(), profile.webFonts,
+                    profile.WebFontSites());
             });
             auto& blocker = summit::ContentBlockerService::Shared();
             blocker.SetPlatform(summit::MakeContentBlockerPlatformHaiku());
             blocker.SetSitesOff(sitesOff);
             blocker.SetPageSitesOff(std::move(pageSitesOff));
+            // Web fonts the user blocks (#639), before the first conversion.
+            blocker.SetWebFonts(webFonts, fontSites);
             // Not for WebDriver's sessions, as Safari's automation windows
             // have no content blockers: test pages load as they are written
             // (Interop runs), whatever a filter list matches in them.
@@ -1266,6 +1269,10 @@ public:
             const char* contentBlocking = nullptr;
             const bool hasContentBlocking = message->FindString("content_blocking", &contentBlocking) == B_OK && contentBlocking
                 && summit::contentblocker::ParseLevel(contentBlocking);
+            // Web fonts on every site without its own choice (#639).
+            const char* webFonts = nullptr;
+            const bool hasWebFonts = message->FindString("web_fonts", &webFonts) == B_OK && webFonts
+                && (!std::strcmp(webFonts, "allow") || !std::strcmp(webFonts, "third-party"));
             bool checkForUpdates = true;
             const bool hasCheckForUpdates = message->FindBool("check_for_updates", &checkForUpdates) == B_OK;
             // Preferences › Browsing › Accessibility (#118) and Memory (#116).
@@ -1392,6 +1399,10 @@ public:
                     profile.contentBlocking = contentBlocking;
                     changed = true;
                 }
+                if (hasWebFonts && profile.webFonts != webFonts) {
+                    profile.webFonts = webFonts;
+                    changed = true;
+                }
                 if (hasEngine && profile.ChooseSearchEngine(engine)) changed = true;
                 // #624: !bangs and private windows' engine.
                 if (bool bangs = true; message->FindBool("bangs", &bangs) == B_OK && profile.bangs != bangs) { profile.bangs = bangs; changed = true; }
@@ -1421,6 +1432,12 @@ public:
             if (networkChange) GiveNetworkSettings();
             if (hasVpnLock || hasBlendIn) WatchVpn();
             if ((hasHttpsOnly || message->HasBool("hardened_everywhere") || hasBlendIn || hasFingerprinting) && !networkChange) GiveNetworkSettings();
+            if (hasWebFonts) {
+                auto [global, sites] = fShared->Read([](const summit::Profile& profile) {
+                    return std::make_pair(profile.webFonts, profile.WebFontSites());
+                });
+                summit::ContentBlockerService::Shared().SetWebFonts(global, sites);
+            }
             if (hasContentBlocking) {
                 ApplyExtensionPrivacy();
                 if (fTorContext) fTorContext->SetSitePermission("content-blocker", "*", TorBlockerLevelValue(contentBlocking));
@@ -1515,7 +1532,8 @@ public:
             }
             if (permission == "shields" || permission == "content-blocker" || permission == "cross-site-cookies"
                 || permission == "cookie-notices" || permission == "javascript" || permission == "https-only" || permission == "hardened"
-                || permission == "link-tracking" || permission == "forget-on-close"
+                || permission == "link-tracking" || permission == "forget-on-close" || permission == "user-agent"
+                || permission == "web-fonts" || permission == "reader"
                 || permission == "forget" || (permission == "fingerprinting" && privateWindow)) {
                 ChangeShieldChoice(*message, permission, origin, state);
                 return;
@@ -3447,6 +3465,16 @@ private:
                          "javascript", "https-only", "hardened" })
                     for (const auto& name : shieldHosts)
                         context->SetSitePermission(policy, name.c_str(), -1);
+        // Its own user agent (#639) and web fonts.
+        for (const auto& context : { fWebKitContext, fPrivateContext })
+            if (context)
+                for (const auto& name : shieldHosts) context->SetSiteUserAgent(name.c_str(), nullptr);
+        {
+            auto [webFonts, fontSites] = fShared->Read([](const summit::Profile& profile) {
+                return std::make_pair(profile.webFonts, profile.WebFontSites());
+            });
+            summit::ContentBlockerService::Shared().SetWebFonts(webFonts, fontSites);
+        }
         fBounces.Interacted(site, 0);
         fBounces.Forgotten(site);
         // Its zoom, handlers, statistics, icons, downloads and the profile's
@@ -3673,6 +3701,10 @@ private:
         for (const auto& site : profile.ShieldSites())
             for (const auto& [policy, state] : summit::ShieldSitePolicies(profile.ShieldChoices(site)))
                 if (state >= 0 && !privateWindows) context.SetSitePermission(policy.c_str(), site.c_str(), state);
+        // The sites' own user agents (#639); private windows choose their own.
+        if (!privateWindows)
+            for (const auto& [site, entry] : profile.siteShields)
+                if (const char* agent = summit::SiteUserAgent(entry.userAgent)) context.SetSiteUserAgent(site.c_str(), agent);
         // Fingerprinting protection and the sites it is off for (#322, #323).
         context.SetSitePermission("fingerprinting", "*", inForce(summit::FingerprintingProtectionInForce, profile.fingerprintingProtection) ? 1 : 0);
         context.SetSitePermission("fingerprinting-blend", "*", profile.fingerprintingBlendIn ? 1 : 0);
@@ -3732,17 +3764,22 @@ private:
         }
         summit::SiteShieldChoices choices;
         std::set<std::string> sitesOff, pageSitesOff;
+        std::string webFonts;
+        std::map<std::string, std::string> fontSites;
         fShared->Change([&](summit::Profile& profile) -> uint32 {
             choices = profile.ShieldChoices(site);
             change(choices);
             const bool changed = profile.SetShieldChoices(site, choices);
             sitesOff = profile.contentBlockingOff;
             pageSitesOff = profile.BlockerSitesOff();
+            webFonts = profile.webFonts;
+            fontSites = profile.WebFontSites();
             // Settings: Preferences › Privacy lists the sites.
             return changed ? summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged : 0;
         });
         summit::ContentBlockerService::Shared().SetSitesOff(sitesOff);
         summit::ContentBlockerService::Shared().SetPageSitesOff(std::move(pageSitesOff));
+        summit::ContentBlockerService::Shared().SetWebFonts(webFonts, fontSites);
         // "Forget this site's choices" forgets "Always for this site" of its
         // embedded players and posts too (#469), and a visit despite the
         // blocked page warning (#636).
@@ -3759,6 +3796,8 @@ private:
     {
         for (const auto& [policy, state] : summit::ShieldSitePolicies(choices))
             context.SetSitePermission(policy.c_str(), site.c_str(), state);
+        // The site's own user agent (#639), or none.
+        context.SetSiteUserAgent(site.c_str(), summit::SiteUserAgent(choices.shields.userAgent));
     }
     // A decision from a prompt or from Preferences: saved, and given to the
     // normal and private contexts (a private window's own answers are not;
@@ -4244,6 +4283,7 @@ private:
             state.AddBool("has_cross_site_cookie_sites", true);
             for (const auto& site : profile.crossSiteCookieSites) state.AddString("cross_site_cookie_site", site.c_str());
             state.AddBool("fingerprinting_protection", profile.fingerprintingProtection);
+            state.AddString("web_fonts", profile.webFonts.c_str());
             state.AddBool("fingerprinting_blend_in", profile.fingerprintingBlendIn);
             state.AddBool("has_fingerprinting_off", true);
             for (const auto& site : profile.fingerprintingOff) state.AddString("fingerprinting_off", site.c_str());
@@ -4262,6 +4302,10 @@ private:
                 entry.AddBool("cross_site_cookies", choices.crossSiteCookies);
                 entry.AddBool("blocker_off", choices.blockerOff);
                 entry.AddBool("fingerprinting_off", choices.fingerprintingOff);
+                // #639.
+                entry.AddString("user_agent", choices.shields.userAgent.c_str());
+                entry.AddString("web_fonts", choices.shields.webFonts.c_str());
+                entry.AddBool("reader_always", choices.shields.readerAlways);
                 state.AddMessage("site_shields", &entry);
             }
             // #324-#329, #338.

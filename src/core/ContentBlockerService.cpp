@@ -4,6 +4,7 @@
 #include "core/Profile.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -216,6 +217,11 @@ std::vector<FilterList> ContentBlockerService::EnabledLists() const
     // Called with fMutex held.
     std::vector<FilterList> lists;
     for (const auto& list : contentblocker::Catalogue()) {
+        // Web fonts (#639): only while the user blocks some.
+        if (list.name == contentblocker::kFontsList) {
+            if (FontsBlocked()) lists.push_back(list);
+            continue;
+        }
         auto choice = fChoices.find(list.name);
         if (choice != fChoices.end() ? choice->second : list.defaultOn) lists.push_back(list);
     }
@@ -253,6 +259,8 @@ std::vector<ContentBlockerService::ListState> ContentBlockerService::Lists() con
         if (auto rules = fListRules.find(name); rules != fListRules.end() && state.enabled) state.rules = rules->second;
     };
     for (const auto& list : contentblocker::Catalogue()) {
+        // Web fonts are chosen in Preferences and the shield panel (#639).
+        if (list.name == contentblocker::kFontsList) continue;
         ListState state;
         state.list = list;
         auto choice = fChoices.find(list.name);
@@ -486,6 +494,28 @@ bool ContentBlockerService::EmbedsAllowed(const std::string& site) const
     return fEmbedSites.contains(site);
 }
 
+bool ContentBlockerService::FontsBlocked() const
+{
+    // Called with fMutex held.
+    if (fWebFonts != "allow") return true;
+    return std::any_of(fFontSites.begin(), fFontSites.end(), [](const auto& entry) { return entry.second != "allow"; });
+}
+
+void ContentBlockerService::SetWebFonts(const std::string& global, const std::map<std::string, std::string>& sites)
+{
+    {
+        std::lock_guard lock(fMutex);
+        const std::string value = global == "third-party" ? global : "allow";
+        if (fWebFonts == value && fFontSites == sites) return;
+        fWebFonts = value;
+        fFontSites = sites;
+        // Before Start: the first conversion uses them.
+        if (!fStarted) return;
+        fListsChanged = true;
+    }
+    fWake.notify_all();
+}
+
 void ContentBlockerService::SetEmbedsAllowed(const std::string& site, bool allowed)
 {
     if (site.empty() || site.size() > 253 || site.find_first_of("|,$#/ \n") != std::string::npos) return;
@@ -684,8 +714,23 @@ ContentBlockerService::Why ContentBlockerService::WhyBlocked(const std::string& 
             why.title = "Cookie notice lists";
             why.category = Category::CookieNotices;
         } else if (identifier.rfind("summit-annoyances-", 0) == 0) {
-            why.title = "Annoyance lists";
-            why.category = Category::Annoyances;
+            // A font file while the user blocks web fonts (#639): the
+            // event does not say the request's type, its address does.
+            std::string path = url.substr(0, url.find_first_of("?#"));
+            std::ranges::transform(path, path.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const bool fontFile = std::ranges::any_of(std::initializer_list<std::string_view> { ".woff2", ".woff", ".ttf", ".otf", ".eot" },
+                [&](std::string_view suffix) { return path.ends_with(suffix); });
+            bool fonts = false;
+            if (fontFile) {
+                std::lock_guard lock(fMutex);
+                fonts = FontsBlocked();
+            }
+            if (fonts)
+                set(std::string(contentblocker::kFontsList));
+            else {
+                why.title = "Annoyance lists";
+                why.category = Category::Annoyances;
+            }
         } else
             why.title = "Filter lists";
     }
@@ -839,6 +884,10 @@ std::string ContentBlockerService::ListText(const FilterList& list) const
     // lists need a snapshot of mutable settings. All reads, including
     // the platform resource callbacks, run without the service mutex.
     if (list.generated) {
+        if (list.name == contentblocker::kFontsList) {
+            std::unique_lock lock(fMutex);
+            return contentblocker::FontRules(fWebFonts, fFontSites);
+        }
         if (list.name != contentblocker::kEmbedsList) return { };
         std::unique_lock lock(fMutex);
         std::vector<std::string> sites(fEmbedSites.begin(), fEmbedSites.end());

@@ -3,6 +3,7 @@
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include "core/ContentBlocker.h"
+#include "core/Profile.h"
 #include <Alert.h>
 #include <Button.h>
 #include <CheckBox.h>
@@ -42,7 +43,7 @@ using ListState = ContentBlockerService::ListState;
 
 // Preferences › Privacy.
 constexpr uint32 kLevelChosen = 'cblv', kUpdate = 'cbup', kRefresh = 'cbrf', kSwitchToggled = 'cbsw', kShowLists = 'cbfl',
-    kSiteSelected = 'cbss', kSiteRemove = 'cbsr';
+    kSiteSelected = 'cbss', kSiteRemove = 'cbsr', kWebFontsChosen = 'cbwf';
 // The Filter Lists window.
 constexpr uint32 kListToggled = 'cblt', kListSelected = 'cbls', kListInvoked = 'cbli', kUpdateList = 'cbul', kUpdateAll = 'cbua',
     kRemoveList = 'cbrl', kAddressEdited = 'cbae', kAddList = 'cbal', kAddFile = 'cbaf', kFileChosen = 'cbfc',
@@ -811,6 +812,7 @@ constexpr ShieldField kShieldFields[] = {
     { "crosssitecookies", "Cross-site cookies allowed" },
     { "blockeroff", "Blocking off" },
     { "fingerprintingoff", "Fingerprinting protection off" },
+    { "readeralways", "Always in Reader" },
 };
 
 std::string FieldKey(const char* name)
@@ -835,6 +837,16 @@ ContentBlockerPreferences::ContentBlockerPreferences(BMessenger owner)
     }
     menu->SetRadioMode(true);
     fLevel = new BMenuField("content-blocking", "Block trackers and ads:", menu);
+    auto* fontsMenu = new BPopUpMenu("web-fonts");
+    for (const auto& choice : summit::WebFontChoices()) {
+        auto* message = new BMessage(kWebFontsChosen);
+        message->AddString("fonts", choice.id);
+        fontsMenu->AddItem(new BMenuItem(choice.label, message));
+    }
+    fontsMenu->SetRadioMode(true);
+    fWebFonts = new BMenuField("web-fonts", "Web fonts:", fontsMenu);
+    fWebFonts->SetToolTip("Blocked fonts save data on font-heavy sites; icons drawn with a font may show as boxes. "
+        "The shield button chooses for one site.");
     fHint = Hint("content-blocking-hint", "");
     for (const auto& entry : kSwitches) {
         auto* message = new BMessage(kSwitchToggled);
@@ -868,6 +880,10 @@ ContentBlockerPreferences::ContentBlockerPreferences(BMessenger owner)
             .AddGlue()
         .End()
         .Add(fHint)
+        .AddGroup(B_HORIZONTAL, 0)
+            .Add(fWebFonts)
+            .AddGlue()
+        .End()
         .AddGrid(B_USE_DEFAULT_SPACING, 2)
             .Add(fSwitches["cookie-notices"], 0, 0)
             .Add(fSwitches["chat"], 1, 0)
@@ -897,6 +913,7 @@ void ContentBlockerPreferences::AttachedToWindow()
 {
     BGroupView::AttachedToWindow();
     fLevel->Menu()->SetTargetForItems(this);
+    fWebFonts->Menu()->SetTargetForItems(this);
     for (const auto& [name, box] : fSwitches) box->SetTarget(this);
     fUpdate->SetTarget(this);
     fShowLists->SetTarget(this);
@@ -962,6 +979,10 @@ void ContentBlockerPreferences::ShowState(const BMessage& state)
 {
     // Only a full state has the sites (the debugging server's refreshes
     // have none): it says so, or has the cross-site cookie sites.
+    // Web fonts (#639).
+    if (const char* fonts = nullptr; state.FindString("web_fonts", &fonts) == B_OK && fonts)
+        for (int32 i = 0; auto* item = fWebFonts->Menu()->ItemAt(i); ++i)
+            if (item->Message() && !std::strcmp(fonts, item->Message()->GetString("fonts", "")) && !item->IsMarked()) item->SetMarked(true);
     const bool full = state.GetBool("has_site_shields", false) || state.HasMessage("site_shields")
         || state.GetBool("has_cross_site_cookie_sites", false);
     if (!full) return;
@@ -984,6 +1005,15 @@ void ContentBlockerPreferences::ShowState(const BMessage& state)
                 if (level == "off") add("Blocking off");
                 else if (level == "standard") add("Standard blocking");
                 else if (level == "aggressive") add("Aggressive blocking");
+            } else if (type == B_STRING_TYPE && key == "useragent") {
+                // #639.
+                const std::string agent = choices.GetString(name, "");
+                for (const auto& choice : summit::SiteUserAgentChoices())
+                    if (!agent.empty() && agent == choice.id) add(std::string(choice.label) + " user agent");
+            } else if (type == B_STRING_TYPE && key == "webfonts") {
+                const std::string fonts = choices.GetString(name, "");
+                if (fonts == "allow") add("Web fonts allowed");
+                else if (fonts == "third-party") add("Other sites' fonts blocked");
             }
         }
         return entry;
@@ -1039,6 +1069,12 @@ void ContentBlockerPreferences::ShowSites()
 void ContentBlockerPreferences::MessageReceived(BMessage* message)
 {
     switch (message->what) {
+    case kWebFontsChosen: {
+        BMessage changed(kPreferencesChanged);
+        changed.AddString("web_fonts", message->GetString("fonts", "allow"));
+        fOwner.SendMessage(&changed);
+        break;
+    }
     case kLevelChosen: {
         BMessage changed(kPreferencesChanged);
         changed.AddString("content_blocking", message->GetString("level", "standard"));

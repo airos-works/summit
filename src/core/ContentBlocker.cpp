@@ -2500,6 +2500,14 @@ const std::vector<FilterList>& Catalogue()
                 list.generated = true;
                 return list;
             }(),
+            // Web fonts the user blocks (#639), Summit's own: on only while
+            // some are (ContentBlockerService::SetWebFonts).
+            [&] {
+                FilterList list = make(std::string(kFontsList), "Summit – Web fonts", { }, "MIT (Summit's own rules)", C::Annoyances,
+                    "https://summitbrowser.works/");
+                list.generated = true;
+                return list;
+            }(),
             make("easylist-newsletters", "EasyList – Newsletter Notices", thirdParty("easylist-newsletters", { }), easylistLicence, C::Notices,
                 "https://easylist.to/"),
             make("easylist-notifications", "EasyList – Notifications", thirdParty("easylist-notifications", { }), easylistLicence, C::Notices,
@@ -2753,6 +2761,31 @@ std::string EmbedRules(const std::vector<std::string>& allowedSites, const std::
     if (!domains.empty())
         for (auto block : blocks)
             text.append("@@").append(block).append(",domain=").append(domains).append("\n");
+    return text;
+}
+
+std::string FontRules(std::string_view global, const std::map<std::string, std::string>& sites)
+{
+    std::string text = "! Title: Summit – Web fonts\n";
+    // "|http": every web address; "*" alone is refused as a block of
+    // everything. Sites by the choice that differs from the default's.
+    std::map<std::string, std::string> domains;
+    for (const auto& [site, choice] : sites) {
+        if (site.empty() || site.find_first_of("|,$#/ ~") != std::string::npos || choice == global
+            || (choice != "allow" && choice != "third-party"))
+            continue;
+        auto& list = domains[choice];
+        list.append(list.empty() ? "" : "|").append(site);
+    }
+    auto withDomains = [&](const std::string& rule, const std::string& choice) {
+        if (auto found = domains.find(choice); found != domains.end())
+            text.append(rule).append(",domain=").append(found->second).append("\n");
+    };
+    if (global == "third-party") {
+        text.append("|http$font,third-party\n");
+        withDomains("@@|http$font", "allow");
+    } else
+        withDomains("|http$font,third-party", "third-party");
     return text;
 }
 

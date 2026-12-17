@@ -92,13 +92,17 @@ private:
     bool fHardenedDefault = false;
     BCheckBox* fLinkTracking;
     BMenuField* fForget;
+    // #639: the site's user agent and web fonts, and Reader view always.
+    BMenuField* fUserAgent;
+    BMenuField* fWebFonts;
+    BCheckBox* fReader;
     BButton* fForgetSite;
     BStringView* fPrivateNote;
     // The state shown, so that unchanged updates leave the list (and where
     // it is scrolled) alone, and the menus' choices (a choice made again
     // changes nothing).
     std::string fShownRows;
-    int32 fBlockingState = -1, fCookiesState = -1, fForgetState = -1;
+    int32 fBlockingState = -1, fCookiesState = -1, fForgetState = -1, fUserAgentState = -1, fWebFontsState = -1;
     bool fWasActive = false;
     bool fDeactivated = false;
 };

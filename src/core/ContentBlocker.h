@@ -297,6 +297,14 @@ std::string_view SummitRules(std::string_view groupPrefix);
 constexpr std::string_view kEmbedsList = "summit-embeds";
 std::string EmbedRules(const std::vector<std::string>& allowedSites,
     const std::vector<std::pair<std::string, std::string>>& allowedFrames = { });
+// Web fonts (#639): Summit's own rules for the fonts the user blocks, every
+// site's default (global: "allow", or "third-party" for other sites' fonts)
+// and the sites with a choice of their own (site -> one of those). Font
+// requests from other sites only (resource-type font, load-type
+// third-party), over http and https; a site's choice is an if-domain rule
+// or exception. No rules when nothing is blocked.
+constexpr std::string_view kFontsList = "summit-fonts";
+std::string FontRules(std::string_view global, const std::map<std::string, std::string>& sites);
 // Whether address can be an exception of its own (EmbedRules): a web
 // address without the characters filter rules give a meaning.
 bool EmbedAddressUsable(std::string_view address);

@@ -551,6 +551,9 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.translation = TranslationFromJSON(*translation);
         if (auto since = j.find("sinceLastVisit"); since != j.end() && since->is_object())
             profile.sinceLastVisit = SinceLastVisitFromJSON(*since);
+        if (auto fonts = j.find("webFonts"); fonts != j.end() && fonts->is_string()
+            && (*fonts == "allow" || *fonts == "third-party"))
+            profile.webFonts = *fonts;
         if (auto agent = j.find("userAgent"); agent != j.end() && agent->is_string())
             profile.userAgent = FindUserAgentPreset(agent->get<std::string>()).id;
         if (auto text = j.find("zoomTextOnly"); text != j.end() && text->is_boolean()) profile.zoomTextOnly = text->get<bool>();
@@ -669,6 +672,12 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (auto blocking = item.find("blocking"); blocking != item.end() && blocking->is_string()
                     && (*blocking == "standard" || *blocking == "aggressive"))
                     entry.blocking = *blocking;
+                if (auto agent = item.find("userAgent"); agent != item.end() && agent->is_string() && SiteUserAgent(agent->get<std::string>()))
+                    entry.userAgent = *agent;
+                if (auto fonts = item.find("webFonts"); fonts != item.end() && fonts->is_string()
+                    && (*fonts == "allow" || *fonts == "third-party"))
+                    entry.webFonts = *fonts;
+                if (auto reader = item.find("readerAlways"); reader != item.end() && reader->is_boolean()) entry.readerAlways = *reader;
                 if (!entry.empty()) profile.siteShields[site] = std::move(entry);
             }
         if (auto apps = j.find("webApps"); apps != j.end() && apps->is_array() && apps->size() <= 500) {
@@ -1002,9 +1011,56 @@ bool ApplyShieldChange(SiteShieldChoices& choices, const std::string& permission
         shields.forgetOnClose = state > 0;
         shields.keepSignedIn = state == 0;
     }
+    // #639: the user agent and web fonts by the index of their choice
+    // (SiteUserAgentChoices(), WebFontChoices(); -1 the default).
+    else if (permission == "user-agent") {
+        const auto& agents = SiteUserAgentChoices();
+        shields.userAgent = state > 0 && size_t(state) < agents.size() ? agents[state].id : "";
+    } else if (permission == "web-fonts") {
+        const auto& fonts = WebFontChoices();
+        shields.webFonts = state >= 0 && size_t(state) < fonts.size() ? fonts[state].id : "";
+    } else if (permission == "reader") shields.readerAlways = state > 0;
     else if (permission == "forget") choices = { };
     else return false;
     return true;
+}
+
+const std::vector<SiteChoice>& SiteUserAgentChoices()
+{
+    static const std::vector<SiteChoice> choices {
+        {"", "Default"}, {"safari", "Safari"}, {"chrome", "Chrome"}, {"firefox", "Firefox"}, {"mobile", "Mobile (Chrome on Android)"} };
+    return choices;
+}
+
+const char* SiteUserAgent(std::string_view choice)
+{
+    if (choice == "safari") return FindUserAgentPreset("safari-macos").agent;
+    if (choice == "chrome") return FindUserAgentPreset("chrome-windows").agent;
+    if (choice == "firefox") return FindUserAgentPreset("firefox-windows").agent;
+    if (choice == "mobile") return MobileUserAgent();
+    return nullptr;
+}
+
+const std::vector<SiteChoice>& WebFontChoices()
+{
+    static const std::vector<SiteChoice> choices {
+        {"allow", "Allow"}, {"third-party", "Block other sites' fonts"} };
+    return choices;
+}
+
+std::map<std::string, std::string> Profile::WebFontSites() const
+{
+    std::map<std::string, std::string> sites;
+    for (const auto& [site, entry] : siteShields)
+        if (!entry.webFonts.empty()) sites[site] = entry.webFonts;
+    return sites;
+}
+
+std::string Profile::WebFontsFor(const std::string& site) const
+{
+    if (auto found = siteShields.find(site); found != siteShields.end() && !found->second.webFonts.empty())
+        return found->second.webFonts;
+    return webFonts;
 }
 
 std::vector<std::pair<std::string, int32_t>> ShieldSitePolicies(const SiteShieldChoices& choices)
@@ -1504,6 +1560,9 @@ std::string Profile::Serialize() const
                     if (entry.hardened) item["hardened"] = true;
                     if (entry.hardenedOff) item["hardenedOff"] = true;
                     if (entry.httpsOnlyOff) item["httpsOnlyOff"] = true;
+                    if (!entry.userAgent.empty()) item["userAgent"] = entry.userAgent;
+                    if (!entry.webFonts.empty()) item["webFonts"] = entry.webFonts;
+                    if (entry.readerAlways) item["readerAlways"] = true;
                     sites[site] = std::move(item);
                 }
                 return sites;
@@ -1518,7 +1577,7 @@ std::string Profile::Serialize() const
                 }
                 return addresses;
             }()},
-            {"autoplay", autoplay}, {"userAgent", FindUserAgentPreset(userAgent).id}, {"webApps", [&] {
+            {"autoplay", autoplay}, {"userAgent", FindUserAgentPreset(userAgent).id}, {"webFonts", webFonts}, {"webApps", [&] {
                 json apps = json::array();
                 for (const auto& app : webApps)
                     apps.push_back({{"id", app.id}, {"name", app.name}, {"startURL", app.startURL},
