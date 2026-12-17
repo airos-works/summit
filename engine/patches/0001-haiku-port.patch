@@ -184217,10 +184217,10 @@ index 0000000000000000000000000000000000000000..483a3cbe80806161006814bf6acaebaf
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa77bbb3f9f81e0e30d8f5f0bc90a96ac14f6b3a
+index 0000000000000000000000000000000000000000..5d8f4b2bdfaddd190cddb1a0b2ade0c218c35b43
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,757 @@
+@@ -0,0 +1,766 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -184538,7 +184538,9 @@ index 0000000000000000000000000000000000000000..fa77bbb3f9f81e0e30d8f5f0bc90a96a
 +    // The opener's script waits until then.
 +    B_WEBKIT_NEW_PAGE_REQUESTED = 'wnpg',
 +    // A middle click or Command-click on a link. The page did not navigate.
-+    // Fields: "view", "url", "modifiers", "button" (native bits).
++    // Fields: "view", "url", "modifiers", "button" (native bits); with
++    // SetLinkOpenRules also "preview" (bool: the click had the preview
++    // modifiers) and "outside" (bool: a plain click that leaves the site).
 +    B_WEBKIT_LINK_OPEN_REQUESTED = 'wlop',
 +    // The pointer moved on to or off a link. Fields: "view", "url" (empty when
 +    // it left the link), optional "title".
@@ -184866,6 +184868,13 @@ index 0000000000000000000000000000000000000000..fa77bbb3f9f81e0e30d8f5f0bc90a96a
 +    // authentication challenges. Off by default: the page then gets the
 +    // server's own 401 or 407 response, as without a name and password.
 +    void SetAuthenticationRequests(bool enabled);
++    // Summit #645, #632: main-frame link clicks the host takes instead of
++    // the page, as B_WEBKIT_LINK_OPEN_REQUESTED: a left click with exactly
++    // previewModifiers (B_SHIFT_KEY, B_OPTION_KEY...; 0: none) ("preview"),
++    // and with stayOnSite a plain click (or Enter) on an http(s) link to
++    // another site (registrable domain) than the page's ("outside"). Off by
++    // default. Any thread.
++    void SetLinkOpenRules(uint32 previewModifiers, bool stayOnSite);
 +    // Answers B_WEBKIT_AUTHENTICATION_REQUESTED with a name and password
 +    // (persistence: B_WEBKIT_CREDENTIAL_*). A null name continues without
 +    // signing in: the page gets the server's own response. Any thread;
@@ -184980,10 +184989,10 @@ index 0000000000000000000000000000000000000000..fa77bbb3f9f81e0e30d8f5f0bc90a96a
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ffbdc20599a9962ceadedf391653107ed60ea048
+index 0000000000000000000000000000000000000000..f0d85cc603f45a29157d2098c6ea4cd9233cf756
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1524 @@
+@@ -0,0 +1,1535 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -185709,6 +185718,17 @@ index 0000000000000000000000000000000000000000..ffbdc20599a9962ceadedf391653107e
 +void BWebKitView::SetAuthenticationRequests(bool enabled)
 +{
 +    m_state->asksForAuthentication = enabled;
++}
++
++void BWebKitView::SetLinkOpenRules(uint32 previewModifiers, bool stayOnSite)
++{
++#if USE(SUMMIT)
++    m_state->previewLinkModifiers = previewModifiers & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY);
++    m_state->linksStayOnSite = stayOnSite;
++#else
++    UNUSED_PARAM(previewModifiers);
++    UNUSED_PARAM(stayOnSite);
++#endif
 +}
 +
 +void BWebKitView::AnswerAuthentication(uint64 identifier, const char* name, const char* password, uint32 persistence)
@@ -259910,10 +259930,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9af2b1e516bf80a36553c13f9be4efd9ebccac6e
+index 0000000000000000000000000000000000000000..1d2502d32764c2034ae85ea9d4eca824a6f0bccf
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4500 @@
+@@ -0,0 +1,4524 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -261053,8 +261073,28 @@ index 0000000000000000000000000000000000000000..9af2b1e516bf80a36553c13f9be4efd9
 +            listener->ignore();
 +            return;
 +        }
++        bool previewClick = false, leavesSite = false;
++#if USE(SUMMIT)
++        // Summit #645, #632 (SetLinkOpenRules): a left click with the host's
++        // preview modifiers, or a pinned tab's plain click on a link to
++        // another site, goes to the host, which opens a preview or a tab.
++        if (action->navigationType() == NavigationType::LinkClicked && action->targetFrame() && action->targetFrame()->isMainFrame()
++            && url.protocolIsInHTTPFamily() && !action->isRedirect() && !page.isControlledByAutomation()) {
++            if (auto state = m_state.lock(); state && !state->closed) {
++                const uint32_t clickModifiers = nativeModifiersHaiku(action->modifiers()) & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY);
++                const uint32_t previewModifiers = state->previewLinkModifiers.load();
++                previewClick = previewModifiers && clickModifiers == previewModifiers && action->mouseButton() == WebMouseEventButton::Left;
++                if (!clickModifiers && state->linksStayOnSite.load() && action->isProcessingUserGesture()
++                    && (action->mouseButton() == WebMouseEventButton::Left || action->mouseButton() == WebMouseEventButton::None)) {
++                    URL current { page.pageLoadState().url() };
++                    leavesSite = current.protocolIsInHTTPFamily() && !RegistrableDomain(current).matches(url);
++                }
++            }
++        }
++#endif
 +        if (action->navigationType() == NavigationType::LinkClicked
-+            && (action->mouseButton() == WebMouseEventButton::Middle || action->modifiers().contains(WebEventModifier::ControlKey))) {
++            && (action->mouseButton() == WebMouseEventButton::Middle || action->modifiers().contains(WebEventModifier::ControlKey)
++                || previewClick || leavesSite)) {
 +            // A middle click or Command-click on a link opens it in a new tab
 +            // (the host decides); the page itself stays where it is.
 +            if (auto state = m_state.lock(); state && !state->closed && action->request().url().isValid()) {
@@ -261062,6 +261102,10 @@ index 0000000000000000000000000000000000000000..9af2b1e516bf80a36553c13f9be4efd9
 +                message.AddString("url", makeUTF8CString(action->request().url().string()).legacyCStringPointer());
 +                message.AddInt32("modifiers", nativeModifiersHaiku(action->modifiers()));
 +                message.AddInt32("button", nativeButtonHaiku(action->mouseButton()));
++                if (previewClick)
++                    message.AddBool("preview", true);
++                if (leavesSite)
++                    message.AddBool("outside", true);
 +                if (sendToHostHaiku(state, message) == B_OK) {
 +                    listener->ignore();
 +                    return;
@@ -265713,10 +265757,10 @@ index 0000000000000000000000000000000000000000..2f93298527cdd41e71a322f56fefe49e
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c595f90efe072cd935214f7c6a265e460892a858
+index 0000000000000000000000000000000000000000..2b48ef067c5f4d1e3aa9f00fa9d69c042adad265
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,319 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -265874,6 +265918,14 @@ index 0000000000000000000000000000000000000000..c595f90efe072cd935214f7c6a265e46
 +    // The host verifies the user (a fingerprint) before it confirms a
 +    // passkey: only then are its passkeys user-verifying.
 +    std::atomic<bool> verifiesPasskeyUsers { false };
++#if USE(SUMMIT)
++    // Link clicks the host takes instead of the page (BWebKitView::
++    // SetLinkOpenRules, Summit #645, #632): a left click with exactly these
++    // native modifiers (0: none), and, for a pinned tab, a plain click on a
++    // link to another site.
++    std::atomic<uint32_t> previewLinkModifiers { 0 };
++    std::atomic<bool> linksStayOnSite { false };
++#endif
 +    const std::shared_ptr<JavaScriptDialogRequestsHaiku> dialogs { std::make_shared<JavaScriptDialogRequestsHaiku>() };
 +    std::shared_ptr<WebViewContextHaiku> context;
 +    // Where on the screen the page goes when the view's window is a direct
