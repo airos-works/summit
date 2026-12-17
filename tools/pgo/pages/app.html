@@ -13,7 +13,8 @@
 <template id="row"><div class="item"><b class="from"></b> <span class="subject"></span> <small class="date"></small></div></template>
 <script>
 // A small single-page application: a router on pushState and popstate, views
-// built from a template and from markup, JSON kept in localStorage.
+// built from a template and from markup, JSON kept in localStorage, the mail
+// in IndexedDB and a frame served by a service worker.
 const FOLDERS = ["Inbox", "Work", "Family", "Receipts", "Travel", "Archive"];
 const rand = PGO.random(23);
 const words = "summit browser engine layout style paint render script parser frame tile scroll profile cache network socket stream video audio font glyph".split(" ");
@@ -102,6 +103,8 @@ PGO.run(async () => {
         list.scrollTop += 60;
         await PGO.frame();
     }
+    await storeInIndexedDB();
+    await offlineFrame();
     // Back twice within the application, then on to the history traversal.
     for (let i = 0; i < 2; i++) {
         const popped = new Promise((resolve) => addEventListener("popstate", resolve, { once: true }));
@@ -113,4 +116,68 @@ PGO.run(async () => {
     localStorage.removeItem("pgo-mail");
     return { ownEntries };
 });
+
+// The mail in IndexedDB: written in one transaction, read through an index
+// with a cursor, counted and read by key range; the database deleted after.
+async function storeInIndexedDB() {
+    const request = (r) => new Promise((resolve, reject) => {
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+    });
+    const finished = (transaction) => new Promise((resolve, reject) => {
+        transaction.oncomplete = resolve;
+        transaction.onerror = transaction.onabort = () => reject(transaction.error);
+    });
+    const opening = indexedDB.open("pgo-mail", 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore("mail", { keyPath: "id" }).createIndex("folder", "folder");
+    const db = await request(opening);
+    let transaction = db.transaction("mail", "readwrite");
+    const store = transaction.objectStore("mail");
+    store.clear();
+    mail.forEach((m) => store.put(m));
+    await finished(transaction);
+    transaction = db.transaction("mail");
+    const read = transaction.objectStore("mail");
+    let unread = 0;
+    read.index("folder").openCursor(IDBKeyRange.only("Work")).onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (cursor) {
+            unread += cursor.value.unread;
+            cursor.continue();
+        }
+    };
+    const [count, some] = await Promise.all([request(read.count()), request(read.getAll(IDBKeyRange.bound(100, 200)))]);
+    await finished(transaction);
+    db.close();
+    await new Promise((resolve) => {
+        const deleting = indexedDB.deleteDatabase("pgo-mail");
+        deleting.onsuccess = deleting.onerror = deleting.onblocked = resolve;
+    });
+    await PGO.post("/__pgo/report", { segment: "pages", page: "app", indexedDB: count, range: some.length, unread });
+}
+
+// A service worker registered and activated, a page under its scope that it
+// makes itself, in a frame, whose data comes through the worker's cache; then
+// the cache and the worker removed again.
+async function offlineFrame() {
+    if (!navigator.serviceWorker)
+        return PGO.post("/__pgo/report", { segment: "pages", page: "app", serviceWorker: -1 });
+    const registration = await navigator.serviceWorker.register("sw.js", { scope: "sw/" });
+    const worker = registration.installing || registration.waiting || registration.active;
+    await Promise.race([PGO.sleep(10000), new Promise((resolve) => {
+        if (worker.state == "activated")
+            return resolve();
+        worker.addEventListener("statechange", () => worker.state == "activated" && resolve());
+    })]);
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    const answered = new Promise((resolve) => addEventListener("message", (event) => event.data && event.data.pgoFrame && resolve(event.data)));
+    frame.src = "sw/frame.html";
+    document.body.append(frame);
+    const answer = await Promise.race([answered, PGO.sleep(10000)]);
+    frame.remove();
+    await caches.delete("pgo");
+    await registration.unregister();
+    await PGO.post("/__pgo/report", { segment: "pages", page: "app", serviceWorker: answer ? answer.records : 0 });
+}
 </script>

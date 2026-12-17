@@ -6,7 +6,8 @@
 <link rel="stylesheet" href="pgo.css">
 <script src="pgo.js"></script>
 <header class="top"><strong>Chart</strong><span id="fps"></span></header>
-<main><canvas id="canvas" width="1000" height="640" style="width: 100%; max-width: 1000px"></canvas></main>
+<main><canvas id="canvas" width="1000" height="640" style="width: 100%; max-width: 1000px"></canvas>
+<canvas id="gl" width="640" height="400" style="width: 100%; max-width: 640px"></canvas></main>
 <script>
 PGO.run(async () => {
     const canvas = document.getElementById("canvas");
@@ -90,6 +91,81 @@ PGO.run(async () => {
     document.getElementById("fps").textContent = `${(150000 / (performance.now() - started)).toFixed(1)} fps`;
     canvas.toDataURL("image/png").length;
     await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+    await webgl(canvas, rand);
     await PGO.scroll(null, 20);
 });
+
+// WebGL: shaders compiled and linked (the shader translator), buffers, a
+// texture taken from the 2D chart, blending, and pixels read back.
+async function webgl(chart, rand) {
+    const canvas = document.getElementById("gl");
+    const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+    if (!gl) {
+        await PGO.post("/__pgo/report", { segment: "pages", page: "canvas", webgl: 0 });
+        return;
+    }
+    const compile = (type, source) => {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        return shader;
+    };
+    const program = gl.createProgram();
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, `
+        attribute vec2 position; attribute vec2 offset; attribute float hue;
+        uniform float time; varying vec2 uv; varying float shade;
+        void main() {
+            float angle = time * (0.5 + hue) + hue * 6.2831;
+            mat2 turn = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
+            uv = position * 0.5 + 0.5;
+            shade = hue;
+            gl_Position = vec4(turn * position * 0.06 + offset, 0.0, 1.0);
+        }`));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, `
+        precision mediump float;
+        uniform sampler2D chart; varying vec2 uv; varying float shade;
+        void main() {
+            vec4 texel = texture2D(chart, uv);
+            gl_FragColor = vec4(mix(texel.rgb, vec3(shade, 0.4, 1.0 - shade), 0.5), 0.8);
+        }`));
+    gl.linkProgram(program);
+    gl.useProgram(program);
+    const count = 600;
+    const square = new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]);
+    const vertices = new Float32Array(count * 6 * 5);
+    for (let i = 0; i < count; i++) {
+        const x = rand() * 2 - 1, y = rand() * 2 - 1, hue = rand();
+        for (let v = 0; v < 6; v++)
+            vertices.set([square[v * 2], square[v * 2 + 1], x, y, hue], (i * 6 + v) * 5);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+    [["position", 2, 0], ["offset", 2, 8], ["hue", 1, 16]].forEach(([name, size, offset]) => {
+        const location = gl.getAttribLocation(program, name);
+        gl.enableVertexAttribArray(location);
+        gl.vertexAttribPointer(location, size, gl.FLOAT, false, 20, offset);
+    });
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    const time = gl.getUniformLocation(program, "time");
+    const pixels = new Uint8Array(64 * 64 * 4);
+    canvas.scrollIntoView({ block: "center" });
+    for (let frame = 0; frame < 90; frame++) {
+        if (frame % 30 == 0)
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, chart);
+        gl.clearColor(0.1, 0.12, 0.16, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.uniform1f(time, frame / 30);
+        gl.drawArrays(gl.TRIANGLES, 0, count * 6);
+        if (frame % 30 == 29)
+            gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        await PGO.frame();
+    }
+    await PGO.post("/__pgo/report", { segment: "pages", page: "canvas", webgl: gl instanceof WebGLRenderingContext ? 1 : 2,
+        linked: gl.getProgramParameter(program, gl.LINK_STATUS), lit: pixels.some((value) => value > 40) });
+}
 </script>
