@@ -301,9 +301,31 @@ class MainActivity : ComponentActivity() {
     val text = when (intent.action) {
       Intent.ACTION_VIEW -> intent.dataString
       Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(SearchManager.QUERY)
-      Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+      Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::sharedAddress)
       else -> null
     } ?: return
     browser.openFromOtherApp(text)
+  }
+
+  /**
+   * What text shared with Summit opens: the first web address in it, as in Firefox, since apps share a page as
+   * "Its title https://…" (that was searched for as a whole); the text itself, to search for, when it has none.
+   */
+  private fun sharedAddress(text: String): String {
+    var address = SHARED_ADDRESS.find(text)?.value ?: return text
+    // Punctuation after it is the sentence's, a closing bracket too unless the address opened it
+    // (…/wiki/Hill_(disambiguation)).
+    while (address.isNotEmpty()) {
+      val last = address.last()
+      val open = when (last) { ')' -> '('; ']' -> '['; '}' -> '{'; else -> null }
+      if (open != null && address.count { it == open } >= address.count { it == last }) break
+      if (open == null && last !in ".,;:!?'\"»”’") break
+      address = address.dropLast(1)
+    }
+    return if (address.length > "https://".length) address else text
+  }
+
+  private companion object {
+    val SHARED_ADDRESS = Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE)
   }
 }
