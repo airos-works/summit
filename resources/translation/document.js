@@ -31,7 +31,15 @@
     let nextID = 0, epoch = 0, active = false, dirty = true, observer = null;
     let source = '', target = '', originalLang = null, changedLangElement = null;
     let totalBytes = 0, translatedCount = 0, truncated = false;
-    const limits = {visit: 50000, entries: 20000, retained: 4000000, node: 50000, batch: 24000, group: 6000};
+    // What is left to translate, in the order it goes (survey()), and
+    // whether the next batch is the first.
+    let queue = [], next = 0, scrolled = false, opening = false;
+    const onScroll = () => { scrolled = true; };
+    // A batch is at most 8 groups (one call to the translator, #618) and
+    // 4000 bytes, about 3.5 s on the X399; the first after begin() is
+    // smaller, so the first text in view changes sooner.
+    const limits = {visit: 50000, entries: 20000, retained: 4000000, node: 50000, batch: 4000, group: 6000,
+        groups: 8, opening: 800, openingGroups: 2};
     // Text only (it goes between tags): quotes stay as they are, since the
     // translator copies an entity like &#39; into its output as text
     // ("n&#39; had more").
@@ -160,7 +168,10 @@
             || !/^[a-z]{2,3}(?:-[A-Za-z]{4})?$/.test(from) || !/^[a-z]{2,3}(?:-[A-Za-z]{4})?$/.test(to))
             throw Error('This document cannot be translated.');
         restore();
-        active = true; source = from; target = to; dirty = true;
+        active = true; source = from; target = to; dirty = true; opening = true;
+        // Any scroll, the page's or an inner scroller's, reorders what is
+        // left at the next batch. Passive and invisible to the page.
+        window.addEventListener('scroll', onScroll, {capture: true, passive: true});
         observer = new MutationObserver(changes => {
             if (!active) return;
             for (const change of changes) {
@@ -192,22 +203,91 @@
             attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'translate', 'contenteditable', ...textAttributes]});
     }
 
+    // Where text is on screen (#618): 0 in the viewport, 1 in the two
+    // screens below it, 2 elsewhere or not drawn. A text node goes by its
+    // paragraph (its block), so a paragraph is not split between batches;
+    // by its own lines when the block is taller than the viewport or has no
+    // box of its own. The title (the tab shows it) comes after the
+    // viewport; attributes other than placeholders are not drawn as text.
+    function placement() {
+        const height = window.innerHeight || document.documentElement.clientHeight || 0;
+        const width = window.innerWidth || document.documentElement.clientWidth || 0;
+        const boxes = new Map();
+        // In the top document's viewport: a same-origin frame's contents
+        // are offset by the frame element.
+        const box = (target, doc) => {
+            let {top, bottom, left, right} = target.getBoundingClientRect();
+            for (let depth = 0; doc !== document && depth < 32; ++depth) {
+                const frame = doc.defaultView?.frameElement;
+                if (!frame) break;
+                const outer = frame.getBoundingClientRect();
+                top += outer.top; bottom += outer.top; left += outer.left; right += outer.left;
+                doc = frame.ownerDocument;
+            }
+            return {top, bottom, left, right};
+        };
+        const band = ({top, bottom, left, right}) => bottom <= top || right <= left ? 2
+            : top < height && bottom > 0 && left < width && right > 0 ? 0
+            : top >= height && top < height * 3 ? 1 : 2;
+        return (node, key, block) => {
+            if (key === '#title') return 1;
+            if (key !== '' && key !== 'placeholder') return 2;
+            const element = key === '' ? block : node;
+            let rect = boxes.get(element);
+            if (!rect) boxes.set(element, rect = box(element, element.ownerDocument));
+            if (key === '' && (rect.bottom - rect.top > height || rect.bottom <= rect.top)) {
+                const range = node.ownerDocument.createRange();
+                range.selectNodeContents(node);
+                return band(box(range, node.ownerDocument));
+            }
+            return band(rect);
+        };
+    }
+
+    // Lists the text still to translate, what is on screen first, each band
+    // in document order. Again only when the page changed or, with text
+    // left, after a scroll; batches are taken from the list in between.
+    function survey() {
+        const where = placement();
+        const found = [];
+        const bounded = walk((node, key, block) => {
+            const entry = lookup(node, key);
+            if (entry && (entry.pending || read(node, key) === entry.translated)) return true;
+            found.push({node, key, block, band: where(node, key, block)});
+            return true;
+        });
+        if (bounded) truncated = true;
+        found.sort((a, b) => a.band - b.band); // Stable: document order within a band.
+        queue = found; next = 0; dirty = false; scrolled = false;
+    }
+
     function collect() {
-        if (!active || !dirty || !supported()) return {groups: [], ...state()};
+        if (!active || !supported()) return {groups: [], ...state()};
+        if (dirty || (scrolled && next < queue.length)) survey();
         const groups = [];
-        let group = null, bytes = 0, stopped = false;
+        const most = opening ? limits.openingGroups : limits.groups;
+        const budget = opening ? limits.opening : limits.batch;
+        let group = null, bytes = 0, inView = false;
         const finish = () => {
             if (group) { groups.push({html: '<p>' + group.html + '</p>', ids: group.ids}); group = null; }
         };
-        const bounded = walk((node, key, block) => {
+        const stop = () => { truncated = true; queue = []; next = 0; };
+        for (; next < queue.length; ++next) {
+            const {node, key, block, band} = queue[next];
+            if (node !== document && !node.isConnected) continue;
             const text = read(node, key);
+            if (typeof text !== 'string' || !/\p{L}/u.test(text)) continue;
             let entry = lookup(node, key);
-            if (entry && (entry.pending || text === entry.translated)) return true;
+            if (entry && (entry.pending || text === entry.translated)) continue;
             const length = encoder.encode(text).length;
-            if (length > limits.node) { truncated = true; return true; }
-            if (bytes + length > limits.batch && bytes) { stopped = true; return false; }
+            if (length > limits.node) { truncated = true; continue; }
+            if (bytes && bytes + length > budget) break;
+            // A batch with text in view ends with it: all of it shows sooner.
+            if (bytes && inView && band !== 0) break;
+            if (group && (group.block !== block || group.bytes + length > limits.group)) finish();
+            if (!group && groups.length >= most) break;
             if (!entry) {
-                if (entries.size >= limits.entries || totalBytes + length > limits.retained) { truncated = true; return false; }
+                if (entries.size >= limits.entries || totalBytes + length > limits.retained) { stop(); break; }
                 entry = {id: String(++nextID), node, key, original: text, translated: null, pending: false};
                 entries.set(entry.id, entry); remember(node, key, entry); totalBytes += length;
             } else {
@@ -217,22 +297,17 @@
                 totalBytes -= encoder.encode(entry.original).length;
                 entry.original = text; entry.translated = null;
                 totalBytes += length;
-                if (totalBytes > limits.retained) { truncated = true; return false; }
+                if (totalBytes > limits.retained) { stop(); break; }
             }
-            if (group && (group.block !== block || group.bytes + length > limits.group)) finish();
-            if (!group && groups.length >= 128) { stopped = true; return false; }
             if (!group) group = {block, ids: [], html: '', bytes: 0};
             entry.pending = true;
             group.ids.push(entry.id);
             group.html += '<span data-summit-id="' + entry.id + '">' + escape(text) + '</span>';
             group.bytes += length; bytes += length;
-            return true;
-        });
+            inView ||= band === 0;
+        }
         finish();
-        // Pending text is ignored on another collect call. A completed batch
-        // makes the document dirty again so remaining/new nodes get a turn.
-        dirty = stopped;
-        if (bounded && !stopped) truncated = true;
+        if (groups.length) opening = false;
         return {groups, ...state()};
     }
 
@@ -267,7 +342,6 @@
             originalLang = changedLangElement.getAttribute('lang');
             changedLangElement.setAttribute('lang', target);
         }
-        dirty = true;
         return {...state(), applied};
     }
 
@@ -282,6 +356,8 @@
         ++epoch; active = false;
         if (observer) observer.disconnect();
         observer = null;
+        window.removeEventListener('scroll', onScroll, {capture: true});
+        queue = []; next = 0; scrolled = false; opening = false;
         let restored = 0;
         for (const entry of entries.values()) {
             if (entry.translated === null || read(entry.node, entry.key) !== entry.translated) continue;

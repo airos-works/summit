@@ -476,7 +476,10 @@ void PageTranslator::MessageReceived(BMessage* message)
         const auto script = "return JSON.stringify(await summitTranslator.configure(" + TranslationSpecification(fWork->route) + "));";
         fView->EvaluateJavaScript(script.c_str(), BMessenger(this), kConfigure, true);
     } else if (message->what == B_WEBKIT_JAVASCRIPT_RESULT) {
-        if (message->HasString("error")) { Cancel(); Report("error", "The local translator could not process this page. Please try again."); return; }
+        if (message->HasString("error")) {
+            if (std::getenv("SUMMIT_TRACE_TRANSLATION")) std::fprintf(stderr, "Translation error: %s\n", message->GetString("error", ""));
+            Cancel(); Report("error", "The local translator could not process this page. Please try again."); return;
+        }
         fBusy = false; fDeadline = 0; fLastWork = system_time();
         const auto identifier = message->GetUInt64("identifier", 0);
         if (identifier == kConfigure) { fReady = true; Report("ready"); }

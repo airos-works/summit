@@ -330,6 +330,11 @@ private:
         struct TranslationState {
             bool localOnly = false;
             std::string phase, from, to, message, action, pendingIDs;
+            // #618: the next batch, read while the translator works on the
+            // one in pendingIDs; translations waiting for the tab's script
+            // (values, their ids).
+            std::string aheadGroups, aheadIDs;
+            std::vector<std::pair<std::string, std::string>> results;
             uint64 probed = 0, generation = 0, request = 0, epoch = 0, job = 0;
             bigtime_t probeAfter = 0;
             unsigned probeAttempts = 0;
@@ -524,6 +529,7 @@ private:
     bool TranslationResult(const BMessage&);
     void TranslationStatus(const BMessage&);
     void TranslationTick();
+    bool ApplyTranslation(Tab&);
     void ScheduleTranslationTick();
     bool TranslationNotice(Tab&);
     // The address field's translate button and its menu (#334).

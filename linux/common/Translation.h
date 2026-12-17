@@ -115,6 +115,11 @@ private:
         uint64_t request = 0;
         std::string action;
         std::string phase, message, from, to, pendingIDs;
+        // #618: the next batch, read while the translator works on the one
+        // in pendingIDs; translations waiting for the tab's script (values,
+        // their ids).
+        std::string aheadGroups, aheadIDs;
+        std::vector<std::pair<std::string, std::string>> results;
         bool active = false, dismissed = false, truncated = false, probed = false;
         uint64_t epoch = 0, job = 0;
         int probeAttempts = 0;
@@ -134,6 +139,7 @@ private:
     void cancel(Tab&, bool invalidated);
     void prepare(Tab&);
     void fail(Tab&, const std::string& text);
+    bool applyNext(Tab&);
     void ensureTick();
     bool tick();
 

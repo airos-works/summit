@@ -301,3 +301,49 @@ Dragon boards) were off or unreachable when this was measured; the Pi 4 is
 the slowest arm64 board air/OS supports.
 
 Not done: the selection window does not replace text in editable fields.
+
+## What is on screen first (#618)
+
+Pages used to be read in document order, 24,000 bytes per call, and nothing
+changed until the whole call was translated. Now:
+
+- **Order.** `collect()` surveys the page once and sorts the text into three
+  bands: in the viewport, the next two screens below it (and the title), then
+  the rest. A scroll marks the survey stale, so the next batch starts from the
+  new viewport. Text the site adds or edits is surveyed again as before.
+- **Batches.** At most 8 groups and 4,000 bytes per call (about 3.5 s on the
+  X399), and a batch that holds text in view ends with it. The first batch of
+  a page is small (800 bytes, 2 groups) so that something changes quickly.
+- **Results as they arrive.** Each batch is applied as soon as it comes back.
+  While the translator works on one batch, the front end collects the next one
+  (air/OS `BrowserWindowTranslation.cpp`, Linux `Translation.cpp`, Android
+  `PageTranslation.kt`; Windows has no page translation). Cancel, Show
+  Original and navigation fail every id still pending, the batch read ahead
+  included, so the page collects them again next time.
+- **Fallback.** When the translator drops or reorders the markers of a group
+  (it did on the full markup of a long Wikipedia article, which then failed
+  with "could not process this page"), `service.js` translates that group's
+  spans as plain text one by one instead of failing the page.
+
+The limits on retained text are unchanged. `tests/translation/order.js`
+(CTest `summit_translation_order`) checks the order at the top and in the
+middle of a long page, batch sizes, a scroll while translating, a site edit
+during translation, Show Original, cancelling part-way, excluded text and the
+retained-text limit.
+
+**Measured** in a QEMU VM on air/OS (VM numbers; the translator ran at about
+330 chars/s there), German Wikipedia "Geschichte Berlins" with links and
+references unwrapped (about 205 KB of text), Always Translate German, window
+1121×681, time from the load event until text in view changed. Builds
+alternated A B B A:
+
+| Position | Before: first = all in view | After: first in view | After: all in view |
+|---|---|---|---|
+| Top | 72.9 s (70.2-78.1, 3 runs) | 4.2 s (3.6-4.5) | 8.7 s (8.0-9.4) |
+| Middle (scrolled at load) | 336.7 s, 359.9 s | 7.8 s, 7.8 s | 21.4 s, 21.1 s |
+
+The same article with its full markup failed before; after, first text in
+view came at 5.8 s and all of it at 35.4 s. Scrolling to the middle 7 s into
+a translation from the top: the new viewport was translated 21.5 s later
+(the batch in flight and the one read ahead go first). No arm64 figure was
+taken for this change.

@@ -59,17 +59,19 @@
         return {ready};
     }
 
+    // The text per node of one translated group, or null when the
+    // translator did not keep each node's span exactly once (it may move
+    // them: each node still gets the words now in its span).
     function decode(html, ids) {
-        if (typeof html !== 'string' || html.length > 500000 || !ids.length) throw Error('Invalid translation output.');
+        if (typeof html !== 'string' || html.length > 500000 || !ids.length) return null;
         // Parse only in this private document. None of the output's markup is
         // inserted into a website; the response contains plain text per node.
         const template = document.createElement('template');
         template.innerHTML = html;
-        if ([...template.content.querySelectorAll('*')].some(node => !['P', 'SPAN'].includes(node.tagName)))
-            throw Error('Unexpected markup in translation output.');
+        if ([...template.content.querySelectorAll('*')].some(node => !['P', 'SPAN'].includes(node.tagName))) return null;
         const spans = [...template.content.querySelectorAll('[data-summit-id]')];
-        if (spans.length !== ids.length || spans.some((span, i) => span.getAttribute('data-summit-id') !== ids[i]))
-            throw Error('The translator could not preserve this paragraph.');
+        const found = new Set(spans.map(span => span.getAttribute('data-summit-id')));
+        if (spans.length !== ids.length || found.size !== ids.length || ids.some(id => !found.has(id))) return null;
         const values = new Map(ids.map(id => [id, '']));
         const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
         let previous = ids[0];
@@ -77,13 +79,32 @@
             const node = walker.currentNode;
             const span = node.parentElement?.closest('[data-summit-id]');
             const id = span ? span.getAttribute('data-summit-id') : previous;
-            if (!values.has(id)) throw Error('Unknown translation node.');
+            if (!values.has(id)) return null;
             values.set(id, values.get(id) + node.data);
             previous = id;
         }
         return ids.map(id => ({id, text: values.get(id)}));
     }
+    // A group whose spans did not survive (a link moved out of a sentence,
+    // a node dropped): each of its nodes on its own, as plain text, with
+    // its own spaces around it. One such group no longer stops the page.
+    async function plain(group) {
+        const template = document.createElement('template');
+        template.innerHTML = group.html;
+        const spans = [...template.content.querySelectorAll('[data-summit-id]')];
+        if (spans.length !== group.ids.length || spans.some((span, i) => span.getAttribute('data-summit-id') !== group.ids[i]))
+            throw Error('Invalid translation request.');
+        const texts = spans.map(span => span.textContent);
+        const output = await call('translate', {models, texts: texts.map(text => ({text: text.trim(), html: false, qualityScores: false}))});
+        if (!Array.isArray(output) || output.length !== texts.length) throw Error('Incomplete translation output.');
+        return texts.map((text, i) => {
+            const translated = String(output[i]?.target?.text ?? '').trim();
+            return {id: group.ids[i], text: translated ? text.match(/^\s*/)[0] + translated + text.match(/\s*$/)[0] : text};
+        });
+    }
 
+    // Pages send one batch of at most 8 groups at a time and apply it as
+    // soon as it is back (#618); a longer list goes 8 groups per call.
     async function translate(epoch, groups) {
         if (!ready || !Array.isArray(groups) || groups.length > 256) throw Error('The translator is not ready.');
         let values = [];
@@ -92,7 +113,8 @@
             const batch = groups.slice(offset, offset + 8);
             const output = await call('translate', {models, texts: batch.map(group => ({text: group.html, html: true, qualityScores: false}))});
             if (!Array.isArray(output) || output.length !== batch.length) throw Error('Incomplete translation output.');
-            for (let i = 0; i < batch.length; ++i) values.push(...decode(output[i].target.text, batch[i].ids));
+            for (let i = 0; i < batch.length; ++i)
+                values.push(...(decode(output[i]?.target?.text, batch[i].ids) || await plain(batch[i])));
         }
         return {epoch, values};
     }

@@ -47,6 +47,8 @@ find_program(SUMMIT_NODE node)
 if(SUMMIT_NODE)
     add_test(NAME summit_saved_details_focus COMMAND ${SUMMIT_NODE}
         ${CMAKE_SOURCE_DIR}/tests/sync/focus.js $<TARGET_FILE:summit_saved_detail_tests>)
+    add_test(NAME summit_translation_order COMMAND ${SUMMIT_NODE}
+        ${CMAKE_SOURCE_DIR}/tests/translation/order.js ${CMAKE_SOURCE_DIR}/resources/translation/document.js)
 endif()
 add_executable(summit_sync_service_tests tests/SyncServiceTests.cpp)
 target_link_libraries(summit_sync_service_tests PRIVATE summit_core)

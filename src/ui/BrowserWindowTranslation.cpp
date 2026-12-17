@@ -52,11 +52,20 @@ void BrowserWindow::CancelTranslation(Tab& tab, bool invalidated)
         fTranslationTab = 0;
     }
     state.request = 0; state.job = 0;
-    if (!invalidated && !state.pendingIDs.empty() && state.generation == tab.loadGeneration) {
-        const auto script = "globalThis.__summitTranslation?.fail(" + std::to_string(state.epoch) + "," + state.pendingIDs + ")";
+    // The batches read and not yet applied (an apply already sent runs
+    // first and releases its own) are read again later.
+    json pending = json::array();
+    std::vector<const std::string*> lists {&state.pendingIDs, &state.aheadIDs};
+    for (const auto& result : state.results) lists.push_back(&result.second);
+    for (const auto* list : lists) {
+        const auto ids = json::parse(*list, nullptr, false);
+        if (ids.is_array()) pending.insert(pending.end(), ids.begin(), ids.end());
+    }
+    if (!invalidated && !pending.empty() && state.generation == tab.loadGeneration) {
+        const auto script = "globalThis.__summitTranslation?.fail(" + std::to_string(state.epoch) + "," + pending.dump() + ")";
         tab.view->EvaluateJavaScriptIsolated(script.c_str(), BMessenger(this), ++fReaderRequest, tab.loadGeneration, true);
     }
-    state.pendingIDs.clear();
+    state.pendingIDs.clear(); state.aheadGroups.clear(); state.aheadIDs.clear(); state.results.clear();
     if (!invalidated && state.active && (state.phase == "working" || state.phase == "downloading")) state.phase = "translated";
 }
 void BrowserWindow::StartTranslation(Tab& tab, bool localOnly)
@@ -122,8 +131,21 @@ void BrowserWindow::TranslationTick()
     if ((fTranslationTab != tab->id || !fTranslator || !fTranslator->Ready()) && state.phase == "working") {
         PrepareTranslation(*tab); return;
     }
-    if (fTranslator && fTranslator->Busy()) return;
+    if ((fTranslator && fTranslator->Busy()) || !state.aheadGroups.empty() || !state.results.empty()) return;
     TranslationScript(*tab, "collect", "__summitTranslation.collect()");
+}
+
+// Puts the next translation waiting into the page (#618) unless a script
+// of the tab's is out (one at a time; this runs again when it answers).
+// True if it sent one.
+bool BrowserWindow::ApplyTranslation(Tab& tab)
+{
+    auto& state = tab.translation;
+    if (state.request || !state.active || state.results.empty()) return false;
+    const auto values = std::move(state.results.front().first);
+    state.results.erase(state.results.begin());
+    TranslationScript(tab, "apply", "__summitTranslation.apply(" + std::to_string(state.epoch) + "," + values + ")");
+    return true;
 }
 
 bool BrowserWindow::TranslationResult(const BMessage& message)
@@ -211,21 +233,36 @@ bool BrowserWindow::TranslationResult(const BMessage& message)
             const auto& groups = result.at("groups");
             state.truncated = result.value("truncated", false);
             if (!groups.is_array() || groups.size() > 256) { fail("This page has too much text in one translation batch."); return true; }
+            // The translator still has a batch (this was read ahead of it).
+            const bool translating = fTranslationTab == tab->id && fTranslator && fTranslator->Busy();
             if (groups.empty()) {
-                if (result.value("translated", uint64(0))) { state.phase = "translated"; state.message.clear(); }
+                // Nothing more for now: done once the batches out have come back.
+                if (translating || !state.pendingIDs.empty() || !state.results.empty()) {}
+                else if (result.value("translated", uint64(0))) { state.phase = "translated"; state.message.clear(); }
                 else { fail("No translatable text was found on this page."); return true; }
             } else {
                 json ids = json::array();
                 for (const auto& group : groups) for (const auto& id : group.at("ids")) ids.push_back(id);
-                state.pendingIDs = ids.dump(); state.phase = "working"; state.message = "Translating to " + TranslationLanguageName(state.to) + "…";
+                state.phase = "working"; state.message = "Translating to " + TranslationLanguageName(state.to) + "…";
                 if (fTranslationTab != tab->id || !fTranslator || !fTranslator->Ready()) {
+                    state.aheadIDs = ids.dump(); // Released by the cancel.
                     CancelTranslation(*tab, false); PrepareTranslation(*tab); return true;
                 }
-                fTranslator->Translate(state.epoch, groups.dump());
+                if (translating) { state.aheadGroups = groups.dump(); state.aheadIDs = ids.dump(); }
+                else {
+                    state.pendingIDs = ids.dump();
+                    fTranslator->Translate(state.epoch, groups.dump());
+                    // The next batch is read while the translator works on this one.
+                    if (tab->id == fSelected) TranslationScript(*tab, "collect", "__summitTranslation.collect()");
+                }
             }
+            ApplyTranslation(*tab);
         } else if (action == "apply") {
-            state.pendingIDs.clear(); state.truncated = result.value("truncated", false);
-            if (state.active && tab->id == fSelected) TranslationTick();
+            state.truncated = result.value("truncated", false);
+            // Then the next batch, ahead of the translator if it is busy.
+            if (!ApplyTranslation(*tab) && state.active && tab->id == fSelected && state.aheadGroups.empty()
+                && fTranslationTab == tab->id && fTranslator && fTranslator->Ready())
+                TranslationScript(*tab, "collect", "__summitTranslation.collect()");
         }
     } catch (...) { fail("Could not process this page for translation."); return true; }
     if (tab->id == fSelected) RefreshNoticeBar();
@@ -250,7 +287,16 @@ void BrowserWindow::TranslationStatus(const BMessage& message)
         if (!result.is_object() || !result.contains("values") || !result["values"].is_array()
             || !result.contains("epoch") || !result["epoch"].is_number_unsigned() || result["epoch"].get<uint64>() != state.epoch) {
             CancelTranslation(*tab, false); state.phase = "error"; state.message = "The local translator returned incomplete text.";
-        } else TranslationScript(*tab, "apply", "__summitTranslation.apply(" + std::to_string(state.epoch) + "," + result["values"].dump() + ")");
+        } else {
+            // Each batch is shown as soon as it is translated (#618); the
+            // batch read ahead goes to the translator at once.
+            state.results.emplace_back(result["values"].dump(), std::exchange(state.pendingIDs, {}));
+            if (!state.aheadGroups.empty()) {
+                state.pendingIDs = std::exchange(state.aheadIDs, {});
+                fTranslator->Translate(state.epoch, std::exchange(state.aheadGroups, {}));
+            }
+            ApplyTranslation(*tab);
+        }
     } else if (status == "error") {
         CancelTranslation(*tab, false); state.phase = "error"; state.message = message.GetString("text", "Could not translate this page.");
     }

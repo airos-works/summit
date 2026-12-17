@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -19,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import org.wpewebkit.wpeview.WebPage
 import works.airos.summit.core.SummitCore
@@ -197,12 +200,18 @@ internal class PageTranslation(private val context: Context, private val browser
     }
     var worker: TranslationWorker? = null
     var lastWork = 0L
+    var epoch = 0L
+    // Batches read and not yet applied: given back to the page if this stops.
+    val outstanding = ArrayList<JSONArray>()
+    suspend fun read(): JSONObject = evaluate(page, "__summitTranslation.collect()").also { batch ->
+      batch.optJSONArray("groups")?.takeIf { it.length() > 0 }?.let { outstanding.add(it) }
+    }
     try {
       val begin = if (resume) "__summitTranslation.state()" else
         "__summitTranslation.begin(" + JSONObject.quote(plan.getString("from")) + "," + JSONObject.quote(plan.getString("to")) + ")"
-      val epoch = evaluate(page, begin).getLong("epoch")
+      epoch = evaluate(page, begin).getLong("epoch")
+      var batch = read()
       while (true) {
-        val batch = evaluate(page, "__summitTranslation.collect()")
         check(batch.getLong("epoch") == epoch && batch.getBoolean("active"))
         val groups = batch.getJSONArray("groups")
         if (groups.length() == 0) {
@@ -213,6 +222,7 @@ internal class PageTranslation(private val context: Context, private val browser
             worker = null
           }
           delay(1500)
+          batch = read()
           continue
         }
         state.show(Phase.Working, "Translating…")
@@ -221,12 +231,27 @@ internal class PageTranslation(private val context: Context, private val browser
           worker = TranslationWorker(context)
           worker.start(files, models, plan.getString("specification"))
         }
-        val values = worker.translate(epoch, groups)
+        val translator = checkNotNull(worker)
+        // What is on screen comes first and each batch (at most 8 groups)
+        // shows as soon as it is back; the next one is read while the
+        // translator works on this one (#618).
+        val (ahead, values) = coroutineScope {
+          val translating = async { translator.translate(epoch, groups) }
+          read() to translating.await()
+        }
         evaluate(page, "__summitTranslation.apply($epoch,$values)")
+        outstanding.remove(groups)
         lastWork = SystemClock.elapsedRealtime()
+        batch = if ((ahead.optJSONArray("groups")?.length() ?: 0) > 0) ahead else read()
       }
     } finally {
       worker?.close()
+      val ids = JSONArray()
+      for (groups in outstanding) for (i in 0 until groups.length()) {
+        val list = groups.getJSONObject(i).getJSONArray("ids")
+        for (j in 0 until list.length()) ids.put(list.get(j))
+      }
+      if (ids.length() > 0) page.evaluateJavascriptInWorld(world, "globalThis.__summitTranslation?.fail($epoch,$ids)", null)
     }
   }
 
