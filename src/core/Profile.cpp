@@ -6,7 +6,7 @@
 #include "Address.h"
 #include "Zoom.h"
 #include "PrivacyStats.h"
-#include "DevToolsFormat.h"
+#include "LinkPrivacy.h"
 #include "Favicon.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -192,9 +192,9 @@ static void DecodeTabStates(const json& value, std::vector<PageRecord>& tabs)
         auto state = value[i].find("sessionState");
         if (state == value[i].end() || !state->is_string() || state->get_ref<const std::string&>().size() > kMaxTabSessionState / 3 * 4 + 4)
             continue;
-        std::string decoded;
-        if (devtools::DecodeBase64(state->get_ref<const std::string&>(), decoded) && decoded.size() <= kMaxTabSessionState)
-            tabs[i].sessionState = std::move(decoded);
+        auto decoded = linkprivacy::Base64Decode(state->get_ref<const std::string&>());
+        if (decoded && decoded->size() <= kMaxTabSessionState)
+            tabs[i].sessionState = std::move(*decoded);
     }
 }
 static std::vector<PageRecord> Decode(const json& value, size_t limit)
