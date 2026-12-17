@@ -903,6 +903,7 @@ internal fun tabColor(tab: Tab, current: Boolean) = when {
 }
 
 /** Tablets: the row of tabs under the toolbar. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun TabStrip(browser: Browser) {
   val selected = browser.selected
@@ -929,19 +930,29 @@ private fun TabStrip(browser: Browser) {
     ) {
       for (tab in tabs) {
         val current = tab === selected
-        Row(
-          Modifier.width(tabWidth).padding(horizontal = 2.dp).height(30.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(tabColor(tab, current))
-            .containerMark(tab.container)
-            .clickable { browser.select(tab) }
-            .padding(start = 10.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.weight(1f))
-          IconButton(onClick = { browser.close(tab) }, modifier = Modifier.size(28.dp)) {
-            Icon(SummitIcons.Close, "Close tab", Modifier.size(14.dp))
+        // A long press opens the tab's menu, as the tab switcher's ⋮ and the vertical tabs' long press do.
+        var menu by remember { mutableStateOf(false) }
+        Box {
+          Row(
+            Modifier.width(tabWidth).padding(horizontal = 2.dp).height(30.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .background(tabColor(tab, current))
+              .containerMark(tab.container)
+              .combinedClickable(role = androidx.compose.ui.semantics.Role.Tab, onLongClickLabel = "Tab options",
+                onLongClick = { menu = true }) { browser.select(tab) }
+              .padding(start = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            if (tab.pinned) Icon(SummitIcons.Pin, "Pinned", Modifier.padding(end = 4.dp).size(14.dp))
+            Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
+              modifier = Modifier.weight(1f))
+            if (tab.playingAudio) Icon(SummitIcons.Audio, "Playing audio", Modifier.size(14.dp))
+            IconButton(onClick = { browser.close(tab) }, modifier = Modifier.size(28.dp)) {
+              Icon(SummitIcons.Close, "Close tab", Modifier.size(14.dp))
+            }
+          }
+          DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            TabMenuItems(browser, tab, dismiss = { menu = false }, onOpen = { browser.select(tab) })
           }
         }
       }

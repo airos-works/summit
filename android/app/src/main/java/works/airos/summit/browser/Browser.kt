@@ -532,6 +532,15 @@ class Browser private constructor(private val appContext: Context) {
     else if (scrollRun <= -TOOLBARS_SHOW_AFTER) hideToolbars(false)
   }
 
+  /** A new tab after tab with its address, in the same kind of tab and container (the tab menus' Duplicate tab). */
+  fun duplicate(tab: Tab): Tab? {
+    if (tab.url.isBlank() || (tab.private && privateLocked)) return null
+    return newTab(tab.url, private = tab.private, after = tab, tor = tab.tor, container = tab.container)
+  }
+
+  /** Closes the tabs beside tab in its window, but not the pinned ones, as Firefox's Close Other Tabs. */
+  fun closeOthers(tab: Tab) = closeTabs(peers(tab).filter { it !== tab && !it.pinned })
+
   fun peers(tab: Tab): List<Tab> {
     if (tab.private && privateLocked) return emptyList()
     return tabs.filter { it.private == tab.private && it.tor == tab.tor && it.extensionWindow == tab.extensionWindow }

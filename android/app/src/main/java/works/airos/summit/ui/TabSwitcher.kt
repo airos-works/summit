@@ -167,7 +167,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, onOpen: () -> 
           Icon(SummitIcons.More, if (tab.pinned) "Pinned tab options" else "Tab options", Modifier.size(18.dp))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-          PinMenuItems(browser, tab, dismiss = { menu = false }, onOpen = onOpen)
+          TabMenuItems(browser, tab, dismiss = { menu = false }, onOpen = onOpen)
         }
       }
       IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(SummitIcons.Close, "Close", Modifier.size(16.dp)) }
@@ -186,7 +186,32 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, onOpen: () -> 
   }
 }
 
-/** A tab's pin choices, in the switcher's tab menu and the vertical tabs' (BrowserScreen). */
+/**
+ * A tab's menu, the same in the tab switcher (⋮ on a card), the tablet tab strip and the vertical tabs (a long press):
+ * its pin choices, Duplicate, Close Other Tabs and Close.
+ */
+@Composable
+internal fun TabMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpen: () -> Unit) {
+  PinMenuItems(browser, tab, dismiss, onOpen)
+  if (tab.url.isNotBlank()) {
+    DropdownMenuItem(text = { Text("Duplicate tab") }, onClick = {
+      dismiss()
+      browser.duplicate(tab)
+    })
+  }
+  if (browser.peers(tab).any { it !== tab && !it.pinned }) {
+    DropdownMenuItem(text = { Text("Close other tabs") }, onClick = {
+      dismiss()
+      browser.closeOthers(tab)
+    })
+  }
+  DropdownMenuItem(text = { Text("Close tab") }, onClick = {
+    dismiss()
+    browser.close(tab)
+  })
+}
+
+/** A tab's pin choices (TabMenuItems). */
 @Composable
 internal fun PinMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpen: () -> Unit) {
   DropdownMenuItem(text = { Text(if (tab.pinned) "Unpin tab" else "Pin tab") }, onClick = {

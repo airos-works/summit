@@ -296,15 +296,11 @@ private fun TabRow(browser: Browser, tab: Tab, number: String, current: Boolean,
   }
 }
 
-/** A tab's long-press menu in the sidebar: the tab switcher's pin choices, and Close (collapsed rows have no ✕). */
+/** A tab's long-press menu in the sidebar, as the tab switcher's (collapsed rows have no ✕). */
 @Composable
 private fun TabMenu(browser: Browser, tab: Tab, expanded: Boolean, dismiss: () -> Unit) {
   DropdownMenu(expanded = expanded, onDismissRequest = dismiss) {
-    PinMenuItems(browser, tab, dismiss = dismiss, onOpen = { browser.select(tab) })
-    DropdownMenuItem(text = { Text("Close tab") }, onClick = {
-      dismiss()
-      browser.close(tab)
-    })
+    TabMenuItems(browser, tab, dismiss = dismiss, onOpen = { browser.select(tab) })
   }
 }
 

@@ -77,6 +77,12 @@ object SummitIcons {
     "M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02z" +
       "M14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z",
   )
+  /** A pinned tab in the tablet tab strip (Material's push_pin). */
+  val Pin = icon(
+    "push_pin",
+    "M16,9V4h1c0.55,0 1,-0.45 1,-1s-0.45,-1 -1,-1H7C6.45,2 6,2.45 6,3s0.45,1 1,1h1v5c0,1.66 -1.34,3 -3,3v2h5.97v7l1,1" +
+      " 1,-1v-7H19v-2c-1.66,0 -3,-1.34 -3,-3z",
+  )
   val Warning = icon("warning", "M1,21h22L12,2 1,21zM13,18h-2v-2h2v2zM13,14h-2v-4h2v4z")
   val Home = icon("home", "M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z")
   val Search = icon(
