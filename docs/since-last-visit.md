@@ -40,7 +40,8 @@ compares the page with what it showed last time:
 
 - **Tint.** New or changed paragraphs, list items, headings and table rows get
   a soft highlight (CSS Custom Highlight API: no element of the page is
-  changed, its layout and scripts see nothing).
+  changed and its layout stays as it was; see Privacy for what its scripts
+  can see).
 - **Marks.** Small ticks beside the scroll bar show where the changes are on
   the page, so a long page's new comments can be found at a glance.
 - **Counter.** A pill at the bottom right reads "4 changes · since your visit
@@ -59,8 +60,9 @@ compares the page with what it showed last time:
 The count is announced to screen readers (a polite live region), the counter
 is reachable with the keyboard, the dark counter and the translucent amber tint
 read on light and dark pages alike, reduced motion is respected (no smooth
-scrolling or animation), and on narrow screens and phones the counter spans the
-bottom edge above the safe area.
+scrolling or animation), and on narrow screens and phones the open counter
+spans the bottom edge above the safe area (shrunk, it stays a small pill at
+the bottom right).
 
 Text that changes by itself is not counted as a change: relative times ("5
 minutes ago", "yesterday"), counts and scores ("137 points", "12 comments"),
@@ -188,9 +190,9 @@ their answers:
 | Message | Answer |
 |---|---|
 | `{type: "hello", url}` | `{on, style}` |
-| `{type: "visit", first, url, hashes}` | `{on, style, since, known, fresh}`: `since` the last visit's time (ms), `known` whether the page was seen before, `fresh` the indexes of new hashes |
-| `{type: "seen", url, hashes}` | `{}`; the page as it is now becomes what the next visit compares with |
-| `{type: "off", url}` | `{}`; the site (CrossSiteCookieSite: `www.` folded) is added to the sites where it is off, its pages are forgotten |
+| `{type: "visit", first, url, hashes}` | `{on, style, since, known, fresh}`: `since` the time of the visit compared with (ms, 0 for none), `known` how many blocks that visit had, `fresh` the indexes of the new hashes |
+| `{type: "seen", url, hashes}` | `{on}`; the page as it is now becomes what the next visit compares with |
+| `{type: "off", url}` | `{on: false}`; the site (CrossSiteCookieSite: `www.` folded) is added to the sites where it is off, its pages are forgotten |
 
 The browser checks that the message's `url` has the same origin as the tab's
 committed page (so `pushState` addresses are accepted, other sites' are not),
@@ -233,7 +235,7 @@ The preferences are `SinceLastVisitPreferences` in `src/core/Profile.h`
 | | Script installed | Messages handled | Store and clearing | Preferences |
 |---|---|---|---|---|
 | air/OS, Haiku | `BrowserWindow::AddSinceLastVisitScript()` in `AddPageScripts()` (browser world, top frame, document end), not for unrecorded tabs | `BrowserWindow::SinceLastVisitMessage()` (`src/ui/BrowserWindowSinceLastVisit.cpp`), on a thread; replies with `BWebKitView::ReplyToScriptMessage()` | `SharedProfile::SinceLastVisit()`: `ClearHistory`, `ForgetHistorySince`, `ForgetSiteHistory`, `ForgetSite`, `ForgetHistoryOf` (extensions' browsingData) forget pages too; as site data, `kClearSiteDataRequest`, `ForgetSitesData()` (forget when closed, bounces) and `IssueQuitClearing()` in `src/main.cpp`, and `browsingData.remove` with cookies | `src/ui/SinceLastVisitPreferencesView.cpp` |
-| Linux | `SinceLastVisit::pageCreated()` (`linux/common/SinceLastVisit.cpp`), world `summit-since-last-visit` | the same file, on a worker thread; replies on the main thread | `Browser::clearBrowsingData`, `clearOnQuit`, `forgetSite`, extensions' `ClearHistory`; as site data, `Browser::clearWebsiteData()` and `browsingData.remove` with cookies (`forgetSiteData()`); containers by `Tab::fContainer` | GNOME `AddSinceLastVisitGroup()`, KDE `sinceLastVisitGroup()` |
+| Linux | `SinceLastVisit::pageCreated()` (`linux/common/SinceLastVisit.cpp`), world `summit-since-last-visit` | the same file, on a worker thread; replies on the main thread | `Browser::clearBrowsingData`, `clearOnQuit`, `forgetSite`, extensions' `ClearHistory`; as site data, `Browser::clearWebsiteData()` and `browsingData.remove` with cookies (`forgetSiteData()`); containers by `Tab::container()` | GNOME `AddSinceLastVisitGroup()`, KDE `sinceLastVisitGroup()` |
 | Android | `SinceLastVisit.attach()` in `Browser.configure()` (`page.addWorldScript`) | `SinceLastVisitNative.handle()` (`SinceLastVisitJni.cpp`) on a single worker thread | opened with the profile (`SummitCore.open`); `clearHistory`, the extensions' profile store and Forget This Site (`PrivacyJni.cpp`) forget pages too; as site data, `Privacy.clearBrowsingData`, quit clearing and `browsingData.remove` (`SinceLastVisit.forgetSiteData()`); containers by `Tab.container` | Settings › Since Last Visit (`SettingsScreen.kt`), keys `sinceLastVisit*` in `SummitCoreJni.cpp` |
 | Windows | `WinSinceLastVisit::install()` into WinSync's content controller (regular windows only), again after Sync empties it | `WinSinceLastVisit::message()` (`windows/SinceLastVisit.cpp`) on the UI thread (the completion listener's) | Clear history (the Windows port has no site-data clearing or containers yet) | ⋯ › Settings › Since Last Visit |
 
