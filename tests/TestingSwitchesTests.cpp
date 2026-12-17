@@ -54,6 +54,14 @@ int main()
     setenv("SUMMIT_PAGE_SCRIPTS", "", 1);
     CHECK(!PageScriptEnabled("pip") && !PageScriptEnabled(""));
     unsetenv("SUMMIT_PAGE_SCRIPTS");
+    // The web process system call filter's log and deny-list modes (#486).
+    setenv("SUMMIT_SECCOMP", "log", 1);
+    GateEnvironment(true, false, environ, "/apps/Summit");
+    CHECK(!getenv("SUMMIT_SECCOMP") && IgnoredSwitches().size() == 1);
+    setenv("SUMMIT_SECCOMP", "deny-list", 1);
+    GateEnvironment(true, true, environ, "/apps/Summit");
+    CHECK(getenv("SUMMIT_SECCOMP") && !std::strcmp(getenv("SUMMIT_SECCOMP"), "deny-list"));
+    unsetenv("SUMMIT_SECCOMP");
     if (!failures) std::puts("TestingSwitches OK");
     return failures ? 1 : 0;
 }

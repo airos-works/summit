@@ -1772,7 +1772,11 @@ window, it terminates the web processes to stop a crash loop.
 
 ### Web process access
 
-What a web process gets (#486, `BubblewrapLauncher.cpp`):
+What a web process gets (#486, `BubblewrapLauncher.cpp`). This applies to
+every web process. Extension background pages, the Web Inspector's pages and
+remote workers have their own WebKit process pools, which are sandboxed as
+well (before 18 December 2026 an extension's background page could run
+outside it):
 
 - **System files**: only those it reads, found by tracing web processes on
   pages with video, WebGL, Web Audio and fonts: from `/etc` the dynamic
@@ -1798,16 +1802,35 @@ What a web process gets (#486, `BubblewrapLauncher.cpp`):
   bounded packets of PCM at 48 kHz (stereo float output, mono 16-bit
   input). This limits channel count and adds some buffering.
   Only the UI has the separate connection that enables microphone input.
-  Permission covers the web process while a grant is active. It does not
-  isolate frames sharing that process, or restrict a grant to one microphone.
+  A grant opens the microphone for the web process of the frame that asked
+  (WebKit keys the grant by that frame's process), and only while the grant
+  is active. Each tab gets its own web process, so no other tab can use the
+  grant. On 18 December 2026, four tabs, two of them on one site, ran in
+  four processes. The documents that can are those that
+  share the process: the tab's own frames, including cross-site iframes
+  until site isolation (#455), and pages it opened without
+  `Cross-Origin-Opener-Policy`. Narrowing it further inside one process
+  can't be enforced. The helper sees only the process. A compromised
+  renderer controls every document in its address space, so a per-frame
+  check would have to trust the renderer. The grant does not choose one
+  microphone either. The camera is different: it goes through the desktop's
+  camera portal, which asks for itself.
   Muting stops capture at the device. Stopping, leaving the page or losing
   the UI connection closes capture. A grant with no capture start expires
   in about 12 seconds. The helper also exits when the web process goes away.
   Run `python3 linux/tests/audio.py BUILD` in a disposable container with
   PulseAudio and Python GI to test with a virtual microphone and speaker.
-- **GPU access remains**. A page can start video at any time. The web
-  process still needs `/dev/nvidia-uvm` for NVDEC until decoding runs in
-  a separate GPU or media process (#475).
+- **GPU access remains**. Web processes still paint and composite with the
+  GPU, and decode video in GStreamer. Their GPU nodes can only go when
+  compositing and decoding move to the GPU process (#475). `/dev/nvidia-uvm`
+  is for CUDA and is used only by NVDEC. NVIDIA's GL and EGL and Mesa don't
+  open it, so a web process that never decodes video doesn't need it.
+  However, a web process starts before anyone knows whether its pages will
+  play video, and bubblewrap fixes its mounts at that point. A device added
+  later would mean relaunching the process, which reloads the page. The
+  framebuffer devices (`/dev/fb0`, `/dev/fb1`) that WPE gives web processes
+  for embedded displays are left out: Summit draws through Wayland and
+  DMA-BUF.
 - **GStreamer's registry** is written by the browser's own process (it
   updates it on a thread when the first sandboxed process starts; changed
   plug-ins are loaded in GStreamer's scanner helper, not in Summit), and web
@@ -1819,15 +1842,55 @@ What a web process gets (#486, `BubblewrapLauncher.cpp`):
   which Android's web processes share) is off in sandboxed web and GPU
   processes (`SUMMIT_SHADER_CACHE=0`). This keeps one web process from
   writing binaries for the other processes to load into their drivers.
-- **Seccomp** adds renderer rules to WebKit's filter. Web processes in a
-  private network namespace can open Unix and netlink sockets and Unix
-  socket pairs. WebRTC uses the network process. A remote inspector with
-  host networking keeps TCP. All web processes report `io_uring` unavailable
-  so libraries fall back to ordinary I/O. The filter also refuses
-  `userfaultfd`, `bpf`, `process_vm_readv`, `process_vm_writev`,
-  `open_by_handle_at`, `fanotify_init` and `pidfd_getfd`. This remains a
-  deny-list. Run `linux/tests/WebProcessFilter.sh /path/to/patched/WebKit`
-  in the Linux build image to check the socket rules.
+- **Seccomp**: web and GPU processes run under two filters. The first is
+  an allow-list (`summitRendererSyscalls` in `BubblewrapLauncher.cpp`) of
+  about 200 system calls by name, so each architecture gets its own
+  numbers. Names an architecture lacks are skipped; arm64 has no legacy
+  `open`, `stat` or `poll`, only the `*at` and `p*` calls. Any other call
+  fails with `ENOSYS`, which libraries treat like an older kernel.
+  WebKit's deny-list still applies on top, and the kernel takes the
+  stricter answer, so its argument checks remain: no `CLONE_NEWUSER`,
+  no terminal input injection, and `clone3` unavailable, so glibc uses
+  `clone`. Web processes in a private network namespace can open Unix
+  and netlink sockets and Unix socket pairs. WebRTC uses the network
+  process. A remote inspector with host networking keeps TCP.
+  `io_uring` is reported unavailable. `userfaultfd`, `bpf`,
+  `process_vm_readv`, `process_vm_writev`, `open_by_handle_at`,
+  `fanotify_init` and `pidfd_getfd` are refused. Two filters need
+  bubblewrap 0.5 (`--add-seccomp-fd`). With an older bubblewrap, Summit
+  warns and uses the deny-list alone. `WEBKIT_ENABLE_DEBUG_PERMISSIONS_IN_SANDBOX=1`
+  also turns the allow-list off.
+  - **Testing switches** (`--testing` in an install):
+    `SUMMIT_SECCOMP=log` allows unexpected calls and has the kernel log
+    them. They appear in `journalctl -k` as `type=1326` with `comm`,
+    `exe` and `syscall=` (the number for `arch=`).
+    `SUMMIT_SECCOMP=deny-list` keeps only WebKit's filter.
+  - **Gathering the list**: run Summit under `strace -f` as root, with the
+    user set with `-u` so the setuid bubblewrap keeps working. Then keep the
+    calls made after `execve` of `WPEWebProcess` or `WPEGPUProcess` and by
+    their children. On 17 December 2026 the workload covered video
+    (H.264, VP9 and VP9 profile 3 with libav and vpx, MSE), NVDEC H.264,
+    HEVC and VP9 on a Tesla P4, WebGL 1 and 2 in and out of the GPU
+    process and in a worker, a canvas stream, Web Audio, the microphone,
+    WebRTC, WebCodecs, web fonts, WebAssembly, workers, a service
+    worker, storage, Web Crypto, image codecs, extensions (MV2, MV3,
+    blocking webRequest), the inspector, screenshots, and busy sites
+    (Wikipedia, YouTube, GitHub, Google Maps, BBC, WebGL Aquarium). It ran
+    in GNOME and KDE containers with software rendering and with the P4,
+    and in an emulated Debian 13 arm64 VM. The only calls outside the
+    list were `clone3` (left out on purpose) and, in log mode, `mlock`
+    from GStreamer's demuxer and `gst-plugin-scanner`. `mlock` was then
+    added. The scanner is the one program a web process starts, when
+    GStreamer's registry is out of date.
+  - **Checked on 18 December 2026** with the engine built from this
+    tree: the same workload in the default (`ENOSYS`) mode and in log mode
+    in GNOME and KDE, with and without network, and with NVDEC and the GPU
+    process on the P4. Every web and GPU process had two filters
+    (`Seccomp_filters: 2` in `/proc/PID/status`) and the kernel logged no
+    unexpected call. A bubblewrap that reports 0.4 gave the deny-list
+    alone with the warning, and `SUMMIT_SECCOMP=deny-list` gave one filter.
+  - Run `linux/tests/WebProcessFilter.sh /path/to/patched/WebKit` in the
+    Linux build image to check both filters together.
 
 `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` (all sandboxing off) and
 `SUMMIT_NETWORK_SANDBOX=0` (the network process unconfined) are ignored by
