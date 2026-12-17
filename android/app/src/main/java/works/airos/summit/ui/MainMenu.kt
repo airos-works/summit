@@ -173,7 +173,7 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
     MenuSwitchRow(SummitIcons.Desktop, "Desktop Site", tab.desktopSite) {
       tab.desktopSite = !tab.desktopSite
       browser.applySettings(tab)
-      tab.page?.reload()
+      browser.reloadForLayout(tab)
       onDismiss()
     }
     val extra = buildList<Triple<ImageVector, String, () -> Unit>> {

@@ -80,6 +80,13 @@ class Browser private constructor(private val appContext: Context) {
     private const val SESSION_SAVE_DELAY_MS = 3000L
     /** How long the page must have stopped scrolling before a selection's handles come back. */
     private const val TEXT_SELECTION_SETTLE_MS = 150L
+    /** Browser.reloadForLayout: true once the page is on its way to replace itself. */
+    private const val RELOAD_FOR_LAYOUT = """(() => {
+      const href = location.href;
+      const go = () => location.replace(href);
+      fetch(href, { cache: 'reload', credentials: 'include' }).then(go, go);
+      return true;
+    })()"""
     /** The token of fullscreenOrientation's pending checks. */
     private val FULLSCREEN_ORIENTATION = Any()
     /** The shape of the fullscreen element's video: "landscape", "portrait" or "none" (not known yet, or no video). */
@@ -278,6 +285,25 @@ class Browser private constructor(private val appContext: Context) {
     view = null
     host = null
     fullscreen = false
+  }
+
+  /**
+   * Loads the tab's page again for another layout (Desktop Site). A reload would give the new layout the old one's
+   * zoom and scroll (the mobile page shrunk into a third of the screen at the desktop page's scale), and loading the
+   * address again would add a history entry, so the page replaces itself, as a link with location.replace. The cached
+   * document is fetched again first, with the new user agent: sites that send one address both layouts do not say
+   * their pages vary with it, and the cached page of the other layout came back. An address with a fragment would only
+   * scroll, so that one is reloaded.
+   */
+  fun reloadForLayout(tab: Tab) {
+    val page = tab.page ?: return
+    if (tab.url.isEmpty() || '#' in tab.url) {
+      page.reload()
+      return
+    }
+    page.evaluateJavascriptInWorld(TextSelection.WORLD, RELOAD_FOR_LAYOUT) { result ->
+      if (result != "true" && !page.isDestroyed) page.reload()
+    }
   }
 
   fun exitFullscreen() {
