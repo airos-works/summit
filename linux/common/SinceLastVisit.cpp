@@ -135,7 +135,16 @@ gboolean SinceLastVisit::message(WebKitUserContentManager* manager, JSCValue* va
         g_object_unref(result);
         return TRUE;
     }
+    // Owns one reference to each; never copied (a copy would release
+    // them twice).
     struct Pending {
+        Pending(WebKitScriptMessageReply* reply, JSCValue* value)
+            : reply(reply)
+            , value(value)
+        {
+        }
+        Pending(const Pending&) = delete;
+        Pending& operator=(const Pending&) = delete;
         WebKitScriptMessageReply* reply;
         JSCValue* value;
         ~Pending()
@@ -144,7 +153,7 @@ gboolean SinceLastVisit::message(WebKitUserContentManager* manager, JSCValue* va
             g_object_unref(value);
         }
     };
-    auto pending = std::make_shared<Pending>(Pending { webkit_script_message_reply_ref(reply), JSC_VALUE(g_object_ref(value)) });
+    auto pending = std::make_shared<Pending>(webkit_script_message_reply_ref(reply), JSC_VALUE(g_object_ref(value)));
     const auto preferences = self->fBrowser.profile().sinceLastVisit;
     // The reply is let go on the main thread: moved along, never copied.
     self->post([self, pending = std::move(pending), preferences, page = std::string(uri), message = std::string(text),
