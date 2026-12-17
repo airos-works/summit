@@ -106,7 +106,8 @@ private enum class Panel { Page, Tabs, Library, Settings, Extensions, SignIns }
  * Summit's window. Phones get the address field at the top and the toolbar
  * at the bottom, in reach of a thumb (as on air/OS Mobile); tablets and
  * unfolded foldables (600 dp and wider) get one toolbar and a row of tabs at
- * the top, like the desktop.
+ * the top, like the desktop; a phone on its side (wide but under 480 dp high)
+ * gets the one toolbar without the row of tabs.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -178,6 +179,9 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
       BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
+        // A phone on its side is wide but short (compact height, under 480 dp): the row of tabs would take a fifth
+        // of it besides the toolbar, so it has the toolbar's tabs button only, as Chrome there.
+        val tabStrip = wide && maxHeight >= 480.dp
         // Settings detaches the page's SurfaceView. Reattach it at its previous size
         // before resizing it, so WPE updates the buffers as well as the page layout.
         var verticalTabs by remember { mutableStateOf(SummitCore.flag("verticalTabs")) }
@@ -241,7 +245,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                         librarySection = 0
                         panel = Panel.Library
                       }, onMenu = { menuOpen = true })
-                    if (wide && !vertical) TabStrip(browser)
+                    if (tabStrip && !vertical) TabStrip(browser)
                     Progress(tab)
                     if (tab != null && !editing && browser.pickingElement !== tab) TranslationBar(browser, tab)
                   }
