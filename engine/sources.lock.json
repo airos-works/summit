@@ -11,7 +11,7 @@
   },
   "patch": {
     "path": "engine/patches/0001-haiku-port.patch",
-    "sha256": "ca18bf380197623132d61ac5b5920203e2a14fa7df3b246ce5ad23e2d4e65a20",
+    "sha256": "abe61fe255b945386a305bbc643bd2932ef3333143e24a820e41c2b6b301f313",
     "backports": {
       "31b710a896c2af288dc6dc41538346bc9e282ebd": {
         "Source/WebCore/Modules/webaudio/AsyncAudioDecoder.cpp": "cff77943732ce2077ca932fd9261930124508160097dbe50c4e9cc71ec3b298d",

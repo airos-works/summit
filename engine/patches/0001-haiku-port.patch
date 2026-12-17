@@ -237179,10 +237179,10 @@ index 0000000000000000000000000000000000000000..8e3594f13706deab22502e0d02692457
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4c29e58e8838d480b04ced2cacca57d5e36ebee2
+index 0000000000000000000000000000000000000000..f86705df809dfecee57ec59b18ecc5f095d850fe
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,313 @@
 +/*
 + *  Copyright (C) 2019 Haiku, Inc.
 + *
@@ -237230,6 +237230,11 @@ index 0000000000000000000000000000000000000000..4c29e58e8838d480b04ced2cacca57d5
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/text/CString.h>
++#if USE(SUMMIT)
++#include <dirent.h>
++#include <fcntl.h>
++#include <fontconfig/fontconfig.h>
++#endif
 +
 +using namespace WebCore;
 +
@@ -237383,6 +237388,37 @@ index 0000000000000000000000000000000000000000..4c29e58e8838d480b04ced2cacca57d5
 +        Thread::create("WebKit helper cleanup"_s, [] {
 +            removeAbandonedHelpers();
 +        })->detach();
++#if USE(SUMMIT)
++        // Web processes that run as Summit's unprivileged account (summit#522)
++        // cannot write Fontconfig's caches: each one would scan every font
++        // folder without a current cache it can read (130 ms more per web
++        // process in a VM). This process brings them up to date. Summit
++        // makes its files private (umask 077), and so were the caches its
++        // web processes wrote before: the account may read font caches.
++        if (getenv("SUMMIT_REQUIRE_WEB_USER")) {
++            Thread::create("WebKit font caches"_s, [] {
++                auto* configuration = FcInitLoadConfigAndFonts();
++                if (!configuration)
++                    return;
++                if (auto* directories = FcConfigGetCacheDirs(configuration)) {
++                    while (auto* directory = FcStrListNext(directories)) {
++                        DIR* folder = opendir(reinterpret_cast<const char*>(directory));
++                        if (!folder)
++                            continue;
++                        while (auto* entry = readdir(folder)) {
++                            struct stat info;
++                            if (strstr(entry->d_name, ".cache-") && !fstatat(dirfd(folder), entry->d_name, &info, AT_SYMLINK_NOFOLLOW)
++                                && S_ISREG(info.st_mode) && info.st_uid == geteuid() && (info.st_mode & 0044) != 0044)
++                                fchmodat(dirfd(folder), entry->d_name, (info.st_mode & 0600) | 0044, 0);
++                        }
++                        closedir(folder);
++                    }
++                    FcStrListDone(directories);
++                }
++                FcConfigDestroy(configuration);
++            })->detach();
++        }
++#endif
 +    });
 +    String executable;
 +    switch (m_launchOptions.processType) {
@@ -317696,10 +317732,10 @@ index 0000000000000000000000000000000000000000..b66956bc22c0a65b839bae34604f58c6
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4c16d26530dbd4ce0ccc2b882cb3f6945a9e4f1
+index 0000000000000000000000000000000000000000..1bd29a40ada5abd264b4290f3ef1cfe50c22f493
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,220 @@
 +/*
 + * Copyright 2014,2019 Haiku, Inc.
 + *
@@ -317742,6 +317778,13 @@ index 0000000000000000000000000000000000000000..a4c16d26530dbd4ce0ccc2b882cb3f69
 +#include <cstring>
 +#include <image.h>
 +#include <netdb.h>
++#if USE(SUMMIT)
++#include <OS.h>
++#include <cerrno>
++#include <grp.h>
++#include <pwd.h>
++#include <unistd.h>
++#endif
 +
 +#if USE(SKIA)
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
@@ -317767,11 +317810,86 @@ index 0000000000000000000000000000000000000000..a4c16d26530dbd4ce0ccc2b882cb3f69
 +namespace WebKit {
 +using namespace WebCore;
 +
++#if USE(SUMMIT)
++// summit#522: on air/OS the Summit package declares an unprivileged account,
++// and the browser asks for it with the profile folder it keeps private
++// (SUMMIT_REQUIRE_WEB_USER). Other programs on this engine and Summit on
++// stock Haiku leave the variable unset: their web processes keep the
++// browser's user. Asked for, it is all or nothing: a web process that cannot
++// become that account, or can still enter the profile, never runs a page.
++static bool enterWebAccount()
++{
++    const char* profile = std::getenv("SUMMIT_REQUIRE_WEB_USER");
++    if (!profile)
++        return true;
++    // At first boot the desktop can be up a little before package_daemon
++    // has made the package's accounts.
++    auto* account = getpwnam("summitweb");
++    for (unsigned retry = 0; !account && retry < 50; ++retry) {
++        snooze(100000);
++        account = getpwnam("summitweb");
++    }
++    if (!account)
++        return false;
++    const uid_t uid = account->pw_uid;
++    const gid_t gid = account->pw_gid;
++    auto* group = getgrnam("summitweb");
++    if (!uid || !gid || !group || group->gr_gid != gid)
++        return false;
++    if (setgroups(0, nullptr) || setgid(gid) || setuid(uid))
++        return false;
++    // Real, effective and saved IDs, and no supplementary group (Haiku
++    // reports the effective group as the only one after setgroups(0)).
++    uid_t realUser, effectiveUser, savedUser;
++    gid_t realGroup, effectiveGroup, savedGroup, onlyGroup;
++    if (getresuid(&realUser, &effectiveUser, &savedUser) || getresgid(&realGroup, &effectiveGroup, &savedGroup)
++        || realUser != uid || effectiveUser != uid || savedUser != uid
++        || realGroup != gid || effectiveGroup != gid || savedGroup != gid
++        || getgroups(1, &onlyGroup) != 1 || onlyGroup != gid)
++        return false;
++    // Modes alone are not enough: air/OS images before the write_overlay
++    // fix showed private modes on live media and allowed the access. The
++    // file system has to refuse it.
++    if (!access(profile, X_OK) || (errno != EACCES && errno != EPERM))
++        return false;
++    // Mesa's shader cache: the account's own folder, which the browser made
++    // (its own cache, which root processes load, is out of reach). Without
++    // one Mesa keeps none, and every web process compiled its shaders again.
++    if (const char* cache = std::getenv("SUMMIT_WEB_CACHE"))
++        setenv("MESA_SHADER_CACHE_DIR", cache, 1);
++    return true;
++}
++#endif
++
 +class WebProcessMainHaiku final : public AuxiliaryProcessMainBase<WebProcess> {
 +public:
 +    bool platformInitialize() override
 +    {
 +        SUMMIT_STARTUP_TRACE("web process main");
++        // The app_server picks a desktop by the user of the team that
++        // connects: the application connects before the process changes
++        // users, which it does before anything else (summit#522).
++        // The one-argument constructor exits with status zero on failure,
++        // preventing the auxiliary process entry point from reporting it.
++        status_t status;
++        m_application = std::make_unique<BApplication>("application/x-vnd.haiku-webkit.webprocess", &status);
++        if (status != B_OK) {
++            std::fprintf(stderr, "WebProcess: cannot initialize native application: %s (%ld)\n", std::strerror(status), static_cast<long>(status));
++            return false;
++        }
++        // The web process never uses the system clipboard: Pasteboard asks
++        // the UI process (WebPasteboardProxyHaiku.cpp, summit#453). Without
++        // the BClipboard BApplication made, nothing in this process can
++        // reach the clipboard by mistake.
++        delete be_clipboard;
++        be_clipboard = nullptr;
++#if USE(SUMMIT)
++        if (!enterWebAccount()) {
++            std::fputs("Summit: the web process could not switch to the summitweb account; check the air/OS version and the Summit installation\n", stderr);
++            return false;
++        }
++#endif
++
 +        // Scripts, style and layout run on this thread.
 +        PerformanceCoresHaiku::prefer();
 +        // The media loaders of this process fetch with libcurl, whose
@@ -317801,21 +317919,6 @@ index 0000000000000000000000000000000000000000..a4c16d26530dbd4ce0ccc2b882cb3f69
 +        // thread, which are WebGL's; summit#139). Mesa without it ignores the
 +        // variable; one set in the environment wins (=false turns it off).
 +        setenv("mesa_glthread", "main", 0);
-+
-+        // The one-argument constructor exits with status zero on failure,
-+        // preventing the auxiliary process entry point from reporting it.
-+        status_t status;
-+        m_application = std::make_unique<BApplication>("application/x-vnd.haiku-webkit.webprocess", &status);
-+        if (status != B_OK) {
-+            std::fprintf(stderr, "WebProcess: cannot initialize native application: %s (%ld)\n", std::strerror(status), static_cast<long>(status));
-+            return false;
-+        }
-+        // The web process never uses the system clipboard: Pasteboard asks
-+        // the UI process (WebPasteboardProxyHaiku.cpp, summit#453). Without
-+        // the BClipboard BApplication made, nothing in this process can
-+        // reach the clipboard by mistake.
-+        delete be_clipboard;
-+        be_clipboard = nullptr;
 +        return true;
 +    }
 +
