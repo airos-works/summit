@@ -236264,10 +236264,17 @@ index ad27a3a825c89c5ad26127b06563360ec1348ef1..63bc6247ca6ecf227d4c933012d21531
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a414d922e 100644
+index 78fc83c2919e8cc91376e39d7581a91414e63d27..4f5ab0b4812df99edff6fbe95e65898a8eb1d258 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-@@ -43,6 +43,25 @@
+@@ -37,12 +37,32 @@
+ #include <wtf/glib/GUniquePtr.h>
+ #include <wtf/glib/Sandbox.h>
+ #include <wtf/text/MakeString.h>
++#include <wtf/text/StringToIntegerConversion.h>
+ #include <wtf/text/UTF8CStringView.h>
+ 
+ #if PLATFORM(GTK)
  #include "Display.h"
  #endif
  
@@ -236293,7 +236300,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  #if !defined(MFD_ALLOW_SEALING) && HAVE(LINUX_MEMFD_H)
  #include <linux/memfd.h>
  #endif
-@@ -279,6 +298,171 @@ static void bindWayland(Vector<UTF8CString>& args)
+@@ -279,6 +299,171 @@ static void bindWayland(Vector<UTF8CString>& args)
  }
  #endif
  
@@ -236465,7 +236472,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  static void bindPulse(Vector<UTF8CString>& args)
  {
      // FIXME: The server can be defined in config files we'd have to parse.
-@@ -327,6 +511,7 @@ static void bindSndio(Vector<UTF8CString>& args)
+@@ -327,6 +512,7 @@ static void bindSndio(Vector<UTF8CString>& args)
      GUniquePtr<char> sndioHomeDir(g_build_filename(homeDir, ".sndio", nullptr));
      bindIfExists(args, sndioHomeDir.get(), BindFlags::ReadWrite);
  }
@@ -236473,7 +236480,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  
  static void bindFonts(Vector<UTF8CString>& args)
  {
-@@ -411,6 +596,26 @@ static const char* environmentVariableValue(const char* name, const char* defaul
+@@ -411,6 +597,26 @@ static const char* environmentVariableValue(const char* name, const char* defaul
      return value ? value : defaultValue;
  }
  
@@ -236500,7 +236507,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  static void bindGStreamerData(Vector<UTF8CString>& args)
  {
      if (!bindPathVar(args, "GST_PLUGIN_PATH_1_0"))
-@@ -419,12 +624,26 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
+@@ -419,12 +625,26 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
      if (!bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH_1_0"))
          bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH");
  
@@ -236527,7 +236534,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  
      bindPathVar(args, "GST_PRESET_PATH");
  
-@@ -461,7 +680,7 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
+@@ -461,7 +681,7 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
      args.appendList({ "--dev-bind-try"_s, "/dev/udmabuf"_s, "/dev/udmabuf"_s });
  }
  
@@ -236536,10 +236543,11 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  {
      args.appendList({
          "--dev-bind-try"_s, "/dev/dri"_s, "/dev/dri"_s,
-@@ -478,13 +697,111 @@ static void bindOpenGL(Vector<UTF8CString>& args)
+@@ -478,13 +698,113 @@ static void bindOpenGL(Vector<UTF8CString>& args)
          "--dev-bind-try"_s, "/dev/ion"_s, "/dev/ion"_s,
          // WSL2 (Mesa d3d12)
          "--dev-bind-try"_s, "/dev/dxg"_s, "/dev/dxg"_s,
+-#if PLATFORM(WPE)
 +    });
 +    if (webGLOnly)
 +        return;
@@ -236547,7 +236555,9 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
 +    // CUDA, which GStreamer's NVDEC decoders run on, needs unified memory.
 +    args.appendList<UTF8CString>({ "--dev-bind-try"_s, "/dev/nvidia-uvm"_s, "/dev/nvidia-uvm"_s });
 +#endif
- #if PLATFORM(WPE)
++#if PLATFORM(WPE) && !USE(SUMMIT)
++    // Summit's web processes draw through Wayland and DMA-BUF, never the
++    // framebuffer console, whose contents they could otherwise read (#486).
 +    args.appendList<UTF8CString>({
          "--dev-bind-try"_s, "/dev/fb0"_s, "/dev/fb0"_s,
          "--dev-bind-try"_s, "/dev/fb1"_s, "/dev/fb1"_s,
@@ -236601,8 +236611,8 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
 +    UNUSED_PARAM(node);
 +    return false;
 +#endif
-+}
-+
+ }
+ 
 +// Web processes need V4L2 only for hardware decoders and encoders (#486):
 +// cameras reach them through the camera portal (PipeWireCaptureDeviceManager)
 +// and screens through the screencast portal, so capture nodes (cameras,
@@ -236642,14 +236652,14 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
 +        args.appendList<UTF8CString>({ "--dev-bind-try"_s, nodePath, nodePath });
 +    }
 +    return devices;
- }
++}
 +#endif
- 
++
 +#if !USE(SUMMIT)
  static void bindV4l(Vector<UTF8CString>& args)
  {
      args.appendList({
-@@ -510,6 +827,7 @@ static void bindV4l(Vector<UTF8CString>& args)
+@@ -510,6 +830,7 @@ static void bindV4l(Vector<UTF8CString>& args)
          });
      }
  }
@@ -236657,7 +236667,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  
  static bool enableDebugPermissions()
  {
-@@ -545,7 +863,41 @@ static const char* seccompStrerror(int negativeErrno)
+@@ -545,7 +866,153 @@ static const char* seccompStrerror(int negativeErrno)
      return g_strerror(-negativeErrno);
  }
  
@@ -236692,6 +236702,118 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
 +    check(seccomp_rule_add(filter, SCMP_ACT_ERRNO(EAFNOSUPPORT), SCMP_SYS(socketpair), 1, SCMP_A0(SCMP_CMP_NE, AF_UNIX, 0)));
 +}
 +
++// The system calls web and GPU processes may make at all (#486): a second
++// filter, by name so that each architecture gets its own numbers (a name the
++// architecture or this libseccomp doesn't know is left out). The deny-list
++// filter above still applies on top: the kernel takes the stricter answer of
++// the two, so its argument checks (clone flags, socket families, terminal
++// ioctls) keep working. Gathered with strace -f over video (software, VA-API
++// path, NVDEC), WebGL in and out of the GPU process, Web Audio, WebRTC,
++// WebCodecs, fonts, storage, workers, WebAssembly, extensions, the inspector
++// and busy sites, in GNOME and KDE, plus what glibc's loader, threads and
++// signal handling need; docs/linux.md says how to repeat it.
++static constexpr const char* summitRendererSyscalls[] = {
++    // Memory.
++    "brk", "mmap", "munmap", "mremap", "mprotect", "madvise", "mincore", "msync", "membarrier", "memfd_create", "mseal",
++    "mlock", "mlock2", "munlock",
++    // Files and descriptors (only what the sandbox's mounts let them reach).
++    "read", "write", "readv", "writev", "pread64", "pwrite64", "preadv", "pwritev", "preadv2", "pwritev2", "lseek",
++    "close", "close_range", "dup", "dup2", "dup3", "fcntl", "flock", "fsync", "fdatasync", "ftruncate", "truncate",
++    "fallocate", "fadvise64", "readahead", "sendfile", "open", "openat", "stat", "fstat", "lstat", "newfstatat", "statx",
++    "statfs", "fstatfs", "access", "faccessat", "faccessat2", "readlink", "readlinkat", "getdents", "getdents64",
++    "getcwd", "chdir", "fchdir", "mkdir", "mkdirat", "rmdir", "unlink", "unlinkat", "rename", "renameat", "renameat2",
++    "link", "linkat", "symlink", "symlinkat", "chmod", "fchmod", "fchmodat", "fchmodat2", "utime", "utimes",
++    "utimensat", "futimesat", "umask", "getxattr", "lgetxattr", "fgetxattr", "listxattr", "llistxattr", "flistxattr",
++    "inotify_init", "inotify_init1", "inotify_add_watch", "inotify_rm_watch",
++    // Waiting and events.
++    "poll", "ppoll", "select", "pselect6", "epoll_create", "epoll_create1", "epoll_ctl", "epoll_wait", "epoll_pwait",
++    "epoll_pwait2", "eventfd", "eventfd2", "pipe", "pipe2", "timerfd_create", "timerfd_settime", "timerfd_gettime",
++    "signalfd", "signalfd4", "futex",
++    // Sockets (families: the deny-list filter).
++    "socket", "socketpair", "bind", "connect", "listen", "accept", "accept4", "getsockname", "getpeername",
++    "getsockopt", "setsockopt", "shutdown", "sendto", "recvfrom", "sendmsg", "recvmsg", "sendmmsg", "recvmmsg",
++    // Threads, processes and signals (clone flags: the deny-list filter;
++    // clone3 stays ENOSYS there, so glibc uses clone).
++    "clone", "execve", "exit", "exit_group", "wait4", "waitid", "set_tid_address", "set_robust_list", "rseq",
++    "arch_prctl", "prctl", "prlimit64", "getrlimit", "setrlimit", "getrusage", "times", "sysinfo", "uname", "getpid",
++    "getppid", "gettid", "getuid", "geteuid", "getgid", "getegid", "getresuid", "getresgid", "getgroups", "getpgrp",
++    "getpgid", "getsid", "capget", "kill", "tgkill", "tkill", "pidfd_open", "pidfd_send_signal", "rt_sigaction",
++    "rt_sigprocmask", "rt_sigreturn", "rt_sigsuspend", "rt_sigtimedwait", "rt_sigpending", "rt_sigqueueinfo",
++    "rt_tgsigqueueinfo", "sigaltstack", "restart_syscall", "pause",
++    // Scheduling and time.
++    "sched_yield", "sched_getaffinity", "sched_setaffinity", "sched_getparam", "sched_setparam", "sched_getscheduler",
++    "sched_setscheduler", "sched_getattr", "sched_setattr", "sched_get_priority_max", "sched_get_priority_min",
++    "sched_rr_get_interval", "getpriority", "setpriority", "getcpu", "nanosleep", "clock_nanosleep", "clock_gettime",
++    "clock_getres", "gettimeofday", "time", "timer_create", "timer_settime", "timer_gettime", "timer_getoverrun",
++    "timer_delete", "getitimer", "setitimer", "alarm",
++    // Devices (terminal ioctls: the deny-list filter), randomness.
++    "ioctl", "getrandom",
++};
++
++enum class SummitSyscallFilter : uint8_t { AllowList, AllowListLogging, DenyListOnly };
++
++// SUMMIT_SECCOMP=log (a testing switch) allows unexpected calls and has
++// the kernel log them (audit type 1326: journalctl -k); =deny-list keeps only
++// the deny-list. Otherwise unexpected calls fail with ENOSYS, which libraries
++// take for an older kernel.
++static SummitSyscallFilter summitSyscallFilter()
++{
++    static const SummitSyscallFilter mode = [] {
++        if (enableDebugPermissions())
++            return SummitSyscallFilter::DenyListOnly;
++        const char* value = g_getenv("SUMMIT_SECCOMP");
++        if (!g_strcmp0(value, "deny-list"))
++            return SummitSyscallFilter::DenyListOnly;
++        // bubblewrap 0.5 (2021) added --add-seccomp-fd, which two filters need.
++        const char* argv[] = { bubblewrapExecutable().legacyCStringPointer(), "--version", nullptr };
++        GUniqueOutPtr<char> output;
++        int status = 0;
++        String version;
++        if (g_spawn_sync(nullptr, const_cast<char**>(argv), nullptr, G_SPAWN_STDERR_TO_DEV_NULL, nullptr, nullptr, &output.outPtr(), nullptr, &status, nullptr) && output)
++            version = String::fromUTF8(output.get());
++        auto numbers = version.startsWith("bubblewrap "_s) ? version.substring(11).split('.') : Vector<String> { };
++        auto major = numbers.size() >= 2 ? parseInteger<unsigned>(numbers[0]) : std::nullopt;
++        auto minor = numbers.size() >= 2 ? parseInteger<unsigned>(numbers[1]) : std::nullopt;
++        if (!major || !minor || (!*major && *minor < 5)) {
++            g_warning("Summit: bubblewrap is older than 0.5: web processes get the system call deny-list only");
++            return SummitSyscallFilter::DenyListOnly;
++        }
++        return !g_strcmp0(value, "log") ? SummitSyscallFilter::AllowListLogging : SummitSyscallFilter::AllowList;
++    }();
++    return mode;
++}
++
++static int exportSeccompFilter(scmp_filter_ctx filter)
++{
++    int fd = memfd_create("seccomp-bpf", 0);
++    if (fd == -1)
++        g_error("Failed to create memfd: %s", g_strerror(errno));
++    if (int r = seccomp_export_bpf(filter, fd))
++        g_error("Failed to export seccomp bpf: %s", seccompStrerror(r));
++    if (lseek(fd, 0, SEEK_SET) < 0)
++        g_error("lseek failed: %s", g_strerror(errno));
++    seccomp_release(filter);
++    return fd;
++}
++
++static int setupSummitAllowList(bool logUnexpected)
++{
++    scmp_filter_ctx filter = seccomp_init(logUnexpected ? SCMP_ACT_LOG : SCMP_ACT_ERRNO(ENOSYS));
++    if (!filter)
++        g_error("Failed to init seccomp");
++    // A binary search over the calls; libseccomp before 2.5 keeps a linear one.
++    seccomp_attr_set(filter, SCMP_FLTATR_CTL_OPTIMIZE, 2);
++    for (const char* name : summitRendererSyscalls) {
++        int call = seccomp_syscall_resolve_name(name);
++        if (call == __NR_SCMP_ERROR)
++            continue;
++        int r = seccomp_rule_add(filter, SCMP_ACT_ALLOW, call, 0);
++        if (r < 0 && r != -EFAULT)
++            g_error("Failed to allow syscall %s: %s", name, seccompStrerror(r));
++    }
++    return exportSeccompFilter(filter);
++}
++
 +static int setupSeccomp(bool webOrGPUProcess, bool localOnly)
 +#else
  static int setupSeccomp()
@@ -236699,7 +236821,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  {
      // NOTE: This is shared code (flatpak-run.c - LGPLv2.1+)
      // There are today a number of different Linux container
-@@ -670,6 +1022,11 @@ static int setupSeccomp()
+@@ -670,6 +1137,11 @@ static int setupSeccomp()
      if (!seccomp)
          g_error("Failed to init seccomp");
  
@@ -236711,7 +236833,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
      for (auto& rule : syscallBlockList) {
          int r;
          if (rule.arg)
-@@ -717,6 +1074,10 @@ static int setupSeccomp()
+@@ -717,6 +1189,10 @@ static int setupSeccomp()
  
  static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vector<char*>& argv)
  {
@@ -236722,7 +236844,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
      // gdbserver requires network access for remote debugging.
      if (enableDebugPermissions() && endsWith(UTF8CStringView::unsafeFromUTF8(argv[0]).span(), "gdbserver"_s))
          return false;
-@@ -740,6 +1101,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
+@@ -740,6 +1216,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
      }
  #endif
  
@@ -236735,7 +236857,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
      // Otherwise, only the network process should have network access. If we are the network
      // process, then we are not sandboxed and have already bailed out before this point.
      return true;
-@@ -766,6 +1133,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+@@ -766,6 +1248,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
      return std::nullopt;
  }
  
@@ -236907,7 +237029,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
  {
      for (const auto& pathAndPermission : paths) {
-@@ -780,19 +1312,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -780,19 +1427,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  {
      ASSERT(launcher);
  
@@ -236948,7 +237070,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
          "--dev"_s, "/dev"_s,
          "--proc"_s, "/proc"_s,
          "--tmpfs"_s, "/tmp"_s,
-@@ -801,22 +1354,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -801,22 +1469,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--setenv"_s, "XDG_RUNTIME_DIR"_s, runDir,
          "--symlink"_s, "../run"_s, "/var/run"_s,
          "--symlink"_s, "../tmp"_s, "/var/tmp"_s,
@@ -236981,7 +237103,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  #if defined(WEBKIT_SWIFT_STDLIB_LIBRARY_PATH)
          "--ro-bind-try"_s, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH }, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH },
  #endif
-@@ -830,9 +1393,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -830,9 +1508,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--ro-bind-try"_s, "/usr/local/lib32"_s, "/usr/local/lib32"_s,
  #endif
  
@@ -237023,7 +237145,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
      if (enableDebugPermissions()) {
          auto rrOutputDir = makeUTF8CString(FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s));
  
-@@ -852,7 +1447,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -852,7 +1562,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  
      if (launchOptions.processType == ProcessLauncher::ProcessType::DBusProxy) {
          sandboxArgs.appendList<UTF8CString>({
@@ -237035,7 +237157,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
              "--bind"_s, sandboxedUserRuntimeDirectory(), sandboxedUserRuntimeDirectory(),
          });
  
-@@ -872,6 +1471,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -872,6 +1586,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
                  "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
              });
          }
@@ -237050,7 +237172,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  #endif
      }
  
-@@ -898,7 +1505,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -898,7 +1620,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      // The easiest method is for us to pretend to be a flatpak and if that
      // fails just blocking portals entirely as it just becomes a sandbox escape.
      GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
@@ -237064,7 +237186,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
      if (flatpakInfoFd != -1) {
          g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
          sandboxArgs.appendList<UTF8CString>({
-@@ -933,15 +1546,21 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -933,15 +1661,21 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          }
  
          bindDBusSession(sandboxArgs, dbusProxy, flatpakInfoFd != -1);
@@ -237086,7 +237208,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
  
  #if USE(ATSPI)
          auto accessibilityBusAddress = launchOptions.extraInitializationData.get("accessibilityBusAddress"_s);
-@@ -958,6 +1577,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -958,6 +1692,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc"_s);
@@ -237114,19 +237236,33 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..5769d1384ce3e4093c80094a8caaf43a
      }
  
  #if ENABLE(DEVELOPER_MODE)
-@@ -975,7 +1615,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -975,15 +1730,37 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      }
  #endif
  
 +#if USE(SUMMIT)
 +    int seccompFd = setupSeccomp(webOrGPUProcess, shouldUnshareNetwork(launchOptions.processType, argv));
++    // The allow-list first, the deny-list last: when both refuse a call the
++    // last one loaded answers, so the deny-list's error numbers stay.
++    if (webOrGPUProcess && summitSyscallFilter() != SummitSyscallFilter::DenyListOnly) {
++        int allowFd = setupSummitAllowList(summitSyscallFilter() == SummitSyscallFilter::AllowListLogging);
++        g_subprocess_launcher_take_fd(launcher, allowFd, allowFd);
++        g_subprocess_launcher_take_fd(launcher, seccompFd, seccompFd);
++        sandboxArgs.appendList<UTF8CString>({
++            "--add-seccomp-fd"_s, makeUTF8CString(String::number(allowFd)),
++            "--add-seccomp-fd"_s, makeUTF8CString(String::number(seccompFd)),
++        });
++    } else {
++        g_subprocess_launcher_take_fd(launcher, seccompFd, seccompFd);
++        sandboxArgs.appendList<UTF8CString>({ "--seccomp"_s, makeUTF8CString(String::number(seccompFd)) });
++    }
 +#else
      int seccompFd = setupSeccomp();
-+#endif
      g_subprocess_launcher_take_fd(launcher, seccompFd, seccompFd);
      sandboxArgs.appendList<UTF8CString>({ "--seccomp"_s, makeUTF8CString(String::number(seccompFd)) });
++#endif
  
-@@ -983,7 +1627,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+     int bwrapFd = argumentsToFileDescriptor(sandboxArgs, "bwrap");
      g_subprocess_launcher_take_fd(launcher, bwrapFd, bwrapFd);
  
      Vector<UTF8CString> bwrapArgs = {
@@ -247812,7 +247948,7 @@ index b39088824921493a661fa6c644e32322eaa7ef2c..559317c712f2b651c6768a195f18e129
          if (m_fpsThrottleCallCounter >= m_fpsThrottleRatio) {
              notifyObserversDisplayDidRefresh();
 diff --git a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp b/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
-index 778ef48b452de6b62d30be414fdb6ff41cd797f1..272716a2ab11f1cf0edfda9cdf74ea0bb23abdf9 100644
+index 778ef48b452de6b62d30be414fdb6ff41cd797f1..8fd16a8f4dcf135580fc4dbacbae32d772bbbc30 100644
 --- a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
 +++ b/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
 @@ -34,6 +34,10 @@
@@ -247826,7 +247962,23 @@ index 778ef48b452de6b62d30be414fdb6ff41cd797f1..272716a2ab11f1cf0edfda9cdf74ea0b
  #include <WebCore/PlatformDisplay.h>
  #include <WebCore/SystemSettings.h>
  #include <wtf/FileSystem.h>
-@@ -178,6 +182,11 @@ void WebProcessPool::platformInitialize(NeedsGlobalStaticInitialization)
+@@ -161,6 +165,15 @@ void WebProcessPool::platformInitialize(NeedsGlobalStaticInitialization)
+     }
+ #endif
+ 
++#if USE(SUMMIT) && ENABLE(2022_GLIB_API) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // Every pool's web processes run in the sandbox, not only those of a
++    // WebKitWebContext: an extension's background page with no page to share
++    // a pool with, the Web Inspector's pool and the remote worker pool are
++    // created directly and would launch web processes with the user's full
++    // rights (#486). WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS still applies.
++    setSandboxEnabled(true);
++#endif
++
+ #if OS(LINUX) && !OS(ANDROID)
+     if (!MemoryPressureMonitor::disabled())
+         installMemoryPressureHandler();
+@@ -178,6 +191,11 @@ void WebProcessPool::platformInitialize(NeedsGlobalStaticInitialization)
  
  void WebProcessPool::platformInitializeWebProcess(const WebProcessProxy& process, WebProcessCreationParameters& parameters)
  {
