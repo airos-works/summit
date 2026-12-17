@@ -4513,7 +4513,7 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..21ad8a1c293e4328b1d216cd6cce0aaa
          while (h --> 0) {
              Sk4px::MapDstAlpha(w, dst, mask, fn);
 diff --git a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
-index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8d1e0d207 100644
+index 82284689701b0a6fe7664539e00d5bbf7991e8f7..9cd152c9494c182645a0a1607d2fef10366aaa5c 100644
 --- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 +++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 @@ -545,6 +545,9 @@ AsyncClipboardAPIEnabled:
@@ -4764,7 +4764,25 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
      default: '"Times"_str'
      WebCore: '""_str'
  
-@@ -5950,7 +6019,9 @@ ShouldConvertInvalidURLsToBlank:
+@@ -5939,6 +6008,17 @@ SharedWorkerEnabled:
+   sharedPreferenceForWebProcess: true
+   richJavaScript: true
+ 
++# Summit (#638): Shift+right-click opens the browser's own context menu
++# even on pages that cancel contextmenu; the page does not get that event.
++ShiftClickContextMenuSummit:
++  type: bool
++  status: embedder
++  humanReadableName: "Shift+right-click shows the browser's menu"
++  humanReadableDescription: "Shift+right-click opens the browser's context menu even where the page cancels it"
++  condition: ENABLE(CONTEXT_MENU_EVENT)
++  excludeFrom: [ WebKitLegacy ]
++  defaultValue: true
++
+ ShouldAllowUserInstalledFonts:
+   type: bool
+   status: embedder
+@@ -5950,7 +6030,9 @@ ShouldConvertInvalidURLsToBlank:
    status: embedder
    defaultValue:
      default: true
@@ -4775,7 +4793,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
  
  ShouldConvertPositionStyleOnCopy:
    type: bool
-@@ -6054,7 +6125,9 @@ ShouldRestrictBaseURLSchemes:
+@@ -6054,7 +6136,9 @@ ShouldRestrictBaseURLSchemes:
    status: embedder
    defaultValue:
      default: true
@@ -4786,7 +4804,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
  
  ShouldSuppressTextInputFromEditingDuringProvisionalNavigation:
    type: bool
-@@ -6133,7 +6206,9 @@ ShrinksStandaloneImagesToFit:
+@@ -6133,7 +6217,9 @@ ShrinksStandaloneImagesToFit:
    status: embedder
    defaultValue:
      default: true
@@ -4797,7 +4815,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
  
  SiteIsolationEnabled:
    type: bool
-@@ -6319,6 +6394,7 @@ StandardFontFamily:
+@@ -6319,6 +6405,7 @@ StandardFontFamily:
    webcoreImplementation: custom
    defaultValue:
      "PLATFORM(WATCHOS)": '"system-ui"_str'
@@ -4805,7 +4823,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
      default: '"Times"_str'
      WebKitLegacy: '"Times"_str'
      WebCore: '""_str'
-@@ -6372,7 +6448,9 @@ StorageBlockingPolicy:
+@@ -6372,7 +6459,9 @@ StorageBlockingPolicy:
    webcoreOnChange: storageBlockingPolicyChanged
    defaultValue:
      default: WebCore::StorageBlockingPolicy::BlockThirdParty
@@ -4816,7 +4834,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
      WebCore: StorageBlockingPolicy::AllowAll
    sharedPreferenceForWebProcess: true
  
-@@ -6762,7 +6840,7 @@ UnifyDamagedRegions:
+@@ -6762,7 +6851,7 @@ UnifyDamagedRegions:
    category: dom
    humanReadableName: "Unify Damaged Regions"
    humanReadableDescription: "Unify Damaged Regions"
@@ -4825,7 +4843,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
    defaultValue:
      default: false
      WebKit:
-@@ -6845,7 +6923,7 @@ UseDamagingInformationForCompositing:
+@@ -6845,7 +6934,7 @@ UseDamagingInformationForCompositing:
    category: dom
    humanReadableName: "Use the Damaging Information to optimize compositing"
    humanReadableDescription: "Use the Damaging Information to optimize compositing"
@@ -4834,7 +4852,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
    defaultValue:
      default: false
      WebKit:
-@@ -7380,12 +7458,23 @@ WebAuthenticationEnabled:
+@@ -7380,12 +7469,23 @@ WebAuthenticationEnabled:
    humanReadableDescription: "Enable Web Authentication support"
    condition: ENABLE(WEB_AUTHN)
    defaultValue:
@@ -4859,7 +4877,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
  WebCodecsAV1Enabled:
    type: bool
    status: preview
-@@ -7394,7 +7483,7 @@ WebCodecsAV1Enabled:
+@@ -7394,7 +7494,7 @@ WebCodecsAV1Enabled:
    humanReadableDescription: "Enable WebCodecs AV1 codec"
    condition: ENABLE(WEB_CODECS)
    defaultValue:
@@ -4868,7 +4886,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
      default: false
      WebKitLegacy: false
    disableInLockdownMode: true
-@@ -7419,7 +7508,7 @@ WebCodecsHEVCEnabled:
+@@ -7419,7 +7519,7 @@ WebCodecsHEVCEnabled:
    condition: ENABLE(WEB_CODECS)
    defaultValue:
      "USE(GSTREAMER)": true
@@ -4877,7 +4895,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
      default: false
      WebKitLegacy: false
  
-@@ -7453,11 +7542,13 @@ WebCodecsVideoEnabled:
+@@ -7453,11 +7553,13 @@ WebCodecsVideoEnabled:
    defaultValue:
      "USE(LIBWEBRTC) && PLATFORM(COCOA)": WebKit::defaultPeerConnectionEnabledAvailable()
      "USE(GSTREAMER)": true
@@ -4891,7 +4909,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
        default: false
    disableInLockdownMode: true
    sharedPreferenceForWebProcess: true
-@@ -7609,6 +7700,15 @@ WebGPUImportLinearHeadroomEnabled:
+@@ -7609,6 +7711,15 @@ WebGPUImportLinearHeadroomEnabled:
    defaultValue: false
    disableInLockdownMode: true
  
@@ -4907,7 +4925,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
  WebInspectorEngineeringSettingsAllowed:
    type: bool
    status: internal
-@@ -7728,6 +7828,20 @@ WebRTCH265CodecEnabled:
+@@ -7728,6 +7839,20 @@ WebRTCH265CodecEnabled:
      default: false
      WebKitLegacy: false
  
@@ -4928,7 +4946,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..a6b8fd0b8957eef93a787d5a3cf39df8
  WebRTCInterfaceMonitoringViaNWEnabled:
    type: bool
    status: internal
-@@ -7926,6 +8040,15 @@ WebTransportEnabled:
+@@ -7926,6 +8051,15 @@ WebTransportEnabled:
    richJavaScript: true
    disableInLockdownMode: true
  
@@ -37347,10 +37365,95 @@ index 20b6fdc4f94b7aaef485357d45e2632f2973a589..658e2a5dccf3f0d712d3cad551d23b32
  
  } // namespace WebCore
 diff --git a/Source/WebCore/history/BackForwardCache.cpp b/Source/WebCore/history/BackForwardCache.cpp
-index af8ea35258e4e7991e50c5d4bd3b295be6148820..9a066c45aa87667ab40cb303eebe69ffcb1dc2d6 100644
+index af8ea35258e4e7991e50c5d4bd3b295be6148820..d7b4f31fb1ed2537934682a29ac044db268d5051 100644
 --- a/Source/WebCore/history/BackForwardCache.cpp
 +++ b/Source/WebCore/history/BackForwardCache.cpp
-@@ -771,6 +771,20 @@ void BackForwardCache::remove(BackForwardFrameItemIdentifier frameItemID, Should
+@@ -57,6 +57,11 @@
+ #include "Settings.h"
+ #include "SubframeLoader.h"
+ #include "UnloadCountIncrementer.h"
++#if USE(SUMMIT)
++#include "CanvasRenderingContext.h"
++#include "CanvasRenderingContext2DBase.h"
++#include "DocumentPage.h"
++#endif
+ #include <pal/Logging.h>
+ #include <wtf/MemoryPressureHandler.h>
+ #include <wtf/NeverDestroyed.h>
+@@ -223,6 +228,53 @@ static bool canCacheFrame(Frame& frame, DiagnosticLoggingClient& diagnosticLoggi
+     return isCacheable;
+ }
+ 
++#if USE(SUMMIT)
++// Summit (#641): the most GPU memory a page's canvases may hold for the page
++// to be kept in the cache, 128 MB; SUMMIT_BFCACHE_GPU_LIMIT_MB sets it in
++// megabytes, 0 for no limit.
++static size_t backForwardCacheGPUMemoryLimitSummit()
++{
++    static const size_t limit = [] {
++        size_t megabytes = 128;
++        if (const char* value = getenv("SUMMIT_BFCACHE_GPU_LIMIT_MB"); value && *value) {
++            char* end = nullptr;
++            unsigned long parsed = strtoul(value, &end, 10);
++            if (end && !*end && parsed <= (1ul << 20))
++                megabytes = parsed;
++        }
++        return megabytes << 20;
++    }();
++    return limit;
++}
++
++// What the page's WebGL, WebGPU and accelerated 2D canvases hold, as their
++// contexts estimate it for garbage collection and Web Inspector (WebGL's
++// estimate includes ANGLE's own count of its textures and buffers). Workers'
++// offscreen canvases are not counted: their contexts belong to other threads.
++static size_t gpuMemoryOfPageSummit(Page& page)
++{
++    size_t total = 0;
++    auto thread = currentThreadID();
++    Locker locker { CanvasRenderingContext::instancesLock() };
++    for (SUPPRESS_UNCOUNTED_ARG auto* context : CanvasRenderingContext::instances()) {
++        if (context->owningThreadUID() != thread)
++            continue;
++        bool usesGPU = context->isGPUBased();
++        if (!usesGPU) {
++            if (auto* context2D = dynamicDowncast<CanvasRenderingContext2DBase>(*context))
++                usesGPU = context2D->isAccelerated();
++        }
++        if (!usesGPU)
++            continue;
++        auto* document = dynamicDowncast<Document>(context->canvasBase().scriptExecutionContext());
++        if (!document || document->page() != &page)
++            continue;
++        total += context->memoryCost();
++    }
++    return total;
++}
++#endif
++
+ static bool canCachePage(Page& page, LoadWillContinueInAnotherProcess loadWillContinueInAnotherProcess)
+ {
+     RELEASE_ASSERT(!page.isRestoringCachedPage());
+@@ -281,6 +333,18 @@ static bool canCachePage(Page& page, LoadWillContinueInAnotherProcess loadWillCo
+         isCacheable = false;
+     }
+ #endif
++#if USE(SUMMIT)
++    // A map or a 3D scene would keep its GPU memory while the user is
++    // elsewhere (#641): such a page reloads on Back instead.
++    if (auto limit = backForwardCacheGPUMemoryLimitSummit()) {
++        if (auto bytes = gpuMemoryOfPageSummit(page); bytes > limit) {
++            PCLOG("   -Page's canvases hold too much GPU memory"_s);
++            WTFLogAlways("Summit back/forward cache: not keeping a page whose canvases hold %zu MB of GPU memory (limit %zu MB)", bytes >> 20, limit >> 20);
++            logBackForwardCacheFailureDiagnosticMessage(diagnosticLoggingClient, "gpuMemory"_s);
++            isCacheable = false;
++        }
++    }
++#endif
+ 
+     // In iframe processes with Site Isolation, the main frame is a RemoteFrame.
+     // The checks below (loadType, Clear-Site-Data) are only meaningful for main
+@@ -771,6 +835,20 @@ void BackForwardCache::remove(BackForwardFrameItemIdentifier frameItemID, Should
      RELEASE_LOG(BackForwardCache, "BackForwardCache::remove item: %s, size: %u / %u", makeUTF8CString(frameItemID.toString()), pageCount(), maxSize());
  }
  
@@ -44285,10 +44388,20 @@ index 3bb3a8c2325b0d18084679d940de3f9dc556f3e7..11c003389db809da75788f952a7f9775
  #endif
  
 diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
-index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032a886fa6d 100644
+index 5e9143ff8ff46802a762386b5566753c51973279..d541845965d891cdf30ffe320775552f6c4ee8fb 100644
 --- a/Source/WebCore/page/EventHandler.cpp
 +++ b/Source/WebCore/page/EventHandler.cpp
-@@ -2628,10 +2628,9 @@ bool EventHandler::swallowAnyClickEvent(const PlatformMouseEvent& platformMouseE
+@@ -92,6 +92,9 @@
+ #include "LocalFrameView.h"
+ #include "Logging.h"
+ #include "MouseEvent.h"
++#if USE(SUMMIT) && ENABLE(CONTEXT_MENUS)
++#include "ContextMenuController.h"
++#endif
+ #include "MouseEventWithHitTestResults.h"
+ #include "NotImplemented.h"
+ #include "PageInlines.h"
+@@ -2628,10 +2631,9 @@ bool EventHandler::swallowAnyClickEvent(const PlatformMouseEvent& platformMouseE
  
      bool swallowed = false;
      RefPtr clickCaptureElement = std::exchange(m_clickCaptureElement, nullptr);
@@ -44301,7 +44414,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
          swallowed = !dispatchMouseEvent(eventName, nodeToClick.get(), m_clickCount, platformMouseEvent, FireMouseOverOut::No);
  
      // Prefer nodeToClick for didDispatchClickEvent since it represents the actual click location.
-@@ -3164,10 +3163,8 @@ void EventHandler::pointerCaptureElementDidChange(Element* element)
+@@ -3164,10 +3166,8 @@ void EventHandler::pointerCaptureElementDidChange(Element* element)
      if (element && m_clickNode)
          m_clickCaptureElement = element;
  
@@ -44314,7 +44427,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
      if (element)
          updateMouseEventTargetNode(eventNames().gotpointercaptureEvent, element, m_lastPlatformMouseEvent, FireMouseOverOut::Yes);
  }
-@@ -3238,7 +3235,7 @@ static RefPtr<Element> getElementOrAncestorElementForNode(Node* targetNode)
+@@ -3238,7 +3238,7 @@ static RefPtr<Element> getElementOrAncestorElementForNode(Node* targetNode)
      return targetElement;
  }
  
@@ -44323,7 +44436,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
  {
      Ref frame = m_frame.get();
      RefPtr<Element> targetElement;
-@@ -3309,16 +3306,17 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
+@@ -3309,16 +3309,17 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
                  enteredElementsChain.shrink(enteredElementsChain.size() - i);
              }
  
@@ -44344,7 +44457,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
  
              for (auto& weakChain : borrow(enteredElementsChain).get() | std::views::reverse) {
                  RefPtr chain = weakChain;
-@@ -3327,7 +3325,7 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
+@@ -3327,7 +3328,7 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
  
                  if ((hasCapturingMouseEnterListener || chain->hasEventListeners(eventNames.pointerenterEvent) || chain->hasEventListeners(eventNames.mouseenterEvent))
                      && !isElementAnAncestorOfLastElementUnderMouse(chain.get())) {
@@ -44353,7 +44466,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
                  }
              }
  
-@@ -3519,7 +3517,31 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
+@@ -3519,7 +3520,31 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
          if (RefPtr window = frame->window())
              window->updateLastUserClickEvent(platformMouseEvent.modifiers());
      }
@@ -44386,7 +44499,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
  
      bool isMouseDownEvent = eventType == eventNames().mousedownEvent;
  
-@@ -3537,6 +3559,7 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
+@@ -3537,6 +3562,7 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
  
      if (elementUnderMouse) {
          auto shouldDispatchPointerEvent = didRetargetToMouseMoveTargetOverride ? Element::ShouldDispatchPointerEvent::No : Element::ShouldDispatchPointerEvent::Yes;
@@ -44394,7 +44507,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
          auto [eventIsDispatched, eventIsDefaultPrevented] = elementUnderMouse->dispatchMouseEvent(platformMouseEvent, eventType, clickCount, nullptr, IsSyntheticClick::No, shouldDispatchPointerEvent);
          m_mouseMoveTargetOverride = nullptr;
          m_capturesDragging = CapturesDragging::InabilityReason::Unknown;
-@@ -3546,6 +3569,12 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
+@@ -3546,6 +3572,12 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
              else if (eventType == eventNames().mousemoveEvent)
                  m_capturesDragging = CapturesDragging::InabilityReason::MouseMoveIsCancelled;
          }
@@ -44407,7 +44520,30 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
          if (eventIsDispatched == Element::EventIsDispatched::No)
              return false;
      }
-@@ -4319,6 +4348,9 @@ void EventHandler::fakeMouseMoveEventTimerFired()
+@@ -4146,6 +4178,22 @@ bool EventHandler::sendContextMenuEvent(const PlatformMouseEvent& event)
+         selectClosestContextualWordOrLinkFromHitTestResult(mouseEvent.hitTestResult(), shouldAppendTrailingWhitespace(mouseEvent, frame));
+     }
+ 
++#if USE(SUMMIT) && ENABLE(CONTEXT_MENUS)
++    // Shift+right-click (#638): with the setting on, the browser's own menu
++    // opens even on pages that cancel contextmenu. As in Firefox, the page
++    // does not get the event, so it can neither cancel nor replace the menu.
++    if (event.shiftKey() && frame->settings().shiftClickContextMenuSummit()) {
++        RefPtr target = mouseEvent.targetNode();
++        RefPtr page = frame->page();
++        if (target && page) {
++            Ref contextMenuEvent = MouseEvent::create(eventNames().contextmenuEvent, target->document().windowProxy(), event, { }, { }, 0, nullptr);
++            contextMenuEvent->setTarget(target.copyRef());
++            page->contextMenuController().handleContextMenuEvent(contextMenuEvent);
++            return true;
++        }
++    }
++#endif
++
+     auto swallowEvent = !dispatchMouseEvent(eventNames().contextmenuEvent, protect(mouseEvent.targetNode()).get(), 0, event, FireMouseOverOut::No);
+ 
+     return swallowEvent;
+@@ -4319,6 +4367,9 @@ void EventHandler::fakeMouseMoveEventTimerFired()
  
      auto modifiers = PlatformKeyboardEvent::currentStateOfModifierKeys();
      PlatformMouseEvent fakeMouseMoveEvent(*m_lastKnownMousePosition, m_lastKnownMouseGlobalPosition, std::unexpected { MouseButtonState::None }, PlatformEvent::Type::MouseMoved, 0, modifiers, MonotonicTime::now(), 0, SyntheticClickType::NoTap, MouseEventInputSource::Default);
@@ -44417,7 +44553,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
      auto result = mouseMoved(fakeMouseMoveEvent);
      if (auto remoteUserInputEventData = result.remoteUserInputEventData()) {
          if (RefPtr page = frame->page())
-@@ -5292,7 +5324,9 @@ bool EventHandler::defaultKeyboardScrollEventHandler(KeyboardEvent& event, Scrol
+@@ -5292,7 +5343,9 @@ bool EventHandler::defaultKeyboardScrollEventHandler(KeyboardEvent& event, Scrol
  
  void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
  {
@@ -44428,7 +44564,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
-@@ -5308,7 +5342,9 @@ void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
+@@ -5308,7 +5361,9 @@ void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
  
  void EventHandler::defaultHomeEndEventHandler(KeyboardEvent& event)
  {
@@ -44439,7 +44575,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
-@@ -5814,8 +5850,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5814,8 +5869,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
                      targetEventHandler->m_touchPressElementWasRemoved = false;
                  }
              }
@@ -44453,7 +44589,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
              m_originatingTouchPointTargets.set(touchPointTargetKey, element);
              touchTarget = element;
          } else if (pointState == PlatformTouchPoint::TouchReleased || pointState == PlatformTouchPoint::TouchCancelled) {
-@@ -5837,8 +5878,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5837,8 +5897,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          if (!touchTargetNode)
              continue;
          Ref document = touchTargetNode->document();
@@ -44473,7 +44609,7 @@ index 5e9143ff8ff46802a762386b5566753c51973279..bd9044f7867ad8bdeca798ce2a8c3032
          RefPtr targetFrame = document->frame();
          if (!targetFrame)
              continue;
-@@ -5864,6 +5916,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5864,6 +5935,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          page->pointerCaptureController().dispatchEventForTouchAtIndex(
              *pointerTarget, event, index, !index, *document->windowProxy(), { 0, 0 });
  #endif
@@ -164999,10 +165135,10 @@ index 0000000000000000000000000000000000000000..36d23b0de3f0b8dbc7e6bf295f652f8a
 +} // namespace WebKit
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..6163d7df230c524c1e0ac3e8cc1203fe00a0e1b8
+index 0000000000000000000000000000000000000000..52dafaf230b9a832b37e7f8937bb760f63e07377
 --- /dev/null
 +++ b/Source/WebKit/PlatformHaiku.cmake
-@@ -0,0 +1,507 @@
+@@ -0,0 +1,508 @@
 +include(Headers.cmake)
 +include(Platform/Curl.cmake)
 +
@@ -165062,6 +165198,7 @@ index 0000000000000000000000000000000000000000..6163d7df230c524c1e0ac3e8cc1203fe
 +    UIProcess/DefaultUndoController.cpp
 +    UIProcess/API/haiku/WebKitContext.cpp
 +    UIProcess/API/haiku/WebKitDiagnostics.cpp
++    UIProcess/API/haiku/WebKitSessionState.cpp
 +    UIProcess/API/haiku/WebKitInfo.cpp
 +    UIProcess/API/haiku/WebKitInspector.cpp
 +    UIProcess/API/haiku/APIContentRuleListStoreHaiku.cpp
@@ -177436,6 +177573,41 @@ index 05704df1c663136a3881c76584399f57b58232db..dc977bbdaaa5849bcce79fa6ebf848ff
 +#if (ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT_EXTENSIONS))
  WebKitWebExtensionContext *webkitWebViewGetWebExtensionContext(WebKitWebView*);
  #endif
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebViewSessionState.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebViewSessionState.cpp
+index ede8dae4772dcf7cb8ede1494293c85aa99e9507..092ee3ab8273185e6c4ecc8ecfc06813e914d04e 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebViewSessionState.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebViewSessionState.cpp
+@@ -181,8 +181,10 @@ static inline void encodeFrameState(GVariantBuilder* sessionBuilder, const Frame
+     const auto frameStateTarget = frameState.target.string();
+     gVariantBuilderAdd(sessionBuilder, "s", (frameStateTarget.length() < maximumFrameStateTargetLength) ? UTF8CStringView { makeUTF8CString(frameStateTarget) } : ""_s);
+     g_variant_builder_open(sessionBuilder, G_VARIANT_TYPE("as"));
++#if !USE(SUMMIT)
+     for (const auto& state : frameState.documentState())
+         gVariantBuilderAdd(sessionBuilder, "s", makeUTF8CString(state.string()));
++#endif
+     g_variant_builder_close(sessionBuilder);
+     if (!frameState.stateObjectData)
+         g_variant_builder_add(sessionBuilder, "may", FALSE);
+@@ -198,6 +200,11 @@ static inline void encodeFrameState(GVariantBuilder* sessionBuilder, const Frame
+     g_variant_builder_add(sessionBuilder, "x", frameState.itemSequenceNumber);
+     g_variant_builder_add(sessionBuilder, "(ii)", frameState.scrollPosition.x(), frameState.scrollPosition.y());
+     g_variant_builder_add(sessionBuilder, "d", static_cast<gdouble>(frameState.pageScaleFactor));
++#if USE(SUMMIT)
++    // Summit keeps sessions on disk (#627): never form contents (above) nor
++    // POST bodies; such an entry is loaded again with GET.
++    g_variant_builder_add(sessionBuilder, HTTP_BODY_TYPE_STRING_V1, FALSE);
++#else
+     if (!frameState.httpBody)
+         g_variant_builder_add(sessionBuilder, HTTP_BODY_TYPE_STRING_V1, FALSE);
+     else {
+@@ -205,6 +212,7 @@ static inline void encodeFrameState(GVariantBuilder* sessionBuilder, const Frame
+         encodeHTTPBody(sessionBuilder, frameState.httpBody.value());
+         g_variant_builder_close(sessionBuilder);
+     }
++#endif
+     g_variant_builder_open(sessionBuilder, G_VARIANT_TYPE("av"));
+     for (const auto& child : frameState.children) {
+         GVariantBuilder frameStateBuilder;
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
 index 596e24408fe93415226ebd0512b26fa6143b5034..cf4b53112a0547de73290d306092c321a60ef25d 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
@@ -181771,6 +181943,375 @@ index 0000000000000000000000000000000000000000..62263c2e72b3e1d79a0967d6c0859921
 +    BWebKitInspectorSession& operator=(const BWebKitInspectorSession&) = delete;
 +    std::shared_ptr<State> m_state;
 +};
+diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitSessionState.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitSessionState.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..50f7ec3ddadadcc623543021e231dcd1c52ab99b
+--- /dev/null
++++ b/Source/WebKit/UIProcess/API/haiku/WebKitSessionState.cpp
+@@ -0,0 +1,363 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// A tab's back/forward list as bytes the browser keeps with its session, closed
++// tabs and unloaded tabs (Summit #627): BWebKitView::SessionState and
++// RestoreSessionState over WebPageProxy::sessionState() and
++// restoreFromSessionState(), as WPE's webkit_web_view_get_session_state() does.
++//
++// Format 1, little-endian: "SBFL", u16 version, u32 entry count, u32 current
++// entry, then each entry's main frame. A frame: strings (u32 length + UTF-8)
++// url, originalURL, referrer, target, title; u8 flags (1 history.state
++// follows as u32 length + bytes, 2 restore the scroll position, 4 made by a
++// script without user interaction); i64 document and item sequence numbers;
++// i32 scroll x and y; f32 page scale; u8 external URL policy; u32 child count
++// and the child frames. Form contents and POST bodies are never written.
++
++#include "config.h"
++#include "WebKitView.h"
++
++#include "SessionState.h"
++#include "WebPageProxy.h"
++#include "WebViewPrivate.h"
++#include "WebViewStateHaiku.h"
++#include "WebsiteDataStore.h"
++#include <WebCore/FrameLoaderTypes.h>
++#include <algorithm>
++#include <bit>
++#include <cmath>
++#include <condition_variable>
++#include <cstring>
++#include <strings.h>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <wtf/RunLoop.h>
++
++using namespace WebKit;
++
++namespace {
++
++constexpr char magic[4] = { 'S', 'B', 'F', 'L' };
++constexpr uint16_t formatVersion = 1;
++constexpr uint32_t maximumEntries = 1000;
++constexpr uint32_t maximumChildren = 256;
++constexpr unsigned maximumDepth = 16;
++// Larger strings are written empty: no address or title needs more.
++constexpr size_t maximumString = 2 * 1024 * 1024;
++
++enum : uint8_t { HasStateObject = 1, RestoresScroll = 2, CreatedByScript = 4 };
++
++class Writer {
++public:
++    void bytes(const void* data, size_t size) { m_data.append(static_cast<const char*>(data), size); }
++    template<typename T> void number(T value)
++    {
++        static_assert(std::endian::native == std::endian::little);
++        bytes(&value, sizeof value);
++    }
++    void string(const String& text)
++    {
++        auto data = makeUTF8CString(text);
++        size_t size = data.length() <= maximumString ? data.length() : 0;
++        number<uint32_t>(size);
++        bytes(data.legacyCStringPointer(), size);
++    }
++    std::string& data() { return m_data; }
++
++private:
++    std::string m_data;
++};
++
++uint8_t externalPolicyCode(WebCore::ShouldOpenExternalURLsPolicy policy)
++{
++    switch (policy) {
++    case WebCore::ShouldOpenExternalURLsPolicy::ShouldNotAllow:
++        return 0;
++    case WebCore::ShouldOpenExternalURLsPolicy::ShouldAllowExternalSchemesButNotAppLinks:
++        return 1;
++    case WebCore::ShouldOpenExternalURLsPolicy::ShouldAllow:
++        return 2;
++    }
++    return 0;
++}
++
++void writeFrame(Writer& out, const FrameState& frame, unsigned depth)
++{
++    out.string(frame.urlString);
++    out.string(frame.originalURLString);
++    out.string(frame.referrer);
++    out.string(frame.target);
++    out.string(frame.title);
++    bool hasState = frame.stateObjectData && frame.stateObjectData->size() <= maximumString;
++    out.number<uint8_t>((hasState ? HasStateObject : 0) | (frame.shouldRestoreScrollPosition ? RestoresScroll : 0)
++        | (frame.wasCreatedByJSWithoutUserInteraction ? CreatedByScript : 0));
++    if (hasState) {
++        out.number<uint32_t>(frame.stateObjectData->size());
++        out.bytes(frame.stateObjectData->span().data(), frame.stateObjectData->size());
++    }
++    out.number<int64_t>(frame.documentSequenceNumber);
++    out.number<int64_t>(frame.itemSequenceNumber);
++    out.number<int32_t>(frame.scrollPosition.x());
++    out.number<int32_t>(frame.scrollPosition.y());
++    out.number<float>(frame.pageScaleFactor);
++    out.number<uint8_t>(externalPolicyCode(frame.shouldOpenExternalURLsPolicy));
++    bool children = depth < maximumDepth;
++    uint32_t count = children ? std::min<size_t>(frame.children.size(), maximumChildren) : 0;
++    out.number<uint32_t>(count);
++    for (uint32_t i = 0; i < count; ++i)
++        writeFrame(out, frame.children[i].get(), depth + 1);
++}
++
++// A decoded frame, in plain C++ so that any thread can check a blob.
++struct FrameRecord {
++    std::string url, originalURL, referrer, target, title;
++    std::optional<std::vector<uint8_t>> stateObject;
++    int64_t documentSequenceNumber = 0, itemSequenceNumber = 0;
++    int32_t scrollX = 0, scrollY = 0;
++    float pageScale = 0;
++    uint8_t flags = 0, externalPolicy = 0;
++    std::vector<FrameRecord> children;
++};
++
++struct SessionRecord {
++    std::vector<FrameRecord> entries;
++    uint32_t current = 0;
++};
++
++class Reader {
++public:
++    Reader(const void* data, size_t size)
++        : m_data(static_cast<const uint8_t*>(data)), m_size(size) { }
++    bool bytes(void* into, size_t size)
++    {
++        if (size > m_size - m_offset)
++            return false;
++        if (size)
++            memcpy(into, m_data + m_offset, size);
++        m_offset += size;
++        return true;
++    }
++    template<typename T> bool number(T& value) { return bytes(&value, sizeof value); }
++    bool string(std::string& text)
++    {
++        uint32_t size;
++        if (!number(size) || size > maximumString || size > m_size - m_offset)
++            return false;
++        text.assign(reinterpret_cast<const char*>(m_data + m_offset), size);
++        m_offset += size;
++        return true;
++    }
++    bool atEnd() const { return m_offset == m_size; }
++
++private:
++    const uint8_t* m_data;
++    size_t m_size;
++    size_t m_offset { 0 };
++};
++
++bool readFrame(Reader& in, FrameRecord& frame, unsigned depth)
++{
++    if (!in.string(frame.url) || !in.string(frame.originalURL) || !in.string(frame.referrer)
++        || !in.string(frame.target) || !in.string(frame.title) || !in.number(frame.flags))
++        return false;
++    if (frame.flags & HasStateObject) {
++        uint32_t size;
++        if (!in.number(size) || size > maximumString)
++            return false;
++        std::vector<uint8_t> data(size);
++        if (!in.bytes(data.data(), size))
++            return false;
++        frame.stateObject = std::move(data);
++    }
++    uint32_t children;
++    if (!in.number(frame.documentSequenceNumber) || !in.number(frame.itemSequenceNumber)
++        || !in.number(frame.scrollX) || !in.number(frame.scrollY) || !in.number(frame.pageScale)
++        || !in.number(frame.externalPolicy) || frame.externalPolicy > 2 || !in.number(children)
++        || children > maximumChildren || (children && depth >= maximumDepth))
++        return false;
++    if (!std::isfinite(frame.pageScale) || frame.pageScale < 0 || frame.pageScale > 100)
++        frame.pageScale = 0;
++    frame.children.resize(children);
++    for (auto& child : frame.children) {
++        if (!readFrame(in, child, depth + 1))
++            return false;
++    }
++    return true;
++}
++
++bool loadableURL(const std::string& url)
++{
++    return !url.empty() && strncasecmp(url.c_str(), "javascript:", 11);
++}
++
++bool loadableURL(const String& url)
++{
++    return !url.isEmpty() && !url.startsWithIgnoringASCIICase("javascript:"_s);
++}
++
++std::optional<SessionRecord> readSession(const void* data, size_t size)
++{
++    Reader in(data, size);
++    char header[4];
++    uint16_t version;
++    uint32_t count;
++    SessionRecord session;
++    if (!data || !in.bytes(header, sizeof header) || memcmp(header, magic, sizeof magic) || !in.number(version)
++        || version != formatVersion || !in.number(count) || !in.number(session.current) || !count
++        || count > maximumEntries || session.current >= count)
++        return std::nullopt;
++    session.entries.resize(count);
++    for (auto& entry : session.entries) {
++        if (!readFrame(in, entry, 0))
++            return std::nullopt;
++    }
++    if (!in.atEnd() || !loadableURL(session.entries[session.current].url))
++        return std::nullopt;
++    return session;
++}
++
++String webString(const std::string& text)
++{
++    return String::fromUTF8ReplacingInvalidSequences(std::span { reinterpret_cast<const uint8_t*>(text.data()), text.size() });
++}
++
++Ref<FrameState> frameState(const FrameRecord& record)
++{
++    Ref frame = FrameState::create();
++    frame->urlString = webString(record.url);
++    frame->originalURLString = webString(record.originalURL);
++    // Never an empty Referer: no referrer is a null one.
++    if (!record.referrer.empty())
++        frame->referrer = webString(record.referrer);
++    if (!record.target.empty())
++        frame->target = AtomString { webString(record.target) };
++    frame->title = webString(record.title);
++    if (record.stateObject)
++        frame->stateObjectData = Vector<uint8_t> { std::span { record.stateObject->data(), record.stateObject->size() } };
++    frame->documentSequenceNumber = record.documentSequenceNumber;
++    frame->itemSequenceNumber = record.itemSequenceNumber;
++    frame->scrollPosition = { record.scrollX, record.scrollY };
++    frame->shouldRestoreScrollPosition = record.flags & RestoresScroll;
++    frame->wasCreatedByJSWithoutUserInteraction = record.flags & CreatedByScript;
++    frame->pageScaleFactor = record.pageScale;
++    frame->shouldOpenExternalURLsPolicy = record.externalPolicy == 2 ? WebCore::ShouldOpenExternalURLsPolicy::ShouldAllow
++        : record.externalPolicy == 1 ? WebCore::ShouldOpenExternalURLsPolicy::ShouldAllowExternalSchemesButNotAppLinks
++        : WebCore::ShouldOpenExternalURLsPolicy::ShouldNotAllow;
++    for (auto& child : record.children)
++        frame->children.append(frameState(child));
++    return frame;
++}
++
++// The entries around the current one that fit in maxSize: the nearest older
++// entries first, then newer ones; none when the current entry alone is larger.
++std::string encodeSession(const SessionState& state, size_t maxSize)
++{
++    auto& items = state.backForwardListState.items;
++    if (!state.backForwardListState.currentIndex || *state.backForwardListState.currentIndex >= items.size())
++        return { };
++    size_t current = *state.backForwardListState.currentIndex;
++    if (!loadableURL(items[current].frameState->urlString))
++        return { };
++    std::vector<std::string> encoded(items.size());
++    auto encode = [&](size_t index) -> std::string& {
++        if (encoded[index].empty()) {
++            Writer out;
++            writeFrame(out, items[index].frameState.get(), 0);
++            encoded[index] = std::move(out.data());
++        }
++        return encoded[index];
++    };
++    auto usable = [&](size_t index) {
++        return loadableURL(items[index].frameState->urlString);
++    };
++    constexpr size_t headerSize = sizeof magic + sizeof(uint16_t) + 2 * sizeof(uint32_t);
++    size_t total = headerSize + encode(current).size();
++    if (total > maxSize)
++        return { };
++    size_t first = current, last = current;
++    bool olderFits = true, newerFits = true;
++    while ((olderFits || newerFits) && last - first + 1 < maximumEntries) {
++        if (olderFits) {
++            if (!first || !usable(first - 1) || total + encode(first - 1).size() > maxSize)
++                olderFits = false;
++            else
++                total += encoded[--first].size();
++            continue;
++        }
++        if (last + 1 >= items.size() || !usable(last + 1) || total + encode(last + 1).size() > maxSize)
++            newerFits = false;
++        else
++            total += encoded[++last].size();
++    }
++    Writer out;
++    out.bytes(magic, sizeof magic);
++    out.number<uint16_t>(formatVersion);
++    out.number<uint32_t>(last - first + 1);
++    out.number<uint32_t>(current - first);
++    for (size_t i = first; i <= last; ++i)
++        out.bytes(encoded[i].data(), encoded[i].size());
++    return std::move(out.data());
++}
++
++struct SessionStateResult {
++    std::mutex lock;
++    std::condition_variable condition;
++    std::string data;
++    bool done { false };
++    bool abandoned { false };
++};
++
++} // namespace
++
++std::string BWebKitView::SessionState(size_t maxSize, bigtime_t timeout) const
++{
++    if (m_status != B_OK || RunLoop::isMain())
++        return { };
++    auto result = std::make_shared<SessionStateResult>();
++    RunLoop::mainSingleton().dispatch([result, state = m_state, maxSize] {
++        {
++            std::lock_guard guard(result->lock);
++            if (result->abandoned)
++                return;
++        }
++        std::string data;
++        RefPtr<WebView> client = state->closed ? nullptr : state->client;
++        RefPtr page = client ? client->page() : nullptr;
++        // Private and Tor windows' history is never kept (#627).
++        if (page && !page->isClosed() && page->websiteDataStore().isPersistent())
++            data = encodeSession(page->sessionState(nullptr), maxSize);
++        std::lock_guard guard(result->lock);
++        result->data = WTF::move(data);
++        result->done = true;
++        result->condition.notify_all();
++    });
++    std::unique_lock guard(result->lock);
++    result->condition.wait_for(guard, std::chrono::microseconds(timeout), [&] { return result->done; });
++    if (!result->done) {
++        result->abandoned = true;
++        return { };
++    }
++    return WTF::move(result->data);
++}
++
++status_t BWebKitView::RestoreSessionState(const void* data, size_t size)
++{
++    if (m_status != B_OK)
++        return m_status;
++    auto session = readSession(data, size);
++    if (!session)
++        return B_BAD_DATA;
++    RunLoop::mainSingleton().dispatch([state = m_state, session = std::make_shared<SessionRecord>(std::move(*session))] {
++        RefPtr<WebView> client = state->closed ? nullptr : state->client;
++        RefPtr page = client ? client->page() : nullptr;
++        if (!page || page->isClosed())
++            return;
++        WebKit::SessionState restored;
++        restored.renderTreeSize = 0;
++        for (auto& entry : session->entries)
++            restored.backForwardListState.items.append({ frameState(entry), std::nullopt });
++        restored.backForwardListState.currentIndex = session->current;
++        client->restoreSessionStateHaiku(WTF::move(restored));
++    });
++    return B_OK;
++}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitVersion.h.in b/Source/WebKit/UIProcess/API/haiku/WebKitVersion.h.in
 new file mode 100644
 index 0000000000000000000000000000000000000000..d28a6cad6339adf79b155cf974e85bfd0780c24c
@@ -181842,10 +182383,10 @@ index 0000000000000000000000000000000000000000..d28a6cad6339adf79b155cf974e85bfd
 +
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb2245afb96a21f62071b8c451ebd73ea0f62790
+index 0000000000000000000000000000000000000000..483a3cbe80806161006814bf6acaebaf7f4c7abe
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
-@@ -0,0 +1,1617 @@
+@@ -0,0 +1,1636 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -181874,6 +182415,7 @@ index 0000000000000000000000000000000000000000..cb2245afb96a21f62071b8c451ebd73e
 +#include "WebExtensionTimingHaiku.h"
 +#include "AccessibilityMirrorHaiku.h"
 +#include <Application.h>
++#include <Clipboard.h>
 +#include <Cursor.h>
 +#include <WebCore/Cursor.h>
 +#include <MessageFilter.h>
@@ -182601,12 +183143,30 @@ index 0000000000000000000000000000000000000000..cb2245afb96a21f62071b8c451ebd73e
 +        return;
 +    switch (command) {
 +    case B_CUT: case B_COPY: case B_PASTE: case B_SELECT_ALL: case B_UNDO: case B_REDO:
++    case B_WEBKIT_FORCE_PASTE:
 +        break;
 +    default:
 +        return;
 +    }
 +    BMessage message(viewEditHaiku);
 +    message.AddUInt32("command", command);
++    if (command == B_WEBKIT_FORCE_PASTE) {
++        // Force Paste (#638): the clipboard's plain text, read here in the
++        // browser, goes to the page as typed text (InsertText).
++        std::string text;
++        if (be_clipboard && be_clipboard->Lock()) {
++            const void* data = nullptr;
++            ssize_t size = 0;
++            if (BMessage* clip = be_clipboard->Data(); clip && clip->FindData("text/plain", B_MIME_TYPE, &data, &size) == B_OK && data && size > 0)
++                text.assign(static_cast<const char*>(data), size);
++            be_clipboard->Unlock();
++        }
++        for (size_t at = 0; (at = text.find("\r\n", at)) != std::string::npos;)
++            text.erase(at, 1);
++        if (text.empty())
++            return;
++        message.AddString("text", text.c_str());
++    }
 +    dispatchViewMessageHaiku(m_state, std::move(message));
 +}
 +
@@ -183465,10 +184025,10 @@ index 0000000000000000000000000000000000000000..cb2245afb96a21f62071b8c451ebd73e
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e9f838620034b35c0f71f7b983b6f1e57b797120
+index 0000000000000000000000000000000000000000..fa77bbb3f9f81e0e30d8f5f0bc90a96ac14f6b3a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,728 @@
+@@ -0,0 +1,757 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -183858,6 +184418,18 @@ index 0000000000000000000000000000000000000000..e9f838620034b35c0f71f7b983b6f1e5
 +#define B_WEBKIT_HAS_DIALOG_WAITING 1
 +#define B_WEBKIT_HAS_KEY_NOT_HANDLED 1
 +#define B_WEBKIT_HAS_REQUEST_OFF_THE_RECORD 1
++#define B_WEBKIT_HAS_SESSION_STATE 1
++#define B_WEBKIT_HAS_FORCE_PASTE 1
++
++// ExecuteEditCommand: Force Paste (#638). Inserts the clipboard's plain text
++// at the selection as if it were typed: the page gets beforeinput and input,
++// but no paste event, so a field that refuses pasting takes it.
++enum : uint32 {
++    B_WEBKIT_FORCE_PASTE = 'wfps'
++};
++
++// BWebKitView::SessionState's default size limit (256 KiB).
++#define B_WEBKIT_SESSION_STATE_LIMIT (256 * 1024)
 +
 +// GetPageContents formats.
 +enum : uint32 {
@@ -183955,8 +184527,23 @@ index 0000000000000000000000000000000000000000..e9f838620034b35c0f71f7b983b6f1e5
 +    void IncreaseZoomFactor(bool textOnly = false);
 +    void DecreaseZoomFactor(bool textOnly = false);
 +    void ResetZoomFactor();
-+    // Accepts B_CUT, B_COPY, B_PASTE, B_SELECT_ALL, B_UNDO and B_REDO.
++    // Accepts B_CUT, B_COPY, B_PASTE, B_SELECT_ALL, B_UNDO, B_REDO and
++    // B_WEBKIT_FORCE_PASTE (which reads be_clipboard on the calling thread).
 +    void ExecuteEditCommand(uint32);
++    // The tab's back/forward list with each entry's scroll position and
++    // history.state, as an opaque, versioned blob for RestoreSessionState
++    // (#627): the oldest entries are left out to stay within maxSize bytes,
++    // and form contents and POST bodies are never included. Empty when the
++    // view has no history yet, is closed, uses a private (non-persistent)
++    // context, or WebKit's main thread did not answer within timeout. Any
++    // thread but WebKit's main thread; it waits for that thread.
++    std::string SessionState(size_t maxSize = B_WEBKIT_SESSION_STATE_LIMIT, bigtime_t timeout = 500000) const;
++    // Restores a SessionState blob into a view that has not loaded anything
++    // yet and loads its current entry, which returns to its scroll position;
++    // Back and Forward then go through the restored entries. B_BAD_DATA when
++    // the blob is not a valid one: nothing is done, and the host loads the
++    // tab's address instead. Any thread.
++    status_t RestoreSessionState(const void* data, size_t size);
 +    // For the word of the last context menu that reported "misspelled":
 +    // replace it with word (B_WEBKIT_SPELLING_REPLACE), accept it in every
 +    // page until the browser quits (IGNORE), or add it to the word list
@@ -184068,7 +184655,9 @@ index 0000000000000000000000000000000000000000..e9f838620034b35c0f71f7b983b6f1e5
 +    // increasedContrast (bool: pages match prefers-reduced-motion: reduce and
 +    // prefers-contrast: more; false leaves the system's answer, none on
 +    // Haiku), httpsFirst (bool: http:// pages are tried over https first and
-+    // fall back to http, on by default). Unknown fields, wrong types and invalid values reject
++    // fall back to http, on by default), shiftContextMenu (bool:
++    // Shift+right-click opens the host's menu even where the page cancels
++    // contextmenu, on by default). Unknown fields, wrong types and invalid values reject
 +    // the whole update. B_OK means queued; a closed view ignores it. Any thread.
 +    // Disabling JavaScript affects page scripts; host inspection remains available.
 +    status_t SetPageSettings(const BMessage&);
@@ -184199,10 +184788,10 @@ index 0000000000000000000000000000000000000000..e9f838620034b35c0f71f7b983b6f1e5
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d5f4d3c85b0a3e4ad0cca3fb3271f87636109cc
+index 0000000000000000000000000000000000000000..ffbdc20599a9962ceadedf391653107ed60ea048
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1518 @@
+@@ -0,0 +1,1524 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -185155,7 +185744,8 @@ index 0000000000000000000000000000000000000000..4d5f4d3c85b0a3e4ad0cca3fb3271f87
 +        { "minimumFontSize", B_INT32_TYPE }, { "caretBrowsing", B_BOOL_TYPE },
 +        { "reducedMotion", B_BOOL_TYPE }, { "increasedContrast", B_BOOL_TYPE },
 +        { "httpsFirst", B_BOOL_TYPE }, { "networkPrediction", B_BOOL_TYPE },
-+        { "deviceAPIs", B_BOOL_TYPE }, { "webrtcIPPolicy", B_INT32_TYPE }
++        { "deviceAPIs", B_BOOL_TYPE }, { "webrtcIPPolicy", B_INT32_TYPE },
++        { "shiftContextMenu", B_BOOL_TYPE }
 +    };
 +    int32 supplied = 0;
 +    for (const auto& field : fields) {
@@ -185256,6 +185846,11 @@ index 0000000000000000000000000000000000000000..4d5f4d3c85b0a3e4ad0cca3fb3271f87
 +    // the default route, 2 the public address only, 3 relays only.
 +    if (settings.FindInt32("webrtcIPPolicy", &size) == B_OK)
 +        preferences->setWebRTCIPHandlingPolicySummit(size);
++#endif
++#if ENABLE(CONTEXT_MENU_EVENT)
++    // Preferences › Browsing › Shift+right-click shows Summit's menu (#638).
++    if (settings.FindBool("shiftContextMenu", &enabled) == B_OK)
++        preferences->setShiftClickContextMenuSummit(enabled);
 +#endif
 +    page.setPreferences(preferences);
 +    if (settings.FindString("userAgent", &value) == B_OK)
@@ -258938,10 +259533,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f50c8d69a156e40c688f7cdc24c361e313bc9521
+index 0000000000000000000000000000000000000000..d85799664a95e8bc6e9cc5d4315cb86e28a90196
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4460 @@
+@@ -0,0 +1,4479 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -258996,6 +259591,7 @@ index 0000000000000000000000000000000000000000..f50c8d69a156e40c688f7cdc24c361e3
 +#include "ProcessTerminationReason.h"
 +#include "WebBackForwardList.h"
 +#include "WebBackForwardListItem.h"
++#include "SessionState.h"
 +#include "APINavigation.h"
 +#include "APIUIClient.h"
 +#include "DrawingAreaProxyHaiku.h"
@@ -262517,6 +263113,14 @@ index 0000000000000000000000000000000000000000..f50c8d69a156e40c688f7cdc24c361e3
 +        }
 +        if (command == B_PASTE)
 +            allowClipboardReadsForUserInput(*m_page);
++        if (command == B_WEBKIT_FORCE_PASTE) {
++            // Typed text, not a paste: the page gets beforeinput and input
++            // but no paste event it could cancel (#638).
++            const char* text = nullptr;
++            if (message.FindString("text", &text) == B_OK && text && *text)
++                m_page->executeEditCommand("InsertText"_s, String::fromUTF8(text));
++            break;
++        }
 +        if (!name.isNull())
 +            m_page->executeEditCommand(name);
 +        break;
@@ -263313,6 +263917,16 @@ index 0000000000000000000000000000000000000000..f50c8d69a156e40c688f7cdc24c361e3
 +    // process's outstanding presentation callback.
 +    if (m_presentationCallback)
 +        std::exchange(m_presentationCallback, { })();
++}
++
++void WebView::restoreSessionStateHaiku(SessionState&& sessionState)
++{
++    navigationChangedHaiku(m_state);
++    beginUnidentifiedLoadHaiku(m_state);
++    RefPtr navigation = m_page->restoreFromSessionState(WTF::move(sessionState), true);
++    trackLoadHaiku(m_state, navigation.get());
++    rememberNativeNavigationHaiku(*m_state, WTF::move(navigation));
++    notifyState();
 +}
 +
 +void WebView::notifyWebAuthnUnhandled(bool create)
@@ -264364,10 +264978,10 @@ index 0000000000000000000000000000000000000000..2ac6f643c3f2a939720153032cc0809c
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewPrivate.h b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2e7e95995d52a29282a42dc1452d340a3e65e338
+index 0000000000000000000000000000000000000000..2f93298527cdd41e71a322f56fefe49e4389755d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,277 @@
 +/*
 +   Copyright (C) 2014 Haiku, inc.
 +
@@ -264403,6 +265017,7 @@ index 0000000000000000000000000000000000000000..2e7e95995d52a29282a42dc1452d340a
 +namespace WebKit {
 +
 +class WebPreferences;
++struct SessionState;
 +#if USE(COORDINATED_GRAPHICS)
 +class AcceleratedBackingStore;
 +#endif
@@ -264432,6 +265047,9 @@ index 0000000000000000000000000000000000000000..2e7e95995d52a29282a42dc1452d340a
 +    void close();
 +    void handleMessage(const BMessage&);
 +    WebPageProxy* page() const { return m_page.get(); }
++    // BWebKitView::RestoreSessionState (#627): the restored back/forward
++    // list's current entry loads as a tracked navigation, as Back's does.
++    void restoreSessionStateHaiku(SessionState&&);
 +    // Tells the native window that a passkey request reached the browser's
 +    // own coordinator (B_WEBKIT_WEBAUTHN_UNHANDLED).
 +    void notifyWebAuthnUnhandled(bool create);
