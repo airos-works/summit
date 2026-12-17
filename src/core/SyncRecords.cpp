@@ -49,6 +49,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(showBookmarksBar);
     FIELD(verticalTabs);
     FIELD(verticalTabsCollapsed);
+    FIELD(spaces);
     FIELD(showVpnButton);
     FIELD(zoomTextOnly);
     FIELD(caretBrowsing);
@@ -101,7 +102,8 @@ enum class Setting { Single, Sites, Values };
 
 Setting SettingKind(std::string_view field)
 {
-    if (field == "siteShields" || field == "siteZoom") return Setting::Values;
+    // Spaces (#629): one record per space, by its id.
+    if (field == "siteShields" || field == "siteZoom" || field == "spaces") return Setting::Values;
     if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
         || field == "fingerprintingOff" || field == "translationSites") return Setting::Sites;
     return Setting::Single;

@@ -495,8 +495,9 @@ void BrowserWindow::SetTabPinned(int64 id, bool pinned)
     tab->pinTarget = pinned && !tab->offTheRecord ? WebActionURL(tab->url) : "";
     // Its own name goes with the pin (#632).
     tab->pinTitle.clear();
-    // A pinned tab is in no group.
+    // A pinned tab is in no group; unpinned, it is in the window's space (#629).
     if (pinned) tab->group = 0;
+    else tab->space = ActiveSpace().id;
 #if SUMMIT_MODERN_WEBKIT
     // Extensions see it as Tab.pinned.
     fWebKitContext->SetBrowserTabPinned(tab->view, pinned);
@@ -650,6 +651,8 @@ void BrowserWindow::AdoptTab(BMessage& message)
     tab->messenger = BMessenger(tab->view);
     tab->view->SetNotificationTarget(BMessenger(this));
     tab->devTools = BMessenger();
+    // From another window: into this one's space (#629).
+    tab->space = ActiveSpace().id;
     size_t pinned = 0;
     while (pinned < fTabs.size() && fTabs[pinned].pinned) ++pinned;
     const int64 id = tab->id;

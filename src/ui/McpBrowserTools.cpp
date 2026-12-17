@@ -358,17 +358,20 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         "strip_drag (testing: drags the tab in the tab strip to share 0-1 of the way along the tab with and drops it; hold keeps "
         "the button down until strip_release), splitter_drag (testing: as splitter, by a pointer drag in the page area), "
         "sidebar_drag (testing: drags the vertical tab sidebar's edge position pixels, negative narrower; past its minimum it "
-        "collapses, a collapsed one dragged out expands), untile, arrange "
+        "collapses, a collapsed one dragged out expands), pointer (testing: moves the real pointer to x, y in the window), "
+        "strip_click (testing: a click at x, y in the tab strip, y negative from its bottom; button 2 secondary), untile, arrange "
         "(arrangement side-by-side, stacked or grid), follower (on: links clicked in the first tile load in the second), "
         "splitter (moves splitter index of the tiling to position, in the page area's pixels).",
         Schema().Enum("action", "What to do", {"reload", "stop", "back", "forward", "select", "close", "zoom", "devtools",
-                "tile", "join", "untile", "arrange", "follower", "splitter", "splitter_drag", "strip_drag", "strip_release", "sidebar_drag"}, true)
+                "tile", "join", "untile", "arrange", "follower", "splitter", "splitter_drag", "strip_drag", "strip_release", "sidebar_drag",
+                "pointer", "strip_click"}, true)
             .String("tab", kTabArgument).Number("factor", "Zoom factor for zoom").Boolean("activate", "For select: raise the window")
             .String("panel", "For devtools: elements, network, console or storage")
             .String("with", "For tile and join: the tab to tile beside (same window)")
             .Enum("side", "For tile: where the tab goes (default right)", {"left", "right", "top", "bottom"})
             .Enum("arrangement", "For arrange", {"side-by-side", "stacked", "grid"})
             .Boolean("on", "For follower").Integer("splitter", "For splitter: its index").Number("position", "For splitter; for sidebar_drag how far")
+            .Number("x", "For pointer and strip_click").Number("y", "For pointer and strip_click").Integer("button", "For strip_click: 1 or 2")
             .Number("share", "For strip_drag: where along the tab with (0-1, default 0.5)").Boolean("hold", "For strip_drag: keep the button down"),
         [](const Json& arguments) {
             Json request = {{"action", mcp::StringArgument(arguments, "action")}};
@@ -387,6 +390,9 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
             if (mcp::HasArgument(arguments, "position")) request["position"] = mcp::NumberArgument(arguments, "position", 0);
             if (mcp::HasArgument(arguments, "share")) request["share"] = mcp::NumberArgument(arguments, "share", 0.5);
             if (mcp::HasArgument(arguments, "hold")) request["hold"] = mcp::BooleanArgument(arguments, "hold", false);
+            for (const char* name : {"x", "y"})
+                if (mcp::HasArgument(arguments, name)) request[name] = mcp::NumberArgument(arguments, name, 0);
+            if (mcp::HasArgument(arguments, "button")) request["button"] = mcp::IntegerArgument(arguments, "button", 1);
             return ToolResult::Data(AskTab(McpResolveTab(arguments), request));
         }, false});
 

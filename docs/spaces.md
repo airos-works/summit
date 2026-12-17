@@ -1,0 +1,128 @@
+# Spaces (#629)
+
+Spaces are named sets of tabs in a window, as in Arc and Zen: "Work",
+"Personal", "Reading". A window shows one space at a time; each space has
+its own tabs, a colour that tints the tab sidebar, an icon, and optionally a
+container its new tabs open in. Pinned tabs are shared between spaces.
+
+Front ends: air/OS. GNOME and KDE are a follow-up (#685).
+
+## What the user sees
+
+- **The sidebar's foot.** With View › Vertical Tabs on, the bottom of the
+  sidebar shows a round mark per space (its icon, or its name's first
+  letter) and a **+** that makes a new one. The window's space is drawn
+  filled; a click on another mark switches to it, and a secondary click
+  opens the space's menu. Collapsed, the sidebar shows the window's space
+  alone: a click lists every space and New Space. The space's colour tints
+  the sidebar.
+- **View › Spaces** lists the spaces (choose one to switch), **Next Space**
+  and **Previous Space** (Command-Option-Right and Command-Option-Left:
+  Control-Command-arrows switch air/OS's workspaces), **New Space…** and
+  **Current Space ▸** (the space menu below). The menu works with the tabs
+  across the top too, where there is no foot.
+- **A sideways swipe** (two fingers on a touchpad, a tilted wheel) over the
+  sidebar goes to the next or previous space, one space per swipe.
+- **The space menu**: Rename… (name and icon: an emoji or a letter or two),
+  Colour ▸ (the nine tab group colours, or none), Container for New Tabs ▸
+  (no container or one of the containers), Move Space Left / Right, and
+  Delete Space. The last space cannot be deleted; a deleted space's tabs go
+  to the first space.
+- **Tab menu › Move Tab to Space ▸** moves a tab to another space or a new
+  one. A moved tab leaves its tiling. Pinned tabs are not moved: they show by
+  their container (below).
+- **New tabs** open in the window's space. New Tab (Command-T, the **+**)
+  opens in the space's container when it has one, else in the container
+  chosen in Preferences › Containers. Links opened from a page keep that
+  page's container, and addresses from other programs follow the container
+  rules, as without spaces.
+  A new space starts with the container of the tab on show and a colour no
+  other space has.
+- **Switching** shows the tab of that space selected last, or opens a new
+  tab when the space has none. Selecting a tab of another space in any way
+  (Switch to Tab in the address field, Ctrl-Tab in recently used order,
+  List All Tabs, an extension's `tabs.update({active: true})`) switches to its space first. Command-1…9, Ctrl-Tab in strip order and the
+  tab after a closed one stay in the space.
+- **Pinned tabs** (the sidebar's tiles) are shared by container (Zen's
+  "separate essentials"): a pinned tab shows in the spaces whose container
+  is its container, so a Work space with the Work container shows the Work
+  pins and the spaces without a container show the pins without one. A
+  pinned tab whose container no space has shows in every space. Unpinning
+  puts a tab in the window's space.
+- **One space.** Until a second space is made, every tab is in a space
+  called Home and the foot shows its mark and the +. Making a space saves
+  Home as a real space with the tabs already open in it.
+- Private, Tor, web app and pop-up windows and the mobile view have no
+  spaces: their strip shows every tab.
+
+## Background behaviour
+
+A space that is not shown keeps its tabs open in the background: they are
+tabs that are not selected, exactly like a tab further along the strip, so
+everything Summit does with background tabs applies to them: they are told
+they are hidden (`document.visibilityState` is "hidden", animation frames
+stop), the compositor and memory releases of hidden pages apply, and
+unloading when memory is low may unload them. They are not hidden in the
+extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
+
+## How it works
+
+- `src/core/Spaces.{h,cpp}`: the list and its rules, without toolkit types.
+  A space is `{name, icon, color, order}` by an id (12 hex digits; the
+  default space is "home" on every device, so two devices that each make a
+  first space share one Home). `OrderedSpaces` sorts them (a profile
+  without spaces has one unsaved Home), `ResolveSpace` maps a missing or
+  deleted id to the first space, `TabInSpace` decides what a strip shows,
+  `NeighbourSpace` wraps around, and Add/Rename/SetColor/SetIcon/Move/Remove
+  edit the list (never the last space; at most 32).
+- `src/core/Profile`: `spaces` (id → space) and `spaceContainers` (id →
+  container: containers are this device's) in `profile.json`; each window's
+  session has `tabSpaces` (parallel to its tabs, empty for the first space)
+  and `space` (the one it shows).
+- **Sync**: spaces are a Preferences setting kept as one record per space
+  (`s/spaces/<hash of id>`, as site settings are), so two devices can add,
+  rename or delete different spaces; containers are not synced. A remote
+  deletion of every space leaves the unsaved Home.
+- air/OS: `src/ui/BrowserWindowSpaces.cpp` (switching, the menus, moving
+  tabs, the name sheet), `InStrip()` in the strip's labels, numbers, Next and
+  Previous Tab and the tab after a close, `FollowTabToSpace()` in
+  `SelectTab`, and the foot in `TabStrip` (`src/ui/Chrome.cpp`: `FootRect`,
+  `SpaceRect`, `DrawSpaces`, the sideways wheel). Windows hear of changes to
+  the list as settings changes. MCP `summary`/`tabs` report each tab's
+  `space` and `inStrip` and the window's `spaces`.
+
+## Tests
+
+- `tests/SpacesTests.cpp` (`summit_spaces`): the default space, adding (Home
+  made real first), names, colours, icons, order, the pinned-tab rule with
+  and without containers, wrap-around, reordering, deleting (never the last,
+  containers forgotten), the limit, and the profile and session form
+  (bad ids dropped). `tests/SyncRecordsTests.cpp` `Spaces()`: two devices add
+  spaces, a rename and a deletion reach the other, containers stay local.
+- air/OS, in a QEMU VM (6 cores, 10 GB, llvmpipe) on 2026-12-18:
+  - made, renamed (with an icon), recoloured, reordered and deleted spaces
+    from the name sheet and the space menu's messages; the last space was
+    kept when asked to delete it; a deleted space's tabs went to the first;
+  - switched by clicking the foot, Command-Option-Right/Left (wraps) and
+    the View menu; Move Tab to Space; selection followed;
+  - quit and restarted: the three spaces, their colours, every tab's space,
+    the window's space, the pinned tabs and a space's container came back;
+  - a space with a container: Command-T in it opened a tab in that
+    container; a cookie set there (`who=office`) was not seen by the same
+    address in the Home space, which had its own (`who=home`);
+  - 3 spaces × 10 tabs of a page that animates a canvas every frame and
+    runs a 100 ms timer (plus 6 other tabs): the shown tab ran at 60
+    frames a second; the tabs of the hidden spaces reported
+    `visibilityState` "hidden", ran no animation frames and their timers
+    were throttled (under one tick a second). All 36 tabs' web processes
+    used 0.46-0.56 cores together, all of it the shown tab's (the others
+    0.00-0.01); switching space made the other space's tab visible and the
+    previous one hidden. Web processes held 184 MiB resident each (median,
+    counting shared libraries in each); memory is the same as the same
+    tabs in one strip, as nothing is kept per space.
+
+## Not done
+
+- GNOME and KDE: #685.
+- Per-space themes beyond one colour, space lock, per-space bookmarks and
+  routing sites to spaces (Zen has them) are not part of #629.

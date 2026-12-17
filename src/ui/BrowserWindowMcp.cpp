@@ -10,6 +10,7 @@
 #include "core/Address.h"
 #include <WebKit/WebKitView.h>
 #include <InterfaceDefs.h>
+#include <WindowScreen.h>
 #include <Screen.h>
 #include <StringView.h>
 #include <TextControl.h>
@@ -168,6 +169,11 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             if (item.devTools.IsValid()) entry["developerToolsOpen"] = true;
             if (item.readerActive) entry["readerMode"] = true;
             if (item.container) entry["container"] = item.container;
+            // Spaces (#629): its space and whether the strip shows it.
+            if (SpacesOn()) {
+                entry["space"] = fSpaceList.empty() ? item.space : ResolveSpace(fSpaceList, item.space).id;
+                entry["inStrip"] = InStrip(item);
+            }
             if (item.offTheRecord) entry["offTheRecord"] = {{"site", item.offTheRecord->site}};
             if (!item.offTheRecordPending.empty()) entry["offTheRecordPending"] = true;
             if (item.safetyView) entry["interstitial"] = {{"reason", item.safetyReason}, {"url", item.safetyURL}};
@@ -201,6 +207,17 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             {"downloads", fDownloads.size()}, {"closing", fClosingWindow}, {"tabs", tabs},
             {"softwareRenderingNoticePending", fSoftwareRenderingNoticePending}};
         if (fPreviewPage) window["preview"] = tabName(*fPreviewPage);
+        // Spaces (#629) and Compact and Focus Mode (#630).
+        if (SpacesOn()) {
+            json spaces = json::array();
+            for (const auto& entry : fSpaceList)
+                spaces.push_back({{"id", entry.id}, {"name", entry.space.name}, {"color", entry.space.color},
+                    {"container", entry.container}, {"active", entry.id == ActiveSpace().id}});
+            window["spaces"] = std::move(spaces);
+        }
+        window["chrome"] = {{"compact", fCompact}, {"focus", fFocus}, {"revealedTop", fRevealTop}, {"revealedSide", fRevealSide},
+            {"hiddenViews", fConcealed.size()}, {"pages", Rect(fPages->ConvertToScreen(fPages->Bounds()))},
+            {"addressFocused", fAddress->TextView()->IsFocus()}};
         // Tor windows (#330): tor's state as the window last heard it.
         if (fTor) {
             window["tor"] = true;
@@ -352,6 +369,36 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             post(B_MOUSE_MOVED, start + BPoint((end.x - start.x) * step / 10, (end.y - start.y) * step / 10), B_PRIMARY_MOUSE_BUTTON);
         post(B_MOUSE_UP, end, 0);
         return json{{"from", {start.x, start.y}}, {"to", {end.x, end.y}}}.dump();
+    }
+    if (action == "pointer") {
+        // Testing Compact and Focus Mode (#630): the real pointer to x, y in
+        // the window (as input_server moves it), so the edges see it.
+        const BPoint screen = ConvertToScreen(BPoint(request.value("x", 0.0f), request.value("y", 0.0f)));
+        set_mouse_position(int32(screen.x), int32(screen.y));
+        return json{{"screen", {screen.x, screen.y}}}.dump();
+    }
+    if (action == "strip_click") {
+        // Testing the tab strip and the sidebar's foot (#629): a click at x,
+        // y in the strip (y negative: from its bottom), button 1 or 2.
+        const BRect bounds = fTabStrip->Bounds();
+        float y = request.value("y", 0.0f);
+        if (y < 0) y = bounds.bottom + 1 + y;
+        const BPoint at(request.value("x", 0.0f), y);
+        const int32 buttons = request.value("button", 1) == 2 ? B_SECONDARY_MOUSE_BUTTON : B_PRIMARY_MOUSE_BUTTON;
+        for (uint32 what : {uint32(B_MOUSE_DOWN), uint32(B_MOUSE_UP)}) {
+            BMessage event(what);
+            event.AddInt64("when", system_time());
+            const BPoint screen = fTabStrip->ConvertToScreen(at);
+            event.AddPoint("screen_where", screen);
+            event.AddPoint("where", ConvertFromScreen(screen));
+            event.AddPoint("be:view_where", at);
+            event.AddInt32("buttons", what == B_MOUSE_DOWN ? buttons : 0);
+            event.AddInt32("modifiers", 0);
+            if (what == B_MOUSE_DOWN) event.AddInt32("clicks", 1);
+            event.AddInt32("_view_token", _get_object_token_(fTabStrip));
+            PostMessage(&event, fTabStrip);
+        }
+        return json{{"at", {at.x, at.y}}, {"strip", Rect(fTabStrip->ConvertToScreen(bounds))}}.dump();
     }
     if (action == "sidebar_drag") {
         // Testing the tab sidebar: its edge pressed and dragged across by

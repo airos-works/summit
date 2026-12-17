@@ -309,6 +309,34 @@ static void CompetingPasswords()
     }
 }
 
+// Spaces (#629) are one record per space: two devices add their own, a
+// rename reaches the other, a deletion too, and containers stay local.
+static void Spaces()
+{
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    auto& pa = a.data.profile;
+    auto& pb = b.data.profile;
+    std::string home;
+    const auto work = summit::AddSpace(pa.spaces, "Work", "blue", "", &home);
+    pa.spaceContainers[work] = 3;
+    Archive drive;
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb.spaces == pa.spaces && pb.spaces.size() == 2 && pb.spaces.at(work).name == "Work");
+    CHECK(pb.spaceContainers.empty());
+    const auto play = summit::AddSpace(pb.spaces, "Play", "green", "");
+    CHECK(summit::RenameSpace(pa.spaces, work, "Office"));
+    a.run(drive);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa.spaces == pb.spaces && pa.spaces.size() == 3 && pa.spaces.at(work).name == "Office" && pa.spaces.contains(play));
+    CHECK(summit::RemoveSpace(pb.spaces, pb.spaceContainers, play));
+    b.run(drive);
+    a.run(drive);
+    CHECK(!pa.spaces.contains(play) && pa.spaces.size() == 2 && pa.spaceContainers.at(work) == 3);
+}
+
 int main()
 {
     MultipleHeads();
@@ -317,6 +345,7 @@ int main()
     PhoneAndWindowsStore();
     IndependentSites();
     DifferentVersions();
+    Spaces();
     // Refuse to publish a version the next device would reject.
     Archive full;
     for (int i = 0; i <= 1024; ++i) full.seen[Hash(std::to_string(i)).substr(0, 32)] = 1;

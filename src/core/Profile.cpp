@@ -446,6 +446,14 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     }
                 if (auto sidebar = item.find("sidebar"); sidebar != item.end() && sidebar->is_string())
                     window.sidebar = sidebar->get<std::string>().substr(0, 256);
+                if (auto spaces = item.find("tabSpaces"); spaces != item.end() && spaces->is_array())
+                    for (const auto& space : *spaces) {
+                        if (window.tabSpaces.size() >= window.tabs.size()) break;
+                        window.tabSpaces.push_back(space.is_string() ? space.get<std::string>().substr(0, 32) : "");
+                    }
+                if (auto space = item.find("space"); space != item.end() && space->is_string()) window.space = space->get<std::string>().substr(0, 32);
+                if (auto compact = item.find("compact"); compact != item.end() && compact->is_boolean()) window.compact = compact->get<bool>();
+                if (auto focus = item.find("focus"); focus != item.end() && focus->is_boolean()) window.focus = focus->get<bool>();
                 if (auto tilings = item.find("tilings"); tilings != item.end() && tilings->is_array() && tilings->size() <= 256)
                     for (const auto& entry : *tilings) {
                         if (!entry.is_object()) continue;
@@ -556,6 +564,24 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.verticalTabsCollapsed = collapsed->get<bool>();
         if (auto width = j.find("verticalTabsWidth"); width != j.end() && width->is_number_integer())
             profile.verticalTabsWidth = std::clamp(width->get<int>(), 0, 1000);
+        if (auto spaces = j.find("spaces"); spaces != j.end() && spaces->is_object() && spaces->size() <= 4 * kMaxSpaces) {
+            for (const auto& [id, item] : spaces->items()) {
+                if (!item.is_object()) continue;
+                Space space;
+                if (auto name = item.find("name"); name != item.end() && name->is_string()) space.name = name->get<std::string>().substr(0, 1024);
+                if (auto icon = item.find("icon"); icon != item.end() && icon->is_string()) space.icon = icon->get<std::string>().substr(0, 256);
+                if (auto color = item.find("color"); color != item.end() && color->is_string()) space.color = color->get<std::string>().substr(0, 16);
+                if (auto order = item.find("order"); order != item.end() && order->is_number_integer())
+                    space.order = int32_t(std::clamp<int64_t>(order->get<int64_t>(), -1000000, 1000000));
+                profile.spaces[id] = std::move(space);
+            }
+            NormalizeSpaces(profile.spaces);
+        }
+        if (auto containers = j.find("spaceContainers"); containers != j.end() && containers->is_object())
+            for (const auto& [id, container] : containers->items())
+                if (profile.spaces.contains(id) && container.is_number_unsigned() && container.get<uint64_t>() <= UINT32_MAX)
+                    profile.spaceContainers[id] = container.get<uint32_t>();
+        if (auto compact = j.find("compactMode"); compact != j.end() && compact->is_boolean()) profile.compactMode = compact->get<bool>();
         if (auto bar = j.find("showBookmarksBar"); bar != j.end()) profile.showBookmarksBar = bar->get<bool>();
         if (auto vpn = j.find("showVpnButton"); vpn != j.end() && vpn->is_boolean()) profile.showVpnButton = vpn->get<bool>();
         if (auto translation = j.find("translation"); translation != j.end() && translation->is_object())
@@ -736,6 +762,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (!item.is_object()) continue;
                 WebApp app { item.value("id", ""), item.value("name", ""), item.value("startURL", ""),
                     item.value("scope", ""), item.value("launcher", "") };
+                if (auto focus = item.find("focusMode"); focus != item.end() && focus->is_boolean()) app.focusMode = focus->get<bool>();
                 const bool valid = !app.id.empty() && app.id.size() <= 64
                     && std::all_of(app.id.begin(), app.id.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)); })
                     && (app.startURL.rfind("https://", 0) == 0 || app.startURL.rfind("http://", 0) == 0);
@@ -1530,6 +1557,11 @@ std::string Profile::Serialize() const
                 item["tabGroups"] = window.tabGroups;
             }
             if (!window.sidebar.empty()) item["sidebar"] = window.sidebar;
+            if (std::any_of(window.tabSpaces.begin(), window.tabSpaces.end(), [](const std::string& space) { return !space.empty(); }))
+                item["tabSpaces"] = window.tabSpaces;
+            if (!window.space.empty()) item["space"] = window.space;
+            if (window.compact) item["compact"] = true;
+            if (window.focus) item["focus"] = true;
             if (!window.tilings.empty()) {
                 json tilings = json::array();
                 for (const auto& tiling : window.tilings) {
@@ -1583,6 +1615,18 @@ std::string Profile::Serialize() const
             }()},
             {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"verticalTabs", verticalTabs},
             {"verticalTabsCollapsed", verticalTabsCollapsed}, {"verticalTabsWidth", verticalTabsWidth}, {"showVpnButton", showVpnButton},
+            {"spaces", [&] {
+                json list = json::object();
+                for (const auto& [id, space] : spaces)
+                    list[id] = {{"name", space.name}, {"icon", space.icon}, {"color", space.color}, {"order", space.order}};
+                return list;
+            }()},
+            {"spaceContainers", [&] {
+                json list = json::object();
+                for (const auto& [id, container] : spaceContainers) if (container && spaces.contains(id)) list[id] = container;
+                return list;
+            }()},
+            {"compactMode", compactMode},
             {"translation", TranslationToJSON(translation)}, {"sinceLastVisit", SinceLastVisitToJSON(sinceLastVisit)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"shiftContextMenu", shiftContextMenu}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
@@ -1656,9 +1700,11 @@ std::string Profile::Serialize() const
             }()},
             {"autoplay", autoplay}, {"userAgent", FindUserAgentPreset(userAgent).id}, {"webFonts", webFonts}, {"webApps", [&] {
                 json apps = json::array();
-                for (const auto& app : webApps)
+                for (const auto& app : webApps) {
                     apps.push_back({{"id", app.id}, {"name", app.name}, {"startURL", app.startURL},
                         {"scope", app.scope}, {"launcher", app.launcher}});
+                    if (app.focusMode) apps.back()["focusMode"] = true;
+                }
                 return apps;
             }()},
             {"interfaceStyle", interfaceStyle}, {"searchEngine", searchEngine}, {"searchEngineFallback", searchEngineFallback},

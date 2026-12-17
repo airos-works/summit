@@ -18,6 +18,7 @@ static bool SameSessionButTitles(const WindowSession& a, const WindowSession& b)
     if (a.selected != b.selected || a.tabs.size() != b.tabs.size() || a.containers != b.containers
         || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
         || a.hiddenTabs != b.hiddenTabs || a.tabValues != b.tabValues || a.windowValues != b.windowValues || a.sidebar != b.sidebar
+        || a.tabSpaces != b.tabSpaces || a.space != b.space || a.compact != b.compact || a.focus != b.focus
         || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
     for (size_t i = 0; i < a.tabs.size(); ++i)
         if (a.tabs[i].url != b.tabs[i].url) return false;
@@ -29,6 +30,7 @@ static bool SameSession(const WindowSession& a, const WindowSession& b)
     if (a.selected != b.selected || a.tabs.size() != b.tabs.size() || a.containers != b.containers
         || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
         || a.hiddenTabs != b.hiddenTabs || a.tabValues != b.tabValues || a.windowValues != b.windowValues || a.sidebar != b.sidebar
+        || a.tabSpaces != b.tabSpaces || a.space != b.space || a.compact != b.compact || a.focus != b.focus
         || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
     for (size_t i = 0; i < a.tabs.size(); ++i)
         if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].title != b.tabs[i].title) return false;

@@ -41,6 +41,19 @@ constexpr uint32 kTabListMenu = 'tblm';
 // menu ("group", "where").
 constexpr uint32 kToggleTabGroup = 'tgtg';
 constexpr uint32 kTabGroupMenu = 'tgmn';
+// Spaces (#629), sent to the window by the sidebar's foot and its menus:
+// select "space" (string); the next or previous one ("direction", int32,
+// -1 or 1: also a sideways swipe over the sidebar); a space's menu
+// ("space", "where"); New Space ("where" optional); an edit of a space
+// ("space", "action": rename, icon, color, container, earlier, later,
+// delete; "name", "icon", "color", "container"); a tab moved to a space
+// ("id", "space"; "new": to a new one).
+constexpr uint32 kSelectSpace = 'spsl';
+constexpr uint32 kSwitchSpace = 'spnx';
+constexpr uint32 kSpaceMenu = 'spmn';
+constexpr uint32 kNewSpace = 'spnw';
+constexpr uint32 kSpaceAction = 'spce';
+constexpr uint32 kMoveTabToSpace = 'sptm';
 // Private windows draw their bars in purple, so they cannot be mistaken for
 // ordinary ones. The window registers itself; its views look it up.
 void SetPrivateWindow(const BWindow* window, bool privateBrowsing);
@@ -272,6 +285,19 @@ void DrawUnreadBadge(BView* view, BPoint iconLeftTop, int count);
 // edge can be dragged: past the minimum width the sidebar collapses to a
 // column of icons (kCollapseVerticalTabs "collapsed"), dragged out again it
 // expands; the width is told when the edge is let go (kVerticalTabsWidth).
+// A space (#629) at the tab sidebar's foot: its mark (icon or initial) in
+// its colour (alpha 0: none), the window's own lit.
+struct SpaceLabel {
+    std::string id, name, mark;
+    rgb_color color = {0, 0, 0, 0};
+    bool active = false;
+    bool operator==(const SpaceLabel& other) const
+    {
+        return id == other.id && name == other.name && mark == other.mark && active == other.active
+            && color.red == other.color.red && color.green == other.color.green && color.blue == other.color.blue
+            && color.alpha == other.color.alpha;
+    }
+};
 class TabStrip : public BView {
 public:
     TabStrip();
@@ -293,6 +319,11 @@ public:
     bool Vertical() const { return fVertical; }
     // Its edge is being dragged: it keeps the state the drag gave it.
     bool Resizing() const { return fResizing; }
+    // A tab is being dragged (Compact Mode keeps the chrome shown, #630).
+    bool Dragging() const { return fDragTab && fDragging; }
+    // Spaces (#629): the marks at the sidebar's foot, which also takes the
+    // active one's colour; empty: no foot (one space, private windows).
+    void SetSpaces(std::vector<SpaceLabel> spaces);
     void Draw(BRect update) override;
     void MouseDown(BPoint where) override;
     void MouseUp(BPoint where) override;
@@ -443,6 +474,19 @@ private:
     // Tabs opened out of sight, until they are seen.
     std::vector<int64> fAttention;
     bool fHadTabs = false;
+    // Spaces (#629): the foot (invalid without spaces or across the top),
+    // a space's mark in it (index == count: the New Space button, expanded
+    // only), the one under the pointer (-1 none) and a sideways swipe over
+    // the sidebar being added up.
+    std::vector<SpaceLabel> fSpaces;
+    BRect FootRect() const;
+    BRect SpaceRect(size_t index) const;
+    int32 SpaceAt(BPoint where) const;
+    void DrawSpaces(rgb_color base, rgb_color text);
+    rgb_color SidebarTint(rgb_color base) const;
+    int32 fHoverSpace = -1;
+    float fSwipe = 0;
+    bigtime_t fSwipeAt = 0, fSwitchedAt = 0;
 };
 // A bookmark or a folder as the bookmarks bar and the Bookmarks menu show it:
 // a copy of the profile's, which menus read from their own threads.

@@ -6,6 +6,7 @@
 #include "PageRecord.h"
 #include "Protocol.h"
 #include "ReadingList.h"
+#include "Spaces.h"
 #include <cstdint>
 #include <tuple>
 #include <ctime>
@@ -82,6 +83,13 @@ struct WindowSession {
     std::string windowValues;
     // The extension whose sidebar the window showed (#389), or empty.
     std::string sidebar;
+    // Spaces (#629): each tab's space id (parallel to tabs, possibly
+    // shorter; empty: the first space) and the space the window shows.
+    std::vector<std::string> tabSpaces;
+    std::string space;
+    // Compact Mode and Focus Mode (#630): the chrome hides until the
+    // pointer reaches the window's edge.
+    bool compact = false, focus = false;
     bool HasFrame() const { return frame[2] > frame[0] && frame[3] > frame[1]; }
 };
 // A server certificate the user chose to trust for a host although it failed
@@ -106,6 +114,8 @@ struct WebApp {
     std::string startURL;
     std::string scope;    // pages under this address belong to the app
     std::string launcher; // the launcher file (Deskbar and Tracker open it)
+    // Its windows open in Focus Mode (#630): the page alone.
+    bool focusMode = false;
 };
 // A contact card or postal address for AutoFill (#149). Kept in the profile,
 // as Firefox keeps its addresses in a plain file: it is what the user types
@@ -320,6 +330,12 @@ struct Profile {
     // interface scale); 0 for the front end's own default. Dragging the
     // sidebar under its minimum collapses it instead (verticalTabsCollapsed).
     int verticalTabsWidth = 0;
+    // Spaces (#629, Spaces.h): the profile's list, synced as one record per
+    // space, and the container each space's new tabs open in (this device's).
+    SpaceMap spaces;
+    SpaceContainers spaceContainers;
+    // Compact Mode (#630) for new windows: the last window's choice.
+    bool compactMode = false;
     // The toolbar's VPN button (#333): shown unless the user hid it.
     bool showVpnButton = true;
     TranslationPreferences translation;

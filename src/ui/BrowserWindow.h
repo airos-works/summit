@@ -371,6 +371,10 @@ private:
         std::string nowPlaying;
         // The tab group it is in (TabGroup::id), 0 for none.
         int64 group = 0;
+        // Its space (#629, Spaces.h): an id of the profile's spaces; empty
+        // or gone means the first. Pinned tabs keep theirs for when they
+        // are unpinned but show by their container (TabInSpace).
+        std::string space;
         // Extensions (BrowserWindowExtensionTabs.cpp): Firefox's tabs.hide()
         // (not in the strip), whether the browser may unload it by itself,
         // the tab selected when it closes while shown (0: the next one),
@@ -1190,6 +1194,74 @@ private:
     // together (the longest run keeps it), a tab between two of a group
     // joins it, and a group without tabs is gone. True when it changed something.
     bool NormalizeTabGroups();
+    // Spaces (#629, BrowserWindowSpaces.cpp): the profile's spaces in order
+    // (read again when the settings change), the one the window shows, and
+    // whether this window has them at all (not private, Tor, web app,
+    // pop-up or mobile windows: there every tab is in the strip).
+    std::vector<summit::SpaceEntry> fSpaceList;
+    std::string fSpace;
+    BMenu* fSpacesMenu = nullptr;
+    bool SpacesOn() const;
+    // Reads the list again; true when it changed (the strip is redrawn).
+    bool RefreshSpaces();
+    // The tab is in the strip: not hidden by an extension, and in the
+    // window's space (the selected tab always is).
+    bool InStrip(const Tab&) const;
+    const summit::SpaceEntry& ActiveSpace() const;
+    // Shows a space: its last selected tab, or a new tab when it has none.
+    void SelectSpace(const std::string& id);
+    // The space a tab that is to be selected is in, when it is not in the
+    // window's: SelectTab switches to it first.
+    void FollowTabToSpace(const Tab&);
+    void MoveTabToSpace(int64 id, const std::string& space);
+    void SpaceMessage(BMessage* message);
+    void ShowSpaceMenu(const BMessage& message);
+    void FillSpaceMenu(BMenu* menu, const std::string& id);
+    void RefreshSpacesMenu();
+    void UpdateSpaceFoot();
+    // The container a new tab of the window's space opens in (0: none).
+    uint32 SpaceContainer() const;
+    // Compact Mode and Focus Mode (#630, BrowserWindowCompact.cpp): the
+    // chrome hides (Compact: the menu bar, toolbar, bookmarks and tabs, the
+    // sidebar apart; Focus: all of that and the status line) and comes back
+    // while the pointer rests at the window's top (or left, for the
+    // sidebar) edge, the address field has the focus, a menu or a sheet of
+    // the window is open or a tab is dragged. Revealed chrome pushes the
+    // page down (Haiku draws sibling views in no set order and direct
+    // present writes over anything in the page's place: no overlay).
+    bool fCompact = false, fFocus = false;
+    bool fRevealTop = false, fRevealSide = false;
+    // The views it hid (each Hide()n once) and the reveal strip of Focus Mode.
+    std::vector<BView*> fConcealed;
+    BView* fRevealStrip = nullptr;
+    BMenuItem* fCompactItem = nullptr;
+    BMenuItem* fFocusItem = nullptr;
+    // A pointer resting in an edge zone (1 top, 2 left) since, and where
+    // it last was (window coordinates); the timer of rests and of checks
+    // while revealed; when the pointer left the revealed chrome.
+    int fEdgeZone = 0;
+    bigtime_t fEdgeSince = 0, fLeftChromeAt = 0;
+    BPoint fChromePointer;
+    std::unique_ptr<BMessageRunner> fChromeTimer;
+    int fChromeLift = 0;
+    bool ChromeHides() const { return (fCompact || fFocus) && !fMobile && !fFullScreenTab; }
+    void SetCompactMode(bool on);
+    void SetFocusMode(bool on);
+    // Hides what the modes and the reveal state say, shows the rest.
+    void ConcealChrome();
+    void UncoverChrome();
+    void RevealChrome(bool top, bool side);
+    void ChromePointerMoved(BPoint where);
+    void ChromeTick();
+    bool ChromeHeld() const;
+    void NoticeBackgroundTab(const std::string& title);
+    // Around code that shows or hides the chrome's views itself: the modes'
+    // hiding is lifted meanwhile and applied again after.
+    struct ChromeLift {
+        explicit ChromeLift(BrowserWindow& window) : fWindow(window) { if (fWindow.fChromeLift++ == 0) fWindow.UncoverChrome(); }
+        ~ChromeLift() { if (--fWindow.fChromeLift == 0) fWindow.ConcealChrome(); }
+        BrowserWindow& fWindow;
+    };
     // Every change to the groups: the strip, extensions and the session.
     void TabGroupsChanged(const std::vector<int64>& moved = { });
     // What extensions are told of this window's groups (SetBrowserWindowTabGroups).

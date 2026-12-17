@@ -1064,7 +1064,8 @@ TabStrip::Layout TabStrip::ComputeLayout() const
             layout.newTab = layout.list.OffsetByCopy(-cell, 0);
         }
         left = height;
-        right = std::max(height, bounds.bottom - height + 1);
+        const BRect foot = FootRect();
+        right = std::max(height, (foot.IsValid() ? foot.top - 1 : bounds.bottom) - height + 1);
         arrow = 0;
     } else if (haiku) {
         layout.list = BRect(bounds.right - 25, bounds.top + 3, bounds.right - 5, bounds.bottom - 3);
@@ -1179,7 +1180,9 @@ TabStrip::Layout TabStrip::ComputeLayout() const
         // As many whole tabs as fit, so that an arrow steps by whole tabs.
         layout.width = available / std::max(1.0f, std::floor(available / minimum));
     }
-    layout.area = fVertical ? BRect(0, left, bounds.right, bounds.bottom) : BRect(left, bounds.top, left + available - 1, bounds.bottom);
+    const BRect foot = FootRect();
+    layout.area = fVertical ? BRect(0, left, bounds.right, foot.IsValid() ? foot.top - 1 : bounds.bottom)
+        : BRect(left, bounds.top, left + available - 1, bounds.bottom);
     layout.contentWidth = place();
     return layout;
 }
@@ -1736,6 +1739,110 @@ void TabStrip::DrawSidebar(const Layout& layout, rgb_color base, rgb_color text)
         StrokeLine(BPoint(edge.right, edge.top), BPoint(edge.right, edge.bottom));
     }
 }
+void TabStrip::SetSpaces(std::vector<SpaceLabel> spaces)
+{
+    if (spaces == fSpaces) return;
+    const bool footChanged = spaces.empty() != fSpaces.empty();
+    fSpaces = std::move(spaces);
+    fHoverSpace = -1;
+    if (footChanged) ScrollTo(fScroll);
+    Invalidate();
+}
+BRect TabStrip::FootRect() const
+{
+    if (!fVertical || fSpaces.empty()) return BRect();
+    const BRect bounds = Bounds();
+    const float height = Height() + 4;
+    // Never over the header.
+    if (bounds.Height() < 3 * height) return BRect();
+    return BRect(0, bounds.bottom - height + 1, bounds.right - 4, bounds.bottom);
+}
+BRect TabStrip::SpaceRect(size_t index) const
+{
+    const BRect foot = FootRect();
+    if (!foot.IsValid()) return BRect();
+    const float cell = foot.Height() + 1;
+    // Collapsed: the window's space alone, in the middle.
+    if (fCollapsed) {
+        if (index != 0) return BRect();
+        const float left = std::floor((foot.left + foot.right - cell) / 2);
+        return BRect(left, foot.top, left + cell - 1, foot.bottom);
+    }
+    // The marks from the left, the + after them; as many as fit.
+    const float left = foot.left + 6 + index * cell;
+    if (left + cell - 1 > foot.right - 2) return BRect();
+    return BRect(left, foot.top, left + cell - 1, foot.bottom);
+}
+int32 TabStrip::SpaceAt(BPoint where) const
+{
+    if (!FootRect().Contains(where)) return -1;
+    if (fCollapsed) {
+        if (!SpaceRect(0).Contains(where)) return -1;
+        for (size_t i = 0; i < fSpaces.size(); ++i) if (fSpaces[i].active) return int32(i);
+        return 0;
+    }
+    for (size_t i = 0; i <= fSpaces.size(); ++i)
+        if (SpaceRect(i).Contains(where)) return int32(i);
+    return -1;
+}
+rgb_color TabStrip::SidebarTint(rgb_color base) const
+{
+    if (!fVertical) return base;
+    for (const auto& space : fSpaces)
+        if (space.active && space.color.alpha) return Mix(base, space.color, 0.13f);
+    return base;
+}
+void TabStrip::DrawSpaces(rgb_color base, rgb_color text)
+{
+    const BRect foot = FootRect();
+    if (!foot.IsValid()) return;
+    SetHighColor(base);
+    FillRect(foot);
+    SetHighColor(Mix(text, base, 0.82f));
+    StrokeLine(BPoint(foot.left, foot.top), BPoint(foot.right, foot.top));
+    font_height metrics;
+    GetFontHeight(&metrics);
+    auto mark = [&](const BRect& cell, const std::string& label, rgb_color color, bool active, bool hover) {
+        const BPoint c(std::floor((cell.left + cell.right) / 2) + 0.5f, std::floor((cell.top + cell.bottom) / 2) + 1.5f);
+        const float r = std::floor(cell.Height() / 2) - 4;
+        const rgb_color fill = color.alpha ? color : Mix(text, base, 0.55f);
+        if (active || hover) {
+            SetHighColor(Mix(base, fill, active ? 0.35f : 0.18f));
+            FillEllipse(c, r + 2, r + 2);
+        }
+        SetHighColor(active ? fill : Mix(fill, base, 0.45f));
+        SetPenSize(active ? 2 : 1.3f);
+        StrokeEllipse(c, r, r);
+        SetPenSize(1);
+        BString shown(label.c_str());
+        TruncateString(&shown, B_TRUNCATE_END, 2 * r);
+        SetHighColor(active ? text : Mix(text, base, 0.3f));
+        SetDrawingMode(B_OP_OVER);
+        DrawString(shown.String(), BPoint(std::floor(c.x - StringWidth(shown.String()) / 2),
+            std::floor(c.y + (metrics.ascent - metrics.descent) / 2)));
+        SetDrawingMode(B_OP_COPY);
+    };
+    if (fCollapsed) {
+        for (const auto& space : fSpaces)
+            if (space.active) mark(SpaceRect(0), space.mark, space.color, true, fHoverSpace >= 0);
+        return;
+    }
+    for (size_t i = 0; i < fSpaces.size(); ++i) {
+        const BRect cell = SpaceRect(i);
+        if (!cell.IsValid()) break;
+        mark(cell, fSpaces[i].mark, fSpaces[i].color, fSpaces[i].active, fHoverSpace == int32(i));
+    }
+    // New Space: a plus.
+    const BRect add = SpaceRect(fSpaces.size());
+    if (add.IsValid()) {
+        const BPoint c(std::floor((add.left + add.right) / 2) + 0.5f, std::floor((add.top + add.bottom) / 2) + 1.5f);
+        SetHighColor(fHoverSpace == int32(fSpaces.size()) ? text : Mix(text, base, 0.35f));
+        SetPenSize(1.4f);
+        StrokeLine(BPoint(c.x - 5, c.y), BPoint(c.x + 5, c.y));
+        StrokeLine(BPoint(c.x, c.y - 5), BPoint(c.x, c.y + 5));
+        SetPenSize(1);
+    }
+}
 void TabStrip::ResizeTo(BPoint where, bool done)
 {
     // Wider or narrower by as far as the pointer went; under the minimum
@@ -1794,7 +1901,7 @@ void TabStrip::DrawHaiku(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
     const rgb_color frameColor = ThemeColorFor(this, "frame", colors.panel);
-    const rgb_color base = Window() && !Window()->IsActive() ? ThemeColorFor(this, "frame_inactive", frameColor) : frameColor;
+    const rgb_color base = SidebarTint(Window() && !Window()->IsActive() ? ThemeColorFor(this, "frame_inactive", frameColor) : frameColor);
     const rgb_color text = ThemeColorFor(this, "tab_background_text", colors.text);
     const rgb_color selectedText = ThemeColorFor(this, "tab_text", colors.text);
     const uint32 borders = BControlLook::B_TOP_BORDER | BControlLook::B_BOTTOM_BORDER;
@@ -1972,7 +2079,10 @@ void TabStrip::DrawHaiku(BRect update)
     ConstrainClippingRegion(&scrolled);
     DrawGroups(layout, base, true);
     DrawTilings(layout, base);
-    if (fVertical) DrawSidebar(layout, base, text);
+    if (fVertical) {
+        DrawSidebar(layout, base, text);
+        DrawSpaces(base, text);
+    }
     ConstrainClippingRegion(nullptr);
     if (!fVertical && layout.overflow) {
         // Where the scrolled tabs are cut off, a tab's edge between them and the arrows.
@@ -2106,6 +2216,26 @@ void TabStrip::MouseDown(BPoint point)
         return;
     }
     if (layout.toggle.Contains(point)) { Window()->PostMessage(kCollapseVerticalTabs); return; }
+    if (FootRect().Contains(point)) {
+        // A space's mark selects it (its menu on the secondary button); the
+        // + makes one; collapsed, the one mark lists them all.
+        const int32 space = SpaceAt(point);
+        if (space < 0) return;
+        const bool add = size_t(space) >= fSpaces.size();
+        const BRect cell = SpaceRect(space);
+        if ((buttons & B_SECONDARY_MOUSE_BUTTON) || fCollapsed || add) {
+            BMessage menu(add ? kNewSpace : kSpaceMenu);
+            if (!add) menu.AddString("space", fSpaces[space].id.c_str());
+            menu.AddBool("list", fCollapsed && !(buttons & B_SECONDARY_MOUSE_BUTTON));
+            menu.AddPoint("where", ConvertToScreen(BPoint(cell.left, cell.top)));
+            Window()->PostMessage(&menu);
+        } else {
+            BMessage select(kSelectSpace);
+            select.AddString("space", fSpaces[space].id.c_str());
+            Window()->PostMessage(&select);
+        }
+        return;
+    }
     if (layout.newTab.Contains(point)) {
         // The secondary button offers containers (#634).
         if (buttons & B_SECONDARY_MOUSE_BUTTON) {
@@ -2299,7 +2429,7 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
     }
     int64 hoverClose = 0;
     bool hoverNewTab = false, hoverList = false, hoverToggle = false, hoverEdge = false;
-    int32 hoverBookmark = -1;
+    int32 hoverBookmark = -1, hoverSpace = -1;
     int hoverArrow = 0;
     std::string tip;
     if (transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW) {
@@ -2308,6 +2438,7 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
         hoverToggle = layout.toggle.Contains(where);
         hoverEdge = EdgeRect().Contains(where);
         hoverBookmark = hoverEdge ? -1 : BookmarkAt(where);
+        hoverSpace = hoverEdge ? -1 : SpaceAt(where);
         if (layout.overflow) hoverArrow = layout.scrollLeft.Contains(where) ? -1 : layout.scrollRight.Contains(where) ? 1 : 0;
         if (fVertical || HaikuInterfaceStyle()) {
             hoverNewTab = layout.newTab.Contains(where);
@@ -2326,7 +2457,9 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
                     tip = item.separator ? std::string() : item.folder || item.title.empty() ? item.title
                         : fCollapsed ? item.title : item.url;
                     if (tip.empty() && !item.separator) tip = item.url;
-                } else if (hoverToggle) tip = fCollapsed ? "Expand Sidebar" : "Collapse Sidebar";
+                } else if (const int32 space = SpaceAt(where); space >= 0)
+                    tip = size_t(space) < fSpaces.size() ? fSpaces[space].name : "New Space…";
+                else if (hoverToggle) tip = fCollapsed ? "Expand Sidebar" : "Collapse Sidebar";
                 else if (hoverEdge) tip = fCollapsed ? "Drag to expand the sidebar" : "Drag to resize the sidebar";
                 else if (hoverNewTab) tip = "New Tab";
                 else if (hoverList) tip = "List All Tabs";
@@ -2347,8 +2480,9 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
         } else SetViewCursor(B_CURSOR_SYSTEM_DEFAULT);
     }
     if (hoverClose == fHoverClose && hoverNewTab == fHoverNewTab && hoverList == fHoverList && hoverArrow == fHoverArrow
-        && hoverToggle == fHoverToggle && hoverEdge == fHoverEdge && hoverBookmark == fHoverBookmark)
+        && hoverToggle == fHoverToggle && hoverEdge == fHoverEdge && hoverBookmark == fHoverBookmark && hoverSpace == fHoverSpace)
         return;
+    fHoverSpace = hoverSpace;
     fHoverToggle = hoverToggle;
     fHoverEdge = hoverEdge;
     fHoverBookmark = hoverBookmark;
@@ -2519,6 +2653,22 @@ void TabStrip::MessageReceived(BMessage* message)
         message->FindFloat("be:wheel_delta_x", &x);
         message->FindFloat("be:wheel_delta_y", &y);
         const Layout layout = ComputeLayout();
+        // In the sidebar a sideways swipe (two fingers, a tilted wheel)
+        // goes to the next or previous space (#629): one per swipe.
+        if (fVertical && fSpaces.size() > 1 && std::fabs(x) > std::fabs(y)) {
+            const bigtime_t now = system_time();
+            if (now - fSwipeAt > 300000) fSwipe = 0;
+            fSwipeAt = now;
+            fSwipe += x;
+            if (std::fabs(fSwipe) >= 1 && now - fSwitchedAt > 450000) {
+                BMessage next(kSwitchSpace);
+                next.AddInt32("direction", fSwipe > 0 ? 1 : -1);
+                Window()->PostMessage(&next);
+                fSwitchedAt = now;
+                fSwipe = 0;
+            }
+            return;
+        }
         if (layout.overflow) ScrollBy((std::fabs(y) >= std::fabs(x) ? y : x) * layout.width);
         return;
     }

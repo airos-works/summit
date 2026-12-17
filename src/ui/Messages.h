@@ -46,6 +46,11 @@ constexpr uint32 kToggleVerticalTabs = 'tvtb';
 constexpr uint32 kCollapseVerticalTabs = 'tcvt';
 // The tab sidebar's edge was let go: "width" (int32, points at 100 %).
 constexpr uint32 kVerticalTabsWidth = 'tvtw';
+// View › Compact Mode and Focus Mode (#630); the timer of their edge
+// rests and of their checks while the chrome is revealed.
+constexpr uint32 kToggleCompactMode = 'cmpm';
+constexpr uint32 kToggleFocusMode = 'fcsm';
+constexpr uint32 kChromeTimer = 'cmck';
 // Bookmarks and folders by "id" (int64, Bookmarks' node ids), to the window.
 // Edit: opens the editor ("id"; without one the current page's bookmark).
 constexpr uint32 kEditBookmark = 'edbk';

@@ -171,6 +171,11 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   windows, turn on **Vertical tabs** in **Appearance**. Folding back to a
   narrow screen restores the phone controls without changing the
   preference.
+- [Spaces](docs/spaces.md) on air/OS: named sets of tabs in a window, each
+  with a colour, an icon and a container for its new tabs, switched from
+  the sidebar's foot or Command-Option-Left/Right. **View → Compact Mode**
+  and **Focus Mode** hide the toolbar and tabs until the pointer reaches
+  the window's edge (see [browser UI](docs/browser-ui.md)).
 - Tabs that can be dragged between windows, pinned, muted, grouped, and
   [unloaded](docs/tab-discarding.md) (by hand, or when memory runs low);
   windows with many tabs shrink, scroll and list them. A tab that plays

@@ -446,6 +446,10 @@ void BrowserWindow::LayoutMobileChrome(bool forceCompact)
 
 void BrowserWindow::SetMobileView(bool mobile)
 {
+#if SUMMIT_MODERN_WEBKIT
+    // Compact and Focus Mode are desktop modes (#630).
+    ChromeLift lift(*this);
+#endif
     if (mobile == fMobile) return;
     if (fMobileSheet.IsValid()) fMobileSheet.SendMessage(B_QUIT_REQUESTED);
 #if SUMMIT_MODERN_WEBKIT

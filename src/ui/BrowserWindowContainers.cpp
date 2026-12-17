@@ -89,6 +89,13 @@ void BrowserWindow::ExpireClosedTemporaryTabs()
 bool BrowserWindow::OpenNewTabInDefaultContainer(const BMessage& message)
 {
     if (fPrivate || !fWebApp.empty() || message.HasString("url") || message.HasUInt32("container")) return false;
+    // The window's space opens its new tabs in its container (#629).
+    if (const uint32 container = SpaceContainer()) {
+        BMessage then(message);
+        then.AddUInt32("container", container);
+        PostMessage(&then);
+        return true;
+    }
     const int64 choice = fShared->Read([](const Profile& profile) { return profile.newTabContainer; });
     if (choice == kNewTabsNoContainer) return false;
     BMessage then(message);

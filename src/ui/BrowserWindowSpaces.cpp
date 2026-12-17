@@ -1,0 +1,437 @@
+// Spaces (#629): named sets of tabs in a window, as Arc's and Zen's. The
+// profile keeps the list (core/Spaces.h); the window shows one space at a
+// time, its tabs in the strip, the space's marks at the sidebar's foot.
+// Tabs of the other spaces stay open in the background as any tab that is
+// not selected does (unloading and the hidden-tab rules treat them alike),
+// and are not hidden in the extensions' sense. docs/spaces.md.
+#include "BrowserWindow.h"
+#if SUMMIT_MODERN_WEBKIT
+#include "Chrome.h"
+#include "Containers.h"
+#include "Messages.h"
+#include "SharedProfile.h"
+#include "core/Profile.h"
+#include "core/Spaces.h"
+#include <Button.h>
+#include <LayoutBuilder.h>
+#include <MenuItem.h>
+#include <TextControl.h>
+#include <algorithm>
+#include <optional>
+
+namespace summit {
+
+namespace {
+const char* const kSpaceColors[][2] = {
+    {"grey", "Grey"}, {"blue", "Blue"}, {"red", "Red"}, {"yellow", "Yellow"}, {"green", "Green"},
+    {"pink", "Pink"}, {"purple", "Purple"}, {"cyan", "Cyan"}, {"orange", "Orange"},
+};
+
+// Asks for a space's name and icon: a new space (empty id), or one to
+// rename. The answer goes to the window: kNewSpace with "name" and "icon"
+// (and "tab" when a tab is to move into the new space), or kSpaceAction
+// "rename".
+class SpaceNameWindow final : public BWindow {
+public:
+    SpaceNameWindow(BWindow* owner, const std::string& id, const Space& space, int64 tab)
+        : BWindow(BRect(0, 0, 340, 100), id.empty() ? "New Space" : "Rename Space", B_MODAL_WINDOW_LOOK,
+            B_MODAL_SUBSET_WINDOW_FEEL,
+            B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
+          fOwner(owner), fID(id), fTab(tab)
+    {
+        AddToSubset(owner);
+        fName = new BTextControl("name", "Name:", space.name.c_str(), nullptr);
+        fIcon = new BTextControl("icon", "Icon:", space.icon.c_str(), nullptr);
+        fIcon->SetToolTip("An emoji or a letter or two; empty: the name's first letter");
+        fIcon->TextView()->SetMaxBytes(kMaxSpaceIcon);
+        fName->TextView()->SetMaxBytes(kMaxSpaceName);
+        auto* done = new BButton("done", id.empty() ? "Create" : "Done", new BMessage('done'));
+        BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
+            .SetInsets(B_USE_WINDOW_SPACING)
+            .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
+                .AddTextControl(fName, 0, 0)
+                .AddTextControl(fIcon, 0, 1)
+            .End()
+            .AddGroup(B_HORIZONTAL)
+                .AddGlue()
+                .Add(new BButton("cancel", "Cancel", new BMessage(B_QUIT_REQUESTED)))
+                .Add(done)
+            .End();
+        SetDefaultButton(done);
+        fName->MakeFocus();
+        fName->TextView()->SelectAll();
+        CenterIn(owner->Frame());
+    }
+    void MessageReceived(BMessage* message) override
+    {
+        if (message->what != 'done') { BWindow::MessageReceived(message); return; }
+        BMessage answer(fID.empty() ? kNewSpace : kSpaceAction);
+        answer.AddBool("named", true);
+        answer.AddString("space", fID.c_str());
+        answer.AddString("action", "rename");
+        answer.AddString("name", fName->Text());
+        answer.AddString("icon", fIcon->Text());
+        if (fTab) answer.AddInt64("tab", fTab);
+        BMessenger(fOwner).SendMessage(&answer);
+        Quit();
+    }
+private:
+    BWindow* fOwner;
+    std::string fID;
+    int64 fTab;
+    BTextControl* fName;
+    BTextControl* fIcon;
+};
+}
+
+bool BrowserWindow::SpacesOn() const
+{
+    return !fPrivate && fWebApp.empty() && !fPopup && !fExtensionPopup && !fMobile;
+}
+
+bool BrowserWindow::RefreshSpaces()
+{
+    auto list = fShared->Read([](const Profile& profile) { return OrderedSpaces(profile.spaces, profile.spaceContainers); });
+    const bool same = list.size() == fSpaceList.size() && std::equal(list.begin(), list.end(), fSpaceList.begin(),
+        [](const SpaceEntry& a, const SpaceEntry& b) { return a.id == b.id && a.space == b.space && a.container == b.container; });
+    if (same) return false;
+    fSpaceList = std::move(list);
+    // The window's space was deleted (here, in another window or on another
+    // device): the first one, which its tabs now belong to.
+    fSpace = ResolveSpace(fSpaceList, fSpace).id;
+    RefreshSpacesMenu();
+    return true;
+}
+
+const SpaceEntry& BrowserWindow::ActiveSpace() const
+{
+    static const SpaceEntry none;
+    return fSpaceList.empty() ? none : ResolveSpace(fSpaceList, fSpace);
+}
+
+bool BrowserWindow::InStrip(const Tab& tab) const
+{
+    if (tab.id == fSelected) return true;
+    if (tab.hidden) return false;
+    if (!SpacesOn() || fSpaceList.size() < 2) return true;
+    return TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container);
+}
+
+uint32 BrowserWindow::SpaceContainer() const
+{
+    if (!SpacesOn()) return 0;
+    const uint32 container = ActiveSpace().container;
+    // A container that is gone: none.
+    return container && Containers::Shared().Context(container) ? container : 0;
+}
+
+void BrowserWindow::FollowTabToSpace(const Tab& tab)
+{
+    if (!SpacesOn() || fSpaceList.size() < 2 || tab.hidden) return;
+    if (TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container)) return;
+    std::string target = ResolveSpace(fSpaceList, tab.space).id;
+    // A pinned tab: the first space with its container.
+    if (tab.pinned)
+        for (const auto& entry : fSpaceList)
+            if (TabInSpace(fSpaceList, entry.id, tab.space, true, tab.container)) { target = entry.id; break; }
+    if (target == fSpace) return;
+    fSpace = target;
+    RefreshSpacesMenu();
+    UpdateSpaceFoot();
+}
+
+void BrowserWindow::SelectSpace(const std::string& id)
+{
+    if (!SpacesOn() || IsClosing()) return;
+    const auto& entry = ResolveSpace(fSpaceList, id);
+    if (entry.id == fSpace) return;
+    fSpace = entry.id;
+    // Its tab selected last, else its first.
+    const Tab* best = nullptr;
+    for (const auto& tab : fTabs) {
+        if (tab.hidden || tab.closeQueued || tab.closeRequested) continue;
+        if (!TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container)) continue;
+        // Its own tabs before the pinned tiles it shares.
+        const bool better = !best || (best->pinned && !tab.pinned)
+            || (best->pinned == tab.pinned && tab.selectionOrder > best->selectionOrder);
+        if (better) best = &tab;
+    }
+    RefreshSpacesMenu();
+    if (best) SelectTab(best->id);
+    else {
+        // An empty space starts with a new tab in its container.
+        BMessage open(kNewTab);
+        open.AddUInt32("container", SpaceContainer());
+        PostMessage(&open);
+    }
+    UpdateSpaceFoot();
+    RefreshChrome();
+    SaveSession();
+}
+
+void BrowserWindow::MoveTabToSpace(int64 id, const std::string& space)
+{
+    auto* tab = FindTabByID(id);
+    if (!tab || !SpacesOn() || tab->pinned) return;
+    const auto& target = ResolveSpace(fSpaceList, space);
+    if (ResolveSpace(fSpaceList, tab->space).id == target.id) return;
+    tab->space = target.id;
+    // A tile shows with its tiling: it leaves it (#336).
+    if (TilingOf(id)) UntileTab(id);
+    if (id == fSelected) {
+        // The window stays in its space: the next tab there.
+        int64 next = 0;
+        for (size_t i = 0; i < fTabs.size() && !next; ++i)
+            if (fTabs[i].id != id && !fTabs[i].hidden && TabInSpace(fSpaceList, fSpace, fTabs[i].space, fTabs[i].pinned, fTabs[i].container))
+                next = fTabs[i].id;
+        if (next) SelectTab(next);
+        else SelectSpace(target.id);
+    }
+    RefreshChrome();
+    SaveSession();
+}
+
+void BrowserWindow::UpdateSpaceFoot()
+{
+    std::vector<SpaceLabel> labels;
+    auto SpaceColor = [](const std::string& color) { return color.empty() ? rgb_color {0, 0, 0, 0} : TabGroupColor(color); };
+    if (SpacesOn() && fSpaceList.size() > 1) {
+        for (const auto& entry : fSpaceList)
+            labels.push_back({entry.id, entry.space.name, SpaceMark(entry.space), SpaceColor(entry.space.color), entry.id == fSpace});
+    } else if (SpacesOn()) {
+        // One space: the foot only offers New Space.
+        const auto& only = ActiveSpace();
+        labels.push_back({only.id, only.space.name, SpaceMark(only.space), SpaceColor(only.space.color), true});
+    }
+    fTabStrip->SetSpaces(std::move(labels));
+}
+
+void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
+{
+    const auto& entry = ResolveSpace(fSpaceList, id);
+    // The default space is saved as "home" once it is changed.
+    const std::string key = entry.id.empty() ? kDefaultSpaceID : entry.id;
+    auto action = [&](const char* label, const char* name) {
+        auto* message = new BMessage(kSpaceAction);
+        message->AddString("space", key.c_str());
+        message->AddString("action", name);
+        return new BMenuItem(label, message);
+    };
+    menu->AddItem(action("Rename…", "edit"));
+    auto* colors = new BMenu("Colour");
+    for (const auto& [name, label] : kSpaceColors) {
+        auto* message = new BMessage(kSpaceAction);
+        message->AddString("space", key.c_str());
+        message->AddString("action", "color");
+        message->AddString("color", name);
+        auto* item = NewColorMenuItem(label, message, BrowserWindow::TabGroupColor(name));
+        item->SetMarked(entry.space.color == name);
+        colors->AddItem(item);
+    }
+    auto* plain = new BMessage(kSpaceAction);
+    plain->AddString("space", key.c_str());
+    plain->AddString("action", "color");
+    plain->AddString("color", "");
+    colors->AddSeparatorItem();
+    auto* none = new BMenuItem("None", plain);
+    none->SetMarked(entry.space.color.empty());
+    colors->AddItem(none);
+    colors->SetTargetForItems(this);
+    menu->AddItem(colors);
+    // The container its new tabs open in.
+    auto* containers = new BMenu("Container for New Tabs");
+    auto container = [&](const char* label, uint32 value, std::optional<rgb_color> color) {
+        auto* message = new BMessage(kSpaceAction);
+        message->AddString("space", key.c_str());
+        message->AddString("action", "container");
+        message->AddUInt32("container", value);
+        auto* item = color ? NewColorMenuItem(label, message, *color) : new BMenuItem(label, message);
+        item->SetMarked(entry.container == value);
+        containers->AddItem(item);
+    };
+    container("No Container", 0, std::nullopt);
+    for (const auto& info : Containers::Shared().List())
+        if (!info.temporary)
+            container(info.name.c_str(), info.id, rgb_color { uint8(info.rgb >> 16), uint8(info.rgb >> 8), uint8(info.rgb), 255 });
+    containers->SetTargetForItems(this);
+    menu->AddItem(containers);
+    menu->AddSeparatorItem();
+    auto* earlier = action(fTabStrip->Vertical() ? "Move Space Left" : "Move Space Earlier", "earlier");
+    auto* later = action(fTabStrip->Vertical() ? "Move Space Right" : "Move Space Later", "later");
+    earlier->SetEnabled(!entry.id.empty() && fSpaceList.front().id != entry.id);
+    later->SetEnabled(!entry.id.empty() && fSpaceList.back().id != entry.id);
+    menu->AddItem(earlier);
+    menu->AddItem(later);
+    menu->AddSeparatorItem();
+    auto* remove = action("Delete Space", "delete");
+    remove->SetEnabled(fSpaceList.size() > 1);
+    menu->AddItem(remove);
+}
+
+void BrowserWindow::ShowSpaceMenu(const BMessage& message)
+{
+    BPoint where;
+    if (message.FindPoint("where", &where) != B_OK || IsClosing() || !SpacesOn()) return;
+    auto* menu = new CancellableMenu("space", fMenusCancelled);
+    if (message.GetBool("list", false)) {
+        // The collapsed sidebar's one mark: every space, then New Space.
+        for (const auto& entry : fSpaceList) {
+            auto* select = new BMessage(kSelectSpace);
+            select->AddString("space", entry.id.c_str());
+            auto* item = new BMenuItem((SpaceMark(entry.space) + "  " + entry.space.name).c_str(), select);
+            item->SetMarked(entry.id == fSpace);
+            menu->AddItem(item);
+        }
+        menu->AddSeparatorItem();
+        menu->AddItem(new BMenuItem("New Space…", new BMessage(kNewSpace)));
+    } else FillSpaceMenu(menu, message.GetString("space", ""));
+    menu->SetTargetForItems(this);
+    menu->SetAsyncAutoDestruct(true);
+    // Above the foot: the menu opens upwards from the point.
+    menu->Go(where, true, false, true);
+}
+
+void BrowserWindow::RefreshSpacesMenu()
+{
+    if (!fSpacesMenu) return;
+    while (auto* item = fSpacesMenu->RemoveItem(int32(0))) delete item;
+    fSpacesMenu->SetEnabled(SpacesOn());
+    if (!SpacesOn()) return;
+    for (const auto& entry : fSpaceList) {
+        auto* select = new BMessage(kSelectSpace);
+        select->AddString("space", entry.id.c_str());
+        auto* item = new BMenuItem((SpaceMark(entry.space) + "  " + entry.space.name).c_str(), select);
+        item->SetMarked(entry.id == fSpace || (fSpaceList.size() == 1));
+        fSpacesMenu->AddItem(item);
+    }
+    fSpacesMenu->AddSeparatorItem();
+    auto* next = new BMessage(kSwitchSpace);
+    next->AddInt32("direction", 1);
+    auto* previous = new BMessage(kSwitchSpace);
+    previous->AddInt32("direction", -1);
+    // Command-Option-arrows: Control-Command-arrows switch air/OS's
+    // workspaces.
+    auto* nextItem = new BMenuItem("Next Space", next, B_RIGHT_ARROW, B_OPTION_KEY);
+    auto* previousItem = new BMenuItem("Previous Space", previous, B_LEFT_ARROW, B_OPTION_KEY);
+    nextItem->SetEnabled(fSpaceList.size() > 1);
+    previousItem->SetEnabled(fSpaceList.size() > 1);
+    fSpacesMenu->AddItem(nextItem);
+    fSpacesMenu->AddItem(previousItem);
+    fSpacesMenu->AddSeparatorItem();
+    fSpacesMenu->AddItem(new BMenuItem("New Space…", new BMessage(kNewSpace)));
+    auto* current = new BMenu("Current Space");
+    FillSpaceMenu(current, fSpace);
+    current->SetTargetForItems(this);
+    fSpacesMenu->AddItem(current);
+    fSpacesMenu->SetTargetForItems(this);
+}
+
+void BrowserWindow::SpaceMessage(BMessage* message)
+{
+    if (IsClosing()) return;
+    switch (message->what) {
+        case kSelectSpace:
+            SelectSpace(message->GetString("space", ""));
+            return;
+        case kSwitchSpace:
+            if (SpacesOn() && fSpaceList.size() > 1)
+                SelectSpace(NeighbourSpace(fSpaceList, fSpace, message->GetInt32("direction", 1)));
+            return;
+        case kSpaceMenu:
+            ShowSpaceMenu(*message);
+            return;
+        case kMoveTabToSpace: {
+            const int64 tab = message->GetInt64("id", message->GetInt32("id", 0));
+            if (message->GetBool("new", false)) {
+                (new SpaceNameWindow(this, "", Space {}, tab))->Show();
+                return;
+            }
+            MoveTabToSpace(tab, message->GetString("space", ""));
+            return;
+        }
+        case kNewSpace: {
+            if (!SpacesOn()) return;
+            if (!message->GetBool("named", false)) {
+                (new SpaceNameWindow(this, "", Space {}, 0))->Show();
+                return;
+            }
+            // A colour no space has yet, and the container of the tab the
+            // window shows (as Zen's).
+            std::string color;
+            for (const char* name : {"blue", "green", "purple", "orange", "red", "cyan", "pink", "yellow", "grey"}) {
+                if (std::none_of(fSpaceList.begin(), fSpaceList.end(), [&](const SpaceEntry& entry) { return entry.space.color == name; })) {
+                    color = name;
+                    break;
+                }
+            }
+            const auto* active = ActiveTab();
+            const uint32 container = active && active->container && !Containers::Shared().IsTemporary(active->container) ? active->container : 0;
+            const std::string name = message->GetString("name", ""), icon = message->GetString("icon", "");
+            std::string created, home;
+            fShared->Change([&](Profile& profile) -> uint32 {
+                created = AddSpace(profile.spaces, name, color, icon, &home);
+                if (created.empty()) return 0;
+                if (container) profile.spaceContainers[created] = container;
+                return SharedProfile::kSettingsChanged;
+            });
+            if (created.empty()) return;
+            // The tabs that were in the one space are in Home now.
+            for (auto& tab : fTabs) if (tab.space.empty()) tab.space = home;
+            if (fSpace.empty()) fSpace = home;
+            RefreshSpaces();
+            if (const int64 tab = message->GetInt64("tab", 0)) MoveTabToSpace(tab, created);
+            else SelectSpace(created);
+            UpdateSpaceFoot();
+            RefreshChrome();
+            return;
+        }
+        case kSpaceAction: {
+            const std::string id = message->GetString("space", "");
+            const std::string action = message->GetString("action", "");
+            if (action == "edit") {
+                const auto& entry = ResolveSpace(fSpaceList, id);
+                if (entry.id.empty()) {
+                    // The default space is not saved yet: renaming makes it.
+                    (new SpaceNameWindow(this, "home", entry.space, 0))->Show();
+                } else (new SpaceNameWindow(this, entry.id, entry.space, 0))->Show();
+                return;
+            }
+            fShared->Change([&](Profile& profile) -> uint32 {
+                // The default space becomes a real one when it is changed.
+                if (id == kDefaultSpaceID && !profile.spaces.contains(id) && profile.spaces.empty())
+                    profile.spaces[kDefaultSpaceID] = Space { kDefaultSpaceName, "", "", 0 };
+                bool changed = false;
+                if (action == "rename") {
+                    changed |= RenameSpace(profile.spaces, id, message->GetString("name", ""));
+                    changed |= SetSpaceIcon(profile.spaces, id, message->GetString("icon", ""));
+                } else if (action == "color") changed = SetSpaceColor(profile.spaces, id, message->GetString("color", ""));
+                else if (action == "container" && profile.spaces.contains(id)) {
+                    // (int32 from scripts: hey.)
+                    const uint32 container = message->GetUInt32("container", uint32(message->GetInt32("container", 0)));
+                    auto& current = profile.spaceContainers[id];
+                    changed = current != container;
+                    current = container;
+                    if (!container) profile.spaceContainers.erase(id);
+                } else if (action == "earlier" || action == "later")
+                    changed = MoveSpace(profile.spaces, id, action == "earlier" ? -1 : 1);
+                else if (action == "delete") changed = RemoveSpace(profile.spaces, profile.spaceContainers, id);
+                return changed ? SharedProfile::kSettingsChanged : 0;
+            });
+            if (action == "delete" && fSpace == id) fSpace.clear();
+            if (action == "color" || action == "container" || action == "rename") {
+                // Edits of the unsaved default space name it in this window too.
+                if (fSpace.empty() && id == kDefaultSpaceID) fSpace = id;
+            }
+            if (RefreshSpaces()) {
+                // A deleted space's tabs are the first space's now.
+                SelectTab(fSelected);
+                UpdateSpaceFoot();
+                RefreshChrome();
+                SaveSession();
+            }
+            return;
+        }
+    }
+}
+}
+#endif

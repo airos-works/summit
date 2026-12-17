@@ -465,3 +465,71 @@ loaded out of sight); copies are not refreshed when a page changes (adding
 it again saves a new one); SVG images in a copy stay pending when opened
 offline (the engine's archive loading, the same archives Save Page As
 writes; PNG images and style sheets load from the archive).
+
+## Compact Mode and Focus Mode (#630)
+
+Two ways to give the page the whole window on air/OS. GNOME and KDE are a
+follow-up (#686).
+
+- **View › Compact Mode** (Command-Option-S) hides the menu bar, the
+  toolbar, the bookmarks bar and the tabs: the tab row, or the vertical
+  sidebar. It is a setting of the browser (`compactMode` in profile.json):
+  new windows open compact, and each window's state is in its session.
+- **View › Focus Mode** (Command-Shift-F) is for one window, as Orion's: it
+  also hides the status line, and the sidebar stays hidden. A 3-pixel strip
+  across the top is the way back in. Web apps remember it (`focusMode` of
+  the app), so an app can always open in Focus Mode.
+
+The hidden bars come back:
+
+- when the pointer rests (120 ms) in the 6 pixels at the window's top, which
+  shows the menu, toolbar, bookmarks bar and horizontal tabs, or at its left
+  edge, which shows the vertical sidebar (Compact Mode only);
+- on Command-L (the address field takes the focus). Escape twice returns
+  the focus to the page, and the bars hide;
+- while a menu of the window is open (the menu bar, a button's menu, a tab's
+  menu), a sheet such as Name Space is shown, the address suggestions show,
+  or a tab is being dragged or the sidebar resized.
+
+They hide again 150 ms after the pointer leaves them (one second when it
+leaves the window), unless one of the above holds them. A tab opened in the
+background while the tabs are hidden shows a notice at the bottom for 2.5
+seconds ("Opened in the background: …").
+
+**Why the page is pushed down.** Revealed bars push the page down (or
+right) rather than float over it. Haiku draws sibling views in no set order
+where they overlap, and a page shown by direct present (the GPU writing its
+frames straight to the screen, #16) draws over any in-window view on top of
+it, so an overlay would flicker or vanish under a playing video. Relaying
+the window out keeps the page and the bars apart. The cost is a relayout of
+the page when the bars come and go.
+
+**How it works.** `src/ui/BrowserWindowCompact.cpp`: a common message filter
+sees every pointer move in the window (`screen_where`, so moves over the
+page's view count too); a 50 ms timer runs only while an edge is touched or
+the bars are shown, and checks the pointer, the holds (menus are found
+through app_server's list of the team's windows, as `BApplication::WindowAt`
+leaves them out) and the time since the pointer left. Hiding and showing go
+through a nesting counter (`ChromeLift`) so that code which shows or hides
+the same views (Vertical Tabs, the bookmarks bar, the mobile view, a full
+screen page) sees them shown while it works. MCP `tabs` reports each
+window's `chrome`: compact, focus, which bars are revealed, the number of
+hidden views and the page's rectangle; `tab_control` `pointer` moves the
+real pointer for tests.
+
+**Checked** in a QEMU VM (llvmpipe) on 2026-12-18: Compact with vertical
+tabs (top edge: menu and toolbar, page moved from y 65 to 126; left edge:
+the sidebar, page from x 75 to 295; both hid after the pointer left) and
+with horizontal tabs (top edge brought menu, toolbar, bookmarks bar and the
+tab row; the left edge did nothing); Focus with the vertical sidebar (the
+strip, then menu and toolbar, the sidebar and status line kept hidden);
+Command-L revealed with the pointer on the page and two Escapes hid the bars
+and gave the page the focus (`document.hasFocus()` true); the File menu
+opened from the keyboard kept the bars while the pointer was on the page,
+and they hid when it closed; the background-tab notice; quitting and
+restarting kept both modes and the window's space. **Not checked:**
+flicker with direct present. The VM has no GPU and direct present is not
+used on llvmpipe, so whether the revealed bars stay clean over a playing
+GPU video was not seen; the design above is why they should. A web app
+window opening in Focus Mode was not tried in the VM either (the code path
+is the window's own Focus Mode, read from the app's setting).

@@ -1497,6 +1497,14 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fCollapseTabsItem = new BMenuItem("Collapse Sidebar", new BMessage(kCollapseVerticalTabs), 'B', B_OPTION_KEY);
     view->AddItem(fVerticalTabsItem);
     view->AddItem(fCollapseTabsItem);
+    // Spaces (#629): filled by RefreshSpacesMenu.
+    fSpacesMenu = new BMenu("Spaces");
+    view->AddItem(fSpacesMenu);
+    // #630: Command-Shift-S is Save as PDF; Command-Shift-F as in Orion.
+    fCompactItem = new BMenuItem("Compact Mode", new BMessage(kToggleCompactMode), 'S', B_OPTION_KEY);
+    fFocusItem = new BMenuItem("Focus Mode", new BMessage(kToggleFocusMode), 'F', B_SHIFT_KEY);
+    view->AddItem(fCompactItem);
+    view->AddItem(fFocusItem);
 #endif
     view->AddSeparatorItem();
     AddItem(view, "Focus Address", kFocusAddress, 'L');
@@ -1957,6 +1965,29 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     BWebPage::SetDownloadListener(BMessenger(this));
 #endif
 
+#if SUMMIT_MODERN_WEBKIT
+    // Compact Mode and Focus Mode (#630): the window's, from its session; a
+    // new window takes the last choice, a web app's window its app's.
+    if (!fMobile && !fPopup && !fExtensionPopup) {
+        const bool restored = !options.session.tabs.empty() && options.urls.empty();
+        fCompact = restored ? options.session.compact
+            : fWebApp.empty() && fShared->Read([](const Profile& profile) { return profile.compactMode; });
+        fFocus = restored ? options.session.focus : !fWebApp.empty() && fShared->Read([&](const Profile& profile) {
+            const auto* app = profile.FindWebApp(fWebApp);
+            return app && app->focusMode;
+        });
+        fCompactItem->SetMarked(fCompact);
+        fFocusItem->SetMarked(fFocus);
+        if (fCompact || fFocus) ConcealChrome();
+    } else {
+        fCompactItem->SetEnabled(false);
+        fFocusItem->SetEnabled(false);
+    }
+    // Spaces (#629): the window's, from its session, before its tabs.
+    RefreshSpaces();
+    fSpace = ResolveSpace(fSpaceList, options.session.space).id;
+    RefreshSpacesMenu();
+#endif
     if (!options.empty) {
 #if SUMMIT_MODERN_WEBKIT
         if (options.newPage) CreateTab(options.newPageURL, true, nullptr, -1, 0, 0, options.newPage, options.container);
@@ -1984,6 +2015,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 fRestoringState = page.sessionState;
                 CreateTab(page.url, false, nullptr, -1, 0, 0, 0, container);
                 restoredIDs.push_back(fTabs.size() > before ? fTabs.back().id : 0);
+                if (fTabs.size() > before) fTabs.back().space = i < options.session.tabSpaces.size() ? options.session.tabSpaces[i] : "";
                 if (group && group <= groupIDs.size()) {
                     if (fTabs.size() > before) fTabs.back().group = groupIDs[group - 1];
                     else fRestoredTabGroups.push_back({int32(before), groupIDs[group - 1]});
@@ -2515,6 +2547,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     created.lastSelected = system_time();
     created.lastUsed = TabUseNow();
     created.container = container;
+    // The window's space (#629); a restored tab gets its own after this.
+    created.space = ActiveSpace().id;
     if (!extensionPage) created.offTheRecord = visit;
     AttachPageView(created, webView, extensionPage);
     // As in other browsers, a restored session's tabs wait to be selected
@@ -2557,6 +2591,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     if (replaces)
         if (const auto* old = FindTabByID(replaces)) fWebKitContext->SetBrowserTabReplaced(old->view, webView);
     fTabs.insert(fTabs.begin() + position, std::move(created));
+    // The tabs hidden by Compact or Focus Mode: a word that it opened (#630).
+    if (!select && fSelected && !fRestoringSession && !extensionPage) NoticeBackgroundTab(AddressHost(address.url));
     if (select || fSelected == 0) SelectTab(createdID);
     else if (auto* active = ActiveTab()) {
         // Inserting before the visible card shifts its index.
@@ -3071,6 +3107,9 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         if (fTabs[i].id != id) continue;
 #if SUMMIT_MODERN_WEBKIT
         if (!forClose) ++fSelectionGeneration;
+        // A tab of another space (Switch to Tab, Ctrl-Tab, an extension's
+        // tabs.update): its space first (#629).
+        FollowTabToSpace(fTabs[i]);
 #endif
         if (fSelected != id) {
             // The switcher shows the page as it was last seen.
@@ -4046,6 +4085,11 @@ bool BrowserWindow::AddressKey(char key)
             fAutofill = { };
             fAddressTyped = fAddressShown = DisplayURL(tab->url);
             show(fAddressShown, 0);
+#if SUMMIT_MODERN_WEBKIT
+            // With the chrome hidden (#630) the page has the keys again,
+            // and the toolbar goes.
+            if (ChromeHides() && tab->view) tab->view->MakeFocus();
+#endif
             return true;
         }
         return false;
@@ -5282,8 +5326,9 @@ void BrowserWindow::RefreshChrome()
     for (const auto& group : fTabGroups) groupLabels.push_back({group.id, group.title, TabGroupColor(group.color), group.collapsed});
 #endif
     for (const auto& tab : fTabs) {
-        // Firefox's tabs.hide(): not in the strip (the shown tab never is hidden).
-        if (tab.hidden && tab.id != fSelected) continue;
+        // Firefox's tabs.hide(), and other spaces' tabs (#629): not in the
+        // strip (the shown tab always is).
+        if (!InStrip(tab)) continue;
         labels.push_back({tab.id, tab.ShownTitle(), tab.loading, tab.errorView ? nullptr : fFavicons->Icon(tab.url),
             tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen});
 #if SUMMIT_MODERN_WEBKIT
@@ -5329,6 +5374,7 @@ void BrowserWindow::RefreshChrome()
 #endif
     fTabStrip->SetTabs(std::move(labels), SelectedTabID(), std::move(groupLabels));
 #if SUMMIT_MODERN_WEBKIT
+    UpdateSpaceFoot();
     // The containers its tabs hold (temporary ones go without, #634).
     ReportHeldContainers();
     // The preview page's own Shift+click navigates in it (#645).
@@ -5519,6 +5565,12 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         }
 #if SUMMIT_MODERN_WEBKIT
         SetUpVpnButton();
+        // Spaces added, renamed, deleted here, in another window or by Sync (#629).
+        if (RefreshSpaces()) {
+            if (auto* active = ActiveTab()) FollowTabToSpace(*active);
+            RefreshChrome();
+            SaveSession();
+        }
 #endif
     }
     // The mobile lists show bookmarks, the Reading List and history as they are now.
@@ -5681,6 +5733,28 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     addToGroup->SetEnabled(clicked && !clicked->pinned);
     menu->AddItem(addToGroup);
     if (clicked && clicked->group) menu->AddItem(item("Remove from Group", kRemoveTabFromGroup));
+    // Spaces (#629): the other spaces, or a new one; pinned tabs show by
+    // their container instead.
+    if (SpacesOn()) {
+        auto* spaces = new BMenu("Move Tab to Space");
+        const auto& current = clicked ? ResolveSpace(fSpaceList, clicked->space) : ActiveSpace();
+        for (const auto& entry : fSpaceList) {
+            if (entry.id == current.id) continue;
+            auto* move = new BMessage(kMoveTabToSpace);
+            move->AddInt64("id", id);
+            move->AddString("space", entry.id.c_str());
+            spaces->AddItem(new BMenuItem((SpaceMark(entry.space) + "  " + entry.space.name).c_str(), move));
+        }
+        if (spaces->CountItems()) spaces->AddSeparatorItem();
+        auto* fresh = new BMessage(kMoveTabToSpace);
+        fresh->AddInt64("id", id);
+        fresh->AddBool("new", true);
+        spaces->AddItem(new BMenuItem("New Space…", fresh));
+        spaces->SetTargetForItems(this);
+        auto* moveToSpace = new BMenuItem(spaces);
+        moveToSpace->SetEnabled(clicked && !clicked->pinned);
+        menu->AddItem(moveToSpace);
+    }
     menu->AddItem(item(clicked && clicked->audioMuted ? "Unmute Tab" : "Mute Tab", kToggleTabMute));
     // Media controls for a tab playing sound (#144), through the page's Media
     // Session action handlers, as the media keys do.
@@ -6036,6 +6110,9 @@ void BrowserWindow::ApplyInterfaceStyle()
 {
     if (fMobile) return;
 #if SUMMIT_MODERN_WEBKIT
+    ChromeLift lift(*this);
+#endif
+#if SUMMIT_MODERN_WEBKIT
     ExitPageFullScreen();
 #endif
     const bool haiku = fInterfaceStyle == "haiku";
@@ -6245,6 +6322,7 @@ void BrowserWindow::CloseSidebar()
 
 void BrowserWindow::UpdateTabSidebar()
 {
+    ChromeLift lift(*this);
     const bool vertical = fVerticalTabs && !fPopup && fWebApp.empty();
     const bool compact = vertical && fVerticalTabsCollapsed;
     fCollapseTabsItem->SetEnabled(vertical);
@@ -6264,6 +6342,9 @@ void BrowserWindow::UpdateTabSidebar()
 #endif
 void BrowserWindow::UpdateBookmarksRow()
 {
+#if SUMMIT_MODERN_WEBKIT
+    ChromeLift lift(*this);
+#endif
     // In the tab sidebar the bookmarks bar's bookmarks are the sidebar's.
     const bool shown = fBookmarksBarVisible && !fMobile && fWebApp.empty() && !fPopup && !fTabSidebar;
     if (shown && fBookmarksRow->IsHidden(fBookmarksRow)) fBookmarksRow->Show();
@@ -7037,6 +7118,8 @@ void BrowserWindow::FullScreenRequested(const BMessage& message)
 
 bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter, bool byExtension)
 {
+    // Compact and Focus Mode's hiding waits (#630).
+    ChromeLift lift(*this);
     if (enter) {
         if (tab != fSelected || fClosingWindow) return false;
         // A click on an inactive window reaches its page before the window
@@ -7154,11 +7237,16 @@ void BrowserWindow::SaveSession()
         for (size_t g = 0; g < fTabGroups.size(); ++g) if (fTabGroups[g].id == fTabs[i].group) group = uint32(g) + 1;
         session.tabGroups.push_back(group);
         if (fTabs[i].hidden) session.hiddenTabs.push_back(uint32(i));
+        session.tabSpaces.push_back(fTabs[i].space);
         session.tabValues.push_back(Unrecorded(fTabs[i]) ? decltype(fTabs[i].sessionValues) { } : fTabs[i].sessionValues);
 #endif
     }
 #if SUMMIT_MODERN_WEBKIT
     while (!session.tabValues.empty() && session.tabValues.back().empty()) session.tabValues.pop_back();
+    while (!session.tabSpaces.empty() && session.tabSpaces.back().empty()) session.tabSpaces.pop_back();
+    session.space = fSpace;
+    session.compact = fCompact;
+    session.focus = fFocus;
     session.windowValues = fWindowSessionValues;
 #endif
 #if SUMMIT_MODERN_WEBKIT
@@ -7740,7 +7828,19 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }
         } break;
         case kHome: Navigate(HomeAddress()); break;
-        case kFocusAddress: fAddress->MakeFocus(); fAddress->TextView()->SelectAll(); break;
+        case kFocusAddress:
+#if SUMMIT_MODERN_WEBKIT
+            // Compact and Focus Mode: the toolbar comes for it (#630).
+            RevealChrome(true, false);
+#endif
+            fAddress->MakeFocus();
+            fAddress->TextView()->SelectAll();
+            break;
+#if SUMMIT_MODERN_WEBKIT
+        case kToggleCompactMode: SetCompactMode(!fCompact); break;
+        case kToggleFocusMode: SetFocusMode(!fFocus); break;
+        case kChromeTimer: ChromeTick(); break;
+#endif
 #if SUMMIT_MODERN_WEBKIT
         case kShowTabOfView: {
             BMessenger view;
@@ -7954,6 +8054,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
             break;
         case kTabGroupMenu: ShowTabGroupMenu(*message); break;
+        case kSelectSpace: case kSwitchSpace: case kSpaceMenu: case kNewSpace: case kSpaceAction: case kMoveTabToSpace:
+            SpaceMessage(message);
+            break;
         case kToggleTabGroup: case kAddTabToGroup: case kRemoveTabFromGroup: case kTabGroupAction: TabGroupMessage(*message); break;
 #if SUMMIT_MODERN_WEBKIT
         case kTileCommand: TilingCommand(message); break;
@@ -8208,7 +8311,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kSelectTabNumber: {
             // The tabs in the strip (hidden ones are not).
             std::vector<int64> shown;
-            for (const auto& candidate : fTabs) if (!candidate.hidden || candidate.id == fSelected) shown.push_back(candidate.id);
+            for (const auto& candidate : fTabs) if (InStrip(candidate)) shown.push_back(candidate.id);
             const int32 number = message->GetInt32("number", 0);
             if (number >= 9 && !shown.empty()) SelectTab(shown.back());
             else if (number >= 1 && size_t(number) <= shown.size()) SelectTab(shown[number - 1]);
@@ -8577,7 +8680,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == fSelected) {
                 for (size_t step = 1; step < fTabs.size(); ++step) {
                     const auto& next = fTabs[(i + (message->what == kNextTab ? step : fTabs.size() - step)) % fTabs.size()];
-                    if (!next.hidden) { SelectTab(next.id); break; }
+                    if (InStrip(next)) { SelectTab(next.id); break; }
                 }
                 break;
             } break;
@@ -8896,7 +8999,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case 'fsnh':
             if (message->GetInt32("serial", 0) != fFullScreenNoticeSerial) break;
-            if (fFullScreenTab && !fFullScreenNotice->IsHidden(fFullScreenNotice))
+            // Also Compact and Focus Mode's background tab notice (#630).
+            if (!fFullScreenNotice->IsHidden(fFullScreenNotice))
                 fFullScreenNotice->Hide();
             break;
         case kKeepScreenAwake:

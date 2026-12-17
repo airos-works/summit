@@ -1,0 +1,104 @@
+// Spaces (#629): the list's editing rules, which tabs a strip shows, and
+// the profile and session form.
+#include "core/Profile.h"
+#include "core/Spaces.h"
+#include <cstdlib>
+#include <iostream>
+#include <nlohmann/json.hpp>
+
+using namespace summit;
+
+static unsigned checks = 0;
+static void Check(bool value, const char* label)
+{
+    ++checks;
+    if (!value) { std::cerr << "FAIL " << label << '\n'; std::exit(1); }
+}
+
+int main()
+{
+    // A profile without spaces has one, which every tab is in.
+    SpaceMap spaces;
+    SpaceContainers containers;
+    auto list = OrderedSpaces(spaces, containers);
+    Check(list.size() == 1 && list[0].id.empty() && list[0].space.name == kDefaultSpaceName, "default space");
+    Check(TabInSpace(list, "", "", false, 0) && TabInSpace(list, "gone", "other", false, 7), "everything in the only space");
+    Check(NeighbourSpace(list, "", 1).empty(), "one space: no neighbour");
+
+    // The first space added makes Home real first, so open tabs stay in it.
+    std::string home;
+    const auto work = AddSpace(spaces, "  Work\n", "blue", "", &home);
+    Check(!work.empty() && home == kDefaultSpaceID && spaces.size() == 2, "first space adds Home");
+    Check(spaces.at(work).name == "Work" && spaces.at(work).color == "blue", "name trimmed, colour kept");
+    const auto play = AddSpace(spaces, "Play", "magenta", "🎮");
+    Check(spaces.at(play).color.empty() && spaces.at(play).icon == "🎮", "unknown colour dropped, emoji icon kept");
+    Check(AddSpace(spaces, "   ", "", "").empty(), "empty name refused");
+    list = OrderedSpaces(spaces, containers);
+    Check(list.size() == 3 && list[0].id == home && list[1].id == work && list[2].id == play, "order of adding");
+
+    // Tabs: "" and unknown spaces are the first space's.
+    Check(TabInSpace(list, home, "", false, 0) && !TabInSpace(list, work, "", false, 0), "empty space is Home");
+    Check(TabInSpace(list, "", "removed", false, 0), "unknown space is the first");
+    Check(TabInSpace(list, work, work, false, 0) && !TabInSpace(list, play, work, false, 0), "a tab shows in its space alone");
+
+    // Pinned tabs: in every space while no space has their container, else
+    // in the spaces with it.
+    Check(TabInSpace(list, play, work, true, 0) && TabInSpace(list, work, "", true, 5), "pins everywhere without containers");
+    containers[work] = 5;
+    list = OrderedSpaces(spaces, containers);
+    Check(TabInSpace(list, work, "", true, 5) && !TabInSpace(list, play, "", true, 5), "a pin of Work's container in Work only");
+    Check(TabInSpace(list, play, "", true, 0) && !TabInSpace(list, work, "", true, 0), "a pin without container where spaces have none");
+    Check(TabInSpace(list, work, "", true, 9) && TabInSpace(list, play, "", true, 9), "a pin of another container everywhere");
+
+    // Switching wraps around.
+    Check(NeighbourSpace(list, home, 1) == work && NeighbourSpace(list, play, 1) == home, "next wraps");
+    Check(NeighbourSpace(list, home, -1) == play && NeighbourSpace(list, "", -1) == play, "previous wraps");
+
+    // Editing.
+    Check(RenameSpace(spaces, work, "Office") && spaces.at(work).name == "Office", "rename");
+    Check(!RenameSpace(spaces, work, "") && !RenameSpace(spaces, "nope", "X"), "rename refused");
+    Check(SetSpaceColor(spaces, work, "red") && !SetSpaceColor(spaces, work, "chartreuse") && SetSpaceColor(spaces, work, ""), "recolour");
+    Check(SetSpaceIcon(spaces, work, "W") && SpaceMark(spaces.at(work)) == "W", "icon");
+    Check(SpaceMark(spaces.at(home)) == "H" && SpaceMark(Space { "élan" }) == "é" && SpaceMark(Space { "zed" }) == "Z", "marks");
+    Check(MoveSpace(spaces, play, -1), "move earlier");
+    list = OrderedSpaces(spaces, containers);
+    Check(list[1].id == play && list[2].id == work, "reordered");
+    Check(!MoveSpace(spaces, home, -1) && !MoveSpace(spaces, work, 1), "no move past the ends");
+    Check(RemoveSpace(spaces, containers, work) && !containers.contains(work) && spaces.size() == 2, "delete forgets its container");
+    list = OrderedSpaces(spaces, containers);
+    Check(TabInSpace(list, home, work, false, 0), "a deleted space's tabs go to the first");
+    Check(RemoveSpace(spaces, containers, play) && !RemoveSpace(spaces, containers, home) && spaces.size() == 1, "never the last space");
+    for (int i = 0; i < 40; ++i) AddSpace(spaces, "S" + std::to_string(i), "", "");
+    Check(spaces.size() == kMaxSpaces, "at most kMaxSpaces");
+
+    // The profile keeps the list, the containers and Compact Mode; a
+    // window keeps its tabs' spaces, its space and its modes.
+    Profile profile;
+    std::string first;
+    const auto office = AddSpace(profile.spaces, "Office", "cyan", "", &first);
+    profile.spaceContainers[office] = 4;
+    profile.spaceContainers["gone"] = 2;
+    profile.compactMode = true;
+    WindowSession window;
+    window.tabs = { { "https://a.test/", "A" }, { "https://b.test/", "B" } };
+    window.tabSpaces = { "", office };
+    window.space = office;
+    window.focus = true;
+    profile.windows.push_back(window);
+    WebApp app { "app1", "App", "https://app.test/", "https://app.test/", "" };
+    app.focusMode = true;
+    profile.webApps.push_back(app);
+    auto json = nlohmann::json::parse(profile.Serialize());
+    json["spaces"]["BAD id!"] = { { "name", "x" } };
+    std::string error;
+    auto read = Profile::FromJSON(json, error);
+    Check(error.empty(), "profile reads");
+    Check(read.spaces == profile.spaces && read.spaceContainers.size() == 1 && read.spaceContainers.at(office) == 4, "spaces kept, bad ids dropped");
+    Check(read.compactMode, "compact mode kept");
+    Check(read.windows.size() == 1 && read.windows[0].tabSpaces == window.tabSpaces && read.windows[0].space == office, "session spaces kept");
+    Check(read.windows[0].focus && !read.windows[0].compact, "session modes kept");
+    Check(read.webApps.size() == 1 && read.webApps[0].focusMode, "web app focus mode kept");
+
+    std::cout << checks << " spaces checks passed\n";
+    return 0;
+}

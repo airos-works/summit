@@ -269,7 +269,11 @@ int64 BrowserWindow::TabAfterClose(size_t index, int64 successor) const
     if (fTabs.empty()) return 0;
     if (successor)
         for (const auto& tab : fTabs) if (tab.id == successor) return successor;
-    // The next tab in the strip, else the one before (hidden tabs are not in it).
+    // The next tab in the strip, else the one before (hidden tabs and
+    // other spaces' are not in it, #629); then any tab that is not hidden
+    // (its space is shown).
+    for (size_t i = index; i < fTabs.size(); ++i) if (InStrip(fTabs[i])) return fTabs[i].id;
+    for (size_t i = std::min(index, fTabs.size()); i-- > 0;) if (InStrip(fTabs[i])) return fTabs[i].id;
     for (size_t i = index; i < fTabs.size(); ++i) if (!fTabs[i].hidden) return fTabs[i].id;
     for (size_t i = std::min(index, fTabs.size()); i-- > 0;) if (!fTabs[i].hidden) return fTabs[i].id;
     return fTabs[std::min(index, fTabs.size() - 1)].id;
@@ -281,7 +285,7 @@ size_t BrowserWindow::TabIndexForStrip(size_t stripIndex, int64 id) const
     size_t shown = 0, index = 0;
     for (const auto& tab : fTabs) {
         if (tab.id == id) continue;
-        if (!tab.hidden || tab.id == fSelected) {
+        if (InStrip(tab)) {
             if (shown == stripIndex) return index;
             ++shown;
         }
