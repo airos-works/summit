@@ -205,15 +205,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         val vertical = wide && verticalTabs
         val windowWidth = maxWidth
         val windowShape = maxWidth / maxHeight
-        if (fullscreen) {
-          SideEffect {
-            browser.setToolbarCover(0, now = true)
-            browser.pageTouchableHeight = Int.MAX_VALUE
-          }
-          PageHost(browser)
-          return@BoxWithConstraints
+        // Fullscreen keeps this tree, with the toolbars out of the window and no room kept for the system bars: the
+        // page's view must stay where it is, as moving it to another parent destroys its surface, and wpeview then
+        // takes the page out of fullscreen (the page saw fullscreenchange twice and stayed inline).
+        if (fullscreen) SideEffect {
+          browser.setToolbarCover(0, now = true)
+          browser.pageTouchableHeight = Int.MAX_VALUE
         }
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().then(if (fullscreen) Modifier
+          else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())) {
           when (panel) {
             // The cards are the window's shape within limits: tall on a phone, wide on its side, where 0.8 would not
             // fit one row.
@@ -236,6 +236,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             }
             Panel.Page -> SlidingBars(
               hidden = barsHidden,
+              fullscreen = fullscreen,
               fullHeightPage = browser.obscuredBottomSupported,
               onCover = { browser.setToolbarCover(it) },
               onPageTouchable = { browser.pageTouchableHeight = it },
@@ -411,6 +412,7 @@ private fun ExtensionToolbarTheme(browser: Browser, tab: Tab?, header: Boolean =
 @Composable
 private fun SlidingBars(
   hidden: Boolean,
+  fullscreen: Boolean = false,
   fullHeightPage: Boolean,
   onCover: (Int) -> Unit,
   onPageTouchable: (Int) -> Unit,
@@ -428,15 +430,17 @@ private fun SlidingBars(
     val bottomPlaceables = bottoms.map { it.measure(loose) }
     val topHeight = topPlaceables.sumOf { it.height }
     val bottomHeight = bottomPlaceables.sumOf { it.height }
-    val f = fraction
+    // Fullscreen: the toolbars and the sidebar are out of the window at once, the page has all of it.
+    val f = if (fullscreen) 1f else fraction
     // With fullHeightPage the page's view never changes size for the toolbars: they slide over it, and the engine is
     // told what they cover once scrolling stops (Browser.setToolbarCover). Otherwise it is resized.
     val pageHeight = if (fullHeightPage || hidden || f > 0f) height else (height - topHeight - bottomHeight).coerceAtLeast(0)
     // Below the top toolbar, the page's view goes on under the bottom one and past the window's edge.
-    onCover(if (!fullHeightPage || hidden) 0 else topHeight + bottomHeight)
+    if (!fullscreen) onCover(if (!fullHeightPage || hidden) 0 else topHeight + bottomHeight)
     // Only the web view can run underneath the toolbars. Keep every tab reachable.
     val sideHeight = (height - Math.round((topHeight + bottomHeight) * (1f - f))).coerceAtLeast(0)
-    val side = sides.singleOrNull()?.measure(constraints.copy(minWidth = 0, minHeight = sideHeight, maxHeight = sideHeight))
+    val side = sides.singleOrNull()?.takeUnless { fullscreen }
+      ?.measure(constraints.copy(minWidth = 0, minHeight = sideHeight, maxHeight = sideHeight))
     val sideWidth = side?.width ?: 0
     val pageWidth = width - sideWidth
     val pagePlaceables = pages.map {
@@ -454,7 +458,7 @@ private fun SlidingBars(
       y = height - bottomHeight + Math.round(bottomHeight * f)
       // Touches below the bottom toolbar's top are the toolbar's, though the page's view goes on under it
       // (MainActivity.pageUnder).
-      onPageTouchable(y - (topY + topHeight))
+      if (!fullscreen) onPageTouchable(y - (topY + topHeight))
       bottomPlaceables.forEach {
         it.placeRelative(0, y)
         y += it.height

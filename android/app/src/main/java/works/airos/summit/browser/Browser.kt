@@ -80,6 +80,16 @@ class Browser private constructor(private val appContext: Context) {
     private const val SESSION_SAVE_DELAY_MS = 3000L
     /** How long the page must have stopped scrolling before a selection's handles come back. */
     private const val TEXT_SELECTION_SETTLE_MS = 150L
+    /** The token of fullscreenOrientation's pending checks. */
+    private val FULLSCREEN_ORIENTATION = Any()
+    /** The shape of the fullscreen element's video: "landscape", "portrait" or "none" (not known yet, or no video). */
+    private const val FULLSCREEN_SHAPE = """(() => {
+      const e = document.fullscreenElement || document.webkitFullscreenElement;
+      if (!e) return 'none';
+      const v = e instanceof HTMLVideoElement ? e : e.querySelector('video');
+      if (v && v.videoWidth && v.videoHeight) return v.videoWidth > v.videoHeight ? 'landscape' : 'portrait';
+      return e instanceof HTMLIFrameElement ? 'landscape' : v ? 'none' : 'portrait';
+    })()"""
 
     @Volatile private var instance: Browser? = null
 
@@ -212,10 +222,13 @@ class Browser private constructor(private val appContext: Context) {
     v.webChromeClient = object : WebChromeClient() {
       override fun onEnterFullscreen(view: WebView) {
         fullscreen = true
+        fullscreenOrientation(view, attempt = 0)
       }
 
       override fun onExitFullscreen(view: WebView) {
         fullscreen = false
+        handler.removeCallbacksAndMessages(FULLSCREEN_ORIENTATION)
+        host?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
       }
     }
     // A long press on text selects the word there (TextSelection); selection.js declines links, images, media and
@@ -269,6 +282,27 @@ class Browser private constructor(private val appContext: Context) {
 
   fun exitFullscreen() {
     view?.exitFullscreen()
+  }
+
+  /**
+   * A landscape video goes fullscreen in landscape on a phone, as in Chrome and Firefox: held upright it was a strip
+   * across the middle of the screen. The page is asked a moment after the view enters fullscreen, once its element
+   * is fullscreen; an embedded player (a frame) counts as landscape. Leaving fullscreen lets the screen turn again.
+   */
+  private fun fullscreenOrientation(v: WebView, attempt: Int) {
+    val activity = host ?: return
+    if (activity.resources.configuration.smallestScreenWidthDp >= 600) return
+    handler.postAtTime({
+      val page = v.page
+      if (!fullscreen || page == null || page.isDestroyed) return@postAtTime
+      page.evaluateJavascriptInWorld(TextSelection.WORLD, FULLSCREEN_SHAPE) { shape ->
+        if (!fullscreen) return@evaluateJavascriptInWorld
+        when (shape) {
+          "\"landscape\"" -> host?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+          "\"none\"" -> if (attempt < 2) fullscreenOrientation(v, attempt + 1)
+        }
+      }
+    }, FULLSCREEN_ORIENTATION, SystemClock.uptimeMillis() + 250L * (attempt + 1))
   }
 
   /** The app went to the background: save, and let go of pages after a while. */
