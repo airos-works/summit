@@ -167,6 +167,8 @@ class Privacy private constructor(private val appContext: Context, private val b
       saveAndScrub("history", since.toString())
     }
     if (choices.downloads) browser.downloads.clearFinished()
+    // Since Last Visit's pages are site data, as the cookies are.
+    if (choices.cookies) SinceLastVisit.forgetSiteData(since = since)
     val pending = AtomicInteger(1)
     val finished = { if (pending.decrementAndGet() == 0) done() }
     val types = dataTypes(choices.cookies, choices.cache)
@@ -305,6 +307,9 @@ class Privacy private constructor(private val appContext: Context, private val b
   private fun runQuitClearing(types: Set<WebsiteDataType>, trackingRecords: Boolean, keptUrls: Set<String>,
     pending: AtomicInteger, failed: java.util.concurrent.atomic.AtomicBoolean, finish: () -> Unit) {
     val clearIcons = "history" in quitChoices()
+    // Since Last Visit's pages go with the cookies, the kept sites' stay.
+    if (WebsiteDataType.Cookies in types)
+      SinceLastVisit.forgetSiteData(kept = keptUrls.map { PrivacyNative.domainOf(it) }, wait = true)
     for (context in browser.persistentContexts()) {
       if (clearIcons) context.clearFavicons()
       if (trackingRecords) {

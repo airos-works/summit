@@ -2,6 +2,7 @@
 #include "core/FormHistory.h"
 #include "core/CloudSync.h"
 #include "core/Profile.h"
+#include "core/SinceLastVisit.h"
 #include <Messenger.h>
 #include <algorithm>
 #include <chrono>
@@ -146,6 +147,11 @@ public:
     uint32 PulseSync();
 
     FormHistory& Forms() const { return *fForms; }
+    // Since Last Visit's remembered pages (hashes of their text, one file
+    // a page) in since-last-visit/ beside the profile. Cleared with
+    // history, a site's history and Forget This Site, and as site data with
+    // the sites' cookies (ForgetSiteData).
+    sincelastvisit::Store& SinceLastVisit() const { return *fSinceLastVisit; }
 
     // Each window publishes its tabs under its own key; windows are saved in
     // key order. A window closed while Summit keeps running is removed.
@@ -322,6 +328,7 @@ private:
     std::map<std::string, SiteShieldChoices> fPrivateShields;
     bool fWritable = true;
     std::unique_ptr<FormHistory> fForms;
+    std::unique_ptr<sincelastvisit::Store> fSinceLastVisit;
     std::unique_ptr<sync::Service> fSync;
     uint64 fSyncRevision = 0;
     std::map<uint64, WindowSession> fSessions;

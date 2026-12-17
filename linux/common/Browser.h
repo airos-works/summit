@@ -34,6 +34,7 @@
 #include "common/Protections.h"
 #include "common/Responsive.h"
 #include "common/SafeBrowsing.h"
+#include "common/SinceLastVisit.h"
 #include "common/Translation.h"
 #include "common/TorService.h"
 #include "core/PageProtections.h"
@@ -1165,6 +1166,8 @@ public:
     Feeds& feeds() { return *fFeeds; }
     // Translating pages on this computer (#334, Translation.h).
     Translation& translation() { return *fTranslation; }
+    // Since Last Visit (docs/since-last-visit.md).
+    SinceLastVisit& sinceLastVisit() { return *fSinceLastVisit; }
     // Block Element… (#320, ElementPicker.h).
     ElementPicker& elementPicker() { return *fElementPicker; }
     // Picture in Picture (PictureInPicture.h).
@@ -1464,6 +1467,7 @@ private:
     std::unique_ptr<Pages> fPages;
     std::unique_ptr<Feeds> fFeeds;
     std::unique_ptr<Translation> fTranslation;
+    std::unique_ptr<SinceLastVisit> fSinceLastVisit;
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
     // Notification permissions: what the engine's processes know, and this

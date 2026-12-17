@@ -1,6 +1,7 @@
 #include "Sync.h"
 
 #include "PasskeysWin.h"
+#include "SinceLastVisit.h"
 #include "core/Protocol.h"
 #include "core/SavedDetails.h"
 #include "core/SyncRecords.h"
@@ -156,6 +157,7 @@ struct WinSync::Impl {
         auto size = GetModuleFileNameW(nullptr, path, std::size(path));
         auto helper = fs::path(std::wstring(path, size)).replace_filename(L"summit-rclone.exe");
         service = std::make_unique<sync::Service>(app.path.parent_path(), helper, std::move(stores));
+        if (app.sinceLastVisit) app.sinceLastVisit->install(scripts.get(), engine.install);
         if (engine.passkeys()) {
             const WinPasskeyStore hooks {list, add, removeKey, &store};
             engine.store(&hooks);
@@ -194,6 +196,8 @@ struct WinSync::Impl {
         WKUserContentControllerRemoveAllUserScripts(scripts.get());
         WKUserContentControllerRemoveAllUserMessageHandlers(scripts.get());
         installPageScripts(scripts.get());
+        // Since Last Visit's, which is not Sync's, goes back.
+        if (app.sinceLastVisit) app.sinceLastVisit->install(scripts.get(), engine.install);
         auto install = [&](bool passwords, WKScriptMessageHandlerCallback callback) {
             auto script = adopt(WKStringCreateWithUTF8CString(SavedDetailsScript(passwords).c_str()));
             auto name = wkString(passwords ? L"summitPasswords" : L"summitAutoFill");

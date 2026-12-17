@@ -9,6 +9,7 @@
 #include "core/LinkPrivacy.h"
 #include "core/PasswordHealth.h"
 #include "core/PrivacyStats.h"
+#include "core/SinceLastVisit.h"
 #include "core/Tor.h"
 #include "CaptureIndicator.h"
 #include "Chrome.h"
@@ -235,6 +236,8 @@ void BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
         view->AddScriptMessageHandler("summitAutoFill", BMessenger(this), true);
         view->AddUserScript(kAutoFillScript, true, true, true);
     }
+    // What changed since the last visit (docs/since-last-visit.md).
+    AddSinceLastVisitScript(view, unrecorded);
 }
 
 void BrowserWindow::PageScriptMessage(BMessage& message)
@@ -266,6 +269,10 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
             }
         }
         if (token) BWebKitView::ReplyToScriptMessage(token, reply.c_str());
+        return;
+    }
+    if (name == sincelastvisit::kHandlerName) {
+        SinceLastVisitMessage(tab, message, token);
         return;
     }
     // Follower mode (#336): a link clicked in the first tile.
@@ -1621,6 +1628,10 @@ void BrowserWindow::BrowsingDataCommand(const BMessage& message, uint64 identifi
         else DownloadList::Default().ClearFinished(false);
     }
     if (formData) fShared->Forms().Clear(since);
+    // Since Last Visit's pages are the sites' data as their cookies are.
+    if (request.types & B_WEBKIT_DATA_COOKIES)
+        fShared->SinceLastVisit().ForgetSiteData(request.hosts, filtered ? 0 : since * 1000,
+            request.hosts.empty() ? request.excludeHosts : std::vector<std::string>());
     if (!request.types) { fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, "null"); return; }
     const uint64 id = ++fNextBrowsingDataRequest;
     const uint32 types = request.types;

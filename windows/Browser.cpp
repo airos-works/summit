@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "Extensions.h"
 #include "Sync.h"
+#include "SinceLastVisit.h"
 #include "core/ContentBlockerService.h"
 #include "core/UpdateCheck.h"
 #include "ui/PageScripts.h"
@@ -241,6 +242,8 @@ Application::Application()
     }
     if (startup.entry) startup.context = startup.now();
     startBlocker();
+    // Before WinSync: its content controller carries Since Last Visit's script.
+    if (writable) sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this);
     if (writable) sync = std::make_unique<WinSync>(*this);
     if (writable) extensions = std::make_unique<WinExtensions>(*this);
     if (startup.entry) startup.services = startup.now();
@@ -267,6 +270,7 @@ Application::~Application()
     windows.clear();
     extensions.reset();
     sync.reset();
+    sinceLastVisit.reset();
     if (auto error = writer.Flush(); !error.empty())
         MessageBoxW(nullptr, wide(error).c_str(), L"Summit profile", MB_ICONWARNING);
     application = nullptr;

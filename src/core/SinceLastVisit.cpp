@@ -107,6 +107,21 @@ std::vector<uint64_t> Unique(std::vector<uint64_t> hashes)
 }
 } // namespace
 
+std::string GapLabel(int minutes)
+{
+    if (minutes < 60) return std::to_string(minutes) + " minutes";
+    if (minutes < 1440) return std::to_string(minutes / 60) + (minutes == 60 ? " hour" : " hours");
+    return minutes == 1440 ? "1 day" : std::to_string(minutes / 1440) + " days";
+}
+
+std::string KeepLabel(int days)
+{
+    if (days == 7) return "1 week";
+    if (days == 365) return "1 year";
+    if (days % 30 == 0) return std::to_string(days / 30) + (days == 30 ? " month" : " months");
+    return std::to_string(days) + " days";
+}
+
 int64_t Now()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -148,6 +163,24 @@ std::string KeyHost(std::string_view key)
     host = host.substr(0, host.find('/'));
     if (!host.empty() && host.front() == '[') return std::string(host.substr(0, host.find(']') + 1));
     return std::string(host.substr(0, host.find(':')));
+}
+
+std::string StoreKey(std::string_view partition, const std::string& pageKey)
+{
+    if (partition.empty() || pageKey.empty()) return pageKey;
+    return std::string(partition) + " " + pageKey;
+}
+
+std::string_view KeyPage(std::string_view key)
+{
+    if (key.starts_with("http")) return key;
+    const auto space = key.find(' ');
+    return space == std::string_view::npos ? key : key.substr(space + 1);
+}
+
+std::string ContainerPartition(uint64_t container)
+{
+    return container ? "container-" + std::to_string(container) : std::string();
 }
 
 Store::Store(fs::path directory)
@@ -284,12 +317,30 @@ void Store::ForgetAll()
     fs::remove_all(fDirectory, error);
 }
 
+namespace {
+// Whether host is site or under it.
+bool InSite(const std::string& host, std::string_view site)
+{
+    return !site.empty() && (host == site || (host.size() > site.size() && host.ends_with(site) && host[host.size() - site.size() - 1] == '.'));
+}
+} // namespace
+
 size_t Store::ForgetSite(const std::string& site)
 {
     if (site.empty()) return 0;
+    return ForgetIf([&](const Entry& entry) { return InSite(KeyHost(entry.key), site); });
+}
+
+size_t Store::ForgetSiteData(const std::vector<std::string>& sites, int64_t since, const std::vector<std::string>& kept)
+{
+    auto listed = [](const std::string& host, const std::vector<std::string>& list) {
+        return std::any_of(list.begin(), list.end(), [&](const std::string& site) { return InSite(host, site); });
+    };
     return ForgetIf([&](const Entry& entry) {
         const auto host = KeyHost(entry.key);
-        return host == site || (host.size() > site.size() && host.ends_with(site) && host[host.size() - site.size() - 1] == '.');
+        if (listed(host, kept)) return false;
+        if (!sites.empty()) return listed(host, sites);
+        return since <= 0 || entry.lastTime >= since || entry.baseTime >= since;
     });
 }
 
@@ -299,6 +350,11 @@ size_t Store::ForgetVisitedBetween(int64_t start, int64_t end)
         auto within = [&](int64_t time) { return time && time >= start && time <= end; };
         return within(entry.baseTime) || within(entry.lastTime);
     });
+}
+
+size_t Store::ForgetMatching(const std::function<bool(const std::string& key, int64_t lastVisit)>& match)
+{
+    return ForgetIf([&](const Entry& entry) { return match(std::string(KeyPage(entry.key)), entry.lastTime); });
 }
 
 size_t Store::Prune(int64_t now, int keepDays, size_t maxPages)
@@ -333,7 +389,7 @@ size_t Store::Count() const
 }
 
 Outcome Handle(Store& store, const SinceLastVisitPreferences& preferences, const std::string& pageURL, std::string_view text,
-    int64_t now, bool unrecorded)
+    int64_t now, bool unrecorded, std::string_view partition)
 {
     Outcome outcome { R"({"on":false})", {} };
     if (unrecorded || text.size() > 512 * 1024) return outcome;
@@ -345,13 +401,18 @@ Outcome Handle(Store& store, const SinceLastVisitPreferences& preferences, const
         const auto candidate = reported->get<std::string>();
         if (!ProtocolOrigin(candidate).empty() && ProtocolOrigin(candidate) == ProtocolOrigin(pageURL)) url = candidate;
     }
-    const std::string key = PageKey(url);
-    const std::string host = KeyHost(key);
-    if (key.empty() || host.empty() || !SinceLastVisitOn(preferences, host)) return outcome;
+    const std::string page = PageKey(url);
+    const std::string host = KeyHost(page);
+    if (page.empty() || host.empty() || !SinceLastVisitOn(preferences, host)) return outcome;
+    const std::string key = StoreKey(partition, page);
     const std::string type = message.value("type", "");
     if (type == "off") {
         outcome.turnOff = CrossSiteCookieSite(host);
         store.ForgetSite(outcome.turnOff);
+        return outcome;
+    }
+    if (type == "hello") {
+        outcome.reply = json { { "on", true }, { "style", preferences.style } }.dump();
         return outcome;
     }
     const auto hashes = HashesOf(message);

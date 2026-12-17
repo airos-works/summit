@@ -865,6 +865,8 @@ class Browser private constructor(private val appContext: Context) {
     scheduleBudgetCheck()
     applySettings(tab)
     contentBlocker.attachEmbeds(tab, page)
+    // What changed since the last visit (docs/since-last-visit.md).
+    SinceLastVisit.attach(tab, page)
     // Login forms go to the device's autofill service (#487); private and Tor tabs are filled but never saved.
     page.enableAutofill(!tab.private && !tab.tor)
     savedDetails.attach(tab, page)

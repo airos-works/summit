@@ -13,6 +13,7 @@
 #include "core/ContentBlockerService.h"
 #include "core/NetworkSettings.h"
 #include "core/Profile.h"
+#include "core/SinceLastVisit.h"
 
 #include <QCheckBox>
 #include <QIcon>
@@ -44,6 +45,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <thread>
 #include <functional>
 #include <memory>
 
@@ -489,6 +491,125 @@ QGroupBox* translationGroup(QWidget* parent)
     auto* hint = new QLabel(QStringLiteral("Uses downloaded languages only. Use the Translate button to show the original or exclude a site."), group);
     hint->setWordWrap(true);
     form->addRow(hint);
+    return group;
+}
+
+// Since Last Visit (docs/since-last-visit.md), as air/OS's Preferences ›
+// Since Last Visit: the switch, the style, the gap that makes a new visit,
+// how long pages are remembered (and Forget), and the sites where it is off.
+QGroupBox* sinceLastVisitGroup(QWidget* parent)
+{
+    namespace slv = summit::sincelastvisit;
+    using Choices = summit::SinceLastVisitPreferences;
+    const auto& preferences = Browser::shared().profile().sinceLastVisit;
+    auto* group = new QGroupBox(QStringLiteral("Since Last Visit"), parent);
+    auto* form = new QFormLayout(group);
+    auto* text = new QLabel(QStringLiteral("When you come back to a page, what is new or changed since you last read it is marked, "
+                                           "and a counter steps through it. Not in private or Tor windows."),
+        group);
+    text->setWordWrap(true);
+    form->addRow(text);
+    auto* enabled = new QCheckBox(QStringLiteral("Show what changed since my last visit"), group);
+    enabled->setChecked(preferences.enabled);
+    form->addRow(enabled);
+    auto* style = new QComboBox(group);
+    for (const auto& choice : slv::kStyles) {
+        style->addItem(QString::fromUtf8(choice.label), QString::fromUtf8(choice.id));
+        if (preferences.style == choice.id)
+            style->setCurrentIndex(style->count() - 1);
+    }
+    QObject::connect(style, &QComboBox::currentIndexChanged, group, [style](int) {
+        Browser::shared().profile().sinceLastVisit.style = style->currentData().toString().toStdString();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Show changes:"), style);
+    auto* gap = new QComboBox(group);
+    for (int minutes : Choices::kGapChoices) {
+        gap->addItem(qt(slv::GapLabel(minutes)), minutes);
+        if (preferences.gapMinutes == minutes)
+            gap->setCurrentIndex(gap->count() - 1);
+    }
+    QObject::connect(gap, &QComboBox::currentIndexChanged, group, [gap](int) {
+        Browser::shared().profile().sinceLastVisit.gapMinutes = gap->currentData().toInt();
+        Browser::shared().saveSoon();
+    });
+    gap->setToolTip(QStringLiteral("Changes you see while you stay, and reloads sooner than this, count as the same visit."));
+    form->addRow(QStringLiteral("A new visit after:"), gap);
+    QObject::connect(enabled, &QCheckBox::toggled, group, [style, gap](bool on) {
+        Browser::shared().profile().sinceLastVisit.enabled = on;
+        Browser::shared().saveSoon();
+        style->setEnabled(on);
+        gap->setEnabled(on);
+    });
+    style->setEnabled(preferences.enabled);
+    gap->setEnabled(preferences.enabled);
+    auto* keep = new QComboBox(group);
+    for (int days : Choices::kKeepChoices) {
+        keep->addItem(qt(slv::KeepLabel(days)), days);
+        if (preferences.keepDays == days)
+            keep->setCurrentIndex(keep->count() - 1);
+    }
+    QObject::connect(keep, &QComboBox::currentIndexChanged, group, [keep](int) {
+        const int days = keep->currentData().toInt();
+        Browser::shared().profile().sinceLastVisit.keepDays = days;
+        Browser::shared().saveSoon();
+        // Pages older than the new setting go now (on another thread).
+        auto& store = Browser::shared().sinceLastVisit().store();
+        std::thread([&store, days] { store.Prune(slv::Now(), days); }).detach();
+    });
+    keep->setToolTip(QStringLiteral("Pages are also forgotten with history and with cookies and site data."));
+    form->addRow(QStringLiteral("Remember pages for:"), keep);
+    auto* remembered = new QLabel(group);
+    remembered->setWordWrap(true);
+    QPointer<QLabel> label = remembered;
+    auto count = [label] {
+        Browser::shared().sinceLastVisit().count([label](size_t pages) {
+            if (label)
+                label->setText(QStringLiteral("%1 %2 remembered, as fingerprints of their paragraphs, never the text.")
+                                   .arg(pages).arg(pages == 1 ? QStringLiteral("page") : QStringLiteral("pages")));
+        });
+    };
+    count();
+    auto* forget = new QPushButton(QStringLiteral("Forget Remembered Pages…"), group);
+    QObject::connect(forget, &QPushButton::clicked, group, [group, count] {
+        if (QMessageBox::question(group, QStringLiteral("Forget Remembered Pages"),
+                QStringLiteral("Forget every page Since Last Visit remembers? The next visit to each page then shows no changes."))
+            != QMessageBox::Yes)
+            return;
+        Browser::shared().sinceLastVisit().forgetAll();
+        count();
+    });
+    auto* rememberedRow = new QHBoxLayout;
+    rememberedRow->addWidget(remembered, 1);
+    rememberedRow->addWidget(forget);
+    form->addRow(rememberedRow);
+    // The sites where it is off (set from the counter's ⋯ menu).
+    auto* sites = new QListWidget(group);
+    sites->setMaximumHeight(100);
+    auto fill = [sites] {
+        sites->clear();
+        for (const auto& site : Browser::shared().profile().sinceLastVisit.offSites)
+            sites->addItem(qt(site));
+    };
+    fill();
+    auto* remove = new QPushButton(QStringLiteral("Remove"), group);
+    remove->setEnabled(false);
+    QObject::connect(sites, &QListWidget::currentRowChanged, group, [remove](int row) { remove->setEnabled(row >= 0); });
+    QObject::connect(remove, &QPushButton::clicked, group, [sites, fill] {
+        if (!sites->currentItem())
+            return;
+        Browser::shared().profile().sinceLastVisit.offSites.erase(sites->currentItem()->text().toStdString());
+        Browser::shared().saveSoon();
+        fill();
+    });
+    auto* sitesLabel = new QLabel(QStringLiteral("Sites where it is off (a site covers its subdomains; turn it off from the counter's ⋯ menu):"), group);
+    sitesLabel->setWordWrap(true);
+    form->addRow(sitesLabel);
+    form->addRow(sites);
+    auto* removeRow = new QHBoxLayout;
+    removeRow->addStretch();
+    removeRow->addWidget(remove);
+    form->addRow(removeRow);
     return group;
 }
 

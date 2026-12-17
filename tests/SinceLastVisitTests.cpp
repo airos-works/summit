@@ -11,6 +11,10 @@ static int failures = 0;
 
 int main()
 {
+    CHECK(summit::sincelastvisit::GapLabel(5) == "5 minutes" && summit::sincelastvisit::GapLabel(120) == "2 hours"
+        && summit::sincelastvisit::GapLabel(1440) == "1 day" && summit::sincelastvisit::GapLabel(720) == "12 hours");
+    CHECK(summit::sincelastvisit::KeepLabel(7) == "1 week" && summit::sincelastvisit::KeepLabel(90) == "3 months"
+        && summit::sincelastvisit::KeepLabel(30) == "1 month" && summit::sincelastvisit::KeepLabel(365) == "1 year");
     using namespace summit::sincelastvisit;
     using json = nlohmann::json;
     constexpr int64_t minute = 60 * 1000, day = 24 * 60 * minute;
@@ -84,8 +88,31 @@ int main()
     CHECK(store.Prune(t0 + 100 * day, 30) == 2 && store.Count() == 1);
     store.Record("https://recent.example/2", { 1 }, true, t0 + 101 * day, gap);
     CHECK(store.Prune(t0 + 101 * day, 30, 1) == 1 && store.Count() == 1);
+    CHECK(store.ForgetMatching([](const std::string& key, int64_t) { return key.find("recent.example") != std::string::npos; }) == 1);
+    CHECK(store.Count() == 0);
+    store.Record("https://a.example/", { 1 }, true, t0, gap);
+    store.Record("https://b.example/", { 1 }, true, t0 + day, gap);
+    CHECK(store.ForgetMatching([&](const std::string&, int64_t last) { return last >= t0 + day; }) == 1 && store.Count() == 1);
     store.ForgetAll();
     CHECK(store.Count() == 0);
+    // Site data: the chosen sites; a time range; all but the kept sites. The
+    // pages of a container (a partition) go with the profile's.
+    CHECK(StoreKey("", "https://x.example/") == "https://x.example/");
+    CHECK(StoreKey("container-3", "https://x.example/") == "container-3 https://x.example/");
+    CHECK(KeyPage("container-3 https://x.example/") == "https://x.example/" && KeyPage("https://x.example/") == "https://x.example/");
+    CHECK(KeyHost("container-3 https://www.x.example:8080/a b") == "www.x.example");
+    CHECK(ContainerPartition(0).empty() && ContainerPartition(7) == "container-7");
+    store.Record("https://www.one.example/", { 1 }, true, t0, gap);
+    store.Record("container-2 https://one.example/", { 1 }, true, t0, gap);
+    store.Record("https://two.example/", { 1 }, true, t0 + day, gap);
+    store.Record("https://kept.example/", { 1 }, true, t0 + day, gap);
+    CHECK(store.ForgetSiteData({ "one.example" }, 0) == 2 && store.Count() == 2);
+    store.Record("https://one.example/", { 1 }, true, t0, gap);
+    CHECK(store.ForgetSiteData({}, t0 + day, { "kept.example" }) == 1 && store.Count() == 2);
+    CHECK(store.ForgetSiteData({}, 0, { "kept.example" }) == 1 && store.Count() == 1);
+    CHECK(store.ForgetSiteData({}, 0) == 1 && store.Count() == 0);
+    store.Record("container-2 https://recent.example/", { 1 }, true, t0, gap);
+    CHECK(store.ForgetMatching([](const std::string& key, int64_t) { return key == "https://recent.example/"; }) == 1);
     // Damaged files are no page's and are cleared.
     store.Record(key, { 1 }, true, t0, gap);
     for (auto& entry : std::filesystem::recursive_directory_iterator(directory))
@@ -107,6 +134,19 @@ int main()
     CHECK(reply["on"] == true && reply["since"] == 0 && reply["style"] == "tint");
     reply = json::parse(Handle(store, preferences, page, message("visit", page, { 13, 11, 12 }), t0 + day, false).reply);
     CHECK(reply["since"] == t0 && reply["fresh"] == json::array({ 0 }) && reply["known"] == 2);
+    // Hello: whether to read the page at all; records nothing.
+    reply = json::parse(Handle(store, preferences, "https://hello.example/", R"({"type":"hello"})", t0, false).reply);
+    CHECK(reply["on"] == true && reply["style"] == "tint" && store.Count() == 1);
+    CHECK(json::parse(Handle(store, preferences, "https://hello.example/", R"({"type":"hello"})", t0, true).reply)["on"] == false);
+    // A container's tab has its own memory of the page: the profile's visit
+    // (fresh {0} above) is not the container's, nor the other way round.
+    reply = json::parse(Handle(store, preferences, page, message("visit", page, { 13, 11, 12 }), t0 + day, false, "container-4").reply);
+    CHECK(reply["since"] == 0 && store.Count() == 2);
+    reply = json::parse(Handle(store, preferences, page, message("visit", page, { 14, 13 }), t0 + 2 * day, false, "container-4").reply);
+    CHECK(reply["since"] == t0 + day && reply["fresh"] == json::array({ 0 }));
+    // Clearing the last day's site data takes the container's (seen then),
+    // not the profile's.
+    CHECK(store.ForgetSiteData({}, t0 + 2 * day) == 1 && store.Count() == 1);
     // Private, Tor and off-the-record tabs: nothing answered, nothing kept.
     reply = json::parse(Handle(store, preferences, "https://private.example/", message("visit", "https://private.example/", { 1 }), t0, true).reply);
     CHECK(reply["on"] == false && store.Count() == 1);

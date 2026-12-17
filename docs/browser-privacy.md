@@ -406,6 +406,22 @@ Not done: the pages are still `file://` documents in `<profile>/Pages` with
 their action token in the file; serving them from a custom scheme with the
 token kept in memory (as the reader view and feeds are) remains to do.
 
+## Since Last Visit (17 December 2026)
+
+[Since Last Visit](since-last-visit.md) remembers, for each page visited in a
+recorded tab, a 53-bit hash of each paragraph of the last two visits, in
+`since-last-visit/` beside the profile, so a later visit can mark what changed.
+No text, title or page content is kept; the files are not synced and not in
+the profile's backup copies. Private, Tor and off-the-record tabs never get the
+script. Clearing history (all of it or a time range), a site's history and
+Forget This Site forget the pages too; pages expire after the "Remember pages
+for" setting (3 months by default) and there are at most 20000. Turning the
+feature off stops the script before it reads the page. Because the page's own
+scripts can see the marks (its `CSS.highlights`), the memory is also site
+data: clearing cookies and site data (Preferences, on quit, Forget When Closed,
+bounce tracking protection, `browsingData.remove`) clears it the same way, and
+each container has its own, so it can never outlive or link cookie jars.
+
 ## Privacy self-test (#473, 6 December 2026)
 
 `summit:privacy-test` (typed in the address field) checks Summit's own

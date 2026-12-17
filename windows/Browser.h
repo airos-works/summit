@@ -49,10 +49,15 @@ enum Command : unsigned {
     AddressField, FindField, TabList, CloudSync, SavedSignIns, OwnConnections, ExtensionMenu, ManageExtensions,
     DismissNotice, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     TorBridges = 900,
-    SearchProvider = 1000, AgentProvider = 1500, ChooseTab = 2000,
+    SearchProvider = 1000, AgentProvider = 1500,
+    // Since Last Visit's settings (SinceLastVisit.cpp).
+    SinceLastVisitToggle = 1700, SinceLastVisitStyle = 1710, SinceLastVisitGap = 1720, SinceLastVisitKeep = 1730,
+    SinceLastVisitForget = 1740, SinceLastVisitSite = 1800, SinceLastVisitSiteLimit = 150,
+    ChooseTab = 2000,
     ChoosePage = 10000
 };
 class WinSync;
+class WinSinceLastVisit;
 class WinExtensions;
 struct Application;
 struct Window;
@@ -170,6 +175,7 @@ struct Application {
     Owned<WKWebsiteDataStoreRef> torStore;
     Owned<WKPreferencesRef> torPreferences;
     std::string torSecret;
+    std::unique_ptr<WinSinceLastVisit> sinceLastVisit;
     std::unique_ptr<WinSync> sync;
     std::unique_ptr<WinExtensions> extensions;
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;

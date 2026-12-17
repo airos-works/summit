@@ -20,6 +20,8 @@ void AddProfilesGroup(AdwPreferencesPage*);
 // Preferences › General › Translation: the language pages go to, and
 // whether they are offered (#334).
 void AddTranslationGroup(AdwPreferencesPage*);
+// Since Last Visit (docs/since-last-visit.md).
+void AddSinceLastVisitGroup(AdwPreferencesPage*);
 // Preferences › Privacy › Passwords: the saved accounts, Import, Export,
 // Check Passwords (#487, as air/OS's).
 void AddPasswordsGroup(AdwPreferencesPage*);

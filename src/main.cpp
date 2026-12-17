@@ -1631,6 +1631,8 @@ public:
             if (message->what == summit::kClearSiteDataRequest) {
                 if (!sites.empty()) fShared->Forms().ForgetSites(sites);
                 else fShared->Forms().Clear(since);
+                // So are Since Last Visit's pages: a page's scripts see its marks.
+                fShared->SinceLastVisit().ForgetSiteData(sites, sites.empty() ? since * 1000 : 0);
             }
             std::vector<std::string> visited;
             if (since > 0) {
@@ -3262,6 +3264,8 @@ private:
     void ForgetSitesData(const std::vector<std::string>& sites, uint32 kind = kInternalForget)
     {
         if (sites.empty() || !fWebKitContext) return;
+        // Since Last Visit's pages of the sites are their data too.
+        fShared->SinceLastVisit().ForgetSiteData(sites, 0);
         fDataRequests[++fNextDataRequest] = kind;
         fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
             context.RemoveWebsiteDataOfSites(B_WEBKIT_DATA_ALL, sites, BMessenger(this), identifier);
@@ -3495,6 +3499,9 @@ private:
             ForgetSitesData(sites, kQuitClearing);
         }
         if (!types) return;
+        // Since Last Visit's pages go with the cookies (the kept sites' stay).
+        if (types & B_WEBKIT_DATA_COOKIES)
+            fShared->SinceLastVisit().ForgetSiteData({}, 0, std::vector<std::string>(kept.begin(), kept.end()));
         ++fQuitClearRemaining;
         if (kept.empty()) {
             fDataRequests[++fNextDataRequest] = kQuitClearing;

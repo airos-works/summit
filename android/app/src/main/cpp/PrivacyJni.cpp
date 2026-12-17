@@ -7,6 +7,7 @@
 // own choices, as linux/common/Browser.cpp). The website data itself is
 // removed by the app through wpeview's WebContext. Kotlin:
 // works.airos.summit.browser.PrivacyNative.
+#include "SinceLastVisitJni.h"
 #include "core/ContentBlockerService.h"
 #include "core/LinkPrivacy.h"
 #include "core/SafeBrowsingUpdate.h"
@@ -234,6 +235,7 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
         gProfile.ForgetSiteHistory(site);
         gProfile.ForgetSite(site);
     }
+    summit::android::ForgetSinceLastVisitSite(site);
     std::lock_guard lock(gPrivacyLock);
     gBounces.Forgotten(site);
     gBouncesDirty = true;

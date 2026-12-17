@@ -305,6 +305,7 @@ public:
         // As the browser's own clearing: also from the profile's backup copies.
         auto removal = Browser::historyRemoval(0);
         removal(fBrowser.profile());
+        fBrowser.sinceLastVisit().forgetAll();
         fBrowser.updateFamiliarHosts();
         fBrowser.saveAndScrub(removal);
     }
@@ -3462,6 +3463,9 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
     }
     if (downloads)
         fBrowser.downloads().clear();
+    // Since Last Visit's pages are the sites' data, as their cookies are.
+    if (types & WEBKIT_WEBSITE_DATA_COOKIES)
+        fBrowser.sinceLastVisit().forgetSiteData(hosts, filtered ? 0 : static_cast<int64_t>(since / 1000), hosts.empty() ? excluded : std::vector<std::string>());
     if (!types || since >= now) {
         respond("B_OK", "null", { });
         return;

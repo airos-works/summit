@@ -50,6 +50,18 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
     fSavedWindows = std::move(fProfile.windows);
     fProfile.windows.clear();
     fForms = std::make_unique<FormHistory>(fPath.parent_path() / "form-history.json", fWritable);
+    fSinceLastVisit = std::make_unique<sincelastvisit::Store>(fPath.parent_path() / "since-last-visit");
+    // Pages not visited for longer than the setting, at most kMaxPages;
+    // off a while after start, so start-up does not wait for it.
+    if (fWritable) {
+        const int keepDays = fProfile.sinceLastVisit.keepDays;
+        const bool enabled = fProfile.sinceLastVisit.enabled;
+        std::thread([store = fSinceLastVisit.get(), keepDays, enabled] {
+            std::this_thread::sleep_for(std::chrono::seconds(20));
+            if (enabled) store->Prune(sincelastvisit::Now(), keepDays);
+            else store->ForgetAll();
+        }).detach();
+    }
 }
 
 SharedProfile::~SharedProfile()
@@ -316,6 +328,7 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
     ScrubCopies([](Profile& profile) { profile.history.clear(); profile.closedSessions.clear(); profile.commandPicks.clear(); });
     const auto directory = fPath.parent_path();
     std::error_code ignored;
+    fSinceLastVisit->ForgetAll();
     // The History page and the Privacy Report are rewritten whenever they
     // are opened; until then they would still list what was just cleared.
     RemoveHistoryPages();
@@ -346,6 +359,7 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
     if (!removed.empty() && fHistoryRemovedHook) fHistoryRemovedHook(false, removed);
     std::string error;
     Save(error);
+    fSinceLastVisit->ForgetVisitedBetween(since * 1000, std::numeric_limits<int64_t>::max());
     ScrubCopies([since](Profile& profile) { profile.ForgetVisitsSince(since); });
     RemoveHistoryPages();
     BMessage details;
@@ -356,6 +370,7 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
 void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger& sender)
 {
     fForms->ForgetSites({ site });
+    fSinceLastVisit->ForgetSite(site);
     std::vector<std::string> removed;
     {
         std::lock_guard lock(fMutex);
@@ -377,6 +392,7 @@ void SharedProfile::ForgetSite(const std::string& site, const BMessenger& sender
 {
     if (site.empty()) return;
     PrivacyStatsService::Shared().ForgetSite(site);
+    fSinceLastVisit->ForgetSite(site);
     {
         std::lock_guard lock(fMutex);
         std::erase_if(fPrivateZoom, [&](const auto& entry) { return RegistrableDomain(entry.first) == site; });
@@ -442,6 +458,9 @@ void SharedProfile::ForgetHistoryOf(const std::function<bool(const std::string& 
         ++fRevision;
         fUnsavedOtherChanges = true;
     }
+    fSinceLastVisit->ForgetMatching([&](const std::string& key, int64_t lastVisit) {
+        return (since <= 0 || lastVisit >= since * 1000) && selected(key);
+    });
     std::string error;
     Save(error);
     ScrubCopies([selected, since](Profile& profile) {

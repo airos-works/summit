@@ -1,3 +1,4 @@
+#include "SinceLastVisit.h"
 #include "Browser.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
@@ -437,6 +438,7 @@ void Window::menu(unsigned kind)
             add(settings, SavedSignIns, L"Saved sign-ins…", !!app.sync);
             separator(settings);
         }
+        if (!privateMode && app.sinceLastVisit) app.sinceLastVisit->menu(settings, true);
         add(settings, RestoreSession, L"Restore tabs on startup", true, profile.restoreSession);
         add(settings, AutoUpdate, L"Automatically install updates", true, profile.checkForUpdates);
         add(settings, OwnConnections, L"Summit’s own &connections…");

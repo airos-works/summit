@@ -1052,6 +1052,9 @@ private:
     // unrecorded: a private window's or off-the-record visit's page (#345).
     void AddPageScripts(BWebKitView* view, bool unrecorded);
     void PageScriptMessage(BMessage& message);
+    // Since Last Visit (BrowserWindowSinceLastVisit.cpp).
+    void AddSinceLastVisitScript(BWebKitView* view, bool unrecorded);
+    void SinceLastVisitMessage(Tab* tab, BMessage& message, uint64 token);
     // group: the tab group it is in afterwards (a drag along the strip).
     void MoveTabTo(int64 id, size_t index, std::optional<int64> group = std::nullopt);
     void SetTabPinned(int64 id, bool pinned);

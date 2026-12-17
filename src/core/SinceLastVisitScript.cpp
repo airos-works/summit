@@ -208,6 +208,7 @@ button:focus-visible { outline: 2px solid #8ab4ff; outline-offset: -2px; }
 .tick { position: absolute; right: 0; height: 3px; background: rgba(255, 180, 0, 0.9); border-radius: 1px; }
 .flash { position: fixed; pointer-events: none; border: 2px solid rgba(255, 166, 0, 0.95); border-radius: 4px; transition: opacity 0.6s; }
 @media (max-width: 600px) { .pill { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); justify-content: space-between; }
+  .pill.collapsed { left: auto; }
   .menu { right: 12px; bottom: calc(56px + env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion: reduce) { .pill, .flash { transition: none; } }
 `;
@@ -269,7 +270,9 @@ const makeView = () => {
     if (!event.isTrusted) return;
     if (pill.classList.contains('collapsed')) expand(); else step(1);
   });
-  pill.addEventListener('pointerenter', () => expand());
+  // Not on hover: the pill grows to the left as it expands, which would move
+  // its buttons under the pointer. A click on the count, or the keyboard's
+  // focus (the close button, which stays in place), opens it.
   pill.addEventListener('focusin', () => expand());
   pill.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); step(1); }
@@ -506,9 +509,14 @@ const report = async (first) => {
   if (!reply.on) { teardown(true); return; }
   apply(blocks, reply, first);
 };
+let greeted = null;
 const start = async () => {
   const own = ++generation;
   resetVisit();
+  // Off here (or everywhere): nothing more, not even reading the page.
+  if (!greeted) greeted = send({ type: 'hello', url: pageURL() });
+  const hello = await greeted;
+  if (!hello.on) { stopped = true; return; }
   await ready();
   await loaded();
   await visible();

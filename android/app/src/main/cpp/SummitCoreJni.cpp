@@ -4,6 +4,7 @@
 // resolution, search engines, type-ahead and user agents. Kotlin calls the
 // static natives of works.airos.summit.core.SummitCore; structured results are
 // JSON strings.
+#include "SinceLastVisitJni.h"
 #include "SyncJni.h"
 #include "core/Address.h"
 #include "core/Bangs.h"
@@ -147,6 +148,7 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper
     summit::android::OpenSync(env, gProfilePath, ToString(env, helper), gWritable && load.error.empty());
     gOpen = true;
     gProfile.ApplySearchSettings();
+    summit::android::OpenSinceLastVisit(dir, gProfile.sinceLastVisit.enabled, gProfile.sinceLastVisit.keepDays);
     json result = {{"error", load.error}, {"restoredFrom", load.restoredFrom.string()}, {"writable", load.writable}};
     return ToJava(env, result.dump());
 }
@@ -358,6 +360,7 @@ SUMMIT_JNI(void, removeHistory)(JNIEnv* env, jclass, jstring url)
 SUMMIT_JNI(jint, clearHistory)(JNIEnv*, jclass, jlong since)
 {
     std::lock_guard lock(gLock);
+    summit::android::ForgetSinceLastVisit(since);
     if (since <= 0) {
         jint count = static_cast<jint>(gProfile.history.size());
         gProfile.history.clear();
@@ -497,6 +500,12 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "webrtcIPPolicy") value = gProfile.webrtcIPPolicy;
     else if (key == "autoplay") value = gProfile.autoplay;
     else if (key == "restoreSession") value = flag(gProfile.restoreSession);
+    // Since Last Visit (docs/since-last-visit.md).
+    else if (key == "sinceLastVisit") value = flag(gProfile.sinceLastVisit.enabled);
+    else if (key == "sinceLastVisitStyle") value = gProfile.sinceLastVisit.style;
+    else if (key == "sinceLastVisitGap") value = std::to_string(gProfile.sinceLastVisit.gapMinutes);
+    else if (key == "sinceLastVisitKeep") value = std::to_string(gProfile.sinceLastVisit.keepDays);
+    else if (key == "sinceLastVisitOffSites") value = json(gProfile.sinceLastVisit.offSites).dump();
     else if (key == "verticalTabs") value = flag(gProfile.verticalTabs);
     else if (key == "verticalTabsCollapsed") value = flag(gProfile.verticalTabsCollapsed);
     else if (key == "verticalTabsWidth") value = std::to_string(gProfile.verticalTabsWidth);
@@ -561,6 +570,22 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "webrtcIPPolicy") return gProfile.SetWebRTCIPPolicy(value);
     else if (key == "autoplay") gProfile.autoplay = value;
     else if (key == "restoreSession") gProfile.restoreSession = on;
+    // Since Last Visit: values outside the choices are refused.
+    else if (key == "sinceLastVisit") gProfile.sinceLastVisit.enabled = on;
+    else if (key == "sinceLastVisitStyle") {
+        if (value != "tint" && value != "marks" && value != "count") return false;
+        gProfile.sinceLastVisit.style = value;
+    } else if (key == "sinceLastVisitGap" || key == "sinceLastVisitKeep") {
+        const int number = std::atoi(value.c_str());
+        auto offered = [number](const auto& choices) { return std::find(std::begin(choices), std::end(choices), number) != std::end(choices); };
+        if (key == "sinceLastVisitGap") {
+            if (!offered(summit::SinceLastVisitPreferences::kGapChoices)) return false;
+            gProfile.sinceLastVisit.gapMinutes = number;
+        } else {
+            if (!offered(summit::SinceLastVisitPreferences::kKeepChoices)) return false;
+            gProfile.sinceLastVisit.keepDays = number;
+        }
+    } else if (key == "sinceLastVisitAllowSite") gProfile.sinceLastVisit.offSites.erase(value);
     else if (key == "verticalTabs") gProfile.verticalTabs = on;
     else if (key == "verticalTabsCollapsed") gProfile.verticalTabsCollapsed = on;
     // Logical pixels (dp), 0 for the front end's default; as Profile::FromJSON clamps it.
@@ -1008,6 +1033,7 @@ public:
     void ClearHistory() override
     {
         std::lock_guard lock(gLock);
+        summit::android::ForgetSinceLastVisit(0);
         gProfile.history.clear();
         gProfile.closedSessions.clear();
         if (gOpen && gWritable) {

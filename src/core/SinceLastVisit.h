@@ -11,6 +11,7 @@
 #include "Profile.h"
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -23,6 +24,8 @@ inline constexpr const char* kHandlerName = "summitSinceLastVisit";
 inline constexpr const char* kWorldName = "summit-since-last-visit";
 // Runs in the top frame of a page, in a script world of its own, at document
 // end (or start: it waits for the document itself). Posts to kHandlerName:
+//   {type: "hello", url}  first, before the page is read: {on, style}, or
+//       {on: false} where it is off (the script then does nothing more).
 //   {type: "visit", first, url, hashes}  when the page is shown and settled
 //       (first: true), and again when its content changes (first: false).
 //       The reply: {on, style, since, known, fresh} (fresh: indexes into
@@ -37,8 +40,15 @@ extern const char* const kSinceLastVisitScript;
 // user name and password, a default port and the usual campaign parameters
 // (utm_* and click identifiers). Empty for anything not remembered.
 std::string PageKey(std::string_view url);
-// The host of a PageKey().
+// The host of a PageKey() (or of a store key: one with a partition).
 std::string KeyHost(std::string_view key);
+// The store's key for a page: its PageKey(), after the partition when there
+// is one. A page's scripts can see what is marked on it, so the pages are
+// remembered apart for each cookie jar (a container's, say: "container-3"),
+// as the page could have kept them in its own storage, never across them.
+std::string StoreKey(std::string_view partition, const std::string& pageKey);
+// The PageKey() part of a store key.
+std::string_view KeyPage(std::string_view key);
 
 // The pages' hashes, one small file per page under a folder of the
 // profile's (the file's name is a hash of the page's address, so the folder
@@ -65,7 +75,16 @@ public:
     void ForgetAll();
     size_t ForgetSite(const std::string& site);
     size_t ForgetVisitedBetween(int64_t start, int64_t end);
+    // Pages whose address (PageKey(), whatever their partition) and last
+    // visit (ms) match.
+    size_t ForgetMatching(const std::function<bool(const std::string& key, int64_t lastVisit)>& match);
     size_t Prune(int64_t now, int keepDays, size_t maxPages = kMaxPages);
+    // The pages' memory is the sites' data as much as their cookies are (a
+    // page's scripts see what is marked): what clearing site data clears.
+    // The pages of the sites given (CrossSiteCookieSite() or registrable
+    // domain names, their subdomains too), else those visited from since (ms;
+    // 0 for all), except the pages of the sites kept.
+    size_t ForgetSiteData(const std::vector<std::string>& sites, int64_t since, const std::vector<std::string>& kept = {});
     // How many pages are remembered.
     size_t Count() const;
     const std::filesystem::path& Directory() const { return fDirectory; }
@@ -92,15 +111,32 @@ private:
 // tab's address as the browser has it (the message's own address is taken
 // only when it is of the same origin: a page's own navigation within it);
 // unrecorded is true for private, Tor and off-the-record tabs, which get
-// nothing and leave nothing.
+// nothing and leave nothing; partition names the tab's cookie jar when it is
+// not the profile's own (StoreKey()).
 struct Outcome {
     std::string reply;    // the JSON text to answer with
     std::string turnOff;  // a site to add to SinceLastVisitPreferences::offSites (then save the profile)
 };
 Outcome Handle(Store&, const SinceLastVisitPreferences&, const std::string& pageURL, std::string_view message, int64_t now,
-    bool unrecorded);
+    bool unrecorded, std::string_view partition = {});
+// The partition of a tab in a container (StoreKey()); empty for none.
+std::string ContainerPartition(uint64_t container);
 
 // The current time, ms since 1970.
 int64_t Now();
+
+// For the front ends' preferences: the choices' labels ("30 minutes",
+// "3 months") and the styles, in the order they are offered.
+std::string GapLabel(int minutes);
+std::string KeepLabel(int days);
+struct Style {
+    const char* id;
+    const char* label;
+};
+inline constexpr Style kStyles[] = {
+    { "tint", "Tint new text and mark it beside the scroll bar" },
+    { "marks", "Only mark it beside the scroll bar" },
+    { "count", "Only show the counter" },
+};
 
 } // namespace summit::sincelastvisit

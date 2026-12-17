@@ -1566,6 +1566,7 @@ std::string Browser::open(WPEDisplay* display)
     fVpn = std::make_unique<Vpn>(*this);
     vpnSettingsChanged();
     fAutoFill = std::make_unique<AutoFill>(*this);
+    fSinceLastVisit = std::make_unique<SinceLastVisit>(*this);
     if (fProfileWritable && !fAutomation && load.error.empty()) {
         std::error_code error;
         auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
@@ -5457,6 +5458,7 @@ void Browser::configurePage(Tab& tab)
     fPasswords->pageCreated(view);
     fPasskeys->pageCreated(tab);
     fAutoFill->pageCreated(view);
+    fSinceLastVisit->pageCreated(tab);
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
     fPictureInPicture->pageCreated(view);
@@ -5973,6 +5975,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     if (choices.history) {
         auto removal = historyRemoval(since);
         removal(fProfile);
+        fSinceLastVisit->forgetSince(since);
         updateFamiliarHosts();
         // The Privacy Report's counts say which sites were visited.
         fProtections->forgetStatisticsSince(since);
@@ -5980,6 +5983,9 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     }
     if (choices.downloads)
         fDownloads->clear();
+    // Since Last Visit's pages are site data, as the cookies are.
+    if (choices.cookies)
+        fSinceLastVisit->forgetSiteData({ }, since, { kept.begin(), kept.end() });
     unsigned types = DataTypes(choices.cookies, choices.cache);
     if (!kept.empty())
         types &= ~WEBKIT_WEBSITE_DATA_COOKIES;
@@ -6212,6 +6218,9 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
 
 void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done)
 {
+    // Since Last Visit's pages go with the sites' cookies.
+    if ((types & WEBKIT_WEBSITE_DATA_COOKIES) && fSinceLastVisit)
+        fSinceLastVisit->forgetSiteData(sites, 0, { kept.begin(), kept.end() });
     // Forget This Site and clearing on quit wait for every store (#528).
     const auto sessions = sessionsForClearing();
     auto remaining = std::make_shared<size_t>(sessions.size());
@@ -6308,6 +6317,7 @@ void Browser::forgetSite(const std::string& site)
         std::erase_if(profile.trustedCertificates, [&](const auto& certificate) { return summit::RegistrableDomain(certificate.host) == site; });
     };
     forget(fProfile);
+    fSinceLastVisit->forgetSite(site);
     fHttpAllowedSites.erase(site);
     fProtections->forgetBouncesSite(site);
     fProtections->forgetStatisticsSite(site);
@@ -6338,6 +6348,7 @@ void Browser::clearOnQuit()
     if (choices.contains("history")) {
         removal = historyRemoval(0);
         removal(fProfile);
+        fSinceLastVisit->forgetAll();
         fProtections->forgetStatisticsSince(0);
     }
     if (choices.contains("downloads"))

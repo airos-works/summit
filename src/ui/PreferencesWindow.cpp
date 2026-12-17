@@ -19,6 +19,7 @@
 #include "TorPreferences.h"
 #include "TorService.h"
 #include "LinkPrivacyPreferences.h"
+#include "SinceLastVisitPreferencesView.h"
 #include "NetworkPreferences.h"
 #include "ForgettingPreferences.h"
 #include "LinkPrivacyPreferences.h"
@@ -473,6 +474,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     AddSection("autofill", fAutoFill = new AutoFillPreferences(state.profile));
     // Preferences › Languages (#334).
     AddSection("languages", new LanguagePreferences(state.profile));
+    // Since Last Visit (docs/since-last-visit.md).
+    AddSection("since-last-visit", new SinceLastVisitPreferencesView(state.profile));
     auto* compatibility = new BGroupView("Compatibility", B_VERTICAL, 10);
     auto* agents = new BPopUpMenu("user-agents");
     for (const auto& preset : UserAgentPresets()) {

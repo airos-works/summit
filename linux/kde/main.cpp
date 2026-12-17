@@ -266,6 +266,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     startingForm->addRow(updateCheckBox(starting));
     layout->addWidget(starting);
     layout->addWidget(summit::kde::translationGroup(dialog));
+    layout->addWidget(summit::kde::sinceLastVisitGroup(dialog));
     layout->addWidget(summit::kde::profilesGroup(dialog));
     layout->addWidget(summit::kde::webAppsGroup(dialog));
     auto* developer = new QGroupBox(QStringLiteral("Developer"), dialog);

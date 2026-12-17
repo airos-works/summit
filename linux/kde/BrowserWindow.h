@@ -55,6 +55,8 @@ QGroupBox* webAppsGroup(QWidget* parent);
 // Preferences › General › Translation: the language pages go to, and whether
 // they are offered (#334).
 QGroupBox* translationGroup(QWidget* parent);
+// Since Last Visit (docs/since-last-visit.md).
+QGroupBox* sinceLastVisitGroup(QWidget* parent);
 // Preferences › General › Debugging Tools: the built-in MCP server (Mcp.h).
 QGroupBox* mcpGroup(QWidget* parent);
 // Preferences › Privacy › AutoFill: addresses and form history (#149).

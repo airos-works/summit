@@ -1,3 +1,4 @@
+#include "SinceLastVisit.h"
 #include "Browser.h"
 #include "Extensions.h"
 #include "Sync.h"
@@ -485,6 +486,7 @@ void Window::command(unsigned id)
                 copy.closedSessions.clear();
             };
             clear(profile);
+            if (app.sinceLastVisit) app.sinceLastVisit->forgetAll();
             for (auto& window : app.windows) window->dismiss();
             app.save();
             auto error = app.writer.Flush();
@@ -532,6 +534,7 @@ void Window::command(unsigned id)
         invalidate();
         break;
     default:
+        if (app.sinceLastVisit && app.sinceLastVisit->command(id)) break;
         if (id >= TorBridges && id - TorBridges < summit::tor::BridgeChoices().size())
             app.setTorBridges(summit::tor::BridgeChoices()[id - TorBridges].id);
         else if (id >= ChoosePage && id - ChoosePage < menuURLs.size()) navigate(menuURLs[id - ChoosePage]);

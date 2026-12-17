@@ -133,6 +133,8 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       Toggle("Record where downloads came from", "recordDownloadOrigin",
         "Apps that list your Downloads can show the address of each file (never for private tabs).")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      SinceLastVisitSettings()
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
       TextButton(onClick = { sitePermissions = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Site Permissions") }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       HistoryAndDataSettings(browser)
@@ -210,6 +212,109 @@ private fun WebRTCSettings(browser: Browser) {
         Text(label)
       }
     }
+  }
+}
+
+@Composable
+private fun SinceLastVisitChoices(title: String, key: String, choices: List<Pair<String, String>>, active: Boolean, chosen: (String) -> Unit = {}) {
+  Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+  var value by remember { mutableStateOf(SummitCore.setting(key)) }
+  Column(Modifier.selectableGroup()) {
+    for ((id, label) in choices) {
+      Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).selectable(selected = value == id, enabled = active, role = Role.RadioButton) {
+        if (value != id && SummitCore.setSetting(key, id)) {
+          value = id
+          SummitCore.save()
+          chosen(id)
+        }
+      }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = value == id, onClick = null, enabled = active, modifier = Modifier.padding(end = 12.dp))
+        Text(label)
+      }
+    }
+  }
+}
+
+/** Preferences › Since Last Visit on air/OS (docs/since-last-visit.md): the same choices. */
+@Composable
+private fun SinceLastVisitSettings() {
+  Heading("Since Last Visit")
+  Text("When you come back to a page, what is new or changed since you last read it is marked, and a counter at " +
+    "the bottom steps through it. Not in private or Tor tabs.",
+    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = 16.dp))
+  var enabled by remember { mutableStateOf(SummitCore.flag("sinceLastVisit")) }
+  Row(Modifier.fillMaxWidth().clickable {
+    enabled = !enabled
+    SummitCore.setSetting("sinceLastVisit", enabled.toString())
+    SummitCore.save()
+  }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text("Show what changed since my last visit", modifier = Modifier.weight(1f))
+    Switch(checked = enabled, onCheckedChange = {
+      enabled = it
+      SummitCore.setSetting("sinceLastVisit", it.toString())
+      SummitCore.save()
+    })
+  }
+  SinceLastVisitChoices("Show changes", "sinceLastVisitStyle", listOf(
+    "tint" to "Tint new text and mark it beside the scroll bar",
+    "marks" to "Only mark it beside the scroll bar",
+    "count" to "Only show the counter",
+  ), enabled)
+  SinceLastVisitChoices("A new visit after", "sinceLastVisitGap",
+    listOf(5 to "5 minutes", 30 to "30 minutes", 120 to "2 hours", 720 to "12 hours", 1440 to "1 day").map { it.first.toString() to it.second },
+    enabled)
+  SinceLastVisitChoices("Remember pages for", "sinceLastVisitKeep",
+    listOf(7 to "1 week", 30 to "1 month", 90 to "3 months", 365 to "1 year").map { it.first.toString() to it.second },
+    true) { works.airos.summit.browser.SinceLastVisit.prune(it.toInt()) }
+  // The sites where it is off, set from the counter's ⋯ menu.
+  var offSites by remember {
+    mutableStateOf(try {
+      val list = org.json.JSONArray(SummitCore.setting("sinceLastVisitOffSites"))
+      List(list.length()) { list.optString(it) }
+    } catch (e: org.json.JSONException) { emptyList() })
+  }
+  if (offSites.isNotEmpty()) {
+    Text("Off for these sites (and their subdomains)", style = MaterialTheme.typography.labelLarge,
+      modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+    for (site in offSites) {
+      Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(site, modifier = Modifier.weight(1f))
+        TextButton(onClick = {
+          SummitCore.setSetting("sinceLastVisitAllowSite", site)
+          SummitCore.save()
+          offSites = offSites - site
+        }) { Text("Turn On") }
+      }
+    }
+  }
+  var remembered by remember { mutableStateOf("") }
+  var confirm by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    works.airos.summit.browser.SinceLastVisit.count { pages ->
+      android.os.Handler(android.os.Looper.getMainLooper()).post {
+        remembered = "$pages ${if (pages == 1L) "page" else "pages"} remembered, as fingerprints of their paragraphs, never the text. " +
+          "They are also forgotten with history and with cookies and site data."
+      }
+    }
+  }
+  if (remembered.isNotEmpty()) {
+    Text(remembered, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  }
+  if (confirm) {
+    Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text("Forget every remembered page?", modifier = Modifier.weight(1f).padding(start = 8.dp))
+      TextButton(onClick = { confirm = false }) { Text("Cancel") }
+      TextButton(onClick = {
+        confirm = false
+        works.airos.summit.browser.SinceLastVisit.forgetAll {
+          android.os.Handler(android.os.Looper.getMainLooper()).post { remembered = "Remembered pages forgotten." }
+        }
+      }) { Text("Forget") }
+    }
+  } else {
+    TextButton(onClick = { confirm = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Forget Remembered Pages…") }
   }
 }
 

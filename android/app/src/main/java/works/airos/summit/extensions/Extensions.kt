@@ -1601,6 +1601,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
     }
     if (downloads) browser.downloads.clearFinished()
+    // Since Last Visit's pages are the sites' data, as their cookies are.
+    if (timedCookies || WebsiteDataType.Cookies in types)
+      works.airos.summit.browser.SinceLastVisit.forgetSiteData(hosts, if (filtered) 0 else since)
     if (types.isEmpty() && !timedCookies) return done()
     var pending = 1
     fun finished() { if (--pending == 0) done() }
