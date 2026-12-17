@@ -32440,6 +32440,74 @@ index 4bdd6c1cf426634949dd641ae2d66bfd2f9c6836..0a2fca2ca5b65eaea2791fa0bf13cce0
  };
  
  } // namespace WebCore::ContentExtensions
+diff --git a/Source/WebCore/contentextensions/SerializedNFA.cpp b/Source/WebCore/contentextensions/SerializedNFA.cpp
+index a9d8eeba6b5752e81edf7acf1be43eddc73e9419..8204a4fb9764a9ca4b47b1ea27f317421034ba81 100644
+--- a/Source/WebCore/contentextensions/SerializedNFA.cpp
++++ b/Source/WebCore/contentextensions/SerializedNFA.cpp
+@@ -50,6 +50,20 @@ bool writeAllToFile(FileSystem::FileHandle& file, const T& container)
+ 
+ std::optional<SerializedNFA> SerializedNFA::serialize(NFA&& nfa)
+ {
++#if OS(WINDOWS) && USE(SUMMIT)
++    Storage storage;
++    storage.reserveInitialCapacity(nfa.nodes.sizeInBytes() + nfa.transitions.sizeInBytes() + nfa.targets.sizeInBytes()
++        + nfa.epsilonTransitionsTargets.sizeInBytes() + nfa.actions.sizeInBytes());
++    auto append = [&](const auto& container) {
++        storage.append(spanReinterpretCast<const uint8_t>(container.span()));
++    };
++    append(nfa.nodes);
++    append(nfa.transitions);
++    append(nfa.targets);
++    append(nfa.epsilonTransitionsTargets);
++    append(nfa.actions);
++    std::optional<Storage> mappedFile { WTF::move(storage) };
++#else
+     auto [filename, fileHandle] = FileSystem::openTemporaryFile("SerializedNFA"_s);
+     if (!fileHandle)
+         return std::nullopt;
+@@ -70,6 +84,7 @@ std::optional<SerializedNFA> SerializedNFA::serialize(NFA&& nfa)
+     FileSystem::deleteFile(filename);
+     if (!mappedFile)
+         return std::nullopt;
++#endif
+ 
+     Metadata metadata {
+         nfa.nodes.size(),
+@@ -95,7 +110,7 @@ std::optional<SerializedNFA> SerializedNFA::serialize(NFA&& nfa)
+     return { { WTF::move(*mappedFile), WTF::move(metadata) } };
+ }
+ 
+-SerializedNFA::SerializedNFA(FileSystem::MappedFileData&& file, Metadata&& metadata)
++SerializedNFA::SerializedNFA(Storage&& file, Metadata&& metadata)
+     : m_file(WTF::move(file))
+     , m_metadata(WTF::move(metadata))
+ {
+diff --git a/Source/WebCore/contentextensions/SerializedNFA.h b/Source/WebCore/contentextensions/SerializedNFA.h
+index 2ff8f7d3fd143bd4cc0568bfab18b7d2562520f4..47c678b3c209363a9d74c17a1e2a58fa5c709bd5 100644
+--- a/Source/WebCore/contentextensions/SerializedNFA.h
++++ b/Source/WebCore/contentextensions/SerializedNFA.h
+@@ -177,12 +177,19 @@ private:
+         size_t epsilonTransitionsTargetsOffset { 0 };
+         size_t actionsOffset { 0 };
+     };
+-    SerializedNFA(FileSystem::MappedFileData&&, Metadata&&);
++#if OS(WINDOWS) && USE(SUMMIT)
++    // Summit on Windows (#599): in memory. A temporary file per NFA (thousands
++    // per list compile) was scanned by the antivirus when it closed.
++    using Storage = Vector<uint8_t>;
++#else
++    using Storage = FileSystem::MappedFileData;
++#endif
++    SerializedNFA(Storage&&, Metadata&&);
+ 
+     template<typename T>
+     NODELETE std::span<const T> spanAtOffsetInFile(size_t offset, size_t length) const;
+     
+-    FileSystem::MappedFileData m_file;
++    Storage m_file;
+     Metadata m_metadata;
+ };
+ 
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..9e1c5bc7a00520a13ff69b0f985c4c54718d185a
@@ -79722,10 +79790,10 @@ index 0000000000000000000000000000000000000000..30bc42a2d2fc452afc7b901dd4d62a6b
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..da26169cd9f70839945a3785436704282945bf93
+index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398ec90d40c7
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
-@@ -0,0 +1,3765 @@
+@@ -0,0 +1,3776 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -80391,7 +80459,16 @@ index 0000000000000000000000000000000000000000..da26169cd9f70839945a378543670428
 +                // remain encrypted in the bounded queue until a key arrives.
 +                m_condition.waitFor(m_lock, 50_ms);
 +#else
++                // Without EME (Windows) encrypted samples cannot play: drop
++                // them and fail once with a decode error (#608), rather than
++                // play on to the end without pictures or sound.
 +                m_samples.clear();
++                if (!m_encryptedDropped.exchange(true)) {
++                    callOnMainThread([weakPlayer = m_weakPlayer] {
++                        if (RefPtr player = weakPlayer.get())
++                            player->decodingFailed();
++                    });
++                }
 +                break;
 +#endif
 +            }
@@ -80487,6 +80564,8 @@ index 0000000000000000000000000000000000000000..da26169cd9f70839945a378543670428
 +    Function<void()> m_keyStateChanged;
 +    std::atomic<bool> m_waitingForKey { false };
 +    std::atomic<bool> m_decryptionFailed { false };
++#else
++    std::atomic<bool> m_encryptedDropped { false };
 +#endif
 +    Lock m_lock;
 +    Condition m_condition;
