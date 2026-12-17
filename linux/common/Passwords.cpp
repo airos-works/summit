@@ -4,6 +4,8 @@
 #include "Protections.h"
 #include "Secrets.h"
 #include "core/OwnConnections.h"
+#include "core/TestingSwitches.h"
+#include "ui/PageScripts.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/NetworkSettings.h"
 #include "core/PasswordHealth.h"
@@ -101,13 +103,15 @@ void Passwords::pageCreated(WebKitWebView* view)
     if (!manager || g_object_get_data(G_OBJECT(manager), kWorld))
         return;
     g_object_set_data(G_OBJECT(manager), kWorld, GINT_TO_POINTER(1));
-    const std::string script(BuiltInResource("autofill/summit-autofill.js"));
+    // It starts with the person (#614), as on air/OS.
+    const std::string script = summit::WhenUserStarts({ BuiltInResource("autofill/summit-autofill.js") });
     if (script.empty() || !webkit_user_content_manager_register_script_message_handler_with_reply(manager, kHandler, kWorld))
         return;
     g_signal_connect(manager, "script-message-with-reply-received::summitAutofill", G_CALLBACK(message), this);
     auto* userScript = webkit_user_script_new_for_world(script.c_str(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, kWorld, nullptr, nullptr);
-    webkit_user_content_manager_add_script(manager, userScript);
+    if (summit::testing::PageScriptEnabled("passwords"))
+        webkit_user_content_manager_add_script(manager, userScript);
     webkit_user_script_unref(userScript);
 }
 

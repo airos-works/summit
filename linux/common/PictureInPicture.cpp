@@ -1,5 +1,6 @@
 // Summit for Linux: Picture in Picture (PictureInPicture.h).
 #include "common/PictureInPicture.h"
+#include "core/TestingSwitches.h"
 
 #include "common/Browser.h"
 #include "ui/PageScripts.h"
@@ -58,7 +59,8 @@ void PictureInPicture::pageCreated(WebKitWebView* view)
     // In the page's own world, as on air/OS: it gives the page the API.
     auto* script = webkit_user_script_new(kPictureInPictureScript, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
-    webkit_user_content_manager_add_script(manager, script);
+    if (summit::testing::PageScriptEnabled("pip"))
+        webkit_user_content_manager_add_script(manager, script);
     webkit_user_script_unref(script);
     webkit_user_content_manager_register_script_message_handler(manager, kHandler, nullptr);
     g_signal_connect(manager, "script-message-received::summitPip", G_CALLBACK(message), this);

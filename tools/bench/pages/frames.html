@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Many frames (#614)</title>
+<p>Loads batches of frames and times each batch (page scripts run at document start in every frame, #614):
+<b>page</b>: <code>frames</code> frames each loading frame-child.html (a small sign-in form); <b>blank</b>:
+the same number of empty about:blank frames; <b>events</b>: <code>events</code> rounds of synthetic focus, click,
+input, keydown and change events in a form (what Speedometer's TodoMVC steps send). Query: frames=60, rounds=12, events=2000.
+Result: <code>window.summitBenchResult</code> (median ms per batch; score = 1000 / their geometric mean).</p>
+<pre id="report"></pre>
+<div id="area"></div>
+<script>
+const params = new URLSearchParams(location.search);
+const frames = Number(params.get('frames') || 60);
+const rounds = Number(params.get('rounds') || 12);
+const events = Number(params.get('events') || 2000);
+const area = document.getElementById('area');
+const frame = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+
+async function batch(kind, round) {
+    const box = document.createElement('div');
+    area.append(box);
+    const started = performance.now();
+    const loaded = [];
+    for (let i = 0; i < frames; ++i) {
+        const element = document.createElement('iframe');
+        element.width = 40; element.height = 30;
+        loaded.push(new Promise(resolve => element.addEventListener('load', resolve, { once: true })));
+        if (kind === 'page') element.src = `frame-child.html?round=${round}&i=${i}`;
+        box.append(element);
+    }
+    await Promise.all(loaded);
+    await frame();
+    const elapsed = performance.now() - started;
+    box.remove();
+    return elapsed;
+}
+
+async function dispatch() {
+    const form = document.createElement('form');
+    form.innerHTML = '<input name="title"><input name="note"><button>Go</button>';
+    area.append(form);
+    const fields = form.querySelectorAll('input');
+    const started = performance.now();
+    for (let i = 0; i < events; ++i) {
+        const field = fields[i % fields.length];
+        field.focus();
+        field.click();
+        field.value = 'item ' + i;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: i % 10 ? 'a' : 'Enter', bubbles: true }));
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+        field.blur();
+    }
+    await frame();
+    const elapsed = performance.now() - started;
+    form.remove();
+    return elapsed;
+}
+
+const median = values => { const s = [...values].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+
+addEventListener('load', async () => {
+    await frame();
+    const times = { page: [], blank: [], events: [] };
+    for (let round = 0; round < rounds; ++round) {
+        times.page.push(await batch('page', round));
+        times.blank.push(await batch('blank', round));
+        times.events.push(await dispatch());
+    }
+    // The first round warms caches and the JIT: left out.
+    const parts = {};
+    for (const [kind, values] of Object.entries(times))
+        parts[kind] = median(values.slice(1));
+    const score = 1000 / Math.exp(Object.values(parts).reduce((sum, value) => sum + Math.log(value), 0) / 3);
+    document.getElementById('report').textContent = JSON.stringify({ score, parts, times }, null, 1);
+    window.summitBenchResult = { score, parts, times };
+});
+</script>

@@ -1,5 +1,7 @@
 #pragma once
+#include <initializer_list>
 #include <string>
+#include <string_view>
 
 namespace summit {
 // Scripts every web tab gets at document start, in every frame
@@ -52,6 +54,15 @@ extern const char* const kInsecureFormScript;
 //   {type: "leave"} when the field is left, typed in or scrolled away.
 //   {type: "submit", address, card} when a form with any is sent.
 extern const char* const kAutoFillScript;
+// The helpers for the user's saved data (passwords, passkeys, AutoFill) as
+// one script that starts them with the user (#614): at the frame's first
+// trusted key or pointer press, as a sign-in field gets the focus, or when a
+// child frame asks where it is. Before that a page's events call only its
+// few listeners (Speedometer 3.1 lost 4 % to theirs). Each helper sees
+// summitStart, {event, messages}: the event that started it, and the frame
+// message handlers it hands back to answer a starting message. Empty when
+// all are empty. One per script world: helpers of one world share it.
+std::string WhenUserStarts(std::initializer_list<std::string_view> scripts);
 // For hosts without frame metadata on isolated-world messages. Only a
 // top-frame, trustworthy site may offer synced details. Require direct
 // edits to save passwords alongside an OS autofill service.

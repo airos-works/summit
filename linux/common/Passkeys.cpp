@@ -4,6 +4,7 @@
 #include "Browser.h"
 #include "Fingerprint.h"
 #include "Secrets.h"
+#include "core/TestingSwitches.h"
 #include "core/AutoFill.h"
 #include "core/NetworkSettings.h"
 #include "ui/PageScripts.h"
@@ -361,9 +362,12 @@ void Passkeys::pageCreated(Tab& tab)
     if (!webkit_user_content_manager_register_script_message_handler_with_reply(manager, kHandler, kWorld))
         return;
     g_signal_connect(manager, "script-message-with-reply-received::summitPasskeys", G_CALLBACK(fieldMessage), this);
-    auto* script = webkit_user_script_new_for_world(summit::kPasskeyFieldScript, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+    // It starts with the person (#614), as on air/OS.
+    const std::string source = summit::WhenUserStarts({ summit::kPasskeyFieldScript });
+    auto* script = webkit_user_script_new_for_world(source.c_str(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, kWorld, nullptr, nullptr);
-    webkit_user_content_manager_add_script(manager, script);
+    if (summit::testing::PageScriptEnabled("passkeys"))
+        webkit_user_content_manager_add_script(manager, script);
     webkit_user_script_unref(script);
 }
 

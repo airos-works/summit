@@ -31,6 +31,13 @@ inline constexpr std::string_view kTestingArgument = "--testing";
 std::vector<std::string> GateEnvironment(bool releaseInstall, bool testingFlag, char** environ,
     const std::string& ownFolder);
 
+// Whether the browser adds its page script NAME to pages (#614, for measuring
+// what each costs): SUMMIT_PAGE_SCRIPTS unset adds every one; otherwise only
+// those in its comma-separated list ("none" adds none). Names: popups, drm,
+// pip, history, passwords, passkeys, forms, embeds, autofill,
+// sincelastvisit; on Linux also selection and follow.
+bool PageScriptEnabled(std::string_view name);
+
 // What GateEnvironment left on in a release install ("" entries never).
 const std::vector<std::string>& ActiveSwitches();
 

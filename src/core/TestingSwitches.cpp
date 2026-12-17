@@ -15,7 +15,7 @@ constexpr std::string_view kSwitches[] = {
     "SUMMIT_XPI_SIGNATURE_CACHE", "WEBKIT_TLS_CAFILE_PEM", "CURL_COOKIE_JAR_PATH", "SUMMIT_KEYRING_SUFFIX",
     "SUMMIT_CT_LOG_LIST", "SUMMIT_LNA_PUBLIC_FOR_TESTING",
     "SUMMIT_GPU_PROCESS_WEBGL", "SUMMIT_GPU_PROCESS_WEBGPU", "WEBKIT_WEBGL_DISABLE_GBM",
-    "SUMMIT_SITE_ISOLATION", "SUMMIT_TEST_POPUPS",
+    "SUMMIT_SITE_ISOLATION", "SUMMIT_TEST_POPUPS", "SUMMIT_PAGE_SCRIPTS",
     // Other servers and binaries.
     "SUMMIT_UPDATE_API", "SUMMIT_UPDATE_INSTALLED", "SUMMIT_UPDATE_HAIKU_VERSION", "SUMMIT_UPDATE_DRY_RUN",
     "SUMMIT_TOR_DIR", "SUMMIT_TOR", "SUMMIT_IDENTITY_OAUTH_ENDPOINT", "SUMMIT_EXTENSION_DEVELOPER_MODE",
@@ -90,6 +90,20 @@ std::vector<std::string> GateEnvironment(bool releaseInstall, bool testingFlag, 
     if (!otherPreferences.empty()) setenv("SUMMIT_PREF_OFF", otherPreferences.c_str(), 1);
     gIgnored = found;
     return {};
+}
+
+bool PageScriptEnabled(std::string_view name)
+{
+    const char* value = getenv("SUMMIT_PAGE_SCRIPTS");
+    if (!value) return true;
+    std::string_view list(value);
+    while (!list.empty()) {
+        const auto comma = list.find(',');
+        if (list.substr(0, comma) == name) return true;
+        if (comma == std::string_view::npos) break;
+        list.remove_prefix(comma + 1);
+    }
+    return false;
 }
 
 const std::vector<std::string>& ActiveSwitches() { return gActive; }

@@ -13,9 +13,14 @@ using namespace summit::sync;
 int main(int argc, char** argv)
 {
     if (argc == 2 && std::string_view(argv[1]) == "--scripts") {
-        std::cout << Json::array({SavedDetailsScript(true), SavedDetailsScript(false), kAutoFillScript}).dump();
+        // The fourth: WhenUserStarts (#614) around two probes, the second failing (tests/sync/start.js).
+        std::cout << Json::array({SavedDetailsScript(true), SavedDetailsScript(false), kAutoFillScript,
+            WhenUserStarts({"window.started.push(['a', summitStart.event.type]);\n"
+                            "summitStart.messages.push((event) => window.forwarded.push(event.data));",
+                "window.started.push(['b', summitStart.event.type]);\nthrow new Error('one helper failing');", ""})}).dump();
         return 0;
     }
+    CHECK(WhenUserStarts({"", ""}).empty());
     const auto path = std::filesystem::temp_directory_path() / ("details-" + Hex(RandomBytes(16)));
     std::filesystem::create_directories(path);
     FormHistory forms(path / "forms", false);

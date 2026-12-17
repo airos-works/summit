@@ -1,6 +1,7 @@
 #include "common/Pages.h"
 
 #include "common/Browser.h"
+#include "core/TestingSwitches.h"
 #include "core/Address.h"
 #include "core/BookmarkIO.h"
 #include "core/BookmarkQueries.h"
@@ -170,7 +171,8 @@ void Pages::installHistoryScript(WebKitWebView* view)
     g_object_set_data(G_OBJECT(manager), world, GINT_TO_POINTER(1));
     auto* script = webkit_user_script_new_for_world(kHistoryPageScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, world, nullptr, nullptr);
-    webkit_user_content_manager_add_script(manager, script);
+    if (summit::testing::PageScriptEnabled("history"))
+        webkit_user_content_manager_add_script(manager, script);
     webkit_user_script_unref(script);
     g_signal_connect(manager, "script-message-with-reply-received::summitHistory",
         G_CALLBACK(+[](WebKitUserContentManager* manager, JSCValue* value, WebKitScriptMessageReply* reply, Pages* self) -> gboolean {

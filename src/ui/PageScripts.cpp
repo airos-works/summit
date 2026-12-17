@@ -142,8 +142,12 @@ window.__summitPipLargest = () => {
 // A Picture in Picture button at the right edge of the video under the
 // pointer: players such as YouTube cover the video and take its right
 // clicks. It lives in a closed shadow root on a fixed host of its own, out of
-// the page's layout and styles, and the page never sees its clicks (these
-// listeners on the window are the first to run).
+// the page's layout and styles, and the page does not see its clicks (these
+// listeners on the window run before the page's own listeners there that
+// came after the frame's first video). Its listeners wait for that video
+// (#614): until then the page's clicks, keys and pointer moves call none of
+// them (a benchmark's thousands, or a page without video).
+const overlay = () => {
 let host = null, button = null, shownFor = null, overButton = false, checkTimer = 0, idleTimer = 0, x = 0, y = 0;
 const css = ':host{all:initial}' +
   'button{all:initial;position:fixed;display:flex;align-items:center;box-sizing:border-box;height:32px;padding:0 9px;' +
@@ -260,6 +264,17 @@ for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click',
 for (const type of ['scroll', 'resize', 'blur', 'fullscreenchange', 'webkitfullscreenchange', 'enterpictureinpicture'])
   window.addEventListener(type, (event) => { if (shownFor && (type !== 'blur' || event.target === window)) hide(); }, { capture: true, passive: true });
 document.addEventListener('mouseout', (event) => { if (!event.relatedTarget && shownFor) hide(); }, { capture: true, passive: true });
+};
+// The events of a video in the document, as it loads or plays: they come
+// through the window on their way to it (none for audio, or for a frame
+// without media).
+const mediaEvents = ['loadedmetadata', 'loadeddata', 'play', 'playing', 'timeupdate'];
+const firstVideo = (event) => {
+  if (!(event.target instanceof HTMLVideoElement)) return;
+  for (const type of mediaEvents) window.removeEventListener(type, firstVideo, true);
+  overlay();
+};
+for (const type of mediaEvents) window.addEventListener(type, firstVideo, { capture: true, passive: true });
 })();)js";
 
 const char* const kPasswordScript = R"js((() => {
@@ -525,7 +540,7 @@ const locate = (entry) => {
   entry.id = String(++nextId) + Math.random().toString(36).slice(2);
   window.parent.postMessage({ [tag]: 'where', id: entry.id }, '*');
 };
-window.addEventListener('message', (event) => {
+const frameMessage = (event) => {
   const data = event.data;
   if (!data || typeof data !== 'object' || !Object.prototype.hasOwnProperty.call(data, tag)) return;
   event.stopImmediatePropagation();
@@ -540,7 +555,10 @@ window.addEventListener('message', (event) => {
     if (data[tag] === 'leave') leave();
     else if (data[tag] === 'here') request.located(Number(data.x) || 0, Number(data.y) || 0, Number(data.width) || 0);
   }
-}, true);
+};
+window.addEventListener('message', frameMessage, true);
+// Started by a child frame's question (WhenUserStarts): it gets the answer.
+if (typeof summitStart === 'object' && summitStart) summitStart.messages.push(frameMessage);
 const report = (event) => {
   const field = event.target;
   if (!isPasskeyField(field)) return;
@@ -754,7 +772,7 @@ const placeInPage = () => new Promise((resolve) => {
   setTimeout(() => { if (waiting.delete(id)) resolve(null); }, 1000);
   window.parent.postMessage({ [tag]: 'where', id }, '*');
 });
-window.addEventListener('message', (event) => {
+const frameMessage = (event) => {
   const data = event.data;
   if (!data || typeof data !== 'object' || !Object.prototype.hasOwnProperty.call(data, tag)) return;
   event.stopImmediatePropagation();
@@ -771,7 +789,9 @@ window.addEventListener('message', (event) => {
     waiting.delete(data.id);
     resolve({ x: Number(data.x) || 0, y: Number(data.y) || 0, width: Number(data.width) || 0 });
   }
-}, true);
+};
+window.addEventListener('message', frameMessage, true);
+if (typeof summitStart === 'object' && summitStart) summitStart.messages.push(frameMessage);
 const two = (number) => String(number).padStart(2, '0');
 const norm = (text) => String(text == null ? '' : text).trim().toLowerCase().replace(/\s+/g, ' ');
 const regionNames = (code) => {
@@ -1147,6 +1167,78 @@ handler.postMessage(JSON.stringify({ type: 'state' })).then((reply) => {
 // The mobile and Win32 choosers live outside the page. The keyboard can
 // resize the viewport while an offer is pending. Only the anchored popups
 // in the other ports need to close on resize.
+std::string WhenUserStarts(std::initializer_list<std::string_view> scripts)
+{
+    std::string helpers;
+    for (const auto script : scripts) {
+        if (script.empty())
+            continue;
+        helpers += "(summitStart) => {\n";
+        helpers += script;
+        helpers += "\n},\n";
+    }
+    if (helpers.empty())
+        return {};
+    std::string stub = R"js((() => {
+// The helpers for the user's saved data start with the user (#614): at the
+// frame's first trusted key or pointer press, as a sign-in field gets the
+// focus, when a child frame asks where it is (their frame messages), as the
+// top frame loses the focus (to a frame) or comes back from the back-forward
+// cache with it. Until then the page's own events (a benchmark's thousands
+// of synthetic clicks, keys and inputs) call only these few listeners.
+const helpers = [
+)js";
+    stub += helpers;
+    stub += R"js(];
+const types = ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'beforeinput', 'focusin', 'blur', 'pageshow', 'message'];
+const tags = ['__summitPasskeyFrame', '__summitAutoFillFrame'];
+const textTypes = ['', 'text', 'email', 'tel'];
+// What the browser offers saved accounts or passkeys for as it gets the focus.
+const signInField = (field) => {
+  if (!(field instanceof HTMLInputElement)) return false;
+  const type = (field.getAttribute('type') || '').toLowerCase();
+  if (type === 'password' || type === 'email'
+      || /\b(webauthn|username|email|current-password|new-password|one-time-code)\b/i.test(field.getAttribute('autocomplete') || ''))
+    return true;
+  const root = field.form || field.getRootNode();
+  return textTypes.includes(type) && !!(root && root.querySelector && root.querySelector('input[type=password]'));
+};
+let started = false;
+const listener = (event) => {
+  if (started) return;
+  const type = event.type;
+  if (type === 'message') {
+    const data = event.data;
+    if (!data || typeof data !== 'object' || !tags.some((tag) => Object.prototype.hasOwnProperty.call(data, tag))) return;
+  } else if (!event.isTrusted) {
+    return;
+  } else if (type === 'focusin') {
+    if (!signInField(event.composedPath()[0])) return;
+  } else if (type === 'blur') {
+    if (event.target !== window || window !== window.top) return;
+  } else if (type === 'pageshow') {
+    if (!event.persisted || !document.hasFocus()) return;
+  }
+  started = true;
+  for (const name of types) window.removeEventListener(name, listener, name !== 'blur');
+  // Listeners a helper adds on the document still hear this event (the
+  // window's come first); those on the window, and messages, do not:
+  // summitStart passes them on.
+  const summitStart = { event, messages: [] };
+  for (const helper of helpers) {
+    try { helper(summitStart); } catch (error) { }
+  }
+  if (type === 'message')
+    for (const handle of summitStart.messages) handle(event);
+};
+// The window's own blur only (not in the capture phase, which every field's
+// blur passes through), and in the top frame only.
+for (const name of types)
+  if (name !== 'blur' || window === window.top) window.addEventListener(name, listener, { capture: name !== 'blur', passive: true });
+})();)js";
+    return stub;
+}
+
 std::string SavedDetailsScript(bool passwords)
 {
     std::string script = R"js((() => {

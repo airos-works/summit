@@ -43,6 +43,17 @@ int main()
     setenv("SUMMIT_PREF_OFF", "UseGPUProcessForWebGL2", 1);
     GateEnvironment(true, false, environ, "/apps/Summit");
     CHECK(getenv("SUMMIT_PREF_OFF") && IgnoredSwitches().empty());
+    // The page scripts (#614): all without the switch, else those listed.
+    CHECK(IsTestingSwitch("SUMMIT_PAGE_SCRIPTS"));
+    unsetenv("SUMMIT_PAGE_SCRIPTS");
+    CHECK(PageScriptEnabled("passwords") && PageScriptEnabled("pip"));
+    setenv("SUMMIT_PAGE_SCRIPTS", "none", 1);
+    CHECK(!PageScriptEnabled("passwords") && !PageScriptEnabled("none2"));
+    setenv("SUMMIT_PAGE_SCRIPTS", "pip,passwords", 1);
+    CHECK(PageScriptEnabled("passwords") && PageScriptEnabled("pip") && !PageScriptEnabled("pass") && !PageScriptEnabled("autofill"));
+    setenv("SUMMIT_PAGE_SCRIPTS", "", 1);
+    CHECK(!PageScriptEnabled("pip") && !PageScriptEnabled(""));
+    unsetenv("SUMMIT_PAGE_SCRIPTS");
     if (!failures) std::puts("TestingSwitches OK");
     return failures ? 1 : 0;
 }

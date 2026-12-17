@@ -10,6 +10,7 @@
 #include "core/PasswordHealth.h"
 #include "core/PrivacyStats.h"
 #include "core/SinceLastVisit.h"
+#include "core/TestingSwitches.h"
 #include "core/Tor.h"
 #include "CaptureIndicator.h"
 #include "Chrome.h"
@@ -200,42 +201,69 @@ private:
 
 void BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
 {
-    view->AddScriptMessageHandler("summitPopups", BMessenger(this));
-    view->AddUserScript(kPopupScript, true, true);
-    view->AddScriptMessageHandler("summitDrm", BMessenger(this));
-    view->AddUserScript(kDrmScript, true, true);
-    view->AddScriptMessageHandler("summitPip", BMessenger(this));
-    view->AddUserScript(kPictureInPictureScript, true, true);
+    // SUMMIT_PAGE_SCRIPTS (a testing switch) leaves some out, to measure
+    // what each costs (#614).
+    using summit::testing::PageScriptEnabled;
+    if (PageScriptEnabled("popups")) {
+        view->AddScriptMessageHandler("summitPopups", BMessenger(this));
+        view->AddUserScript(kPopupScript, true, true);
+    }
+    if (PageScriptEnabled("drm")) {
+        view->AddScriptMessageHandler("summitDrm", BMessenger(this));
+        view->AddUserScript(kDrmScript, true, true);
+    }
+    if (PageScriptEnabled("pip")) {
+        view->AddScriptMessageHandler("summitPip", BMessenger(this));
+        view->AddUserScript(kPictureInPictureScript, true, true);
+    }
     // The helpers that handle the user's saved data run in the browser's
     // own script world: the page's scripts cannot post to their handlers,
     // read the replies or change the built-ins they use. (Those above stand
     // in for page APIs, so they must be in the page's world.)
-    view->AddScriptMessageHandler("summitHistory", BMessenger(this), true);
-    view->AddUserScript(kHistoryPageScript, false, false, true);
-    // Private windows neither save nor fill passwords.
-    if (!unrecorded && fShared->Read([](const Profile& profile) { return SavePasswordsInForce(profile, false); })) {
+    if (PageScriptEnabled("history")) {
+        view->AddScriptMessageHandler("summitHistory", BMessenger(this), true);
+        view->AddUserScript(kHistoryPageScript, false, false, true);
+    }
+    // The helpers for the user's saved data start together, with the user
+    // (WhenUserStarts, #614). Private windows neither save nor fill
+    // passwords.
+    const char* passwords = "";
+    if (PageScriptEnabled("passwords") && !unrecorded
+        && fShared->Read([](const Profile& profile) { return SavePasswordsInForce(profile, false); })) {
         view->AddScriptMessageHandler("summitPasswords", BMessenger(this), true);
-        view->AddUserScript(kPasswordScript, true, true, true);
+        passwords = kPasswordScript;
     }
     // Passkey autofill (#111), in private windows too: passkeys are used
     // there, only never made without the user's say. In frames as well: a
     // sign-in frame of another site may offer its passkeys (when the page
     // allows it publickey-credentials-get).
-    view->AddScriptMessageHandler("summitPasskeys", BMessenger(this), true);
-    view->AddUserScript(kPasskeyFieldScript, true, true, true);
+    const char* passkeys = "";
+    if (PageScriptEnabled("passkeys")) {
+        view->AddScriptMessageHandler("summitPasskeys", BMessenger(this), true);
+        passkeys = kPasskeyFieldScript;
+    }
     // An https page's form sent to http asks first (#415).
-    view->AddScriptMessageHandler("summitForms", BMessenger(this), true);
-    view->AddUserScript(kInsecureFormScript, true, false, true);
+    if (PageScriptEnabled("forms")) {
+        view->AddScriptMessageHandler("summitForms", BMessenger(this), true);
+        view->AddUserScript(kInsecureFormScript, true, false, true);
+    }
     // Click to load embedded players and posts (#469).
-    view->AddScriptMessageHandler("summitEmbeds", BMessenger(this), true);
-    view->AddUserScript(kEmbedsScript, true, false, true);
+    if (PageScriptEnabled("embeds")) {
+        view->AddScriptMessageHandler("summitEmbeds", BMessenger(this), true);
+        view->AddUserScript(kEmbedsScript, true, false, true);
+    }
     // AutoFill (#149): private windows fill from what was saved, but never
     // save (BrowserWindowAutoFill.cpp). The same script remembers and offers
     // form history; each is turned off on its own there.
-    if (fShared->Read([unrecorded](const Profile& profile) { return AutoFillInForce(profile, unrecorded) || profile.formHistory; })) {
+    const char* autoFill = "";
+    if (PageScriptEnabled("autofill")
+        && fShared->Read([unrecorded](const Profile& profile) { return AutoFillInForce(profile, unrecorded) || profile.formHistory; })) {
         view->AddScriptMessageHandler("summitAutoFill", BMessenger(this), true);
-        view->AddUserScript(kAutoFillScript, true, true, true);
+        autoFill = kAutoFillScript;
     }
+    const std::string savedDetails = WhenUserStarts({ passwords, passkeys, autoFill });
+    if (!savedDetails.empty())
+        view->AddUserScript(savedDetails.c_str(), true, true, true);
     // What changed since the last visit (docs/since-last-visit.md).
     AddSinceLastVisitScript(view, unrecorded);
 }

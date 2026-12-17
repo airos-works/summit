@@ -2120,7 +2120,8 @@ void Browser::addFollowerScript(WebKitWebView* view)
     g_object_set_data(G_OBJECT(manager), kFollowWorld, GINT_TO_POINTER(1));
     auto* script = webkit_user_script_new_for_world(kFollowScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
         kFollowWorld, nullptr, nullptr);
-    webkit_user_content_manager_add_script(manager, script);
+    if (summit::testing::PageScriptEnabled("follow"))
+        webkit_user_content_manager_add_script(manager, script);
     webkit_user_script_unref(script);
     g_signal_connect(manager, "script-message-received::summitFollow", G_CALLBACK(+[](WebKitUserContentManager* manager, JSCValue* value, Browser* self) {
         if (!jsc_value_is_string(value))
@@ -2176,7 +2177,8 @@ void Browser::addSelectionScript(WebKitWebView* view)
     g_object_set_data(G_OBJECT(manager), kSelectionWorld, GINT_TO_POINTER(1));
     auto* script = webkit_user_script_new_for_world(kSelectionScript, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kSelectionWorld, nullptr, nullptr);
-    webkit_user_content_manager_add_script(manager, script);
+    if (summit::testing::PageScriptEnabled("selection"))
+        webkit_user_content_manager_add_script(manager, script);
     webkit_user_script_unref(script);
     webkit_user_content_manager_register_script_message_handler(manager, "summitSelection", kSelectionWorld);
     g_signal_connect(manager, "script-message-received::summitSelection", G_CALLBACK(+[](WebKitUserContentManager* manager, JSCValue* value, Browser* self) {

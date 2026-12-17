@@ -187,6 +187,164 @@ application's check reached the window and its background tabs unloaded.
 An extension package installed through the installer. Host unit tests
 pass.
 
+## 17 December 2026 — What the page scripts cost, and starting them with the user (#614)
+
+Summit adds scripts to every page (src/ui/PageScripts.cpp,
+`BrowserWindow::AddPageScripts`):
+
+- In the page's own world, in every frame:
+  - pop-up blocking (`window.open`);
+  - the DRM answer (`requestMediaKeySystemAccess`);
+  - Picture in Picture: the API, and a button over the video under the
+    pointer.
+- In the browser's world, in every frame: the helpers for passwords,
+  passkeys and AutoFill (which also covers form history).
+- In the browser's world, in the top document only: the history page, the
+  insecure-form check (#415) and click-to-load embeds (#469).
+
+The testing switch `SUMMIT_PAGE_SCRIPTS` leaves some out. It takes a comma
+list of popups, drm, pip, history, passwords, passkeys, forms, embeds,
+autofill and sincelastvisit (on Linux also selection and follow); `none`
+adds none. The top document's since-last-visit script came after these
+measurements. All measurements are
+`tools/bench/compare-builds.py` runs of one build with different switches,
+in the air/OS VM (6 vCPUs, llvmpipe, on a shared host: see #613 for its
+noise).
+
+**What they cost.** In Speedometer 3.1 over 8 rounds, none against all was
++4.13 % [+1.65, +6.67].
+
+- Every suite lost something: the TodoMVCs 5-10 %, the charts and news
+  sites 4-5 %, Perf-Dashboard 0.5 %.
+- In a second run of 6 rounds, the groups were enabled one at a time: only
+  the page-world group, only the saved-data helpers, or only the
+  top-document group. On this noisy VM none of them alone could be told
+  apart from no scripts, yet all of them together lost about 4 %.
+- A step-by-step comparison of the first run showed what all the scripts
+  added to each iteration: about 84 ms of synchronous and 23 ms of
+  asynchronous time. The largest were TodoMVC-jQuery's CompletingAllItems
+  (+14 ms: 100 checkbox clicks) and the Adding100Items steps (+4 ms each).
+
+Most of it is listeners that a benchmark's own events call. Each TodoMVC
+iteration sends about 100 Enter keys, 200 clicks and 100 input events
+(those of the checkboxes, which the engine sends as trusted). Every one of
+them called the browser-world helpers' listeners: two to four per event,
+each building a wrapper for the event and its target in that world and
+then returning at the first check. The Picture in Picture button's click
+listener ran in the page's world as well. That is about 1,000 calls into
+the browser's world and 200 into the page's per suite and iteration.
+
+**What changed.**
+
+- **The saved-data helpers start with the user** (`WhenUserStarts`). One
+  small script per frame and world holds the password, passkey and AutoFill
+  helpers. Its listeners on the window start them, then go, at:
+  - the frame's first trusted key or pointer press (`pointerdown`,
+    `mousedown`, `touchstart`, `keydown`, `beforeinput`);
+  - the focus of a sign-in field (a password or email field, an
+    `autocomplete` of username, current-password, new-password,
+    one-time-code or webauthn, or a text field in a form with a password);
+  - a child frame's question about where it is (the passkey and AutoFill
+    frame messages, which the started helpers then answer);
+  - the top frame losing the focus (its window's own `blur`, not the
+    capture phase that every field's blur passes through);
+  - a return from the back-forward cache with the focus.
+
+  Started inside that event, the helpers' document listeners still hear it:
+  - a click into a field offers its saved entries or form history as
+    before;
+  - a script's focus on a password field (as autofocus does) offers the
+    saved accounts as before.
+
+  Until then, a page's synthetic events call only the starter's checks.
+  Linux does the same per script world: `summit-autofill.js`, which Android
+  also uses unwrapped, describes the focused field when it starts.
+- **The Picture in Picture button waits for the frame's first video.** The
+  API is defined at document start as before. The button's listeners (on
+  pointer, mouse, click, scroll, resize and full screen events) are added
+  at the first `loadedmetadata`, `loadeddata`, `play`, `playing` or
+  `timeupdate` event of a video. After that, the page's own window
+  listeners added earlier run before the button's, where before the
+  button's always ran first.
+- **Not done: skipping `about:blank` frames.** WebKit leaves out only a
+  frame's initial empty document. A frame without `src` gets an
+  `about:blank` document, and the scripts run in it. Each script world
+  there costs its creation: about 2.5 ms per frame in this VM for the
+  browser's world, and 1 ms for the page's (the `blank` column below). That
+  is the same with the scripts started lazily.
+  - Skipping such frames would cost behaviour in the frames that scripts
+    fill:
+    - a sign-in form written into one would get no passwords or AutoFill;
+    - `contentWindow.open()` from one, a known way around pop-up wrappers,
+      would show no pop-up notice;
+    - its video would get no Picture in Picture API.
+  - On air/OS it would also need an exclusion list through
+    `BWebKitView::AddUserScript`, an engine API change.
+- **Not needed: type checks before layout reads.** The helpers already
+  check the field's type before they read layout, and AutoFill also
+  checks for the user's input in the last second.
+
+**After** (Speedometer 3.1, 8 rounds, 12 of 34 runs left out as disturbed
+by load elsewhere on the host; scores are the means of the runs kept):
+
+| Build | Score | Against all |
+| --- | --- | --- |
+| all scripts, before | 4.738 | |
+| all scripts, starting with the user (`lazy`) | 4.959 | +5.36 % [−5.01, +16.86], rounds' median +4.95 % |
+| none | 4.974 | +4.31 % [−3.06, +12.24], rounds' median +4.97 % |
+
+Lazy against none: +0.10 % [−3.92, +4.29]. The intervals are wide: the
+host was busy with other builds that evening. But the scores put the
+build that starts its helpers with the user level with the build that
+has no scripts. This run used the first version of the starter, which
+also heard every field's blur in the capture phase. Speedometer sends no
+blur events, so the final version should score the same there.
+
+`tools/bench/pages/frames.html` (each batch's median over 11 rounds after
+the first, in ms, 4 rounds of each build, lower is better):
+
+| Build | 60 `about:blank` frames | 60 sign-in frames | 2000 rounds of synthetic events |
+| --- | --- | --- | --- |
+| none | 254 | 792 | 77 |
+| all scripts, before | 440 | 956 | 209 |
+| page world's Picture in Picture only | 320 | 871 | 104 |
+| browser world's saved-data helpers only | 402 | 914 | 212 |
+| all, starting with the user (first version) | 393 | 856 | 142 |
+
+A second run, 4 rounds, compared the final starter, which hears only the
+top window's own blur, with the first version (events 126 → 108 ms,
++16.5 % [+10.1, +23.3]; none 61 ms in that run). Blank frames and sign-in
+frames showed no clear difference.
+
+Each event round is a field's focus, click, input, Enter key, change and
+blur, as TodoMVC sends them. The saved-data helpers made those rounds 2.8
+times slower: about 68 µs more per round in this VM, or about 10 µs per
+listener call. Before they start, the starter still hears the focus and
+the key. Against all scripts, lazy was +22.5 % [+10.8, +35.4] on the
+page's score: events +47.5 %, blank frames +11.9 %, sign-in frames
++11.4 %.
+
+**Behaviour checked** in the VM with the lazy build, driven through MCP:
+- Signing in by typing offers to save the password.
+- After a form is sent, a click into its field on the next visit offers the
+  form history (the first click of the page starts AutoFill).
+- The Picture in Picture button appears over a playing video and starts
+  Picture in Picture.
+
+The starter's rules are tested in `tests/sync/start.js`. A headless
+Chromium run (not in the repository) checked the rest with real events:
+- synthetic events and a script's focus on a plain field start nothing;
+- a trusted click starts all three helpers;
+- a script's focus on a password field offers the accounts;
+- a passkey field in a child frame is reported in the page's coordinates,
+  through the parent that its question started;
+- the button appears only after a video, and its click asks for Picture
+  in Picture;
+- the same for Linux's helper.
+
+The Linux files were syntax-checked in the build container. Linux was not
+measured.
+
 ## 17 December 2026 — Comparing builds and the check before a release (#613)
 
 `tools/bench/compare-builds.py` compares two or more builds the way the
@@ -9123,6 +9281,7 @@ The three findings that matter most:
 |---|---|
 | `tools/bench/compare-builds.py` | **Comparing builds (#613)**: two or more builds interleaved in rotated order, fresh copies of warmed profiles, settled machine, paired differences per suite with 95 % intervals, a warning below -2 %; Speedometer, JetStream, MotionMark or a page of `pages/`; air/OS over SSH or Linux. See [Comparing builds](#17-december-2026--comparing-builds-and-the-check-before-a-release-613) |
 | `tools/bench/qemu-throttle.py` | `compare-builds.py --hook` that pauses the test VM for a while every period during one build's runs (a real slowdown for checking the tool) |
+| `tools/bench/pages/frames.html` | Batches of 60 frames (a small sign-in page, or empty) and 2000 rounds of synthetic focus, click, input, key and change events in a plain form: what page scripts cost per frame and per event (#614) |
 | `tools/bench/serve-speedometer.py` | Threaded static server (127.0.0.1) for the pristine checkout in `.cache/speedometer-3.1`; injects the result collector into the served `index.html`; receives results; `--slowdown` stretches the runner's clock (self-test of compare-builds.py) |
 | `tools/bench/run-speedometer.py` | One benchmark run: load check, server, browser launch with a fresh profile, window sizing, contamination/crash/hang detection, screenshots, JSON, shutdown of its own instance, summary table. `--official` for browserbench.org |
 | `tools/bench/run-probe.py` + `pages/probe.html` | Port-level diagnostic page: JIT tier check, allocation/DOM/layout kernels, timer and task latency, rAF cadence, the cost of Speedometer's "async window" |

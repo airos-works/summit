@@ -8,6 +8,7 @@
 #include "SharedProfile.h"
 #include "core/Profile.h"
 #include "core/SinceLastVisit.h"
+#include "core/TestingSwitches.h"
 #include <WebKit/WebKitEmbedding.h>
 #include <thread>
 
@@ -19,7 +20,7 @@ void BrowserWindow::AddSinceLastVisitScript(BWebKitView* view, bool unrecorded)
     // Installed even while the feature is off: the script asks first
     // ("hello") and does nothing more then, so turning it on needs no new
     // tab.
-    if (unrecorded) return;
+    if (unrecorded || !summit::testing::PageScriptEnabled("sincelastvisit")) return;
     view->AddScriptMessageHandler(sincelastvisit::kHandlerName, BMessenger(this), true);
     view->AddUserScript(sincelastvisit::kSinceLastVisitScript, false, false, true);
 }

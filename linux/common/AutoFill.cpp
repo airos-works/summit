@@ -3,6 +3,7 @@
 
 #include "Browser.h"
 #include "Secrets.h"
+#include "core/TestingSwitches.h"
 #include "core/Address.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/PaymentCards.h"
@@ -115,9 +116,12 @@ void AutoFill::pageCreated(WebKitWebView* view)
     if (!webkit_user_content_manager_register_script_message_handler_with_reply(manager, kHandler, kWorld))
         return;
     g_signal_connect(manager, "script-message-with-reply-received::summitAutoFill", G_CALLBACK(message), this);
-    auto* userScript = webkit_user_script_new_for_world(summit::kAutoFillScript, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+    // It starts with the person (#614), as on air/OS.
+    const std::string source = summit::WhenUserStarts({ summit::kAutoFillScript });
+    auto* userScript = webkit_user_script_new_for_world(source.c_str(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, kWorld, nullptr, nullptr);
-    webkit_user_content_manager_add_script(manager, userScript);
+    if (summit::testing::PageScriptEnabled("autofill"))
+        webkit_user_content_manager_add_script(manager, userScript);
     webkit_user_script_unref(userScript);
 }
 

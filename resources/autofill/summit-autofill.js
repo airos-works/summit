@@ -184,8 +184,7 @@
     }, true);
 
     // The focus went into a frame: the top frame tells where that frame is, so the view can place its fields.
-    if (isTop) {
-        window.addEventListener('blur', () => setTimeout(() => {
+    const frameFocused = () => setTimeout(() => {
             const frame = document.activeElement;
             if (frame instanceof HTMLIFrameElement || frame instanceof HTMLFrameElement) {
                 const rect = rectOf(frame);
@@ -196,8 +195,9 @@
                 rect[1] += (parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop)) * scale;
                 send({ t: 'frame', rect, scale }).catch(() => {});
             }
-        }, 0));
-    }
+        }, 0);
+    if (isTop)
+        window.addEventListener('blur', frameFocused);
 
     // A field the person leaves. The window losing the focus (to the autofill service's own list, the keyboard or
     // another app) blurs the field too, but it keeps its place as the document's active element.
@@ -256,4 +256,15 @@
                 describe(active, true);
         }
     }, true);
+
+    // On Linux the helper starts with the person (summit::WhenUserStarts, #614), during the event that started it,
+    // which its listeners on the window do not hear: the field that has the focus, or the frame that took it.
+    if (typeof summitStart === 'object' && summitStart && summitStart.event) {
+        const start = summitStart.event;
+        const active = focusedInput();
+        if (active && (start.type === 'focusin' || start.type === 'pageshow' || start.composedPath()[0] === active))
+            describe(active, true);
+        if (isTop && start.type === 'blur')
+            frameFocused();
+    }
 })();
