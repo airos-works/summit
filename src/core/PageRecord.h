@@ -36,7 +36,18 @@ struct PageRecord {
     bool visitCountKnown = false;
     // Session identifier for a tab within a closed window.
     uint64_t closedWindowTabID = 0;
+    // A tab (the window session, closed tabs and windows): its back/forward
+    // list with each entry's scroll position, as the engine's opaque blob
+    // (#627; BWebKitView::SessionState, WPE's serialized session state).
+    // Empty when unknown; never kept for history or bookmarks.
+    std::string sessionState {};
     bool operator==(const PageRecord&) const = default;
 };
 constexpr size_t kMaxEarlierVisits = 60;
+// The largest sessionState kept for a tab (the engine drops the oldest
+// entries to stay within it on air/OS), and for all tabs of a profile file
+// together (5.3 MiB as base64, well within the file's 16 MiB): beyond that,
+// tabs are kept with their address only.
+constexpr size_t kMaxTabSessionState = 256 * 1024;
+constexpr size_t kMaxSessionStateTotal = 4 * 1024 * 1024;
 }

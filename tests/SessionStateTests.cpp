@@ -1,0 +1,113 @@
+// Tabs' back/forward lists in the profile file (#627): kept for the window
+// session and closed tabs, within a size per tab and for the file, and
+// never for history, bookmarks or sign-in pages.
+#include "core/Profile.h"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <unistd.h>
+
+static int checks = 0, failures = 0;
+#define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)
+
+static std::string Blob(size_t size, unsigned seed)
+{
+    std::string blob(size, '\0');
+    for (size_t i = 0; i < size; ++i) blob[i] = char((i * 131 + seed * 7) & 0xff);
+    return blob;
+}
+
+int main()
+{
+    using namespace summit;
+    const auto directory = std::filesystem::temp_directory_path() / ("summit-session-state-" + std::to_string(getpid()));
+    std::filesystem::create_directories(directory);
+    const auto path = directory / "profile.json";
+    std::string error;
+    {
+        Profile profile;
+        WindowSession window;
+        PageRecord first { "https://example.test/a", "A" };
+        first.sessionState = Blob(4000, 1);
+        PageRecord second { "https://example.test/b", "B" };
+        window.tabs = { first, second };
+        profile.windows = { window };
+        PageRecord closed { "https://example.test/closed", "Closed" };
+        closed.sessionState = Blob(1000, 2);
+        profile.RecordClosedSession({ closed }, false, 0);
+        PageRecord tooLarge { "https://example.test/large", "Large" };
+        tooLarge.sessionState = Blob(kMaxTabSessionState + 1, 3);
+        profile.RecordClosedSession({ tooLarge }, false, 1);
+        PageRecord signIn { "https://accounts.google.com/o/oauth2/auth?x=1", "Sign in" };
+        signIn.sessionState = Blob(100, 4);
+        profile.RecordClosedSession({ signIn }, false, 2);
+        PageRecord visited { "https://example.test/history", "History" };
+        visited.sessionState = Blob(100, 5);
+        profile.history = { visited };
+        CHECK(profile.Save(path, error));
+        auto loaded = Profile::Load(path, error);
+        CHECK(error.empty());
+        CHECK(loaded.windows.size() == 1 && loaded.windows[0].tabs.size() == 2);
+        CHECK(loaded.windows[0].tabs[0].sessionState == first.sessionState);
+        CHECK(loaded.windows[0].tabs[1].sessionState.empty());
+        CHECK(loaded.closedSessions.size() == 3);
+        CHECK(loaded.closedSessions[0].tabs[0].sessionState == closed.sessionState);
+        // Too large for a tab, or a sign-in page: the address only.
+        CHECK(loaded.closedSessions[1].tabs[0].url == tooLarge.url && loaded.closedSessions[1].tabs[0].sessionState.empty());
+        CHECK(loaded.closedSessions[2].tabs[0].sessionState.empty());
+        CHECK(loaded.history.size() == 1 && loaded.history[0].sessionState.empty());
+        // Forgetting a site or visits drops every closed tab's list: it can
+        // hold the forgotten pages under another address.
+        auto forgetting = loaded;
+        forgetting.ForgetSiteHistory("unrelated.test");
+        CHECK(forgetting.closedSessions.size() == 3 && forgetting.closedSessions[0].tabs[0].sessionState.empty());
+        // Older builds' list of the first window's tabs has no blobs.
+        std::ifstream stream(path);
+        std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        CHECK(text.find("\"sessionState\"") != std::string::npos);
+    }
+    {
+        // A damaged blob is dropped, the tab kept.
+        std::ifstream stream(path);
+        std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        size_t damaged = 0;
+        for (auto at = text.find("\"sessionState\":\""); at != std::string::npos; at = text.find("\"sessionState\":\"", at + 1), ++damaged)
+            text.replace(at + 16, 4, "!!!!");
+        CHECK(damaged == 2);
+        std::ofstream(path, std::ios::trunc) << text;
+        auto loaded = Profile::Load(path, error);
+        CHECK(error.empty() && loaded.windows.size() == 1 && loaded.windows[0].tabs.size() == 2);
+        CHECK(loaded.windows[0].tabs[0].sessionState.empty() && loaded.closedSessions[0].tabs[0].sessionState.empty());
+    }
+    {
+        // 100 tabs with a typical list each (4 KiB: a dozen entries), and
+        // 100 tabs at the limit: the file stays within the profile budget.
+        for (size_t each : { size_t(4096), kMaxTabSessionState }) {
+            Profile profile;
+            WindowSession window;
+            for (unsigned i = 0; i < 100; ++i) {
+                PageRecord tab { "https://example.test/page/" + std::to_string(i), "Page " + std::to_string(i) };
+                tab.sessionState = Blob(each, i);
+                window.tabs.push_back(tab);
+            }
+            profile.windows = { window };
+            CHECK(profile.Save(path, error));
+            CHECK(error.empty());
+            const auto size = std::filesystem::file_size(path);
+            std::cout << "100 tabs with " << each << "-byte lists: profile file " << size << " bytes\n";
+            CHECK(size < kMaxSessionStateTotal / 3 * 4 + 64 * 1024);
+            auto loaded = Profile::Load(path, error);
+            CHECK(error.empty() && loaded.windows.size() == 1 && loaded.windows[0].tabs.size() == 100);
+            size_t kept = 0;
+            for (size_t i = 0; i < 100; ++i) {
+                if (loaded.windows[0].tabs[i].sessionState.empty()) continue;
+                CHECK(loaded.windows[0].tabs[i].sessionState == window.tabs[i].sessionState);
+                ++kept;
+            }
+            CHECK(kept == (each == 4096 ? 100 : kMaxSessionStateTotal / kMaxTabSessionState));
+        }
+    }
+    std::filesystem::remove_all(directory);
+    std::cout << checks << " checks, " << failures << " failures\n";
+    return failures ? 1 : 0;
+}

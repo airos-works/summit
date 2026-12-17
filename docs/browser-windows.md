@@ -34,9 +34,14 @@ A secondary click on a page shows a native menu built from what was clicked:
 | Link | Open Link, Open Link in New Tab (in the background, after the current tab), Open Link in New Window, Download Linked File, Save Linked File As…, Copy Link, Bookmark Link |
 | Image | Open Image in New Tab, Save Image As…, Download Image, Copy Image Address |
 | Audio/video | Open Media in New Tab, Save Media As…, Copy Media Address (not for streamed `blob:` media) |
-| Editable field | Undo, Redo, Cut, Copy, Paste, Select All |
+| Editable field | Undo, Redo, Cut, Copy, Paste, Force Paste, Select All |
 | Selection | Copy, Search for “…” |
 | Page | Back, Forward, Reload/Stop, Bookmark This Page, Copy Page Address, Select All |
+
+Shift+right-click shows this menu even on pages that replace it with their
+own (#638, Preferences › Browsing › Context Menu, on by default); Force Paste
+types the clipboard's text into a field whose page refuses pasting. See
+[clipboard-and-drag.md](clipboard-and-drag.md#force-paste-and-shiftright-click-638).
 
 A linked image gets both the link and the image sections. Items that
 extensions add with the `menus`/`contextMenus` API follow, under the
@@ -123,6 +128,37 @@ open windows by themselves. Web app windows can be as small as 320×240.
   window go to that window, others to the front window; `windows.remove()`
   closes the window unless it is the last one.
 
+### Back/forward lists across restarts (#627)
+
+Each tab keeps its back and forward lists, and where each page in them was
+scrolled to, when Summit quits and starts again, when it is reopened with
+History › Reopen Closed Tab (or a closed window with its tabs), and when it
+is unloaded to save memory ([tab-discarding.md](tab-discarding.md)). The
+page comes back at its place; Back and Forward go where they went before.
+
+- Never kept: private and Tor windows' tabs, off-the-record tabs (#345), and
+  the sync sign-in pages (`SyncAuthorizationURL`). Form contents and POST bodies are
+  never written (a page sent with a form loads again without it).
+- At most 256 KiB per tab: on air/OS the engine keeps the entries nearest the
+  current one (older first, then newer) that fit; a larger list on Linux is
+  left out and the tab reopens at its address alone. All tabs of the profile
+  file together keep at most 4 MiB of lists (5.3 MiB as base64, open windows
+  first, then closed tabs newest first); the tabs past that keep their
+  address only. With 100 tabs of a dozen entries (4 KiB each) the profile
+  file is 0.56 MB; with 100 tabs at the per-tab limit it stays at 5.6 MB.
+- Forget This Site and clearing history drop every closed tab's list, which
+  could hold the forgotten pages under another address.
+- The lists are stored in `profile.json` as written (base64), like the rest
+  of the session: main has no profile encryption yet (the private key store
+  is on another branch); once it does, they should be encrypted with it.
+- Checked on 17 December 2026 in a QEMU air/OS VM over the MCP server
+  (`tests/SessionStateTests.cpp` for the file): three pages scrolled to
+  5000, 3000 and 1500 px and Back to the second came back after quit and
+  start, Reopen Closed Tab and unloading, each at its place, with Back and
+  Forward; a private window's pages and closed tab left nothing in the
+  file; 100 restored tabs with real four-entry lists (about 460 bytes each)
+  made a 78 KB profile (16 KB without the lists).
+
 ## How it works
 
 - `src/ui/SharedProfile.*` owns the profile: every window reads it with
@@ -147,6 +183,27 @@ open windows by themselves. Web app windows can be as small as 320×240.
   answers it, with false, which cancels the shutdown as it should.
 - Each window keeps its own `FaviconCache`; when one stores an icon, the
   others drop their copy and reread it from disk.
+- Back/forward lists (#627): `PageRecord::sessionState` holds a tab's list
+  as the engine's opaque bytes; `Profile::Serialize` writes it base64 as
+  `sessionState` beside the tab in `windows[].tabs` and
+  `closedSessions[].tabs` (never in history, bookmarks or the legacy
+  top-level `tabs`) within `kMaxTabSessionState` and `kMaxSessionStateTotal`
+  (`src/core/PageRecord.h`); a damaged or oversized one is dropped on load.
+  air/OS: `BWebKitView::SessionState()` encodes `WebPageProxy::sessionState()`
+  on the main thread (format 1 in `WebKitSessionState.cpp`: per entry the
+  frame's addresses, title, `history.state`, sequence numbers, scroll
+  position, page scale and child frames; at most 1000 entries, 16 frame
+  levels), answering nothing for a page whose data store is not persistent.
+  `RestoreSessionState()` checks the whole blob on the calling thread
+  (`B_BAD_DATA`: the host loads the address instead) and calls
+  `restoreFromSessionState` before the tab's first load. `BrowserWindow`
+  refreshes `Tab::sessionState` when a load finishes, when another tab is
+  selected, and before a tab is closed, unloaded or its window saved, so a
+  session save asks the engine nothing. Linux: `Tab::sessionState()`
+  serializes `webkit_web_view_get_session_state()` (or the unloaded tab's
+  `fState`); `Window::newTab` turns a saved one back into `fState`, which
+  `createPage` restores. WPE's encoding leaves out form data and POST bodies
+  in Summit (`WebKitWebViewSessionState.cpp`, `USE(SUMMIT)`).
 - `TabStrip` (`src/ui/Chrome.cpp`) computes one `Layout` for its width and
   tab count (scroll area, tab width, arrows, New Tab and List All Tabs
   buttons, and where each unpinned tab and group label starts) that drawing,

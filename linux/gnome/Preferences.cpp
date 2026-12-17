@@ -1127,6 +1127,10 @@ void AddAutoFillGroup(AdwPreferencesPage* page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), history);
+    // As air/OS's Preferences › Browsing › Context Menu (#638).
+    AddSwitch(ADW_PREFERENCES_GROUP(group), "Shift+right-click shows Summit's menu",
+        "Even where a page replaces it; the page does not see that click. Force Paste in a field's menu pastes where a page blocks pasting.",
+        &Profile::shiftContextMenu);
     auto* clear = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(clear), "Form history");
     const auto count = Browser::shared().autoFill().formHistory().Count();

@@ -1203,7 +1203,8 @@ static BrowserWindow::AccessibilityAids ReadAccessibilityAids(SharedProfile& sha
             profile.preloadPages && !privateWindow && profile.contentBlocking != "aggressive",
             // Private windows keep the device objects (a page would see their
             // absence, #533); the engine gives them no devices there (#470).
-            profile.deviceAccess, WebRTCIPPolicyInForce(profile, privateWindow), ExtensionNamespaces::FontSettingsKey() };
+            profile.deviceAccess, WebRTCIPPolicyInForce(profile, privateWindow), ExtensionNamespaces::FontSettingsKey(),
+            profile.shiftContextMenu };
     });
 }
 
@@ -1230,6 +1231,9 @@ static void ApplyAccessibilityAids(BWebKitView* view, const BrowserWindow::Acces
     settings.AddBool("networkPrediction", aids.preloadPages);
     settings.AddBool("deviceAPIs", aids.deviceAccess);
     settings.AddInt32("webrtcIPPolicy", aids.webrtcIPPolicy);
+#ifdef B_WEBKIT_HAS_FORCE_PASTE
+    settings.AddBool("shiftContextMenu", aids.shiftContextMenu);
+#endif
     // Fonts extensions chose (fontSettings, #394), else the engine's own.
     settings.RemoveName("minimumFontSize");
     ExtensionNamespaces::AddFontPageSettings(settings, std::clamp(aids.minimumFontSize, 0, 72));
@@ -1465,6 +1469,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(edit, "Copy Link with Highlight", kCopyLinkWithHighlight);
 #endif
     AddItem(edit, "Paste", B_PASTE, 'V');
+#if SUMMIT_MODERN_WEBKIT && defined(B_WEBKIT_HAS_FORCE_PASTE)
+    // Into a field whose page refuses pasting (#638): typed, not pasted.
+    AddItem(edit, "Force Paste", B_WEBKIT_FORCE_PASTE);
+#endif
     AddItem(edit, "Select All", B_SELECT_ALL, 'A');
     edit->AddSeparatorItem();
     AddItem(edit, "Find in Page…", kFind, 'F');
@@ -1964,6 +1972,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 if (container && !summit::Containers::Shared().Context(container)) container = 0;
                 const size_t before = fTabs.size();
                 const uint32 group = i < options.session.tabGroups.size() ? options.session.tabGroups[i] : 0;
+                fRestoringState = page.sessionState;
                 CreateTab(page.url, false, nullptr, -1, 0, 0, 0, container);
                 restoredIDs.push_back(fTabs.size() > before ? fTabs.back().id : 0);
                 if (group && group <= groupIDs.size()) {
@@ -2376,6 +2385,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     };
     // A tab an off-the-record visit's page opened joins the visit (#345).
     const auto visit = std::exchange(fNewTabVisit, nullptr);
+    // A restored or reopened tab's back/forward list (#627).
+    const std::string restoredState = std::exchange(fRestoringState, {});
     if (fClosingWindow) { fail("The window is closing."); return; }
 #else
     auto fail = [&](const std::string& error) { ShowError(error); };
@@ -2489,6 +2500,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     // So does an extension's tabs.create({discarded: true}) (fOpenDiscarded).
     const bool deferred = (fRestoringSession || fOpenDiscarded) && !newPage && !extensionPage && !address.url.starts_with("summit:")
         && address.url != "about:blank";
+    if (!newPage && !extensionPage && !visit && !fPrivate) created.sessionState = restoredState;
     if (deferred) {
         created.deferredURL = LoadableURL(address.url);
         if (!fRestoringTitle.empty()) created.title = fRestoringTitle;
@@ -2534,7 +2546,13 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     if (select || fSelected == 0) SelectTab(fTabs.back().id);
 #endif
 #if SUMMIT_MODERN_WEBKIT
-    if (!newPage && !deferred) webView->LoadURL(LoadableURL(address.url).c_str());
+    if (!newPage && !deferred) {
+        auto* tab = FindTabByID(createdID);
+        if (tab && !tab->sessionState.empty()) {
+            tab->deferredURL = LoadableURL(address.url);
+            LoadDeferredTab(*tab);
+        } else webView->LoadURL(LoadableURL(address.url).c_str());
+    }
 #else
     if (!adopted) webView->LoadURL(LoadableURL(address.url).c_str(), select);
 #endif
@@ -2660,6 +2678,33 @@ BMenu* BrowserWindow::ContainerMenu(const char* label, uint32 what, const std::s
     return menu;
 }
 
+void BrowserWindow::UpdateSessionState(Tab& tab)
+{
+    // A tab still to load keeps the list it was saved with.
+    if (!tab.deferredURL.empty()) return;
+    // Private windows and off-the-record visits keep no history (#345).
+    if (Unrecorded(tab) || !tab.view) {
+        tab.sessionState.clear();
+        return;
+    }
+#ifdef B_WEBKIT_HAS_SESSION_STATE
+    // Nothing comes back once the page is closing (or when the engine is
+    // busy): the list from the last time stays.
+    if (auto state = tab.view->SessionState(); !state.empty()) tab.sessionState = std::move(state);
+#endif
+}
+
+void BrowserWindow::LoadDeferredTab(Tab& tab)
+{
+    const std::string url = std::exchange(tab.deferredURL, {});
+#ifdef B_WEBKIT_HAS_SESSION_STATE
+    // Back and Forward work as before, and the page returns to where it was.
+    if (!tab.sessionState.empty() && tab.view->RestoreSessionState(tab.sessionState.data(), tab.sessionState.size()) == B_OK)
+        return;
+#endif
+    tab.view->LoadURL(url.c_str());
+}
+
 std::string BrowserWindow::DiscardTab(int64 id)
 {
     auto* tab = FindTabByID(id);
@@ -2687,6 +2732,9 @@ std::string BrowserWindow::DiscardTab(int64 id)
     webView->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     webView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     if (!IsDefaultZoom(tab->pageZoom)) webView->SetZoomFactor(tab->pageZoom);
+    // Its back/forward list and place on the page come back when it is
+    // selected again (#627).
+    UpdateSessionState(*tab);
     // The new view takes the old one's card; the old page and its process
     // go. Extensions see the same tab (tabs.onReplaced).
     auto* old = tab->view;
@@ -2698,7 +2746,7 @@ std::string BrowserWindow::DiscardTab(int64 id)
     delete old;
     be_app->PostMessage(kPagesReleased);
     AttachPageView(*tab, webView, false);
-    // It keeps its address, title and icon; its back and forward lists go.
+    // It keeps its address, title, icon and its saved back/forward list.
     tab->deferredURL = LoadableURL(tab->url);
     tab->loading = tab->back = tab->forward = false;
     tab->progress = 0;
@@ -3017,6 +3065,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             fBackgroundInsert = -1;
 #if SUMMIT_MODERN_WEBKIT
             fHoveredLink.clear();
+            // Where the user left the page it hides (#627).
+            if (auto* previous = FindTabByID(fSelected); previous && !forClose) UpdateSessionState(*previous);
 #endif
         }
         for (auto& tab : fTabs)
@@ -3046,7 +3096,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
 #else
         ShowTabStatus(fTabs[i]);
         if (!fRestoringSession && !fTabs[i].deferredURL.empty()) {
-            fTabs[i].view->LoadURL(std::exchange(fTabs[i].deferredURL, {}).c_str());
+            LoadDeferredTab(fTabs[i]);
             fWebKitContext->SetBrowserTabDiscarded(fTabs[i].view, false);
         }
         if (!forClose) fTabs[i].lastSelected = system_time();
@@ -3164,6 +3214,9 @@ void BrowserWindow::StartCloseRequest(Tab& tab)
     SUMMIT_QUIT_TRACE("asking tab %lld to close", static_cast<long long>(tab.id));
     tab.closeQueued = false;
     tab.closeRequested = true;
+    // Its back/forward list for Reopen Closed Tab (#627), while the page is
+    // still there to ask.
+    UpdateSessionState(tab);
     tab.view->RequestClose();
 }
 
@@ -3244,6 +3297,8 @@ void BrowserWindow::BeginWindowClose()
     SUMMIT_QUIT_TRACE("window close begins (%zu tabs)", fTabs.size());
     // Approval is provisional until every tab agrees. Keep live documents,
     // undo state and the full saved session intact when any tab chooses Stay.
+    // Each tab's back/forward list and scroll position as they are now (#627).
+    for (auto& tab : fTabs) UpdateSessionState(tab);
     SaveSession();
     SUMMIT_QUIT_TRACE("session saved");
     fWindowCloseFocus = CaptureCloseFocus();
@@ -3336,7 +3391,10 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
         {
             std::vector<PageRecord> closed;
-            for (const auto& tab : fTabs) if (!tab.offTheRecord) closed.push_back({tab.url, tab.title});
+            for (const auto& tab : fTabs) if (!tab.offTheRecord) {
+                closed.push_back({tab.url, tab.title});
+                closed.back().sessionState = tab.sessionState;
+            }
             if (!fQuittingApp) RecordClosedSession(closed, closed.size() > 1, 0);
         }
 #endif
@@ -3450,7 +3508,13 @@ void BrowserWindow::FinishCloseTab(int64 id)
 #endif
         // An off-the-record visit's tab cannot be reopened (#345).
         if (!fTabs[i].offTheRecord) {
+#if SUMMIT_MODERN_WEBKIT
+            UpdateSessionState(fTabs[i]);
             fClosedTabs.push_back({fTabs[i].url, fTabs[i].title});
+            fClosedTabs.back().sessionState = fTabs[i].sessionState;
+#else
+            fClosedTabs.push_back({fTabs[i].url, fTabs[i].title});
+#endif
             if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
 #if SUMMIT_MODERN_WEBKIT
             RecordClosedSession({fClosedTabs.back()}, false, i);
@@ -6909,7 +6973,12 @@ void BrowserWindow::SaveSession()
         // into the session: its tab reopens on the home page.
         // Nor is an off-the-record visit's site (#345).
         if (tor::IsOnionURL(fTabs[i].url) || Unrecorded(fTabs[i])) session.tabs.push_back({"summit:home", "New Tab"});
-        else session.tabs.push_back({fTabs[i].url, fTabs[i].title});
+        else {
+            session.tabs.push_back({fTabs[i].url, fTabs[i].title});
+#if SUMMIT_MODERN_WEBKIT
+            session.tabs.back().sessionState = fTabs[i].sessionState;
+#endif
+        }
         if (fTabs[i].id == selected) session.selected = i;
 #if SUMMIT_MODERN_WEBKIT
         if (fTabs[i].pinned && session.pinned == i) {
@@ -7414,7 +7483,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 if (target->errorView) { RetryFailedLoad(*target); break; }
                 if (!PrepareTabNavigation(*target)) break;
                 if (!target->deferredURL.empty()) {
-                    target->view->LoadURL(std::exchange(target->deferredURL, {}).c_str());
+                    LoadDeferredTab(*target);
                     fWebKitContext->SetBrowserTabDiscarded(target->view, false);
                     break;
                 }
@@ -8313,6 +8382,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 fClosedTabs.pop_back();
 #if SUMMIT_MODERN_WEBKIT
                 ForgetClosedSessionTab(page.url);
+                fRestoringState = page.sessionState;
 #endif
                 CreateTab(page.url);
             } break;
@@ -8759,6 +8829,15 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
             (new BAlert("About Summit", info.c_str(), "OK"))->Go(nullptr); break;
         }
+#if SUMMIT_MODERN_WEBKIT && defined(B_WEBKIT_HAS_FORCE_PASTE)
+        case B_WEBKIT_FORCE_PASTE:
+            // The clipboard's text goes to the page as typing: no paste
+            // event for it to cancel (#638). Elsewhere it is a plain paste.
+            if (tab && (CurrentFocus() == tab->view || message->GetBool("page", false)))
+                tab->view->ExecuteEditCommand(B_WEBKIT_FORCE_PASTE);
+            else if (CurrentFocus()) PostMessage(B_PASTE, CurrentFocus());
+            break;
+#endif
         case B_CUT: case B_COPY: case B_PASTE: case B_SELECT_ALL: case B_UNDO: case B_REDO:
 #if SUMMIT_MODERN_WEBKIT
             if (tab && (CurrentFocus() == tab->view || message->GetBool("page", false))) {
@@ -9099,6 +9178,9 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         edit("Cut", B_CUT);
         edit("Copy", B_COPY);
         edit("Paste", B_PASTE);
+#if SUMMIT_MODERN_WEBKIT && defined(B_WEBKIT_HAS_FORCE_PASTE)
+        edit("Force Paste", B_WEBKIT_FORCE_PASTE);
+#endif
         edit("Select All", B_SELECT_ALL);
     } else if (!selection.empty()) {
         separate();
@@ -9822,7 +9904,13 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     const bool wasLoading = tab->loading;
     message.FindBool("loading", &tab->loading);
     if (tab->loading && !wasLoading) { tab->loadStartedAt = system_time(); tab->loadFinishedAt = 0; }
-    else if (!tab->loading && wasLoading) tab->loadFinishedAt = system_time();
+    else if (!tab->loading && wasLoading) {
+        tab->loadFinishedAt = system_time();
+#if SUMMIT_MODERN_WEBKIT
+        // Its new entry in the back/forward list, for the session (#627).
+        UpdateSessionState(*tab);
+#endif
+    }
     message.FindBool("canGoBack", &tab->back);
     message.FindBool("canGoForward", &tab->forward);
     const bool capturingBefore[] = { tab->capturingCamera, tab->capturingMicrophone, tab->capturingScreen };

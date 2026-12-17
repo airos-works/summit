@@ -365,7 +365,7 @@ void OpenFirstWindows(GApplication* application)
         for (size_t i = 0; i < saved.tabs.size(); ++i) {
             // In its container again (#528), unless that is gone.
             auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
-                i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title);
+                i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
             if (i < saved.pinned)
                 Browser::shared().setPinned(tab, true, saved.PinTarget(i));
         }

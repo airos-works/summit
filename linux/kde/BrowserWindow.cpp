@@ -1418,6 +1418,8 @@ void BrowserWindow::buildMenus()
     add(edit, QStringLiteral("&Find…"), { QKeySequence::Find, QKeySequence(Qt::Key_Slash) }, [this] { showFindBar(true); }, "edit-find");
     add(edit, QStringLiteral("Find &Next"), { QKeySequence::FindNext }, [this] { find(true, true); });
     add(edit, QStringLiteral("Find Pre&vious"), { QKeySequence::FindPrevious }, [this] { find(false, true); });
+    edit->addSeparator();
+    add(edit, QStringLiteral("F&orce Paste"), {}, [this] { forcePaste(); }, "edit-paste");
     // As air/OS's Edit › Speech.
     edit->addSeparator();
     auto* speech = edit->addMenu(QStringLiteral("S&peech"));
@@ -3081,6 +3083,12 @@ void BrowserWindow::showFindBar(bool show)
     }
 }
 
+void BrowserWindow::forcePaste()
+{
+    if (auto* tab = selectedTab())
+        browser().forcePaste(*tab, QGuiApplication::clipboard()->text().toStdString());
+}
+
 void BrowserWindow::find(bool forward, bool again)
 {
     Tab* tab = selectedTab();
@@ -4451,6 +4459,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-cut")), QStringLiteral("Cut"), this, editing(WEBKIT_EDITING_COMMAND_CUT));
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy"), this, editing(WEBKIT_EDITING_COMMAND_COPY));
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-paste")), QStringLiteral("Paste"), this, editing(WEBKIT_EDITING_COMMAND_PASTE));
+        // As air/OS's (#638): typed into the field, where a page cancels pasting.
+        menu->addAction(QStringLiteral("Force Paste"), this, [this] { forcePaste(); });
         menu->addAction(QStringLiteral("Select All"), this, editing(WEBKIT_EDITING_COMMAND_SELECT_ALL));
         menu->addSeparator();
     } else if (hasCopy) {

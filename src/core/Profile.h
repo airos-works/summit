@@ -298,6 +298,9 @@ struct Profile {
     // Downloads carry where they came from (#436): the SUMMIT:origin and
     // SUMMIT:referrer attributes, never in private windows.
     bool recordDownloadOrigin = true;
+    // Shift+right-click opens Summit's own menu even where a page cancels
+    // or replaces the context menu (#638); the page does not see that click.
+    bool shiftContextMenu = true;
     // Whether Summit starts with the windows and tabs open when it last quit
     // (or the system shut down), where they were; otherwise with one window.
     bool restoreSession = true;

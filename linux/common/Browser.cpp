@@ -314,9 +314,15 @@ Tab* Window::find(uint64_t id) const
 }
 
 Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t openerCommand, uint32_t container,
-    const std::string& savedTitle)
+    const std::string& savedTitle, const std::string& sessionState)
 {
     auto tab = std::unique_ptr<Tab>(new Tab(*this, fBrowser->fNextTabId++, fPrivate));
+    // Its back/forward list, restored when its page is made (#627).
+    if (!fPrivate && !sessionState.empty() && sessionState.size() <= summit::kMaxTabSessionState) {
+        GBytes* bytes = g_bytes_new(sessionState.data(), sessionState.size());
+        tab->fState = webkit_web_view_session_state_new(bytes);
+        g_bytes_unref(bytes);
+    }
     // Private and Tor windows have no containers (#528), nor do containers
     // that are gone.
     tab->fContainer = !fPrivate && fBrowser->findContainer(container) ? container : 0;
@@ -420,8 +426,11 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         size_t index = std::distance(fTabs.begin(), position.base()) - 1;
         Tab& tab = **position;
         // A whole closing window already has a single sessions record.
-        if (!tab.unrecorded() && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty())
-            fBrowser->recordClosed({ summit::PageRecord { tab.restorableURL(), tab.fTitle } }, false, index);
+        if (!tab.unrecorded() && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty()) {
+            summit::PageRecord closed { tab.restorableURL(), tab.fTitle };
+            closed.sessionState = tab.sessionState();
+            fBrowser->recordClosed({ closed }, false, index);
+        }
         Tab* tile = dropTile(tab);
         tiled |= tile != nullptr;
         grouped |= tab.fGroup != 0;
@@ -2371,6 +2380,8 @@ void Browser::saveSession()
             // An off-the-record tab (#345) is kept as a new tab: its site is recorded nowhere.
             page.url = tab->fOtr ? homeUrl() : tab->restorableURL();
             page.title = tab->fOtr ? std::string() : tab->title();
+            // Back, Forward and the place on the page (#627).
+            page.sessionState = tab->sessionState();
             session.tabs.push_back(page);
             session.containers.push_back(tab->fContainer);
             if (tab.get() == window->selected())
@@ -2567,8 +2578,10 @@ void Browser::closeWindow(Window& window)
     if (!window.isPrivate() && !fQuitting && !window.tabs().empty()) {
         std::vector<summit::PageRecord> pages;
         for (auto& tab : window.tabs()) {
-            if (!tab->unrecorded())
+            if (!tab->unrecorded()) {
                 pages.push_back({ tab->restorableURL(), tab->title() });
+                pages.back().sessionState = tab->sessionState();
+            }
         }
         recordClosed(std::move(pages), true, 0);
     }
@@ -2875,9 +2888,10 @@ Tab& Browser::insertTab(Window& window, std::unique_ptr<Tab> owned, size_t index
     return tab;
 }
 
-Tab& Browser::openTab(Window& window, const std::string& url, bool select, uint64_t openerCommand, uint32_t container)
+Tab& Browser::openTab(Window& window, const std::string& url, bool select, uint64_t openerCommand, uint32_t container,
+    const std::string& sessionState)
 {
-    Tab& tab = window.newTab(url, select, nullptr, openerCommand, container);
+    Tab& tab = window.newTab(url, select, nullptr, openerCommand, container, {}, sessionState);
     if (!select && !tab.fView && !url.empty())
         createPage(tab);
     return tab;
@@ -3048,6 +3062,17 @@ void Browser::configureSettings(WebKitSettings* settings, bool created, bool isP
             webkit_settings_set_enable_javascript(settings, FALSE);
     }
     webkit_settings_set_enable_caret_browsing(settings, fProfile.caretBrowsing);
+    // Shift+right-click opens Summit's menu even where the page cancels
+    // its contextmenu event (#638): the engine's ShiftClickContextMenuSummit.
+    {
+        WebKitFeatureList* features = webkit_settings_get_all_features();
+        for (guint i = 0; i < webkit_feature_list_get_length(features); ++i) {
+            WebKitFeature* feature = webkit_feature_list_get(features, i);
+            if (!g_strcmp0(webkit_feature_get_identifier(feature), "ShiftClickContextMenuSummit"))
+                webkit_settings_set_feature_enabled(settings, feature, fProfile.shiftContextMenu);
+        }
+        webkit_feature_list_unref(features);
+    }
     // In pixels, as air/OS's preference says it.
     webkit_settings_set_minimum_font_size(settings, std::max(fProfile.minimumFontSize, 0));
     webkit_settings_set_zoom_text_only(settings, fProfile.zoomTextOnly);
@@ -3498,6 +3523,23 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     scheduleFreeMemoryRelease();
 }
 
+std::string Tab::sessionState() const
+{
+    if (unrecorded())
+        return {};
+    WebKitWebViewSessionState* state = fView ? webkit_web_view_get_session_state(fView)
+        : fState ? webkit_web_view_session_state_ref(fState) : nullptr;
+    if (!state)
+        return {};
+    GBytes* bytes = webkit_web_view_session_state_serialize(state);
+    webkit_web_view_session_state_unref(state);
+    gsize size = 0;
+    const auto* data = static_cast<const char*>(g_bytes_get_data(bytes, &size));
+    std::string blob = data && size <= summit::kMaxTabSessionState ? std::string(data, size) : std::string();
+    g_bytes_unref(bytes);
+    return blob;
+}
+
 bool Tab::canDiscard() const
 {
     // Never a page that plays sound or uses the camera, microphone or screen.
@@ -3619,7 +3661,7 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
             return { };
         std::vector<Tab*> tabs;
         for (auto& page : session.tabs) {
-            tabs.push_back(&openTab(*made, page.url, tabs.empty()));
+            tabs.push_back(&openTab(*made, page.url, tabs.empty(), 0, 0, page.sessionState));
         }
         return tabs;
     }
@@ -3634,7 +3676,7 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
         window = windowFactory(false);
     if (!window || session.tabs.empty())
         return { };
-    Tab& tab = openTab(*window, session.tabs.front().url, true);
+    Tab& tab = openTab(*window, session.tabs.front().url, true, 0, 0, session.tabs.front().sessionState);
     window->move(tab, session.index);
     return { &tab };
 }
@@ -4298,6 +4340,16 @@ void Browser::copyLinkWithHighlight(Tab& tab, std::function<void(const std::stri
             }
             context->done(*link, "Copied a link to “" + text + "”");
         }, context);
+}
+
+void Browser::forcePaste(Tab& tab, const std::string& text)
+{
+    if (!tab.view() || tab.crashed() || text.empty())
+        return;
+    std::string typed = text;
+    for (size_t at = 0; (at = typed.find("\r\n", at)) != std::string::npos;)
+        typed.erase(at, 1);
+    webkit_web_view_execute_editing_command_with_argument(tab.view(), "InsertText", typed.c_str());
 }
 
 void Browser::speak(Tab& tab, bool start)

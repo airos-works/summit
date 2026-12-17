@@ -288,7 +288,7 @@ void BrowserWindow::ApplyTiling()
             if (!tab) continue;
             tab->lastSelected = now;
             if (!fRestoringSession && !tab->deferredURL.empty()) {
-                tab->view->LoadURL(std::exchange(tab->deferredURL, {}).c_str());
+                LoadDeferredTab(*tab);
                 fWebKitContext->SetBrowserTabDiscarded(tab->view, false);
             }
         }

@@ -2172,6 +2172,22 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab(); tab && tab->view())
                 webkit_web_view_execute_editing_command(tab->view(), g_variant_get_string(parameter, nullptr));
         }, "s" },
+        { "force-paste", [](BrowserWindow* self, GVariant*) {
+            // As air/OS's Force Paste (#638): typed into the field, so a
+            // page that cancels pasting cannot refuse it.
+            auto* tab = self->selectedTab();
+            if (!tab || !tab->view()) return;
+            struct Request { uint64_t window, tab; };
+            auto* request = new Request{self->fModel->id(), tab->id()};
+            gdk_clipboard_read_text_async(gtk_widget_get_clipboard(self->fWindow), nullptr,
+                [](GObject* object, GAsyncResult* result, gpointer data) {
+                    std::unique_ptr<Request> request(static_cast<Request*>(data));
+                    g_autofree char* text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(object), result, nullptr);
+                    auto* window = BrowserWindow::fromWindowId(request->window);
+                    if (text && window && window->selectedTab() && window->selectedTab()->id() == request->tab)
+                        Browser::shared().forcePaste(*window->selectedTab(), text);
+                }, request);
+        } },
         { "context-item", [](BrowserWindow* self, GVariant* parameter) {
             // An item of the engine's own context menu (Inspect Element, spelling guesses, ...).
             auto* items = static_cast<GPtrArray*>(g_object_get_data(G_OBJECT(self->fWindow), "summit-context-items"));
@@ -4900,6 +4916,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         AppendItem(part, "Cut", "win.editing", WEBKIT_EDITING_COMMAND_CUT);
         AppendItem(part, "Copy", "win.editing", WEBKIT_EDITING_COMMAND_COPY);
         AppendItem(part, "Paste", "win.editing", WEBKIT_EDITING_COMMAND_PASTE);
+        AppendItem(part, "Force Paste", "win.force-paste");
         AppendItem(part, "Select All", "win.editing", WEBKIT_EDITING_COMMAND_SELECT_ALL);
     } else if (info.menu) {
         // Copy when there is a selection (the engine's menu has it then).

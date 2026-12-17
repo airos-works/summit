@@ -206,8 +206,13 @@ private:
     double fProgress = 0, fZoom = 1;
     Icon fIcon;
     uint64_t fOpenerId = 0;
-    // A discarded page's back/forward list (webkit_web_view_get_session_state).
+    // A discarded page's back/forward list (webkit_web_view_get_session_state),
+    // or a restored or reopened tab's from the session file (#627).
     WebKitWebViewSessionState* fState = nullptr;
+    // The back/forward list with each entry's scroll position, for the
+    // session file and closed tabs (#627): the page's, else fState's;
+    // empty in private windows, off the record, or beyond the size limit.
+    std::string sessionState() const;
     int64_t fLastShown = 0, fPageCreated = 0;
     uint64_t fSelectionOrder = 0;
     std::string fPinTarget;
@@ -511,8 +516,10 @@ public:
 
     // A tab showing url (empty: the start page) after `after` (null: at the end).
     // container: the new tab's (Tab::container); none in a private window.
+    // sessionState: its back/forward list from the session file or a closed
+    // tab (Tab::sessionState), which its page restores (#627).
     Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr, uint64_t openerCommand = 0,
-        uint32_t container = 0, const std::string& savedTitle = {});
+        uint32_t container = 0, const std::string& savedTitle = {}, const std::string& sessionState = {});
     void selectAfterRemoval(Tab& fallback);
     void select(Tab&, const std::set<Tab*>& highlighted = {});
     void close(Tab&, bool clearHighlightsOnActiveClose = false);
@@ -820,7 +827,8 @@ public:
     void restartTor();
     // A tab showing url (empty: the start page) at the end of window; its page
     // is made even when it is not selected (extensions' tabs.create).
-    Tab& openTab(Window&, const std::string& url, bool select, uint64_t openerCommand = 0, uint32_t container = 0);
+    Tab& openTab(Window&, const std::string& url, bool select, uint64_t openerCommand = 0, uint32_t container = 0,
+        const std::string& sessionState = {});
     // The engine's containers changed (contextualIdentities, #528): the
     // list again; a removed container's tabs close and its session goes.
     void containersChanged(const std::string& event, uint32_t container);
@@ -1068,6 +1076,10 @@ public:
     // from an isolated world the page's scripts cannot see, speaks the
     // selection, else the article or the page's text.
     void speak(Tab&, bool start);
+    // Force Paste (#638): the clipboard's text into the focused field as
+    // typing (InsertText: beforeinput and input, no paste event), where a
+    // page cancels pasting.
+    void forcePaste(Tab&, const std::string& text);
     // Save Linked File As…, Save Image As…, Save Media As… (as air/OS's):
     // where to save it (the window's save dialog, the address's file name
     // suggested), then a download that goes there.

@@ -22,6 +22,7 @@ struct BrowsingAids {
     bool unloadWhenMemoryIsLow = true;
     bool overrideColors = false;
     bool recordDownloadOrigin = true;
+    bool shiftContextMenu = true;
 };
 
 // Preferences › Browsing (#66, #67, #70): media that play by themselves,
@@ -57,6 +58,7 @@ private:
     BCheckBox* fReduceMotion;
     BCheckBox* fIncreaseContrast;
     BCheckBox* fOverrideColors;
+    BCheckBox* fShiftContextMenu;
     BMenuField* fMinimumFontSize;
     BCheckBox* fUnload;
     BCheckBox* fDownloadOrigin = nullptr;

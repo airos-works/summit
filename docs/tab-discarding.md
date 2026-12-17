@@ -16,15 +16,24 @@ waited this way; unloading puts a loaded tab back in that state.
 Not unloaded: the shown tab, tabs playing sound, capturing the camera,
 microphone or screen or keeping the screen on, Summit's own pages and
 extension pages, and tabs with Developer Tools, a crash or load-error page,
-Reader view, Picture in Picture or full screen. Unloading forgets the tab's
-back and forward lists and its translation.
+Reader view, Picture in Picture or full screen. Unloading keeps the tab's
+back and forward lists and where each page was scrolled to (#627): when the
+tab is selected again its list comes back, its page loads at the place it
+was left, and Back and Forward work as before. Its translation is forgotten.
 
 ## How
 
 `BrowserWindow::DiscardTab` (`BrowserWindow.cpp`) puts a new `BWebKitView`
 in the tab's card (set up by `AttachPageView`, as `CreateTab` sets up its
 views), deletes the old view and sets `Tab::deferredURL`, which
-`SelectTab` loads. `BWebKitContext::SetBrowserTabDiscarded` tells the
+`SelectTab` loads. Before the old view goes, `UpdateSessionState` keeps its
+back/forward list (`BWebKitView::SessionState()`, see
+[browser-windows.md](browser-windows.md#backforward-lists-across-restarts-627));
+`LoadDeferredTab` gives it to the new view with `RestoreSessionState`, which
+loads the current entry, and loads the address only when there is no list.
+On Linux `destroyPage(tab, true)` keeps the page's
+`webkit_web_view_get_session_state()` in `Tab::fState`, which `createPage`
+restores, as before. `BWebKitContext::SetBrowserTabDiscarded` tells the
 engine's tab registry (`BrowserTabRegistryHaiku::setDiscarded`), which
 `WebExtensionTab::isDiscarded` reads. `tabs.discard` sends
 `TabsDiscardHaiku`, forwarded as a `B_WEBKIT_BROWSER_DISCARD_TAB` browser

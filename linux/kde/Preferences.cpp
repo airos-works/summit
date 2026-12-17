@@ -1110,6 +1110,9 @@ QGroupBox* autoFillGroup(QWidget* parent)
         Browser::shared().saveSoon();
     });
     layout->addWidget(history);
+    // As air/OS's Preferences › Browsing › Context Menu (#638).
+    layout->addWidget(flagBox(group, "Shift+right-click shows Summit's menu, even where a page replaces it",
+        "The page does not see that click. Force Paste in a field's menu pastes where a page blocks pasting.", &summit::Profile::shiftContextMenu));
     auto* list = new QListWidget(group);
     list->setMaximumHeight(110);
     auto fill = [list] {

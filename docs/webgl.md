@@ -46,6 +46,24 @@ page (WebGL 1/2)
 - **EGL.** The workstation launcher sets up the private Mesa libraries.
   QEMU can use llvmpipe. If either process cannot open an EGL display,
   `getContext()` returns null.
+- **Back/forward cache (#641).** A page whose WebGL, WebGPU and
+  accelerated 2D canvases hold more than 128 MB of GPU memory is not kept
+  in the back/forward cache when the user leaves it: Back loads it again
+  instead of keeping a map or a 3D scene's buffers alive while the user is
+  elsewhere. `canCachePage` (`BackForwardCache.cpp`, `USE(SUMMIT)`, every
+  port) adds up `CanvasRenderingContext::memoryCost()` of the page's
+  contexts on the main thread (WebGL's includes the drawing buffer and
+  ANGLE's own count of textures and buffers; workers' offscreen canvases are
+  not counted) and refuses the page above the limit, logging "Summit
+  back/forward cache: not keeping a page whose canvases hold N MB of GPU
+  memory" (the MCP server's `logs`) and the diagnostic key `gpuMemory`.
+  `SUMMIT_BFCACHE_GPU_LIMIT_MB` (in the web process's environment) changes
+  the limit; 0 turns the rule off. In a QEMU VM (llvmpipe, so the "GPU"
+  memory is the GPU process's RAM; VM numbers) a page with 200 MB of
+  textures kept the GPU process at 332 MiB after the user went to another
+  page; with the rule it fell to 97 MiB (its size with no WebGL page) and
+  Back loaded the page again. A page with 40 MB of textures stayed cached
+  (Back showed it at once, `pageshow` with `persisted`).
 
 ## Checking it
 

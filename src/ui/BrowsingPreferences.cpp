@@ -92,6 +92,8 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
         aids.unloadWhenMemoryIsLow);
     fDownloadOrigin = aid("download-origin", "Record where downloaded files came from (Tracker shows it; Summit asks before opening risky ones)",
         "record_download_origin", aids.recordDownloadOrigin);
+    fShiftContextMenu = aid("shift-context-menu", "Shift+right-click shows Summit's menu, even where a page replaces it",
+        "shift_context_menu", aids.shiftContextMenu);
     auto* choices = new BPopUpMenu("autoplay");
     for (const auto& [value, label] : std::initializer_list<std::pair<const char*, const char*>> {
             {"allow", "Allow audio and video"}, {"block-audio", "Block audio (video without sound plays)"},
@@ -177,6 +179,12 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
             .Add(Hint("memory-hint", "An unloaded tab keeps its place and loads again when you select it."))
         .End()
         .AddStrut(6)
+        .Add(Title("context-menu-title", "Context Menu"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(fShiftContextMenu)
+            .Add(Hint("context-menu-hint", "The page does not see that click. Force Paste in a text field's menu pastes where a page blocks pasting."))
+        .End()
+        .AddStrut(6)
         .Add(Title("downloads-title", "Downloads"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fDownloadOrigin)
@@ -214,7 +222,8 @@ void BrowsingPreferences::ShowState(const BMessage& state)
     bool value = false;
     for (auto [name, box] : { std::pair { "caret_browsing", fCaretBrowsing }, std::pair { "reduce_motion", fReduceMotion },
             std::pair { "increase_contrast", fIncreaseContrast }, std::pair { "unload_when_memory_is_low", fUnload },
-            std::pair { "override_colors", fOverrideColors }, std::pair { "record_download_origin", fDownloadOrigin } })
+            std::pair { "override_colors", fOverrideColors }, std::pair { "record_download_origin", fDownloadOrigin },
+            std::pair { "shift_context_menu", fShiftContextMenu } })
         if (state.FindBool(name, &value) == B_OK) box->SetValue(value ? B_CONTROL_ON : B_CONTROL_OFF);
     int32 size = 0;
     if (state.FindInt32("minimum_font_size", &size) == B_OK)
@@ -229,7 +238,7 @@ void BrowsingPreferences::AttachedToWindow()
     for (BView* view : { static_cast<BView*>(fSpelling), static_cast<BView*>(fSavePasswords),
             static_cast<BView*>(fShow), static_cast<BView*>(fRemove), static_cast<BView*>(fCaretBrowsing),
             static_cast<BView*>(fReduceMotion), static_cast<BView*>(fIncreaseContrast), static_cast<BView*>(fOverrideColors),
-            static_cast<BView*>(fUnload), static_cast<BView*>(fDownloadOrigin) })
+            static_cast<BView*>(fUnload), static_cast<BView*>(fDownloadOrigin), static_cast<BView*>(fShiftContextMenu) })
         if (auto* control = dynamic_cast<BControl*>(view)) control->SetTarget(this);
     for (const char* name : { "import-passwords", "export-passwords", "primary-password", "check-passwords" })
         if (auto* button = dynamic_cast<BButton*>(FindView(name))) button->SetTarget(this);

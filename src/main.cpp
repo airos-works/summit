@@ -1274,6 +1274,8 @@ public:
                 { "increase_contrast", &summit::Profile::increaseContrast }, { "unload_when_memory_is_low", &summit::Profile::unloadWhenMemoryIsLow },
                 { "override_colors", &summit::Profile::overrideColors },
                 { "record_download_origin", &summit::Profile::recordDownloadOrigin },
+                // Shift+right-click shows Summit's menu (#638).
+                { "shift_context_menu", &summit::Profile::shiftContextMenu },
                 { "background_notifications", &summit::Profile::backgroundNotifications },
                 // Preferences › Privacy: the start page's privacy statistics (#342).
                 { "show_privacy_stats", &summit::Profile::showPrivacyStats },
@@ -4124,7 +4126,8 @@ private:
         state.spellingLanguage = fShared->Read([](const summit::Profile& profile) { return profile.spellingLanguage; });
         state.aids = fShared->Read([](const summit::Profile& profile) {
             return summit::BrowsingAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast,
-                profile.minimumFontSize, profile.unloadWhenMemoryIsLow, profile.overrideColors, profile.recordDownloadOrigin };
+                profile.minimumFontSize, profile.unloadWhenMemoryIsLow, profile.overrideColors, profile.recordDownloadOrigin,
+                profile.shiftContextMenu };
         });
         state.dictionaries = summit::SpellingDictionaries(SpellingDirectories());
         fShared->Read([&](const summit::Profile& profile) {
@@ -4220,6 +4223,7 @@ private:
             state.AddBool("unload_when_memory_is_low", profile.unloadWhenMemoryIsLow);
             state.AddBool("override_colors", profile.overrideColors);
             state.AddBool("record_download_origin", profile.recordDownloadOrigin);
+            state.AddBool("shift_context_menu", profile.shiftContextMenu);
             AddSitePermissions(state, profile);
             state.AddBool("prevent_cross_site_tracking", profile.preventCrossSiteTracking);
             state.AddString("extension_privacy_controls", summit::ExtensionPrivacyControlSummary(profile).c_str());

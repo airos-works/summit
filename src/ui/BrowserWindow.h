@@ -287,6 +287,10 @@ private:
         BView* followerHandlerView = nullptr;
         // A restored background tab loads this when it is first selected.
         std::string deferredURL;
+        // Its back/forward list as the engine last gave it (#627), or as
+        // saved for a tab that has not loaded since (restored, unloaded):
+        // what the session and Reopen Closed Tab keep.
+        std::string sessionState;
         // system_time() when the tab was last selected, for choosing which to unload.
         bigtime_t lastSelected = 0;
         // How the window started the tab's next navigation, as a Firefox visit
@@ -824,6 +828,10 @@ private:
     // the tab is selected (tabs.discard, Unload Tab). The reason it cannot,
     // or empty.
     std::string DiscardTab(int64 id);
+    // #627: reads a loaded tab's back/forward list into its sessionState;
+    // loads a deferred tab, from its saved list when it has one.
+    void UpdateSessionState(Tab&);
+    void LoadDeferredTab(Tab&);
     // The engine context for a tab of container (0: the window's own); null
     // when that container is gone.
     std::shared_ptr<BWebKitContext> ContainerContext(uint32 container) const;
@@ -1301,6 +1309,8 @@ private:
     // the tabs.saveAsPDF() waiting for its file (its command, and whether
     // the file was chosen).
     std::string fTitlePreface, fWindowSessionValues, fReportedWindowState;
+    // The back/forward list the next CreateTab restores (session, reopen).
+    std::string fRestoringState;
     bool fOpenDiscarded = false;
     bool fWindowAttention = false;
     std::string fDiscardedTitle;
@@ -1340,6 +1350,8 @@ public:
         // The fonts and sizes extensions chose (fontSettings, #394;
         // ExtensionNamespaces::FontSettingsKey), empty when none did.
         std::string extensionFonts;
+        // Shift+right-click shows Summit's menu (#638).
+        bool shiftContextMenu = true;
         bool operator==(const AccessibilityAids&) const = default;
     };
 private:

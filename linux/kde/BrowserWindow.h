@@ -288,6 +288,8 @@ private:
     QAction* commandAction(std::string_view id) const;
     void runCommand(const std::string& id, const std::string& typed);
     void find(bool forward, bool again);
+    // Force Paste (#638): the clipboard's text into the page's field as typing.
+    void forcePaste();
     void showFindBar(bool show);
     void openInNewWindow(const QString& url);
     // Extensions (BrowserWindowExtensions.cpp).

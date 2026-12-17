@@ -6,6 +6,8 @@
 #include "Address.h"
 #include "Zoom.h"
 #include "PrivacyStats.h"
+#include "DevToolsFormat.h"
+#include "Favicon.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
@@ -166,6 +168,34 @@ static json Encode(const std::vector<PageRecord>& pages)
     json result = json::array();
     for (const auto& page : pages) result.push_back(EncodePage(page));
     return result;
+}
+// Tabs (#627): each with its back/forward list ("sessionState", base64),
+// within kMaxTabSessionState a tab and budget for the profile file's tabs
+// together; a tab beyond either keeps its address only.
+static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
+{
+    json result = json::array();
+    for (const auto& tab : tabs) {
+        auto item = EncodePage(tab);
+        const auto& state = tab.sessionState;
+        if (!state.empty() && state.size() <= kMaxTabSessionState && state.size() <= budget && !SyncAuthorizationURL(tab.url)) {
+            item["sessionState"] = Base64(state);
+            budget -= state.size();
+        }
+        result.push_back(std::move(item));
+    }
+    return result;
+}
+static void DecodeTabStates(const json& value, std::vector<PageRecord>& tabs)
+{
+    for (size_t i = 0; i < tabs.size() && i < value.size(); ++i) {
+        auto state = value[i].find("sessionState");
+        if (state == value[i].end() || !state->is_string() || state->get_ref<const std::string&>().size() > kMaxTabSessionState / 3 * 4 + 4)
+            continue;
+        std::string decoded;
+        if (devtools::DecodeBase64(state->get_ref<const std::string&>(), decoded) && decoded.size() <= kMaxTabSessionState)
+            tabs[i].sessionState = std::move(decoded);
+    }
 }
 static std::vector<PageRecord> Decode(const json& value, size_t limit)
 {
@@ -342,6 +372,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 session.id = item.at("id").get<uint64_t>();
                 session.time = item.at("time").get<int64_t>();
                 session.tabs = Decode(item.at("tabs"), 512);
+                DecodeTabStates(item.at("tabs"), session.tabs);
                 session.index = item.at("index").get<size_t>();
                 session.window = item.at("window").get<bool>();
                 if (session.id <= previous || session.id > lastSavedID || !usedIDs.insert(session.id).second || session.tabs.empty()
@@ -371,6 +402,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             for (const auto& item : *windows) {
                 WindowSession window;
                 window.tabs = Decode(item.at("tabs"), 512);
+                DecodeTabStates(item.at("tabs"), window.tabs);
                 window.selected = item.at("selected").get<size_t>();
                 if (window.selected >= window.tabs.size()) window.selected = 0;
                 if (auto pinned = item.find("pinned"); pinned != item.end() && pinned->is_number_unsigned())
@@ -526,6 +558,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 std::pair { "increaseContrast", &profile.increaseContrast }, std::pair { "unloadWhenMemoryIsLow", &profile.unloadWhenMemoryIsLow },
                 std::pair { "overrideColors", &profile.overrideColors },
                 std::pair { "recordDownloadOrigin", &profile.recordDownloadOrigin },
+                std::pair { "shiftContextMenu", &profile.shiftContextMenu },
                 std::pair { "backgroundNotifications", &profile.backgroundNotifications } })
             if (auto value = j.find(name); value != j.end() && value->is_boolean()) *field = value->get<bool>();
         if (auto size = j.find("minimumFontSize"); size != j.end() && size->is_number_integer())
@@ -1358,9 +1391,11 @@ std::string Profile::Serialize() const
 {
     std::string data;
     {
+        // Open windows' tabs first, then closed tabs and windows, newest first.
+        size_t stateBudget = kMaxSessionStateTotal;
         json sessions = json::array();
         for (const auto& window : windows) {
-            json item = {{"tabs", Encode(window.tabs)}, {"selected", window.selected}};
+            json item = {{"tabs", EncodeTabs(window.tabs, stateBudget)}, {"selected", window.selected}};
             if (window.pinned) item["pinned"] = window.pinned;
             for (size_t i = 0; i < std::min(window.pinned, window.pinTargets.size()); ++i)
                 item["pinTargets"].push_back(SyncAuthorizationURL(window.pinTargets[i]) ? "" : WebActionURL(window.pinTargets[i]));
@@ -1392,8 +1427,11 @@ std::string Profile::Serialize() const
             sessions.push_back(std::move(item));
         }
         json closed = json::array();
-        for (const auto& session : closedSessions) {
-            auto tabs = Encode(session.tabs);
+        std::vector<json> closedTabs(closedSessions.size());
+        for (size_t i = closedSessions.size(); i-- > 0;) closedTabs[i] = EncodeTabs(closedSessions[i].tabs, stateBudget);
+        for (size_t c = 0; c < closedSessions.size(); ++c) {
+            const auto& session = closedSessions[c];
+            auto tabs = std::move(closedTabs[c]);
             if (session.window) {
                 for (size_t i = 0; i < session.tabs.size(); ++i)
                     if (auto id = session.tabs[i].closedWindowTabID) tabs[i]["closedWindowTabID"] = id;
@@ -1426,7 +1464,7 @@ std::string Profile::Serialize() const
             {"verticalTabsCollapsed", verticalTabsCollapsed}, {"verticalTabsWidth", verticalTabsWidth}, {"showVpnButton", showVpnButton},
             {"translation", TranslationToJSON(translation)}, {"sinceLastVisit", SinceLastVisitToJSON(sinceLastVisit)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
-            {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
+            {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"shiftContextMenu", shiftContextMenu}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"recentTabOrder", recentTabOrder},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
@@ -1738,6 +1776,9 @@ size_t Profile::ForgetClosedPages(const std::function<bool(const PageRecord&, in
     size_t removed = 0;
     std::erase_if(closedSessions, [&](ClosedSession& session) {
         removed += std::erase_if(session.tabs, [&](const PageRecord& tab) { return matches(tab, session.time); });
+        // A kept tab's back/forward list (#627) can hold the forgotten
+        // pages too: it goes, the tab reopens at its address alone.
+        for (auto& tab : session.tabs) tab.sessionState.clear();
         return session.tabs.empty();
     });
     return removed;

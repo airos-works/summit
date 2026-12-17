@@ -176,6 +176,47 @@ fixture, and pasting back into the page preserves the PNG. Additional
 32×79, 129×15, 64×64, 1×17 and 301×259 canvases retained their dimensions
 and last pixel with both translator versions.
 
+## Force Paste and Shift+right-click (#638)
+
+Some pages cancel the `paste` event in password or confirmation fields, or
+replace the context menu with their own (or with nothing).
+
+- **Shift+right-click** shows Summit's own context menu wherever the page
+  replaces it, as in Firefox. The page does not get that `contextmenu` event,
+  so it can neither cancel the menu nor show its own. A right click without
+  Shift still goes to the page. Preferences › Browsing › Context Menu
+  ("Shift+right-click shows Summit's menu, even where a page replaces it",
+  the profile's `shiftContextMenu`, on by default); on Linux the same switch
+  is in Preferences beside AutoFill.
+- **Force Paste**, in an editable field's context menu and in the Edit menu
+  (air/OS and KDE; GNOME has no Edit menu, only the field's menu), types the
+  clipboard's plain text into the focused field: the page sees
+  `beforeinput` and `input` (`insertText`) as for typing, but no `paste`
+  event, so it cannot refuse it. Only plain text, never the clipboard's HTML
+  or images; Windows line ends become `\n`.
+
+How: `EventHandler::sendContextMenuEvent` (`USE(SUMMIT)`), when Shift is
+down and the page setting `ShiftClickContextMenuSummit` is on
+(`UnifiedWebPreferences.yaml`, embedder setting; on by default), builds the
+`contextmenu` event for the clicked node without dispatching it and hands it
+to `ContextMenuController::handleContextMenuEvent`, which builds the menu the
+port shows as for any right click. air/OS sets it with `SetPageSettings`'s
+`shiftContextMenu`; Linux sets the WPE feature of that name
+(`webkit_settings_set_feature_enabled`). Force Paste: air/OS's
+`BWebKitView::ExecuteEditCommand(B_WEBKIT_FORCE_PASTE)` reads
+`text/plain` from `be_clipboard` in the browser (the web process has no
+clipboard, #453) and `WebView` runs `executeEditCommand("InsertText", text)`;
+Linux reads the GTK or Qt clipboard and calls
+`webkit_web_view_execute_editing_command_with_argument(view, "InsertText",
+text)` (`Browser::forcePaste`).
+
+Checked on 17 December 2026 in a QEMU air/OS VM on a page that cancels
+`contextmenu` and `paste`: a right click showed the page's own menu;
+Shift+right-click showed Summit's field menu and the page got no event;
+Paste was refused by the page; Force Paste (from the field menu and from the
+Edit menu) put the text in with `beforeinput`/`input` (`insertText`) and no
+`paste` event; with the preference off Shift+right-click went to the page.
+
 ## Native page drags (#90)
 
 The Haiku drag client now starts a native drag for HTML draggable elements,
