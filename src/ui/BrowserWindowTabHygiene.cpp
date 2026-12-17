@@ -17,6 +17,7 @@
 #include "core/Address.h"
 #include <Button.h>
 #include <LayoutBuilder.h>
+#include <LayoutItem.h>
 #include <MenuItem.h>
 #include <MessageRunner.h>
 #include <StringView.h>
@@ -60,7 +61,8 @@ public:
                 .Add(new BButton("cancel", "Cancel", new BMessage(B_QUIT_REQUESTED)))
                 .Add(done)
             .End();
-        fURL->SetExplicitMinSize(BSize(320, B_SIZE_UNSET));
+        // Room for an address: the fields' own layout items.
+        for (auto* field : { fTitle, fURL }) field->CreateTextViewLayoutItem()->SetExplicitMinSize(BSize(be_plain_font->StringWidth("m") * 30, B_SIZE_UNSET));
         SetDefaultButton(done);
         fTitle->MakeFocus();
         fTitle->TextView()->SelectAll();
