@@ -25,7 +25,8 @@ permissions:
   contents: read
 jobs:
   scan:
-    runs-on: [self-hosted, airos-summit]
+    # A second of Python: not worth a self-hosted runner the builds need.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
