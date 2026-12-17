@@ -138065,6 +138065,23 @@ index d13b9ad6269b74cad0a168c60839fc9a3fd1db7a..d0d66e5c0e6a68edd2ecddbd0c02afb6
  };
  
  } // namespace WebCore
+diff --git a/Source/WebCore/rendering/StyledMarkedText.cpp b/Source/WebCore/rendering/StyledMarkedText.cpp
+index d81b4c80c30b7330e685119b4e3afdb718903a0b..60d8c3e73f8c3c73ae09dc3f3d57c473cdb1da92 100644
+--- a/Source/WebCore/rendering/StyledMarkedText.cpp
++++ b/Source/WebCore/rendering/StyledMarkedText.cpp
+@@ -173,6 +173,12 @@ static StyledMarkedText resolveStyleForMarkedText(const MarkedText& markedText,
+         style.textStyles.fillColor = renderer.theme().systemColor(CSSValueID::AppleSystemLabel, systemAppearanceOptions);
+ #endif
+         style.backgroundColor = renderer.theme().textSearchHighlightColor(systemAppearanceOptions);
++#if USE(SUMMIT)
++        // The selected match (find in page) stands out from the others as in Chrome and Firefox: Summit has no
++        // find indicator (Cocoa's bouncing highlight), and the selection over it is the unfocused page's pale one.
++        if (markedText.type == MarkedText::Type::ActiveTextMatch)
++            style.backgroundColor = SRGBA<uint8_t> { 255, 150, 50 };
++#endif
+         break;
+     }
+     }
 diff --git a/Source/WebCore/rendering/adwaita/RenderThemeAdwaita.cpp b/Source/WebCore/rendering/adwaita/RenderThemeAdwaita.cpp
 index b90c0526d42f76e8eb17036268d4bf98dc1c9eb8..28c0d855c3ee5eb5fd1f3c771702f56d4ab729d5 100644
 --- a/Source/WebCore/rendering/adwaita/RenderThemeAdwaita.cpp
@@ -176155,6 +176172,72 @@ index cfd60b91989f00d7f8d306a58465b4711e286efd..13f3d2496b797c98e038f665f7d36008
 +    g_return_if_fail(WEBKIT_IS_AUTOMATION_SESSION(session));
 +    session->priv->summitSwitchHandler = handler;
 +    session->priv->summitSwitchData = userData;
++}
++#endif
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp b/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp
+index 458c62c9b2c30c7d138650dcef847ac192b768dc..6226b437f639c990fec55d6a0e4bbf66a635d972 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp
+@@ -25,6 +25,7 @@
+ #include "WebKitEnumTypes.h"
+ #include "WebKitWebViewPrivate.h"
+ #include <glib/gi18n-lib.h>
++#include <limits>
+ #include <wtf/glib/GRefPtr.h>
+ #include <wtf/glib/WTFGType.h>
+ #include <wtf/text/CString.h>
+@@ -77,6 +78,11 @@ struct _WebKitFindControllerPrivate {
+     OptionSet<WebKit::FindOptions> findOptions;
+     unsigned maxMatchCount;
+     WebKitWebView* webView;
++#if USE(SUMMIT)
++    // The selected match's position among the matches, from 0, as the last found-text left it, or -1
++    // (webkit_summit_find_controller_get_match_index).
++    int32_t summitMatchIndex { -1 };
++#endif
+ };
+ 
+ static std::array<unsigned, LAST_SIGNAL> signals;
+@@ -126,13 +132,23 @@ private:
+         g_signal_emit(m_findController, signals[COUNTED_MATCHES], 0, matchCount);
+     }
+ 
+-    void didFindString(WebPageProxy*, const String&, const Vector<IntRect>&, uint32_t matchCount, int32_t, bool /*didWrapAround*/) override
++    void didFindString(WebPageProxy*, const String&, const Vector<IntRect>&, uint32_t matchCount, int32_t matchIndex, bool /*didWrapAround*/) override
+     {
++#if USE(SUMMIT)
++        // More matches than counted (kWKMoreThanMaximumMatchCount): their positions are not known.
++        m_findController->priv->summitMatchIndex = matchIndex >= 0 && matchCount != std::numeric_limits<uint32_t>::max()
++            && static_cast<uint32_t>(matchIndex) < matchCount ? matchIndex : -1;
++#else
++        UNUSED_PARAM(matchIndex);
++#endif
+         g_signal_emit(m_findController, signals[FOUND_TEXT], 0, matchCount);
+     }
+ 
+     void didFailToFindString(WebPageProxy*, const String&) override
+     {
++#if USE(SUMMIT)
++        m_findController->priv->summitMatchIndex = -1;
++#endif
+         g_signal_emit(m_findController, signals[FAILED_TO_FIND_TEXT], 0);
+     }
+ 
+@@ -518,3 +534,16 @@ void webkit_find_controller_search_finish(WebKitFindController* findController)
+ 
+     getPage(findController).hideFindUI();
+ }
++
++#if USE(SUMMIT)
++// Summit's find bar ("3 of 12"): the selected match's position among the matches of the search, from 0, as the
++// last WebKitFindController::found-text left it; -1 when nothing is selected, the page has more matches than were
++// counted, or the search failed. Read it in the found-text handler.
++extern "C" WEBKIT_API gint webkit_summit_find_controller_get_match_index(WebKitFindController*);
++
++gint webkit_summit_find_controller_get_match_index(WebKitFindController* findController)
++{
++    g_return_val_if_fail(WEBKIT_IS_FIND_CONTROLLER(findController), -1);
++    return findController->priv->summitMatchIndex;
 +}
 +#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
@@ -311154,6 +311237,70 @@ index 8ea831d5011609ea07acc9175dbfe2c486d23696..945d7b9fe39b8b9cdee9ec1b7facbd78
  #endif
      const std::unique_ptr<WebCore::WheelEventDeltaFilter> m_recentWheelEventDeltaFilter;
  #if ENABLE(IOS_TOUCH_EVENTS)
+diff --git a/Source/WebKit/WebProcess/WebPage/FindController.cpp b/Source/WebKit/WebProcess/WebPage/FindController.cpp
+index dbc8163817b3cec43c1f6378b2aaf95519fd93ec..8c548bb02a70f90ff859f02ceaeaa5f306d999a6 100644
+--- a/Source/WebKit/WebProcess/WebPage/FindController.cpp
++++ b/Source/WebKit/WebProcess/WebPage/FindController.cpp
+@@ -355,6 +355,15 @@ void FindController::updateFindUIAfterIncrementalFind(bool found, const String&
+         matchCount = static_cast<unsigned>(kWKMoreThanMaximumMatchCount);
+ 
+     updateMatchIndex(matchCount, options);
++#if USE(SUMMIT)
++    // The index counted up and down from the last step went wrong where the selection has no bounds (a button's
++    // visually hidden label): the found match is looked up among the page's matches instead, while they are not too
++    // many to count. Captions (cueMatchCount) keep the counted index.
++    if (options.contains(FindOptions::DetermineMatchIndex) && !cueMatchCount && matchCount <= maxMatchCount) {
++        if (auto index = indexOfSelectedMatchInPage(string, options))
++            m_foundStringMatchIndex = *index;
++    }
++#endif
+ 
+     if (auto range = protect(webPage->corePage())->selection().firstRange())
+         matchRects = RenderObject::absoluteTextRects(*range);
+@@ -535,6 +544,29 @@ std::optional<int32_t> FindController::indexOfSelectedMatchInFrame(const String&
+     return std::nullopt;
+ }
+ 
++#if USE(SUMMIT)
++// The selected match's position among all the matches of the page, in the order of its frames, as the count.
++std::optional<uint32_t> FindController::indexOfSelectedMatchInPage(const String& string, OptionSet<FindOptions> options)
++{
++    RefPtr webPage { m_webPage };
++    RefPtr selectedFrame = frameWithSelection(protect(webPage->corePage()).get());
++    if (!selectedFrame)
++        return std::nullopt;
++    auto selectedRange = selectedFrame->selection().selection().range();
++    if (!selectedRange)
++        return std::nullopt;
++
++    auto result = protect(webPage->corePage())->findTextMatches(string, core(options), 0, false);
++    uint32_t index = 0;
++    for (auto& range : borrow(result.ranges)) {
++        if (range.start.document().frame() == selectedFrame.get() && range.start == selectedRange->start && range.end == selectedRange->end)
++            return index;
++        ++index;
++    }
++    return std::nullopt;
++}
++#endif
++
+ void FindController::selectLastFoundRange(const String& string, OptionSet<FindOptions> options, unsigned maxMatchCount, CompletionHandler<void(std::optional<FrameIdentifier>, Vector<IntRect>&&, int32_t, bool)>&& completionHandler)
+ {
+     findString(string, options, maxMatchCount, ShouldReuseLastFoundRange::Yes, [weakPage = m_webPage, string, options, completionHandler = WTF::move(completionHandler)](std::optional<FrameIdentifier> frameID, Vector<IntRect>&& matchRects, uint32_t, int32_t matchIndex, bool didWrap) mutable {
+diff --git a/Source/WebKit/WebProcess/WebPage/FindController.h b/Source/WebKit/WebProcess/WebPage/FindController.h
+index 5bbd51319a9d616472fad1c4c68d3753b116046f..337dff2ce126382b6b2966500d19b592dcfda161 100644
+--- a/Source/WebKit/WebProcess/WebPage/FindController.h
++++ b/Source/WebKit/WebProcess/WebPage/FindController.h
+@@ -121,6 +121,9 @@ private:
+ 
+     RefPtr<WebCore::LocalFrame> frameWithSelection(WebCore::Page*);
+     std::optional<int32_t> indexOfSelectedMatchInFrame(const String&, OptionSet<FindOptions>);
++#if USE(SUMMIT)
++    std::optional<uint32_t> indexOfSelectedMatchInPage(const String&, OptionSet<FindOptions>);
++#endif
+ 
+     std::optional<WebCore::FrameIdentifier> applyFindMatch(const FindMatch&, OptionSet<FindOptions>);
+ 
 diff --git a/Source/WebKit/WebProcess/WebPage/WebCookieCache.cpp b/Source/WebKit/WebProcess/WebPage/WebCookieCache.cpp
 index 905e124de26a643fc0d0b138248ee459a0a5cb1d..f7e864a33a91c2914c60682566e7574aaf76b675 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebCookieCache.cpp
