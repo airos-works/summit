@@ -225,7 +225,17 @@ Address ResolveAddress(std::string_view input, const std::function<bool(std::str
     std::string bareHost(host.substr(0, host.find(':')));
     std::transform(bareHost.begin(), bareHost.end(), bareHost.begin(), [](unsigned char c) { return std::tolower(c); });
     const bool onion = bareHost.size() > 6 && bareHost.ends_with(".onion");
-    if (!whitespace && (local || domain)) return {(local || onion ? "http://" : "https://") + text, {}, false};
+    // As Chrome, an address on the local network is not https first: an IP address or a name no public registry
+    // gives out (a router, a NAS, a development server), which mostly have no https and no other way in (there is no
+    // http fallback after a typed https address fails).
+    const bool ipv4 = !bareHost.empty() && std::count(bareHost.begin(), bareHost.end(), '.') == 3
+        && std::all_of(bareHost.begin(), bareHost.end(), [](unsigned char c) { return std::isdigit(c) || c == '.'; });
+    bool privateName = false;
+    for (std::string_view suffix : {".local", ".lan", ".internal", ".home.arpa", ".localdomain", ".home", ".corp",
+             ".intranet", ".private", ".test", ".localhost"})
+        privateName = privateName || (bareHost.size() > suffix.size() && bareHost.ends_with(suffix));
+    if (!whitespace && (local || domain))
+        return {(local || onion || ipv4 || privateName ? "http://" : "https://") + text, {}, false};
     return {SearchURL(text), {}, true, text};
 }
 

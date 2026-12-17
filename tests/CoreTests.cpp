@@ -259,6 +259,13 @@ int main()
     CHECK(ResolveExternalAddress("a\x01b").url.empty());
     CHECK(ResolveAddress("[::1]:8000/test").url == "http://[::1]:8000/test");
     CHECK(ResolveAddress("example.com:8443/a").url == "https://example.com:8443/a");
+    // Local network addresses are not https first (no fallback after a failed typed https address).
+    CHECK(ResolveAddress("10.0.2.2:8790/links.html").url == "http://10.0.2.2:8790/links.html");
+    CHECK(ResolveAddress("192.168.1.1").url == "http://192.168.1.1");
+    CHECK(ResolveAddress("nas.local:5000").url == "http://nas.local:5000");
+    CHECK(ResolveAddress("printer.home.arpa/status").url == "http://printer.home.arpa/status");
+    CHECK(ResolveAddress("1.2.3.4.example.com").url == "https://1.2.3.4.example.com");
+    CHECK(ResolveAddress("local.com").url == "https://local.com");
     CHECK(ResolveAddress("HTTPS://example.com/a").url == "https://example.com/a");
     CHECK(ResolveAddress("http://10.0.2.2:8765/").url == "http://10.0.2.2:8765/");
     CHECK(ResolveAddress("about:blank").url == "about:blank");
