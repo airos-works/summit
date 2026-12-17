@@ -374,6 +374,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         }
         browser.connectionInfo?.let { ConnectionSheet(browser, it) }
         browser.contextMenu?.let { PageContextMenu(browser, it) }
+        browser.formPicker?.let { FormPickerDialog(browser, it) }
         ExtensionApprovalDialog(browser.extensions)
         ExtensionRemovalDialog(browser.extensions)
         ExtensionPopupSheet(browser.extensions)

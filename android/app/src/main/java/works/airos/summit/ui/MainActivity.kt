@@ -79,8 +79,14 @@ class MainActivity : ComponentActivity() {
     // A tap on the page (not a scroll) acts on its site: not a bounce tracker (#529).
     if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
       val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
-      if (kotlin.math.abs(event.rawX - tapStartX) < slop && kotlin.math.abs(event.rawY - tapStartY) < slop)
+      if (kotlin.math.abs(event.rawX - tapStartX) < slop && kotlin.math.abs(event.rawY - tapStartY) < slop) {
         works.airos.summit.browser.Privacy.instanceOrNull()?.interacted(browser.visibleTab)
+        // A date, time or colour field there gets a picker (FormPickers); not after a long press, which is the menu's.
+        if (event.eventTime - event.downTime < android.view.ViewConfiguration.getLongPressTimeout()) {
+          val density = resources.displayMetrics.density
+          browser.pageTapped((event.x - gestureOriginX) / density, (event.y - gestureOriginY) / density)
+        }
+      }
     }
     if (event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
       touchToPage = null

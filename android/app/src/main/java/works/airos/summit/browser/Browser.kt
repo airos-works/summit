@@ -327,6 +327,23 @@ class Browser private constructor(private val appContext: Context) {
     }
   }
 
+  /** A date, time or colour field tapped on the shown page, whose picker BrowserScreen shows (FormPickers). */
+  var formPicker by mutableStateOf<FormPicker?>(null)
+
+  /** A tap on the page (MainActivity), at a point in the page view's logical pixels: a picker for a field there. */
+  fun pageTapped(x: Float, y: Float) {
+    val tab = selected ?: return
+    val page = tab.page ?: return
+    FormPickers.find(tab, page, x, y) { if (selected === tab && tab.page === page) formPicker = it }
+  }
+
+  /** The picker's answer: the value for its field, or null to leave the field as it was. */
+  fun finishFormPicker(value: String?) {
+    val picker = formPicker ?: return
+    formPicker = null
+    if (value != null && value != picker.value) FormPickers.set(picker, value)
+  }
+
   /** Brings the page's focused text field into view if the keyboard covers it (BrowserScreen, when it is up). */
   fun revealFocusedField() {
     val v = view ?: return
