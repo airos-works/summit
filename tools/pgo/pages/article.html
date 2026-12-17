@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Article</title>
+<link rel="stylesheet" href="pgo.css">
+<script src="pgo.js"></script>
+<header class="top"><strong>The Daily Profile</strong><a href="#s1">Top</a><a href="index.html">Start</a></header>
+<main>
+<!--pgo:article-->
+</main>
+<script>
+PGO.run(async () => {
+    const root = document.documentElement;
+    await PGO.scroll(null, 90);
+    // Select across paragraphs, as a reader copying a passage does.
+    const paragraphs = document.querySelectorAll("article p");
+    for (let i = 0; i < 20; i++) {
+        const range = document.createRange();
+        range.setStart(paragraphs[i * 7].firstChild, 0);
+        range.setEnd(paragraphs[i * 7 + 3].lastChild, 1);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        getSelection().toString();
+        getSelection().modify("extend", "forward", "word");
+        await PGO.frame();
+    }
+    getSelection().removeAllRanges();
+    // Links within the page, and back.
+    for (const target of ["#s12", "#s30", "#s5"]) {
+        const changed = new Promise((resolve) => addEventListener("hashchange", resolve, { once: true }));
+        document.querySelector(`a[href="${target}"]`).click();
+        await changed;
+        await PGO.frames(2);
+    }
+    for (let i = 0; i < 3; i++) {
+        const changed = new Promise((resolve) => addEventListener("hashchange", resolve, { once: true }));
+        history.back();
+        await changed;
+    }
+    // Theme and text size: the whole document's style and layout again.
+    for (let i = 0; i < 6; i++) {
+        root.classList.toggle("dark");
+        root.style.fontSize = `${14 + i * 2}px`;
+        document.body.offsetHeight;
+        await PGO.frames(2);
+    }
+    root.style.fontSize = "";
+    root.classList.remove("dark");
+    await PGO.scroll(null, 40, -200);
+});
+</script>

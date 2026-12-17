@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Canvas</title>
+<link rel="stylesheet" href="pgo.css">
+<script src="pgo.js"></script>
+<header class="top"><strong>Chart</strong><span id="fps"></span></header>
+<main><canvas id="canvas" width="1000" height="640" style="width: 100%; max-width: 1000px"></canvas></main>
+<script>
+PGO.run(async () => {
+    const canvas = document.getElementById("canvas");
+    const context = canvas.getContext("2d");
+    const rand = PGO.random(11);
+    // A sprite drawn once to an offscreen canvas and stamped many times.
+    const sprite = new OffscreenCanvas(48, 48);
+    const spriteContext = sprite.getContext("2d");
+    const radial = spriteContext.createRadialGradient(24, 24, 2, 24, 24, 24);
+    radial.addColorStop(0, "#fff");
+    radial.addColorStop(1, "#36c0");
+    spriteContext.fillStyle = radial;
+    spriteContext.fillRect(0, 0, 48, 48);
+    const bitmap = await createImageBitmap(sprite);
+    const series = Array.from({ length: 6 }, () => Array.from({ length: 120 }, () => rand()));
+    const started = performance.now();
+    for (let frame = 0; frame < 150; frame++) {
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        const background = context.createLinearGradient(0, 0, 0, canvas.height);
+        background.addColorStop(0, `hsl(${(frame * 2) % 360} 40% 96%)`);
+        background.addColorStop(1, "#dde4ef");
+        context.fillStyle = background;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        // Line series with Bézier curves and a filled area.
+        series.forEach((values, s) => {
+            values.push(values.shift() * .5 + rand() * .5);
+            context.beginPath();
+            context.moveTo(40, 600 - values[0] * 500);
+            for (let i = 1; i < values.length; i++) {
+                const x = 40 + i * 7.6, y = 600 - values[i] * 500;
+                context.bezierCurveTo(x - 4, 600 - values[i - 1] * 500, x - 3, y, x, y);
+            }
+            context.strokeStyle = `hsl(${s * 60} 70% 45%)`;
+            context.lineWidth = 1 + s % 3;
+            context.setLineDash(s % 2 ? [6, 4] : []);
+            context.stroke();
+            if (s == 0) {
+                context.lineTo(40 + 119 * 7.6, 600);
+                context.lineTo(40, 600);
+                context.globalAlpha = .2;
+                context.fill();
+                context.globalAlpha = 1;
+            }
+        });
+        // Rotated labels, arcs, shadows and a clipped region.
+        context.save();
+        context.font = `${12 + frame % 6}px system-ui, sans-serif`;
+        for (let i = 0; i < 24; i++) {
+            context.setTransform(1, 0, 0, 1, 40 + i * 38, 620);
+            context.rotate(-0.6);
+            context.fillStyle = "#334";
+            context.fillText(`Label ${i}: ${(series[0][i] * 100).toFixed(1)}%`, 0, 0);
+        }
+        context.restore();
+        context.save();
+        context.shadowColor = "#0004";
+        context.shadowBlur = 8;
+        for (let i = 0; i < 12; i++) {
+            context.beginPath();
+            context.arc(860, 140, 100 - i * 6, (frame + i) / 20, (frame + i) / 20 + 1.2 + i / 10);
+            context.strokeStyle = `hsl(${i * 30} 60% 50%)`;
+            context.lineWidth = 5;
+            context.stroke();
+        }
+        context.restore();
+        context.save();
+        context.beginPath();
+        context.rect(700, 300, 260, 220);
+        context.clip();
+        for (let i = 0; i < 60; i++)
+            context.drawImage(bitmap, 680 + ((i * 37 + frame * 3) % 300), 280 + ((i * 53 + frame * 2) % 260));
+        context.restore();
+        if (frame % 15 == 0) {
+            const pixels = context.getImageData(100, 100, 200, 150);
+            for (let i = 0; i < pixels.data.length; i += 4)
+                pixels.data[i] = 255 - pixels.data[i];
+            context.putImageData(pixels, 100, 100);
+        }
+        await PGO.frame();
+    }
+    document.getElementById("fps").textContent = `${(150000 / (performance.now() - started)).toFixed(1)} fps`;
+    canvas.toDataURL("image/png").length;
+    await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+    await PGO.scroll(null, 20);
+});
+</script>

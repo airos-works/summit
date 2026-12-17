@@ -1,0 +1,43 @@
+{
+  "about": "Summit's shared profile-training workload (docs/pgo.md, #612). serve.py serves the start URLs; a driver opens one segment per fresh browser so each capture can be weighted (tools/pgo/merge.py). runs: how often the segment repeats in its capture; weight: its weight in the merge (llvm-profdata -weighted-input, gcov-tool merge -w).",
+  "segments": {
+    "speedometer": {"start": "/speedometer/index.html?startAutomatically=true", "runs": 3, "weight": 6, "timeout": 5400},
+    "jetstream": {"start": "/jetstream/index.html?startAutomatically=true", "runs": 1, "weight": 1, "timeout": 5400},
+    "motionmark": {"start": "/motionmark/MotionMark/index.html", "runs": 1, "weight": 1, "timeout": 3600},
+    "pages": {"start": "/pages/index.html", "runs": 2, "weight": 2, "timeout": 1800, "input": true},
+    "sites": {"weight": 1, "dwell": 15, "input": true, "urls": [
+      "https://en.wikipedia.org/wiki/Mount_Everest",
+      "https://news.ycombinator.com/",
+      "https://developer.mozilla.org/en-US/docs/Web/CSS/grid",
+      "https://github.com/WebKit/WebKit",
+      "https://www.theguardian.com/international",
+      "https://docs.python.org/3/library/asyncio.html"
+    ]},
+    "legacy-sites": {"weight": 1, "dwell": 15, "input": true, "about": "The 14 sites of the earlier recipe (Speedometer twice and these, one capture; tools/bench/pgo-haiku.py), kept to compare profiles", "urls": [
+      "https://en.wikipedia.org/wiki/Mount_Everest", "https://www.bbc.com/news", "https://github.com/WebKit/WebKit",
+      "https://www.reddit.com/r/haiku/", "https://news.ycombinator.com/", "https://developer.mozilla.org/en-US/docs/Web/CSS/grid",
+      "https://www.theguardian.com/international", "https://www.youtube.com/", "https://stackoverflow.com/questions",
+      "https://www.amazon.com/", "https://docs.python.org/3/library/asyncio.html", "https://www.nytimes.com/",
+      "https://browserbench.org/MotionMark1.3.1/", "https://maps.google.com/"
+    ]}
+  },
+  "train": ["speedometer", "jetstream", "motionmark", "pages", "sites"],
+  "measure": {
+    "pageload": {"start": "/pages/index.html?measure=1", "runs": 10, "timeout": 900}
+  },
+  "checks": {
+    "about": "Functions that must have counts, by the process that runs them: in every segment's capture (every) or in the merged profile. clang: a regular expression on the profile's (mangled) names; gcc: an engine source file whose object must have counts.",
+    "web: HTML parser": {"clang": "^_ZN7WebCore(13HTMLTokenizer|18HTMLDocumentParser|15HTMLTreeBuilder)", "gcc": "Source/WebCore/html/parser/HTMLTokenizer.cpp", "every": true},
+    "web: JavaScript parser": {"clang": "^_ZN3JSC6ParserI", "gcc": "Source/JavaScriptCore/parser/Parser.cpp", "every": true},
+    "web: style": {"clang": "^_ZN7WebCore5Style12TreeResolver", "gcc": "Source/WebCore/style/StyleTreeResolver.cpp", "every": true},
+    "web: layout": {"clang": "^_ZN7WebCore(15RenderBlockFlow|6Layout|27LocalFrameViewLayoutContext)", "gcc": "Source/WebCore/rendering/RenderBlockFlow.cpp", "every": true},
+    "web: baseline JIT": {"clang": "^_ZN3JSC3JIT", "gcc": "Source/JavaScriptCore/jit/JIT.cpp", "every": true},
+    "web: DFG": {"clang": "^_ZN3JSC3DFG14ByteCodeParser", "gcc": "Source/JavaScriptCore/dfg/DFGByteCodeParser.cpp", "every": false},
+    "web: FTL and B3": {"clang": "^_ZN3JSC(3FTL|2B3)", "gcc": "Source/JavaScriptCore/b3/B3Generate.cpp", "every": false},
+    "web: WebAssembly": {"clang": "^_ZN3JSC4Wasm", "gcc": "Source/JavaScriptCore/wasm/WasmBBQJIT.cpp", "every": false},
+    "web: canvas": {"clang": "^_ZN7WebCore28CanvasRenderingContext2DBase", "gcc": "Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp", "every": false},
+    "web: WebPage": {"clang": "^_ZN6WebKit7WebPage", "gcc": "Source/WebKit/WebProcess/WebPage/WebPage.cpp", "every": true},
+    "network: resource loads": {"clang": "^_ZN6WebKit(21NetworkResourceLoader|29NetworkConnectionToWebProcess)", "gcc": "Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp", "every": true},
+    "ui: WebPageProxy": {"clang": "^_ZN6WebKit12WebPageProxy", "gcc": "Source/WebKit/UIProcess/WebPageProxy.cpp", "every": true}
+  }
+}

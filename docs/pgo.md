@@ -1,16 +1,90 @@
-# Training Summit’s Haiku PGO profiles
+# Training Summit’s PGO profiles
 
-[The manifest](../engine/pgo.json) selects counters by SDK name. The two
-x86_64 builds have different SDKs, libraries and graphics paths. Keep their
-profiles separate. A missing key gives CI an unprofiled build.
+Every engine Summit ships is optimized with a profile of typical use: which
+functions are hot, which way branches go and, with Clang, which targets
+indirect calls reach. [The manifest](../engine/pgo.json) names each
+profile by key (a file of the [PGO release](https://github.com/airos-works/summit/releases/tag/pgo-profiles)
+and its SHA-256). A missing key gives CI an unprofiled build.
 
-| SDK key | Target used for training | Renderer |
-| --- | --- | --- |
-| `x86_64-r1beta6` | Haiku R1/beta6 x86_64 under KVM | llvmpipe |
-| `x86_64` | air/OS on the X399 | GTX 1070, NVK |
-| `arm64` | air/OS on the ROCK 5 ITX | Mali-G610, Panfrost |
+| Key | Compiler | Target used for training | Renderer |
+| --- | --- | --- | --- |
+| `x86_64-r1beta6` | GCC | Haiku R1/beta6 x86_64 under KVM | llvmpipe |
+| `x86_64` | GCC | air/OS on the X399 | GTX 1070, NVK |
+| `arm64` | GCC | air/OS on the ROCK 5 ITX | Mali-G610, Panfrost |
+| Android arm64 | Clang (NDK) | a phone ([android.md](android.md)) | its GPU |
 
-## Build and train
+The two Haiku x86_64 builds have different SDKs, libraries and graphics
+paths: keep their profiles separate.
+
+## The shared workload
+
+All platforms train on the same workload (#612), defined in
+[`tools/pgo/workload.json`](../tools/pgo/workload.json) and served by
+[`tools/pgo/serve.py`](../tools/pgo/serve.py). It is made of segments, each
+started from one URL (`/__pgo/segment/NAME`) in any browser:
+
+| Segment | What runs | Runs | Weight |
+| --- | --- | ---: | ---: |
+| `speedometer` | Speedometer 3.1 | 3 | 6 |
+| `jetstream` | JetStream 3.0 (JavaScript, WebAssembly, the JIT tiers' own code) | 1 | 1 |
+| `motionmark` | MotionMark 1.3.1 (canvas, SVG, CSS, path drawing) | 1 | 1 |
+| `pages` | the local training pages, below | 2 | 2 |
+| `sites` | six live sites, each loaded and scrolled for 15 s | 1 | 1 |
+
+The training pages ([`tools/pgo/pages`](../tools/pgo/pages)) drive
+themselves, so they work the same everywhere and give the same work on every
+run: a long article (scrolling, selection, links within the page and back,
+theme and text-size changes), a grid of 600 cards (column changes, filtering,
+transforms read back in the same frame, cards added and removed), a table of
+1,500 rows (sorting by column, a search box typed into, JSON both ways and a
+large JSON response rendered from a template), a form (typing through the
+editing commands, rich text, validation, a background save and a real
+submission), a canvas chart (paths, gradients, text, shadows, clipping,
+image data, PNG and JPEG encoding) and a single-page application (a router
+on `pushState` and `popstate`, `localStorage`, observers). They go from one
+to the next by navigation, then back through the history (the application's
+own entries, then pages from the back/forward cache or loaded again) and
+forward. The server fills the article, grid and table into the pages, so the
+HTML parser sees large documents. A driver that can adds real input: wheel
+notches over the pages and the sites, and keys while a page's title asks for
+them (`[keys]`).
+
+The benchmarks are served from their own checkouts, unchanged, with a small
+script added to each start page that reports the result and moves on:
+
+```sh
+git clone --depth 1 --branch release/3.1 https://github.com/WebKit/Speedometer .cache/speedometer-3.1
+git clone --depth 1 --branch JetStream3.0 https://github.com/WebKit/JetStream .cache/jetstream-3.0
+git clone --depth 1 --branch release/MotionMark1.3.1 https://github.com/WebKit/MotionMark .cache/motionmark-1.3.1
+```
+
+Train each segment in a fresh browser whose counters go to a place of their
+own, then merge the captures with their weights:
+`tools/pgo/merge.py clang OUT.profdata DIR` (`llvm-profdata merge
+-weighted-input`) or `tools/pgo/merge.py gcc OUT_DIR DIR`. A weight
+multiplies a capture's counts, so a segment's share does not depend on how
+long it ran on a given machine. GCC captures are merged by `merge.py` itself,
+as libgcov merges runs: Haiku's `gcov-tool` (GCC 13.3) stops with an internal
+compiler error on the value-profile counters in `merge -w` and `rewrite -s`.
+
+Check every capture before it is used: `tools/pgo/check-capture.py clang
+FILE.profdata` or `gcc DIR --build BUILD_DIR` fails on an empty or corrupt
+capture and on one in which functions that only one process runs have no
+counts: the web process's HTML and JavaScript parsers, style, layout and
+baseline JIT, the network process's resource loads and the UI process's
+page proxy (the checks in `workload.json`). With `--merged` (the merged
+profile) the DFG, FTL and B3, WebAssembly and canvas code must have counts
+too. A capture whose counters were lost, as in the September 2026 retrain,
+fails here instead of making a slower engine.
+
+For comparing builds, the `pageload` segment loads each training page ten
+times and reports its Navigation Timing and first paint
+(`OUT/serve/reports.jsonl`), and one run of `speedometer`, `jetstream` and
+`motionmark` each gives their scores (`OUT/serve/NAME-1.json`).
+
+## Haiku and air/OS (GCC)
+
+### Build and train
 
 Use the same patched WebKit tree, compiler, SDK, dependencies, application
 and normal graphics settings for all builds of a given target. Keep a copy
@@ -38,37 +112,50 @@ loopback. Run the first command in a separate terminal.
 ```sh
 ssh -N -L 127.0.0.1:7828:127.0.0.1:7828 -R 127.0.0.1:8931:127.0.0.1:8931 "$target"
 export MCP_URL=http://127.0.0.1:7828/mcp
-git clone --depth 1 --branch release/3.1 https://github.com/WebKit/Speedometer .cache/speedometer-3.1
-python3 tools/bench/pgo-haiku.py train results/training
+python3 tools/bench/pgo-haiku.py train results/training-speedometer --segment speedometer
 ```
 
-Training runs full Speedometer 3.1 twice and visits 14 sites with wheel
-input. Review the recorded host, content type, height and distance in
-`report.json`. Live sites can redirect, present a challenge or serve a
-short response. A successful navigation alone says little about the work
-done on the page.
+Train one segment of [the shared workload](#the-shared-workload) per
+instance (`--segment NAME`, the checkouts in `.cache`, `--bench` for
+others). The driver serves the workload itself on `--port` and adds wheel
+input and keys. For each segment start a fresh instance whose counters go
+to a directory of its own: libgcov puts `GCOV_PREFIX` in front of the
+compiled-in path after removing `GCOV_PREFIX_STRIP` of its directories, so
+with `-DSUMMIT_PROFILE_GENERATE=/boot/home/pgo/gcda`, `GCOV_PREFIX=/boot/home/pgo/speedometer
+GCOV_PREFIX_STRIP=4` writes `/boot/home/pgo/speedometer/*.gcda`. For the
+`sites` segment review the recorded host, content type, height and
+distance in `report.json`: live sites can redirect, present a challenge or
+serve a short response, and a successful navigation alone says little
+about the work done on the page.
 
 Quit the test instance with `hey "$team" quit` and wait for the application
-and its helpers to exit. Check the log for libgcov errors. Copy the resulting
-`.gcda` files into a flat directory on the runner. Check the run counts of
-several hot objects with the toolchain’s `gcov-dump` and inspect coverage
-against the current `build.ninja`.
+and its helpers to exit. Check the log for libgcov errors. Copy each
+segment's `.gcda` files into a flat directory on the runner (`DIR/NAME/`),
+check each capture, merge them with their weights, check the result and
+inspect coverage against the current `build.ninja`.
 
 ```sh
-"$gcov_dump" "$counters"/*UnifiedSource-dom-1.cpp.gcda | grep OBJECT_SUMMARY
-"$gcov_dump" "$counters"/*UnifiedSource-runtime-1.cpp.gcda | grep OBJECT_SUMMARY
+export GCOV_DUMP=$cross/x86_64-unknown-haiku-gcov-dump
+for name in speedometer jetstream motionmark pages sites; do
+    python3 tools/pgo/check-capture.py gcc "$captures/$name" --build "$build"
+done
+python3 tools/pgo/merge.py gcc "$counters" "$captures"
+python3 tools/pgo/check-capture.py gcc "$counters" --build "$build" --merged
 python3 "$airos_ci/summit/pgo-coverage.py" "$build" "$counters"
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$counters" -cf - . |
     zstd -T1 -15 -o "$archive"
 sha256sum "$archive"
 ```
 
+Without `--segment`, `pgo-haiku.py train` runs the earlier recipe in one
+instance: Speedometer 3.1 twice and 14 live sites.
+
 CI reports how many WebCore and JavaScriptCore object paths have matching
 counter files, including separate counts for layout, rendering, the JIT
 tiers and other hot groups. This measures file coverage. GCC can still
 discard counters for functions whose control flow has changed.
 
-## Compare release builds
+### Compare release builds
 
 Clear `SUMMIT_PROFILE_GENERATE` for both builds. For the baseline set
 `SUMMIT_PROFILE_USE` to the previous SDK-specific profile directory, or
@@ -84,6 +171,7 @@ gcov variables. Use a new result directory for each run.
 
 ```sh
 python3 tools/bench/pgo-haiku.py measure results/candidate-1
+python3 tools/bench/pgo-haiku.py measure results/candidate-1-more --segment jetstream --segment motionmark --segment pageload
 ```
 
 The runner checks all ten iterations and twenty suites, the benchmark’s
@@ -94,3 +182,14 @@ Python documentation. Check the scroll distances before comparing timings.
 Keep all scores and report their spread. Publish verified counter archives
 under unique names in the [PGO release](https://github.com/airos-works/summit/releases/tag/pgo-profiles)
 and verify each download against its checksum before updating the manifest.
+
+## Android and Windows
+
+The workload is the same. On Android serve it on the host and forward the
+port (`adb reverse tcp:8940 tcp:8940`), open
+`http://127.0.0.1:8940/__pgo/segment/NAME` in the instrumented app, wait
+for `OUT/serve/NAME.done`, then stop the app, collect and clear `files/pgo`
+([android.md](android.md#profile-guided-optimization-arm64)), merge the
+segment's `.profraw` files into `NAME.profdata` with the NDK's `llvm-profdata`
+and go on with the next segment. Then `merge.py clang` and
+`check-capture.py clang` as above. Windows (#611) serves the same segments.

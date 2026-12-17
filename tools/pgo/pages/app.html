@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Mail</title>
+<link rel="stylesheet" href="pgo.css">
+<script src="pgo.js"></script>
+<header class="top"><strong>Mail</strong><input id="search" placeholder="Search mail"><span id="unread"></span></header>
+<main class="app">
+  <nav id="folders"></nav>
+  <section><div class="list" id="list"></div><article id="reader"></article></section>
+</main>
+<template id="row"><div class="item"><b class="from"></b> <span class="subject"></span> <small class="date"></small></div></template>
+<script>
+// A small single-page application: a router on pushState and popstate, views
+// built from a template and from markup, JSON kept in localStorage.
+const FOLDERS = ["Inbox", "Work", "Family", "Receipts", "Travel", "Archive"];
+const rand = PGO.random(23);
+const words = "summit browser engine layout style paint render script parser frame tile scroll profile cache network socket stream video audio font glyph".split(" ");
+const sentence = (n) => Array.from({ length: n }, () => words[Math.floor(rand() * words.length)]).join(" ");
+let mail = JSON.parse(localStorage.getItem("pgo-mail") || "null");
+if (!mail) {
+    mail = Array.from({ length: 600 }, (_, id) => ({
+        id, folder: FOLDERS[id % FOLDERS.length], from: `${sentence(1)} ${sentence(1)}`, subject: sentence(6),
+        body: Array.from({ length: 4 }, () => sentence(40)).join("\n\n"), date: new Date(2026, 0, 1 + (id * 7) % 350).toISOString(), unread: id % 3 == 0,
+    }));
+    localStorage.setItem("pgo-mail", JSON.stringify(mail));
+}
+const list = document.getElementById("list");
+const reader = document.getElementById("reader");
+const template = document.getElementById("row");
+let mutations = 0;
+new MutationObserver((records) => { mutations += records.length; }).observe(list, { childList: true, subtree: true, attributes: true });
+const visible = new IntersectionObserver((entries) => {
+    for (const entry of entries)
+        entry.target.classList.toggle("seen", entry.isIntersecting);
+}, { root: list });
+
+function render(state) {
+    const folder = state.folder || "Inbox";
+    document.getElementById("folders").innerHTML = FOLDERS.map((name) =>
+        `<div><a href="?folder=${name}" ${name == folder ? 'aria-current="page"' : ""}>${name}</a> (${mail.filter((m) => m.folder == name && m.unread).length})</div>`).join("");
+    const query = (state.query || "").toLowerCase();
+    const shown = mail.filter((m) => m.folder == folder && (!query || m.subject.includes(query)))
+        .sort((a, b) => (state.order == "old" ? 1 : -1) * a.date.localeCompare(b.date));
+    list.replaceChildren(...shown.map((m) => {
+        const row = template.content.firstElementChild.cloneNode(true);
+        row.querySelector(".from").textContent = m.from;
+        row.querySelector(".subject").textContent = m.subject;
+        row.querySelector(".date").textContent = new Date(m.date).toLocaleDateString();
+        row.classList.toggle("unread", m.unread);
+        row.dataset.id = m.id;
+        visible.observe(row);
+        return row;
+    }));
+    const open = state.id != null ? mail[state.id] : null;
+    reader.innerHTML = open ? `<h2>${open.subject}</h2><p>${open.body.split("\n\n").join("</p><p>")}</p>` : "";
+    document.getElementById("unread").textContent = `${mail.filter((m) => m.unread).length} unread`;
+}
+
+let ownEntries = 0;
+function go(state) {
+    history.pushState(state, "", `?${new URLSearchParams(Object.entries(state).filter(([, v]) => v != null))}`);
+    ownEntries++;
+    render(state);
+}
+addEventListener("popstate", (event) => {
+    render(event.state || {});
+    PGO.traversing();
+});
+render(history.state || {});
+
+PGO.run(async () => {
+    for (const folder of FOLDERS) {
+        go({ folder });
+        await PGO.frames(2);
+        // Open three messages; each marks itself read and is saved.
+        for (let i = 0; i < 3; i++) {
+            const row = list.children[i * 4];
+            if (!row)
+                break;
+            const id = Number(row.dataset.id);
+            mail[id].unread = false;
+            localStorage.setItem("pgo-mail", JSON.stringify(mail));
+            go({ folder, id });
+            await PGO.frame();
+        }
+        list.scrollTop += 400;
+        await PGO.frame();
+    }
+    // Searching as one types, then the other sort order.
+    const search = document.getElementById("search");
+    search.focus();
+    for (const character of "render") {
+        document.execCommand("insertText", false, character);
+        render({ folder: "Work", query: search.value });
+        await PGO.frame();
+    }
+    go({ folder: "Work", query: search.value, order: "old" });
+    // Scrolling the message list (the observers report rows coming into view).
+    for (let i = 0; i < 40; i++) {
+        list.scrollTop += 60;
+        await PGO.frame();
+    }
+    // Back twice within the application, then on to the history traversal.
+    for (let i = 0; i < 2; i++) {
+        const popped = new Promise((resolve) => addEventListener("popstate", resolve, { once: true }));
+        history.back();
+        await popped;
+        ownEntries--;
+        await PGO.frames(2);
+    }
+    localStorage.removeItem("pgo-mail");
+    return { ownEntries };
+});
+</script>

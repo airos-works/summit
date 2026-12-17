@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Form</title>
+<link rel="stylesheet" href="pgo.css">
+<script src="pgo.js"></script>
+<header class="top"><strong>Account</strong><span id="status"></span></header>
+<main>
+<form class="big" id="form" action="form.html" method="get">
+  <input type="hidden" name="submitted" value="1">
+  <label>Name <input name="name" required minlength="3"></label>
+  <label>Email <input name="email" type="email" required></label>
+  <label>Phone <input name="phone" type="tel" pattern="[0-9 +()-]{6,}"></label>
+  <label>Age <input name="age" type="number" min="1" max="130"></label>
+  <label>Birthday <input name="birthday" type="date"></label>
+  <label>Website <input name="url" type="url"></label>
+  <label>Country <select name="country"><option>Canada</option><option>Germany</option><option>Japan</option><option>Kenya</option><option>Brazil</option><option>Norway</option></select></label>
+  <label>Plan <select name="plan" multiple size="3"><option>Free</option><option>Plus</option><option>Team</option><option>Enterprise</option></select></label>
+  <label><span><input type="checkbox" name="news"> Newsletter</span></label>
+  <label><span><input type="radio" name="size" value="s"> Small <input type="radio" name="size" value="l"> Large</span></label>
+  <textarea name="notes" id="notes" placeholder="Notes"></textarea>
+  <div class="editor" id="editor" contenteditable="true"><p>Draft</p></div>
+  <button>Save</button>
+</form>
+</main>
+<script>
+const TEXT = "Profile-guided optimization learns which code is hot from typical use. ";
+PGO.run(async () => {
+    const form = document.getElementById("form");
+    if (new URLSearchParams(location.search).has("submitted")) {
+        // The submitted form's result page.
+        document.getElementById("status").textContent = "Saved";
+        await PGO.frames(4);
+        return;
+    }
+    const values = { name: "Ada Lovelace", email: "ada@example.com", phone: "+1 555 0100", age: "36", url: "https://example.com/ada" };
+    for (const [name, value] of Object.entries(values)) {
+        await PGO.type(form.elements[name], value, 3);
+        form.elements[name].checkValidity();
+    }
+    form.elements.birthday.value = "1815-12-10";
+    form.elements.country.selectedIndex = 3;
+    form.elements.plan.options[2].selected = true;
+    form.elements.news.click();
+    form.elements.size[1].click();
+    // A long note with paragraphs, then edits in the middle.
+    const notes = document.getElementById("notes");
+    await PGO.type(notes, (TEXT + "\n").repeat(6), 8);
+    notes.setSelectionRange(40, 40);
+    for (let i = 0; i < 30; i++)
+        document.execCommand(i % 3 ? "insertText" : "delete", false, "x");
+    // Rich text: words typed, made bold, selection moved by word and line.
+    const editor = document.getElementById("editor");
+    await PGO.type(editor, TEXT.repeat(3), 8);
+    for (let i = 0; i < 12; i++) {
+        getSelection().modify("move", "backward", "word");
+        getSelection().modify("extend", "backward", "word");
+        document.execCommand(i % 2 ? "bold" : "italic");
+        getSelection().collapseToEnd();
+        getSelection().modify("move", "forward", "line");
+        await PGO.frame();
+    }
+    document.execCommand("insertUnorderedList");
+    // Real keys from the driver, if it types: the title asks for them while
+    // the text area has the focus.
+    notes.focus();
+    let keys = 0;
+    notes.addEventListener("keydown", () => keys++);
+    const title = document.title;
+    document.title = "Form [keys]";
+    await PGO.sleep(3000);
+    document.title = title;
+    document.getElementById("status").textContent = `${keys} keys`;
+    // Validation and a background save, then the real submission.
+    form.checkValidity();
+    for (const element of form.elements)
+        element.validationMessage;
+    const data = new FormData(form);
+    data.append("html", editor.innerHTML);
+    const echo = await (await fetch("/__pgo/echo", { method: "POST", body: new URLSearchParams(data) })).json();
+    if (!echo.name)
+        throw new Error("echo failed");
+    await PGO.post("/__pgo/report", { segment: "pages", page: "form", keys });
+    await PGO.frames(2);
+    if (form.checkValidity())
+        form.requestSubmit();
+    else
+        form.submit();
+    return { navigated: true };
+});
+</script>

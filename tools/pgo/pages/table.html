@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Table</title>
+<link rel="stylesheet" href="pgo.css">
+<script src="pgo.js"></script>
+<header class="top"><strong>Orders</strong><input id="search" placeholder="Search"><span id="count"></span></header>
+<main>
+<table class="data" id="orders">
+<thead><tr><th data-key="id">#</th><th data-key="name">Customer</th><th data-key="city">City</th><th data-key="amount">Amount</th><th data-key="date">Date</th><th data-key="status">Status</th></tr></thead>
+<tbody>
+<!--pgo:table-->
+</tbody>
+</table>
+<h2>Imported</h2>
+<table class="data" id="imported"><tbody></tbody></table>
+</main>
+<script>
+PGO.run(async () => {
+    const tbody = document.querySelector("#orders tbody");
+    const rows = [...tbody.rows].map((row) => ({
+        row, id: Number(row.cells[0].textContent), name: row.cells[1].textContent, city: row.cells[2].textContent,
+        amount: Number(row.cells[3].textContent), date: row.cells[4].textContent, status: row.cells[5].textContent,
+    }));
+    // Sorting by column header, both ways: the rows move in the DOM.
+    for (const [key, direction] of [["name", 1], ["amount", -1], ["date", 1], ["city", -1], ["id", 1]]) {
+        rows.sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * direction);
+        const fragment = document.createDocumentFragment();
+        for (const entry of rows)
+            fragment.append(entry.row);
+        tbody.append(fragment);
+        document.querySelector(`th[data-key="${key}"]`).classList.toggle("sorted");
+        tbody.offsetHeight;
+        await PGO.frames(2);
+    }
+    // A search box filtering as it is typed.
+    const search = document.getElementById("search");
+    search.focus();
+    for (const word of ["ber", "lin", "a", "osa", ""]) {
+        search.select();
+        document.execCommand("delete");
+        for (const character of word) {
+            document.execCommand("insertText", false, character);
+            const query = search.value.toLowerCase();
+            let shown = 0;
+            for (const entry of rows) {
+                const match = !query || entry.name.toLowerCase().includes(query) || entry.city.toLowerCase().includes(query);
+                entry.row.hidden = !match;
+                shown += match;
+            }
+            document.getElementById("count").textContent = `${shown} rows`;
+            await PGO.frame();
+        }
+    }
+    // JSON: rows to records and back, then a large response rendered from a template.
+    let text = "";
+    for (let i = 0; i < 6; i++) {
+        text = JSON.stringify(rows.map(({ row, ...record }) => record));
+        JSON.parse(text, (key, value) => (key == "amount" ? Math.round(value) : value));
+    }
+    const records = await (await fetch("/__pgo/data.json?n=4000")).json();
+    const imported = document.querySelector("#imported tbody");
+    for (let page = 0; page < 8; page++) {
+        imported.innerHTML = records.slice(page * 250, page * 250 + 250).map((record) =>
+            `<tr><td>${record.id}</td><td>${record.user.name}</td><td>${record.user.email}</td><td class="num">${record.total.toFixed(2)}</td><td>${record.items.map((item) => item.sku).join(", ")}</td></tr>`).join("");
+        imported.offsetHeight;
+        await PGO.frame();
+    }
+    JSON.stringify(records);
+    await PGO.scroll(null, 80);
+});
+</script>

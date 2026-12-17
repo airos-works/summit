@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Grid</title>
+<link rel="stylesheet" href="pgo.css">
+<script src="pgo.js"></script>
+<header class="top"><strong>Gallery</strong><input id="filter" placeholder="Filter"><span id="count"></span></header>
+<main>
+<div class="grid" id="grid">
+<!--pgo:grid-->
+</div>
+</main>
+<script>
+PGO.run(async () => {
+    const grid = document.getElementById("grid");
+    const cards = () => grid.querySelectorAll(".card");
+    const rand = PGO.random(7);
+    // Column changes with layout read back each time (as a resize does).
+    for (const columns of ["cols-6", "cols-3", "", "cols-6", "masonry", ""]) {
+        grid.className = `grid ${columns}`;
+        grid.getBoundingClientRect();
+        cards()[10].offsetTop;
+        await PGO.frames(2);
+    }
+    // Filtering by tag through the class list.
+    const filter = document.getElementById("filter");
+    for (const tag of ["travel", "food", "art", "tech", ""]) {
+        filter.value = tag;
+        let shown = 0;
+        for (const card of cards()) {
+            const match = !tag || card.dataset.tags.includes(tag);
+            card.classList.toggle("hidden", !match);
+            shown += match;
+        }
+        document.getElementById("count").textContent = `${shown} shown`;
+        await PGO.frames(2);
+    }
+    // Hover-like transforms and positions read in the same frame (layout thrashing).
+    const all = [...cards()];
+    for (let frame = 0; frame < 60; frame++) {
+        for (let i = 0; i < 40; i++) {
+            const card = all[(frame * 13 + i * 7) % all.length];
+            card.classList.toggle("hot", (frame + i) % 3 == 0);
+            card.style.transform = `translate(${Math.round(rand() * 6)}px, ${Math.round(rand() * 6)}px) rotate(${(rand() - .5).toFixed(2)}deg)`;
+            card.getBoundingClientRect();
+        }
+        document.documentElement.style.setProperty("--hue", String((210 + frame * 3) % 360));
+        await PGO.frame();
+    }
+    all.forEach((card) => { card.style.transform = ""; card.classList.remove("hot"); });
+    // Cards added and removed, wide cards spanning two tracks.
+    for (let round = 0; round < 4; round++) {
+        const fragment = document.createDocumentFragment();
+        for (let i = 0; i < 120; i++) {
+            const copy = all[(round * 50 + i) % all.length].cloneNode(true);
+            copy.classList.toggle("wide", i % 9 == 0);
+            copy.querySelector("h3").textContent += ` (${round}.${i})`;
+            fragment.append(copy);
+        }
+        grid.prepend(fragment);
+        await PGO.frames(2);
+        for (let i = 0; i < 120; i++)
+            grid.firstElementChild.remove();
+        await PGO.frame();
+    }
+    await PGO.scroll(null, 80);
+});
+</script>
