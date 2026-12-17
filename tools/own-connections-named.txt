@@ -34,3 +34,25 @@ m.youtube.com          feed links the feed reader recognizes
 youtu.be               feed links the feed reader recognizes
 www.youtube-nocookie.com  videos embedded in the feed reader's pages the user opens
 i.ytimg.com            video pictures in the feed reader's pages the user opens
+
+# The address field's quick create commands (src/core/Commands.cpp): "*.new"
+# sites the user opens by choosing one
+doc.new                a quick create command's page, opened when chosen
+sheet.new              a quick create command's page, opened when chosen
+slide.new              a quick create command's page, opened when chosen
+form.new               a quick create command's page, opened when chosen
+meet.new               a quick create command's page, opened when chosen
+cal.new                a quick create command's page, opened when chosen
+site.new               a quick create command's page, opened when chosen
+keep.new               a quick create command's page, opened when chosen
+repo.new               a quick create command's page, opened when chosen
+gist.new               a quick create command's page, opened when chosen
+word.new               a quick create command's page, opened when chosen
+excel.new              a quick create command's page, opened when chosen
+powerpoint.new         a quick create command's page, opened when chosen
+figma.new              a quick create command's page, opened when chosen
+canva.new              a quick create command's page, opened when chosen
+notion.new             a quick create command's page, opened when chosen
+linear.new             a quick create command's page, opened when chosen
+pen.new                a quick create command's page, opened when chosen
+playlist.new           a quick create command's page, opened when chosen
