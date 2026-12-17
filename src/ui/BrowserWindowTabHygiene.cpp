@@ -1,0 +1,608 @@
+// Tab hygiene (#632, #633, #645): pinned tabs that hold their place (close
+// unloads and resets, Edit Pin…, Separate from Pin, unread counts), faded
+// unloaded tabs, closing long-unused and duplicate tabs, sorting, more tab
+// menu actions, the Undo notice, Recently Cleaned, opening tabs next to the
+// current one and back to the opener, and the link preview's click and
+// Split. The rules are src/core/TabHygiene's; docs/browser-ui.md.
+#if SUMMIT_MODERN_WEBKIT
+#include "BrowserWindow.h"
+#include "Chrome.h"
+#include "FaviconCache.h"
+#include "FeatureMessages.h"
+#include "LinkPrivacyService.h"
+#include "Messages.h"
+#include "NoticeBar.h"
+#include "SharedProfile.h"
+#include "SourceView.h"
+#include "core/Address.h"
+#include <Button.h>
+#include <LayoutBuilder.h>
+#include <MenuItem.h>
+#include <MessageRunner.h>
+#include <StringView.h>
+#include <TextControl.h>
+#include <WebKit/WebKitView.h>
+
+namespace summit {
+namespace {
+BMessage* Hygiene(const char* action, int64 id = 0)
+{
+    auto* message = new BMessage(kTabHygiene);
+    message->AddString("action", action);
+    if (id) message->AddInt64("id", id);
+    return message;
+}
+
+// Edit Pin…: the pin's own name and its page; the answer goes to the
+// window as kTabHygiene "pin-edited".
+class EditPinWindow final : public BWindow {
+public:
+    EditPinWindow(BWindow* owner, int64 tab, const std::string& title, const std::string& url)
+        : BWindow(BRect(0, 0, 420, 100), "Edit Pin", B_MODAL_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+            B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
+          fOwner(owner), fTab(tab)
+    {
+        AddToSubset(owner);
+        fTitle = new BTextControl("title", "Name:", title.c_str(), nullptr);
+        fURL = new BTextControl("url", "Address:", url.c_str(), nullptr);
+        fProblem = new BStringView("problem", "");
+        fProblem->SetHighUIColor(B_FAILURE_COLOR);
+        auto* done = new BButton("done", "Save", new BMessage('done'));
+        BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
+            .SetInsets(B_USE_WINDOW_SPACING)
+            .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
+                .AddTextControl(fTitle, 0, 0)
+                .AddTextControl(fURL, 0, 1)
+            .End()
+            .Add(fProblem)
+            .AddGroup(B_HORIZONTAL)
+                .AddGlue()
+                .Add(new BButton("cancel", "Cancel", new BMessage(B_QUIT_REQUESTED)))
+                .Add(done)
+            .End();
+        fURL->SetExplicitMinSize(BSize(320, B_SIZE_UNSET));
+        SetDefaultButton(done);
+        fTitle->MakeFocus();
+        fTitle->TextView()->SelectAll();
+        CenterIn(owner->Frame());
+    }
+    void MessageReceived(BMessage* message) override
+    {
+        if (message->what != 'done') { BWindow::MessageReceived(message); return; }
+        const auto url = WebActionURL(fURL->Text());
+        if (url.empty()) {
+            fProblem->SetText("Enter a web address (https://…).");
+            fURL->MakeFocus();
+            return;
+        }
+        BMessage edited(kTabHygiene);
+        edited.AddString("action", "pin-edited");
+        edited.AddInt64("id", fTab);
+        edited.AddString("title", Trim(fTitle->Text()).c_str());
+        edited.AddString("url", url.c_str());
+        BMessenger(fOwner).SendMessage(&edited);
+        Quit();
+    }
+private:
+    BWindow* fOwner;
+    int64 fTab;
+    BTextControl* fTitle;
+    BTextControl* fURL;
+    BStringView* fProblem;
+};
+
+std::string UnusedLabel(int hours)
+{
+    if (hours == 12) return "12 hours";
+    if (hours == 24) return "a day";
+    return std::to_string(hours / 24) + " days";
+}
+
+// The site a pin's unread count is turned off for.
+std::string UnreadSite(const std::string& pinTarget, const std::string& url)
+{
+    return AddressHost(pinTarget.empty() ? url : pinTarget);
+}
+
+// A menu row: the title, or the address, at most 70 characters.
+std::string ShortTitle(const std::string& title, const std::string& url)
+{
+    std::string label = title.empty() ? url : title;
+    if (label.size() > 70) {
+        size_t cut = 70;
+        while (cut && (static_cast<unsigned char>(label[cut]) & 0xC0) == 0x80) --cut;
+        label = label.substr(0, cut) + "…";
+    }
+    return label;
+}
+}
+
+void BrowserWindow::ReadTabPreferences()
+{
+    fTabPrefs = fShared->Read([](const Profile& profile) { return profile.tabPreferences; });
+}
+
+uint32 BrowserWindow::PreviewModifiers() const
+{
+    if (fPopup || !fWebApp.empty() || fExtensionPopup) return 0;
+    switch (ParsePreviewClick(fTabPrefs.linkPreviewClick)) {
+    case PreviewClick::Shift: return B_SHIFT_KEY;
+    case PreviewClick::Alt: return B_OPTION_KEY;
+    case PreviewClick::Off: break;
+    }
+    return 0;
+}
+
+std::shared_ptr<const BBitmap> BrowserWindow::TabListIcon(const Tab& tab)
+{
+    if (tab.errorView) return nullptr;
+    auto icon = fFavicons->Icon(tab.url);
+    if (!icon || tab.deferredURL.empty()) return icon;
+    auto& entry = fFadedIcons[icon.get()];
+    if (entry.first.lock() != icon || !entry.second) entry = { icon, MakeFadedIcon(*icon) };
+    auto faded = entry.second ? entry.second : icon;
+    if (fFadedIcons.size() > 256)
+        std::erase_if(fFadedIcons, [](const auto& item) { return item.second.first.expired(); });
+    return faded;
+}
+
+std::string BrowserWindow::TabListTitle(const Tab& tab) const
+{
+    const std::string& shown = tab.ShownTitle();
+    if (!tab.pinned || &shown != &tab.title) return shown;
+    if (!tab.pinTitle.empty()) return tab.pinTitle;
+    if (!fTabPrefs.unreadBadges || fTabPrefs.unreadBadgesOff.contains(UnreadSite(tab.pinTarget, tab.url))) return shown;
+    return ParseUnreadTitle(tab.title).title;
+}
+
+void BrowserWindow::DecorateTabLabel(TabLabel& label, const Tab& tab)
+{
+    label.unloaded = !tab.deferredURL.empty();
+    label.icon = TabListIcon(tab);
+    label.title = TabListTitle(tab);
+    if (tab.pinned && fTabPrefs.unreadBadges && !fTabPrefs.unreadBadgesOff.contains(UnreadSite(tab.pinTarget, tab.url)))
+        label.unread = ParseUnreadTitle(tab.title).count;
+    // #645, #632: the engine hands such link clicks to LinkOpenRequested.
+    if (tab.view) tab.view->SetLinkOpenRules(PreviewModifiers(), tab.pinned && !tab.offTheRecord && !fPrivate);
+}
+
+std::vector<HygieneTab> BrowserWindow::HygieneTabs() const
+{
+    std::vector<HygieneTab> tabs;
+    for (const auto& tab : fTabs) {
+        HygieneTab entry;
+        entry.id = tab.id;
+        entry.url = tab.url;
+        entry.title = TabListTitle(tab);
+        entry.lastUsed = tab.lastUsed;
+        entry.pinned = tab.pinned;
+        entry.group = tab.group;
+        entry.grouped = tab.group != 0;
+        if (const auto* tiling = TilingOf(tab.id)) {
+            entry.tiled = true;
+            entry.tiling = tiling->id;
+        }
+        entry.audible = tab.playingAudio;
+        entry.capturing = tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen;
+        // On screen, or busy closing, hidden by an extension or an
+        // off-the-record visit's: never closed by these commands.
+        entry.shown = TabOnScreen(tab.id) || tab.id == fPreview.source || tab.hidden || tab.offTheRecord
+            || tab.closeQueued || tab.closeRequested || tab.closeApproved;
+        tabs.push_back(std::move(entry));
+    }
+    return tabs;
+}
+
+void BrowserWindow::UserCloseTab(int64 id)
+{
+    auto* tab = FindTabByID(id);
+    if (!tab || id == fPreview.page) { CloseTab(id); return; }
+    const bool pinned = tab->pinned && !tab->offTheRecord;
+    const auto action = DecideTabClose(pinned, ParsePinnedClose(fTabPrefs.pinnedClose), !tab->deferredURL.empty(),
+        tab->pinTarget.empty() || tab->url == tab->pinTarget);
+    if (action == CloseAction::Close || !ResetPinnedTab(id, action)) CloseTab(id);
+}
+
+bool BrowserWindow::ResetPinnedTab(int64 id, CloseAction action)
+{
+    auto* tab = FindTabByID(id);
+    if (!tab || !tab->pinned) return false;
+    // A pinned tile leaves its tiling; a tab on screen makes way first.
+    if (TilingOf(id)) UntileTab(id);
+    if (TabOnScreen(id)) {
+        size_t index = 0;
+        while (index < fTabs.size() && fTabs[index].id != id) ++index;
+        int64 next = 0;
+        for (size_t i = index + 1; i < fTabs.size() && !next; ++i) if (!fTabs[i].hidden) next = fTabs[i].id;
+        for (size_t i = index; i-- > 0 && !next;) if (!fTabs[i].hidden) next = fTabs[i].id;
+        if (next) SelectTab(next);
+        else CreateTab(NewTabAddress(), true);
+    }
+    tab = FindTabByID(id);
+    if (!tab) return true;
+    const bool wasLoaded = tab->deferredURL.empty();
+    const auto error = DiscardTab(id, true);
+    tab = FindTabByID(id);
+    if (!tab) return true;
+    const std::string target = tab->pinTarget;
+    if (action == CloseAction::Reset && !target.empty() && tab->url != target) {
+        if (!error.empty()) {
+            // It could not be unloaded (Developer Tools, an error page...):
+            // it goes back to its page loaded.
+            if (tab->view && PrepareTabNavigation(*tab)) tab->view->LoadURL(LoadableURL(target).c_str());
+        } else {
+            // As a pin just opened: its page, no back list.
+            tab->sessionState.clear();
+            tab->url = target;
+            tab->title = tab->pinTitle.empty() ? DisplayAddress(AddressHost(target)) : tab->pinTitle;
+            tab->deferredURL = LoadableURL(target);
+            fWebKitContext->SetBrowserTabDiscarded(tab->view, true, tab->url.c_str(), tab->title.c_str());
+        }
+    }
+    if (wasLoaded && error.empty()) fStatus->SetText("Pinned tab unloaded.");
+    RefreshChrome();
+    SaveSession();
+    return true;
+}
+
+void BrowserWindow::SeparateFromPin(int64 id)
+{
+    auto* tab = FindTabByID(id);
+    if (!tab || !tab->pinned || tab->pinTarget.empty() || tab->url == tab->pinTarget) return;
+    // The page as it is, its back list too, in a tab of its own after the pins.
+    UpdateSessionState(*tab);
+    const std::string url = tab->url;
+    const uint32 container = tab->container;
+    fRestoringState = tab->sessionState;
+    size_t pinned = 0;
+    for (const auto& candidate : fTabs) if (candidate.pinned) ++pinned;
+    const int64 before = fNextID;
+    CreateTab(url, true, nullptr, int32(pinned), 0, 0, 0, container);
+    if (fNextID == before) return;
+    ResetPinnedTab(id, CloseAction::Reset);
+}
+
+void BrowserWindow::ShowEditPin(int64 id)
+{
+    const auto* tab = FindTabByID(id);
+    if (!tab || !tab->pinned || tab->offTheRecord) return;
+    const std::string title = tab->pinTitle.empty() ? TabListTitle(*tab) : tab->pinTitle;
+    (new EditPinWindow(this, id, title, tab->pinTarget.empty() ? tab->url : tab->pinTarget))->Show();
+}
+
+void BrowserWindow::AddTabHygieneItems(BMenu* menu, int64 id)
+{
+    const auto* clicked = FindTabByID(id);
+    if (!clicked || !clicked->pinned || clicked->offTheRecord) return;
+    menu->AddItem(new BMenuItem("Edit Pin…", Hygiene("edit-pin", id)));
+    if (!clicked->pinTarget.empty() && clicked->url != clicked->pinTarget && !WebActionURL(clicked->url).empty())
+        menu->AddItem(new BMenuItem("Separate from Pin", Hygiene("separate-pin", id)));
+    if (fTabPrefs.unreadBadges && !UnreadSite(clicked->pinTarget, clicked->url).empty()) {
+        auto* unread = new BMenuItem("Show Unread Count", Hygiene("unread", id));
+        unread->SetMarked(!fTabPrefs.unreadBadgesOff.contains(UnreadSite(clicked->pinTarget, clicked->url)));
+        menu->AddItem(unread);
+    }
+}
+
+void BrowserWindow::ShowStripMenu(BPoint where)
+{
+    if (IsClosing()) return;
+    auto* menu = new CancellableMenu("tab-strip", fMenusCancelled);
+    menu->AddItem(new BMenuItem("New Tab", new BMessage(kNewTab)));
+    menu->AddSeparatorItem();
+    auto* duplicates = new BMenuItem("Close Duplicate Tabs", Hygiene("close-duplicates"));
+    duplicates->SetEnabled(!DuplicateTabs(HygieneTabs()).empty());
+    menu->AddItem(duplicates);
+    auto* sort = new BMenu("Sort Tabs");
+    sort->AddItem(new BMenuItem("By Site", Hygiene("sort-site")));
+    sort->AddItem(new BMenuItem("By Title", Hygiene("sort-title")));
+    sort->SetTargetForItems(this);
+    menu->AddItem(new BMenuItem(sort));
+    menu->AddItem(new BMenuItem("Unload Other Tabs", Hygiene("unload-others", SelectedTabID())));
+    menu->AddSeparatorItem();
+    auto* reopen = new BMenuItem("Reopen Closed Tab", new BMessage(kReopenTab));
+    reopen->SetEnabled(!fClosedTabs.empty());
+    menu->AddItem(reopen);
+    menu->SetTargetForItems(this);
+    menu->SetAsyncAutoDestruct(true);
+    menu->Go(where, true, false, true);
+}
+
+void BrowserWindow::CloseTabsWithUndo(const std::vector<int64>& ids, const std::string& what, bool cleaned)
+{
+    if (ids.empty()) return;
+    fBulkClose = { std::set<int64>(ids.begin(), ids.end()), {}, what, cleaned };
+    for (const auto id : ids) CloseTab(id);
+}
+
+void BrowserWindow::NoteTabClosing(const Tab& tab, size_t index)
+{
+    if (!fBulkClose.pending.contains(tab.id) || tab.offTheRecord) return;
+    fBulkClose.closed.push_back({ index, tab.url, tab.title, tab.sessionState, tab.group, tab.container });
+}
+
+void BrowserWindow::BulkCloseSettled(int64 id)
+{
+    if (!fBulkClose.pending.erase(id) || !fBulkClose.pending.empty()) return;
+    auto done = std::exchange(fBulkClose, {});
+    if (done.closed.empty()) return;
+    // Recently Cleaned (History menu) keeps what the clean-up closed.
+    if (done.cleaned && !fPrivate) {
+        std::vector<PageRecord> pages;
+        for (const auto& closed : done.closed) pages.push_back({ closed.url, closed.title });
+        fShared->Change([&](Profile& profile) {
+            profile.RecordCleanedTabs(std::move(pages), TabUseNow());
+            return SharedProfile::kClosedSessionsChanged;
+        });
+    }
+    const size_t count = done.closed.size();
+    fUndoTabs = std::move(done.closed);
+    fUndoText = (count == 1 ? std::string("Closed 1 tab") : "Closed " + std::to_string(count) + " tabs") + done.what + ".";
+    BMessage expire(kTabHygiene);
+    expire.AddString("action", "undo-expired");
+    expire.AddUInt64("generation", ++fUndoGeneration);
+    fUndoRunner = std::make_unique<BMessageRunner>(BMessenger(this), &expire, 20000000, 1);
+    RefreshNoticeBar();
+}
+
+void BrowserWindow::UndoTabClose()
+{
+    auto tabs = std::exchange(fUndoTabs, {});
+    fUndoText.clear();
+    fUndoRunner.reset();
+    // Last closed first: each goes back to the place it had then. They wait
+    // unloaded, as a restored session's tabs do.
+    for (auto closed = tabs.rbegin(); closed != tabs.rend(); ++closed) {
+        fRestoringState = closed->sessionState;
+        fOpenDiscarded = true;
+        fDiscardedTitle = closed->title;
+        const int64 before = fNextID;
+        CreateTab(closed->url, false, nullptr, int32(std::min(closed->index, fTabs.size())), 0, 0, 0, closed->container);
+        fOpenDiscarded = false;
+        fDiscardedTitle.clear();
+        if (fNextID == before) continue;
+        if (auto* tab = FindTabByID(fNextID - 1)) {
+            tab->group = closed->group && FindTabGroup(closed->group) ? closed->group : 0;
+            tab->lastUsed = TabUseNow();
+        }
+    }
+    RefreshNoticeBar();
+    RefreshChrome();
+    SaveSession();
+}
+
+void BrowserWindow::ScheduleTabCleanUp()
+{
+    const int hours = CloseUnusedHours(fTabPrefs.closeUnusedHours);
+    int64 due = 0;
+    if (hours && !fPrivate && !fPopup && fWebApp.empty() && !fExtensionPopup && !fClosingWindow) {
+        std::vector<HygieneTab> tabs;
+        for (const auto& tab : fTabs) {
+            HygieneTab entry;
+            entry.lastUsed = tab.lastUsed;
+            entry.pinned = tab.pinned;
+            entry.grouped = tab.group != 0;
+            entry.tiled = TilingOf(tab.id) != nullptr;
+            entry.audible = tab.playingAudio;
+            entry.capturing = tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen;
+            entry.shown = TabOnScreen(tab.id) || tab.hidden || tab.offTheRecord;
+            tabs.push_back(entry);
+        }
+        due = NextCleanUpTime(tabs, int64(hours) * 3600);
+    }
+    if (due == fCleanUpDue && (due != 0) == (fCleanUpRunner != nullptr)) return;
+    fCleanUpDue = due;
+    fCleanUpRunner.reset();
+    if (!due) return;
+    // One timer aimed at the next tab that falls due (at most an hour ahead,
+    // as the clock may jump while the computer sleeps).
+    BMessage tick(kTabHygiene);
+    tick.AddString("action", "clean-up");
+    fCleanUpRunner = std::make_unique<BMessageRunner>(BMessenger(this), &tick, bigtime_t(CleanUpDelay(due, TabUseNow())) * 1000000, 1);
+}
+
+void BrowserWindow::CleanUpUnusedTabs()
+{
+    fCleanUpRunner.reset();
+    fCleanUpDue = 0;
+    const int hours = CloseUnusedHours(fTabPrefs.closeUnusedHours);
+    if (hours && !fPrivate && fBulkClose.pending.empty()) {
+        const auto ids = TabsToCleanUp(HygieneTabs(), TabUseNow(), int64(hours) * 3600);
+        CloseTabsWithUndo(ids, " not used for " + UnusedLabel(hours), true);
+    }
+    ScheduleTabCleanUp();
+}
+
+void BrowserWindow::RefreshRecentlyCleanedMenu()
+{
+    if (!fRecentlyCleanedMenu) return;
+    while (fRecentlyCleanedMenu->CountItems() > 0) delete fRecentlyCleanedMenu->RemoveItem(int32(0));
+    const auto cleaned = fShared->Read([](const Profile& profile) { return profile.recentlyCleaned; });
+    // Newest first.
+    for (size_t i = cleaned.size(); i-- > 0;) {
+        auto* restore = Hygiene("restore-cleaned");
+        restore->AddInt32("index", int32(i));
+        restore->AddString("url", cleaned[i].url.c_str());
+        auto* item = NewPageMenuItem(ShortTitle(cleaned[i].title, DisplayURL(cleaned[i].url)).c_str(), restore,
+            fFavicons->Icon(cleaned[i].url));
+        item->SetTarget(this);
+        fRecentlyCleanedMenu->AddItem(item);
+        if (fRecentlyCleanedMenu->CountItems() >= 40) break;
+    }
+    if (!cleaned.empty()) {
+        fRecentlyCleanedMenu->AddSeparatorItem();
+        auto* all = new BMenuItem("Reopen All", Hygiene("restore-cleaned"));
+        all->Message()->AddInt32("index", -1);
+        all->SetTarget(this);
+        fRecentlyCleanedMenu->AddItem(all);
+    }
+    fRecentlyCleanedMenu->SetEnabled(!cleaned.empty() && !fPrivate);
+}
+
+void BrowserWindow::NoteOpener(int64 nextIDBefore, int64 opener)
+{
+    if (opener && fNextID > nextIDBefore && FindTabByID(fNextID - 1)) fOpenerReturn.Opened(fNextID - 1, opener);
+}
+
+int32 BrowserWindow::NewTabIndex() const
+{
+    if (!fTabPrefs.newTabsNextToCurrent) return -1;
+    const int64 current = SelectedTabID();
+    size_t index = 0;
+    while (index < fTabs.size() && fTabs[index].id != current) ++index;
+    if (index == fTabs.size()) return -1;
+    // After the pins, and after the current tab's tiling (its tabs stay together).
+    const auto* tiling = TilingOf(current);
+    ++index;
+    while (index < fTabs.size() && (fTabs[index].pinned || (tiling && tiling->Contains(fTabs[index].id)))) ++index;
+    return int32(index);
+}
+
+void BrowserWindow::TabHygieneCommand(const BMessage& message)
+{
+    const std::string action = message.GetString("action", "");
+    const int64 id = message.GetInt64("id", 0);
+    if (action == "clean-up") { CleanUpUnusedTabs(); return; }
+    if (action == "undo") { UndoTabClose(); return; }
+    if (action == "undo-expired") {
+        if (message.GetUInt64("generation", 0) != fUndoGeneration) return;
+        fUndoTabs.clear();
+        fUndoText.clear();
+        fUndoRunner.reset();
+        RefreshNoticeBar();
+        return;
+    }
+    if (action == "edit-pin") { ShowEditPin(id); return; }
+    if (action == "separate-pin") { SeparateFromPin(id); return; }
+    if (action == "pin-edited") {
+        auto* tab = FindTabByID(id);
+        const std::string url = WebActionURL(message.GetString("url", ""));
+        if (!tab || !tab->pinned || tab->offTheRecord || url.empty()) return;
+        std::string title = message.GetString("title", "");
+        if (title.size() > 1024) title.resize(1024);
+        // The page's own title is no name of its own.
+        tab->pinTitle = title == ParseUnreadTitle(tab->title).title || title == tab->title ? std::string() : title;
+        const bool atOld = tab->url == tab->pinTarget;
+        tab->pinTarget = url;
+        // An unloaded pin at its old page waits at the new one.
+        if (atOld && !tab->deferredURL.empty() && tab->url != url) {
+            tab->sessionState.clear();
+            tab->url = url;
+            tab->deferredURL = LoadableURL(url);
+            fWebKitContext->SetBrowserTabDiscarded(tab->view, true, tab->url.c_str(), tab->title.c_str());
+        }
+        RefreshChrome();
+        SaveSession();
+        return;
+    }
+    if (action == "unread") {
+        const auto* tab = FindTabByID(id);
+        const std::string site = tab ? UnreadSite(tab->pinTarget, tab->url) : std::string();
+        if (site.empty()) return;
+        fShared->Change([&](Profile& profile) {
+            auto& off = profile.tabPreferences.unreadBadgesOff;
+            if (!off.erase(site)) off.insert(site);
+            return SharedProfile::kSettingsChanged;
+        });
+        return;
+    }
+    if (action == "close-left") {
+        std::vector<int64> left;
+        for (const auto& tab : fTabs) {
+            if (tab.id == id) break;
+            if (!tab.pinned) left.push_back(tab.id);
+        }
+        CloseTabsWithUndo(left, " to the left", false);
+        return;
+    }
+    if (action == "close-duplicates") {
+        const auto ids = DuplicateTabs(HygieneTabs());
+        if (ids.empty()) fStatus->SetText("There are no duplicate tabs.");
+        CloseTabsWithUndo(ids, " showing the same page as another", false);
+        return;
+    }
+    if (action == "sort-site" || action == "sort-title") {
+        auto tabs = HygieneTabs();
+        // Hidden tabs keep their places, as tiles do.
+        for (size_t i = 0; i < tabs.size(); ++i) if (fTabs[i].hidden) tabs[i].tiled = true;
+        const auto order = SortedTabs(tabs, action == "sort-site" ? TabSort::Site : TabSort::Title);
+        std::vector<Tab> sorted;
+        std::vector<int64> moved;
+        for (size_t i = 0; i < order.size(); ++i) {
+            auto found = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == order[i]; });
+            if (found == fTabs.end()) return;
+            if (size_t(found - fTabs.begin()) != i) moved.push_back(order[i]);
+        }
+        if (moved.empty()) return;
+        for (const auto tabID : order)
+            sorted.push_back(std::move(*std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == tabID; })));
+        fTabs = std::move(sorted);
+        SyncBrowserWindow(moved);
+        RefreshChrome();
+        SaveSession();
+        return;
+    }
+    if (action == "unload-others") {
+        size_t unloaded = 0;
+        for (const auto& candidate : HygieneTabs())
+            if (candidate.id != id && !candidate.shown) {
+                auto* tab = FindTabByID(candidate.id);
+                if (tab && tab->deferredURL.empty() && DiscardTab(candidate.id).empty()) ++unloaded;
+            }
+        fStatus->SetText(unloaded == 1 ? "Unloaded 1 tab." : ("Unloaded " + std::to_string(unloaded) + " tabs.").c_str());
+        return;
+    }
+    if (action == "copy-addresses") {
+        const auto* clicked = FindTabByID(id);
+        if (!clicked) return;
+        std::vector<std::string> urls;
+        // Several selected tabs, with the clicked one among them: all of them.
+        const bool several = clicked->highlighted || id == fSelected;
+        for (const auto& tab : fTabs)
+            if (tab.id == id || (several && (tab.highlighted || tab.id == fSelected))) urls.push_back(SharingAddress(tab, false));
+        const auto text = AddressLines(urls);
+        if (text.empty()) return;
+        CopyToClipboard(text);
+        fStatus->SetText(urls.size() == 1 ? "Address copied." : ("Copied " + std::to_string(urls.size()) + " addresses.").c_str());
+        return;
+    }
+    if (action == "restore-cleaned") {
+        const int32 index = message.GetInt32("index", -1);
+        const std::string url = message.GetString("url", "");
+        std::vector<PageRecord> restore;
+        fShared->Change([&](Profile& profile) -> uint32 {
+            auto& cleaned = profile.recentlyCleaned;
+            if (index < 0) restore = std::exchange(cleaned, {});
+            else if (size_t(index) < cleaned.size() && cleaned[size_t(index)].url == url) {
+                restore.push_back(cleaned[size_t(index)]);
+                cleaned.erase(cleaned.begin() + index);
+            }
+            return restore.empty() ? 0u : uint32(SharedProfile::kClosedSessionsChanged);
+        });
+        for (size_t i = 0; i < restore.size(); ++i) {
+            // One comes to the front; all of them wait unloaded.
+            const bool front = restore.size() == 1;
+            fOpenDiscarded = !front;
+            fDiscardedTitle = restore[i].title;
+            CreateTab(restore[i].url, front, nullptr, -1);
+            fOpenDiscarded = false;
+            fDiscardedTitle.clear();
+        }
+        return;
+    }
+    if (action == "split-preview") {
+        const int64 page = message.GetInt64("page", 0), source = fPreview.source;
+        if (!fPreviewPage || page != fPreview.page || !FindTabByID(source)) return;
+        // The live page becomes a tab (no new request) and a tile beside its source.
+        FinishLinkPreview(page, true);
+        BMessage tile(kTileCommand);
+        tile.AddString("action", "with");
+        tile.AddInt64("id", page);
+        tile.AddInt64("anchor", source);
+        tile.AddInt32("side", int32(TileSide::Right));
+        TilingCommand(&tile);
+        return;
+    }
+}
+}
+#endif

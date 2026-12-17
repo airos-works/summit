@@ -199,6 +199,10 @@ int main()
         Expect(read.recentlyCleaned == profile.recentlyCleaned, "Recently Cleaned survives a restart");
         read.ForgetClosedPages([](const PageRecord& page, int64_t) { return page.url.ends_with("/7"); });
         Expect(read.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned - 1, "forgetting pages reaches Recently Cleaned");
+        read.RecordCleanedTabs({ { "https://new.example/", "New" } }, 1700002000);
+        read.ForgetVisitsSince(1700001500);
+        Expect(read.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned - 1 && read.recentlyCleaned.back().visited == 1700001000,
+            "clearing recent history reaches Recently Cleaned");
         Expect(Profile().tabPreferences.pinnedClose == "reset" && Profile().tabPreferences.closeUnusedHours == 0
             && !Profile().tabPreferences.newTabsNextToCurrent && !Profile().tabPreferences.returnToOpener
             && Profile().tabPreferences.linkPreviewClick == "shift" && Profile().tabPreferences.unreadBadges, "defaults");

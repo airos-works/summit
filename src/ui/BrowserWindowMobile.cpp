@@ -665,7 +665,7 @@ void BrowserWindow::RefreshMobileChrome()
         for (const auto& tab : fTabs) {
             std::string title = tab.ShownTitle();
             if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New Tab" : HostOf(tab.url);
-            ui.tabBar->AddTab(tab.id, title.c_str(), tab.errorView ? nullptr : fFavicons->Icon(tab.url).get());
+            ui.tabBar->AddTab(tab.id, title.c_str(), TabListIcon(tab).get());
         }
         ui.tabBar->SetSelected(SelectedTabID());
     }

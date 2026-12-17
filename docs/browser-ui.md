@@ -122,12 +122,111 @@ working like Firefox's address bar:
   card. After following a link, choose **Back to Pinned Page** to return or
   **Use Current Page as Pin** to change the destination. Session restore
   keeps the last page and the saved destination separately. Unpinning clears
-  the destination.
+  the destination. On air/OS and Linux, pinned tabs hold their place: see
+  [Pinned tabs, tab clean-up and link preview](#pinned-tabs-tab-clean-up-and-link-preview-632-633-645).
 - Turn on **Cycle through recently used tabs with Ctrl+Tab** in preferences
   to alternate between the last two tabs. Hold Ctrl and press Tab again to
   go further back, or Shift+Tab to reverse. Release Ctrl to switch, or press
   Escape to cancel. The order resets on restart. This setting starts off
   and leaves the numbered shortcuts and the visible tab order alone.
+
+## Pinned tabs, tab clean-up and link preview (#632, #633, #645)
+
+On air/OS and on Linux (GNOME and KDE). The rules are shared in
+`src/core/TabHygiene.*` and `src/core/LinkPreview.h`, tested by
+`summit_tab_hygiene_tests`.
+
+**Pinned tabs hold their place (#632).**
+
+- Closing a pinned tab (Command+W or Ctrl+W, a middle click, **Close Tab**)
+  unloads it and takes it back to its pinned page. It keeps its place and
+  waits, faded, until it is selected. Closing it again while it is unloaded
+  at its page removes it. Preferences › Tabs › **Closing a pinned tab**:
+  *Unloads it and goes back to its page* (the default), *Unloads it* (the
+  page it showed stays) or *Closes it*. A tab that cannot be unloaded (with
+  Developer Tools open, for example) goes back to its page loaded. A pinned
+  tab playing sound or using the camera stops: closing it is the way to
+  stop it.
+- A link in a pinned tab to another site (by registrable domain, an ordinary
+  click) opens a preview over the tab, or a tab next to it when a preview is
+  already open. Links within the site stay in the tab. Private windows do
+  not apply this.
+- **Edit Pin…** in a pinned tab's menu gives it its own name and changes its
+  page. **Separate from Pin** moves the page it has wandered to, with its
+  back list, into an ordinary tab after the pins and takes the pin back to
+  its page.
+- Unloaded tabs are drawn faded, their icons greyed out. On air/OS: in the
+  tab strip, the vertical tabs and their pinned tiles, **List All Tabs**,
+  the address field's **Switch to Tab** rows and the mobile tab bar, with
+  dimmed titles. On KDE: the tab bar (dimmed titles too), the sidebar
+  tiles and List All Tabs. On GNOME: the tab bar's icons, the sidebar rows
+  (dimmed titles) and tiles; GNOME's List All Tabs menu cannot style its
+  items.
+- A pinned tab whose page counts unread items in its title (`(3) Inbox`,
+  `[12] Chat`, `Inbox (5) - Mail`, `3 unread messages`, `• Slack`) shows the
+  count as a badge on its tile (a dot when the title only marks that there
+  is something new; Linux's horizontal tab bars show a dot and the tooltip
+  says the count), and the count is left out of its title. Years, dates,
+  times and version numbers are not counts. **Show Unread Count** in the
+  pinned tab's menu turns it off for that site; Preferences › Tabs ›
+  **Show unread counts from pinned tabs' titles** for all of them.
+- The pin's name and page and the tabs' last use survive restarts
+  (`WindowSession::pinTitles`, `lastUsed` in the profile).
+
+**Tab clean-up (#633).**
+
+- Preferences › Tabs › **Close tabs not used for**: Never (the default),
+  12 hours, 1 day, 7 days or 30 days. A tab's last use is when it was last
+  selected or left (or opened). Never closed: pinned, grouped and tiled
+  tabs, tabs playing sound or capturing, the tabs on screen, tabs an
+  extension hid, and private windows' tabs. One timer per window is set to
+  when the next tab falls due (at most an hour ahead, as the clock may jump
+  while the computer sleeps), with no polling. The tabs it closes go to
+  **History › Recently Cleaned** (the latest 100, with **Reopen All**), and
+  the notice bar offers **Undo** for 20 seconds. Clearing all history
+  clears the list. On Linux the list is in GNOME's main menu and KDE's Go
+  menu, and Undo is a toast (GNOME) or the notice line (KDE).
+- A tab's menu: **Copy Address** (**Copy Addresses**, one per line, when
+  several tabs are selected), **Unload Other Tabs**, **Close Tabs to the
+  Left**, **Close Tabs to the Right**, **Close Duplicate Tabs** and **Sort
+  Tabs › By Site / By Title**. The same commands (with **New Tab** and
+  **Reopen Closed Tab**) are in the menu of the strip's or sidebar's empty
+  part, for horizontal and vertical tabs alike.
+- Duplicates have the same address once the fragment (kept when it is a
+  route, `#/…` or `#!/…`) and a trailing slash are left out. The tab kept is
+  the pinned, tiled, playing or shown one, else the most recently used.
+- Sorting keeps pinned tabs and tiles in their places; group members sort
+  within their group, ungrouped tabs among themselves.
+- **Close Other Tabs**, **Close Tabs to the Left/Right** and **Close
+  Duplicate Tabs** leave pinned tabs and show **Undo**: the tabs come back
+  at their places (on air/OS unloaded, with their back lists and groups;
+  on Linux as new pages, without groups and tilings). Tabs reopened from
+  Recently Cleaned are new pages.
+- Preferences › Tabs › **Open new tabs next to the current tab** (off by
+  default; the New Tab command) and **Closing a tab goes back to the tab
+  that opened it** (off): a tab opened from another and closed before the
+  user switched away returns to its opener. With it off, air/OS selects
+  the neighbour and Linux keeps its earlier rule (a tab a page opened goes
+  back to its opener).
+
+**Link preview (#645).**
+
+- Shift+click on a link previews it (#580's **Preview Link**): the page
+  opens over the current tab in the same browsing context and session.
+  Preferences › Tabs › **Preview a link with**: Shift-click (the default),
+  Option-click on air/OS or Alt-click on Linux, or Off. The engine decides
+  this in its navigation policy from the click's modifiers
+  (`BWebKitView::SetLinkOpenRules` on air/OS); other modified clicks keep
+  their meaning.
+- **Open as Tab** keeps the live page as a tab next to its source; **Split**
+  makes it a tile to the right of its source (on air/OS through Tab
+  Tiling's **Tile with**). Neither loads the page again.
+- On GNOME the preview is a card over the dimmed page (a click outside
+  closes it), on KDE a framed panel; both have the site, Open as Tab, Split
+  and Close, Escape closes them, and the link menu has **Preview Link**.
+  They share `src/core/LinkPreview.h` with air/OS. Selecting another tab or
+  closing the source closes the preview. The Linux preview applies the
+  click rule in the front end's decide-policy handler.
 
 ## Commands in the address field (#631)
 

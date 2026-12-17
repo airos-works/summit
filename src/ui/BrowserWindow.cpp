@@ -1515,6 +1515,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     // F7, as in Firefox and Chrome; a menu shortcut cannot be a function key.
     fCaretBrowsingItem = new BMenuItem("Caret Browsing (F7)", new BMessage(kToggleCaretBrowsing));
     fAids = ReadAccessibilityAids(*fShared, fPrivate);
+    ReadTabPreferences();
     fCaretBrowsingItem->SetMarked(fAids.caretBrowsing);
     view->AddItem(fCaretBrowsingItem);
     // Pages' prefers-reduced-motion and prefers-contrast media queries.
@@ -1577,6 +1578,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(fHistoryMenu, "Show History", kShowHistory, 'Y');
     AddItem(fHistoryMenu, "Show Privacy Report", kShowPrivacyReport);
     AddItem(fHistoryMenu, "Clear History…", kClearHistory);
+#if SUMMIT_MODERN_WEBKIT
+    // Tabs "Close tabs not used for" closed (#633), filled when the menus are.
+    fRecentlyCleanedMenu = new BMenu("Recently Cleaned");
+    fHistoryMenu->AddItem(fRecentlyCleanedMenu);
+#endif
     fHistoryMenuFixed = fHistoryMenu->CountItems();
     menu->AddItem(fHistoryMenu);
     fBookmarksMenu = new BMenu("Bookmarks");
@@ -1746,11 +1752,14 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fPreviewSite->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     fPreviewSite->SetTruncation(B_TRUNCATE_MIDDLE);
     fKeepPreview = new BButton("preview-keep", "Open as Tab", nullptr);
+    // #645: the live page as a tile beside the tab it came from.
+    fSplitPreview = new BButton("preview-split", "Split", nullptr);
+    fSplitPreview->SetToolTip("Show the page beside this tab");
     fDismissPreview = new BButton("preview-close", "Close", nullptr);
     fDismissPreview->SetToolTip("Close preview (Escape)");
     BLayoutBuilder::Group<>(fPreviewBar).SetInsets(B_USE_DEFAULT_SPACING, B_USE_HALF_ITEM_SPACING,
             B_USE_DEFAULT_SPACING, B_USE_HALF_ITEM_SPACING)
-        .Add(fPreviewSite, 1).Add(fKeepPreview).Add(fDismissPreview);
+        .Add(fPreviewSite, 1).Add(fKeepPreview).Add(fSplitPreview).Add(fDismissPreview);
     fPreviewBar->Hide();
     // An installed Summit started with --testing keeps the environment's
     // test switches (#411): every window says so until dismissed.
@@ -1987,9 +1996,14 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 if (auto* tab = FindTabByID(restoredIDs[i])) {
                     tab->pinned = true;
                     tab->pinTarget = options.session.PinTarget(i);
+                    tab->pinTitle = options.session.PinTitle(i);
                     fWebKitContext->SetBrowserTabPinned(tab->view, true);
                 }
             }
+            // When each was last used (#633); unknown: now.
+            for (size_t i = 0; i < std::min(options.session.lastUsed.size(), restoredIDs.size()); ++i)
+                if (auto* tab = FindTabByID(restoredIDs[i]); tab && options.session.lastUsed[i] > 0)
+                    tab->lastUsed = std::min(options.session.lastUsed[i], TabUseNow());
             // A group whose tabs are all extension pages still to come stays until they are.
             if (fRestoredTabGroups.empty()) NormalizeTabGroups();
             // Its tilings (#336), shown when one of their tabs is selected.
@@ -2325,6 +2339,11 @@ void BrowserWindow::ShowLinkPreview(Tab&& page, int64 source)
         action->AddInt64("page", fSelected);
         button->SetMessage(action);
     }
+    auto* split = new BMessage(kTabHygiene);
+    split->AddString("action", "split-preview");
+    split->AddInt64("page", fSelected);
+    fSplitPreview->SetMessage(split);
+    fSplitPreview->SetEnabled(!fMobile);
     fPreviewBar->Show();
     fAddress->SetText(DisplayURL(preview.url).c_str());
     ShowCard(preview.view);
@@ -2494,6 +2513,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
         : address.url == kPrivacyReportPage ? "Privacy Report" : address.url == kFeedsPage ? "Feeds" : "Loading…";
     created.pageRevision = fPagesRevision;
     created.lastSelected = system_time();
+    created.lastUsed = TabUseNow();
     created.container = container;
     if (!extensionPage) created.offTheRecord = visit;
     AttachPageView(created, webView, extensionPage);
@@ -2694,14 +2714,14 @@ void BrowserWindow::LoadDeferredTab(Tab& tab)
     tab.view->LoadURL(url.c_str());
 }
 
-std::string BrowserWindow::DiscardTab(int64 id)
+std::string BrowserWindow::DiscardTab(int64 id, bool force)
 {
     auto* tab = FindTabByID(id);
     if (!tab) return "The tab is not in this window.";
     if (!tab->deferredURL.empty()) return { };
     // What a page would lose, or the user would notice, stays loaded.
     if (TabOnScreen(id) || fPreview.source == id) return "The tab is shown.";
-    if (tab->playingAudio || tab->capturingCamera || tab->capturingMicrophone || tab->capturingScreen || tab->keepScreenAwake)
+    if (!force && (tab->playingAudio || tab->capturingCamera || tab->capturingMicrophone || tab->capturingScreen || tab->keepScreenAwake))
         return "The tab plays sound, captures or keeps the screen on.";
     if (tab->url.empty() || tab->url.starts_with("summit:") || summit::IsExtensionPageURL(tab->url) || !Bookmarkable(tab->url))
         return "The tab does not show a web page.";
@@ -2747,6 +2767,11 @@ std::string BrowserWindow::DiscardTab(int64 id)
     tab->certificate.reset();
     tab->connectionCertificate.MakeEmpty();
     tab->softwareRendering = false;
+    // A pinned tab closed while it played or captured (#632): that ended with its page.
+    tab->playingAudio = tab->keepScreenAwake = false;
+    tab->capturingCamera = tab->capturingMicrophone = tab->capturingScreen = false;
+    tab->nowPlaying.clear();
+    if (force) UpdateKeepScreenAwake();
     fWebKitContext->SetBrowserTabDiscarded(webView, true, tab->url.c_str(), tab->title.c_str());
     if (auto* active = ActiveTab()) ShowCard(TabCard(*active));
     SyncBrowserWindow();
@@ -3056,6 +3081,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             fHoveredLink.clear();
             // Where the user left the page it hides (#627).
             if (auto* previous = FindTabByID(fSelected); previous && !forClose) UpdateSessionState(*previous);
+            // Left now: its last use (#633).
+            if (auto* previous = FindTabByID(fSelected); previous && !fRestoringSession) previous->lastUsed = TabUseNow();
 #endif
         }
         for (auto& tab : fTabs)
@@ -3089,6 +3116,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             fWebKitContext->SetBrowserTabDiscarded(fTabs[i].view, false);
         }
         if (!forClose) fTabs[i].lastSelected = system_time();
+        if (!fRestoringSession) fTabs[i].lastUsed = TabUseNow();
+        fOpenerReturn.Selected(id);
         if (!forClose && !fRestoringSession && fTabs[i].certificate && !fTabs[i].certificate->asked)
             AskAboutCertificate(fTabs[i]);
         ShowAuthenticationPrompt();
@@ -3493,7 +3522,9 @@ void BrowserWindow::FinishCloseTab(int64 id)
 #if SUMMIT_MODERN_WEBKIT
         // A tile's neighbour takes its focus (#336).
         const int64 nextTile = UntileTab(id, false);
-        const int64 successor = fTabs[i].successor;
+        // An extension's successor, else the tab that opened it (#633).
+        const int64 successor = fTabs[i].successor ? fTabs[i].successor : fOpenerReturn.AfterClose(id, fTabPrefs.returnToOpener);
+        fOpenerReturn.Forget(id);
 #endif
         // An off-the-record visit's tab cannot be reopened (#345).
         if (!fTabs[i].offTheRecord) {
@@ -3517,6 +3548,8 @@ void BrowserWindow::FinishCloseTab(int64 id)
         }
 #if SUMMIT_MODERN_WEBKIT
         Containers::Shared().ForgetRouted(fTabs[i].messenger);
+        // For the Undo of a bulk close (#633), with its back list.
+        NoteTabClosing(fTabs[i], i);
         ReleasePage(fTabs[i]);
 #else
         auto* webView = fTabs[i].view;
@@ -3897,6 +3930,10 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
             row.url.clear(); // Selection uses the tab ID. Never preconnect.
         }
         row.icon = fFavicons->Icon(page.url);
+#if SUMMIT_MODERN_WEBKIT
+        // An unloaded tab faded (#632).
+        if (const auto* tab = page.tabID ? FindTabByID(page.tabID) : nullptr) row.icon = TabListIcon(*tab);
+#endif
         rows.push_back(std::move(row));
     }
     if (!keyword && !fTor && address.search) {
@@ -4105,6 +4142,7 @@ void BrowserWindow::TabOpenedForCommand(uint64 command, Tab* tab, const std::str
 
 void BrowserWindow::TabCloseSettled(int64 id, bool closed)
 {
+    BulkCloseSettled(id);
     for (auto& entry : fExtensionWindowTabs)
         if (closed) std::erase(entry.second, id);
     for (auto command = fCloseCommands.begin(); command != fCloseCommands.end();) {
@@ -5248,6 +5286,10 @@ void BrowserWindow::RefreshChrome()
         if (tab.hidden && tab.id != fSelected) continue;
         labels.push_back({tab.id, tab.ShownTitle(), tab.loading, tab.errorView ? nullptr : fFavicons->Icon(tab.url),
             tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen});
+#if SUMMIT_MODERN_WEBKIT
+        // Faded when unloaded, a pin's name and unread count (#632).
+        DecorateTabLabel(labels.back(), tab);
+#endif
         labels.back().url = tab.url;
         labels.back().highlighted = tab.highlighted;
         labels.back().dialog = tab.dialogWaiting && tab.id != fSelected;
@@ -5289,6 +5331,10 @@ void BrowserWindow::RefreshChrome()
 #if SUMMIT_MODERN_WEBKIT
     // The containers its tabs hold (temporary ones go without, #634).
     ReportHeldContainers();
+    // The preview page's own Shift+click navigates in it (#645).
+    if (fPreviewPage && fPreviewPage->view) fPreviewPage->view->SetLinkOpenRules(0, false);
+    // Close tabs not used for… (#633): the timer follows the tabs.
+    ScheduleTabCleanUp();
     // An extension's pop-up window has no tab strip while it has one tab.
     if (fExtensionPopup && fWebApp.empty()) {
         const bool strip = fTabs.size() > 1 && !fFullScreenTab;
@@ -5421,6 +5467,10 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
     if (changes & SharedProfile::kSettingsChanged) {
         ShowSearchEngine();
 #if SUMMIT_MODERN_WEBKIT
+        // Tab preferences (#632, #633, #645): badges, the clean-up timer, link clicks.
+        if (const auto before = fTabPrefs; (ReadTabPreferences(), fTabPrefs != before)) RefreshChrome();
+#endif
+#if SUMMIT_MODERN_WEBKIT
         if (const auto aids = ReadAccessibilityAids(*fShared, fPrivate); aids != fAids) {
             fAids = aids;
             for (auto& tab : fTabs) {
@@ -5492,6 +5542,13 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
 {
     int64 id = 0;
     BPoint where;
+#if SUMMIT_MODERN_WEBKIT
+    // The strip's empty part (#633).
+    if (message.FindInt64("id", &id) == B_OK && !id && message.FindPoint("where", &where) == B_OK) {
+        ShowStripMenu(where);
+        return;
+    }
+#endif
     if (message.FindInt64("id", &id) != B_OK || message.FindPoint("where", &where) != B_OK || !FindTabByID(id)) return;
     auto item = [id](const char* label, uint32 what) {
         auto* invocation = new BMessage(what);
@@ -5506,6 +5563,19 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     menu->AddItem(item("Duplicate Tab", kDuplicateTab));
 #if SUMMIT_MODERN_WEBKIT
     const auto* clicked = FindTabByID(id);
+    auto hygiene = [id](const char* label, const char* action) {
+        auto* invocation = new BMessage(kTabHygiene);
+        invocation->AddString("action", action);
+        invocation->AddInt64("id", id);
+        return new BMenuItem(label, invocation);
+    };
+    // Copy Address (#633): with several tabs selected, all of theirs.
+    {
+        size_t selected = 0;
+        for (const auto& tab : fTabs) if (tab.highlighted || tab.id == fSelected) ++selected;
+        const bool several = clicked && (clicked->highlighted || id == fSelected) && selected > 1;
+        menu->AddItem(hygiene(several ? "Copy Addresses" : "Copy Address", "copy-addresses"));
+    }
     auto* pin = item(clicked && clicked->pinned ? "Unpin Tab" : "Pin Tab", kPinTab);
     pin->Message()->AddBool("pinned", !(clicked && clicked->pinned));
     menu->AddItem(pin);
@@ -5516,6 +5586,8 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         }
         if (clicked->pinTarget != clicked->url && !WebActionURL(clicked->url).empty())
             menu->AddItem(item("Use Current Page as Pin", kUpdatePin));
+        // Edit Pin…, Separate from Pin, Show Unread Count (#632).
+        AddTabHygieneItems(menu, id);
     }
     // Tor windows (#330): new circuits for the tab's site.
     if (fTor) {
@@ -5633,6 +5705,10 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     auto* unload = item("Unload Tab", kDiscardTab);
     unload->SetEnabled(clicked && !TabOnScreen(id) && clicked->deferredURL.empty());
     menu->AddItem(unload);
+    // #633: the others (not those on screen, playing or capturing).
+    auto* unloadOthers = hygiene("Unload Other Tabs", "unload-others");
+    unloadOthers->SetEnabled(fTabs.size() > 1);
+    menu->AddItem(unloadOthers);
 #endif
 #if SUMMIT_MODERN_WEBKIT
     menu->AddSeparatorItem();
@@ -5649,9 +5725,22 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
 #if SUMMIT_MODERN_WEBKIT
     auto* all = new BMenuItem("Bookmark All Tabs", new BMessage(kBookmarkAllTabs));
     menu->AddItem(all);
+    // #633: pinned tabs stay.
+    auto* left = hygiene("Close Tabs to the Left", "close-left");
+    left->SetEnabled(std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return !tab.pinned && tab.id != id; })
+        && !fTabs.empty() && fTabs.front().id != id && !(clicked && clicked->pinned));
+    menu->AddItem(left);
     auto* right = item("Close Tabs to the Right", kCloseTabsToRight);
     right->SetEnabled(!fTabs.empty() && fTabs.back().id != id);
     menu->AddItem(right);
+    auto* duplicates = hygiene("Close Duplicate Tabs", "close-duplicates");
+    duplicates->SetEnabled(!DuplicateTabs(HygieneTabs()).empty());
+    menu->AddItem(duplicates);
+    auto* sort = new BMenu("Sort Tabs");
+    sort->AddItem(hygiene("By Site", "sort-site"));
+    sort->AddItem(hygiene("By Title", "sort-title"));
+    sort->SetTargetForItems(this);
+    menu->AddItem(new BMenuItem(sort));
     menu->AddSeparatorItem();
     auto* reopen = new BMenuItem("Reopen Closed Tab", new BMessage(kReopenTab));
     reopen->SetEnabled(!fClosedTabs.empty());
@@ -5702,7 +5791,11 @@ void BrowserWindow::ShowTabListMenu(const BMessage& message)
             previousGroup = tab.group;
         }
 #endif
+#if SUMMIT_MODERN_WEBKIT
+        std::string label = TabListTitle(tab);
+#else
         std::string label = tab.ShownTitle();
+#endif
         if (label.empty()) label = tab.url.empty() ? "New Tab" : tab.url;
         // BMenu does not truncate; cut long titles at a character boundary.
         if (label.size() > 70) {
@@ -5719,7 +5812,12 @@ void BrowserWindow::ShowTabListMenu(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
         if (tab.group) label = "    " + label;
 #endif
+#if SUMMIT_MODERN_WEBKIT
+        // An unloaded tab's icon faded, as in the strip (#632).
+        auto* item = NewPageMenuItem(label.c_str(), select, TabListIcon(tab));
+#else
         auto* item = NewPageMenuItem(label.c_str(), select, tab.errorView ? nullptr : fFavicons->Icon(tab.url));
+#endif
         item->SetMarked(tab.id == fSelected);
         menu->AddItem(item);
     }
@@ -6563,6 +6661,7 @@ void BrowserWindow::RebuildDynamicMenus()
     fEditBookmarkItem->SetEnabled(bookmarkable && bookmarked);
 #if SUMMIT_MODERN_WEBKIT
     RefreshReadingListMenu();
+    RefreshRecentlyCleanedMenu();
 #endif
     auto clear = [](BMenu* menu, int32 fixed) {
         while (menu->CountItems() > fixed) delete menu->RemoveItem(fixed);
@@ -7047,7 +7146,9 @@ void BrowserWindow::SaveSession()
         if (fTabs[i].pinned && session.pinned == i) {
             ++session.pinned;
             session.pinTargets.push_back(Unrecorded(fTabs[i]) || tor::IsOnionURL(fTabs[i].pinTarget) ? "" : fTabs[i].pinTarget);
+            session.pinTitles.push_back(Unrecorded(fTabs[i]) ? "" : fTabs[i].pinTitle);
         }
+        session.lastUsed.push_back(fTabs[i].lastUsed);
         session.containers.push_back(fTabs[i].container);
         uint32 group = 0;
         for (size_t g = 0; g < fTabGroups.size(); ++g) if (fTabGroups[g].id == fTabs[i].group) group = uint32(g) + 1;
@@ -7426,8 +7527,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (OpenNewTabInDefaultContainer(*message)) break;
 #endif
             // A new tab shows the home page; its address is selected, ready to type over.
-            CreateTab(message->FindString("url", &url) == B_OK ? url : NewTabAddress(), true, nullptr, -1, 0, 0, 0,
+            // Next to the current tab when the preference says so (#633).
+            const int64 opener = SelectedTabID(), before = fNextID;
+            CreateTab(message->FindString("url", &url) == B_OK ? url : NewTabAddress(), true, nullptr, NewTabIndex(), 0, 0, 0,
                 message->GetUInt32("container", 0));
+            NoteOpener(before, opener);
             // Bring the provider page in front of Preferences and let its
             // redirects update the address without selecting the callback URL.
             const bool signIn = message->GetBool("sync_authorization", false);
@@ -7580,16 +7684,26 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 transfer.AddBool("last", false);
                 be_app->PostMessage(&transfer);
             } else {
+                // Pinned tabs hold their place (#632); the notice's Undo
+                // reopens the others (#633).
                 std::vector<int64> others;
-                for (const auto& page : fTabs) if (page.id != id) others.push_back(page.id);
+                for (const auto& page : fTabs) if (page.id != id && !page.pinned) others.push_back(page.id);
                 SelectTab(id);
+#if SUMMIT_MODERN_WEBKIT
+                CloseTabsWithUndo(others, "", false);
+#else
                 for (auto other : others) CloseTab(other);
+#endif
             }
             break;
         }
         case kSelectTab: case kCloseTab: {
             int64 id;
             if (message->FindInt64("id", &id) != B_OK) id = fSelected;
+#if SUMMIT_MODERN_WEBKIT
+            // The user's close: a pinned tab unloads and resets (#632).
+            if (message->what == kCloseTab) { UserCloseTab(id); break; }
+#endif
             if (message->what == kSelectTab) SelectTab(id); else CloseTab(id); break;
         }
         case kBack:
@@ -7870,9 +7984,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 if (after) right.push_back(candidate.id);
                 if (candidate.id == id) after = true;
             }
-            for (auto close : right) CloseTab(close);
+            // One action, which the notice's Undo reopens (#633).
+            CloseTabsWithUndo(right, " to the right", false);
             break;
         }
+        case kTabHygiene: TabHygieneCommand(*message); break;
         case kDismissDrmNotice: {
             if (auto* target = FindTabByID(message->GetInt64("tab", 0))) {
                 target->drmKeySystem = "-";
@@ -8822,7 +8938,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 // A link of an off-the-record visit's site stays in the visit (#345).
                 if (tab && tab->offTheRecord && !message->HasUInt32("container") && requestotr::OnSite(url, tab->offTheRecord->site))
                     fNewTabVisit = tab->offTheRecord;
+                const int64 openerID = tab ? tab->id : 0, before = fNextID;
                 CreateTab(url, false, nullptr, BackgroundTabIndex(), 0, 0, 0, message->GetUInt32("container", tab ? tab->container : 0));
+                NoteOpener(before, openerID);
             }
             else if (message->what == kOpenLinkInNewWindow) RequestNewWindow({ url }, fPrivate, fTor);
             else if (message->what == kOpenLinkInNewPrivateWindow) RequestNewWindow({ url }, true);
@@ -9763,6 +9881,15 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
         CreateTab(url, true, nullptr, index, 0, 0, identifier, 0);
         return;
     }
+    // A link with a target clicked with the preview modifiers (#645): a
+    // preview of it instead of the new page.
+    if (const uint32 preview = PreviewModifiers(); preview && !message.GetBool("popup", false) && message.GetBool("user_gesture", false)
+        && button == B_PRIMARY_MOUSE_BUTTON && uint32(modifiers & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) == preview)
+        if (const auto target = PreviewTarget(*opener, url); !target.empty()) {
+            BWebKitView::DeclineNewPage(identifier);
+            CreateTab(target, true, nullptr, -1, 0, 0, 0, opener->container, false, opener->id);
+            return;
+        }
     // A web app's window has no tabs: what its pages open goes in a window.
     if (message.GetBool("popup", false) || (modifiers & B_SHIFT_KEY && !(modifiers & B_COMMAND_KEY)) || !fWebApp.empty()) {
         // A sized pop-up (sign-in and payment windows) or Shift-click: its own window.
@@ -9801,7 +9928,9 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == opener->id) index = int32(i) + 1;
     if (background && opener->id == fSelected) index = BackgroundTabIndex();
     // The engine names the opener's container; the page is already of it.
+    const int64 openerID = opener->id, before = fNextID;
     CreateTab(url, !background, nullptr, index, 0, 0, identifier, message.GetUInt32("container", opener->container));
+    NoteOpener(before, openerID);
 }
 
 void BrowserWindow::LinkOpenRequested(const BMessage& message)
@@ -9814,6 +9943,22 @@ void BrowserWindow::LinkOpenRequested(const BMessage& message)
     message.FindMessenger("view", &sender);
     const auto* opener = FindTab(sender);
     const uint32 container = opener ? opener->container : 0;
+    const int64 openerID = opener ? opener->id : 0, before = fNextID;
+    // A click with the preview modifiers (#645), or a pinned tab's link to
+    // another site (#632): a preview over the tab, else a tab beside it.
+    if (message.GetBool("preview", false) || message.GetBool("outside", false)) {
+        if (!opener || opener->id == fPreview.page) return;
+        if (const auto target = PreviewTarget(*opener, url); !target.empty()) {
+            CreateTab(target, true, nullptr, -1, 0, 0, 0, container, false, opener->id);
+            return;
+        }
+        if (opener->offTheRecord && requestotr::OnSite(url, opener->offTheRecord->site)) fNewTabVisit = opener->offTheRecord;
+        int32 index = -1;
+        for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == opener->id) index = int32(i) + 1;
+        CreateTab(url, true, nullptr, index, 0, 0, 0, container);
+        NoteOpener(before, openerID);
+        return;
+    }
     // A link of an off-the-record visit's site opens in the visit (#345).
     if (opener && opener->offTheRecord && requestotr::OnSite(url, opener->offTheRecord->site)) fNewTabVisit = opener->offTheRecord;
     // Shift brings the new tab to the front, as in other browsers.
@@ -9822,6 +9967,7 @@ void BrowserWindow::LinkOpenRequested(const BMessage& message)
         for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == fSelected) index = int32(i) + 1;
         CreateTab(url, true, nullptr, index, 0, 0, 0, container);
     } else CreateTab(url, false, nullptr, BackgroundTabIndex(), 0, 0, 0, container);
+    NoteOpener(before, openerID);
 }
 
 void BrowserWindow::LinkHovered(const BMessage& message)

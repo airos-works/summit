@@ -73,7 +73,7 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
     bangsToggled = 'pbng', bangsAIToggled = 'pbai', privateSearchChosen = 'ppsx',
-    recentTabOrderToggled = 'prto', restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
+    tabPreferenceChanged = 'ptab', recentTabOrderToggled = 'prto', restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
     mcpCopy = 'pmcc', mcpNewToken = 'pmnt', mcpNewTokenConfirmed = 'pmnc', checkForUpdatesToggled = 'pupd',
     siteBlock = 'pssb', siteRemove = 'pssr', siteDurationChosen = 'pssd', protocolSelected = 'ppse', protocolRemove = 'pprm',
     preventTrackingToggled = 'pptr', httpsFirstToggled = 'phtf', cookieSiteSelected = 'pcss', cookieSiteAdd = 'pcsa', cookieSiteRemove = 'pcsr',
@@ -151,6 +151,37 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fRecentTabOrder = new BCheckBox("recent-tabs", "Cycle through recently used tabs with Ctrl+Tab",
         new BMessage(recentTabOrderToggled));
     fRecentTabOrder->SetValue(state.recentTabOrder ? B_CONTROL_ON : B_CONTROL_OFF);
+    // Tabs (#632, #633, #645).
+    fTabsNextToCurrent = new BCheckBox("tabs-next", "Open new tabs next to the current tab", new BMessage(tabPreferenceChanged));
+    fTabsNextToCurrent->SetValue(state.newTabsNextToCurrent ? B_CONTROL_ON : B_CONTROL_OFF);
+    fReturnToOpener = new BCheckBox("tabs-opener", "Closing a tab goes back to the tab that opened it",
+        new BMessage(tabPreferenceChanged));
+    fReturnToOpener->SetValue(state.returnToOpener ? B_CONTROL_ON : B_CONTROL_OFF);
+    fUnreadBadges = new BCheckBox("tabs-unread", "Show unread counts from pinned tabs' titles", new BMessage(tabPreferenceChanged));
+    fUnreadBadges->SetValue(state.unreadBadges ? B_CONTROL_ON : B_CONTROL_OFF);
+    auto choices = [](const char* name, std::initializer_list<std::pair<const char*, const char*>> items, const std::string& current) {
+        auto* menu = new BPopUpMenu(name);
+        for (const auto& [label, value] : items) {
+            auto* message = new BMessage(tabPreferenceChanged);
+            message->AddString("value", value);
+            auto* item = new BMenuItem(label, message);
+            item->SetMarked(current == value);
+            menu->AddItem(item);
+        }
+        if (!menu->FindMarked()) menu->ItemAt(0)->SetMarked(true);
+        return menu;
+    };
+    fCloseUnused = choices("close-unused", {{"Never", "0"}, {"12 hours", "12"}, {"1 day", "24"}, {"7 days", "168"}, {"30 days", "720"}},
+        std::to_string(state.closeUnusedHours));
+    fPinnedClose = choices("pinned-close", {{"Unloads it and goes back to its page", "reset"}, {"Unloads it", "unload"},
+        {"Closes it", "close"}}, state.pinnedClose);
+    fPreviewClick = choices("preview-click", {{"Shift-click", "shift"}, {"Option-click", "alt"}, {"Off", "off"}}, state.linkPreviewClick);
+    auto* closeUnusedField = new BMenuField("close-unused-field", "Close tabs not used for:", fCloseUnused);
+    auto* pinnedCloseField = new BMenuField("pinned-close-field", "Closing a pinned tab:", fPinnedClose);
+    auto* previewClickField = new BMenuField("preview-click-field", "Preview a link with:", fPreviewClick);
+    auto* tabsHint = new BStringView("tabs-hint", "Pinned, grouped, tiled and playing tabs stay. History › Recently Cleaned "
+        "has the tabs closed.");
+    tabsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* restoreHint = new BStringView("restore-hint", "Also after the computer was shut down or restarted.");
     restoreHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     // Push messages (#148) arrive only while Summit runs.
@@ -304,6 +335,26 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .Add(SectionTitle("bookmarks-title", "Bookmarks"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fBookmarksBar)
+        .End()
+        .AddStrut(6)
+        .Add(SectionTitle("tabs-title", "Tabs"))
+        .AddGroup(B_VERTICAL, 4).SetInsets(12, 0, 0, 0)
+            .Add(fTabsNextToCurrent)
+            .Add(fReturnToOpener)
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(closeUnusedField)
+                .AddGlue()
+            .End()
+            .Add(tabsHint)
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(pinnedCloseField)
+                .AddGlue()
+            .End()
+            .Add(fUnreadBadges)
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(previewClickField)
+                .AddGlue()
+            .End()
         .End()
         .AddStrut(6)
         .Add(SectionTitle("appearance-title", "Appearance"))
@@ -1097,6 +1148,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&change);
             break;
         }
+        case tabPreferenceChanged: SendTabPreferences(); break;
         case recentTabOrderToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("recent_tab_order", fRecentTabOrder->Value() == B_CONTROL_ON);
@@ -1404,6 +1456,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fRestoreSession->SetValue(restore ? B_CONTROL_ON : B_CONTROL_OFF);
             if (message->HasBool("recent_tab_order"))
                 fRecentTabOrder->SetValue(message->GetBool("recent_tab_order", false) ? B_CONTROL_ON : B_CONTROL_OFF);
+            ShowTabPreferences(*message);
             bool background = true;
             if (message->FindBool("background_notifications", &background) == B_OK)
                 fBackgroundNotifications->SetValue(background ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -1582,5 +1635,38 @@ bool PreferencesWindow::QuitRequested()
     closed.AddMessenger("window", BMessenger(this));
     fOwner.SendMessage(&closed);
     return true;
+}
+}
+
+namespace summit {
+void PreferencesWindow::SendTabPreferences()
+{
+    auto marked = [](BPopUpMenu* menu) -> const char* {
+        const auto* item = menu->FindMarked();
+        return item && item->Message() ? item->Message()->GetString("value", "") : "";
+    };
+    BMessage changed(kPreferencesChanged);
+    changed.AddBool("tabs_next_to_current", fTabsNextToCurrent->Value() == B_CONTROL_ON);
+    changed.AddBool("tabs_return_to_opener", fReturnToOpener->Value() == B_CONTROL_ON);
+    changed.AddBool("tabs_unread_badges", fUnreadBadges->Value() == B_CONTROL_ON);
+    changed.AddInt32("tabs_close_unused_hours", atoi(marked(fCloseUnused)));
+    changed.AddString("tabs_pinned_close", marked(fPinnedClose));
+    changed.AddString("tabs_preview_click", marked(fPreviewClick));
+    fOwner.SendMessage(&changed);
+}
+
+void PreferencesWindow::ShowTabPreferences(const BMessage& message)
+{
+    auto mark = [](BPopUpMenu* menu, const std::string& value) {
+        for (int32 i = 0; auto* item = menu->ItemAt(i); ++i)
+            if (item->Message() && value == item->Message()->GetString("value", "")) item->SetMarked(true);
+    };
+    bool flag = false;
+    if (message.FindBool("tabs_next_to_current", &flag) == B_OK) fTabsNextToCurrent->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (message.FindBool("tabs_return_to_opener", &flag) == B_OK) fReturnToOpener->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (message.FindBool("tabs_unread_badges", &flag) == B_OK) fUnreadBadges->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (int32 hours = 0; message.FindInt32("tabs_close_unused_hours", &hours) == B_OK) mark(fCloseUnused, std::to_string(hours));
+    if (const char* text = nullptr; message.FindString("tabs_pinned_close", &text) == B_OK && text) mark(fPinnedClose, text);
+    if (const char* text = nullptr; message.FindString("tabs_preview_click", &text) == B_OK && text) mark(fPreviewClick, text);
 }
 }

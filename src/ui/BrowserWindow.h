@@ -6,6 +6,7 @@
 #include "core/Suggest.h"
 #include "core/TabSelection.h"
 #include "core/LinkPreview.h"
+#include "core/TabHygiene.h"
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitView.h>
 #include "AutoFillStore.h"
@@ -64,6 +65,7 @@ class FeedService;
 class ToolButton;
 class ExtensionActionButton;
 class TabStrip;
+struct TabLabel;
 class ProgressLine;
 class DownloadsButton;
 class ShieldButton;
@@ -358,6 +360,11 @@ private:
         // sound and whether it is muted (#70).
         bool pinned = false, playingAudio = false, audioMuted = false;
         std::string pinTarget;
+        // Its own name from Edit Pin… (#632), empty for the page's title.
+        std::string pinTitle;
+        // When it was last used (#633, summit::TabUseNow()): created,
+        // selected, left, restored; saved with the session.
+        int64 lastUsed = 0;
         uint64 selectionOrder = 0;
         // navigator.mediaSession.metadata of a tab that plays sound (#144):
         // "Title — Artist", for the tab menu's media controls.
@@ -833,7 +840,9 @@ private:
     // Unloads a background tab into a new view that loads its address when
     // the tab is selected (tabs.discard, Unload Tab). The reason it cannot,
     // or empty.
-    std::string DiscardTab(int64 id);
+    // force (a pinned tab's close, #632): also a tab that plays sound,
+    // captures, keeps the screen on or shows Reader view.
+    std::string DiscardTab(int64 id, bool force = false);
     // #627: reads a loaded tab's back/forward list into its sessionState;
     // loads a deferred tab, from its saved list when it has one.
     void UpdateSessionState(Tab&);
@@ -1099,6 +1108,58 @@ private:
     // group: the tab group it is in afterwards (a drag along the strip).
     void MoveTabTo(int64 id, size_t index, std::optional<int64> group = std::nullopt);
     void SetTabPinned(int64 id, bool pinned);
+    // Tab hygiene (#632, #633, #645; BrowserWindowTabHygiene.cpp).
+    // A close the user asked for (Command+W, a middle click, the close box,
+    // the tab menu): a pinned tab unloads and goes back to its page, as the
+    // preference says (summit::DecideTabClose).
+    void UserCloseTab(int64 id);
+    bool ResetPinnedTab(int64 id, summit::CloseAction);
+    void SeparateFromPin(int64 id);
+    void ShowEditPin(int64 id);
+    void TabHygieneCommand(const BMessage&);
+    std::vector<summit::HygieneTab> HygieneTabs() const;
+    // Closes tabs as one action that the notice bar's Undo reopens; cleaned:
+    // "Close tabs not used for" closed them (Recently Cleaned keeps them).
+    void CloseTabsWithUndo(const std::vector<int64>& ids, const std::string& what, bool cleaned);
+    void NoteTabClosing(const Tab&, size_t index);
+    void BulkCloseSettled(int64 id);
+    void UndoTabClose();
+    void ScheduleTabCleanUp();
+    void CleanUpUnusedTabs();
+    void ReadTabPreferences();
+    uint32 PreviewModifiers() const;
+    void DecorateTabLabel(TabLabel&, const Tab&);
+    // The title lists of tabs show: a pin's own name, without an unread count.
+    std::string TabListTitle(const Tab&) const;
+    std::shared_ptr<const BBitmap> TabListIcon(const Tab&);
+    void AddTabHygieneItems(BMenu*, int64 id);
+    // The menu of the strip's (or sidebar's) empty part.
+    void ShowStripMenu(BPoint where);
+    void RefreshRecentlyCleanedMenu();
+    void NoteOpener(int64 nextIDBefore, int64 opener);
+    int32 NewTabIndex() const;
+    summit::Profile::TabPreferences fTabPrefs;
+    summit::OpenerReturn fOpenerReturn;
+    struct ClosedForUndo {
+        size_t index = 0;
+        std::string url, title, sessionState;
+        int64 group = 0;
+        uint32 container = 0;
+    };
+    struct BulkClose {
+        std::set<int64> pending;
+        std::vector<ClosedForUndo> closed;
+        std::string what;
+        bool cleaned = false;
+    } fBulkClose;
+    std::vector<ClosedForUndo> fUndoTabs;
+    std::string fUndoText;
+    uint64 fUndoGeneration = 0;
+    std::unique_ptr<BMessageRunner> fCleanUpRunner, fUndoRunner;
+    int64 fCleanUpDue = 0;
+    BMenu* fRecentlyCleanedMenu = nullptr;
+    // Faded icons of unloaded tabs, by the icon they are made from.
+    std::map<const BBitmap*, std::pair<std::weak_ptr<const BBitmap>, std::shared_ptr<const BBitmap>>> fFadedIcons;
     // Tab groups, as in Chrome and Firefox (BrowserWindowFeatures.cpp): a
     // title, one of Chrome's nine colours and whether it is collapsed; its
     // tabs are adjacent and never pinned. Identifiers are unique among the
@@ -1793,6 +1854,7 @@ private:
     BGroupView* fPreviewBar = nullptr;
     BStringView* fPreviewSite = nullptr;
     BButton* fKeepPreview = nullptr;
+    BButton* fSplitPreview = nullptr;
     BButton* fDismissPreview = nullptr;
     std::vector<TabGroup> fTabGroups;
     // The group whose tabs DetachTab is moving to another window with them.

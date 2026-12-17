@@ -493,6 +493,8 @@ void BrowserWindow::SetTabPinned(int64 id, bool pinned)
     if (!tab || tab->pinned == pinned) return;
     tab->pinned = pinned;
     tab->pinTarget = pinned && !tab->offTheRecord ? WebActionURL(tab->url) : "";
+    // Its own name goes with the pin (#632).
+    tab->pinTitle.clear();
     // A pinned tab is in no group.
     if (pinned) tab->group = 0;
 #if SUMMIT_MODERN_WEBKIT
@@ -788,6 +790,18 @@ void BrowserWindow::RefreshNoticeBar()
 #endif
     if (!fNoticeBar) return;
     auto* tab = ActiveTab();
+#if SUMMIT_MODERN_WEBKIT
+    // After closing several tabs at once (#633): Undo, for 20 seconds.
+    if (!fUndoTabs.empty() && !fUndoText.empty()) {
+        auto* undo = new BMessage(kTabHygiene);
+        undo->AddString("action", "undo");
+        auto* dismiss = new BMessage(kTabHygiene);
+        dismiss->AddString("action", "undo-expired");
+        dismiss->AddUInt64("generation", fUndoGeneration);
+        fNoticeBar->SetNotice(fUndoText, {{"Undo", undo}, {"OK", dismiss}});
+        return;
+    }
+#endif
     auto with = [](uint32 what, int64 id) {
         auto* message = new BMessage(what);
         message->AddInt64("tab", id);

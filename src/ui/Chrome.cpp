@@ -819,7 +819,63 @@ void CancellableMenu::MessageReceived(BMessage* message)
     BPopUpMenu::MessageReceived(message);
 }
 
-void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop)
+std::shared_ptr<const BBitmap> MakeFadedIcon(const BBitmap& icon)
+{
+    if (icon.ColorSpace() != B_RGBA32 && icon.ColorSpace() != B_RGB32) return nullptr;
+    auto faded = std::make_shared<BBitmap>(icon.Bounds(), B_RGBA32);
+    if (faded->InitCheck() != B_OK) return nullptr;
+    const int32 rows = icon.Bounds().IntegerHeight() + 1, columns = icon.Bounds().IntegerWidth() + 1;
+    const bool alpha = icon.ColorSpace() == B_RGBA32;
+    for (int32 y = 0; y < rows; ++y) {
+        const auto* from = static_cast<const uint8*>(icon.Bits()) + y * icon.BytesPerRow();
+        auto* to = static_cast<uint8*>(faded->Bits()) + y * faded->BytesPerRow();
+        for (int32 x = 0; x < columns; ++x, from += 4, to += 4) {
+            // B_RGBA32 is BGRA in memory: mostly grey, at half opacity.
+            const int grey = (from[0] * 11 + from[1] * 59 + from[2] * 30) / 100;
+            for (int c = 0; c < 3; ++c) to[c] = uint8((from[c] + grey * 3) / 4);
+            to[3] = uint8((alpha ? from[3] : 255) / 2);
+        }
+    }
+    return faded;
+}
+
+void DrawUnreadBadge(BView* view, BPoint leftTop, int count)
+{
+    if (!count) return;
+    view->PushState();
+    view->SetDrawingMode(B_OP_ALPHA);
+    const rgb_color fill { 214, 48, 49, 255 };
+    if (count < 0) {
+        view->SetHighColor(view->LowColor());
+        view->FillEllipse(leftTop + BPoint(15, 1), 4.5f, 4.5f);
+        view->SetHighColor(fill);
+        view->FillEllipse(leftTop + BPoint(15, 1), 3.5f, 3.5f);
+        view->PopState();
+        return;
+    }
+    BFont font(be_bold_font);
+    font.SetSize(std::max(8.0f, be_plain_font->Size() * 0.7f));
+    view->SetFont(&font);
+    const BString text(count > 99 ? "99+" : std::to_string(count).c_str());
+    font_height metrics;
+    font.GetHeight(&metrics);
+    const float height = std::ceil(metrics.ascent + metrics.descent) + 1;
+    const float width = std::max(height, std::ceil(font.StringWidth(text)) + 5);
+    // Over the icon's top right corner, inside the tile.
+    BRect badge(0, 0, width - 1, height - 1);
+    badge.OffsetTo(leftTop.x + 16 - width / 2 - 1, leftTop.y - 4);
+    view->SetHighColor(255, 255, 255, 230);
+    view->FillRoundRect(badge.InsetByCopy(-1, -1), height / 2 + 1, height / 2 + 1);
+    view->SetHighColor(fill);
+    view->FillRoundRect(badge, height / 2, height / 2);
+    view->SetHighColor(255, 255, 255);
+    view->SetLowColor(fill);
+    view->SetDrawingMode(B_OP_OVER);
+    view->DrawString(text, BPoint(std::floor(badge.left + (width - font.StringWidth(text)) / 2), std::floor(badge.top + metrics.ascent + 0.5f)));
+    view->PopState();
+}
+
+void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded)
 {
     if (icon) {
         view->PushState();
@@ -831,7 +887,8 @@ void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop)
         return;
     }
     view->PushState();
-    view->SetHighColor(128, 142, 135);
+    view->SetHighColor(faded ? rgb_color { 128, 142, 135, 110 } : rgb_color { 128, 142, 135, 255 });
+    if (faded) view->SetDrawingMode(B_OP_ALPHA);
     view->SetPenSize(1.2f);
     const BPoint centre = leftTop + BPoint(7.5f, 7.5f);
     view->StrokeEllipse(centre, 6.5f, 6.5f);
@@ -1868,10 +1925,14 @@ void TabStrip::DrawHaiku(BRect update)
         if (fTabs[i].loading && !fTabs[i].icon) {
             SetHighColor(Mix(text, base, 0.35f));
             FillEllipse(icon + BPoint(7.5f, 7.5f), 2.5f, 2.5f);
-        } else DrawSiteIcon(this, fTabs[i].icon.get(), icon);
+        } else DrawSiteIcon(this, fTabs[i].icon.get(), icon, fTabs[i].unloaded);
         if (fTabs[i].loading && fTabs[i].icon) {
             SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
             FillEllipse(icon + BPoint(15, 15), 2.5f, 2.5f);
+        }
+        if (fTabs[i].unread) {
+            SetLowColor(Raised(i) ? colors.panel : base);
+            DrawUnreadBadge(this, icon, fTabs[i].unread);
         }
         if (fTabs[i].capturing) {
             SetHighColor(214, 40, 40);
@@ -1887,7 +1948,8 @@ void TabStrip::DrawHaiku(BRect update)
         BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
         const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
-        SetHighColor(selected ? selectedText : Mix(text, base, 0.25f));
+        // An unloaded tab's title is dimmed too (#632).
+        SetHighColor(Mix(selected ? selectedText : Mix(text, base, 0.25f), base, fTabs[i].unloaded ? 0.4f : 0));
         SetLowColor(base);
         SetDrawingMode(B_OP_OVER);
         DrawString(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
@@ -1979,7 +2041,12 @@ void TabStrip::DrawSafari(BRect)
         TruncateString(&text, B_TRUNCATE_END, std::max(0.0f, rect.right - (CloseShown(i) ? 30 : 8) - textLeft));
         const BPoint icon(rect.left + 9, rect.top + std::floor((rect.Height() - 15) / 2));
         if (fTabs[i].loading && !fTabs[i].icon) FillEllipse(icon + BPoint(7.5f, 7.5f), 2.5f, 2.5f);
-        else DrawSiteIcon(this, fTabs[i].icon.get(), icon);
+        else DrawSiteIcon(this, fTabs[i].icon.get(), icon, fTabs[i].unloaded);
+        if (fTabs[i].unread) {
+            SetLowColor(selected ? selectedTab : strip);
+            DrawUnreadBadge(this, icon, fTabs[i].unread);
+            SetHighColor(selected ? selectedText : otherText);
+        }
         if (fTabs[i].loading && fTabs[i].icon) {
             // A loading page keeps its icon, with a dot on its corner.
             SetHighColor(44, 125, 104);
@@ -2001,7 +2068,9 @@ void TabStrip::DrawSafari(BRect)
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : otherText);
         SetHighColor(selected ? selectedText : otherText);
         if (pinned) continue;
+        if (fTabs[i].unloaded) SetHighColor(Mix(selected ? selectedText : otherText, selected ? selectedTab : strip, 0.4f));
         DrawString(text, BPoint(textLeft, 22));
+        SetHighColor(selected ? selectedText : otherText);
         if (!CloseShown(i)) continue;
         StrokeLine(BPoint(rect.right - 16, 14), BPoint(rect.right - 10, 20));
         StrokeLine(BPoint(rect.right - 10, 14), BPoint(rect.right - 16, 20));
@@ -2104,8 +2173,9 @@ void TabStrip::MouseDown(BPoint point)
             Window()->PostMessage(&mute);
             return;
         }
-        // Pinned tabs close only from their menu.
-        const bool close = !fTabs[i].pinned && (CloseRect(i).Contains(point) || buttons & B_TERTIARY_MOUSE_BUTTON);
+        // Pinned tabs have no close box; a middle click unloads and resets
+        // them (#632, the window decides).
+        const bool close = (!fTabs[i].pinned && CloseRect(i).Contains(point)) || (buttons & B_TERTIARY_MOUSE_BUTTON);
         BMessage message(close ? kCloseTab : kSelectTab);
         message.AddInt64("id", fTabs[i].id);
         Window()->PostMessage(&message);
@@ -2117,6 +2187,14 @@ void TabStrip::MouseDown(BPoint point)
             fDragging = fDragOutside = false;
             SetMouseEventMask(B_POINTER_EVENTS, B_NO_POINTER_HISTORY);
         }
+        return;
+    }
+    // The empty part's menu: New Tab, Close Duplicate Tabs, Sort Tabs… (#633).
+    if (buttons & B_SECONDARY_MOUSE_BUTTON) {
+        BMessage menu(kTabMenu);
+        menu.AddInt64("id", 0);
+        menu.AddPoint("where", ConvertToScreen(point));
+        Window()->PostMessage(&menu);
         return;
     }
     // A double click on the empty part of the strip opens a tab.

@@ -83,6 +83,25 @@ memory their allocators hold back to the system (`BWebKitReleaseFreeMemory()`
 on air/OS, `webkit_summit_release_free_memory()` on Linux; see
 performance.md, 17 December 2026).
 
+Unloading by hand: **Unload Tab** and **Unload Other Tabs** (#633, the
+tabs on screen, pinned to the window's tiles, playing, capturing or hidden
+by an extension stay) in the tab menu. Closing a pinned tab unloads it and
+takes it back to its pinned page (#632, `BrowserWindow::ResetPinnedTab`,
+which calls `DiscardTab(id, true)`: the user's close also stops a pinned
+tab's sound or capture). Unloaded tabs are drawn faded, their icons greyed
+(`MakeFadedIcon` in `Chrome.cpp`).
+
+**Close tabs not used for** (#633, browser-ui.md) closes tabs, unlike
+unloading: they go to History › Recently Cleaned. Each tab's last use is
+kept in one place for every front end: `Tab::lastUsed` (air/OS) and
+`Tab::fLastUsed` (Linux), seconds since the epoch from
+`summit::TabUseNow()`, saved per window in `WindowSession::lastUsed`. The
+rules are `src/core/TabHygiene.h`: `HygieneTab` describes a tab,
+`CleanUpCandidate` says which may close, `TabsToCleanUp(tabs, now, maxAge)`
+and `NextCleanUpTime` pick them and the next due time, and
+`DueTabs`/`NextDueTime` take another rule (unloading after a time in the
+background, #626, can use them).
+
 Not done yet: unloading after a long time in the background regardless of
 memory.
 

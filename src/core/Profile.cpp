@@ -2024,12 +2024,16 @@ bool Profile::ForgetSite(const std::string& site)
     changed |= std::erase_if(externalApplications, [](const auto& entry) { return entry.second.empty(); }) > 0;
     // Its container rules (#635) name the site too.
     changed |= std::erase_if(containerRules, [&](const ContainerRule& rule) { return ofSite(rule.host); }) > 0;
+    // A pinned site's unread count switched off (#632).
+    changed |= std::erase_if(tabPreferences.unreadBadgesOff, ofSite) > 0;
     return changed;
 }
 
 size_t Profile::ForgetVisitsSince(int64_t since)
 {
     std::erase_if(closedSessions, [&](const ClosedSession& session) { return session.time >= since; });
+    // Tabs closed as unused then (#633).
+    std::erase_if(recentlyCleaned, [&](const PageRecord& page) { return page.visited >= since; });
     // What was typed to choose commands then goes too (#631).
     for (auto command = commandPicks.begin(); command != commandPicks.end();) {
         std::erase_if(command->second, [&](const auto& pick) { return pick.second.last >= since; });

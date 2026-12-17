@@ -193,10 +193,16 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   bookmarks HTML. A [Reading List](docs/browser-ui.md#reading-list-156) keeps
   offline copies of pages to read later, and a [feed reader](docs/feeds.md)
   follows sites' RSS, Atom and JSON feeds (and YouTube channels).
-- **Preview Link** on air/OS and Android opens a citation temporarily.
-  Right-click or long-press the link, then choose **Preview Link**. Close
-  it to return to your place or choose **Open as Tab** to keep the page
-  where you scrolled. Escape and Android Back also dismiss a preview.
+- **Preview Link** on air/OS, Linux and Android opens a citation temporarily.
+  Shift+click the link (air/OS and Linux), or right-click or long-press it
+  and choose **Preview Link**. Close it to return to your place, choose
+  **Open as Tab** to keep the page where you scrolled or **Split** to show
+  it beside the tab. Escape and Android Back also dismiss a preview.
+- [Pinned tabs hold their place and tabs clean up after themselves](docs/browser-ui.md#pinned-tabs-tab-clean-up-and-link-preview-632-633-645):
+  closing a pinned tab unloads it back to its page, unread counts from
+  titles show as badges, unused tabs can close by themselves into History ›
+  Recently Cleaned, and the tab menu closes duplicates, sorts, unloads and
+  copies addresses, with Undo.
 - [Tab tiling](docs/tab-tiling.md): up to four tabs of a window side by side,
   stacked, in a grid or split by dropping a tab onto a page's edge, with
   draggable splitters, one toolbar for the focused tile and a follower mode

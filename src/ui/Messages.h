@@ -389,4 +389,12 @@ constexpr uint32 kSafeModeExtensions = 'sfex';
 constexpr uint32 kLockPrivateWindows = 'lkpr';
 constexpr uint32 kLockWindow = 'lkwn';
 constexpr uint32 kUnlockWindow = 'ulwn';
+// Tab hygiene (#632, #633, #645; BrowserWindowTabHygiene.cpp): "action"
+// (string) and "id" (the tab): "edit-pin", "pin-edited" ("title", "url"),
+// "separate-pin", "unread" (the site's unread count on or off),
+// "close-left", "close-duplicates", "sort-site", "sort-title",
+// "unload-others", "copy-addresses", "clean-up" (the timer), "undo",
+// "undo-expired" ("generation"), "restore-cleaned" ("index", -1: all),
+// "split-preview" ("page").
+constexpr uint32 kTabHygiene = 'thyg';
 }

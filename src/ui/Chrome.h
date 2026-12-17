@@ -208,9 +208,15 @@ struct TabLabel {
     float cellLeft = 0, cellRight = 1;
     int cellTop = 0, cellBottom = 1, cellRows = 1;
     bool highlighted = false;
+    // Unloaded (#632): drawn faded (the icon is already a faded copy). A
+    // pinned tab's unread count from its title (summit::ParseUnreadTitle):
+    // a badge on its icon; summit::kUnreadDot a dot, 0 none.
+    bool unloaded = false;
+    int unread = 0;
     bool operator==(const TabLabel& other) const
     {
         return id == other.id && title == other.title && loading == other.loading && icon == other.icon
+            && unloaded == other.unloaded && unread == other.unread
             && tiling == other.tiling && tileShown == other.tileShown && highlighted == other.highlighted
             && cellLeft == other.cellLeft && cellRight == other.cellRight && cellTop == other.cellTop
             && cellBottom == other.cellBottom && cellRows == other.cellRows
@@ -235,8 +241,13 @@ struct TabGroupLabel {
     }
 };
 struct BookmarkButton;
-// Draws a site icon, or a neutral globe when there is none.
-void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop);
+// Draws a site icon, or a neutral globe when there is none (faded: lighter).
+void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded = false);
+// A copy of an icon desaturated at half opacity, for unloaded tabs (#632).
+std::shared_ptr<const BBitmap> MakeFadedIcon(const BBitmap& icon);
+// A pinned tab's unread count (#632) on the top right of its 16-point icon:
+// a rounded badge with the number ("99+"), or a dot (summit::kUnreadDot).
+void DrawUnreadBadge(BView* view, BPoint iconLeftTop, int count);
 // Tabs of a window. A tab can be dragged along the strip to reorder it
 // (kMoveTab) or out of it (kTabDragOut, to another window or a new one).
 // Pinned tabs come first; the window keeps them there.

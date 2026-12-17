@@ -4,6 +4,7 @@
 #include "ui/SyncStores.h"
 #include "ui/AppNetwork.h"
 #include "ui/LinkPrivacyService.h"
+#include "core/TabHygiene.h"
 #include "core/SiteForgetting.h"
 #include "ui/CrashReporter.h"
 #include "ui/PrivateWindowLock.h"
@@ -1457,6 +1458,18 @@ public:
                 if (message->HasBool("recent_tab_order")) {
                     profile.recentTabOrder = message->GetBool("recent_tab_order", false);
                     changed = true;
+                }
+                // Tabs (#632, #633, #645).
+                if (message->HasBool("tabs_next_to_current")) {
+                    auto& tabs = profile.tabPreferences;
+                    const auto before = tabs;
+                    tabs.newTabsNextToCurrent = message->GetBool("tabs_next_to_current", false);
+                    tabs.returnToOpener = message->GetBool("tabs_return_to_opener", false);
+                    tabs.unreadBadges = message->GetBool("tabs_unread_badges", true);
+                    tabs.closeUnusedHours = summit::CloseUnusedHours(message->GetInt32("tabs_close_unused_hours", 0));
+                    tabs.pinnedClose = summit::PinnedCloseName(summit::ParsePinnedClose(message->GetString("tabs_pinned_close", "")));
+                    tabs.linkPreviewClick = summit::PreviewClickName(summit::ParsePreviewClick(message->GetString("tabs_preview_click", "")));
+                    changed = changed || tabs != before;
                 }
                 if (int32 lock = 0; message->FindInt32("lock_private_windows", &lock) == B_OK && lock >= 0 && lock <= 24 * 60
                     && profile.lockPrivateWindowsMinutes != lock) {
@@ -4704,6 +4717,15 @@ private:
         });
         state.webKitDirectory = fProfile / "WebKit";
         state.recentTabOrder = fShared->Read([](const summit::Profile& profile) { return profile.recentTabOrder; });
+        {
+            const auto tabs = fShared->Read([](const summit::Profile& profile) { return profile.tabPreferences; });
+            state.newTabsNextToCurrent = tabs.newTabsNextToCurrent;
+            state.returnToOpener = tabs.returnToOpener;
+            state.unreadBadges = tabs.unreadBadges;
+            state.closeUnusedHours = tabs.closeUnusedHours;
+            state.pinnedClose = tabs.pinnedClose;
+            state.linkPreviewClick = tabs.linkPreviewClick;
+        }
         state.backgroundNotifications = fShared->Read([](const summit::Profile& profile) { return profile.backgroundNotifications; });
         std::tie(state.mcpPrivateWindows, state.automationAllowed) = fShared->Read([](const summit::Profile& profile) {
             return std::make_pair(profile.mcpPrivateWindows, profile.automationAllowed);
@@ -4788,6 +4810,12 @@ private:
             state.AddBool("show_vpn_button", profile.showVpnButton);
             state.AddBool("restore_session", profile.restoreSession);
             state.AddBool("recent_tab_order", profile.recentTabOrder);
+            state.AddBool("tabs_next_to_current", profile.tabPreferences.newTabsNextToCurrent);
+            state.AddBool("tabs_return_to_opener", profile.tabPreferences.returnToOpener);
+            state.AddBool("tabs_unread_badges", profile.tabPreferences.unreadBadges);
+            state.AddInt32("tabs_close_unused_hours", profile.tabPreferences.closeUnusedHours);
+            state.AddString("tabs_pinned_close", profile.tabPreferences.pinnedClose.c_str());
+            state.AddString("tabs_preview_click", profile.tabPreferences.linkPreviewClick.c_str());
             state.AddBool("background_notifications", profile.backgroundNotifications);
             state.AddString("interface_style", profile.interfaceStyle.c_str());
             state.AddString("search_engine", profile.searchEngine.c_str());
