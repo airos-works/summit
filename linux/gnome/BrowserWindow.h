@@ -100,6 +100,7 @@ public:
     void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept, const std::string& option,
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
+    void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
@@ -294,6 +295,17 @@ private:
     GtkWidget* fNotice = nullptr; // GtkActionBar: the translation's line over the page
     GtkWidget* fNoticeLabel = nullptr;
     GtkWidget* fNoticeButtons = nullptr; // GtkBox
+    // actionNotice's bar (Safe Mode, website rules): its buttons' actions.
+    GtkWidget* fActionNotice = nullptr; // GtkActionBar
+    GtkWidget* fActionNoticeLabel = nullptr;
+    GtkWidget* fActionNoticeButtons = nullptr; // GtkBox
+    std::vector<summit::desktop::WindowDelegate::NoticeAction> fNoticeActions;
+    void closeActionNotice();
+    // The New Tab button's secondary-click menu (#634).
+    void showNewTabMenu(GtkWidget* anchor, double x, double y);
+    // The tab menu's Reopen in ▸ and Always Open This Site in ▸ (#634, #635).
+    GMenu* fContainerSection = nullptr;
+    void fillTabContainerMenus(const summit::desktop::Tab&);
     // AutoFill's list under a field (#149): a popover over the tab's page,
     // which keeps the keyboard; the list's serial.
     GtkWidget* fAutoFill = nullptr;

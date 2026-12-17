@@ -69,8 +69,9 @@ GdkTexture* IconTexture(const summit::desktop::Icon& icon)
 }
 
 // A container's mark (#528): a dot of its colour ("#rrggbb"), the tab's
-// indicator, as Firefox marks a container's tabs with its colour.
-GdkTexture* ContainerDot(const std::string& code)
+// indicator, as Firefox marks a container's tabs with its colour; a
+// temporary container's (#634) is a ring.
+GdkTexture* ContainerDot(const std::string& code, bool ring = false)
 {
     constexpr int size = 32;
     unsigned value = code.size() == 7 ? static_cast<unsigned>(std::strtoul(code.c_str() + 1, nullptr, 16)) : 0x37adff;
@@ -80,7 +81,10 @@ GdkTexture* ContainerDot(const std::string& code)
         for (int x = 0; x < size; ++x) {
             // Coverage of a circle of radius 9 around the middle, smoothed over a pixel.
             const double dx = x + 0.5 - size / 2.0, dy = y + 0.5 - size / 2.0;
-            const double alpha = std::clamp(9.5 - std::sqrt(dx * dx + dy * dy), 0.0, 1.0);
+            const double distance = std::sqrt(dx * dx + dy * dy);
+            double alpha = std::clamp(9.5 - distance, 0.0, 1.0);
+            if (ring)
+                alpha *= std::clamp(distance - 5.5, 0.0, 1.0);
             uint8_t* pixel = &pixels[(y * size + x) * 4];
             pixel[0] = static_cast<uint8_t>(red * alpha);
             pixel[1] = static_cast<uint8_t>(green * alpha);
@@ -654,6 +658,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 const auto code = Browser::containerColorCode(color);
                 css += std::string(" .summit-container-") + color + " { color: " + code + "; box-shadow: inset 0 -2px " + code + "; }";
             }
+            // A temporary container's (#634): dashed.
+            css += " .summit-container.summit-container-temporary { box-shadow: none; border-bottom: 2px dashed; border-radius: 0; }";
             auto* provider = gtk_css_provider_new();
             gtk_css_provider_load_from_string(provider, css.c_str());
             gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
@@ -918,6 +924,17 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_add_css_class(fNewTabButton, "flat");
     gtk_widget_set_tooltip_text(fNewTabButton, "New Tab");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fNewTabButton), "win.new-tab");
+    // Its secondary click: a tab without the default container, in a new
+    // temporary one or in a container, and Manage Containers… (#634).
+    {
+        auto* click = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_SECONDARY);
+        g_signal_connect(click, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int, double x, double y, BrowserWindow* self) {
+            gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+            self->showNewTabMenu(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)), x, y);
+        }), this);
+        gtk_widget_add_controller(fNewTabButton, GTK_EVENT_CONTROLLER(click));
+    }
     gtk_box_append(GTK_BOX(fTabActions), fNewTabButton);
     adw_tab_bar_set_end_action_widget(ADW_TAB_BAR(fTabBar), fTabActions);
     // The strip: the window's buttons at the sides the desktop puts them
@@ -1070,9 +1087,27 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fNoticeButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_action_bar_pack_end(GTK_ACTION_BAR(fNotice), fNoticeButtons);
     gtk_action_bar_set_revealed(GTK_ACTION_BAR(fNotice), FALSE);
+    // A message with buttons (actionNotice: Safe Mode's, a form a website
+    // rule did not move), until a button or its close button.
+    fActionNotice = gtk_action_bar_new();
+    fActionNoticeLabel = gtk_label_new(nullptr);
+    gtk_label_set_wrap(GTK_LABEL(fActionNoticeLabel), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(fActionNoticeLabel), 0);
+    gtk_widget_set_hexpand(fActionNoticeLabel, TRUE);
+    gtk_widget_set_margin_start(fActionNoticeLabel, 6);
+    gtk_action_bar_pack_start(GTK_ACTION_BAR(fActionNotice), fActionNoticeLabel);
+    fActionNoticeButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    auto* noticeClose = gtk_button_new_from_icon_name("window-close-symbolic");
+    gtk_widget_add_css_class(noticeClose, "flat");
+    gtk_widget_set_tooltip_text(noticeClose, "Close");
+    g_signal_connect(noticeClose, "clicked", G_CALLBACK(+[](GtkButton*, BrowserWindow* self) { self->closeActionNotice(); }), this);
+    gtk_action_bar_pack_end(GTK_ACTION_BAR(fActionNotice), noticeClose);
+    gtk_action_bar_pack_end(GTK_ACTION_BAR(fActionNotice), fActionNoticeButtons);
+    gtk_action_bar_set_revealed(GTK_ACTION_BAR(fActionNotice), FALSE);
 
     auto* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_vexpand(toasts, TRUE);
+    gtk_box_append(GTK_BOX(content), fActionNotice);
     gtk_box_append(GTK_BOX(content), fNotice);
     gtk_box_append(GTK_BOX(content), toasts);
     gtk_box_append(GTK_BOX(content), fFindBar);
@@ -1521,6 +1556,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     // Off the record (#345): filled as the menu opens.
     fOtrSection = g_menu_new();
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fOtrSection));
+    // Containers (#634, #635): Reopen in ▸ and Always Open This Site in ▸,
+    // filled as the menu opens; none in private and Tor windows.
+    fContainerSection = g_menu_new();
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fContainerSection));
     // Tab tiling (#336): the window's other tabs, filled as the menu opens.
     tabSection = g_menu_new();
     fTileWithMenu = g_menu_new();
@@ -1586,6 +1625,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-untile"))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tilingOf(*tab) != nullptr);
+        self->fillTabContainerMenus(*tab);
         // Off the record (#345), as air/OS's tab menu.
         g_menu_remove_all(self->fOtrSection);
         if (tab->offTheRecord())
@@ -1789,7 +1829,19 @@ void BrowserWindow::installActions()
         const char* type = nullptr;
     };
     static const Action actions[] = {
-        { "new-tab", [](BrowserWindow* self, GVariant*) { self->fModel->newTab(); } },
+        // In the container Preferences › Containers chose (#634).
+        { "new-tab", [](BrowserWindow* self, GVariant*) { browser().openNewTab(*self->fModel); } },
+        { "manage-containers", [](BrowserWindow*, GVariant*) {
+            if (browser().preferencesOpener)
+                browser().preferencesOpener("containers");
+        } },
+        // The tab menu's Reopen in ▸ (#634): "t" a new temporary container,
+        // "0" none, else a container's id.
+        { "tab-reopen-in", [](BrowserWindow* self, GVariant* parameter) {
+            const std::string choice = g_variant_get_string(parameter, nullptr);
+            if (auto* tab = self->menuTab())
+                browser().reopenInContainer(*tab, choice == "t" ? summit::kNewTabsTemporary : std::strtoll(choice.c_str(), nullptr, 10));
+        }, "s" },
         { "close-tab", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 self->fModel->close(*tab);
@@ -1882,14 +1934,16 @@ void BrowserWindow::installActions()
         { "open-container-tab", [](BrowserWindow* self, GVariant* parameter) {
             // "ID URL": a new tab in that container (#528), with the link if
             // there is one, else the home page.
+            // "t": a new temporary container (#634); "0": none.
             std::string text = g_variant_get_string(parameter, nullptr);
             const auto space = text.find(' ');
-            const uint32_t id = static_cast<uint32_t>(std::strtoul(text.substr(0, space).c_str(), nullptr, 10));
+            const std::string which = text.substr(0, space);
+            const int64_t id = which == "t" ? summit::kNewTabsTemporary : std::strtoll(which.c_str(), nullptr, 10);
             const std::string url = space == std::string::npos ? std::string() : text.substr(space + 1);
             if (url.empty())
-                self->fModel->newTab({}, true, nullptr, 0, id);
+                browser().openInContainer(*self->fModel, id);
             else
-                self->fModel->newTab(url, false, self->selectedTab(), 0, id);
+                browser().openInContainer(*self->fModel, id, url, self->selectedTab(), false);
         }, "s" },
         { "feeds", [](BrowserWindow* self, GVariant*) { browser().feeds().show(*self->fModel); } },
         { "translate-page", [](BrowserWindow* self, GVariant*) {
@@ -2532,6 +2586,18 @@ void BrowserWindow::installActions()
         }), this);
         g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(toggle));
         g_object_unref(toggle);
+    }
+    // The tab menu's Always Open This Site in ▸ (#635): the container its
+    // site's rule names ("0": any), marked; choosing one sets the rule.
+    {
+        GSimpleAction* rule = g_simple_action_new_stateful("tab-always-open", G_VARIANT_TYPE_STRING, g_variant_new_string("0"));
+        g_signal_connect(rule, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, BrowserWindow* self) {
+            auto* tab = self->fModel ? self->menuTab() : nullptr;
+            if (tab)
+                browser().alwaysOpenSiteIn(*tab, static_cast<uint32_t>(std::strtoul(g_variant_get_string(parameter, nullptr), nullptr, 10)));
+        }), this);
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(rule));
+        g_object_unref(rule);
     }
     // The tab menu's check items: the state setup-menu gave them.
     for (const char* name : { "tab-pinned", "tab-muted" }) {
@@ -3278,7 +3344,14 @@ void BrowserWindow::updateToolbar()
             for (const char* color : { "blue", "turquoise", "green", "yellow", "orange", "red", "pink", "purple", "toolbar" })
                 gtk_widget_remove_css_class(fContainerChip, (std::string("summit-container-") + color).c_str());
             gtk_widget_add_css_class(fContainerChip, ("summit-container-" + container->color).c_str());
-            gtk_widget_set_tooltip_text(fContainerChip, ("This tab is in the " + container->name + " container: its cookies and site data are its own").c_str());
+            const bool temporary = browser().isTemporaryContainer(container->id);
+            if (temporary)
+                gtk_widget_add_css_class(fContainerChip, "summit-container-temporary");
+            else
+                gtk_widget_remove_css_class(fContainerChip, "summit-container-temporary");
+            gtk_widget_set_tooltip_text(fContainerChip, (temporary
+                ? "This tab is in the temporary container " + container->name + ": its cookies and site data are deleted once its last tab closes"
+                : "This tab is in the " + container->name + " container: its cookies and site data are its own").c_str());
         }
     }
     auto enable = [this](const char* name, bool enabled) {
@@ -3472,10 +3545,11 @@ void BrowserWindow::updateTabPage(Tab& tab)
         adw_tab_page_set_indicator_activatable(page, FALSE);
         g_object_unref(dot);
     } else if (container) {
-        // A container's tab: its colour (#528).
-        GdkTexture* dot = ContainerDot(Browser::containerColorCode(container->color));
+        // A container's tab: its colour (#528), a ring for a temporary one (#634).
+        const bool temporary = browser().isTemporaryContainer(container->id);
+        GdkTexture* dot = ContainerDot(Browser::containerColorCode(container->color), temporary);
         adw_tab_page_set_indicator_icon(page, G_ICON(dot));
-        adw_tab_page_set_indicator_tooltip(page, container->name.c_str());
+        adw_tab_page_set_indicator_tooltip(page, (temporary ? container->name + " (temporary container)" : container->name).c_str());
         adw_tab_page_set_indicator_activatable(page, FALSE);
         g_object_unref(dot);
     } else
@@ -4858,6 +4932,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (!fModel->isPrivate())
             AppendItem(part, "Open Link in New Private Window", "win.open-private-window", info.linkUrl);
         // Containers (#528): not offered in private and Tor windows, which have none.
+        if (!fModel->isPrivate() && fModel->webApp().empty())
+            AppendItem(part, "Open Link in New Temporary Container", "win.open-container-tab", "t " + info.linkUrl);
         if (!fModel->isPrivate() && !browser().containers().empty()) {
             auto* containers = g_menu_new();
             for (const auto& container : browser().containers())
@@ -5282,8 +5358,129 @@ void BrowserWindow::containersChanged()
     if (!fContainersMenu)
         return;
     g_menu_remove_all(fContainersMenu);
+    // A new temporary container first (#634), then the containers.
+    auto* temporary = g_menu_new();
+    AppendItem(temporary, "New Temporary Container", "win.open-container-tab", "t ");
+    g_menu_append_section(fContainersMenu, nullptr, G_MENU_MODEL(temporary));
+    g_object_unref(temporary);
+    auto* list = g_menu_new();
     for (const auto& container : browser().containers())
-        AppendItem(fContainersMenu, container.name.c_str(), "win.open-container-tab", std::to_string(container.id) + " ");
+        AppendItem(list, container.name.c_str(), "win.open-container-tab", std::to_string(container.id) + " ");
+    g_menu_append_section(fContainersMenu, nullptr, G_MENU_MODEL(list));
+    g_object_unref(list);
+}
+
+void BrowserWindow::showNewTabMenu(GtkWidget* anchor, double x, double y)
+{
+    auto* menu = g_menu_new();
+    auto* first = g_menu_new();
+    // "0": without the default container.
+    AppendItem(first, fModel->isPrivate() ? "New Tab" : "New Tab Without Container", "win.open-container-tab", "0 ");
+    if (!fModel->isPrivate() && fModel->webApp().empty())
+        AppendItem(first, "New Temporary Container Tab", "win.open-container-tab", "t ");
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(first));
+    g_object_unref(first);
+    if (!fModel->isPrivate() && fModel->webApp().empty()) {
+        auto* list = g_menu_new();
+        for (const auto& container : browser().containers())
+            AppendItem(list, container.name.c_str(), "win.open-container-tab", std::to_string(container.id) + " ");
+        g_menu_append_section(menu, nullptr, G_MENU_MODEL(list));
+        g_object_unref(list);
+        auto* manage = g_menu_new();
+        g_menu_append(manage, "Manage Containers…", "win.manage-containers");
+        g_menu_append_section(menu, nullptr, G_MENU_MODEL(manage));
+        g_object_unref(manage);
+    }
+    auto* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
+    g_object_unref(menu);
+    gtk_widget_set_parent(popover, anchor);
+    GdkRectangle point { int(x), int(y), 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &point);
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+        // After its item (if one was chosen) has run.
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(popover));
+}
+
+void BrowserWindow::fillTabContainerMenus(const Tab& tab)
+{
+    g_menu_remove_all(fContainerSection);
+    if (fModel->isPrivate() || !fModel->webApp().empty() || tab.offTheRecord())
+        return;
+    // Reopen in ▸: none, a new temporary container, the others.
+    auto* reopen = g_menu_new();
+    if (tab.container())
+        AppendItem(reopen, "No Container", "win.tab-reopen-in", "0");
+    AppendItem(reopen, "New Temporary Container", "win.tab-reopen-in", "t");
+    auto* others = g_menu_new();
+    for (const auto& container : browser().containers())
+        if (container.id != tab.container())
+            AppendItem(others, container.name.c_str(), "win.tab-reopen-in", std::to_string(container.id));
+    g_menu_append_section(reopen, nullptr, G_MENU_MODEL(others));
+    g_object_unref(others);
+    g_menu_append_submenu(fContainerSection, "Reopen in", G_MENU_MODEL(reopen));
+    g_object_unref(reopen);
+    // Always Open This Site in ▸: the lasting containers, the rule's
+    // marked, and Any Container (no rule).
+    if (Browser::containerRuleSite(tab).empty())
+        return;
+    if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "tab-always-open"))
+        g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_string(std::to_string(browser().siteRuleContainer(tab)).c_str()));
+    auto* always = g_menu_new();
+    auto* lasting = g_menu_new();
+    for (const auto& container : browser().containers())
+        if (!browser().isTemporaryContainer(container.id))
+            AppendItem(lasting, container.name.c_str(), "win.tab-always-open", std::to_string(container.id));
+    g_menu_append_section(always, nullptr, G_MENU_MODEL(lasting));
+    g_object_unref(lasting);
+    auto* any = g_menu_new();
+    AppendItem(any, "Any Container", "win.tab-always-open", "0");
+    g_menu_append_section(always, nullptr, G_MENU_MODEL(any));
+    g_object_unref(any);
+    g_menu_append_submenu(fContainerSection, "Always Open This Site in", G_MENU_MODEL(always));
+    g_object_unref(always);
+}
+
+void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::desktop::WindowDelegate::NoticeAction> actions)
+{
+    if (!fActionNotice)
+        return;
+    while (auto* child = gtk_widget_get_first_child(fActionNoticeButtons))
+        gtk_box_remove(GTK_BOX(fActionNoticeButtons), child);
+    fNoticeActions = std::move(actions);
+    gtk_label_set_text(GTK_LABEL(fActionNoticeLabel), text.c_str());
+    for (size_t i = 0; i < fNoticeActions.size(); ++i) {
+        auto* button = gtk_button_new_with_label(fNoticeActions[i].label.c_str());
+        if (i == 0)
+            gtk_widget_add_css_class(button, "suggested-action");
+        g_object_set_data(G_OBJECT(button), "summit-action", GSIZE_TO_POINTER(i));
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+            const size_t index = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(button), "summit-action"));
+            if (index >= self->fNoticeActions.size())
+                return;
+            // The bar goes first: the action may show another message.
+            auto run = std::move(self->fNoticeActions[index].run);
+            self->closeActionNotice();
+            if (run)
+                run();
+        }), this);
+        gtk_box_append(GTK_BOX(fActionNoticeButtons), button);
+    }
+    gtk_action_bar_set_revealed(GTK_ACTION_BAR(fActionNotice), TRUE);
+}
+
+void BrowserWindow::closeActionNotice()
+{
+    gtk_action_bar_set_revealed(GTK_ACTION_BAR(fActionNotice), FALSE);
+    // Not the button being clicked now: later.
+    g_idle_add_once([](gpointer data) {
+        if (auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(data)); self && !gtk_action_bar_get_revealed(GTK_ACTION_BAR(self->fActionNotice))) {
+            while (auto* child = gtk_widget_get_first_child(self->fActionNoticeButtons))
+                gtk_box_remove(GTK_BOX(self->fActionNoticeButtons), child);
+        }
+    }, GSIZE_TO_POINTER(fModel->id()));
+    fNoticeActions.clear();
 }
 
 void BrowserWindow::fillMainMenus()

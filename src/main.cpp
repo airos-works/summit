@@ -118,6 +118,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <random>
 #include <set>
 #include <sstream>
 #include <sys/time.h>
@@ -126,6 +127,8 @@
 // The argument of a start after an update (UpdateChecker.h): reopen the last
 // session's windows and tabs even when Preferences say to start afresh.
 static constexpr const char* kRestoreSessionArgument = "--restore-session";
+// Safe Mode (#628): one new window, no session restored, extensions off.
+static constexpr const char* kSafeModeArgument = "--safe-mode";
 // A click on a notification an extension showed starts Summit with this, the
 // extension, the notification, its title and its buttons' titles
 // (BWebKitContext::ExtensionNotificationClicked).
@@ -305,6 +308,11 @@ public:
                 if (fWindows.empty()) fRestoreAfterUpdate = true;
                 continue;
             }
+            // Safe Mode (#628): only for the start that opens the windows.
+            if (argument == kSafeModeArgument) {
+                if (fWindows.empty()) fSafeMode = true;
+                continue;
+            }
             if (!fWindows.empty()) OpenInNormalWindow(argument);
             else fURLs.push_back(argument);
         }
@@ -364,6 +372,10 @@ public:
         // installed Summit (registrar round trips: off the startup path).
         std::thread(summit::RefreshDefaultBrowserHint).detach();
         SUMMIT_EXTENSION_TIMING("browser ready to run");
+        // Safe Mode (#628): Shift held while Summit starts (not a start
+        // after an update, nor WebDriver's).
+        if (!fRestoreAfterUpdate && fAutomation.empty() && (modifiers() & B_SHIFT_KEY)) fSafeMode = true;
+        if (fSafeMode) std::fprintf(stderr, "Summit: Safe Mode: extensions off, the last session kept\n");
         if (fProfile.empty()) {
             BPath path;
             status_t status = find_directory(B_USER_SETTINGS_DIRECTORY, &path);
@@ -661,9 +673,11 @@ public:
         GiveRequestOtrSites();
         ApplySpellChecking();
         // Firefox's containers: a context for each, before windows restore
-        // their tabs in them.
+        // their tabs in them; last run's temporary ones go first (#634).
+        PrepareTemporaryContainers();
         if (fWebKitContext->SetContainerListener(BMessenger(this)) == B_OK)
             summit::Containers::Shared().Sync(fWebKitContext);
+        fShared->Read([](const summit::Profile& profile) { summit::Containers::Shared().SetRules(profile.containerRules); });
 #endif
         fShared->Read([](const summit::Profile& profile) { profile.ApplySearchSettings(); });
         // !bangs (#624): Kagi's list, read from the executable's resources
@@ -678,8 +692,11 @@ public:
             return bytes && size ? std::string(bytes, size) : std::string();
         });
 #if SUMMIT_MODERN_WEBKIT
+        // Safe Mode (#628): extensions are off until the user turns them
+        // back on (the notice the start's window shows says so).
+        fSafeModeExtensionsOff = fSafeMode && fPermissionPrompts;
         fAwaitingStartupPage = fPermissionPrompts && fURLs.empty() && fPendingWebApps.empty()
-            && fAutomation.empty() && !fRestoreAfterUpdate && !fNewWindowRequested
+            && fAutomation.empty() && !fRestoreAfterUpdate && !fNewWindowRequested && !fSafeMode
             && summit::ExtensionCatalog(fProfile / "Extensions").MayOverrideStartup();
         if (!fAwaitingStartupPage)
 #endif
@@ -689,7 +706,8 @@ public:
             fExtensions = std::make_unique<summit::ExtensionController>(fWebKitContext, fProfile / "Extensions",
                 [this] { RefreshExtensions(); });
             AddHandler(fExtensions.get());
-            fExtensions->Start();
+            // Not in Safe Mode until the user turns them back on (#628).
+            if (!fSafeModeExtensionsOff) fExtensions->Start();
             fInstaller = std::make_unique<summit::ExtensionInstaller>(fWebKitContext, fProfile / "Extensions",
                 [this](summit::InstalledExtension entry, std::string baseURL, std::string error, bool installed, std::string newTabURL,
                     std::string sidebarURL, std::string sidebarTitle, const BMessage* loaded) {
@@ -727,7 +745,7 @@ public:
             fExtensionUpdates = std::make_unique<summit::ExtensionUpdater>(fWebKitContext, fProfile / "Extensions", *fExtensions,
                 [this] { RefreshExtensions(); });
             AddHandler(fExtensionUpdates.get());
-            fExtensionUpdates->Start();
+            if (!fSafeModeExtensionsOff) fExtensionUpdates->Start();
             // chrome.management's events and runtime.onUpdateAvailable (#388, #390).
             fExtensions->SetLifecycleObserver([this](const char* event, const summit::ExtensionController::Entry& entry) {
                 ExtensionLifecycle(event, entry);
@@ -777,6 +795,10 @@ public:
             return;
         }
         if (message->what == kNetworkLockWait) return;
+        if (message->what == summit::kSafeModeRestore || message->what == summit::kSafeModeExtensions) {
+            SafeModeMessage(message->what);
+            return;
+        }
         if (summit::HandleTranslationContextMessage(message)) return;
         if (ProfilesMessage(message)) return;
         if (message->what == summit::kCrashReportReady || message->what == summit::kCrashReportAnswered) {
@@ -826,11 +848,15 @@ public:
             return;
         }
 #if SUMMIT_MODERN_WEBKIT
+        if (ContainersMessage(message)) return;
         if (message->what == B_WEBKIT_CONTAINERS_CHANGED) {
             // An extension made, changed or removed a container: a context
             // for a new one, and the windows redraw their tabs (and close
             // those of a removed one).
             if (fWebKitContext && !fQuitting) summit::Containers::Shared().Sync(fWebKitContext);
+            // A removed container's rules, and the choice of it for new tabs, go (#634, #635).
+            if (!strcmp(message->GetString("event", ""), "removed")) ForgetContainer(message->GetUInt32("container", 0));
+            SendPreferencesState();
             BMessage changed(summit::kContainersChanged);
             changed.AddString("event", message->GetString("event", ""));
             changed.AddUInt32("container", message->GetUInt32("container", 0));
@@ -1620,7 +1646,7 @@ public:
             if (permission == "shields" || permission == "content-blocker" || permission == "cross-site-cookies"
                 || permission == "cookie-notices" || permission == "javascript" || permission == "https-only" || permission == "hardened"
                 || permission == "link-tracking" || permission == "forget-on-close" || permission == "user-agent"
-                || permission == "web-fonts" || permission == "reader"
+                || permission == "web-fonts" || permission == "reader" || permission == "compatibility"
                 || permission == "forget" || (permission == "fingerprinting" && privateWindow)) {
                 ChangeShieldChoice(*message, permission, origin, state);
                 return;
@@ -1692,6 +1718,9 @@ public:
             return;
         }
         if (message->what == B_WEBKIT_WEBSITE_DATA_SIZES) {
+#if SUMMIT_MODERN_WEBKIT
+            if (ContainerDataAnswered(*message)) return;
+#endif
             auto request = fStoreRequests.Reply(*message);
             if (!request) return;
             if (request->key == fQuitSizesKey && fQuitSizesKey) {
@@ -1902,6 +1931,9 @@ public:
             return;
         }
         if (message->what == B_WEBKIT_WEBSITE_DATA_REMOVED) {
+#if SUMMIT_MODERN_WEBKIT
+            if (ContainerDataAnswered(*message)) return;
+#endif
             auto answered = fStoreRequests.Reply(*message);
             if (!answered) return;
             auto request = fDataRequests.find(answered->key);
@@ -2261,13 +2293,76 @@ public:
         return std::exchange(fRelaunch, false);
     }
 private:
+    // Safe Mode (#628): what is still off, with a button for each.
+    void ShowSafeModeNotice()
+    {
+        const bool session = fShared->KeepingSavedWindows();
+        if (!session && !fSafeModeExtensionsOff) return;
+        BMessage notice(summit::kWindowNotice);
+        std::string text = "Summit started in Safe Mode: ";
+        if (fSafeModeExtensionsOff) text += session ? "extensions are off and the last session was not restored." : "extensions are off.";
+        else text += "the last session was not restored.";
+        notice.AddString("text", text.c_str());
+        if (session) {
+            notice.AddString("button", "Restore Last Session");
+            BMessage restoreSession(summit::kSafeModeRestore);
+            notice.AddMessage("reply", &restoreSession);
+        }
+        if (fSafeModeExtensionsOff) {
+            notice.AddString("button", "Turn Extensions Back On");
+            BMessage extensions(summit::kSafeModeExtensions);
+            notice.AddMessage("reply", &extensions);
+        }
+        if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&notice);
+    }
+    void SafeModeMessage(uint32 what)
+    {
+        if (what == summit::kSafeModeRestore && fShared->KeepingSavedWindows()) {
+            // The windows of the last session, beside the Safe Mode one.
+            const auto saved = fShared->SavedWindows();
+            fShared->SetKeepSavedWindows(false);
+            for (const auto& session : saved) {
+                summit::BrowserWindowOptions options;
+                options.session = session;
+                OpenWindow(options);
+            }
+#if SUMMIT_MODERN_WEBKIT
+            // The windows hold their containers now.
+            summit::Containers::Shared().SetHeld(kSavedSessionHolder, {});
+#endif
+        }
+#if SUMMIT_MODERN_WEBKIT
+        if (what == summit::kSafeModeExtensions && fSafeModeExtensionsOff) {
+            fSafeModeExtensionsOff = false;
+            if (fExtensions) fExtensions->Start();
+            if (fExtensionUpdates) fExtensionUpdates->Start();
+        }
+#endif
+        ShowSafeModeNotice();
+    }
     void OpenStartupWindows(const std::string& startupURL)
     {
         // Reopen every window of the last session unless Preferences say to
         // start afresh; pages named at the start open beside them (#94).
         const auto saved = fShared->SavedWindows();
-        const bool restore = fAutomation.empty() && (fRestoreAfterUpdate || fShared->Read([](const summit::Profile& profile) { return profile.restoreSession; }));
-        if (!fAutomation.empty()) {
+        const bool restore = !fSafeMode && fAutomation.empty()
+            && (fRestoreAfterUpdate || fShared->Read([](const summit::Profile& profile) { return profile.restoreSession; }));
+        if (fSafeMode) {
+            // Safe Mode (#628): one new window; the last session stays saved
+            // (written back as it was) until the user restores it.
+            fShared->SetKeepSavedWindows(!saved.empty());
+            summit::BrowserWindowOptions options;
+            options.urls = fURLs;
+            OpenWindow(options);
+#if SUMMIT_MODERN_WEBKIT
+            // Its temporary containers stay for the session (#634).
+            std::set<uint32> held;
+            for (const auto& session : saved) held.insert(session.containers.begin(), session.containers.end());
+            held.erase(0);
+            summit::Containers::Shared().SetHeld(kSavedSessionHolder, std::move(held));
+#endif
+            ShowSafeModeNotice();
+        } else if (!fAutomation.empty()) {
             // Started by WebDriver: the session opens its own windows, as
             // Safari's do; a Start Page beside them could take focus (#187).
         } else if (!fPendingWebApps.empty() && fURLs.empty() && !fRestoreAfterUpdate) {
@@ -2301,6 +2396,8 @@ private:
         // first installed or updated. Showing a full-screen window over the
         // keyring prompt leaves the user unable to see what sync awaits.
         summit::vault::Start();
+        // Temporary containers (#634) no restored tab holds go.
+        ScheduleTemporaryContainersCheck();
         // Browser profiles (#157): the default profile reopens the others
         // whose windows were open when Summit quit.
         if (restore && summit::CurrentProfileID() == summit::BrowserProfiles::kDefaultID) ReopenProfiles();
@@ -3028,6 +3125,362 @@ private:
         });
         summit::LinkPrivacyService::Shared().SetChoices(std::move(choices));
     }
+#if SUMMIT_MODERN_WEBKIT
+    // Temporary containers at start (#634): last run's are removed with
+    // their data; those the last session's tabs are in, when it is to be
+    // restored (or kept, in Safe Mode), are made again, empty, under the
+    // same names.
+    void PrepareTemporaryContainers()
+    {
+        auto& containers = summit::Containers::Shared();
+        const auto old = fShared->Read([](const summit::Profile& profile) { return profile.temporaryContainers; });
+        std::set<uint32> fresh;
+        if (!old.empty()) {
+            std::vector<BWebKitContainer> engine;
+            fWebKitContext->GetContainers(engine);
+            const bool keep = fSafeMode || (fAutomation.empty()
+                && (fRestoreAfterUpdate || fShared->Read([](const summit::Profile& profile) { return profile.restoreSession; })));
+            std::set<uint32> referenced;
+            if (keep)
+                for (const auto& session : fShared->SavedWindows()) referenced.insert(session.containers.begin(), session.containers.end());
+            std::map<uint32_t, uint32_t> remap;
+            for (const uint32 id : old) {
+                auto found = std::find_if(engine.begin(), engine.end(), [&](const BWebKitContainer& entry) { return entry.identifier == id; });
+                if (found == engine.end()) continue;
+                uint32 made = 0;
+                if (referenced.count(id)
+                    && fWebKitContext->CreateContainer(found->name.c_str(), found->color.c_str(), found->icon.c_str(), &made) == B_OK) {
+                    remap[id] = made;
+                    fresh.insert(made);
+                    fTemporaryMade[made] = system_time();
+                } else remap[id] = 0;
+                if (const status_t removed = fWebKitContext->RemoveContainer(id); removed != B_OK)
+                    std::fprintf(stderr, "Summit: could not remove temporary container %u: %s\n", unsigned(id), std::strerror(removed));
+            }
+            fShared->RemapSavedContainers(remap);
+            fShared->Change([&](summit::Profile& profile) -> uint32 {
+                profile.temporaryContainers.assign(fresh.begin(), fresh.end());
+                return summit::SharedProfile::kSettingsChanged;
+            });
+        }
+        containers.SetTemporary(fresh, BMessenger(this));
+    }
+    // A container that is gone: its rules, the choice of it for new tabs,
+    // and its place in the list of temporary ones.
+    void ForgetContainer(uint32 container)
+    {
+        if (!container) return;
+        fTemporaryMade.erase(container);
+        std::vector<summit::ContainerRule> rules;
+        std::set<uint32> temporary;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            const auto before = profile.containerRules.size();
+            std::erase_if(profile.containerRules, [&](const summit::ContainerRule& rule) { return rule.container == container; });
+            bool changed = before != profile.containerRules.size();
+            if (profile.newTabContainer == int64_t(container)) {
+                profile.newTabContainer = summit::kNewTabsNoContainer;
+                changed = true;
+            }
+            const auto was = profile.temporaryContainers.size();
+            std::erase(profile.temporaryContainers, container);
+            changed = changed || was != profile.temporaryContainers.size();
+            rules = profile.containerRules;
+            temporary.insert(profile.temporaryContainers.begin(), profile.temporaryContainers.end());
+            return changed ? summit::SharedProfile::kSettingsChanged : 0;
+        });
+        summit::Containers::Shared().SetRules(std::move(rules));
+        summit::Containers::Shared().SetTemporary(temporary, BMessenger(this));
+    }
+    // A new temporary container (#634): a random name and colour; then
+    // the window's message ("then") goes back to it ("reply") with it.
+    void NewTemporaryContainer(const BMessage& message)
+    {
+        BMessenger reply;
+        BMessage then;
+        if (message.FindMessenger("reply", &reply) != B_OK || message.FindMessage("then", &then) != B_OK) return;
+        const uint32 container = MakeTemporaryContainer();
+        // None could be made (containers off): New Tab still opens a tab,
+        // without one; a page asked for in one does not open elsewhere.
+        if (!container && (then.what != summit::kNewTab || then.HasString("url"))) return;
+        then.RemoveName("container");
+        then.AddUInt32("container", container);
+        reply.SendMessage(&then);
+    }
+    uint32 MakeTemporaryContainer()
+    {
+        if (!fWebKitContext || fQuitting) return 0;
+        std::random_device random;
+        // Unlike any other container's name.
+        std::set<std::string> names;
+        for (const auto& info : summit::Containers::Shared().List()) names.insert(info.name);
+        std::string name;
+        for (int attempt = 0; attempt < 20 && (name.empty() || names.count(name)); ++attempt) name = summit::TemporaryContainerName(random());
+        const std::string color = summit::TemporaryContainerColor(random());
+        uint32 container = 0;
+        if (const status_t status = fWebKitContext->CreateContainer(name.c_str(), color.c_str(), summit::kTemporaryContainerIcon, &container);
+            status != B_OK) {
+            std::fprintf(stderr, "Summit: could not make a temporary container: %s\n", std::strerror(status));
+            return 0;
+        }
+        fTemporaryMade[container] = system_time();
+        std::set<uint32> temporary;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            profile.temporaryContainers.push_back(container);
+            temporary.insert(profile.temporaryContainers.begin(), profile.temporaryContainers.end());
+            return summit::SharedProfile::kSettingsChanged;
+        });
+        auto& containers = summit::Containers::Shared();
+        containers.SetTemporary(temporary, BMessenger(this));
+        // Its context now, so the window can open the tab at once.
+        containers.Sync(fWebKitContext);
+        // Unused if the window never opens the tab.
+        ScheduleTemporaryContainersCheck();
+        return container;
+    }
+    // The MCP server's "containers" tool.
+    void McpContainers(BMessage* message, const nlohmann::json& request)
+    {
+        using json = nlohmann::json;
+        const std::string what = request.value("do", "list");
+        const uint32 container = request.value("container", 0u);
+        auto ask = [&](const char* manage, std::initializer_list<const char*> strings) {
+            BMessage change(summit::kManageContainers);
+            change.AddString("action", manage);
+            change.AddUInt32("container", container);
+            for (const char* key : strings)
+                if (request.contains(key)) change.AddString(key, request.value(key, "").c_str());
+            ManageContainers(change);
+        };
+        if (what == "create" || what == "update" || what == "remove") {
+            if (what == "create") {
+                // Its identifier: the one that is new afterwards.
+                std::set<uint32> before;
+                for (const auto& info : summit::Containers::Shared().List()) before.insert(info.id);
+                ask("create", {"name", "color", "icon"});
+                summit::Containers::Shared().Sync(fWebKitContext);
+                for (const auto& info : summit::Containers::Shared().List())
+                    if (!before.count(info.id)) { summit::McpReply(message, {{"container", info.id}}); return; }
+                summit::McpReplyError(message, "no container was made (name, color and icon are Firefox's)");
+                return;
+            }
+            ask(what.c_str(), {"name", "color", "icon"});
+            summit::McpReply(message, {{"ok", true}});
+            return;
+        }
+        if (what == "temporary") {
+            const uint32 made = MakeTemporaryContainer();
+            if (!made) { summit::McpReplyError(message, "no temporary container was made"); return; }
+            BMessage open(summit::kNewTab);
+            if (request.contains("url")) open.AddString("url", request.value("url", "").c_str());
+            open.AddUInt32("container", made);
+            if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&open);
+            summit::McpReply(message, {{"container", made}});
+            return;
+        }
+        if (what == "rule") {
+            BMessage change(summit::kManageContainers);
+            change.AddString("action", "rule");
+            change.AddString("host", request.value("host", "").c_str());
+            change.AddUInt32("container", container);
+            ManageContainers(change);
+        } else if (what == "new_tabs") {
+            BMessage change(summit::kManageContainers);
+            change.AddString("action", "new_tabs");
+            change.AddInt64("value", request.value("value", int64_t(0)));
+            ManageContainers(change);
+        } else if (what == "check") {
+            RemoveUnusedTemporaryContainers();
+        } else if (what == "site_choice") {
+            BMessage change(summit::kSitePermissionChange);
+            change.AddString("permission", request.value("permission", "").c_str());
+            change.AddString("origin", request.value("site", "").c_str());
+            change.AddInt32("state", request.value("state", -1));
+            PostMessage(&change);
+            summit::McpReply(message, {{"ok", true}});
+            return;
+        } else if (what != "list") {
+            summit::McpReplyError(message, "do is list, create, update, remove, temporary, rule, new_tabs, check or site_choice");
+            return;
+        }
+        json result = fShared->Read([](const summit::Profile& profile) {
+            json rules = json::array();
+            for (const auto& rule : profile.containerRules) rules.push_back({{"host", rule.host}, {"container", rule.container}});
+            return json{{"rules", rules}, {"newTabContainer", profile.newTabContainer}, {"temporaryContainers", profile.temporaryContainers}};
+        });
+        result["containers"] = json::array();
+        for (const auto& info : summit::Containers::Shared().List())
+            result["containers"].push_back({{"id", info.id}, {"name", info.name}, {"color", info.color}, {"icon", info.icon},
+                {"temporary", info.temporary}});
+        result["held"] = json::array();
+        for (const auto& held : summit::Containers::Shared().Held()) result["held"].push_back(held);
+        summit::McpReply(message, result);
+    }
+    void ScheduleTemporaryContainersCheck()
+    {
+        // A moment later: a tab moved to another window is held again by then.
+        BMessage check(kRemoveUnusedTemporaryContainers);
+        fTemporaryCheck = std::make_unique<BMessageRunner>(BMessenger(this), &check, 3000000, 1);
+    }
+    // Temporary containers no tab or closed tab holds any more go, with
+    // their data (the engine removes it; contextualIdentities.onRemoved).
+    void RemoveUnusedTemporaryContainers()
+    {
+        fTemporaryCheck.reset();
+        // Not while windows are to open with their tabs: at the start, and
+        // running in the background (their sessions are kept to reopen).
+        if (fQuitting || fBackground || fAwaitingStartupPage || !fWebKitContext) return;
+        auto& containers = summit::Containers::Shared();
+        const auto temporary = fShared->Read([](const summit::Profile& profile) { return profile.temporaryContainers; });
+        // Times in seconds; one made in the last 10 s is kept for now.
+        constexpr int64 kGrace = 10;
+        const int64 now = system_time() / 1000000;
+        std::vector<std::pair<uint32_t, int64_t>> made;
+        for (const auto& [id, when] : fTemporaryMade) made.emplace_back(id, when / 1000000);
+        const auto unused = summit::UnusedTemporaryContainers(temporary, containers.Held(), made, now, kGrace);
+        bool waiting = false;
+        for (const auto& [id, when] : made)
+            if (!std::count(unused.begin(), unused.end(), id) && now - when < kGrace) waiting = true;
+        for (const uint32 id : unused) {
+            std::fprintf(stderr, "Summit: removing temporary container %u\n", unsigned(id));
+            // B_WEBKIT_CONTAINERS_CHANGED follows: ForgetContainer.
+            if (fWebKitContext->RemoveContainer(id) != B_OK) ForgetContainer(id);
+        }
+        // One made a moment ago that no tab holds yet: looked at again.
+        if (waiting) ScheduleTemporaryContainersCheck();
+    }
+    bool ContainersMessage(BMessage* message)
+    {
+        switch (message->what) {
+            case summit::kNewTemporaryContainer: NewTemporaryContainer(*message); return true;
+            case summit::kTemporaryContainersCheck: ScheduleTemporaryContainersCheck(); return true;
+            case kRemoveUnusedTemporaryContainers: RemoveUnusedTemporaryContainers(); return true;
+            case summit::kManageContainers: ManageContainers(*message); return true;
+        }
+        return false;
+    }
+    // Preferences › Containers (#634, #635), and the tab menu's Always Open
+    // This Site in ▸.
+    void ManageContainers(const BMessage& message)
+    {
+        if (!fWebKitContext) return;
+        const std::string action = message.GetString("action", "");
+        const uint32 container = message.GetUInt32("container", 0);
+        auto report = [&](status_t status) {
+            if (status != B_OK) std::fprintf(stderr, "Summit: containers: %s failed: %s\n", action.c_str(), std::strerror(status));
+        };
+        if (action == "create") {
+            uint32 made = 0;
+            report(fWebKitContext->CreateContainer(message.GetString("name", ""), message.GetString("color", "blue"),
+                message.GetString("icon", "circle"), &made));
+        } else if (action == "update") {
+            report(fWebKitContext->UpdateContainer(container, message.GetString("name", nullptr), message.GetString("color", nullptr),
+                message.GetString("icon", nullptr)));
+            // A temporary container renamed by the user is kept.
+            fTemporaryMade.erase(container);
+            std::set<uint32> temporary;
+            fShared->Change([&](summit::Profile& profile) -> uint32 {
+                const auto was = profile.temporaryContainers.size();
+                std::erase(profile.temporaryContainers, container);
+                temporary.insert(profile.temporaryContainers.begin(), profile.temporaryContainers.end());
+                return was != profile.temporaryContainers.size() ? summit::SharedProfile::kSettingsChanged : 0;
+            });
+            summit::Containers::Shared().SetTemporary(temporary, BMessenger(this));
+        } else if (action == "remove") {
+            report(fWebKitContext->RemoveContainer(container));
+        } else if (action == "rule") {
+            std::vector<summit::ContainerRule> rules;
+            const std::string host = summit::ContainerRuleHost(message.GetString("host", ""));
+            if (host.empty()) return;
+            // Not a temporary container: it would not last.
+            if (container && summit::Containers::Shared().IsTemporary(container)) return;
+            fShared->Change([&](summit::Profile& profile) -> uint32 {
+                const bool changed = summit::SetContainerRule(profile.containerRules, host, container);
+                rules = profile.containerRules;
+                return changed ? summit::SharedProfile::kSettingsChanged : 0;
+            });
+            summit::Containers::Shared().SetRules(std::move(rules));
+        } else if (action == "new_tabs") {
+            const int64 value = message.GetInt64("value", summit::kNewTabsNoContainer);
+            fShared->Change([&](summit::Profile& profile) -> uint32 {
+                if (profile.newTabContainer == value) return 0;
+                profile.newTabContainer = value;
+                return summit::SharedProfile::kSettingsChanged;
+            });
+        } else if (action == "sizes" || action == "clear_data") {
+            BMessenger reply;
+            if (message.FindMessenger("reply", &reply) != B_OK) return;
+            const uint64 request = ++fNextContainerDataRequest;
+            const bool clearing = action == "clear_data";
+            auto& pending = fContainerDataRequests[request];
+            pending.reply = reply;
+            pending.clearing = clearing;
+            constexpr uint32 types = B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_CACHE | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB
+                | B_WEBKIT_DATA_SERVICE_WORKERS;
+            std::vector<std::pair<uint32, std::shared_ptr<BWebKitContext>>> stores;
+            for (const auto& info : summit::Containers::Shared().List())
+                if (auto context = summit::Containers::Shared().Context(info.id); context && (!clearing || info.id == container))
+                    stores.emplace_back(info.id, std::move(context));
+            pending.remaining = int(stores.size());
+            if (stores.empty()) {
+                fContainerDataRequests.erase(request);
+                if (!clearing) {
+                    BMessage none(summit::kContainerDataSizes);
+                    reply.SendMessage(&none);
+                }
+                return;
+            }
+            for (const auto& [id, context] : stores) {
+                const uint64 identifier = kContainerDataTag | (request << 32) | id;
+                if (clearing) context->RemoveWebsiteData(types | B_WEBKIT_DATA_TRACKING_RECORDS, BMessenger(this), identifier);
+                else context->FetchWebsiteDataSizes(types, BMessenger(this), identifier);
+            }
+            return;
+        }
+        SendPreferencesState();
+    }
+    // The answers of ManageContainers' requests.
+    bool ContainerDataAnswered(const BMessage& message)
+    {
+        const uint64 identifier = message.GetUInt64("identifier", 0);
+        if ((identifier & kContainerDataTag) == 0) return false;
+        auto found = fContainerDataRequests.find((identifier & ~kContainerDataTag) >> 32);
+        if (found == fContainerDataRequests.end()) return true;
+        auto& pending = found->second;
+        const uint32 container = uint32(identifier);
+        uint64 total = 0;
+        for (int32 i = 0; message.HasString("site", i); ++i) total += message.GetUInt64("size", i, 0);
+        pending.sizes[container] += total;
+        if (--pending.remaining > 0) return true;
+        const BMessenger reply = pending.reply;
+        const bool clearing = pending.clearing;
+        const auto sizes = pending.sizes;
+        fContainerDataRequests.erase(found);
+        if (clearing) {
+            // Measured again for the list.
+            BMessage again(summit::kManageContainers);
+            again.AddString("action", "sizes");
+            again.AddMessenger("reply", reply);
+            ManageContainers(again);
+            return true;
+        }
+        BMessage answer(summit::kContainerDataSizes);
+        for (const auto& [id, size] : sizes) {
+            answer.AddUInt32("container", id);
+            answer.AddUInt64("size", size);
+        }
+        reply.SendMessage(&answer);
+        return true;
+    }
+    struct ContainerDataRequest {
+        BMessenger reply;
+        bool clearing = false;
+        int remaining = 0;
+        std::map<uint32, uint64> sizes;
+    };
+    static constexpr uint64 kContainerDataTag = uint64(1) << 62;
+    std::map<uint64, ContainerDataRequest> fContainerDataRequests;
+    uint64 fNextContainerDataRequest = 0;
+#endif
     // A session's network settings (proxy, secure DNS, GPC, partitioning) and
     // navigation filter: the profile's, a container's own proxy, or an
     // extension's proxy (#329), which wins as in Chrome.
@@ -3065,7 +3518,7 @@ private:
             }
         }
         context.SetNetworkSettings(json.dump().c_str());
-        context.SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(privateSession));
+        context.SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(privateSession, container));
         // HTTPS-Only mode (#343): every site's pages, unless the user went on
         // to a site's http pages (its own 0, BrowserWindow::ContinueOverHttp).
         const bool httpsOnly = fShared->Read([](const summit::Profile& profile) { return profile.httpsOnly; });
@@ -3799,7 +4252,7 @@ private:
         // The sites' own user agents (#639); private windows choose their own.
         if (!privateWindows)
             for (const auto& [site, entry] : profile.siteShields)
-                if (const char* agent = summit::SiteUserAgent(entry.userAgent)) context.SetSiteUserAgent(site.c_str(), agent);
+                if (const char* agent = summit::SiteUserAgent(entry.UserAgentChoice())) context.SetSiteUserAgent(site.c_str(), agent);
         // Fingerprinting protection and the sites it is off for (#322, #323).
         context.SetSitePermission("fingerprinting", "*", inForce(summit::FingerprintingProtectionInForce, profile.fingerprintingProtection) ? 1 : 0);
         context.SetSitePermission("fingerprinting-blend", "*", profile.fingerprintingBlendIn ? 1 : 0);
@@ -3892,7 +4345,8 @@ private:
         for (const auto& [policy, state] : summit::ShieldSitePolicies(choices))
             context.SetSitePermission(policy.c_str(), site.c_str(), state);
         // The site's own user agent (#639), or none.
-        context.SetSiteUserAgent(site.c_str(), summit::SiteUserAgent(choices.shields.userAgent));
+        // Compatibility mode (#628) sends the default one.
+        context.SetSiteUserAgent(site.c_str(), summit::SiteUserAgent(choices.shields.UserAgentChoice()));
     }
     // A decision from a prompt or from Preferences: saved, and given to the
     // normal and private contexts (a private window's own answers are not;
@@ -4418,6 +4872,22 @@ private:
             for (const auto& choice : profile.clearOnQuit) state.AddString("clear_on_quit", choice.c_str());
             for (const auto& [site, entry] : profile.siteShields)
                 if (entry.keepSignedIn) state.AddString("kept_site", site.c_str());
+#if SUMMIT_MODERN_WEBKIT
+            // Preferences › Containers (#634, #635).
+            for (const auto& info : summit::Containers::Shared().List()) {
+                BMessage container;
+                container.AddUInt32("id", info.id);
+                container.AddString("name", info.name.c_str());
+                container.AddString("color", info.color.c_str());
+                container.AddString("icon", info.icon.c_str());
+                container.AddUInt32("rgb", info.rgb);
+                container.AddBool("temporary", info.temporary);
+                for (const auto& rule : profile.containerRules)
+                    if (rule.container == info.id) container.AddString("site", rule.host.c_str());
+                state.AddMessage("container", &container);
+            }
+            state.AddInt64("new_tab_container", profile.newTabContainer);
+#endif
             state.AddBool("has_network", true);
             auto addProxy = [](BMessage& into, const summit::network::ProxySettings& proxy) {
                 into.AddString("proxy_mode", proxy.mode.c_str());
@@ -4663,6 +5133,12 @@ private:
             }));
             return;
         }
+#if SUMMIT_MODERN_WEBKIT
+        if (action == "containers") {
+            McpContainers(message, request);
+            return;
+        }
+#endif
         if (action == "preferences") {
             json preferences = fShared->Read([](const summit::Profile& profile) {
                 json sites = json::object();
@@ -5672,6 +6148,19 @@ private:
     // Started again after an update (kRestoreSessionArgument): the last
     // session's windows and tabs open whatever Preferences say.
     bool fRestoreAfterUpdate = false;
+    // Safe Mode (#628): started with --safe-mode or Shift held. One new
+    // window, the last session kept for later, no extensions until asked.
+    bool fSafeMode = false;
+    bool fSafeModeExtensionsOff = false;
+#if SUMMIT_MODERN_WEBKIT
+    // Temporary containers (#634): when each was made (one that no tab
+    // holds yet is kept a moment), and the check after one lost a holder.
+    std::map<uint32, bigtime_t> fTemporaryMade;
+    std::unique_ptr<BMessageRunner> fTemporaryCheck;
+    static constexpr uint32 kRemoveUnusedTemporaryContainers = 'rutc';
+    // The saved session holds its temporary containers in Safe Mode.
+    static constexpr uint64 kSavedSessionHolder = 1;
+#endif
 };
 
 // The executable this instance runs.

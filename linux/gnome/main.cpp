@@ -101,6 +101,7 @@ BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* 
 }
 
 void ShowPreferences(GtkApplication* application, const std::string& page = {});
+bool OpenSessionWindows(GApplication* application, const std::vector<summit::WindowSession>& session);
 
 // A web app's window (#75): brought forward when open, else made.
 void OpenWebApp(GApplication* application, const std::string& id)
@@ -130,6 +131,10 @@ void Startup(GApplication* application, gpointer)
     if (!error.empty())
         g_warning("Summit: %s", error.c_str());
     Browser::shared().preferencesOpener = [application](const std::string& page) { ShowPreferences(GTK_APPLICATION(application), page); };
+    // Safe Mode's Restore Last Session (#628).
+    Browser::shared().sessionWindowsOpener = [application](const std::vector<summit::WindowSession>& session) {
+        OpenSessionWindows(application, session);
+    };
     Browser::shared().inspectorWindow = InspectorWindow;
     // Extensions' windows.create.
     Browser::shared().windowFactory = [application](bool isPrivate) -> summit::desktop::Window* {
@@ -352,10 +357,9 @@ void Startup(GApplication* application, gpointer)
 // 0 none, 1 a new window, 2 a private window.
 int gFirstWindowAsked;
 
-void OpenFirstWindows(GApplication* application)
+// The windows of a saved session; false when it had none.
+bool OpenSessionWindows(GApplication* application, const std::vector<summit::WindowSession>& session)
 {
-    // The first window: the last session's windows, or the home page.
-    auto session = Browser::shared().savedSession();
     bool opened = false;
     for (auto& saved : session) {
         if (saved.tabs.empty())
@@ -377,7 +381,31 @@ void OpenFirstWindows(GApplication* application)
         window->present();
         opened = true;
     }
-    if (!opened)
+    return opened;
+}
+
+// Safe Mode (#628): the first normal window says so, with what can be
+// turned back on.
+void SafeModeNotice(BrowserWindow* window)
+{
+    if (window && !window->window().isPrivate() && Browser::shared().takeSafeModeStart())
+        Browser::shared().showSafeModeNotice(window->window());
+}
+
+void OpenFirstWindows(GApplication* application)
+{
+    // Safe Mode (#628): one new window; the last session waits for Restore
+    // Last Session.
+    if (Browser::shared().takeSafeModeStart()) {
+        auto* window = NewWindow(application, false);
+        Browser::shared().showSafeModeNotice(window->window());
+        return;
+    }
+    // The first window: the last session's windows, or the home page.
+    const auto session = Browser::shared().savedSession();
+    if (!session.empty())
+        Browser::shared().savedSessionOpened();
+    if (!OpenSessionWindows(application, session))
         NewWindow(application, false);
 }
 
@@ -397,7 +425,7 @@ void Activate(GApplication* application, gpointer)
         return;
     }
     if (gFirstWindowAsked) {
-        NewWindow(application, gFirstWindowAsked == 2);
+        SafeModeNotice(NewWindow(application, gFirstWindowAsked == 2));
         gFirstWindowAsked = 0;
         return;
     }
@@ -430,6 +458,7 @@ void Open(GApplication* application, GFile** files, int count, const char*, gpoi
         g_free(uri);
     }
     window->present();
+    SafeModeNotice(window);
 }
 
 // Preferences (the profile's settings, as air/OS's Preferences window has them).
@@ -757,6 +786,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     summit::gnome::AddOwnConnectionsGroup(ADW_PREFERENCES_PAGE(privacy));
     adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(privacy));
     summit::gnome::AddSitePermissionsPage(ADW_PREFERENCES_DIALOG(dialog));
+    // Containers (#634, #635): none without the extension host's list.
+    summit::gnome::AddContainersPage(ADW_PREFERENCES_DIALOG(dialog));
     summit::gnome::AddNetworkPage(ADW_PREFERENCES_DIALOG(dialog));
     summit::gnome::AddSyncPage(ADW_PREFERENCES_DIALOG(dialog));
     // A section the address field's settings rows name (#631).
@@ -782,6 +813,8 @@ int main(int argc, char** argv)
     // --profile=ID (#157): that profile's folders and D-Bus name.
     summit::desktop::TakeProfileArgument(argc, argv);
     summit::desktop::TakeAutomationArgument(argc, argv);
+    // --safe-mode (#628): this start only, when it opens the windows.
+    summit::desktop::TakeSafeModeArgument(argc, argv);
     // Pages' own scroll bars and menus look like the desktop's.
     g_set_prgname("works.airos.Summit");
     g_set_application_name("Summit");

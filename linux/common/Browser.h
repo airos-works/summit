@@ -206,6 +206,18 @@ private:
     double fProgress = 0, fZoom = 1;
     Icon fIcon;
     uint64_t fOpenerId = 0;
+    // Website rules (#635): a rule opened the tab, and whether its first
+    // navigation was seen (Browser::routedNavigation).
+    bool fRouted = false, fRoutedSeen = false;
+    // The navigation link tracking protection replaced (fFilteredNavigation)
+    // was the user's: its cleaned load counts as theirs for the rules.
+    bool fFilteredUserStarted = false;
+    // When a navigation of the tab last moved to another container: a page
+    // retrying it opens one tab, not one per try.
+    int64_t fLastRoute = 0;
+    // The address of the last page the tab committed ("" before any): a tab
+    // a rule moves away from closes when it showed nothing yet.
+    std::string fCommittedPage;
     // A discarded page's back/forward list (webkit_web_view_get_session_state),
     // or a restored or reopened tab's from the session file (#627).
     WebKitWebViewSessionState* fState = nullptr;
@@ -433,6 +445,15 @@ public:
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
     // A short message for the person (a toast, a line over the page).
     virtual void notice(const std::string&) { }
+    // A message with buttons (Safe Mode's, a form a website rule did not
+    // move, #628/#635): a bar over the page until a button or its close
+    // button is used, or another such message replaces it. A button closes
+    // the bar, then runs its action. Without one, notice(text).
+    struct NoticeAction {
+        std::string label;
+        std::function<void()> run;
+    };
+    virtual void actionNotice(const std::string& text, std::vector<NoticeAction> actions) { notice(text); }
     // The VPN button (#333, Vpn.h): its state changed, or whether it shows
     // (profile.showVpnButton).
     virtual void vpnChanged(const VpnState&) { }
@@ -702,6 +723,10 @@ void TakeProfileArgument(int& argc, char** argv);
 // arguments; AutomationRequested() says whether it was there.
 void TakeAutomationArgument(int& argc, char** argv);
 bool AutomationRequested();
+// --safe-mode (#628, docs/linux.md): takes it from the arguments;
+// SafeModeRequested() says whether it was there (Browser::safeMode).
+void TakeSafeModeArgument(int& argc, char** argv);
+bool SafeModeRequested();
 // This process's profile ("default" without --profile) and its D-Bus name
 // (works.airos.Summit, works.airos.Summit.Profile_<id> for the others).
 const std::string& CurrentProfileID();
@@ -871,6 +896,62 @@ public:
     const Container* findContainer(uint32_t id) const;
     // Firefox's colour code for a container colour ("#37adff" for blue).
     static std::string containerColorCode(const std::string& color);
+    // Containers the browser manages itself (#634, #635, core/ContainerRules.h;
+    // Containers.cpp). A temporary container: removed with its data once no
+    // tab holds it and no closed tab of it can be reopened (2 minutes).
+    bool isTemporaryContainer(uint32_t id) const;
+    // A new temporary container: a random two-word name unlike the others',
+    // a random colour; 0 when none could be made (it says why in a notice).
+    uint32_t newTemporaryContainer();
+    // A new tab in choice (a container's id, kNewTabsNoContainer, or
+    // kNewTabsTemporary for a new temporary container) showing url (empty:
+    // the start page), after after; null when the container could not be made.
+    Tab* openInContainer(Window&, int64_t choice, const std::string& url = {}, Tab* after = nullptr, bool select = true);
+    // New Tab, Ctrl+T, the + button: a tab in the container Preferences ›
+    // Containers › New tabs open in chose; private, Tor and app windows' new
+    // tabs have none.
+    Tab& openNewTab(Window&);
+    // The tab menu's Reopen in ▸: the tab's address in a new tab of choice
+    // beside it, which replaces it (its data stays in the old container).
+    void reopenInContainer(Tab&, int64_t choice);
+    // The tab menu's Always Open This Site in ▸: the tab's site
+    // (ContainerRuleSite) opens in container from now on, 0: in any; the
+    // tab moves there now.
+    void alwaysOpenSiteIn(Tab&, uint32_t container);
+    // The container the rule of the tab's site names, 0 for none; the site, "" for a page that has none.
+    uint32_t siteRuleContainer(const Tab&) const;
+    static std::string containerRuleSite(const Tab&);
+    // Preferences › Containers (#634, #635). Through the engine
+    // (contextualIdentities events follow). create: the new id, 0 when it
+    // could not be made; error: why.
+    uint32_t createContainer(const std::string& name, const std::string& color, const std::string& icon, std::string* error = nullptr);
+    bool updateContainer(uint32_t id, const std::string& name, const std::string& color, const std::string& icon);
+    // Its tabs close, its data goes.
+    void removeContainer(uint32_t id);
+    // A site (a host name, ContainerRuleHost) that always opens in container
+    // (0: the rule goes); false when nothing changed or host is not usable.
+    bool setContainerRule(const std::string& host, uint32_t container);
+    void setNewTabContainer(int64_t choice);
+    // Each container's website data (bytes, by id), measured; and a
+    // container's cleared (then done).
+    void containerDataSizes(std::function<void(std::map<uint32_t, uint64_t>)> done);
+    void clearContainerData(uint32_t id, std::function<void()> done);
+    // Safe Mode (#628, --safe-mode, SafeModeRequested()): one new window, the
+    // last session kept (not overwritten) until restored, no extensions
+    // loaded until turned back on. The interface asks once, at its first
+    // windows, whether this start is one (then opens one new window and
+    // shows safeModeNotice in it).
+    bool takeSafeModeStart();
+    // The saved session's windows open (the first windows after Safe Mode's
+    // start was used elsewhere): it is the open windows' from now on.
+    void savedSessionOpened();
+    bool safeMode() const { return fSafeMode; }
+    // What Safe Mode still keeps off, with a button for each ("Restore Last
+    // Session", "Turn Extensions Back On"), in window's notice bar.
+    void showSafeModeNotice(Window&);
+    // The interface makes the windows of a saved session (Safe Mode's
+    // Restore Last Session).
+    std::function<void(const std::vector<summit::WindowSession>&)> sessionWindowsOpener;
     // The session when it was made already (null otherwise).
     WebKitNetworkSession* existingSession(bool isPrivate) const { return isPrivate ? fPrivateSession : fSession; }
     WebKitNetworkSession* existingTorSession() const { return fTorSession; }
@@ -1386,7 +1467,44 @@ private:
     void siteIconArrived(const std::string&, const Icon&);
     void changed(Tab&, unsigned changes);
     void endPrivateBrowsing();
-    void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index);
+    // containers: each tab's (#634), parallel to tabs (empty: none).
+    void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index, std::vector<uint32_t> containers = {});
+    // Containers.cpp (#634, #635). The containers of closed tabs (by the
+    // ClosedSession id of a closed tab, the closedWindowTabID of a closed
+    // window's tab) and when they closed (monotonic seconds): they reopen
+    // there; a temporary container's can be reopened for 2 minutes.
+    struct ClosedContainer {
+        uint32_t container = 0;
+        int64_t closed = 0;
+    };
+    std::map<uint64_t, ClosedContainer> fClosedContainers;
+    // After recordClosed: the newest entry's containers.
+    void rememberClosedContainers(bool window, const std::vector<uint32_t>& containers);
+    // A closed tab's container (by its key), taken from the list; 0 for none or one that is gone.
+    uint32_t closedContainer(uint64_t key);
+    // Closed tabs whose container drop says to (with when they closed) go
+    // from the list (a closed window with them).
+    void dropClosedTabs(const std::function<bool(uint32_t container, int64_t closed)>& drop);
+    // When each temporary container was made (monotonic seconds): one no
+    // tab holds yet is kept a moment.
+    std::map<uint32_t, int64_t> fTemporaryMade;
+    guint fTemporaryCheck = 0, fClosedTemporaryExpiry = 0;
+    void scheduleTemporaryCheck();
+    void removeUnusedTemporaryContainers();
+    void expireClosedTemporaryTabs();
+    // At start, after the extension host: last run's temporary containers
+    // go; those the session to restore (or Safe Mode's kept one) uses are
+    // made again, empty, under the same names, and its tabs moved to them.
+    void prepareTemporaryContainers();
+    // A container that is gone: its rules, the choice of it for new tabs,
+    // its place among the temporary ones.
+    void forgetContainer(uint32_t id);
+    // Website rules (#635) in the main frame's navigation decision: true
+    // when the navigation was ignored (it opens in a new tab of the rule's
+    // container). Routed tabs keep their first page's loads.
+    bool routeToContainer(Tab&, const std::string& url, bool redirect, bool formSubmission, bool userStarted);
+    bool routedNavigation(Tab&, bool userStarted, bool redirect);
+    bool fSafeMode = false, fSafeModeTaken = false, fKeepSavedSession = false;
     // The windows' tabs changed (extensions learn of it soon).
     void tabsChanged();
     // The pages' settings; those of the sites whose scripts are off (the

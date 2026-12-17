@@ -35,7 +35,9 @@ std::string Summary(Tab& tab, const std::string& site)
     const auto choices = profile.ShieldChoices(site);
     const auto& protections = tab.protections();
     std::string summary;
-    if (choices.shields.off)
+    if (choices.shields.compatibility)
+        summary = "Compatibility mode: nothing is blocked and no extension runs on this site.";
+    else if (choices.shields.off)
         summary = "Shields are down: nothing is blocked on this site.";
     else if (profile.contentBlocking == "off")
         summary = "Blocking trackers and ads is off in Preferences.";
@@ -43,17 +45,23 @@ std::string Summary(Tab& tab, const std::string& site)
         summary = "The blocker is off (SUMMIT_CONTENT_BLOCKER=0).";
     else
         summary = protections.Stopped() ? Blocked(protections.Stopped()) + "." : std::string("Nothing was blocked on this page.");
-    if (!choices.shields.off && protections.cookieNoticeHidden)
+    if (!choices.shields.off && !choices.shields.compatibility && protections.cookieNoticeHidden)
         summary += " A cookie notice was hidden.";
     return summary;
 }
 
-// Rows of the panel that shields down turn off.
+// Rows of the panel that shields down (and Compatibility mode) turn off.
 struct ShieldRows {
     BrowserWindow* window;
     uint64_t tab;
     std::vector<GtkWidget*> dependent;
+    GtkWidget* shields = nullptr;
 };
+
+// What Compatibility mode changes (#628), as air/OS's shield panel says it.
+constexpr const char* kCompatibilityChanges = "Blocking, cross-site cookie and fingerprinting protection, "
+    "the site's own user agent and web font choices, and extensions are off for this site.";
+constexpr const char* kCompatibilityNote = "Cookie and fingerprinting protection and the site's user agent and font choices are off too.";
 
 void UpdateReaders(GtkWidget* panel, const Tab& tab)
 {
@@ -103,7 +111,9 @@ void BrowserWindow::updateShield()
         return;
     Tab* tab = selectedTab();
     const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
-    const bool down = !site.empty() && browser().profile().ShieldChoices(site).shields.off;
+    // Compatibility mode (#628) has them down too.
+    const auto shields = site.empty() ? summit::SiteShields() : browser().profile().ShieldChoices(site).shields;
+    const bool down = !site.empty() && (shields.off || shields.compatibility);
     const size_t count = tab ? tab->protections().Stopped() : 0;
     gtk_image_set_from_icon_name(GTK_IMAGE(fShieldIcon), down ? "security-low-symbolic" : "security-high-symbolic");
     gtk_label_set_text(GTK_LABEL(fShieldCount), count ? std::to_string(count).c_str() : "");
@@ -203,17 +213,57 @@ GtkWidget* BrowserWindow::buildShieldPanel()
         }
         rows->window->updateShield();
     };
+    const bool compatibility = choices.shields.compatibility;
     auto add = [&](GtkWidget* row, bool dependent) {
         g_object_set_data(G_OBJECT(row), "summit-popover", popover);
         gtk_list_box_append(GTK_LIST_BOX(list), row);
         if (dependent) {
             rows->dependent.push_back(row);
-            gtk_widget_set_sensitive(row, !choices.shields.off);
+            gtk_widget_set_sensitive(row, !choices.shields.off && !compatibility);
         }
         return row;
     };
 
-    auto* shields = add(SwitchRow("Shields for this site", "Off: nothing is blocked or changed here.", !choices.shields.off), false);
+    // Compatibility mode (#628), first: the shields down and no extension
+    // on the site, until Reset; the page loads again with it.
+    auto* compatible = add(SwitchRow("Compatibility mode for this site", compatibility ? kCompatibilityNote : nullptr, compatibility), false);
+    gtk_widget_set_tooltip_text(compatible, kCompatibilityChanges);
+    auto* reset = gtk_button_new_with_label("Reset");
+    gtk_widget_set_valign(reset, GTK_ALIGN_CENTER);
+    gtk_widget_set_visible(reset, compatibility);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(compatible), reset);
+    g_object_set_data(G_OBJECT(compatible), "summit-reset", reset);
+    g_signal_connect(reset, "clicked", G_CALLBACK(+[](GtkButton*, AdwSwitchRow* row) { adw_switch_row_set_active(row, FALSE); }), compatible);
+    g_signal_connect(compatible, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {
+        const bool on = adw_switch_row_get_active(row);
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), on ? kCompatibilityNote : "");
+        gtk_widget_set_visible(GTK_WIDGET(g_object_get_data(G_OBJECT(row), "summit-reset")), on);
+        auto* rows = static_cast<ShieldRows*>(g_object_get_data(G_OBJECT(g_object_get_data(G_OBJECT(row), "summit-popover")), "summit-shield"));
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "compatibility", on ? 1 : -1);
+        // The shields switch and the rows under it follow.
+        bool down = false;
+        for (auto& window : browser().windows())
+            if (Tab* tab = window->find(rows->tab)) {
+                down = browser().profile().ShieldChoices(Browser::shieldSite(*tab)).shields.off;
+                break;
+            }
+        if (rows->shields) {
+            gtk_widget_set_sensitive(rows->shields, !on);
+            // Shown, not chosen: its handler does not run.
+            const auto match = static_cast<GSignalMatchType>(G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DETAIL);
+            const guint notify = g_signal_lookup("notify", G_TYPE_OBJECT);
+            const GQuark active = g_quark_from_static_string("active");
+            g_signal_handlers_block_matched(rows->shields, match, notify, active, nullptr, nullptr, nullptr);
+            adw_switch_row_set_active(ADW_SWITCH_ROW(rows->shields), !on && !down);
+            g_signal_handlers_unblock_matched(rows->shields, match, notify, active, nullptr, nullptr, nullptr);
+        }
+        for (auto* dependent : rows->dependent)
+            gtk_widget_set_sensitive(dependent, !on && !down);
+    }), reinterpret_cast<gpointer>(+change));
+
+    auto* shields = add(SwitchRow("Shields for this site", "Off: nothing is blocked or changed here.", !choices.shields.off && !compatibility), false);
+    rows->shields = shields;
+    gtk_widget_set_sensitive(shields, !compatibility);
     g_signal_connect(shields, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
         const bool on = adw_switch_row_get_active(row);
         auto* rows = static_cast<ShieldRows*>(g_object_get_data(G_OBJECT(g_object_get_data(G_OBJECT(row), "summit-popover")), "summit-shield"));

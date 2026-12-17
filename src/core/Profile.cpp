@@ -655,6 +655,22 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (!identifier || !item.is_object()) continue;
                 profile.containerProxies[static_cast<uint32_t>(identifier)] = network::FromJSON(nlohmann::json { { "proxy", item } }).proxy;
             }
+        // Containers the browser manages (#634, #635).
+        if (auto rules = j.find("containerRules"); rules != j.end() && rules->is_array() && rules->size() <= 10000)
+            for (const auto& item : *rules) {
+                if (!item.is_object() || !item.contains("container") || !item["container"].is_number_unsigned()
+                    || !item.contains("host") || !item["host"].is_string()) continue;
+                const auto container = item["container"].get<uint64_t>();
+                if (container && container <= UINT32_MAX)
+                    SetContainerRule(profile.containerRules, item.value("host", std::string()), static_cast<uint32_t>(container));
+            }
+        if (auto temporary = j.find("temporaryContainers"); temporary != j.end() && temporary->is_array() && temporary->size() <= 1000)
+            for (const auto& item : *temporary)
+                if (item.is_number_unsigned() && item.get<uint64_t>() && item.get<uint64_t>() <= UINT32_MAX)
+                    profile.temporaryContainers.push_back(item.get<uint32_t>());
+        if (auto newTabs = j.find("newTabContainer"); newTabs != j.end() && newTabs->is_number_integer()
+            && newTabs->get<int64_t>() >= kNewTabsTemporary && newTabs->get<int64_t>() <= int64_t(UINT32_MAX))
+            profile.newTabContainer = newTabs->get<int64_t>();
         // The shield panel's choices (#319). Unusable sites and values, and
         // fields a newer Summit may add, are left out rather than failing
         // the profile.
@@ -678,6 +694,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     && (*fonts == "allow" || *fonts == "third-party"))
                     entry.webFonts = *fonts;
                 if (auto reader = item.find("readerAlways"); reader != item.end() && reader->is_boolean()) entry.readerAlways = *reader;
+                if (auto compatibility = item.find("compatibility"); compatibility != item.end() && compatibility->is_boolean())
+                    entry.compatibility = *compatibility;
                 if (!entry.empty()) profile.siteShields[site] = std::move(entry);
             }
         if (auto apps = j.find("webApps"); apps != j.end() && apps->is_array() && apps->size() <= 500) {
@@ -1020,6 +1038,7 @@ bool ApplyShieldChange(SiteShieldChoices& choices, const std::string& permission
         const auto& fonts = WebFontChoices();
         shields.webFonts = state >= 0 && size_t(state) < fonts.size() ? fonts[state].id : "";
     } else if (permission == "reader") shields.readerAlways = state > 0;
+    else if (permission == "compatibility") shields.compatibility = state > 0;
     else if (permission == "forget") choices = { };
     else return false;
     return true;
@@ -1052,28 +1071,37 @@ std::map<std::string, std::string> Profile::WebFontSites() const
 {
     std::map<std::string, std::string> sites;
     for (const auto& [site, entry] : siteShields)
-        if (!entry.webFonts.empty()) sites[site] = entry.webFonts;
+        if (!entry.WebFontsChoice().empty()) sites[site] = entry.WebFontsChoice();
     return sites;
 }
 
 std::string Profile::WebFontsFor(const std::string& site) const
 {
-    if (auto found = siteShields.find(site); found != siteShields.end() && !found->second.webFonts.empty())
-        return found->second.webFonts;
+    if (auto found = siteShields.find(site); found != siteShields.end() && !found->second.WebFontsChoice().empty())
+        return found->second.WebFontsChoice();
     return webFonts;
+}
+
+std::set<std::string> Profile::CompatibilitySites() const
+{
+    std::set<std::string> sites;
+    for (const auto& [site, entry] : siteShields)
+        if (entry.compatibility) sites.insert(site);
+    return sites;
 }
 
 std::vector<std::pair<std::string, int32_t>> ShieldSitePolicies(const SiteShieldChoices& choices)
 {
     const auto& shields = choices.shields;
-    const bool down = shields.off;
+    const bool down = shields.off || shields.compatibility;
     const int32_t level = down || choices.blockerOff ? 0 : shields.blocking == "standard" ? 1
         : shields.blocking == "aggressive" ? 2 : -1;
     return {{"content-blocker", level}, {"cross-site-cookies", down || choices.crossSiteCookies ? 1 : -1},
         {"fingerprinting", down || choices.fingerprintingOff ? 0 : -1},
         {"cookie-notices", down || shields.cookieNoticesShown ? 0 : -1}, {"annoyances", down ? 0 : -1},
         {"javascript", shields.scriptsOff ? 0 : -1}, {"https-only", shields.httpsOnly ? 1 : shields.httpsOnlyOff ? 0 : -1},
-        {"hardened", shields.hardened ? 1 : shields.hardenedOff ? 0 : -1}};
+        {"hardened", shields.hardened ? 1 : shields.hardenedOff ? 0 : -1},
+        {"extensions", shields.compatibility ? 0 : -1}};
 }
 
 namespace {
@@ -1140,7 +1168,7 @@ std::set<std::string> Profile::BlockerSitesOff() const
 {
     std::set<std::string> sites(contentBlockingOff.begin(), contentBlockingOff.end());
     for (const auto& [site, entry] : siteShields)
-        if (entry.off) sites.insert(site);
+        if (entry.off || entry.compatibility) sites.insert(site);
     return sites;
 }
 
@@ -1543,6 +1571,12 @@ std::string Profile::Serialize() const
                     proxies[std::to_string(identifier)] = network::ToJSON(network::NetworkChoices { proxy, {}, true, true })["proxy"];
                 return proxies;
             }()},
+            {"containerRules", [&] {
+                json rules = json::array();
+                for (const auto& rule : containerRules) rules.push_back({{"host", rule.host}, {"container", rule.container}});
+                return rules;
+            }()},
+            {"temporaryContainers", temporaryContainers}, {"newTabContainer", newTabContainer},
             // Only what a site has chosen: a site without choices is not listed.
             {"siteShields", [&] {
                 json sites = json::object();
@@ -1563,6 +1597,7 @@ std::string Profile::Serialize() const
                     if (!entry.userAgent.empty()) item["userAgent"] = entry.userAgent;
                     if (!entry.webFonts.empty()) item["webFonts"] = entry.webFonts;
                     if (entry.readerAlways) item["readerAlways"] = true;
+                    if (entry.compatibility) item["compatibility"] = true;
                     sites[site] = std::move(item);
                 }
                 return sites;
@@ -1931,6 +1966,8 @@ bool Profile::ForgetSite(const std::string& site)
     changed |= std::erase_if(declinedProtocolHandlers, [](const auto& entry) { return entry.second.empty(); }) > 0;
     for (auto& [scheme, origins] : externalApplications) changed |= std::erase_if(origins, ofSite) > 0;
     changed |= std::erase_if(externalApplications, [](const auto& entry) { return entry.second.empty(); }) > 0;
+    // Its container rules (#635) name the site too.
+    changed |= std::erase_if(containerRules, [&](const ContainerRule& rule) { return ofSite(rule.host); }) > 0;
     return changed;
 }
 

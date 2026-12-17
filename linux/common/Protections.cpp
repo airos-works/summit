@@ -473,6 +473,12 @@ void Protections::siteChanged(const std::string& site)
         if (policy == "fingerprinting") {
             for (auto* session : fBrowser.profileSessions())
                 webkit_summit_fingerprinting_set_site_policy(session, site.c_str(), value);
+        } else if (policy == "extensions") {
+            // Compatibility mode (#628): the extension host's, not the
+            // blocker's; private windows' sites keep their extensions' own
+            // private-browsing choice (a site's choices are made in normal
+            // windows only).
+            fBrowser.extensions().setExtensionsOffForSite(site, value == 0);
         } else if (fStarted && BlockerPolicy(policy)) {
             // Each session's own (#558): private and Tor ones take only what
             // raises protection.
@@ -590,7 +596,8 @@ void Protections::embedsMessage(WebKitUserContentManager* manager, JSCValue* val
     }
     // Private and Tor tabs block also at Off (#559).
     const bool on = self->fStarted && (blocker.CurrentLevel() != blocker::Level::Off || tab->isPrivate()) && blocker.SwitchOn("embeds")
-        && !blocker.EmbedsAllowed(site) && !self->fBrowser.profile().ShieldChoices(site).shields.off;
+        && !blocker.EmbedsAllowed(site) && !self->fBrowser.profile().ShieldChoices(site).shields.off
+        && !self->fBrowser.profile().ShieldChoices(site).shields.compatibility;
     answer(on ? "on" : "off");
 }
 
@@ -893,7 +900,7 @@ std::optional<std::string> Protections::filterNavigation(const std::string& url,
             return false;
         auto found = profile.siteShields.find(site);
         // Shields down keep them too.
-        return found != profile.siteShields.end() && (found->second.linkTrackingKept || found->second.off);
+        return found != profile.siteShields.end() && (found->second.linkTrackingKept || found->second.off || found->second.compatibility);
     };
     if (kept(url) || (!source.empty() && kept(source)))
         return std::nullopt;

@@ -354,6 +354,34 @@ constexpr uint32 kFrameStats = 'fsts';
 // their tabs and close those of a removed container. kNewTab and
 // kOpenLinkInNewTab take "container" (uint32) to open the tab in one.
 constexpr uint32 kContainersChanged = 'cnch';
+// Temporary containers (#634): a window asks the application for a new one
+// ("then": the message to post back to "reply" with "container" added, such
+// as kNewTab or kOpenLinkInNewTab); the application checks which temporary
+// containers nothing holds any more (Containers::SetHeld) and removes them.
+constexpr uint32 kNewTemporaryContainer = 'cntt';
+constexpr uint32 kTemporaryContainersCheck = 'tcck';
+// The New Tab button's menu ("where" screen point), from a secondary click.
+constexpr uint32 kNewTabMenu = 'ntmn';
+// The tab menu (#634, #635): Reopen in ▸ ("id", "container", 0 for none) and
+// Always Open This Site in ▸ ("id", "container", 0 to forget the rule).
+constexpr uint32 kReopenInContainer = 'ropc';
+constexpr uint32 kAlwaysOpenSiteIn = 'aosi';
+// The navigation filter moved a navigation into a container (#635): "view"
+// (the tab's), "url", "container"; or could not (a form submission,
+// "not_moved"): the window says so and offers to open the address there.
+constexpr uint32 kRouteToContainer = 'rtcn';
+// Preferences › Containers (#634, #635), to the application: "action"
+// "create" ("name", "color", "icon"), "update" ("container", "name",
+// "color", "icon"), "remove" ("container"), "rule" ("host", "container",
+// 0 removes), "new_tabs" ("value": kNewTabsNoContainer,
+// kNewTabsTemporary or a container), "clear_data" ("container"), "sizes"
+// (the data each container keeps: kContainerDataSizes to "reply").
+constexpr uint32 kManageContainers = 'cnmg';
+constexpr uint32 kContainerDataSizes = 'cnds';
+// Safe Mode (#628): the notice's "Restore Last Session" and "Turn Extensions
+// Back On", to the application.
+constexpr uint32 kSafeModeRestore = 'sfrs';
+constexpr uint32 kSafeModeExtensions = 'sfex';
 // Locking private and Tor windows (#430): Window › Lock Private Windows asks
 // the application (kLockPrivateWindows), which tells each such window to hide
 // (kLockWindow: pages paused, a title that names nothing) and to show itself

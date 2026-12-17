@@ -7,8 +7,11 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
+
+#include "core/ContainerRules.h"
 
 class BWebKitContext;
 
@@ -23,6 +26,9 @@ struct ContainerInfo {
     uint32 id = 0;
     std::string name, color, icon;
     uint32 rgb = 0;
+    // A temporary container (#634): removed with its data once no tab and
+    // no closed tab holds it.
+    bool temporary = false;
 };
 class Containers {
 public:
@@ -39,11 +45,48 @@ public:
     std::optional<ContainerInfo> Find(uint32 id) const;
     // The contexts of the containers made so far.
     std::vector<std::shared_ptr<BWebKitContext>> Contexts() const;
+
+    // Temporary containers (#634). The application names them (from the
+    // profile) and is told (kTemporaryContainersCheck) when one may have
+    // lost its last holder; each window says which it holds (its tabs and
+    // its Reopen Closed Tab list), by a key of its own, an empty set when it
+    // closes. Any thread.
+    void SetTemporary(const std::set<uint32>& temporary, const BMessenger& application);
+    bool IsTemporary(uint32 id) const;
+    void SetHeld(uint64 holder, std::set<uint32> held);
+    std::vector<std::set<uint32>> Held() const;
+
+    // Website rules (#635) for the navigation filter, which runs on the
+    // application thread: the profile's rules, and the tabs (their views)
+    // a rule opened, which keep their loads until the user navigates in
+    // them. Any thread.
+    void SetRules(std::vector<ContainerRule> rules);
+    std::vector<ContainerRule> Rules() const;
+    // A tab a rule opened (its view): its first navigation, that
+    // navigation's redirects and what the page does by itself stay in it,
+    // until the user starts a navigation in it. RoutedNavigation tells the
+    // filter whether a navigation is one of those (and ends it at the
+    // user's); ForgetRouted when the tab closes.
+    void MarkRouted(const BMessenger& view);
+    bool RoutedNavigation(const BMessenger& view, bool userStarted, bool redirect);
+    void ForgetRouted(const BMessenger& view);
+    // A page that keeps trying to go to a site a rule sends elsewhere opens
+    // one tab for it, not one per try: false within a few seconds of the
+    // last move from the same view, unless the user started this one.
+    bool AllowRoute(const BMessenger& view, bool userStarted);
 private:
     mutable std::mutex fLock;
     std::vector<ContainerInfo> fList;
     std::map<uint32, std::shared_ptr<BWebKitContext>> fContexts;
     std::function<void(BWebKitContext&, uint32)> fConfigure;
+    std::set<uint32> fTemporary;
+    BMessenger fApplication;
+    std::map<uint64, std::set<uint32>> fHeld;
+    std::vector<ContainerRule> fRules;
+    // Routed views, and whether their first navigation was seen.
+    std::map<BMessenger, bool> fRouted;
+    // When a view's navigation last moved to another container.
+    std::map<BMessenger, bigtime_t> fLastRoute;
 };
 // Website data requests of a profile that go to its own store and to every
 // container's, as Firefox clears and lists them (Preferences › Privacy,

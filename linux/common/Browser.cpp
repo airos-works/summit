@@ -416,7 +416,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
 {
     // Keep IDs, not page pointers: the neighbour, successor or opener can
     // itself be in this batch. Choose once all the removals are finished.
-    bool removed = false, grouped = false, tiled = false;
+    bool removed = false, grouped = false, tiled = false, temporary = false;
     std::optional<size_t> selectedIndex;
     uint64_t neighbour = 0, successor = 0, opener = 0;
     for (uint64_t id : ids) {
@@ -429,8 +429,11 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         if (!tab.unrecorded() && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty()) {
             summit::PageRecord closed { tab.restorableURL(), tab.fTitle };
             closed.sessionState = tab.sessionState();
-            fBrowser->recordClosed({ closed }, false, index);
+            // Reopened in its container (#634).
+            fBrowser->recordClosed({ closed }, false, index, { tab.fContainer });
         }
+        // A temporary container may have lost its last tab (#634).
+        temporary |= fBrowser->isTemporaryContainer(tab.fContainer);
         Tab* tile = dropTile(tab);
         tiled |= tile != nullptr;
         grouped |= tab.fGroup != 0;
@@ -461,6 +464,8 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
     }
     if (!removed)
         return;
+    if (temporary)
+        fBrowser->scheduleTemporaryCheck();
     if (selectedIndex && !fTabs.empty()) {
         Tab* next = neighbour ? find(neighbour) : nullptr;
         if (!next && successor)
@@ -1219,6 +1224,7 @@ std::string_view preferencesPage(std::string_view section)
     if (section == "sites" || section == "links") return "sites";
     if (section == "network") return "network";
     if (section == "sync") return "sync";
+    if (section == "containers") return "containers";
     return "general";
 }
 
@@ -1695,7 +1701,17 @@ std::string Browser::open(WPEDisplay* display)
     fDownloads->load(fDataDir / "downloads.json");
     // Extensions start with the normal session, before its first page.
     fExtensions = std::make_unique<Extensions>(*this);
+    // Safe Mode (#628): one new window, the last session kept for later,
+    // no extensions until the user turns them back on. Not WebDriver's.
+    fSafeMode = SafeModeRequested() && !fAutomation;
+    fKeepSavedSession = fSafeMode && !fProfile.windows.empty();
+    if (fSafeMode)
+        g_message("Summit: Safe Mode: extensions off, the last session kept");
+    fExtensions->setSafeMode(fSafeMode);
     fExtensions->start(session(false), fDataDir / "extensions" / "storage", fDataDir / "extensions" / "catalog");
+    // Last run's temporary containers go; those the session uses are made
+    // again (#634). Before the session's windows.
+    prepareTemporaryContainers();
     // Preferences' proxy unless an extension sets one (#484).
     fExtensions->reapplyProxy();
     // What the last quit could not finish clearing (#328).
@@ -2024,6 +2040,9 @@ void Browser::containersChanged(const std::string& event, uint32_t container)
         }
         std::error_code ignored;
         std::filesystem::remove_all(fCacheDir / "containers" / std::to_string(container), ignored);
+        // Its rules, the choice of it for new tabs, its place among the
+        // temporary ones (#634, #635).
+        forgetContainer(container);
     }
     // Its tabs' marks (a new colour) and the windows' container menus.
     for (auto& window : windows()) {
@@ -2367,8 +2386,9 @@ void Browser::saveSession()
     // last one closed.
     // Apps' windows are not part of it (#75): their launchers open them.
     bool anyNormal = std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate() && w->webApp().empty(); });
-    // A WebDriver run's windows are never the profile's session.
-    if (fQuitting || !anyNormal || fAutomation) {
+    // A WebDriver run's windows are never the profile's session, nor Safe
+    // Mode's until the last session is restored (#628).
+    if (fQuitting || !anyNormal || fAutomation || fKeepSavedSession) {
         saveProfile();
         return;
     }
@@ -2520,6 +2540,13 @@ void Browser::stopSync()
 
 void Browser::quit()
 {
+    // A temporary container's closed tabs are not reopened in a later run,
+    // outside it (#634).
+    if (!fQuitting)
+        dropClosedTabs([this](uint32_t container, int64_t) { return isTemporaryContainer(container); });
+    for (guint* source : { &fTemporaryCheck, &fClosedTemporaryExpiry })
+        if (*source)
+            g_source_remove(std::exchange(*source, 0));
     stopSync();
     if (fFreeMemorySource)
         g_source_remove(std::exchange(fFreeMemorySource, 0));
@@ -2579,13 +2606,15 @@ void Browser::closeWindow(Window& window)
     }
     if (!window.isPrivate() && !fQuitting && !window.tabs().empty()) {
         std::vector<summit::PageRecord> pages;
+        std::vector<uint32_t> containers;
         for (auto& tab : window.tabs()) {
             if (!tab->unrecorded()) {
                 pages.push_back({ tab->restorableURL(), tab->title() });
                 pages.back().sessionState = tab->sessionState();
+                containers.push_back(tab->fContainer);
             }
         }
-        recordClosed(std::move(pages), true, 0);
+        recordClosed(std::move(pages), true, 0, std::move(containers));
     }
     if (fExtensions)
         fExtensions->windowClosed(window);
@@ -2988,8 +3017,9 @@ WebKitWebsitePolicies* Browser::websitePolicies(bool tor, const std::string& url
     // keep the window's.
     const char* agent = nullptr;
     if (!tor && !unrecorded && (url.starts_with("https://") || url.starts_with("http://"))) {
+        // Compatibility mode (#628) sends the default one.
         if (auto found = fProfile.siteShields.find(summit::CrossSiteCookieSite(url)); found != fProfile.siteShields.end())
-            agent = summit::SiteUserAgent(found->second.userAgent);
+            agent = summit::SiteUserAgent(found->second.UserAgentChoice());
     }
     // Autoplay, and Global Privacy Control (#325, #483: Sec-GPC and
     // navigator.globalPrivacyControl, Preferences › Privacy).
@@ -3643,11 +3673,15 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     return true;
 }
 
-void Browser::recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index)
+void Browser::recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index, std::vector<uint32_t> containers)
 {
     if (tabs.empty())
         return;
+    const auto before = fProfile.lastClosedSessionID;
     fProfile.RecordClosedSession(std::move(tabs), window, index);
+    // Their containers (#634), when it was recorded.
+    if (fProfile.lastClosedSessionID != before)
+        rememberClosedContainers(window, containers);
     saveSoon();
     if (fExtensions)
         fExtensions->sessionsChanged();
@@ -3671,7 +3705,8 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
             return { };
         std::vector<Tab*> tabs;
         for (auto& page : session.tabs) {
-            tabs.push_back(&openTab(*made, page.url, tabs.empty(), 0, 0, page.sessionState));
+            // In its container again (#634), unless that is gone.
+            tabs.push_back(&openTab(*made, page.url, tabs.empty(), 0, closedContainer(page.closedWindowTabID), page.sessionState));
         }
         return tabs;
     }
@@ -3686,7 +3721,7 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
         window = windowFactory(false);
     if (!window || session.tabs.empty())
         return { };
-    Tab& tab = openTab(*window, session.tabs.front().url, true, 0, 0, session.tabs.front().sessionState);
+    Tab& tab = openTab(*window, session.tabs.front().url, true, 0, closedContainer(session.id), session.tabs.front().sessionState);
     window->move(tab, session.index);
     return { &tab };
 }
@@ -5020,6 +5055,7 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
         g_message("Summit: https-only: %s goes over https", summit::CrossSiteCookieSite(url).c_str());
         tab.fHttpsOnlyURL = *secure;
         tab.fFilteredNavigation = *secure;
+        tab.fFilteredUserStarted = false;
         webkit_web_view_load_uri(tab.fView, secure->c_str());
         return true;
     }
@@ -5048,7 +5084,7 @@ bool Browser::stopBlockedPage(Tab& tab, const char* url, bool mainFrame)
     const std::string address = url;
     const bool unrecorded = tab.unrecorded() || tab.isTor();
     const auto choices = fProfile.ShieldChoices(summit::CrossSiteCookieSite(address));
-    if (choices.shields.off || choices.blockerOff)
+    if (choices.shields.off || choices.shields.compatibility || choices.blockerOff)
         return false;
     const auto block = summit::ContentBlockerService::Shared().PageBlockedBy(address, unrecorded);
     if (block.empty())
@@ -5620,6 +5656,10 @@ void Browser::configurePage(Tab& tab)
             changes |= CrashedChanged | ProtectionsChanged;
             break;
         case WEBKIT_LOAD_COMMITTED: {
+            // What the tab shows (website rules, #635: a tab that showed
+            // nothing closes when a rule moves its page away).
+            if (const char* uri = webkit_web_view_get_uri(view))
+                tab->fCommittedPage = uri;
             // The last document's login form went with it.
             browser.fPasswords->pageChanged(*tab);
             browser.fAutoFill->pageChanged(*tab);
@@ -5953,6 +5993,12 @@ void Browser::configurePage(Tab& tab)
             // The links of the card on an extension's store page.
             auto* request = webkit_navigation_action_get_request(action);
             const char* target = webkit_uri_request_get_uri(request);
+            // Started by the user (typed, a bookmark, another application, a
+            // click or key press) or by the browser: before the bounce
+            // tracker below takes the browser's mark (website rules, #635).
+            const bool userStarted = webkit_navigation_action_is_user_gesture(action)
+                || (!webkit_navigation_action_is_redirect(action) && !tab->fBrowserNavigation.empty())
+                || (target && !tab->fFilteredNavigation.empty() && target == tab->fFilteredNavigation && tab->fFilteredUserStarted);
             if (target && Browser::shared().fExtensions->storeOfferChosen(*tab, target)) {
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
@@ -6028,6 +6074,7 @@ void Browser::configurePage(Tab& tab)
                         Browser::shared().fProtections->recordParametersStripped();
                     webkit_policy_decision_ignore(decision);
                     tab->fFilteredNavigation = *replacement;
+                    tab->fFilteredUserStarted = userStarted;
                     webkit_web_view_load_uri(view, replacement->c_str());
                     return TRUE;
                 }
@@ -6075,6 +6122,18 @@ void Browser::configurePage(Tab& tab)
                 created.fOpenerId = tab->fId;
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
+            }
+            // Website rules (#635): a site that always opens in another
+            // container opens in a new tab of it. Not going back or forward,
+            // nor a reload.
+            if (target && (!frame || webkit_frame_info_is_main_frame(frame)) && type != WEBKIT_NAVIGATION_TYPE_BACK_FORWARD
+                && type != WEBKIT_NAVIGATION_TYPE_RELOAD && (g_str_has_prefix(target, "https://") || g_str_has_prefix(target, "http://"))) {
+                const bool form = type == WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED || type == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED
+                    || (method && strcmp(method, "GET"));
+                if (Browser::shared().routeToContainer(*tab, target, webkit_navigation_action_is_redirect(action), form, userStarted)) {
+                    webkit_policy_decision_ignore(decision);
+                    return TRUE;
+                }
             }
             // The site's scripts and HTTPS choices, for the page's own navigations.
             if (target && (!frame || webkit_frame_info_is_main_frame(frame)))

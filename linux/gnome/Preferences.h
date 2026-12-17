@@ -32,6 +32,8 @@ void AddTorGroup(AdwPreferencesPage*);
 // The requests Summit makes by itself (#417), as air/OS's Privacy lists them.
 void AddOwnConnectionsGroup(AdwPreferencesPage*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);
+// Preferences › Containers (#634, #635, ContainerPreferences.cpp).
+void AddContainersPage(AdwPreferencesDialog*);
 void AddSyncPage(AdwPreferencesDialog*);
 void AddNetworkPage(AdwPreferencesDialog*);
 void AddUpdateCheckRow(AdwPreferencesGroup*);

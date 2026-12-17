@@ -21,6 +21,7 @@
 #include "LinkPrivacyPreferences.h"
 #include "SinceLastVisitPreferencesView.h"
 #include "NetworkPreferences.h"
+#include "ContainerPreferences.h"
 #include "ForgettingPreferences.h"
 #include "LinkPrivacyPreferences.h"
 #include "NetworkPreferences.h"
@@ -720,6 +721,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     AddSection("security", new SecurityPreferences());
     // Proxy and secure DNS (#329, #338).
     AddSection("network", fNetwork = new NetworkPreferences(fOwner));
+    // Containers without an extension (#634, #635).
+    AddSection("containers", new ContainerPreferences(fOwner));
 #endif
     AddSection("data", data);
     AddSection("sites", sites);
@@ -1356,6 +1359,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (fBrowsing) fBrowsing->ShowState(*message);
             // The sites with their own protection choices (#319).
             if (auto* blocker = dynamic_cast<ContentBlockerPreferences*>(FindView("content-blocker"))) blocker->ShowState(*message);
+            if (auto* containers = dynamic_cast<ContainerPreferences*>(FindView("Containers"))) containers->ShowState(*message);
 #endif
             // The browser changed a setting (the current page, or View › Bookmarks Bar).
             const char* home = nullptr;

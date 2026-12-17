@@ -710,6 +710,31 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
             return ToolResult::Data(McpAsk(context->app, {{"action", "preferences"}}, 3000000, "The application thread (WebKit's main loop)"));
         }, false});
 
+    server.Add({"containers",
+        "Containers without an extension (#634, #635): do=list (default) gives the containers (temporary ones "
+        "marked), the website rules, the container new tabs open in and the containers each window's tabs and "
+        "closed tabs hold; create (name, color, icon), update (container, name/color/icon), remove (container); "
+        "temporary opens url (or the new tab page) in a new temporary container in the front window; rule sets "
+        "host -> container (0 removes); new_tabs sets value (0 none, -1 a new temporary container, or a "
+        "container); check removes now the temporary containers nothing holds (the browser does it a few "
+        "seconds after one loses its last tab). Site choices such as Compatibility mode (#628): do=site_choice "
+        "with site, permission (compatibility, shields, content-blocker, ...) and state (1 on, 0 off, -1 default), "
+        "as the shield panel sends them; the page loads again to see it.",
+        Schema().Enum("do", "list, create, update, remove, temporary, rule, new_tabs, check or site_choice",
+                     {"list", "create", "update", "remove", "temporary", "rule", "new_tabs", "check", "site_choice"})
+            .Integer("container", "A container's identifier").String("name", "Name").String("color", "Firefox's colour name")
+            .String("icon", "Firefox's icon name").String("url", "Address for do=temporary").String("host", "Site for do=rule")
+            .Integer("value", "For do=new_tabs").String("site", "For do=site_choice").String("permission", "For do=site_choice")
+            .Integer("state", "For do=site_choice"),
+        [context](const Json& arguments) {
+            Json request = {{"action", "containers"}, {"do", mcp::StringArgument(arguments, "do", "list")}};
+            for (const char* key : {"name", "color", "icon", "url", "host", "site", "permission"})
+                if (mcp::HasArgument(arguments, key)) request[key] = mcp::StringArgument(arguments, key);
+            for (const char* key : {"container", "value", "state"})
+                if (mcp::HasArgument(arguments, key)) request[key] = mcp::IntegerArgument(arguments, key, 0);
+            return ToolResult::Data(McpAsk(context->app, request, 5000000, "The application thread (WebKit's main loop)"));
+        }, false});
+
     server.Add({"updates",
         "Summit's own updates (File › Check for Updates…): the build that runs (its summit and summit_webkit "
         "packages and commit, or why it cannot update itself), the release it updates from, the daily check, the "

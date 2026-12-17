@@ -31,7 +31,11 @@ namespace {
 constexpr uint32 kSwitchToggled = 'sdsw', kAdvancedToggled = 'sdad', kBlockingChosen = 'sdbl', kCookiesChosen = 'sdck',
     kScriptsToggled = 'sdjs', kFingerprintingToggled = 'sdfp', kHttpsOnlyToggled = 'sdhs', kHardenedToggled = 'sdhd', kShowCookieNotice = 'sdcn',
     kPrivacySettings = 'sdpv', kLinkTrackingToggled = 'sdlt', kForgetChosen = 'sdfc', kForgetSiteAsked = 'sdfs',
-    kUserAgentChosen = 'sdua', kWebFontsChosen = 'sdwf', kReaderToggled = 'sdrd';
+    kUserAgentChosen = 'sdua', kWebFontsChosen = 'sdwf', kReaderToggled = 'sdrd', kCompatibilityToggled = 'sdcm',
+    kCompatibilityReset = 'sdcr';
+// What Compatibility mode changes (#628).
+constexpr const char* kCompatibilityChanges = "Blocking, cross-site cookie and fingerprinting protection, "
+    "the site's own user agent and web font choices, and extensions are off for this site.";
 // The list shows this many rows before it scrolls.
 constexpr int kShownRows = 9;
 // Advanced stays open once opened, until Summit quits.
@@ -276,6 +280,11 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
     siteFont.SetSize(std::ceil(be_bold_font->Size() * 1.15f));
     fSite->SetFont(&siteFont);
     fSite->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    fCompatibility = new BCheckBox("shield-compatibility", "Compatibility mode for this site", new BMessage(kCompatibilityToggled));
+    fCompatibility->SetToolTip(kCompatibilityChanges);
+    fCompatibilityNote = new BStringView("shield-compatibility-note", "Cookie and fingerprinting protection and the site's user agent and font choices are off too.");
+    fCompatibilityNote->SetToolTip(kCompatibilityChanges);
+    fCompatibilityReset = new BButton("shield-compatibility-reset", "Reset", new BMessage(kCompatibilityReset));
     fSwitch = new BCheckBox("shield-switch", "Shields for this site", new BMessage(kSwitchToggled));
     fSummary = new BStringView("shield-summary", "");
     fSummary->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
@@ -348,6 +357,10 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
     BFont small(be_plain_font);
     small.SetSize(std::ceil(be_plain_font->Size() * 0.9f));
     fPrivateNote->SetFont(&small);
+    fCompatibilityNote->SetFont(&small);
+    fCompatibilityNote->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
+    fCompatibilityNote->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    fCompatibilityNote->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     fHttpsState->SetFont(&small);
     fHttpsState->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* settings = new BButton("shield-settings", "Privacy settings…", new BMessage(kPrivacySettings));
@@ -355,6 +368,12 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_SMALL_SPACING)
         .SetInsets(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING, B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
         .Add(fSite)
+        .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
+            .Add(fCompatibility)
+            .AddGlue()
+            .Add(fCompatibilityReset)
+        .End()
+        .Add(fCompatibilityNote)
         .Add(fSwitch)
         .Add(fSummary)
         .Add(fScroll)
@@ -391,12 +410,19 @@ void ShieldPanel::Place()
 
 void ShieldPanel::ShowState(const BMessage& state)
 {
-    const bool down = state.GetBool("down", false);
+    // Compatibility mode (#628) takes the shields down with the rest.
+    const bool compatibility = state.GetBool("compatibility", false);
+    const bool down = state.GetBool("down", false) || compatibility;
     fSite->SetText(state.GetString("site", ""));
+    fCompatibility->SetValue(compatibility ? B_CONTROL_ON : B_CONTROL_OFF);
+    SetShown(fCompatibilityNote, compatibility);
+    SetShown(fCompatibilityReset, compatibility);
     fSwitch->SetValue(down ? B_CONTROL_OFF : B_CONTROL_ON);
+    fSwitch->SetEnabled(!compatibility);
     const int32 stopped = state.GetInt32("stopped", 0);
     std::string summary;
-    if (down) summary = "Shields are down: nothing is blocked on this site.";
+    if (compatibility) summary = "Compatibility mode: nothing is blocked and no extension runs on this site.";
+    else if (down) summary = "Shields are down: nothing is blocked on this site.";
     else if (state.GetBool("level_off", false) && state.GetInt32("blocking", -1) < 0)
         summary = "Blocking trackers and ads is off in Privacy settings.";
     else if (!stopped) summary = "Nothing was blocked on this page.";
@@ -480,6 +506,8 @@ void ShieldPanel::ShowState(const BMessage& state)
     fBlocking->SetEnabled(!down);
     fCookies->SetEnabled(!down);
     fFingerprinting->SetEnabled(!down);
+    fUserAgent->SetEnabled(!compatibility);
+    fWebFonts->SetEnabled(!compatibility);
     SetShown(fFingerprinting, state.GetBool("fingerprinting_choices", true));
     SetShown(fPrivateNote, state.GetBool("private", false));
     Place();
@@ -501,6 +529,13 @@ void ShieldPanel::MessageReceived(BMessage* message)
         break;
     case kSwitchToggled:
         Change("shields", fSwitch->Value() == B_CONTROL_ON ? -1 : 0);
+        break;
+    case kCompatibilityToggled:
+        Change("compatibility", fCompatibility->Value() == B_CONTROL_ON ? 1 : -1);
+        break;
+    case kCompatibilityReset:
+        // The site's own choices again.
+        Change("compatibility", -1);
         break;
     case kAdvancedToggled:
         sAdvancedShown = fAdvancedToggle->Value() == B_CONTROL_ON;

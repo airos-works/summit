@@ -1,4 +1,5 @@
 #include "SharedProfile.h"
+#include "Containers.h"
 #include "PrivacyStatsService.h"
 #include "StallTrace.h"
 #include "Messages.h"
@@ -168,6 +169,29 @@ std::vector<WindowSession> SharedProfile::SavedWindows() const
 {
     std::lock_guard lock(fMutex);
     return fSavedWindows;
+}
+
+void SharedProfile::SetKeepSavedWindows(bool keep)
+{
+    std::lock_guard lock(fMutex);
+    if (fKeepSavedWindows == keep) return;
+    fKeepSavedWindows = keep;
+    ++fRevision;
+    fUnsavedOtherChanges = true;
+}
+
+bool SharedProfile::KeepingSavedWindows() const
+{
+    std::lock_guard lock(fMutex);
+    return fKeepSavedWindows;
+}
+
+void SharedProfile::RemapSavedContainers(const std::map<uint32_t, uint32_t>& containers)
+{
+    std::lock_guard lock(fMutex);
+    for (auto& window : fSavedWindows)
+        for (auto& container : window.containers)
+            if (auto found = containers.find(container); found != containers.end()) container = found->second;
 }
 
 void SharedProfile::AddListener(const BMessenger& listener)
@@ -399,6 +423,8 @@ void SharedProfile::ForgetSite(const std::string& site, const BMessenger& sender
         if (fProfile.ForgetSite(site)) {
             ++fRevision;
             fUnsavedOtherChanges = true;
+            // Its container rules went too (#635).
+            Containers::Shared().SetRules(fProfile.containerRules);
         }
     }
     std::string error;
@@ -560,8 +586,10 @@ bool SharedProfile::Save(std::string& error)
         std::lock_guard lock(fMutex);
         if (!fWritable || fRevision == fSavedRevision) return true;
         snapshot = fProfile;
-        for (const auto& [key, session] : fSessions)
-            if (!session.tabs.empty()) snapshot.windows.push_back(session);
+        if (fKeepSavedWindows) snapshot.windows = fSavedWindows;
+        else
+            for (const auto& [key, session] : fSessions)
+                if (!session.tabs.empty()) snapshot.windows.push_back(session);
         revision = fRevision;
     }
     if (!snapshot.Save(fPath, error)) return false;

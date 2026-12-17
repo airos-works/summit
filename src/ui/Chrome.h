@@ -192,8 +192,10 @@ enum class TabAudio { None, Playing, Muted };
 struct TabLabel {
     int64 id; std::string title; bool loading; std::shared_ptr<const BBitmap> icon; bool capturing = false;
     bool pinned = false; TabAudio audio = TabAudio::None; std::string url; bool dialog = false;
-    // A tab of a container (Containers.h): a line of its colour under it.
+    // A tab of a container (Containers.h): a line of its colour under it,
+    // dashed for a temporary container (#634).
     bool container = false; rgb_color containerColor = {0, 0, 0, 255}; std::string containerName;
+    bool containerTemporary = false;
     // The tab group it is in (TabGroupLabel::id), 0 for none.
     int64 group = 0;
     // The tiling it is a tile of (#336), 0 for none, and whether that tiling

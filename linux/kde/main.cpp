@@ -75,11 +75,11 @@ BrowserWindow* newWindow(bool isPrivate, const std::string& url = {})
     return window;
 }
 
-// The first window: the last session's windows, or the home page.
-void openFirstWindows()
+// The windows of a saved session; false when it had none.
+bool openSessionWindows(const std::vector<summit::WindowSession>& session)
 {
     bool opened = false;
-    for (auto& saved : Browser::shared().savedSession()) {
+    for (auto& saved : session) {
         if (saved.tabs.empty())
             continue;
         auto* window = new BrowserWindow(false);
@@ -101,7 +101,31 @@ void openFirstWindows()
         window->show();
         opened = true;
     }
-    if (!opened)
+    return opened;
+}
+
+// Safe Mode (#628): the first normal window says so, with what can be
+// turned back on.
+void safeModeNotice(BrowserWindow* window)
+{
+    if (window && !window->window().isPrivate() && Browser::shared().takeSafeModeStart())
+        Browser::shared().showSafeModeNotice(window->window());
+}
+
+// The first window: the last session's windows, or the home page.
+void openFirstWindows()
+{
+    // Safe Mode (#628): one new window; the last session waits for Restore
+    // Last Session.
+    if (Browser::shared().takeSafeModeStart()) {
+        auto* window = newWindow(false);
+        Browser::shared().showSafeModeNotice(window->window());
+        return;
+    }
+    const auto session = Browser::shared().savedSession();
+    if (!session.empty())
+        Browser::shared().savedSessionOpened();
+    if (!openSessionWindows(session))
         newWindow(false);
 }
 
@@ -178,6 +202,7 @@ void openUrls(const std::vector<std::string>& urls)
         window->window().newTab(urls[i], i == 0);
     window->raise();
     window->activateWindow();
+    safeModeNotice(window);
 }
 
 } // namespace
@@ -435,12 +460,14 @@ void showPreferences(QWidget* parent, const std::string& page)
     privacyLayout->addStretch();
     layout->addStretch();
     tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));
+    // Containers (#634, #635, ContainerPreferences.cpp).
+    tabs->addTab(containersPage(tabs), QStringLiteral("Containers"));
     tabs->addTab(networkPage(tabs), QStringLiteral("Network"));
     tabs->addTab(syncPage(tabs), QStringLiteral("Sync"));
     // A section the address field's settings rows name (#631).
     if (!page.empty()) {
         const auto name = summit::desktop::preferencesPage(page);
-        tabs->setCurrentIndex(name == "privacy" ? 1 : name == "sites" ? 2 : name == "network" ? 3 : name == "sync" ? 4 : 0);
+        tabs->setCurrentIndex(name == "privacy" ? 1 : name == "sites" ? 2 : name == "containers" ? 3 : name == "network" ? 4 : name == "sync" ? 5 : 0);
     }
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
@@ -523,6 +550,8 @@ int main(int argc, char** argv)
     // --profile=ID (#157): that profile's folders and D-Bus name.
     summit::desktop::TakeProfileArgument(argc, argv);
     summit::desktop::TakeAutomationArgument(argc, argv);
+    // --safe-mode (#628): this start only, when it opens the windows.
+    summit::desktop::TakeSafeModeArgument(argc, argv);
     // --new-window and --private-window (the desktop entry's actions).
     bool newWindowAsked = false, privateWindowAsked = false;
     // --app=ID (an installed web app's launcher, #75).
@@ -607,6 +636,8 @@ int main(int argc, char** argv)
     // Picture in Picture's window.
     Browser::shared().pictureInPicture().viewFactory = summit::kde::CreatePictureInPictureWindow;
     Browser::shared().preferencesOpener = [](const std::string& page) { summit::kde::showPreferences(activeWindow(), page); };
+    // Safe Mode's Restore Last Session (#628).
+    Browser::shared().sessionWindowsOpener = [](const std::vector<summit::WindowSession>& session) { openSessionWindows(session); };
     Browser::shared().inspectorWindow = InspectorWindow::event;
     // Extensions' windows.create.
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
@@ -750,7 +781,7 @@ int main(int argc, char** argv)
     else if (privateWindowAsked)
         newWindow(true);
     else if (newWindowAsked)
-        newWindow(false);
+        safeModeNotice(newWindow(false));
     else if (urls.empty())
         Browser::shared().extensions().openAtStartup([](const std::string& url) {
             if (url.empty()) openFirstWindows();

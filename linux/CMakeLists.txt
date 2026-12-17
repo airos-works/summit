@@ -54,7 +54,7 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 
 # ---------------------------------------------------------------- the shared browser
 
-add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Downloads.cpp common/ElementPicker.cpp common/Extensions.cpp
+add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Containers.cpp common/Downloads.cpp common/ElementPicker.cpp common/Extensions.cpp
     common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/SinceLastVisit.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp common/Vpn.cpp
     common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/WebApps.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -95,7 +95,7 @@ install(TARGETS gstsummitaudio LIBRARY DESTINATION libexec/wpe-webkit-2.0/audio)
 if (SUMMIT_GNOME)
     # gtk4-unix-print: GtkPrintUnixDialog and GtkPrintJob (printing the PDF the engine makes).
     pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 gtk4-unix-print libadwaita-1>=1.5)
-    add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
+    add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/ContainerPreferences.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
     gnome/PictureInPictureWindow.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
@@ -110,7 +110,7 @@ if (SUMMIT_KDE)
     # every later Qt 6 (Plasma 6 has 6.6 and later).
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets PrintSupport)
     set(CMAKE_AUTOMOC ON)
-    add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
+    add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/ContainerPreferences.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
     kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
     target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)

@@ -39,6 +39,33 @@ Each change reloads the page. The choices are kept in `profile.json`
 any. A private window's choices last for its session only. The MCP tool
 `page_protections` and `summitctl protections` give what the panel shows.
 
+### Compatibility mode (#628)
+
+For "this site doesn't work": **Compatibility mode for this site**, at the
+top of the panel, turns off at once everything Summit and its extensions
+change on the site, and remembers it (`compatibility` in the site's
+`siteShields` entry):
+
+- the blocker (nothing is blocked or counted, cosmetic filtering and cookie
+  notice hiding included), as with the shields down;
+- cross-site cookie blocking (the site's cross-site cookies are allowed);
+- fingerprinting protection (no noise);
+- the site's own user agent choice (the default one is sent) and its web
+  font choice (fonts are allowed);
+- **extensions**: no extension's content scripts are injected into the
+  site's pages, `scripting.executeScript` / `tabs.executeScript` and host
+  permissions are refused for them, and extensions' webRequest listeners
+  and declarativeNetRequest rules do not see or change the site's requests
+  (see [extensions.md](extensions.md#compatibility-mode-and-safe-mode)).
+
+While it is on, the panel says that nothing is blocked and no extension
+runs on the site, the toolbar shield shows as down, and the row offers
+**Reset**, which turns it off: the site's own choices
+(kept meanwhile) apply again. Other sites are not affected. A private
+window's Compatibility mode lasts for its session and covers the
+protections; extensions are turned off per site for the profile's windows
+only (they run in private windows only when allowed there).
+
 ### Preferences › Privacy › Trackers and ads (#318, #320, #337)
 
 - **Block trackers and ads**: Off, **Standard** (the default) or Aggressive.

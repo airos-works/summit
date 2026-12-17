@@ -1,5 +1,7 @@
 #include "Containers.h"
+#include "Messages.h"
 #include <WebKit/WebKitContext.h>
+#include <OS.h>
 #include <cstdio>
 #include <cstring>
 
@@ -20,8 +22,14 @@ void Containers::Sync(const std::shared_ptr<BWebKitContext>& profile)
     }
     if (profile && profile->GetContainers(engine) == B_OK) {
         std::map<uint32, std::shared_ptr<BWebKitContext>> kept;
+        std::set<uint32> temporary;
+        {
+            std::lock_guard lock(fLock);
+            temporary = fTemporary;
+        }
         for (const auto& container : engine) {
-            list.push_back({container.identifier, container.name, container.color, container.icon, container.rgb});
+            list.push_back({container.identifier, container.name, container.color, container.icon, container.rgb,
+                temporary.count(container.identifier) > 0});
             auto found = contexts.find(container.identifier);
             if (found != contexts.end()) { kept.insert(*found); continue; }
             // Its store and directories are made now, on this thread, so a
@@ -89,6 +97,88 @@ std::optional<StoreRequests::Request> StoreRequests::Reply(const BMessage& messa
         request->sizes[site] += message.GetUInt64("size", i, 0);
     if (--request->remaining > 0) return std::nullopt;
     return *request;
+}
+void Containers::SetTemporary(const std::set<uint32>& temporary, const BMessenger& application)
+{
+    std::lock_guard lock(fLock);
+    fTemporary = temporary;
+    fApplication = application;
+    for (auto& info : fList) info.temporary = temporary.count(info.id) > 0;
+}
+bool Containers::IsTemporary(uint32 id) const
+{
+    std::lock_guard lock(fLock);
+    return fTemporary.count(id) > 0;
+}
+void Containers::SetHeld(uint64 holder, std::set<uint32> held)
+{
+    BMessenger application;
+    {
+        std::lock_guard lock(fLock);
+        auto& entry = fHeld[holder];
+        if (entry == held) return;
+        // Did a temporary container lose this holder?
+        bool lost = false;
+        for (auto id : entry) if (!held.count(id) && fTemporary.count(id)) lost = true;
+        if (held.empty()) fHeld.erase(holder);
+        else entry = std::move(held);
+        if (!lost) return;
+        application = fApplication;
+    }
+    if (application.IsValid()) application.SendMessage(kTemporaryContainersCheck);
+}
+std::vector<std::set<uint32>> Containers::Held() const
+{
+    std::lock_guard lock(fLock);
+    std::vector<std::set<uint32>> held;
+    for (const auto& [holder, set] : fHeld) held.push_back(set);
+    return held;
+}
+void Containers::SetRules(std::vector<ContainerRule> rules)
+{
+    std::lock_guard lock(fLock);
+    fRules = std::move(rules);
+}
+std::vector<ContainerRule> Containers::Rules() const
+{
+    std::lock_guard lock(fLock);
+    return fRules;
+}
+void Containers::MarkRouted(const BMessenger& view)
+{
+    std::lock_guard lock(fLock);
+    fRouted[view] = false;
+}
+bool Containers::RoutedNavigation(const BMessenger& view, bool userStarted, bool redirect)
+{
+    std::lock_guard lock(fLock);
+    auto found = fRouted.find(view);
+    if (found == fRouted.end()) return false;
+    if (!found->second) {
+        found->second = true;
+        return true;
+    }
+    if (userStarted && !redirect) {
+        fRouted.erase(found);
+        return false;
+    }
+    return true;
+}
+void Containers::ForgetRouted(const BMessenger& view)
+{
+    std::lock_guard lock(fLock);
+    fRouted.erase(view);
+    fLastRoute.erase(view);
+}
+bool Containers::AllowRoute(const BMessenger& view, bool userStarted)
+{
+    constexpr bigtime_t kPause = 10 * 1000000LL;
+    std::lock_guard lock(fLock);
+    const bigtime_t now = system_time();
+    auto& last = fLastRoute[view];
+    if (!userStarted && last && now - last < kPause) return false;
+    last = now;
+    return true;
 }
 std::optional<ContainerInfo> Containers::Find(uint32 id) const
 {

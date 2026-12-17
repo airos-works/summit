@@ -74,6 +74,13 @@ public:
     bool Writable() const { return fWritable; }
     // The windows saved when Summit last quit.
     std::vector<WindowSession> SavedWindows() const;
+    // Safe Mode (#628): while kept, the profile is written with the saved
+    // windows as they were, not the open windows' sessions.
+    void SetKeepSavedWindows(bool keep);
+    bool KeepingSavedWindows() const;
+    // Temporary containers made again at start (#634): the saved windows'
+    // tabs of an old one name its successor (0: none).
+    void RemapSavedContainers(const std::map<uint32_t, uint32_t>& containers);
 
     void AddListener(const BMessenger&);
     void RemoveListener(const BMessenger&);
@@ -314,6 +321,7 @@ private:
     const std::filesystem::path fPath;
     Profile fProfile;
     std::vector<WindowSession> fSavedWindows;
+    bool fKeepSavedWindows = false;
     std::string fLoadError;
     std::filesystem::path fRestoredFrom, fDamagedCopy;
     int64_t fRestoredTime = 0;

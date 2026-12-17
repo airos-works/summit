@@ -74,6 +74,10 @@ private:
     BRect fAnchor;
     float fWidth = 0;
     BStringView* fSite;
+    // Compatibility mode (#628): its switch, what it changes, and Reset.
+    BCheckBox* fCompatibility;
+    BStringView* fCompatibilityNote;
+    BButton* fCompatibilityReset;
     BCheckBox* fSwitch;
     BStringView* fSummary;
     BListView* fList;

@@ -1,0 +1,67 @@
+#pragma once
+#include <GroupView.h>
+#include <Messenger.h>
+#include <SupportDefs.h>
+#include <map>
+#include <string>
+#include <vector>
+
+class BButton;
+class BColumnListView;
+class BMenuField;
+class BPopUpMenu;
+class BStringView;
+class BTextControl;
+
+namespace summit {
+
+// Preferences › Containers (#634, #635): the containers without an extension
+// (create, rename, colour, icon, delete), the sites that always open in each
+// (website rules), the website data each keeps (with Clear), and the
+// container new tabs open in. Changes go to the application as
+// kManageContainers; ShowState() takes the list back from kPreferencesState
+// ("container" messages: "id", "name", "color", "icon", "rgb", "temporary",
+// "site"; "new_tab_container"), and kContainerDataSizes the data sizes.
+class ContainerPreferences final : public BGroupView {
+public:
+    explicit ContainerPreferences(BMessenger owner);
+    void AttachedToWindow() override;
+    void MessageReceived(BMessage*) override;
+    void ShowState(const BMessage& state);
+
+private:
+    struct Entry {
+        uint32 id = 0;
+        std::string name, color, icon;
+        uint32 rgb = 0;
+        bool temporary = false;
+        std::vector<std::string> sites;
+    };
+    const Entry* Selected() const;
+    void ShowSelected();
+    void ShowList();
+    void ShowNewTabs();
+    void Send(const char* action, BMessage&& fields);
+    BMessenger fOwner;
+    std::vector<Entry> fEntries;
+    std::map<uint32, uint64> fSizes;
+    bool fSizesKnown = false;
+    int64 fNewTabs = 0;
+    uint32 fSelected = 0;
+    BColumnListView* fList = nullptr;
+    BTextControl* fName = nullptr;
+    BPopUpMenu* fColors = nullptr;
+    BPopUpMenu* fIcons = nullptr;
+    BButton* fSave = nullptr;
+    BButton* fCreate = nullptr;
+    BButton* fDelete = nullptr;
+    BButton* fClear = nullptr;
+    BStringView* fData = nullptr;
+    BColumnListView* fSites = nullptr;
+    BTextControl* fSite = nullptr;
+    BButton* fAddSite = nullptr;
+    BButton* fRemoveSite = nullptr;
+    BPopUpMenu* fNewTabsMenu = nullptr;
+};
+
+} // namespace summit

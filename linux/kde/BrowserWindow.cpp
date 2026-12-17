@@ -116,8 +116,10 @@ public:
     // selected before the press (which selected index).
     std::function<void(int index, int shown)> dragOut;
     // A tab's container colour (#528), invalid for none: a line of it along
-    // the tab's bottom, as Firefox marks a container's tabs.
+    // the tab's bottom, as Firefox marks a container's tabs; dashed for a
+    // temporary container (#634).
     std::function<QColor(int index)> containerColor;
+    std::function<bool(int index)> containerTemporary;
     // A tab's group colour, invalid for none: a line of it along the tab's
     // top, as Chrome marks a group's tabs.
     std::function<QColor(int index)> groupColor;
@@ -198,8 +200,13 @@ protected:
                 if (!isTabVisible(i))
                     continue;
                 const QRect tab = tabRect(i);
-                if (const QColor color = containerColor ? containerColor(i) : QColor(); color.isValid())
-                    painter.fillRect(QRect(tab.left() + 4, tab.bottom() - 2, tab.width() - 8, 3), color);
+                if (const QColor color = containerColor ? containerColor(i) : QColor(); color.isValid()) {
+                    if (containerTemporary && containerTemporary(i)) {
+                        for (int x = tab.left() + 4; x < tab.right() - 4; x += 8)
+                            painter.fillRect(QRect(x, tab.bottom() - 2, std::min(5, tab.right() - 4 - x), 3), color);
+                    } else
+                        painter.fillRect(QRect(tab.left() + 4, tab.bottom() - 2, tab.width() - 8, 3), color);
+                }
                 if (const QColor color = groupColor ? groupColor(i) : QColor(); color.isValid())
                     painter.fillRect(QRect(tab.left(), tab.top(), tab.width(), 3), color);
             }
@@ -755,7 +762,13 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     newTab->setAutoRaise(true);
     newTab->setToolTip(QStringLiteral("New Tab"));
     newTab->setAccessibleName(QStringLiteral("New Tab"));
-    connect(newTab, &QToolButton::clicked, this, [this] { m_model->newTab(); });
+    // In the container Preferences › Containers chose (#634); its secondary
+    // click offers the others.
+    connect(newTab, &QToolButton::clicked, this, [this] { browser().openNewTab(*m_model); });
+    newTab->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(newTab, &QToolButton::customContextMenuRequested, this, [this, newTab](const QPoint& point) {
+        showNewTabMenu(newTab->mapToGlobal(point));
+    });
     tabRow->addWidget(newTab);
     m_tabActions = actionBar(central);
     tabRow->addWidget(m_tabActions);
@@ -902,6 +915,32 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         barLayout->addLayout(m_translationButtons);
     }
     m_translationBar->setVisible(false);
+    // A message with buttons (actionNotice: Safe Mode's, a form a website
+    // rule did not move), until a button or Close.
+    m_actionNotice = new QFrame(central);
+    m_actionNotice->setFrameShape(QFrame::StyledPanel);
+    m_actionNotice->setAutoFillBackground(true);
+    m_actionNotice->setBackgroundRole(QPalette::AlternateBase);
+    {
+        auto* barLayout = new QHBoxLayout(m_actionNotice);
+        barLayout->setContentsMargins(8, 4, 4, 4);
+        m_actionNoticeText = new QLabel(m_actionNotice);
+        m_actionNoticeText->setWordWrap(true);
+        barLayout->addWidget(m_actionNoticeText, 1);
+        m_actionNoticeButtons = new QHBoxLayout;
+        barLayout->addLayout(m_actionNoticeButtons);
+        auto* close = new QToolButton(m_actionNotice);
+        close->setIcon(QIcon::fromTheme(QStringLiteral("window-close")));
+        if (close->icon().isNull())
+            close->setText(QStringLiteral("✕"));
+        close->setAutoRaise(true);
+        close->setToolTip(QStringLiteral("Close"));
+        close->setAccessibleName(QStringLiteral("Close"));
+        connect(close, &QToolButton::clicked, m_actionNotice, &QWidget::hide);
+        barLayout->addWidget(close);
+    }
+    m_actionNotice->setVisible(false);
+    layout->addWidget(m_actionNotice);
     layout->addWidget(m_translationBar);
     m_stack = new QStackedWidget(central);
     // The extension sidebar's place, left of the pages (#389, as air/OS's).
@@ -1007,6 +1046,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         Tab* tab = tabAt(index);
         const auto* container = tab ? browser().findContainer(tab->container()) : nullptr;
         return container ? QColor(qt(Browser::containerColorCode(container->color))) : QColor();
+    };
+    m_tabBar->containerTemporary = [this](int index) {
+        Tab* tab = tabAt(index);
+        return tab && browser().isTemporaryContainer(tab->container());
     };
     m_tabBar->groupColor = [this](int index) {
         Tab* tab = tabAt(index);
@@ -1306,7 +1349,7 @@ void BrowserWindow::buildMenus()
         return action;
     };
     auto* file = menuBar()->addMenu(QStringLiteral("&File"));
-    m_newTabAction = add(file, QStringLiteral("New &Tab"), { QKeySequence(Qt::CTRL | Qt::Key_T) }, [this] { m_model->newTab(); }, "tab-new");
+    m_newTabAction = add(file, QStringLiteral("New &Tab"), { QKeySequence(Qt::CTRL | Qt::Key_T) }, [this] { browser().openNewTab(*m_model); }, "tab-new");
     // Containers (#528): none in private and Tor windows.
     // Filled again as extensions change them (containersChanged).
     if (!m_model->isPrivate()) {
@@ -2300,8 +2343,13 @@ void BrowserWindow::updateToolbar()
         if (container) {
             const QString code = qt(Browser::containerColorCode(container->color));
             m_containerChip->setText(qt(container->name));
-            m_containerChip->setStyleSheet(QStringLiteral("QLabel { color: %1; font-weight: bold; padding: 2px 8px; border-bottom: 2px solid %1; }").arg(code));
-            m_containerChip->setToolTip(qt("This tab is in the " + container->name + " container: its cookies and site data are its own"));
+            // A temporary container's (#634): dashed.
+            const bool temporary = browser().isTemporaryContainer(container->id);
+            m_containerChip->setStyleSheet(QStringLiteral("QLabel { color: %1; font-weight: bold; padding: 2px 8px; border-bottom: 2px %2 %1; }")
+                .arg(code, temporary ? QStringLiteral("dashed") : QStringLiteral("solid")));
+            m_containerChip->setToolTip(qt(temporary
+                ? "This tab is in the temporary container " + container->name + ": its cookies and site data are deleted once its last tab closes"
+                : "This tab is in the " + container->name + " container: its cookies and site data are its own"));
         }
     }
     m_back->setEnabled(tab && tab->canGoBack());
@@ -3328,6 +3376,131 @@ void BrowserWindow::showBookmarkMenu(int64_t id, const QPoint& global)
     menu.exec(global);
 }
 
+void BrowserWindow::addTabContainerMenus(QMenu& menu, Tab& tab)
+{
+    if (m_model->isPrivate() || !m_model->webApp().empty() || tab.unrecorded() || tab.isTor())
+        return;
+    const uint64_t id = tab.id();
+    auto swatch = [](const std::string& color, bool temporary) {
+        QPixmap pixmap(12, 12);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QColor code(qt(Browser::containerColorCode(color)));
+        if (temporary) {
+            painter.setPen(QPen(code, 2));
+            painter.drawEllipse(QRectF(2, 2, 8, 8));
+        } else {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(code);
+            painter.drawEllipse(QRectF(1, 1, 10, 10));
+        }
+        return QIcon(pixmap);
+    };
+    // Reopen in ▸ (#634): none, a new temporary container, the others.
+    menu.addSeparator();
+    auto* reopen = menu.addMenu(QStringLiteral("Reopen in"));
+    if (tab.container())
+        reopen->addAction(QStringLiteral("No Container"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                browser().reopenInContainer(*tab, summit::kNewTabsNoContainer);
+        });
+    reopen->addAction(QStringLiteral("New Temporary Container"), this, [this, id] {
+        if (auto* tab = m_model->find(id))
+            browser().reopenInContainer(*tab, summit::kNewTabsTemporary);
+    });
+    bool separated = false;
+    for (const auto& container : browser().containers()) {
+        if (container.id == tab.container())
+            continue;
+        if (!std::exchange(separated, true))
+            reopen->addSeparator();
+        const uint32_t to = container.id;
+        reopen->addAction(swatch(container.color, browser().isTemporaryContainer(to)), qt(container.name), this, [this, id, to] {
+            if (auto* tab = m_model->find(id))
+                browser().reopenInContainer(*tab, to);
+        });
+    }
+    // Always Open This Site in ▸ (#635): the lasting containers, the rule's
+    // marked, and Any Container (no rule).
+    if (Browser::containerRuleSite(tab).empty())
+        return;
+    const uint32_t current = browser().siteRuleContainer(tab);
+    auto* always = menu.addMenu(QStringLiteral("Always Open This Site in"));
+    auto* choices = new QActionGroup(always);
+    auto choose = [this, id](uint32_t container) {
+        if (auto* tab = m_model->find(id))
+            browser().alwaysOpenSiteIn(*tab, container);
+    };
+    for (const auto& container : browser().containers()) {
+        if (browser().isTemporaryContainer(container.id))
+            continue;
+        const uint32_t to = container.id;
+        auto* item = always->addAction(swatch(container.color, false), qt(container.name), this, [choose, to] { choose(to); });
+        item->setCheckable(true);
+        item->setChecked(current == to);
+        choices->addAction(item);
+    }
+    always->addSeparator();
+    auto* any = always->addAction(QStringLiteral("Any Container"), this, [choose] { choose(0); });
+    any->setCheckable(true);
+    any->setChecked(current == 0);
+    choices->addAction(any);
+}
+
+void BrowserWindow::showNewTabMenu(const QPoint& global)
+{
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->addAction(m_model->isPrivate() ? QStringLiteral("New Tab") : QStringLiteral("New Tab Without Container"), this, [this] {
+        m_model->newTab();
+    });
+    if (!m_model->isPrivate() && m_model->webApp().empty()) {
+        menu->addAction(QStringLiteral("New Temporary Container Tab"), this, [this] {
+            browser().openInContainer(*m_model, summit::kNewTabsTemporary);
+        });
+        if (!browser().containers().empty())
+            menu->addSeparator();
+        for (const auto& container : browser().containers()) {
+            const uint32_t id = container.id;
+            QPixmap swatch(12, 12);
+            swatch.fill(QColor(qt(Browser::containerColorCode(container.color))));
+            menu->addAction(QIcon(swatch), qt(container.name), this, [this, id] { browser().openInContainer(*m_model, id); });
+        }
+        menu->addSeparator();
+        menu->addAction(QStringLiteral("Manage Containers…"), this, [] {
+            if (browser().preferencesOpener)
+                browser().preferencesOpener("containers");
+        });
+    }
+    menu->popup(global);
+}
+
+void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::desktop::WindowDelegate::NoticeAction> actions)
+{
+    while (auto* item = m_actionNoticeButtons->takeAt(0)) {
+        if (auto* widget = item->widget())
+            widget->deleteLater();
+        delete item;
+    }
+    m_actionNoticeText->setText(qt(text));
+    bool first = true;
+    for (auto& action : actions) {
+        auto* button = new QPushButton(qt(action.label), m_actionNotice);
+        if (std::exchange(first, false))
+            button->setDefault(true);
+        connect(button, &QPushButton::clicked, this, [this, run = std::move(action.run)] {
+            // The bar goes first: the action may show another message.
+            m_actionNotice->hide();
+            auto copy = run;
+            if (copy)
+                copy();
+        });
+        m_actionNoticeButtons->addWidget(button);
+    }
+    m_actionNotice->show();
+}
+
 void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
 {
     if (!tab)
@@ -3390,6 +3563,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
             if (auto* tab = m_model->find(id))
                 browser().reloadOffTheRecord(*tab);
         });
+    addTabContainerMenus(menu, *tab);
     // Tab tiling (#336).
     menu.addSeparator();
     auto* tileWith = menu.addMenu(QStringLiteral("Tile with"));
@@ -4365,6 +4539,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (open.contains(QLatin1String("Link")))
         {
             // Containers (#528): not offered in private and Tor windows, which have none.
+            if (!m_model->isPrivate() && m_model->webApp().empty())
+                menu->addAction(QStringLiteral("Open Link in New Temporary Container"), this, [this, address] {
+                    browser().openInContainer(*m_model, summit::kNewTabsTemporary, address.toStdString(), selectedTab(), false);
+                });
             if (!m_model->isPrivate() && !browser().containers().empty()) {
                 auto* containers = menu->addMenu(QStringLiteral("Open Link in New Container Tab"));
                 for (const auto& container : browser().containers()) {

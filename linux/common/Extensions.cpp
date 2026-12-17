@@ -382,6 +382,9 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     webkit_summit_extensions_initialize(session, storage.c_str(), &Extensions::sink, this);
     fReady = true;
     updateWebRTCPolicy();
+    // Compatibility mode's sites (#628): no extension runs there.
+    for (const auto& site : fBrowser.profile().CompatibilitySites())
+        setExtensionsOffForSite(site, true);
     // Firefox's contextualIdentities and containers' cookieStoreIds (#528):
     // the engine keeps the list (<data>/containers/containers.json, which
     // the browser reads too); the containers' sessions are the browser's.
@@ -453,11 +456,15 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     // The bookmarks as they are now; their later changes are reported.
     fBookmarkReporter->reporter.Changes(fBrowser.profile().bookmarks);
     for (auto& extension : fInstalled) {
-        if (extension.entry.enabled)
+        if (extension.entry.enabled && fSafeModeOff)
+            extension.error = "Off in Safe Mode";
+        else if (extension.entry.enabled)
             fStartupQueue.push_back(extension.identifier);
         else
             extension.error = "Turned off";
     }
+    if (fSafeModeOff)
+        g_message("Summit: Safe Mode: extensions are not loaded");
     loadNextAtStartup();
     // Tests: SUMMIT_TEST_INSTALL names a package (.zip, .crx, .xpi) added at
     // startup without the approval dialog (SUMMIT_TEST_INSTALL_PRIVATE=1: and
@@ -1005,6 +1012,29 @@ void Extensions::finishStartup()
     }
     const auto url = winner ? winner->startupURL : std::string();
     std::exchange(fOpenAtStartup, {})(url);
+}
+
+void Extensions::turnOnAfterSafeMode()
+{
+    if (!fSafeModeOff || !fReady)
+        return;
+    fSafeModeOff = false;
+    for (auto& extension : fInstalled) {
+        if (extension.entry.enabled && !extension.loaded && extension.error == "Off in Safe Mode") {
+            extension.error.clear();
+            fStartupQueue.push_back(extension.identifier);
+        }
+    }
+    g_message("Summit: Safe Mode: extensions turned back on");
+    loadNextAtStartup();
+    notifyChanged();
+}
+
+void Extensions::setExtensionsOffForSite(const std::string& site, bool off)
+{
+    if (!fReady || site.empty())
+        return;
+    call({ { "op", "setExtensionsOffForSite" }, { "site", site }, { "off", off } });
 }
 
 void Extensions::loadNextAtStartup()
@@ -2138,7 +2168,8 @@ void Extensions::answerUpdate(const std::string& identifier, const char* status,
 
 void Extensions::updateRound(bool manual, const std::string& only)
 {
-    if (!fReady || !fCatalog || fUpdating || !fUpdateQueue.empty())
+    // Not in Safe Mode until extensions are turned back on (#628).
+    if (!fReady || !fCatalog || fUpdating || !fUpdateQueue.empty() || fSafeModeOff)
         return;
     const int64_t now = static_cast<int64_t>(time(nullptr));
     std::vector<summit::ExtensionUpdateCheck> checks;

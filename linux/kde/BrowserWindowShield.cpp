@@ -53,7 +53,9 @@ QString Summary(Tab& tab, const std::string& site)
     const auto choices = profile.ShieldChoices(site);
     const auto& protections = tab.protections();
     QString summary;
-    if (choices.shields.off)
+    if (choices.shields.compatibility)
+        summary = QStringLiteral("Compatibility mode: nothing is blocked and no extension runs on this site.");
+    else if (choices.shields.off)
         summary = QStringLiteral("Shields are down: nothing is blocked on this site.");
     else if (profile.contentBlocking == "off")
         summary = QStringLiteral("Blocking trackers and ads is off in Preferences.");
@@ -61,7 +63,7 @@ QString Summary(Tab& tab, const std::string& site)
         summary = QStringLiteral("The blocker is off (SUMMIT_CONTENT_BLOCKER=0).");
     else
         summary = protections.Stopped() ? Blocked(protections.Stopped()) + QLatin1Char('.') : QStringLiteral("Nothing was blocked on this page.");
-    if (!choices.shields.off && protections.cookieNoticeHidden)
+    if (!choices.shields.off && !choices.shields.compatibility && protections.cookieNoticeHidden)
         summary += QStringLiteral(" A cookie notice was hidden.");
     return summary;
 }
@@ -84,7 +86,9 @@ void BrowserWindow::updateShield()
         return;
     Tab* tab = selectedTab();
     const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
-    const bool down = !site.empty() && browser().profile().ShieldChoices(site).shields.off;
+    // Compatibility mode (#628) has them down too.
+    const auto shields = site.empty() ? summit::SiteShields() : browser().profile().ShieldChoices(site).shields;
+    const bool down = !site.empty() && (shields.off || shields.compatibility);
     const size_t count = tab ? tab->protections().Stopped() : 0;
     m_shield->setIcon(QIcon::fromTheme(down ? QStringLiteral("security-low") : QStringLiteral("security-high")));
     m_shield->setText(count ? QString::number(count) : QString());
@@ -181,8 +185,31 @@ void BrowserWindow::showShieldPanel()
         updateShield();
     };
     std::vector<QWidget*> dependent;
+    // Compatibility mode (#628), first: the shields down and no extension
+    // on the site, until Reset; the page loads again with it.
+    const bool compatibility = choices.shields.compatibility;
+    const QString compatibilityChanges = QStringLiteral("Blocking, cross-site cookie and fingerprinting protection, "
+        "the site's own user agent and web font choices, and extensions are off for this site.");
+    auto* compatibleRow = new QWidget(panel);
+    auto* compatibleLayout = new QHBoxLayout(compatibleRow);
+    compatibleLayout->setContentsMargins(0, 0, 0, 0);
+    auto* compatible = new QCheckBox(QStringLiteral("Compatibility mode for this site"), compatibleRow);
+    compatible->setChecked(compatibility);
+    compatible->setToolTip(compatibilityChanges);
+    compatibleLayout->addWidget(compatible, 1);
+    auto* reset = new QPushButton(QStringLiteral("Reset"), compatibleRow);
+    reset->setVisible(compatibility);
+    compatibleLayout->addWidget(reset);
+    layout->addWidget(compatibleRow);
+    auto* compatibleNote = label(QStringLiteral("Cookie and fingerprinting protection and the site's user agent and font choices are off too."));
+    compatibleNote->setToolTip(compatibilityChanges);
+    compatibleNote->setEnabled(false);
+    compatibleNote->setVisible(compatibility);
+    connect(reset, &QPushButton::clicked, compatible, [compatible] { compatible->setChecked(false); });
+
     auto* shields = new QCheckBox(QStringLiteral("Shields for this site"), panel);
-    shields->setChecked(!choices.shields.off);
+    shields->setChecked(!choices.shields.off && !compatibility);
+    shields->setEnabled(!compatibility);
     layout->addWidget(shields);
 
     auto* blockingRow = new QWidget(panel);
@@ -243,11 +270,31 @@ void BrowserWindow::showShieldPanel()
         connect(box, &QCheckBox::toggled, panel, [change, permission](bool on) { change(permission, on ? -1 : 0); });
     }
     for (auto* widget : dependent)
-        widget->setEnabled(!choices.shields.off);
+        widget->setEnabled(!choices.shields.off && !compatibility);
     connect(shields, &QCheckBox::toggled, panel, [change, dependent](bool on) {
         for (auto* widget : dependent)
             widget->setEnabled(on);
         change("shields", on ? -1 : 0);
+    });
+    connect(compatible, &QCheckBox::toggled, panel, [change, dependent, shields, reset, compatibleNote, id, panel](bool on) {
+        reset->setVisible(on);
+        compatibleNote->setVisible(on);
+        change("compatibility", on ? 1 : -1);
+        // The shields switch and the controls under it follow (shown, not chosen).
+        bool down = false;
+        for (auto& window : browser().windows())
+            if (Tab* tab = window->find(id)) {
+                down = browser().profile().ShieldChoices(Browser::shieldSite(*tab)).shields.off;
+                break;
+            }
+        {
+            QSignalBlocker quiet(shields);
+            shields->setChecked(!on && !down);
+        }
+        shields->setEnabled(!on);
+        for (auto* widget : dependent)
+            widget->setEnabled(!on && !down);
+        panel->adjustSize();
     });
 
     // Scripts and HTTPS keep the site's choice with shields down (as air/OS).

@@ -15,7 +15,7 @@ add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
     src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
     src/core/PageProtections.cpp src/core/Tor.cpp src/core/PrivacyTest.cpp src/core/RequestOtr.cpp src/core/SinceLastVisit.cpp src/core/SinceLastVisitScript.cpp
-    src/core/CertificateRevocations.cpp)
+    src/core/CertificateRevocations.cpp src/core/ContainerRules.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
@@ -286,6 +286,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
         src/ui/Profiles.cpp src/ui/BrowserWindowProfiles.cpp src/ui/BrowserWindowReadingList.cpp src/ui/ExtensionNamespaces.cpp
         src/ui/FingerprintingPreferences.cpp src/ui/ScrollingPanel.cpp
         src/ui/LinkPrivacyService.cpp src/ui/AppNetwork.cpp src/ui/LinkPrivacyPreferences.cpp src/ui/NetworkPreferences.cpp
+        src/ui/ContainerPreferences.cpp src/ui/BrowserWindowContainers.cpp
         src/ui/ForgettingPreferences.cpp src/ui/PrivateWindowLock.cpp src/ui/SecretVault.cpp
         src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/ProtectionEvents.cpp
         src/ui/TorService.cpp src/ui/BrowserWindowTor.cpp src/ui/TorPreferences.cpp src/ui/BrowserWindowOffTheRecord.cpp

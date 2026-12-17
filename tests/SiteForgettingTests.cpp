@@ -63,7 +63,7 @@ int main()
     // here until it is put in one list or the other.
     const std::set<std::string> perSite = { "history", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
-        "translation", "sinceLastVisit", "externalApplications", "closedSessions" };
+        "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
         "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "unloadWhenMemoryIsLow", "restoreSession", "recentTabOrder", "backgroundNotifications", "interfaceStyle",
@@ -73,7 +73,8 @@ int main()
         "containerProxies", "mcp", "savePasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
         "webApps", "updates", "lockPrivateWindows", "lastClosedSessionID", "closePrivateWindows", "lockPrivateWindowsOnScreenSaver",
         "deviceAccess", "extensions", "fingerprintingBlendIn", "hardenedEverywhere", "hardenUnfamiliar", "httpsOnly", "preloadPages",
-        "recordDownloadOrigin", "shiftContextMenu", "vpnNetworkLock", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts" };
+        "recordDownloadOrigin", "shiftContextMenu", "vpnNetworkLock", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
+        "newTabContainer", "temporaryContainers" };
     const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
     const auto path = directory / "profile.json";
@@ -100,6 +101,7 @@ int main()
         profile.protocolHandlers["web+x"] = { "web", "https://example.com/?u=%s", "https://example.com" };
         profile.protocolHandlers["mailto"] = { "app", "/bin/mail", "" };
         profile.declinedProtocolHandlers["web+y"] = { "https://www.example.com/?%s" };
+        profile.containerRules = { { "mail.example.com", 2 }, { "other.org", 1 } };
         Expect(profile.AllowExternalApplication("zoommtg", "https://us02web.example.com", true)
                 && profile.AllowExternalApplication("zoommtg", "https://other.org", true)
                 && !profile.AllowExternalApplication("http", "https://other.org", true)
@@ -115,6 +117,7 @@ int main()
         Expect(profile.sinceLastVisit.offSites == std::set<std::string>({ "other.org" }), "Since Last Visit's site choice forgotten");
         Expect(profile.protocolHandlers.size() == 1 && profile.declinedProtocolHandlers.empty(), "the site's handlers forgotten");
         Expect(profile.externalApplications["zoommtg"] == std::set<std::string>({ "https://other.org" }), "external application forgotten");
+        Expect(profile.containerRules.size() == 1 && profile.containerRules[0].host == "other.org", "the site's container rule forgotten (#635)");
         Expect(!profile.ForgetSite("example.com"), "nothing left to forget");
     }
     // Backup copies (#425): a clearing reaches them too.

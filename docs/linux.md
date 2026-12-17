@@ -298,7 +298,12 @@ certificate exceptions and bounce tracking protection.
   mode, "Stay signed in" (the site keeps its
   cookies when Summit clears data as it quits) and **Forget This Site**
   (its cookies, storage and cache, history, downloads list entries and every
-  choice the profile keeps for it; saved passwords stay). Changes are saved in
+  choice the profile keeps for it; saved passwords stay). **Compatibility
+  mode for this site** (#628, at the top) turns the site's protections and
+  extensions off at once (extensions through the engine's
+  `setExtensionsOffForSite`: no content scripts, webRequest or rules there),
+  with Reset to undo it ([content-blocker.md](content-blocker.md#compatibility-mode-628)).
+  Changes are saved in
   the profile (`siteShields` and the lists beside it) and the site's pages
   load again. The shield also lists [what scripts read](fingerprinting.md#the-access-ledger-471)
   by script site. A possible fingerprinting attempt counts once in the
@@ -415,7 +420,32 @@ certificate exceptions and bounce tracking protection.
     session restores each tab into its container.
   - **How a container tab looks.** GNOME marks the tab with a dot of the
     container's colour and KDE with a line along the tab's bottom. Both
-    show the container's name before the address field.
+    show the container's name before the address field. A temporary
+    container's tab has a ring (GNOME) or a dashed line (KDE), and its chip
+    is dashed.
+  - **Temporary containers** (#634, as air/OS's): **New Temporary
+    Container** in New Container Tab ▸, the + button's right-click menu
+    (which also has New Tab Without Container, the containers and Manage
+    Containers…), a link's **Open Link in New Temporary Container** and the
+    tab menu's **Reopen in ▸**. Each gets a new container with a random name
+    and colour; it and its data go a few seconds after its last tab and the
+    closed tabs that remember it are gone (closed tabs keep it two minutes).
+    At the next start the last run's temporary containers are removed; a
+    restored session's tabs get new, empty ones (`Browser::newTemporaryContainer`,
+    `linux/common/Containers.cpp`).
+  - **New tabs open in** (Preferences › Containers): no container, a new
+    temporary container, or a container, for New Tab, Ctrl+T and the + button
+    only; links keep their page's container.
+  - **Website rules** (#635): the tab menu's **Always Open This Site in ▸**
+    or a container's Sites in Preferences. A main-frame navigation to the
+    site (and its subdomains) opens in a new tab of its container, once: the
+    moved tab's loads and redirects stay there until the user navigates in
+    it. A form's navigation is not sent again; a notice bar offers the
+    address in the container. Reload, back/forward and session restore are
+    not moved.
+  - **Preferences › Containers** makes, renames, recolours and deletes
+    containers, edits their sites, shows and clears each one's website data,
+    with no extension installed.
   - **Private and Tor windows** have no containers, and their menus don't
     offer them.
   - **Shared on purpose, as in Firefox.** Saved passwords, bookmarks,
@@ -450,7 +480,9 @@ certificate exceptions and bounce tracking protection.
     `cookieStoreId`, `tabs.create` and `windows.create` open tabs in a
     container, `cookies` reach each container's store, and extensions make,
     rename, move and remove containers (Multi-Account Containers manages
-    them, as on air/OS, which has no interface of its own for it either).
+    them too). The browser's own changes go through the engine's
+    `createContainer`, `updateContainer` and `removeContainer` ops, so
+    extensions get `contextualIdentities` events for them.
     The browser reads the list again on each change (`wxct`); a removed
     container's tabs close and its data goes. Test: `kit/ui/steps/ctx.txt`
     (fixture `www/ctx.zip`).
@@ -1000,6 +1032,24 @@ data.
   Open and Delete…. Deleting moves the profile's folders to the Trash, after a
   confirmation. A profile can't be deleted while it is running, nor can the
   default profile or the window's own.
+
+## Safe Mode
+
+`summit-gnome --safe-mode` or `summit-kde --safe-mode` (#628, as air/OS's)
+starts Summit to find out whether an extension or the last session is the
+problem:
+
+- **One new window.** The last session isn't restored. It stays saved as it
+  was, and closing or quitting doesn't overwrite it.
+- **No extensions.** The installed extensions aren't loaded or updated in
+  this run. The extension host still starts, because containers need it.
+- **A bar over the page** says what is off and offers **Restore Last
+  Session** and **Turn Extensions Back On**. After one of them, it keeps
+  offering the other.
+- **Only this start.** The option counts only for the process that opens the
+  windows. A second launch that hands its windows to a running Summit
+  ignores it, and the next normal start is unchanged. WebDriver runs
+  (`--automation`) ignore it too.
 
 ## Feeds
 

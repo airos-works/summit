@@ -46,8 +46,12 @@ public:
     void SetChoices(Choices);
     // The filter for a context's pages; private sessions always remove
     // parameters and skip redirects (a site's choice still applies), and
-    // report no bounces (their data goes with the session).
-    std::shared_ptr<BWebKitNavigationFilter> Filter(bool privateSession);
+    // report no bounces (their data goes with the session). A context of a
+    // profile (or of one of its containers: container) also applies the
+    // containers' website rules (#635, Containers::Rules): a navigation a
+    // rule sends to another container is dropped and reopened there
+    // (kRouteToContainer to the tab's window).
+    std::shared_ptr<BWebKitNavigationFilter> Filter(bool privateSession, uint32 container = 0);
     // Copy Clean Link, Share and Send Link (#324).
     std::string CleanForSharing(const std::string& url) const;
     // How many rules are loaded, and when the lists were last updated (0:

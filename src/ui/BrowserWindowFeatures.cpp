@@ -1794,7 +1794,7 @@ void BrowserWindow::SessionsCommand(const BMessage& message, uint64 identifier)
         return;
     }
     const auto& url = taken->tabs.front().url;
-    auto reopen = std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const PageRecord& page) { return page.url == url; });
+    auto reopen = std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const ClosedTab& closed) { return closed.page.url == url; });
     if (reopen != fClosedTabs.rend()) fClosedTabs.erase(std::next(reopen).base());
     open.AddInt32("index", static_cast<int32>(std::min(taken->index, fTabs.size())));
     OpenTabsForCommand(open, identifier, false);

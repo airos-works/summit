@@ -51,6 +51,18 @@ static rgb_color Mix(rgb_color a, rgb_color b, float amount)
     return { channel(a.red, b.red), channel(a.green, b.green), channel(a.blue, b.blue), 255 };
 }
 
+// A container's line under a tab: solid, or dashed for a temporary
+// container (#634), in the view's high colour.
+static void FillContainerLine(BView* view, BRect line, bool temporary)
+{
+    if (!temporary) {
+        view->FillRect(line);
+        return;
+    }
+    for (float left = line.left; left <= line.right; left += 6)
+        view->FillRect(BRect(left, line.top, std::min(left + 3, line.right), line.bottom));
+}
+
 namespace {
 std::mutex sPrivateWindowsLock;
 std::set<const BWindow*> sPrivateWindows;
@@ -1838,7 +1850,7 @@ void TabStrip::DrawHaiku(BRect update)
         if (fTabs[i].container) {
             const float lift = fTabs[i].group ? 3 : 0;
             SetHighColor(fTabs[i].containerColor);
-            FillRect(BRect(rect.left + 4, rect.bottom - 2 - lift, rect.right - 4, rect.bottom - lift));
+            FillContainerLine(this, BRect(rect.left + 4, rect.bottom - 2 - lift, rect.right - 4, rect.bottom - lift), fTabs[i].containerTemporary);
         }
         // Contents sit lower on tabs behind the selected one, as BTabView draws them.
         BRect content = rect;
@@ -1959,7 +1971,7 @@ void TabStrip::DrawSafari(BRect)
         if (fTabs[i].container) {
             const float lift = fTabs[i].group ? 3 : 0;
             SetHighColor(fTabs[i].containerColor);
-            FillRect(BRect(rect.left + 6, rect.bottom - 2 - lift, rect.right - 6, rect.bottom - lift));
+            FillContainerLine(this, BRect(rect.left + 6, rect.bottom - 2 - lift, rect.right - 6, rect.bottom - lift), fTabs[i].containerTemporary);
         }
         SetHighColor(selected ? selectedText : otherText);
         const float textLeft = rect.left + 31 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
@@ -2025,7 +2037,15 @@ void TabStrip::MouseDown(BPoint point)
         return;
     }
     if (layout.toggle.Contains(point)) { Window()->PostMessage(kCollapseVerticalTabs); return; }
-    if (layout.newTab.Contains(point)) { Window()->PostMessage(kNewTab); return; }
+    if (layout.newTab.Contains(point)) {
+        // The secondary button offers containers (#634).
+        if (buttons & B_SECONDARY_MOUSE_BUTTON) {
+            BMessage menu(kNewTabMenu);
+            menu.AddPoint("where", ConvertToScreen(BPoint(layout.newTab.left, layout.newTab.bottom + 1)));
+            Window()->PostMessage(&menu);
+        } else Window()->PostMessage(kNewTab);
+        return;
+    }
     if (layout.list.Contains(point)) {
         // The menu opens under the button; a click on the button keeps it open.
         BMessage list(kTabListMenu);

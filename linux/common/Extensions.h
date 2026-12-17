@@ -103,6 +103,20 @@ public:
     void openAtStartup(std::function<void(const std::string&)>);
     void start(WebKitNetworkSession*, const std::filesystem::path& storage, const std::filesystem::path& catalog);
     bool ready() const { return fReady; }
+    // Safe Mode (#628): before start, the installed extensions are not
+    // loaded (nor updated) for this run; the host still starts (containers
+    // need it). turnOnAfterSafeMode loads them as a start does.
+    void setSafeMode(bool on) { fSafeModeOff = on; }
+    bool offForSafeMode() const { return fSafeModeOff; }
+    void turnOnAfterSafeMode();
+    // A synchronous request of the extension host (the browser's own
+    // container changes, #634/#635: createContainer, updateContainer,
+    // removeContainer); {} before start.
+    nlohmann::json hostRequest(nlohmann::json request) { return call(std::move(request)); }
+    // Compatibility mode (#628): no extension runs on site (a host name
+    // covering its subdomains) while off; its pages get them back as they
+    // load again.
+    void setExtensionsOffForSite(const std::string& site, bool off);
     // The private windows' session was made: its pages get the extensions
     // allowed in private browsing (before its first page), and the proxy an
     // extension set for private windows. nullptr: it went with its windows.
@@ -341,6 +355,7 @@ private:
     Browser& fBrowser;
     ExtensionTheme fDefaultTheme;
     bool fReady = false;
+    bool fSafeModeOff = false;
     std::string fWebRTCPolicy;
     std::map<uint64_t, std::vector<std::string>> fWindowCloseCommands;
     std::unique_ptr<summit::ExtensionCatalog> fCatalog;

@@ -627,11 +627,17 @@ void BrowserWindow::containersChanged()
     if (!m_containersMenu)
         return;
     m_containersMenu->clear();
+    // A new temporary container first (#634), then the containers.
+    m_containersMenu->addAction(QStringLiteral("New Temporary Container"), this, [this] {
+        browser().openInContainer(*m_model, summit::kNewTabsTemporary);
+    });
+    if (!browser().containers().empty())
+        m_containersMenu->addSeparator();
     for (const auto& container : browser().containers()) {
         const uint32_t id = container.id;
         m_containersMenu->addAction(qt(container.name), this, [this, id] { m_model->newTab({}, true, nullptr, 0, id); });
     }
-    m_containersMenu->menuAction()->setVisible(!m_containersMenu->isEmpty());
+    m_containersMenu->menuAction()->setVisible(!m_model->isPrivate());
 }
 
 void BrowserWindow::sidebarChanged(WebKitWebView* view, const std::string& title)

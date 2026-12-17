@@ -45,8 +45,9 @@ All on by default:
   typed form values, its permissions and protection choices, its zoom,
   certificate exceptions, icons, downloads list entries, link handlers it
   registered or was refused, "always open in the application" choices, "never
-  save passwords" and "never translate" entries and its rows in the privacy
-  statistics, and the same records from `profile.json`'s backup copies
+  save passwords" and "never translate" entries, its "always open in this
+  container" rules (#635) and its rows in the privacy statistics, and the
+  same records from `profile.json`'s backup copies
   (#424-#426; `Profile::ForgetSite()`, whose test fails when `profile.json`
   gains a field not sorted into per-site or not). Saved passwords, bookmarks,
   the reading list and web apps stay. Its open tabs reload.

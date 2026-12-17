@@ -1,16 +1,24 @@
-# Containers and contextualIdentities (#106)
+# Containers and contextualIdentities (#106, #634, #635)
 
 Tabs can belong to a container, as in Firefox: each container keeps cookies
 and site storage (local storage, IndexedDB, service workers, caches) of its
 own, apart from the profile's and from the other containers'. A new profile
-has Firefox's four (Personal, Work, Banking, Shopping); extensions such as
-Firefox Multi-Account Containers make, change and remove them.
+has Firefox's four (Personal, Work, Banking, Shopping). Preferences ›
+Containers makes, renames, recolours and removes them; extensions such as
+Firefox Multi-Account Containers can too.
 
 ## In the browser
 
 - File › New Container Tab › *container* opens a tab in it; a page's link menu
   has Open Link in New Container Tab.
-- A container's tab has a line of its colour along the bottom of the tab.
+- A container's tab has a line of its colour along the bottom of the tab
+  (dashed for a temporary container).
+- The New Tab button's menu (secondary click on air/OS) offers a tab without
+  a container, a new temporary container, each container, and Manage
+  Containers….
+- The tab menu's **Reopen in ▸** opens the tab's address in a new tab of
+  another container (or none, or a new temporary one) in its place; the old
+  tab's history and data stay in its container.
 - Links, `target=_blank` and `window.open()` from a container's page open in
   the same container (also pop-up windows); Duplicate Tab keeps the
   container, and so does a tab dragged out of its window or moved with Move
@@ -27,6 +35,92 @@ Firefox Multi-Account Containers make, change and remove them.
 - `SUMMIT_CONTAINERS=0` starts the profile without containers (the engine
   then answers `contextualIdentities` with Firefox's "Contextual identities
   are currently disabled").
+
+### Preferences › Containers (#635)
+
+Without any extension: create a container (name, Firefox's colours and
+icons), rename it, change its colour or icon, or delete it (after asking:
+its tabs close and its data is erased). Each container lists the sites that
+always open in it (add and remove them there), and the website data it
+keeps, with **Clear Website Data** for that container alone. **New tabs open
+in** chooses the container of New Tab, Command+T and the New Tab button: no
+container (the default), a new temporary container, or one of the
+containers. Links, Open Link in New Tab and tabs that already have a
+container are not affected; private and Tor windows never use one.
+
+These changes go through the engine as an extension's
+`contextualIdentities.create`, `update` and `remove` do, so extensions hear
+`onCreated`, `onUpdated` and `onRemoved` for them.
+
+### Temporary containers (#634)
+
+**New Temporary Container** (the New Tab button's menu, File › New Container
+Tab, the link menu's **Open Link in New Temporary Container**, the tab menu's
+Reopen in ▸, or New tabs open in) makes a container with a random two-word
+name ("Amber Otter") and colour, the circle icon, and a dashed line under its
+tabs. Two temporary containers share nothing.
+
+It is removed, with its cookies and site data, once no tab holds it: no open
+tab in any window, and no Reopen Closed Tab entry. A closed tab of a
+temporary container stays in Reopen Closed Tab for 2 minutes (reopening it
+in time brings it back in its container); then the entry goes, and the
+container a few seconds later. A container made in the last 10 seconds is
+kept until its first tab is there. Removal is the engine's
+(`contextualIdentities.onRemoved` fires; the data store's contents go at
+once and its folder at the next start).
+
+The profile lists the temporary containers (`temporaryContainers` in
+profile.json). At every start, last run's are removed with their data, so a
+crash leaves nothing behind for long. When the session is restored, a tab
+that was in one opens in a fresh, empty temporary container of the same name
+and colour (one per old container, so tabs that shared one share the new
+one). Renaming a temporary container in Preferences keeps it (it is no
+longer temporary). A website rule cannot name a temporary container.
+
+### Website rules: always open a site in a container (#635)
+
+A rule sends a site and its subdomains to a container
+(`containerRules`: `{host, container}` in profile.json). The tab menu's
+**Always Open This Site in ▸** sets one for the tab's site (its registrable
+domain, `www.facebook.com` → `facebook.com`) and moves the tab now; Any
+Container removes it. Preferences › Containers lists and edits them. The
+longest matching host wins (`mail.example.com` over `example.com`).
+
+A top-level http(s) navigation whose rule names another container than the
+tab's is not loaded there: it opens in a new tab of that container next to
+it (selected if the tab was), and the tab it came from closes when it showed
+nothing yet (a new tab, a link from another application). Links from other
+applications follow the rules the same way. Private, Tor and off-the-record
+tabs have no containers and are never moved.
+
+A navigation moves at most once:
+
+- The tab a rule opened keeps its first page's loads: that navigation's
+  server redirects, and navigations the page starts by itself, stay in it,
+  so two rules that send sites back and forth cannot bounce a page between
+  containers. The user's own next navigation in it (typed, a bookmark, a
+  click) follows the rules again.
+- A redirect is checked like the navigation it continues (a sign-in that
+  redirects to a site with a rule moves there, once).
+- A form submission (POST or GET) is never moved or sent again: it goes on
+  in its tab, and the window says that the site opens in its container,
+  with a button that opens the address there as a new page.
+
+On air/OS the rules are applied in Summit's navigation filter
+(`LinkPrivacyService::NavigationFilter`, which also removes tracking
+parameters), before the request is sent; the engine drops a navigation the
+filter answers `B_WEBKIT_NAVIGATION_DROP`. On Linux (GNOME and KDE) they are
+applied in the main frame's navigation policy decision
+(`Browser::routeToContainer`, linux/common/Containers.cpp), with the same
+core rules; reloads and back/forward are not moved there either.
+
+Temporary containers, New tabs open in, the rules and Preferences ›
+Containers are in the air/OS, GNOME and KDE front ends (docs/linux.md
+describes the Linux menus and markers). Android has the four containers
+(#548, docs/android.md) but none of these yet. Matching and the move-once rules
+are in `src/core/ContainerRules.cpp` and tested on the host
+(tests/CoreTests.cpp). Rules are kept in the profile and not synced: a
+container's identifier differs between devices.
 
 An off-the-record visit (#345, [off-the-record.md](off-the-record.md)) from a
 container tab gets a fresh private session of its own, not the container's;
@@ -95,8 +189,11 @@ restarting one); Firefox reports the same failure for the same race.
   views of the profile and of its containers are tabs of one window
   (`SetBrowserWindowTabs` accepts them together).
 - Host API: `BWebKitContext::GetContainers`, `SetContainerListener`
-  (`B_WEBKIT_CONTAINERS_CHANGED`), OPEN_TAB's `container`, and
-  `B_WEBKIT_NEW_PAGE_REQUESTED`'s `container`.
+  (`B_WEBKIT_CONTAINERS_CHANGED`), `CreateContainer`, `UpdateContainer`
+  and `RemoveContainer` (the browser's own changes, fired to extensions as
+  theirs), OPEN_TAB's `container`, and `B_WEBKIT_NEW_PAGE_REQUESTED`'s
+  `container`. On WPE the extension host's requests `createContainer`,
+  `updateContainer` and `removeContainer` do the same for Linux.
 - Summit: `summit::Containers` (src/ui/Containers.cpp) keeps a context per
   container, made on the application thread, for windows to open tabs in;
   `BrowserWindow::Tab::container`, the session's `containers` list.

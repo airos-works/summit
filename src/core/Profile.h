@@ -2,6 +2,7 @@
 #include "OwnConnections.h"
 #include "NetworkSettings.h"
 #include "Bookmarks.h"
+#include "ContainerRules.h"
 #include "PageRecord.h"
 #include "Protocol.h"
 #include "ReadingList.h"
@@ -146,9 +147,19 @@ struct SiteShields {
     // whenever its page is an article.
     std::string userAgent, webFonts;
     bool readerAlways = false;
+    // #628: Compatibility mode, for a site that does not work: shields down
+    // (blocker, cross-site cookie blocking, fingerprinting noise, cookie
+    // notice and annoyance hiding off), the default user agent, web fonts
+    // allowed and every extension off on its pages. The choices above are
+    // kept and come back when it is reset.
+    bool compatibility = false;
+    // The user agent and web fonts in force (Compatibility mode's, else the
+    // site's own choice).
+    std::string UserAgentChoice() const { return compatibility ? std::string() : userAgent; }
+    std::string WebFontsChoice() const { return compatibility ? std::string("allow") : webFonts; }
     bool empty() const { return !off && blocking.empty() && !scriptsOff && !httpsOnly && !cookieNoticesShown && !linkTrackingKept
         && !forgetOnClose && !keepSignedIn && !hardened && !hardenedOff && !httpsOnlyOff && userAgent.empty() && webFonts.empty()
-        && !readerAlways; }
+        && !readerAlways && !compatibility; }
     bool operator==(const SiteShields&) const = default;
 };
 // Everything the shield panel shows for a site: its SiteShields and its
@@ -169,7 +180,8 @@ struct SiteShieldChoices {
 // when it is on everywhere, -1 the default; "cookie-notices" 0 shown,
 // -1 hidden; "link-tracking" 0 parameters kept, -1 removed; "forget-on-close" 1
 // forgotten when its tabs close, 0 kept (stay signed in), -1 the default;
-// "forget" every choice gone. False for other permissions.
+// "compatibility" 1 Compatibility mode on, 0 or -1 off (#628); "forget"
+// every choice gone. False for other permissions.
 bool ApplyShieldChange(SiteShieldChoices&, const std::string& permission, int32_t state);
 // A choice of a shield panel menu (#639): the value kept and its label.
 struct SiteChoice {
@@ -189,7 +201,9 @@ const std::vector<SiteChoice>& WebFontChoices();
 // policy (BWebKitContext::SetSitePermission's permission) and its state, -1
 // for none of the site's own. Shields down turn the blocker, cross-site
 // cookie blocking, fingerprinting protection, cookie notice and annoyance
-// hiding off; scripts and HTTPS-only keep the site's choice.
+// hiding off; scripts and HTTPS-only keep the site's choice. Compatibility
+// mode (#628) does what shields down do and turns extensions off
+// ("extensions" 0).
 std::vector<std::pair<std::string, int32_t>> ShieldSitePolicies(const SiteShieldChoices&);
 // Whether Profile keeps fingerprinting protection's sites (#322,
 // fingerprintingOff): until it does, the shield panel offers no switch for it.
@@ -451,6 +465,16 @@ struct Profile {
     // "siteShields": {"example.com": {"off": true, ...}}; sites without
     // any are not listed.
     std::map<std::string, SiteShields> siteShields;
+    // Containers the browser manages (#634, #635; ContainerRules.h): the
+    // website rules ("Always Open This Site in"), the temporary containers
+    // (removed with their data once no tab or closed tab holds them, and at
+    // the next start) and the container new tabs open in
+    // (kNewTabsNoContainer, kNewTabsTemporary or a container).
+    std::vector<ContainerRule> containerRules;
+    std::vector<uint32_t> temporaryContainers;
+    int64_t newTabContainer = kNewTabsNoContainer;
+    // The sites in Compatibility mode (#628): extensions are off there.
+    std::set<std::string> CompatibilitySites() const;
     // A site's choices from here and the lists above, and setting them
     // (false when nothing changed or site is not a usable host name).
     SiteShieldChoices ShieldChoices(const std::string& site) const;

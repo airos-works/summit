@@ -2031,8 +2031,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 BrowserWindow::~BrowserWindow()
 {
 #if SUMMIT_MODERN_WEBKIT
-    // Its tabs are gone: their sites may be forgotten (#328).
+    // Its tabs are gone: their sites may be forgotten (#328), and their
+    // temporary containers removed (#634).
     ReportOpenSites(true);
+    Containers::Shared().SetHeld(uint64(reinterpret_cast<uintptr_t>(this)), {});
+    fClosedTemporaryTimer.reset();
 #endif
     RemoveHandler(fProtocolHandlers.get());
     fProtocolHandlers.reset();
@@ -2663,20 +2666,6 @@ void BrowserWindow::ContainersChanged(const BMessage& message)
     RefreshChrome();
 }
 
-BMenu* BrowserWindow::ContainerMenu(const char* label, uint32 what, const std::string& url) const
-{
-    auto* menu = new BMenu(label);
-    for (const auto& container : summit::Containers::Shared().List()) {
-        auto* invoke = new BMessage(what);
-        invoke->AddUInt32("container", container.id);
-        if (!url.empty()) invoke->AddString("url", url.c_str());
-        auto* item = NewColorMenuItem(container.name.c_str(), invoke,
-            rgb_color{uint8(container.rgb >> 16), uint8(container.rgb >> 8), uint8(container.rgb), 255});
-        item->SetTarget(this);
-        menu->AddItem(item);
-    }
-    return menu;
-}
 
 void BrowserWindow::UpdateSessionState(Tab& tab)
 {
@@ -3510,17 +3499,24 @@ void BrowserWindow::FinishCloseTab(int64 id)
         if (!fTabs[i].offTheRecord) {
 #if SUMMIT_MODERN_WEBKIT
             UpdateSessionState(fTabs[i]);
-            fClosedTabs.push_back({fTabs[i].url, fTabs[i].title});
-            fClosedTabs.back().sessionState = fTabs[i].sessionState;
+            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time()});
+            fClosedTabs.back().page.sessionState = fTabs[i].sessionState;
 #else
-            fClosedTabs.push_back({fTabs[i].url, fTabs[i].title});
+            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}});
 #endif
             if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
 #if SUMMIT_MODERN_WEBKIT
-            RecordClosedSession({fClosedTabs.back()}, false, i);
+            RecordClosedSession({fClosedTabs.back().page}, false, i);
+            // A temporary container's closed tab holds it a short while (#634).
+            if (fClosedTabs.back().container && summit::Containers::Shared().IsTemporary(fClosedTabs.back().container)
+                && !fClosedTemporaryTimer) {
+                BMessage expire(kExpireClosedTemporaryTabs);
+                fClosedTemporaryTimer = std::make_unique<BMessageRunner>(BMessenger(this), &expire, kClosedTemporaryTabLifetime, 1);
+            }
 #endif
         }
 #if SUMMIT_MODERN_WEBKIT
+        Containers::Shared().ForgetRouted(fTabs[i].messenger);
         ReleasePage(fTabs[i]);
 #else
         auto* webView = fTabs[i].view;
@@ -5264,6 +5260,7 @@ void BrowserWindow::RefreshChrome()
                 labels.back().container = true;
                 labels.back().containerColor = {uint8(container->rgb >> 16), uint8(container->rgb >> 8), uint8(container->rgb), 255};
                 labels.back().containerName = container->name;
+                labels.back().containerTemporary = container->temporary;
             }
         }
 #endif
@@ -5290,6 +5287,8 @@ void BrowserWindow::RefreshChrome()
 #endif
     fTabStrip->SetTabs(std::move(labels), SelectedTabID(), std::move(groupLabels));
 #if SUMMIT_MODERN_WEBKIT
+    // The containers its tabs hold (temporary ones go without, #634).
+    ReportHeldContainers();
     // An extension's pop-up window has no tab strip while it has one tab.
     if (fExtensionPopup && fWebApp.empty()) {
         const bool strip = fTabs.size() > 1 && !fFullScreenTab;
@@ -5374,6 +5373,9 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
     if (changes & SharedProfile::kHistoryCleared) {
         // Recently closed tabs are history too.
         fClosedTabs.clear();
+#if SUMMIT_MODERN_WEBKIT
+        ReportHeldContainers();
+#endif
         // So are the privacy statistics of the time cleared (#342).
         if (auto* tab = ActiveTab(); tab && (tab->url == kHistoryPage || tab->url == kPrivacyReportPage)) RefreshInternalPage(*tab);
     }
@@ -5529,6 +5531,60 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
             otr->SetEnabled(clicked && !requestotr::VisitSite(clicked->url).empty());
             menu->AddItem(otr);
         }
+    }
+    // Containers (#634, #635): the page again in another container, and
+    // the site always in one.
+    if (!fPrivate && fWebApp.empty() && clicked && !clicked->offTheRecord) {
+        const auto list = Containers::Shared().List();
+        auto* reopenIn = new BMenu("Reopen in");
+        if (clicked->container) {
+            auto* none = new BMessage(kReopenInContainer);
+            none->AddInt64("id", id);
+            none->AddUInt32("container", 0);
+            reopenIn->AddItem(new BMenuItem("No Container", none));
+        }
+        BMessage then(kReopenInContainer);
+        then.AddInt64("id", id);
+        reopenIn->AddItem(new BMenuItem("New Temporary Container", NewTemporaryContainerMessage(then)));
+        const auto site = ContainerRuleSite(clicked->url);
+        uint32 ruled = 0;
+        if (!site.empty()) {
+            const auto rules = Containers::Shared().Rules();
+            for (const auto& rule : rules) if (rule.host == site) ruled = rule.container;
+        }
+        auto* always = new BMenu("Always Open This Site in");
+        bool separated = false;
+        for (const auto& container : list) {
+            const rgb_color color = {uint8(container.rgb >> 16), uint8(container.rgb >> 8), uint8(container.rgb), 255};
+            if (container.id != clicked->container) {
+                if (!separated) { reopenIn->AddSeparatorItem(); separated = true; }
+                auto* into = new BMessage(kReopenInContainer);
+                into->AddInt64("id", id);
+                into->AddUInt32("container", container.id);
+                reopenIn->AddItem(NewColorMenuItem(container.name.c_str(), into, color));
+            }
+            // Temporary containers go: a rule naming one would not last.
+            if (container.temporary) continue;
+            auto* rule = new BMessage(kAlwaysOpenSiteIn);
+            rule->AddInt64("id", id);
+            rule->AddUInt32("container", container.id);
+            auto* choice = NewColorMenuItem(container.name.c_str(), rule, color);
+            choice->SetMarked(container.id == ruled);
+            always->AddItem(choice);
+        }
+        if (ruled) {
+            always->AddSeparatorItem();
+            auto* forget = new BMessage(kAlwaysOpenSiteIn);
+            forget->AddInt64("id", id);
+            forget->AddUInt32("container", 0);
+            always->AddItem(new BMenuItem("Any Container", forget));
+        }
+        reopenIn->SetTargetForItems(this);
+        always->SetTargetForItems(this);
+        menu->AddItem(new BMenuItem(reopenIn));
+        auto* alwaysItem = new BMenuItem(always);
+        alwaysItem->SetEnabled(!site.empty() && always->CountItems() > 0);
+        menu->AddItem(alwaysItem);
     }
     // Forget This Site… (#328): the tab's site, after asking.
     if (!fPrivate) {
@@ -6478,7 +6534,14 @@ void BrowserWindow::RebuildDynamicMenus()
         while (fContainerMenu->CountItems() > 0) delete fContainerMenu->RemoveItem(int32(0));
         std::unique_ptr<BMenu> fresh(ContainerMenu("New Container Tab", kNewTab));
         while (fresh->CountItems() > 0) fContainerMenu->AddItem(fresh->RemoveItem(int32(0)));
-        fContainerMenu->SetEnabled(fContainerMenu->CountItems() > 0);
+        // Preferences › Containers (#635).
+        fContainerMenu->AddSeparatorItem();
+        auto* manage = new BMessage(kShowPreferences);
+        manage->AddString("tab", "containers");
+        auto* manageItem = new BMenuItem("Manage Containers…", manage);
+        manageItem->SetTarget(this);
+        fContainerMenu->AddItem(manageItem);
+        fContainerMenu->SetEnabled(true);
     }
 #endif
     auto* tab = ActiveTab();
@@ -7356,6 +7419,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 RequestNewWindow({ message->FindString("url", &url) == B_OK ? url : NewTabAddress() }, fPrivate, fTor);
                 break;
             }
+#endif
+#if SUMMIT_MODERN_WEBKIT
+            // In the container Preferences › Containers name (#634); the
+            // message comes back with it.
+            if (OpenNewTabInDefaultContainer(*message)) break;
 #endif
             // A new tab shows the home page; its address is selected, ready to type over.
             CreateTab(message->FindString("url", &url) == B_OK ? url : NewTabAddress(), true, nullptr, -1, 0, 0, 0,
@@ -8312,7 +8380,28 @@ void BrowserWindow::MessageReceived(BMessage* message)
             fShared->ClearHistory(BMessenger(this));
             fStatus->SetText("History cleared");
             break;
-        case kShowPreferences: be_app->PostMessage(kShowPreferences); break;
+        case kShowPreferences: {
+            // A section of it ("tab"), if named.
+            BMessage show(kShowPreferences);
+            if (const char* section = nullptr; message->FindString("tab", &section) == B_OK) show.AddString("tab", section);
+            be_app->PostMessage(&show);
+            break;
+        }
+#if SUMMIT_MODERN_WEBKIT
+        // Containers (#634, #635).
+        case kNewTemporaryContainer:
+            if (!message->HasMessenger("reply") && !fPrivate) {
+                BMessage ask(*message);
+                ask.AddMessenger("reply", BMessenger(this));
+                be_app->PostMessage(&ask);
+            }
+            break;
+        case kNewTabMenu: ShowNewTabMenu(*message); break;
+        case kReopenInContainer: ReopenInContainer(message->GetInt64("id", 0), message->GetUInt32("container", 0)); break;
+        case kAlwaysOpenSiteIn: AlwaysOpenSiteIn(message->GetInt64("id", 0), message->GetUInt32("container", 0)); break;
+        case kRouteToContainer: RouteToContainer(*message); break;
+        case kExpireClosedTemporaryTabs: ExpireClosedTemporaryTabs(); break;
+#endif
 #if SUMMIT_MODERN_WEBKIT
         case kCheckForUpdates: be_app->PostMessage(kCheckForUpdates); break;
 #endif
@@ -8378,13 +8467,18 @@ void BrowserWindow::MessageReceived(BMessage* message)
             } break;
         case kReopenTab:
             if (!fClosedTabs.empty()) {
-                auto page = fClosedTabs.back();
+                auto closed = fClosedTabs.back();
                 fClosedTabs.pop_back();
+                const auto& page = closed.page;
 #if SUMMIT_MODERN_WEBKIT
                 ForgetClosedSessionTab(page.url);
                 fRestoringState = page.sessionState;
-#endif
+                // In its container, if that is still there (#634).
+                const uint32 container = closed.container && ContainerContext(closed.container) ? closed.container : 0;
+                CreateTab(page.url, true, nullptr, -1, 0, 0, 0, container);
+#else
                 CreateTab(page.url);
+#endif
             } break;
         case kOpenFile:
             if (!fOpenPanel) {
@@ -9098,7 +9192,11 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         }
 #endif
         if (!fPrivate && !script) {
-            auto* containers = ContainerMenu("Open Link in New Container Tab", kOpenLinkInNewTab, link);
+            // A temporary container of its own (#634), or one of the containers.
+            BMessage temporary(kOpenLinkInNewTab);
+            temporary.AddString("url", link.c_str());
+            menu->AddItem(new BMenuItem("Open Link in New Temporary Container", NewTemporaryContainerMessage(temporary)));
+            auto* containers = ContainerMenu("Open Link in New Container Tab", kOpenLinkInNewTab, link, false);
             if (containers->CountItems() > 0) menu->AddItem(containers);
             else delete containers;
         }

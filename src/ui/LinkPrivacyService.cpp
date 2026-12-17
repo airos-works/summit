@@ -1,6 +1,8 @@
 #include "core/OwnConnections.h"
 #include "core/ListsManifest.h"
 #include "LinkPrivacyService.h"
+#include "Containers.h"
+#include "Messages.h"
 #include "SafeBrowsingService.h"
 #include "core/PrivacyStats.h"
 #include <WebKit/WebKitContext.h>
@@ -12,6 +14,7 @@
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <optional>
 #include <sstream>
 
 namespace summit {
@@ -63,24 +66,68 @@ size_t Parameters(const std::string& url)
 
 // The window of a tab's view: the filter is called on the application thread
 // and the window is another looper.
-void SendToWindow(const BMessenger& view, BMessage& message)
+bool SendToWindow(const BMessenger& view, BMessage& message)
 {
     BLooper* looper = nullptr;
     view.Target(&looper);
-    if (!looper) return;
+    if (!looper) return false;
     message.AddMessenger("view", view);
-    BMessenger(looper).SendMessage(&message);
+    return BMessenger(looper).SendMessage(&message) == B_OK;
 }
 }
 
 class LinkPrivacyService::NavigationFilter final : public BWebKitNavigationFilter {
 public:
-    NavigationFilter(LinkPrivacyService& service, bool privateSession)
+    NavigationFilter(LinkPrivacyService& service, bool privateSession, uint32 container)
         : fService(service)
         , fPrivate(privateSession)
+        , fContainer(container)
     {
     }
     bool FilterNavigation(const BWebKitNavigationFilterRequest& request, std::string& replacement) override
+    {
+        auto cleaned = Clean(request);
+        if (Route(request, cleaned ? *cleaned : std::string(request.url ? request.url : ""))) {
+            replacement = B_WEBKIT_NAVIGATION_DROP;
+            return true;
+        }
+        if (!cleaned) return false;
+        replacement = std::move(*cleaned);
+        return true;
+    }
+
+private:
+    // Website rules (#635): true when the navigation goes to a new tab of
+    // the container a rule names instead (the window opens it).
+    bool Route(const BWebKitNavigationFilterRequest& request, const std::string& url)
+    {
+        if (fPrivate) return false;
+        auto& containers = Containers::Shared();
+        const auto rules = containers.Rules();
+        if (rules.empty()) return false;
+        ContainerNavigation navigation;
+        navigation.url = url;
+        navigation.tabContainer = fContainer;
+        navigation.redirect = request.redirect;
+        navigation.formSubmission = request.formSubmission;
+        navigation.userStarted = request.browserInitiated || request.userGesture;
+        // A tab a rule opened keeps its first page's loads (#635).
+        navigation.routed = containers.RoutedNavigation(request.view, navigation.userStarted, request.redirect);
+        const auto route = RouteContainerNavigation(rules, navigation);
+        if (route.action == ContainerRoute::Action::Stay || !containers.Find(route.container)) return false;
+        // A page retrying it: the tab is open already; not loaded here either.
+        if (route.action == ContainerRoute::Action::Move && !containers.AllowRoute(request.view, navigation.userStarted)) return true;
+        BMessage message(kRouteToContainer);
+        message.AddString("url", url.c_str());
+        message.AddUInt32("container", route.container);
+        if (route.action == ContainerRoute::Action::NotMoved) message.AddBool("not_moved", true);
+        // No window to open it (closing): it loads where it is.
+        return SendToWindow(request.view, message) && route.action == ContainerRoute::Action::Move;
+    }
+
+    // Tracking parameters and redirects (#324, #326): the address to load
+    // instead, if any; and the bounces seen.
+    std::optional<std::string> Clean(const BWebKitNavigationFilterRequest& request)
     {
         const std::string target = request.url ? request.url : "";
         const std::string source = request.sourceURL ? request.sourceURL : "";
@@ -101,11 +148,11 @@ public:
             if (crossSite && (request.redirect || (!request.userGesture && !request.browserInitiated && !request.formSubmission)))
                 Report("site", sourceSite);
         }
-        if (request.formSubmission) return false;
+        if (request.formSubmission) return std::nullopt;
         const bool kept = choices.sitesKept.count(targetSite) || (!sourceSite.empty() && choices.sitesKept.count(sourceSite));
-        if (kept) return false;
+        if (kept) return std::nullopt;
         auto rules = fService.Rules();
-        if (!rules) return false;
+        if (!rules) return std::nullopt;
         std::string current = target;
         bool changed = false;
         if (choices.skipRedirects || fPrivate) {
@@ -136,12 +183,10 @@ public:
                 changed = true;
             }
         }
-        if (!changed) return false;
-        replacement = std::move(current);
-        return true;
+        if (!changed) return std::nullopt;
+        return current;
     }
 
-private:
     void Report(const char* field, const std::string& site)
     {
         if (!fService.fApplication.IsValid()) return;
@@ -151,6 +196,7 @@ private:
     }
     LinkPrivacyService& fService;
     bool fPrivate;
+    uint32 fContainer;
 };
 
 LinkPrivacyService& LinkPrivacyService::Shared()
@@ -188,9 +234,9 @@ void LinkPrivacyService::SetChoices(Choices choices)
     fChoices = std::move(choices);
 }
 
-std::shared_ptr<BWebKitNavigationFilter> LinkPrivacyService::Filter(bool privateSession)
+std::shared_ptr<BWebKitNavigationFilter> LinkPrivacyService::Filter(bool privateSession, uint32 container)
 {
-    return std::make_shared<NavigationFilter>(*this, privateSession);
+    return std::make_shared<NavigationFilter>(*this, privateSession, container);
 }
 
 std::shared_ptr<const linkprivacy::Rules> LinkPrivacyService::Rules() const

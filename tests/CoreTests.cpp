@@ -18,6 +18,7 @@
 #include "core/BrowserProfiles.h"
 #include "core/PageProtections.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/ContainerRules.h"
 #include <algorithm>
 #include <iterator>
 #include <map>
@@ -35,6 +36,114 @@ static int checks = 0, failures = 0;
 
 int main()
 {
+    // Container website rules (#635): the longest host match wins.
+    {
+        std::vector<summit::ContainerRule> rules;
+        CHECK(summit::SetContainerRule(rules, "https://www.Facebook.com/login", 2) && rules.size() == 1 && rules[0].host == "facebook.com");
+        CHECK(!summit::SetContainerRule(rules, "facebook.com", 2));
+        CHECK(summit::SetContainerRule(rules, "business.facebook.com", 3));
+        CHECK(!summit::SetContainerRule(rules, "not a host", 3) && !summit::SetContainerRule(rules, "", 1));
+        CHECK(summit::ContainerForHost(rules, "facebook.com") == 2u && summit::ContainerForHost(rules, "m.facebook.com") == 2u);
+        CHECK(summit::ContainerForHost(rules, "https://business.facebook.com/x?y") == 3u
+            && summit::ContainerForHost(rules, "ads.business.facebook.com") == 3u);
+        CHECK(!summit::ContainerForHost(rules, "notfacebook.com") && !summit::ContainerForHost(rules, "facebook.com.evil.example")
+            && !summit::ContainerForHost(rules, "example.com"));
+        CHECK(summit::ContainerRuleSite("https://m.facebook.com/home") == "facebook.com" && summit::ContainerRuleSite("about:blank").empty()
+            && summit::ContainerRuleSite("https://news.bbc.co.uk/") == "bbc.co.uk");
+        CHECK(summit::ContainerRuleHosts(rules, 2) == std::vector<std::string> { "facebook.com" });
+        CHECK(summit::SetContainerRule(rules, "work.example", 5) && summit::PruneContainerRules(rules, { 2, 3 }) == 1 && rules.size() == 2);
+        CHECK(summit::SetContainerRule(rules, "facebook.com", 0) && !summit::ContainerForHost(rules, "www.facebook.com"));
+        CHECK(summit::SetContainerRule(rules, "facebook.com", 2));
+        // A navigation moves once: into the rule's container, never out of
+        // a tab a rule opened by a redirect or a page moving on by itself.
+        using Action = summit::ContainerRoute::Action;
+        summit::ContainerNavigation navigation { .url = "https://www.facebook.com/", .userStarted = true };
+        auto route = summit::RouteContainerNavigation(rules, navigation);
+        CHECK(route.action == Action::Move && route.container == 2);
+        navigation.tabContainer = 2;
+        CHECK(summit::RouteContainerNavigation(rules, navigation).action == Action::Stay);
+        navigation = { .url = "https://business.facebook.com/", .tabContainer = 2, .redirect = true, .userStarted = true, .routed = true };
+        CHECK(summit::RouteContainerNavigation(rules, navigation).action == Action::Stay);
+        navigation.redirect = false;
+        navigation.userStarted = false;
+        CHECK(summit::RouteContainerNavigation(rules, navigation).action == Action::Stay);
+        // Its first load (the browser's) stays too; once the user navigates
+        // in it, the front end no longer calls it routed.
+        navigation.userStarted = true;
+        CHECK(summit::RouteContainerNavigation(rules, navigation).action == Action::Stay);
+        navigation.routed = false;
+        CHECK(summit::RouteContainerNavigation(rules, navigation).action == Action::Move);
+        navigation = { .url = "https://www.facebook.com/", .redirect = true };
+        CHECK(summit::RouteContainerNavigation(rules, navigation).action == Action::Move);
+        navigation = { .url = "https://www.facebook.com/login", .formSubmission = true, .userStarted = true };
+        route = summit::RouteContainerNavigation(rules, navigation);
+        CHECK(route.action == Action::NotMoved && route.container == 2);
+        navigation = { .url = "https://example.com/", .tabContainer = 3, .userStarted = true };
+        CHECK(summit::RouteContainerNavigation(rules, navigation).action == Action::Stay);
+        navigation = { .url = "https://facebook.com/", .userStarted = true, .privateTab = true };
+        CHECK(summit::RouteContainerNavigation(rules, navigation).action == Action::Stay);
+        navigation = { .url = "ftp://facebook.com/", .userStarted = true };
+        CHECK(summit::RouteContainerNavigation(rules, navigation).action == Action::Stay);
+        // Saved and read back with the profile.
+        summit::Profile profile;
+        profile.containerRules = rules;
+        profile.temporaryContainers = { 7, 9 };
+        profile.newTabContainer = summit::kNewTabsTemporary;
+        std::string error;
+        auto read = summit::Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
+        CHECK(read.containerRules == rules && read.temporaryContainers == profile.temporaryContainers && read.newTabContainer == summit::kNewTabsTemporary);
+        // A damaged rule is left out, not the profile.
+        auto damaged = nlohmann::json::parse(profile.Serialize());
+        damaged["containerRules"].push_back({{"host", 5}, {"container", 2}});
+        damaged["containerRules"].push_back({{"container", 2}});
+        error.clear();
+        read = summit::Profile::FromJSON(damaged, error);
+        CHECK(error.empty() && read.containerRules == rules);
+    }
+    // Temporary containers (#634): two-word names, a colour that is not the
+    // grey of no container, and the ones nothing holds any more.
+    {
+        std::set<std::string> names;
+        for (uint32_t random = 0; random < 2000; random += 7) {
+            const auto name = summit::TemporaryContainerName(random);
+            CHECK(std::count(name.begin(), name.end(), ' ') == 1 && name.size() >= 7);
+            names.insert(name);
+            CHECK(summit::TemporaryContainerColor(random) != "toolbar" && !summit::TemporaryContainerColor(random).empty());
+        }
+        CHECK(names.size() > 100);
+        const std::vector<std::set<uint32_t>> held { { 5 }, { 6, 1 } };
+        CHECK((summit::UnusedTemporaryContainers({ 5, 6, 7, 8 }, held, { { 8, 100 } }, 105, 10) == std::vector<uint32_t> { 7 }));
+        CHECK((summit::UnusedTemporaryContainers({ 5, 6, 7, 8 }, held, { { 8, 100 } }, 111, 10) == std::vector<uint32_t> { 7, 8 }));
+        CHECK(summit::UnusedTemporaryContainers({ 5 }, held, { }, 0, 10).empty());
+    }
+    // Compatibility mode (#628): shields down, the default user agent, web
+    // fonts allowed and extensions off; the site's own choices come back.
+    {
+        summit::SiteShieldChoices choices;
+        CHECK(summit::ApplyShieldChange(choices, "user-agent", 4) && summit::ApplyShieldChange(choices, "web-fonts", 1)
+            && summit::ApplyShieldChange(choices, "content-blocker", 2));
+        auto policy = [](const summit::SiteShieldChoices& choices, const std::string& name) {
+            for (const auto& [each, value] : summit::ShieldSitePolicies(choices))
+                if (each == name) return value;
+            return -2;
+        };
+        CHECK(policy(choices, "extensions") == -1 && policy(choices, "content-blocker") == 2);
+        CHECK(summit::ApplyShieldChange(choices, "compatibility", 1) && choices.shields.compatibility);
+        CHECK(policy(choices, "extensions") == 0 && policy(choices, "content-blocker") == 0 && policy(choices, "cross-site-cookies") == 1
+            && policy(choices, "fingerprinting") == 0);
+        CHECK(choices.shields.UserAgentChoice().empty() && choices.shields.WebFontsChoice() == "allow");
+        summit::Profile profile;
+        CHECK(profile.SetShieldChoices("www.example.com", choices));
+        CHECK(profile.CompatibilitySites() == std::set<std::string> { "example.com" } && profile.BlockerSitesOff().count("example.com")
+            && profile.WebFontsFor("example.com") == "allow" && profile.WebFontSites().at("example.com") == "allow");
+        std::string error;
+        auto read = summit::Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
+        CHECK(read.ShieldChoices("example.com").shields.compatibility);
+        CHECK(summit::ApplyShieldChange(choices, "compatibility", -1) && !choices.shields.compatibility);
+        CHECK(choices.shields.UserAgentChoice() == "mobile" && choices.shields.WebFontsChoice() == "third-party"
+            && policy(choices, "content-blocker") == 2 && policy(choices, "extensions") == -1);
+        CHECK(profile.SetShieldChoices("example.com", choices) && profile.CompatibilitySites().empty());
+    }
     // Per-site user agent, web fonts and Reader (#639).
     {
         summit::SiteShieldChoices choices;
@@ -972,7 +1081,7 @@ int main()
         // chose; scripts and HTTPS-only keep their choice.
         auto policies = ShieldSitePolicies(choices);
         std::map<std::string, int32_t> policy(policies.begin(), policies.end());
-        CHECK(policy.size() == 8 && policy["hardened"] == -1 && policy["content-blocker"] == 0 && policy["cross-site-cookies"] == 1 && policy["fingerprinting"] == 0
+        CHECK(policy.size() == 9 && policy["extensions"] == -1 && policy["hardened"] == -1 && policy["content-blocker"] == 0 && policy["cross-site-cookies"] == 1 && policy["fingerprinting"] == 0
             && policy["cookie-notices"] == 0 && policy["annoyances"] == 0 && policy["javascript"] == 0 && policy["https-only"] == 1);
         CHECK(ApplyShieldChange(choices, "shields", -1) && !choices.shields.off);
         policies = ShieldSitePolicies(choices);

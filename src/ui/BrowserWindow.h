@@ -844,8 +844,28 @@ private:
     // kContainersChanged: tabs of a removed container close, the rest redraw.
     void ContainersChanged(const BMessage&);
     // A "New Container Tab" style submenu of the containers, each item
-    // sending what with "container" (and url when given).
-    BMenu* ContainerMenu(const char* label, uint32 what, const std::string& url = std::string()) const;
+    // sending what with "container" (and url when given); temporary adds
+    // New Temporary Container first (#634), which asks the application for
+    // one and then sends what with it.
+    BMenu* ContainerMenu(const char* label, uint32 what, const std::string& url = std::string(), bool temporary = true) const;
+    // Temporary containers (#634): what to send to ask the application for
+    // one, then is sent to this window with "container" added.
+    BMessage* NewTemporaryContainerMessage(const BMessage& then) const;
+    // The containers this window's tabs and Reopen Closed Tab list hold,
+    // for Containers::SetHeld; the closed tabs of a temporary container are
+    // kept for kClosedTemporaryTabLifetime.
+    void ReportHeldContainers();
+    void ExpireClosedTemporaryTabs();
+    // The New Tab button's menu (kNewTabMenu), the tab menu's Reopen in ▸
+    // and Always Open This Site in ▸ (#635), and a navigation a website rule
+    // sent to another container (kRouteToContainer).
+    void ShowNewTabMenu(const BMessage&);
+    void ReopenInContainer(int64 id, uint32 container);
+    void AlwaysOpenSiteIn(int64 id, uint32 container);
+    void RouteToContainer(const BMessage&);
+    // The container new tabs open in (Preferences › Containers): kNewTab
+    // without an address or container asks for it; false when it is none.
+    bool OpenNewTabInDefaultContainer(const BMessage&);
 #if SUMMIT_MODERN_WEBKIT
     void CloseSidebar();
     // An extension's sidebarAction call (B_WEBKIT_BROWSER_SIDEBAR).
@@ -1749,7 +1769,20 @@ private:
     BMenu* fWindowMenu = nullptr;
     int32 fWindowMenuFixed = 0;
     std::vector<Tab> fTabs;
-    std::vector<PageRecord> fClosedTabs;
+    // Reopen Closed Tab's list, with each tab's container and when it
+    // closed (a temporary container's are kept a short while, #634).
+    struct ClosedTab {
+        PageRecord page;
+        uint32 container = 0;
+        bigtime_t closed = 0;
+    };
+    std::vector<ClosedTab> fClosedTabs;
+    // Temporary containers (#634): a closed tab of one stays in Reopen
+    // Closed Tab this long; then it goes, and with it the container when no
+    // tab holds it.
+    static constexpr uint32 kExpireClosedTemporaryTabs = 'xctt';
+    static constexpr bigtime_t kClosedTemporaryTabLifetime = 2 * 60 * 1000000LL;
+    std::unique_ptr<BMessageRunner> fClosedTemporaryTimer;
 #if SUMMIT_MODERN_WEBKIT
     std::string PreviewTarget(const Tab&, std::string_view link) const;
     void ShowLinkPreview(Tab&&, int64 source);

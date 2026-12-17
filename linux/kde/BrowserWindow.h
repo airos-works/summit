@@ -47,6 +47,8 @@ QWidget* protectionPreferences(QWidget* parent);
 QWidget* sitePermissionsPage(QWidget* parent);
 QWidget* syncPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
+// Preferences › Containers (#634, #635, ContainerPreferences.cpp).
+QWidget* containersPage(QWidget* parent);
 QCheckBox* updateCheckBox(QWidget* parent);
 QCheckBox* developerModeBox(QWidget* parent);
 QCheckBox* automationBox(QWidget* parent);
@@ -152,6 +154,7 @@ public:
     void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept, const std::string& option,
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
+    void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
@@ -261,6 +264,10 @@ public:
 private:
     // The menu of a tab (its row, or its tile) at a point on the screen.
     void showTabMenu(summit::desktop::Tab*, const QPoint& global);
+    // The tab menu's Reopen in ▸ and Always Open This Site in ▸ (#634, #635).
+    void addTabContainerMenus(QMenu&, summit::desktop::Tab&);
+    // The New Tab button's secondary-click menu (#634).
+    void showNewTabMenu(const QPoint& global);
     // A bookmarks bar item's menu (a separator's, a folder's, a bookmark's or
     // the bar's own for id 0) at a point on the screen.
     void showBookmarkMenu(int64_t id, const QPoint& global);
@@ -407,6 +414,10 @@ private:
     QFrame* m_translationBar = nullptr;
     QLabel* m_translationText = nullptr;
     QHBoxLayout* m_translationButtons = nullptr;
+    // actionNotice's bar (Safe Mode, website rules), until a button or Close.
+    QFrame* m_actionNotice = nullptr;
+    QLabel* m_actionNoticeText = nullptr;
+    QHBoxLayout* m_actionNoticeButtons = nullptr;
     QAction* m_downloadsAction = nullptr; // the button's place in the toolbar
     QPointer<QWidget> m_downloadsPanel;
     // Block Element's rule (#320).

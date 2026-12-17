@@ -230,7 +230,9 @@ void BrowserWindow::RefreshShield()
 {
     Tab* tab = ActiveTab();
     const std::string site = tab && !tab->processExited ? ShieldSite(*tab) : std::string();
-    const bool down = !site.empty() && ShieldChoicesFor(site, Unrecorded(tab)).shields.off;
+    // Compatibility mode (#628) has them down too.
+    const auto shields = site.empty() ? SiteShields() : ShieldChoicesFor(site, Unrecorded(tab)).shields;
+    const bool down = !site.empty() && (shields.off || shields.compatibility);
     SetAddressShield(!site.empty(), tab ? tab->protections.Stopped() : 0, down);
     if (!fShieldPanel.IsValid()) return;
     // The panel is about one page: another tab, or a page off the web, closes it.
@@ -291,6 +293,8 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
     state.AddString("site", site.c_str());
     state.AddBool("private", Unrecorded(tab));
     state.AddBool("down", choices.shields.off);
+    // Compatibility mode (#628).
+    state.AddBool("compatibility", choices.shields.compatibility);
     state.AddInt32("blocking", choices.blockerOff ? 0 : choices.shields.blocking == "standard" ? 1
         : choices.shields.blocking == "aggressive" ? 2 : -1);
     state.AddString("default_level", LevelLabel(level));
