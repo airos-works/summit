@@ -226,6 +226,9 @@ class Browser private constructor(private val appContext: Context) {
       if (tab != null && page != null && v.page === page && tab !== preview && !(tab.private && privateLocked))
         selectText(tab, page, x, y)
     }
+    // With a keyboard (out of touch mode) Android gives a new window's focus to its first focusable view: the page,
+    // not the address field above it, which would start every launch editing the address with the keyboard up.
+    v.isFocusedByDefault = true
     view = v
     visibleTab?.let { show(it) }
     return v
