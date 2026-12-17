@@ -47,8 +47,9 @@ page is allowed every file, as Safari's universal read for such processes
 (`maybeInitializeSandboxExtensionHandle` now tells the network process "/";
 before, it passed a path where a URL was expected and nothing was allowed), and
 a grant for a process that is still starting is kept until it connects.
-On air/OS a compromised web process can still read files itself (there is no
-sandbox yet); on Linux this closes the way round bubblewrap.
+On air/OS a compromised web process can still read files that every account
+may read (it runs as an unprivileged account, below, with no sandbox yet); on
+Linux this closes the way round bubblewrap.
 
 ## Haiku IPC from web processes (#476)
 
@@ -97,6 +98,62 @@ shortly after the user acted in one of its pages, to extension pages with
 (`clipboard-and-drag.md`). Camera and microphone capture still run in the web
 process; the plan for moving them is on #453.
 
+## Renderer account on air/OS (#522)
+
+Web processes run as an unprivileged account, `summitweb`, which the air/OS
+package declares (`resources/Summit.WebUser`; airos-ci appends it to the
+package's `.PackageInfo`, so package_daemon makes it with `useradd` at
+install or first boot). The same package builds the browser with
+`SUMMIT_WEB_USER` and installs the fonts web processes use, with their
+Fontconfig file (`resources/fonts/fonts.conf`: the system's configuration,
+the fonts and the emoji alias), in `/boot/system/data/Summit/Fonts`, which
+every account can read. Builds for stock Haiku, other programs on the engine
+and Summit built without `SUMMIT_WEB_USER` keep the browser's user.
+
+- The browser (`src/main.cpp`) makes the profile folder private (0700) when
+  it is new, empty, the default one or a Summit profile, and does not start
+  with any other folder that other accounts may enter. It asks the web
+  processes for the account with `SUMMIT_REQUIRE_WEB_USER` (the profile's
+  path). It starts air/OS's keystore_server when the system key store is not
+  yet 0700/0600 (air/OS from `61b3fb58f0` secures an older store when the
+  server starts; the package requires a newer air/OS); if that cannot be
+  checked it says so on stderr and starts anyway.
+- A web process (`WebProcessMainHaiku.cpp`) first connects its BApplication
+  (the app_server picks the desktop by the user that connects), then, before
+  anything else, clears its groups and changes group and user, checks the
+  real, effective and saved IDs, and checks that the file system refuses it
+  the profile folder. If any of it fails, the process ends before WebKit
+  starts and serves no page.
+- What the account uses: libraries, add-ons, fonts and system data (readable
+  by all); `/tmp` and `/var/shared_memory` (writable by all: media files and
+  shared memory); its IPC sockets and areas; the app_server, registrar and
+  media_server ports, and GPU and DRM device nodes, none of which check the
+  user. It cannot write Fontconfig's caches, so the browser brings them up to
+  date when it starts its first web process and lets every account read them
+  (`ProcessLauncherHaiku.cpp`; the browser's own files are private); without
+  that, each web process scanned the fonts again (181 ms instead of 54 ms in
+  an air/OS VM). Mesa's shader cache in the home folder is the browser's
+  and the GPU process's (they load it as root), so web processes get a
+  cache folder of the account's own, `~/config/cache/summitweb`, which the
+  browser makes (`SUMMIT_WEB_CACHE`); without a cache the first page came
+  0.27 s later in the VM. A compromised web process can put compiled
+  shaders there that later web processes load: they run as the same
+  account, and the GPU process taking the web processes' GL (#475, #524)
+  ends it.
+- Everything in the profile is read and written by the browser or the
+  network process: website data, caches, compiled scripts (below), cookies,
+  downloads, the content blocker's rules (given as shared memory), spelling,
+  extensions' files and printing.
+
+What it does not do: air/OS's devfs does not check device nodes' modes, and
+ports have no access control, so a compromised web process can still open
+devices and message every server and application. The account keeps a web
+process out of the profile and the key store as far as file permissions go;
+the kernel restriction call (#523, which has to cover devfs) and brokered
+device access (#524) close the rest. A web process can still read the rest of
+the home folder that every account may read. Capture still runs in the web
+process (#525).
+
 ## Compiled-script cache (#461)
 
 The bytecode cache (`CachedScriptSourceProviderHaiku.cpp`) keeps each
@@ -114,9 +171,9 @@ back in shared memory; the network process writes and replaces the file. It
 serves only sites the web process has loaded pages of (the list WebKit keeps
 for cookies) and names of the cache's own form, so a compromised web process
 can no longer plant bytecode for another site through the browser. Android's
-network process gets the cache directory too. On air/OS a web process still
-runs unconfined and could write the files itself; that closes with the web
-process sandbox (#453), which the cache no longer stands in the way of.
+network process gets the cache directory too. On air/OS a web process runs
+as an account that cannot enter the profile (#522); the rest of the web
+process sandbox (#453) does not depend on the cache.
 
 ## Hardened mode (#456)
 

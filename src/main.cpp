@@ -80,6 +80,11 @@
 #include <Invoker.h>
 #include <MessageRunner.h>
 #include <FindDirectory.h>
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+#include <KeyStore.h>
+#include <cerrno>
+#include <pwd.h>
+#endif
 #include <Path.h>
 #include <Roster.h>
 #include <strings.h>
@@ -155,6 +160,42 @@ static void SelectIntelGraphics(const std::filesystem::path& resources)
     // bundled copy via libEGL's rpath. Our manifest names the system library
     // by absolute path. GLVND can still try the bundled vendor if it fails.
     setenv("__EGL_VENDOR_LIBRARY_FILENAMES", (native.string() + ":" + bundled).c_str(), 0);
+}
+#endif
+
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+// summit#522: web processes run as the package's summitweb account, which
+// file modes keep out of the system key store (air/OS's keystore_server
+// makes its folder 0700 and its database 0600). The server runs on demand:
+// on the first launch after an update of air/OS, it is started here so that
+// it secures a store an older version left readable before any web process
+// starts. Listing keyrings neither unlocks one nor reads a key.
+static bool PrivateKeyStore()
+{
+    BPath path;
+    if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK || path.Append("system/keystore") != B_OK)
+        return false;
+    const std::filesystem::path directory(path.Path());
+    auto ready = [&] {
+        struct stat info;
+        return !lstat(directory.c_str(), &info) && S_ISDIR(info.st_mode)
+            && info.st_uid == geteuid() && (info.st_mode & 0777) == 0700
+            && !lstat((directory / "keystore_database").c_str(), &info) && S_ISREG(info.st_mode)
+            && info.st_uid == geteuid() && (info.st_mode & 0777) == 0600 && info.st_nlink == 1;
+    };
+    if (ready()) return true;
+    // At first boot the server's signature may not be in the MIME database
+    // yet: start the installed server by its path.
+    entry_ref server;
+    if (find_directory(B_SYSTEM_SERVERS_DIRECTORY, &path) != B_OK
+        || path.Append("keystore_server") != B_OK || get_ref_for_path(path.Path(), &server) != B_OK)
+        return false;
+    const status_t launch = be_roster->Launch(&server);
+    if (launch != B_OK && launch != B_ALREADY_RUNNING)
+        return false;
+    uint32 cookie = 0;
+    BString name;
+    return BKeyStore().GetNextKeyring(cookie, name) == B_OK && ready();
 }
 #endif
 
@@ -348,12 +389,58 @@ public:
             return;
         }
 #endif
-        std::filesystem::create_directories(fProfile, error);
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+        const bool created =
+#endif
+            std::filesystem::create_directories(fProfile, error);
         if (error) {
             StartupError("Could not open the profile folder:\n" + fProfile.string() + "\n\n" + error.message());
             return;
         }
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+        // summit#522: web processes run as the summitweb account, which may
+        // not enter the profile: everything in it is read and written by
+        // this process and the network process. A profile folder is made
+        // private (0700) when it is new, empty, the default one or a Summit
+        // profile; the mode of any other folder passed with --profile is
+        // left alone, and Summit does not start with it.
+        {
+            struct stat info;
+            std::error_code ignored;
+            const bool ours = created || fDefaultProfile || std::filesystem::is_empty(fProfile, ignored)
+                || std::filesystem::is_regular_file(fProfile / "profile.json", ignored);
+            if (stat(fProfile.c_str(), &info) || !S_ISDIR(info.st_mode) || info.st_uid != geteuid()
+                || ((info.st_mode & 0077) && (!ours || chmod(fProfile.c_str(), 0700)))) {
+                StartupError("Summit needs a private profile folder owned by the current user (mode 0700):\n" + fProfile.string());
+                return;
+            }
+        }
+        // The web processes switch to the account and check that it cannot
+        // enter this folder (WebProcessMainHaiku.cpp).
+        if (setenv("SUMMIT_REQUIRE_WEB_USER", fProfile.c_str(), 1)) {
+            StartupError("Could not request the Summit web process account.");
+            return;
+        }
+        // Mesa's shader cache for the web processes: a folder the account
+        // owns, which this process and the GPU process never read. Without
+        // one each web process compiled its shaders again (the first page
+        // came 0.2-0.3 s later in an air/OS VM). Only root makes entries in
+        // the cache folder above it.
+        if (const passwd* account = getpwnam("summitweb"); account && account->pw_uid) {
+            BPath cache;
+            struct stat info;
+            if (find_directory(B_USER_CACHE_DIRECTORY, &cache) == B_OK && cache.Append("summitweb") == B_OK
+                && (!mkdir(cache.Path(), 0700) || errno == EEXIST) && !lstat(cache.Path(), &info) && S_ISDIR(info.st_mode)
+                && (info.st_uid == account->pw_uid || !lchown(cache.Path(), account->pw_uid, account->pw_gid))
+                && !chmod(cache.Path(), 0700))
+                setenv("SUMMIT_WEB_CACHE", cache.Path(), 1);
+        }
+#endif
         if (!LockProfile()) return;
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+        if (!PrivateKeyStore())
+            std::fputs("Summit: could not check that the system key store is private (an air/OS update secures it)\n", stderr);
+#endif
 #if SUMMIT_MODERN_WEBKIT
         // Browser profiles (#157): which one this is, of which default
         // profile; it runs now, so the default one need not reopen it.
@@ -2707,6 +2794,13 @@ private:
     // its font manager. No system font installation or configuration changes.
     bool PrepareBundledFonts()
     {
+#if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
+        // The web processes' account cannot read the profile: the air/OS
+        // package installs the fonts and their configuration (which includes
+        // the system's) where every account can read them (summit#522).
+        const char* packaged = "/boot/system/data/Summit/Fonts/fonts.conf";
+        return !access(packaged, R_OK) && !setenv("FONTCONFIG_FILE", packaged, 1);
+#else
         app_info info;
         if (GetAppInfo(&info) != B_OK) return false;
         BFile executable(&info.ref, B_READ_ONLY);
@@ -2844,6 +2938,7 @@ private:
         if (!store(configPath, configuration.data(), configuration.size())) return false;
         return !setenv("SUMMIT_BASE_FONTCONFIG_FILE", base.c_str(), 1)
             && !setenv("FONTCONFIG_FILE", configPath.c_str(), 1);
+#endif
     }
     // Spell checking (#66) with the en_US dictionary Summit carries, copied
     // to the profile's Dictionaries folder, or one installed in data/hunspell:

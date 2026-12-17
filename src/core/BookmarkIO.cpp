@@ -621,6 +621,9 @@ public:
         std::error_code code;
         fDirectory = std::filesystem::temp_directory_path(code) / name;
         if (!code) std::filesystem::create_directories(fDirectory, code);
+        // Another browser's databases: only this user reads the
+        // copies (air/OS web processes run as another account, #522).
+        if (!code) std::filesystem::permissions(fDirectory, std::filesystem::perms::owner_all, code);
         if (!code) std::filesystem::copy_file(source, Path(), code);
         if (code) { error = "Could not copy " + source.filename().string() + ": " + code.message(); return false; }
         for (const char* suffix : {"-wal", "-journal"}) {
