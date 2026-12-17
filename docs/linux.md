@@ -457,6 +457,10 @@ certificate exceptions and bounce tracking protection.
 - **Copy Clean Link** (page menu on GNOME, View menu on KDE, and on links'
   context menu when the link has tracking parameters) copies the address
   without them.
+- **Copy Address** (Ctrl+Shift+C), **Copy as Markdown** (Ctrl+Shift+Alt+C)
+  and **Copy Link with Highlight** (also in the selection's context menu),
+  beside Copy Clean Link, as air/OS's (#644,
+  `docs/link-and-network-privacy.md`).
 - **When Summit quits, clear** (Preferences › Privacy): history, cookies and
   website data, cache, the downloads list. Quitting waits up to two seconds for
   the network process; what it could not finish is cleared at the next start

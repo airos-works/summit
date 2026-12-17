@@ -68,6 +68,47 @@ common click identifiers. File › Share… (Copy Link, E-mail…) shares the cl
 address too. Pages' own `navigator.share()` data is passed on as the page gave
 it.
 
+### Copy Address, Copy as Markdown, Copy Link with Highlight (#644)
+
+Three more ways to share the page, in the Edit menu on air/OS (the page menu
+on GNOME, the View menu on KDE) and in the address field's commands (#631):
+
+- **Copy Address** copies the page's address: Command+Option+C on air/OS,
+  where Command+Shift+C selects an element in the page for the developer
+  tools; Ctrl+Shift+C on Linux, where nothing else uses it.
+- **Copy as Markdown** copies `[title](address)`, the title's brackets and
+  backslashes escaped and the address's spaces, parentheses and angle
+  brackets percent-encoded: Command+Shift+Option+C on air/OS,
+  Ctrl+Shift+Alt+C on Linux.
+- **Copy Link with Highlight**, also in the selection's context menu, copies
+  a link that opens the page scrolled to the selected passage and
+  highlighted: the address with a text fragment,
+  `#:~:text=prefix-,start,end,-suffix` (any directive the address had
+  replaced, the page's own fragment kept). Safari, Chrome, Edge and Firefox
+  131 and later follow such links; other browsers open the page at its top.
+
+Both copies take the clean address (Copy Clean Link's) while Preferences ›
+Privacy › Remove tracking parameters from links is on (the default, and
+always in private windows); the highlight link always does.
+
+The highlight's terms come from `resources/text-fragment/selection-link.js`,
+run in an isolated world of Summit's own (the page's scripts cannot see or
+change it). It flattens the page's visible text as WebKit's finder searches
+it (`FragmentDirectiveRangeFinder.cpp`: hidden elements, images, media and
+form controls left out, whitespace collapsed, blocks apart), widens the
+selection to whole words, and makes the directive: the selected words
+themselves when they are ten or fewer in one block, otherwise the first and
+last three words as start and end. It runs the finder's algorithm on the
+flattened text (case-folded, quote marks folded, whole words) and, until the
+first match is the selection, adds the smallest thing that is enough: a word
+after, a word before (never across a block's edge, up to five), a longer end
+or start (up to ten words). A passage nothing tells apart gets no link and a
+message instead. The engine's own generator (`FragmentDirectiveGenerator`)
+is exposed only to Apple's WebKit API. Text in shadow roots and frames is not
+looked at, so a passage there gets no link. Tests:
+`tools/test-text-fragment.mjs` (the ctest `summit_text_fragment`, where
+Node.js is installed) and `tests/PageLinksTests.cpp`.
+
 ### Preferences › History and Data › Forgetting (#328)
 
 - **When Summit quits, clear:** History and form values, Cache, Cookies and

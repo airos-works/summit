@@ -1055,6 +1055,14 @@ public:
     // Bookmark Link (the page menu, as air/OS's): the link, titled with its
     // text, in Other Bookmarks. The message to show.
     std::string bookmarkLink(const std::string& url, const std::string& title);
+    // Copy Address, Copy as Markdown and Copy Link with Highlight (#644, as
+    // air/OS's): the address to share, clean when links lose their tracking
+    // parameters (always in private windows) or when clean is set; and a
+    // link to the selection's passage (resources/text-fragment, in an
+    // isolated world), given to done with what to tell the user, or an
+    // empty link and why not.
+    std::string sharingAddress(const Tab&, bool clean) const;
+    void copyLinkWithHighlight(Tab&, std::function<void(const std::string& link, const std::string& message)> done);
     // Speech › Start Speaking / Stop Speaking and the selection's Speak, as
     // air/OS's: the page's speechSynthesis (the engine's eSpeak NG voices),
     // from an isolated world the page's scripts cannot see, speaks the

@@ -120,6 +120,8 @@ resource(1401, "request-otr") #'RAWT' import "request-otr/request-otr.json";
 
 // !bangs, Kagi's list (#624; resources/bangs/README.md, tools/bangs.py).
 resource(1501, "bangs") #'RAWT' import "bangs/bangs.tsv";
+// Copy Link with Highlight (#644): the selection's text fragment.
+resource(1502, "text-fragment") #'RAWT' import "text-fragment/selection-link.js";
 
 // HSTS preload list (#407; resources/hsts/README.md, tools/hsts-preload.py).
 resource(1301, "hsts-preload") #'RAWT' import "hsts/preload.bin";

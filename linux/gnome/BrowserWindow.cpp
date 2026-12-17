@@ -10,6 +10,7 @@
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
+#include "core/PageLinks.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
 #include "core/Tor.h"
@@ -259,7 +260,8 @@ GtkWidget* ShortcutsWindow()
             { "Reader View", "win.reader" }, { "Save Page", "win.save-page" }, { "Print", "win.print" }, { "Save as PDF", "win.save-pdf" },
             { "View Page Source", "win.view-source" }, { "Web Inspector", "win.inspector" },
             { "Responsive Design Mode", "win.responsive-design" },
-            { "Copy Clean Link", "win.copy-clean-link" }, { "Caret Browsing", "win.aid-caret-browsing" } } },
+            { "Copy Clean Link", "win.copy-clean-link" }, { "Copy Address", "win.copy-address" },
+            { "Copy as Markdown", "win.copy-markdown" }, { "Caret Browsing", "win.aid-caret-browsing" } } },
         { "Bookmarks, History and More", {
             { "Bookmark This Page", "win.bookmark" }, { "Show Bookmarks", "win.show-bookmarks" },
             { "Show History", "win.history" }, { "Add to Reading List", "win.add-reading-list" }, { "Feeds", "win.feeds" },
@@ -727,6 +729,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "Save as PDF…", "win.save-pdf");
     g_menu_append(section, "Save Page As…", "win.save-page");
     g_menu_append(section, "Copy Clean Link", "win.copy-clean-link");
+    g_menu_append(section, "Copy Address", "win.copy-address");
+    g_menu_append(section, "Copy as Markdown", "win.copy-markdown");
+    g_menu_append(section, "Copy Link with Highlight", "win.copy-highlight-link");
     g_menu_append(section, "Hardened Mode for This Site", "win.hardened");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
@@ -2210,6 +2215,36 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
                 gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), browser().protections().cleanForSharing(tab->url()).c_str());
         } },
+        // Copy Address, Copy as Markdown and Copy Link with Highlight (#644).
+        { "copy-address", [](BrowserWindow* self, GVariant*) {
+            const auto address = self->selectedTab() ? browser().sharingAddress(*self->selectedTab(), false) : std::string();
+            if (address.empty())
+                return;
+            gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), address.c_str());
+            self->toast("Copied the page’s address");
+        } },
+        { "copy-markdown", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            const auto address = tab ? browser().sharingAddress(*tab, false) : std::string();
+            if (address.empty())
+                return;
+            gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), summit::MarkdownLink(tab->title(), address).c_str());
+            self->toast("Copied the page as a Markdown link");
+        } },
+        { "copy-highlight-link", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            if (!tab)
+                return;
+            browser().copyLinkWithHighlight(*tab, [id = self->fModel->id()](const std::string& link, const std::string& message) {
+                // The window may have closed meanwhile.
+                auto* self = BrowserWindow::fromWindowId(id);
+                if (!self)
+                    return;
+                if (!link.empty())
+                    gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), link.c_str());
+                self->toast(message);
+            });
+        } },
         { "save-page", [](BrowserWindow* self, GVariant*) { browser().savePageIn(*self->fModel); } },
         { "downloads", [](BrowserWindow* self, GVariant*) { self->showDownloads(); } },
         // As air/OS's File menu.
@@ -3574,7 +3609,8 @@ std::string BrowserWindow::commandAction(std::string_view id) const
         {"show-bookmarks", "win.show-bookmarks"}, {"show-history", "win.history"}, {"clear-history", "app.clear-data"},
         {"downloads", "win.downloads"}, {"extensions", "win.extensions"}, {"add-reading-list", "win.add-reading-list"},
         {"show-reading-list", "win.reading-list"}, {"feeds", "win.feeds"}, {"privacy-report", "win.privacy-report"},
-        {"copy-clean-link", "win.copy-clean-link"}, {"start-speaking", "win.start-speaking"}, {"share", "win.share"},
+        {"copy-clean-link", "win.copy-clean-link"}, {"copy-address", "win.copy-address"}, {"copy-markdown", "win.copy-markdown"},
+        {"copy-highlight-link", "win.copy-highlight-link"}, {"start-speaking", "win.start-speaking"}, {"share", "win.share"},
         {"install-app", "win.install-app"}, {"vertical-tabs", "win.vertical-tabs"}, {"bookmarks-bar", "win.bookmarks-bar"},
         {"lock-private-windows", "win.lock-private-windows"}, {"preferences", "app.preferences"},
     };
@@ -4886,6 +4922,9 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         // On this computer, in the Translate window (#334), as air/OS's.
         AppendItem(part, "Translate Selection", "win.translate-selection", info.selectedText);
         g_menu_append(part, "Speak", "win.start-speaking");
+        // A link that opens the page at this passage (#644).
+        if (info.tab->url().starts_with("https://") || info.tab->url().starts_with("http://"))
+            g_menu_append(part, "Copy Link with Highlight", "win.copy-highlight-link");
     }
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
         auto* part = section();

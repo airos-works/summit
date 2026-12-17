@@ -11,6 +11,7 @@
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
+#include "core/PageLinks.h"
 #include "core/ContentBlockerService.h"
 #include "core/LoadError.h"
 #include "core/PrivacyTest.h"
@@ -4238,6 +4239,65 @@ void Browser::saveLinkAs(Tab& tab, const std::string& url)
                 return;
             }
     });
+}
+
+std::string Browser::sharingAddress(const Tab& tab, bool clean) const
+{
+    const auto& url = tab.url();
+    if (!url.starts_with("https://") && !url.starts_with("http://"))
+        return url.starts_with("file:") ? url : std::string();
+    return clean || tab.isPrivate() || fProfile.removeTrackingParameters ? fProtections->cleanForSharing(url) : url;
+}
+
+void Browser::copyLinkWithHighlight(Tab& tab, std::function<void(const std::string&, const std::string&)> done)
+{
+    static const std::string source(BuiltInResource("text-fragment/selection-link.js"));
+    const auto& url = tab.url();
+    if (!tab.view() || (!url.starts_with("https://") && !url.starts_with("http://")) || tab.readerActive()) {
+        done({}, "Copy Link with Highlight works on a web page’s own text.");
+        return;
+    }
+    struct Context {
+        Browser* browser;
+        uint64_t tab;
+        std::string url;
+        std::function<void(const std::string&, const std::string&)> done;
+    };
+    auto* context = new Context { this, tab.id(), url, std::move(done) };
+    webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), "summit-text-fragment", nullptr, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Context> context(static_cast<Context*>(data));
+            g_autoptr(GError) error = nullptr;
+            g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, &error);
+            std::string json;
+            if (value && jsc_value_is_string(value)) {
+                g_autofree char* string = jsc_value_to_string(value);
+                json = string ? string : "";
+            }
+            // The tab, still on the page whose selection was asked about.
+            Tab* tab = nullptr;
+            for (const auto& window : context->browser->windows())
+                if (Tab* found = window->find(context->tab)) tab = found;
+            if (!tab || tab->url() != context->url)
+                return;
+            const auto answer = nlohmann::json::parse(json, nullptr, false);
+            const std::string directive = answer.is_object() ? answer.value("directive", std::string()) : std::string();
+            const auto link = directive.empty() ? std::nullopt
+                : summit::WithTextDirective(context->browser->sharingAddress(*tab, true), directive);
+            if (!link) {
+                const std::string why = answer.is_object() ? answer.value("error", std::string()) : std::string();
+                context->done({}, why.empty() ? "Summit could not make a link to this selection." : why);
+                return;
+            }
+            std::string text = answer.value("text", std::string());
+            if (text.size() > 60) {
+                size_t cut = text.rfind(' ', 57);
+                if (cut == std::string::npos || cut < 20)
+                    for (cut = 57; cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80; --cut) {}
+                text = text.substr(0, cut) + "…";
+            }
+            context->done(*link, "Copied a link to “" + text + "”");
+        }, context);
 }
 
 void Browser::speak(Tab& tab, bool start)

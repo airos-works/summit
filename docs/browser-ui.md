@@ -111,6 +111,10 @@ working like Firefox's address bar:
   Summit. See `docs/bangs.md` (#624), which also describes the private
   windows' search engine.
 - Type what you want to do: **commands in the address field** below.
+- **Edit › Copy Address**, **Copy as Markdown** and **Copy Link with
+  Highlight** (also in the selection's context menu) copy the page's clean
+  address, a Markdown link, or a link that opens the page at the selected
+  passage. See `docs/link-and-network-privacy.md` (#644).
 - Choose **Paste and Go** from the address field menu. On Android, long
   press the address. An explicit HTTP or HTTPS link opens in the current
   tab. Ordinary words stay in the field until you submit them.

@@ -283,6 +283,8 @@ private:
     void activateAddress();
     // The command palette (#631): the action that runs a registry id (a
     // menu's, found by its text), and running it.
+    // Copy Link with Highlight (#644): the selection's link, to the clipboard.
+    void copyLinkWithHighlight();
     QAction* commandAction(std::string_view id) const;
     void runCommand(const std::string& id, const std::string& typed);
     void find(bool forward, bool again);

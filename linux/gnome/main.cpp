@@ -326,6 +326,9 @@ void Startup(GApplication* application, gpointer)
         // As air/OS's and Firefox's.
         { "win.aid-caret-browsing", { "F7" } },
         { "win.copy-clean-link", { "<Control><Shift>l" } },
+        // Zen's keys (#644); nothing else here has Ctrl+Shift+C.
+        { "win.copy-address", { "<Control><Shift>c" } },
+        { "win.copy-markdown", { "<Control><Shift><Alt>c" } },
         { "win.open-file", { "<Control>o" } },
         { "win.home", { "<Alt>Home" } },
         { "win.bookmarks-bar", { "<Control><Shift>b" } },

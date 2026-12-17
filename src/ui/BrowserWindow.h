@@ -883,6 +883,13 @@ private:
     bool RunCommand(const std::string& id, const std::string& typed);
     BMenuItem* CommandMenuItem(std::string_view id) const;
     std::string CommandShortcut(std::string_view id) const;
+    // Edit › Copy Address, Copy as Markdown and Copy Link with Highlight
+    // (#644, BrowserWindowCopyLinks.cpp): the address to share (clean when
+    // links lose their tracking parameters, or when clean is set).
+    std::string SharingAddress(const Tab& tab, bool clean) const;
+    void CopyPageLink(uint32 what);
+    void CopyLinkWithHighlight();
+    bool HighlightLinkResult(const BMessage& message);
 #if SUMMIT_MODERN_WEBKIT
     std::vector<int64> RecentTabIDs();
     bool CycleTabKey(const BMessage&);

@@ -9,6 +9,7 @@
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
+#include "core/PageLinks.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
@@ -1589,6 +1590,24 @@ void BrowserWindow::buildMenus()
         if (auto* tab = selectedTab(); tab && !tab->url().empty())
             QGuiApplication::clipboard()->setText(qt(browser().protections().cleanForSharing(tab->url())));
     }, "edit-copy");
+    // Copy Address, Copy as Markdown (Zen's keys; nothing else here has
+    // Ctrl+Shift+C) and Copy Link with Highlight (#644).
+    add(view, QStringLiteral("Copy &Address"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C) }, [this] {
+        const auto address = selectedTab() ? browser().sharingAddress(*selectedTab(), false) : std::string();
+        if (address.empty())
+            return;
+        QGuiApplication::clipboard()->setText(qt(address));
+        statusBar()->showMessage(QStringLiteral("Copied the page’s address"), 4000);
+    }, "edit-copy");
+    add(view, QStringLiteral("Copy as &Markdown"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::ALT | Qt::Key_C) }, [this] {
+        auto* tab = selectedTab();
+        const auto address = tab ? browser().sharingAddress(*tab, false) : std::string();
+        if (address.empty())
+            return;
+        QGuiApplication::clipboard()->setText(qt(summit::MarkdownLink(tab->title(), address)));
+        statusBar()->showMessage(QStringLiteral("Copied the page as a Markdown link"), 4000);
+    }, "edit-copy");
+    add(view, QStringLiteral("Copy Link with &Highlight"), {}, [this] { copyLinkWithHighlight(); }, "edit-copy");
     // Hardened mode for the selected page's site (#456), checked as the
     // profile says (updateToolbar).
     m_hardened = add(view, QStringLiteral("&Hardened Mode for This Site"), {}, [this](bool on) {
@@ -2970,6 +2989,21 @@ void BrowserWindow::activateAddress()
         pageWidget(*tab)->setFocus();
 }
 
+void BrowserWindow::copyLinkWithHighlight()
+{
+    auto* tab = selectedTab();
+    if (!tab)
+        return;
+    browser().copyLinkWithHighlight(*tab, [window = QPointer<BrowserWindow>(this)](const std::string& link, const std::string& message) {
+        // The window may have closed meanwhile.
+        if (!window)
+            return;
+        if (!link.empty())
+            QGuiApplication::clipboard()->setText(qt(link));
+        window->statusBar()->showMessage(qt(message), 5000);
+    });
+}
+
 QAction* BrowserWindow::commandAction(std::string_view id) const
 {
     // The registry's ids (core/Commands.h) and the texts of the menu items
@@ -2984,7 +3018,8 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"actual-size", "Actual Size"}, {"show-bookmarks", "Show All Bookmarks"}, {"show-history", "Show History"},
         {"clear-history", "Clear History and Website Data"}, {"downloads", "Downloads"}, {"extensions", "Extensions"},
         {"add-reading-list", "Add to Reading List"}, {"show-reading-list", "Show Reading List"}, {"feeds", "Show Feeds"},
-        {"privacy-report", "Privacy Report"}, {"copy-clean-link", "Copy Clean Link"}, {"start-speaking", "Start Speaking"},
+        {"privacy-report", "Privacy Report"}, {"copy-clean-link", "Copy Clean Link"},
+        {"copy-address", "Copy Address"}, {"copy-markdown", "Copy as Markdown"}, {"copy-highlight-link", "Copy Link with Highlight"}, {"start-speaking", "Start Speaking"},
         {"share", "Share"}, {"install-app", "Install as App"}, {"vertical-tabs", "Vertical Tabs"},
         {"bookmarks-bar", "Bookmarks Bar"}, {"lock-private-windows", "Lock Private Windows"}, {"preferences", "Configure Summit"},
     };
@@ -4433,6 +4468,9 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             if (auto* tab = selectedTab())
                 browser().speak(*tab, true);
         });
+        // A link that opens the page at this passage (#644).
+        if (info.tab && (info.tab->url().starts_with("https://") || info.tab->url().starts_with("http://")))
+            menu->addAction(QStringLiteral("Copy Link with Highlight"), this, [this] { copyLinkWithHighlight(); });
         menu->addSeparator();
     }
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {

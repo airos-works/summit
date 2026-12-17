@@ -102,6 +102,11 @@ constexpr uint32 kOpenSites = 'opst';
 constexpr uint32 kPagesReleased = 'pgrl';
 // Edit › Copy Clean Link and the address field's (#324); the tab menu's Forget This Site… ("id").
 constexpr uint32 kCopyCleanLink = 'cpcl';
+// Edit › Copy Address, Copy as Markdown and Copy Link with Highlight (#644,
+// BrowserWindowCopyLinks.cpp).
+constexpr uint32 kCopyAddress = 'cpad';
+constexpr uint32 kCopyMarkdown = 'cpmd';
+constexpr uint32 kCopyLinkWithHighlight = 'cplh';
 constexpr uint32 kPasteAndGo = 'pGo!';
 constexpr uint32 kBackToPin = 'bpIn';
 constexpr uint32 kUpdatePin = 'upIn';

@@ -43,7 +43,8 @@ constexpr Binding kBindings[] = {
     {"show-bookmarks", kShowBookmarks}, {"show-history", kShowHistory}, {"clear-history", kClearHistory},
     {"downloads", kToggleDownloadsPanel}, {"extensions", kShowExtensions}, {"add-reading-list", kAddToReadingList},
     {"show-reading-list", kShowReadingList}, {"feeds", kShowFeeds}, {"privacy-report", kShowPrivacyReport},
-    {"copy-clean-link", kCopyCleanLink}, {"start-speaking", kStartSpeaking}, {"share", kSharePage},
+    {"copy-clean-link", kCopyCleanLink}, {"copy-address", kCopyAddress}, {"copy-markdown", kCopyMarkdown},
+    {"copy-highlight-link", kCopyLinkWithHighlight}, {"start-speaking", kStartSpeaking}, {"share", kSharePage},
     {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"bookmarks-bar", kToggleBookmarksBar},
     {"lock-private-windows", kLockPrivateWindows}, {"preferences", kShowPreferences},
 };

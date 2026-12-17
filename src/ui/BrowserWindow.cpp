@@ -1458,6 +1458,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #if SUMMIT_MODERN_WEBKIT
     // The page's address without its tracking parameters (#324).
     AddItem(edit, "Copy Clean Link", kCopyCleanLink, 'L', B_SHIFT_KEY);
+    // Copy Address and Copy as Markdown (#644): Command+Shift+C selects an
+    // element in the page here (View menu), so Option joins in.
+    AddItem(edit, "Copy Address", kCopyAddress, 'C', B_OPTION_KEY);
+    AddItem(edit, "Copy as Markdown", kCopyMarkdown, 'C', B_OPTION_KEY | B_SHIFT_KEY);
+    AddItem(edit, "Copy Link with Highlight", kCopyLinkWithHighlight);
 #endif
     AddItem(edit, "Paste", B_PASTE, 'V');
     AddItem(edit, "Select All", B_SELECT_ALL, 'A');
@@ -7566,6 +7571,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }
             if (TranslationResult(*message)) break;
             if (FeedProbeResult(*message)) break;
+#if SUMMIT_MODERN_WEBKIT
+            if (HighlightLinkResult(*message)) break;
+#endif
             if (ElementPickerResult(*message)) break;
             if (message->GetUInt64("identifier", 0) == kWebAppQuery) {
                 InstallWebAppResult(*message);
@@ -8717,6 +8725,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 CopyToClipboard(LinkPrivacyService::Shared().CleanForSharing(tab->url));
             break;
         }
+        case kCopyAddress: case kCopyMarkdown: CopyPageLink(message->what); break;
+        case kCopyLinkWithHighlight: CopyLinkWithHighlight(); break;
         case kForgetSiteFromTab: {
             const Tab* tab = FindTabByID(message->GetInt64("id", 0));
             if (tab) AskToForgetSite(ShieldSite(*tab));
@@ -9093,6 +9103,9 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
     } else if (!selection.empty()) {
         separate();
         menu->AddItem(new BMenuItem("Copy", copy(selection)));
+        // A link that opens the page at this passage (#644).
+        if (tab->url.starts_with("https://") || tab->url.starts_with("http://"))
+            menu->AddItem(new BMenuItem("Copy Link with Highlight", new BMessage(kCopyLinkWithHighlight)));
     }
 #if SUMMIT_MODERN_WEBKIT
     if (!selection.empty()) menu->AddItem(new BMenuItem("Speak", new BMessage(kStartSpeaking)));
