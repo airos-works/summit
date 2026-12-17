@@ -496,10 +496,10 @@ public final class WebKitWebView {
 
         /**
          * Answers a search with the number of matches in the page, 0 if none was found, or -1 if there are more than
-         * the search could count. WebKit answers each search once, in the order they were asked for, also when the web
-         * process ends meanwhile.
+         * the search could count, and the selected match's position among them from 0, or -1 if it is not known.
+         * WebKit answers each search once, in the order they were asked for, also when the web process ends meanwhile.
          */
-        void onFindResult(int matchCount);
+        void onFindResult(int matchCount, int matchIndex);
         /**
          * The page asks for permission to use {@code resources}, a set of {@code PERMISSION_*} flags, for the origin of
          * its main document. It waits until it is answered once with {@link #permissionRequestAnswer}.
@@ -844,10 +844,10 @@ public final class WebKitWebView {
     }
 
     @Keep
-    private void onFindResult(int matchCount) {
+    private void onFindResult(int matchCount, int matchIndex) {
         Listener currentListener = listener;
         if (currentListener != null)
-            MainLooperDispatcher.post(() -> currentListener.onFindResult(matchCount));
+            MainLooperDispatcher.post(() -> currentListener.onFindResult(matchCount, matchIndex));
     }
 
     @Keep

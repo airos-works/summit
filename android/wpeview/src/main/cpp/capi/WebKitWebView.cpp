@@ -100,6 +100,8 @@ extern "C" __attribute__((weak)) void webkit_summit_web_view_set_scroll_handler(
 // How much of the view's bottom the browser's toolbars cover, in logical pixels (the view keeps its full height while
 // they slide). Weak, as above.
 extern "C" __attribute__((weak)) void webkit_summit_web_view_set_obscured_bottom(WebKitWebView*, double);
+// The selected match of the last found-text (Summit's engine; -1 if not known).
+extern "C" __attribute__((weak)) gint webkit_summit_find_controller_get_match_index(WebKitFindController*);
 
 static GQuark webViewBridgeQuark()
 {
@@ -407,7 +409,7 @@ public:
         , m_onAuthenticationCancelled(getMethod<void(jlong)>("onAuthenticationCancelled"))
         , m_onIsPlayingAudioChanged(getMethod<void(jboolean)>("onIsPlayingAudioChanged"))
         , m_onIsWebProcessResponsiveChanged(getMethod<void(jboolean)>("onIsWebProcessResponsiveChanged"))
-        , m_onFindResult(getMethod<void(jint)>("onFindResult"))
+        , m_onFindResult(getMethod<void(jint, jint)>("onFindResult"))
         , m_onPermissionRequest(getMethod<void(jlong, jint, jstring)>("onPermissionRequest"))
         , m_onPermissionRequestCancelled(getMethod<void(jlong)>("onPermissionRequestCancelled"))
         , m_onQueryPermissionState(getMethod<jboolean(jlong, jint, jstring)>("onQueryPermissionState"))
@@ -509,7 +511,7 @@ public:
     const JNI::Method<void(jlong)> m_onAuthenticationCancelled;
     const JNI::Method<void(jboolean)> m_onIsPlayingAudioChanged;
     const JNI::Method<void(jboolean)> m_onIsWebProcessResponsiveChanged;
-    const JNI::Method<void(jint)> m_onFindResult;
+    const JNI::Method<void(jint, jint)> m_onFindResult;
     const JNI::Method<void(jlong, jint, jstring)> m_onPermissionRequest;
     const JNI::Method<void(jlong)> m_onPermissionRequestCancelled;
     const JNI::Method<jboolean(jlong, jint, jstring)> m_onQueryPermissionState;
@@ -566,7 +568,7 @@ private:
     static void reportIsWebProcessResponsive(WebKitWebViewBridge* bridge, bool isResponsive);
     static void onFoundText(WebKitFindController*, guint matchCount, WebKitWebViewBridge* bridge);
     static void onFailedToFindText(WebKitFindController*, WebKitWebViewBridge* bridge);
-    static void reportFindResult(WebKitWebViewBridge* bridge, jint matchCount);
+    static void reportFindResult(WebKitWebViewBridge* bridge, jint matchCount, jint matchIndex);
     static gboolean onPermissionRequest(
         WebKitWebView* webView, WebKitPermissionRequest* request, WebKitWebViewBridge* bridge);
     static gboolean onQueryPermissionState(
@@ -1106,23 +1108,24 @@ void JNIWebKitWebViewCache::reportIsWebProcessResponsive(WebKitWebViewBridge* br
 
 // WebKit answers each search once, in the order they were asked for, as a page without site isolation sends them all to
 // its one web process, also when that ends meanwhile, as its replies then come with nothing found. An answer says how
-// many matches the page has, but not which one is the current match. A search that found more matches than it was
-// allowed to count reports G_MAXUINT.
-void JNIWebKitWebViewCache::onFoundText(WebKitFindController*, guint matchCount, WebKitWebViewBridge* bridge)
+// many matches the page has and, with Summit's engine, which one is selected. A search that found more matches than it
+// was allowed to count reports G_MAXUINT.
+void JNIWebKitWebViewCache::onFoundText(WebKitFindController* controller, guint matchCount, WebKitWebViewBridge* bridge)
 {
-    reportFindResult(
-        bridge, matchCount > static_cast<guint>(std::numeric_limits<jint>::max()) ? -1 : static_cast<jint>(matchCount));
+    jint index = webkit_summit_find_controller_get_match_index ? webkit_summit_find_controller_get_match_index(controller) : -1;
+    reportFindResult(bridge,
+        matchCount > static_cast<guint>(std::numeric_limits<jint>::max()) ? -1 : static_cast<jint>(matchCount), index);
 }
 
 // No match, or the page could not be searched. WebKit then takes the highlights of the matches away.
 void JNIWebKitWebViewCache::onFailedToFindText(WebKitFindController*, WebKitWebViewBridge* bridge)
 {
-    reportFindResult(bridge, 0);
+    reportFindResult(bridge, 0, -1);
 }
 
-void JNIWebKitWebViewCache::reportFindResult(WebKitWebViewBridge* bridge, jint matchCount)
+void JNIWebKitWebViewCache::reportFindResult(WebKitWebViewBridge* bridge, jint matchCount, jint matchIndex)
 {
-    if (!getJNIWebKitWebViewCache().m_onFindResult.invoke(bridge->m_javaRef.get(), matchCount))
+    if (!getJNIWebKitWebViewCache().m_onFindResult.invoke(bridge->m_javaRef.get(), matchCount, matchIndex))
         Logging::logError("cannot deliver WebKitWebView onFindResult callback");
 }
 

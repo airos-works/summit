@@ -95,8 +95,8 @@ public final class WebPage {
          * {@link #MAX_FIND_MATCHES}.
          *
          * @param activeMatchOrdinal the position of the selected match among the matches, from 0, or -1 if there is no
-         *     match, the selected one is past those that are counted, or its position is not known. It is -1 for now:
-         *     WebKit reports only the number of matches.
+         *     match, the selected one is past those that are counted, or its position is not known (an engine without
+         *     webkit_summit_find_controller_get_match_index).
          * @param numberOfMatches the number of matches, or 0 if the page has none, or could not be searched, as while
          *     its web process is gone. Nothing is selected or highlighted then.
          * @param hasMoreMatches whether the page has more matches than {@link #MAX_FIND_MATCHES}, which are not counted
@@ -949,7 +949,7 @@ public final class WebPage {
     }
 
     // Package-private: called from the PageListener inner class (avoids a synthetic accessor).
-    void onFindResult(int matchCount) {
+    void onFindResult(int matchCount, int matchIndex) {
         if (findAnswersPending > 0)
             findAnswersPending--;
         if (findAnswersToDrop > 0) {
@@ -960,8 +960,8 @@ public final class WebPage {
         if (listener == null || destroyed)
             return;
         boolean hasMoreMatches = matchCount < 0;
-        // The GLib API of WebKit gives only the number of matches, not which one is selected.
-        listener.onFindResultReceived(-1, hasMoreMatches ? MAX_FIND_MATCHES : matchCount, hasMoreMatches);
+        int ordinal = !hasMoreMatches && matchIndex >= 0 && matchIndex < matchCount ? matchIndex : -1;
+        listener.onFindResultReceived(ordinal, hasMoreMatches ? MAX_FIND_MATCHES : matchCount, hasMoreMatches);
     }
 
     /** Cancels the JavaScript dialogs that are not answered yet. */
@@ -1332,8 +1332,8 @@ public final class WebPage {
         }
 
         @Override
-        public void onFindResult(int matchCount) {
-            WebPage.this.onFindResult(matchCount);
+        public void onFindResult(int matchCount, int matchIndex) {
+            WebPage.this.onFindResult(matchCount, matchIndex);
         }
 
         @Override

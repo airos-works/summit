@@ -1572,10 +1572,14 @@ class Browser private constructor(private val appContext: Context) {
     private set
   var findMore by mutableStateOf(false)
     private set
+  /** The selected match's position among [findMatches], from 0, or -1 if not known. */
+  var findIndex by mutableStateOf(-1)
+    private set
 
   fun startFind() {
     findMatches = 0
     findMore = false
+    findIndex = -1
   }
 
   fun find(text: String) {
@@ -1583,11 +1587,13 @@ class Browser private constructor(private val appContext: Context) {
     if (text.isEmpty()) {
       page.clearMatches()
       findMatches = 0
+      findIndex = -1
       return
     }
-    page.findAllAsync(text, 0) { _, count, more ->
+    page.findAllAsync(text, 0) { index, count, more ->
       findMatches = count
       findMore = more
+      findIndex = index
     }
   }
 

@@ -1181,6 +1181,7 @@ private fun FindBar(browser: Browser) {
         when {
           text.isEmpty() -> ""
           matches == 0 -> "No matches"
+          browser.findIndex >= 0 -> "${browser.findIndex + 1} of $matches${if (browser.findMore) "+" else ""}"
           browser.findMore -> "$matches+ matches"
           matches == 1 -> "1 match"
           else -> "$matches matches"
