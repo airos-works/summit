@@ -8,6 +8,7 @@
 #include "Feeds.h"
 #include "McpTools.h"
 #include "Profiler.h"
+#include "TaskManager.h"
 #include "UpdateCheck.h"
 #include "core/Bookmarks.h"
 #include "core/FeedPages.h"
@@ -20,6 +21,7 @@
 #include <csignal>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <sys/prctl.h>
 #include <sys/types.h>
@@ -826,6 +828,34 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
                     report["role"] = Role(stat);
             return ToolResult::Data(report);
         }, false });
+
+    server.Add({ "task_manager",
+        "The Task Manager's rows (#640, the menu's Task Manager, Shift+Esc): each of Summit's processes with the tabs "
+        "(\"WINDOW.TAB\") and other pages (extensions' background pages, workers) it serves, its CPU over sample_ms as "
+        "a percentage of one core, and its resident memory; unloaded tabs last. Whether Energy Saver saves now.",
+        Schema().Integer("sample_ms", "Measuring time (100-10000, default 1000)"),
+        [b](const Json& arguments) {
+            const int sample = int(mcp::IntegerArgument(arguments, "sample_ms", 1000, 100, 10000));
+            // Shared with the main loop's steps: a step that runs after a
+            // timeout writes into these, never into a gone stack frame.
+            struct Snapshots {
+                taskmanager::Snapshot before, after;
+                bool saving = false;
+            };
+            auto taken = std::make_shared<Snapshots>();
+            Sync([b, taken] {
+                taken->before = taskmanager::Take(*b);
+                return Json();
+            });
+            std::this_thread::sleep_for(std::chrono::milliseconds(sample));
+            const Json rows = Sync([b, taken] {
+                taken->after = taskmanager::Take(*b);
+                taken->saving = b->energySaving();
+                return summit::energy::TaskRowsJSON(taskmanager::Rows(taken->before, taken->after));
+            });
+            return ToolResult::Data({ { "sampleMs", (taken->after.at - taken->before.at) / 1000 },
+                { "energySaverSaving", taken->saving }, { "rows", rows } });
+        } });
 
     server.Add({ "media",
         "The engine's media players: for a tab's web process (or every web process), each media element with its player "

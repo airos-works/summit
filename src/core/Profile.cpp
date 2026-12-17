@@ -1,4 +1,5 @@
 #include "Profile.h"
+#include "EnergySaver.h"
 #include "Bangs.h"
 #include "TimeCompat.h"
 #include "HistoryVisits.h"
@@ -571,6 +572,21 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.translation = TranslationFromJSON(*translation);
         if (auto since = j.find("sinceLastVisit"); since != j.end() && since->is_object())
             profile.sinceLastVisit = SinceLastVisitFromJSON(*since);
+        if (auto energy = j.find("energySaver"); energy != j.end() && energy->is_object()) {
+            if (auto mode = energy->find("mode"); mode != energy->end() && mode->is_string())
+                profile.energySaver = energy::ModeName(energy::ParseMode(mode->get<std::string>()));
+            if (auto minutes = energy->find("unloadAfterMinutes"); minutes != energy->end() && minutes->is_number_integer())
+                profile.unloadUnusedMinutes = std::clamp(minutes->get<int>(), 0, 7 * 24 * 60);
+            if (auto sites = energy->find("keepAwake"); sites != energy->end() && sites->is_array())
+                for (const auto& site : *sites) {
+                    if (!site.is_string() || profile.keepAwakeSites.size() >= 500) continue;
+                    auto host = energy::NormalizeSite(site.get<std::string>());
+                    if (!host.empty() && std::find(profile.keepAwakeSites.begin(), profile.keepAwakeSites.end(), host) == profile.keepAwakeSites.end())
+                        profile.keepAwakeSites.push_back(std::move(host));
+                }
+            if (auto warnings = energy->find("busyTabWarnings"); warnings != energy->end() && warnings->is_boolean())
+                profile.busyTabWarnings = warnings->get<bool>();
+        }
         if (auto fonts = j.find("webFonts"); fonts != j.end() && fonts->is_string()
             && (*fonts == "allow" || *fonts == "third-party"))
             profile.webFonts = *fonts;
@@ -1627,6 +1643,7 @@ std::string Profile::Serialize() const
                 return list;
             }()},
             {"compactMode", compactMode},
+            {"energySaver", {{"mode", energySaver}, {"unloadAfterMinutes", unloadUnusedMinutes}, {"keepAwake", keepAwakeSites}, {"busyTabWarnings", busyTabWarnings}}},
             {"translation", TranslationToJSON(translation)}, {"sinceLastVisit", SinceLastVisitToJSON(sinceLastVisit)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"shiftContextMenu", shiftContextMenu}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
@@ -2063,6 +2080,8 @@ bool Profile::ForgetSite(const std::string& site)
     changed |= std::erase_if(siteZoom, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
     changed |= std::erase_if(passwordNever, ofSite) > 0;
     changed |= std::erase_if(translation.neverSites, ofSite) > 0;
+    // Energy Saver's keep-awake list (#626).
+    changed |= std::erase_if(keepAwakeSites, ofSite) > 0;
     changed |= std::erase_if(protocolHandlers, [&](const auto& entry) {
         return entry.second.kind == "web" && (ofSite(entry.second.origin) || ofSite(entry.second.target));
     }) > 0;

@@ -146,6 +146,12 @@ std::vector<McpWindowEntry> McpWindows()
     return windows;
 }
 
+std::vector<McpWindowEntry> McpAllWindows()
+{
+    std::lock_guard lock(sWindowsLock);
+    return sWindows;
+}
+
 bool McpPrivateWindowsAllowed()
 {
     return sPrivateWindows;

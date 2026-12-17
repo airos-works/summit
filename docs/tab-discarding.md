@@ -102,8 +102,13 @@ and `NextCleanUpTime` pick them and the next due time, and
 `DueTabs`/`NextDueTime` take another rule (unloading after a time in the
 background, #626, can use them).
 
-Not done yet: unloading after a long time in the background regardless of
-memory.
+**By itself while Energy Saver saves** (#626, [energy-saver.md](energy-saver.md)):
+on battery (or always, as chosen) a background tab not used for the chosen
+time (30 minutes by default) is unloaded, one every 10 s, unless it plays
+sound, captures, shows the answer to a sent form, has a form with changes
+not sent, is downloading, or its site is on the keep-awake list. **From the
+busy-tab notice and the Task Manager** (#640,
+[task-manager.md](task-manager.md)).
 
 ## Fixture
 

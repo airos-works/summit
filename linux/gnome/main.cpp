@@ -341,6 +341,8 @@ void Startup(GApplication* application, gpointer)
         { "win.collapse-tabs", { "<Control><Alt>b" } },
         { "win.close-window", { "<Control><Shift>w" } },
         { "win.stop", { "Escape" } },
+        // As Chrome's and air/OS's (#640).
+        { "win.task-manager", { "<Shift>Escape" } },
     };
     for (const auto& accel : accels)
         gtk_application_set_accels_for_action(GTK_APPLICATION(application), accel.action, accel.keys);
@@ -768,6 +770,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(accessibility));
     summit::gnome::AddTranslationGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddSinceLastVisitGroup(ADW_PREFERENCES_PAGE(general));
+    summit::gnome::AddEnergyGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddProfilesGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddWebAppsGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddDeveloperPreferences(ADW_PREFERENCES_PAGE(general));

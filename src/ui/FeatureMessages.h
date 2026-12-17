@@ -18,6 +18,17 @@ constexpr uint32 kTabMediaCommand = 'tmed';
 constexpr uint32 kDiscardTab = 'tdsc';
 // Every 30 s: unload a long-unseen tab when memory is low (#116).
 constexpr uint32 kCheckMemory = 'tmem';
+// Every 10 s from the application (#626, #640): Energy Saver's unloading of
+// long-unused tabs and the busy-tab check (BrowserWindowEnergy.cpp).
+constexpr uint32 kEnergyTick = 'tenr';
+// The busy-tab notice's buttons (#640): "action" "keep", "always" or "unload".
+constexpr uint32 kBusyNoticeAnswer = 'tbsy';
+// Window › Task Manager (#640), to the application; kTaskManagerTabs asks a
+// window for its tabs (the reply's "tabs": JSON, BrowserWindow::TaskManagerTabs).
+constexpr uint32 kShowTaskManager = 'ttmg';
+constexpr uint32 kTaskManagerTabs = 'ttmt';
+// The task manager's actions to a window: "action" "unload" or "reload", tab "id".
+constexpr uint32 kTaskManagerAction = 'ttma';
 // The page's context menu went ("serial" names it).
 constexpr uint32 kPageMenuClosed = 'pgmc';
 constexpr uint32 kPageMenuOpened = 'pgmo';

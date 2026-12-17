@@ -12,6 +12,7 @@ class BFilePanel;
 class BMenuField;
 class BButton;
 class BStringView;
+class BTextControl;
 
 namespace summit {
 // Preferences › Browsing › Accessibility (#118; the first three are also in
@@ -23,6 +24,11 @@ struct BrowsingAids {
     bool overrideColors = false;
     bool recordDownloadOrigin = true;
     bool shiftContextMenu = true;
+    // Energy Saver (#626) and busy-tab warnings (#640).
+    std::string energySaver = "battery";
+    int unloadUnusedMinutes = 30;
+    std::vector<std::string> keepAwakeSites;
+    bool busyTabWarnings = true;
 };
 
 // Preferences › Browsing (#66, #67, #70): media that play by themselves,
@@ -61,6 +67,10 @@ private:
     BCheckBox* fShiftContextMenu;
     BMenuField* fMinimumFontSize;
     BCheckBox* fUnload;
+    BMenuField* fEnergySaver;
+    BMenuField* fUnloadUnused;
+    BTextControl* fKeepAwake;
+    BCheckBox* fBusyTabs;
     BCheckBox* fDownloadOrigin = nullptr;
     std::vector<std::string> fAppIDs;
     // The list's passkey rows (PasskeyStore): row, site and credential.

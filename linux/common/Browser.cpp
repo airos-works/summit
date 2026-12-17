@@ -427,6 +427,8 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         }
         if (fDelegate)
             fDelegate->tabSelected(tab);
+        // The unresponsive page notice is the shown tab's (#640).
+        fBrowser->unresponsiveChanged(tab);
         // A restored or background page waits for selection before its
         // language probe can load a local translation worker.
         if (fBrowser->fTranslation)
@@ -2175,6 +2177,7 @@ Browser::~Browser()
         g_source_remove(fUpdateSource);
     if (fBudgetSource)
         g_source_remove(fBudgetSource);
+    stopEnergyChecks();
     stopSync();
     if (fSaveSource)
         g_source_remove(fSaveSource);
@@ -2997,6 +3000,7 @@ void Browser::quit()
     fQuitting = true;
     if (fBudgetSource)
         g_source_remove(std::exchange(fBudgetSource, 0));
+    stopEnergyChecks();
     clearOnQuit();
     fWriter.Flush();
     fProtections->saveStatistics();
@@ -3011,6 +3015,8 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
     fWindows.push_back(std::unique_ptr<Window>(new Window(*this, fNextWindowId++, isPrivate, tor, delegate)));
     if (!fFocused)
         fFocused = fWindows.back().get();
+    if (!fEnergySource && !fQuitting)
+        startEnergyChecks();
     if (windowCreated)
         windowCreated();
     return *fWindows.back();
@@ -3097,6 +3103,9 @@ void Browser::closeWindow(Window& window)
         endTorBrowsing();
     if (!fWindows.empty() && !fQuitting)
         tabsChanged();
+    // Energy Saver's checks run while there are windows.
+    if (fWindows.empty())
+        stopEnergyChecks();
     if (!lastNormal && !fQuitting)
         saveSoon();
 }
@@ -6175,6 +6184,9 @@ void Browser::configurePage(Tab& tab)
             changes |= CrashedChanged | ProtectionsChanged;
             break;
         case WEBKIT_LOAD_COMMITTED: {
+            // A form's answer (POST) is not unloaded by Energy Saver (#626):
+            // loading it again would send the form again.
+            tab->fPostPage = std::exchange(tab->fPostPending, false);
             // What the tab shows (website rules, #635: a tab that showed
             // nothing closes when a rule moves its page away).
             if (const char* uri = webkit_web_view_get_uri(view))
@@ -6310,10 +6322,25 @@ void Browser::configurePage(Tab& tab)
         tab->fHoveredLink = link;
         Browser::shared().changed(*tab, HoverChanged);
     }));
+    // A page whose web process stops answering (#640): "This page isn't
+    // responding", with Wait and End This Page, until it answers again.
+    tab.fUnresponsive = tab.fWaitedForPage = false;
+    connect("notify::is-web-process-responsive", G_CALLBACK(+[](WebKitWebView* view, GParamSpec*, Tab* tab) {
+        const bool unresponsive = !webkit_web_view_get_is_web_process_responsive(view);
+        if (unresponsive == tab->fUnresponsive)
+            return;
+        tab->fUnresponsive = unresponsive;
+        if (!unresponsive)
+            tab->fWaitedForPage = false;
+        g_message("Summit: the page of tab %" G_GUINT64_FORMAT " %s", tab->fId, unresponsive ? "is not responding" : "responds again");
+        Browser::shared().unresponsiveChanged(*tab);
+    }));
     connect("web-process-terminated", G_CALLBACK(+[](WebKitWebView*, WebKitWebProcessTerminationReason reason, Tab* tab) {
         g_warning("Summit: the web process of tab %" G_GUINT64_FORMAT " ended (%d)", tab->fId, reason);
         tab->fLoading = false;
         tab->fCrashed = true;
+        if (std::exchange(tab->fUnresponsive, false))
+            Browser::shared().unresponsiveChanged(*tab);
         Browser::shared().changed(*tab, CrashedChanged | LoadingChanged);
     }));
     connect("close", G_CALLBACK(+[](WebKitWebView*, Tab* tab) {
@@ -6521,6 +6548,11 @@ void Browser::configurePage(Tab& tab)
             // The links of the card on an extension's store page.
             auto* request = webkit_navigation_action_get_request(action);
             const char* target = webkit_uri_request_get_uri(request);
+            // Whether the page it commits is a form's answer (#626).
+            if (auto* frame = webkit_navigation_action_get_target_frame_info(action); !frame || webkit_frame_info_is_main_frame(frame)) {
+                const char* method = webkit_uri_request_get_http_method(request);
+                tab->fPostPending = method && !g_ascii_strcasecmp(method, "POST");
+            }
             // Started by the user (typed, a bookmark, another application, a
             // click or key press) or by the browser: before the bounce
             // tracker below takes the browser's mark (website rules, #635).

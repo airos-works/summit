@@ -26,9 +26,12 @@
 #include <Path.h>
 #include <PopUpMenu.h>
 #include <StringView.h>
+#include <TextControl.h>
+#include "core/EnergySaver.h"
 #include <Window.h>
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -39,7 +42,8 @@ namespace {
 constexpr uint32 autoplayChosen = 'bpau', spellingToggled = 'bpsp', passwordsToggled = 'bppw',
     accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', importPasswords = 'bpim',
     exportPasswords = 'bpex', importChosen = 'bpic', exportChosen = 'bpec', accountsRead = 'bpar',
-    appSelected = 'bpap', showAllowed = 'bpsa', checkPasswords = 'bpck', checkAllowed = 'bpca', checkDone = 'bpcd', exportAllowed = 'bpea', primaryPassword = 'bppp', removeApp = 'bpra', spellingLanguageChosen = 'bpsl', aidToggled = 'bpai', minimumFontChosen = 'bpmf';
+    appSelected = 'bpap', showAllowed = 'bpsa', checkPasswords = 'bpck', checkAllowed = 'bpca', checkDone = 'bpcd', exportAllowed = 'bpea', primaryPassword = 'bppp', removeApp = 'bpra', spellingLanguageChosen = 'bpsl', aidToggled = 'bpai', minimumFontChosen = 'bpmf',
+    energyChosen = 'bpen', unloadUnusedChosen = 'bpuu', keepAwakeEdited = 'bpka';
 constexpr std::array<int, 10> kMinimumFontSizes { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
 BStringView* Title(const char* name, const char* text)
 {
@@ -90,6 +94,37 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
     fMinimumFontSize = new BMenuField("minimum-font-size", "Smallest text size:", sizes);
     fUnload = aid("unload-tabs", "Unload tabs left in the background for 5 minutes when memory runs low", "unload_when_memory_is_low",
         aids.unloadWhenMemoryIsLow);
+    // Energy Saver (#626).
+    auto* modes = new BPopUpMenu("energy-saver");
+    for (const auto& [value, label] : std::initializer_list<std::pair<const char*, const char*>> {
+            {"off", "Off"}, {"battery", "On battery"}, {"always", "Always"}}) {
+        auto* message = new BMessage(energyChosen);
+        message->AddString("mode", value);
+        auto* item = new BMenuItem(label, message);
+        item->SetMarked(aids.energySaver == value);
+        modes->AddItem(item);
+    }
+    fEnergySaver = new BMenuField("energy-saver", "Energy Saver:", modes);
+    auto* limits = new BPopUpMenu("unload-unused");
+    for (int minutes : energy::UnloadChoices()) {
+        auto* message = new BMessage(unloadUnusedChosen);
+        message->AddInt32("minutes", minutes);
+        auto* item = new BMenuItem(energy::UnloadLabel(minutes).c_str(), message);
+        item->SetMarked(minutes == aids.unloadUnusedMinutes);
+        limits->AddItem(item);
+    }
+    if (!limits->FindMarked()) {
+        auto* message = new BMessage(unloadUnusedChosen);
+        message->AddInt32("minutes", aids.unloadUnusedMinutes);
+        auto* item = new BMenuItem(energy::UnloadLabel(aids.unloadUnusedMinutes).c_str(), message);
+        item->SetMarked(true);
+        limits->AddItem(item);
+    }
+    fUnloadUnused = new BMenuField("unload-unused", "While saving, unload tabs not used for:", limits);
+    std::string sites;
+    for (const auto& site : aids.keepAwakeSites) sites += (sites.empty() ? "" : ", ") + site;
+    fKeepAwake = new BTextControl("keep-awake", "Keep these sites awake:", sites.c_str(), new BMessage(keepAwakeEdited));
+    fBusyTabs = aid("busy-tabs", "Tell me when a background tab keeps using a lot of power", "busy_tab_warnings", aids.busyTabWarnings);
     fDownloadOrigin = aid("download-origin", "Record where downloaded files came from (Tracker shows it; Summit asks before opening risky ones)",
         "record_download_origin", aids.recordDownloadOrigin);
     fShiftContextMenu = aid("shift-context-menu", "Shift+right-click shows Summit's menu, even where a page replaces it",
@@ -179,6 +214,17 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
             .Add(Hint("memory-hint", "An unloaded tab keeps its place and loads again when you select it."))
         .End()
         .AddStrut(6)
+        .Add(Title("energy-title", "Energy"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .AddGroup(B_HORIZONTAL, 0).Add(fEnergySaver).AddGlue().End()
+            .Add(Hint("energy-hint", "Energy Saver runs pages at 30 frames a second and checks feeds, lists and sync less often."))
+            .AddGroup(B_HORIZONTAL, 0).Add(fUnloadUnused).AddGlue().End()
+            .Add(Hint("energy-hint-2", "Tabs playing sound, capturing, downloading or with a form being filled stay loaded."))
+            .Add(fKeepAwake)
+            .Add(Hint("energy-hint-3", "Host names, separated by commas; a site's subdomains count too."))
+            .Add(fBusyTabs)
+        .End()
+        .AddStrut(6)
         .Add(Title("context-menu-title", "Context Menu"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fShiftContextMenu)
@@ -223,8 +269,16 @@ void BrowsingPreferences::ShowState(const BMessage& state)
     for (auto [name, box] : { std::pair { "caret_browsing", fCaretBrowsing }, std::pair { "reduce_motion", fReduceMotion },
             std::pair { "increase_contrast", fIncreaseContrast }, std::pair { "unload_when_memory_is_low", fUnload },
             std::pair { "override_colors", fOverrideColors }, std::pair { "record_download_origin", fDownloadOrigin },
-            std::pair { "shift_context_menu", fShiftContextMenu } })
+            std::pair { "shift_context_menu", fShiftContextMenu }, std::pair { "busy_tab_warnings", fBusyTabs } })
         if (state.FindBool(name, &value) == B_OK) box->SetValue(value ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (const char* mode = nullptr; state.FindString("energy_saver", &mode) == B_OK)
+        for (int32 i = 0; auto* item = fEnergySaver->Menu()->ItemAt(i); ++i)
+            if (item->Message() && !std::strcmp(item->Message()->GetString("mode", ""), mode)) item->SetMarked(true);
+    if (int32 minutes = 0; state.FindInt32("unload_unused_minutes", &minutes) == B_OK)
+        for (int32 i = 0; auto* item = fUnloadUnused->Menu()->ItemAt(i); ++i)
+            if (item->Message() && item->Message()->GetInt32("minutes", -1) == minutes) item->SetMarked(true);
+    if (const char* sites = nullptr; state.FindString("keep_awake_sites", &sites) == B_OK && !fKeepAwake->TextView()->IsFocus())
+        fKeepAwake->SetText(sites);
     int32 size = 0;
     if (state.FindInt32("minimum_font_size", &size) == B_OK)
         for (int32 i = 0; auto* item = fMinimumFontSize->Menu()->ItemAt(i); ++i)
@@ -238,13 +292,16 @@ void BrowsingPreferences::AttachedToWindow()
     for (BView* view : { static_cast<BView*>(fSpelling), static_cast<BView*>(fSavePasswords),
             static_cast<BView*>(fShow), static_cast<BView*>(fRemove), static_cast<BView*>(fCaretBrowsing),
             static_cast<BView*>(fReduceMotion), static_cast<BView*>(fIncreaseContrast), static_cast<BView*>(fOverrideColors),
-            static_cast<BView*>(fUnload), static_cast<BView*>(fDownloadOrigin), static_cast<BView*>(fShiftContextMenu) })
+            static_cast<BView*>(fUnload), static_cast<BView*>(fDownloadOrigin), static_cast<BView*>(fShiftContextMenu),
+            static_cast<BView*>(fKeepAwake), static_cast<BView*>(fBusyTabs) })
         if (auto* control = dynamic_cast<BControl*>(view)) control->SetTarget(this);
     for (const char* name : { "import-passwords", "export-passwords", "primary-password", "check-passwords" })
         if (auto* button = dynamic_cast<BButton*>(FindView(name))) button->SetTarget(this);
     fAutoplay->Menu()->SetTargetForItems(this);
     fSpellingLanguage->Menu()->SetTargetForItems(this);
     fMinimumFontSize->Menu()->SetTargetForItems(this);
+    fEnergySaver->Menu()->SetTargetForItems(this);
+    fUnloadUnused->Menu()->SetTargetForItems(this);
     fAccounts->SetTarget(this);
     fApps->SetTarget(this);
     fRemoveApp->SetTarget(this);
@@ -350,6 +407,24 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         BControl* source = nullptr;
         if (message->FindPointer("source", reinterpret_cast<void**>(&source)) == B_OK && source)
             Send(message->GetString("field", ""), source->Value() == B_CONTROL_ON);
+        return;
+    }
+    case energyChosen: {
+        BMessage changed(kPreferencesChanged);
+        changed.AddString("energy_saver", message->GetString("mode", "battery"));
+        fOwner.SendMessage(&changed);
+        return;
+    }
+    case unloadUnusedChosen: {
+        BMessage changed(kPreferencesChanged);
+        changed.AddInt32("unload_unused_minutes", message->GetInt32("minutes", 30));
+        fOwner.SendMessage(&changed);
+        return;
+    }
+    case keepAwakeEdited: {
+        BMessage changed(kPreferencesChanged);
+        changed.AddString("keep_awake_sites", fKeepAwake->Text());
+        fOwner.SendMessage(&changed);
         return;
     }
     case minimumFontChosen: {

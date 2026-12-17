@@ -38,12 +38,14 @@
 #include "common/SinceLastVisit.h"
 #include "common/Translation.h"
 #include "common/TorService.h"
+#include "core/EnergySaver.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 
 #include <wpe/webkit.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -173,6 +175,16 @@ public:
     uint64_t openerId() const { return fOpenerId; }
     // When the tab was last shown (g_get_monotonic_time, ms).
     int64_t lastShown() const { return fLastShown; }
+    // When it was last used (lastUsed, kept across restarts), shown or seen
+    // on screen (Energy Saver's checks note the tabs on screen every 10 s):
+    // ms on lastShown's clock (#626).
+    int64_t energyLastUsed() const
+    {
+        const int64_t used = fLastUsed > 0 ? g_get_monotonic_time() / 1000 - std::max<int64_t>(0, summit::TabUseNow() - fLastUsed) * 1000 : 0;
+        return std::max({ fLastShown, fLastOnScreen, used });
+    }
+    // Its web process does not answer (#640): "This page isn't responding".
+    bool unresponsive() const { return fUnresponsive; }
     // Pinned tabs come first in their window (Browser::setPinned).
     bool pinned() const { return fPinned; }
     const std::string& pinTarget() const { return fPinTarget; }
@@ -243,6 +255,15 @@ private:
     // empty in private windows, off the record, or beyond the size limit.
     std::string sessionState() const;
     int64_t fLastShown = 0, fPageCreated = 0;
+    // Energy Saver and busy tabs (#626, #640; Energy.cpp): when the tab was
+    // last seen on screen; whether the navigation being decided and the
+    // committed page are a form's POST answer; until when a page with a
+    // changed form is not asked again; whether its web process does not
+    // answer, and whether the person chose to wait for it.
+    int64_t fLastOnScreen = 0;
+    bool fPostPending = false, fPostPage = false;
+    int64_t fEditedFormUntil = 0;
+    bool fUnresponsive = false, fWaitedForPage = false;
     uint64_t fSelectionOrder = 0;
     std::string fPinTarget;
     std::string fPinTitle;
@@ -482,6 +503,14 @@ public:
     // the page into a tab, which pageCreated shows there).
     virtual void showLinkPreview(Tab& preview) { }
     virtual void closeLinkPreview(Tab& preview) { }
+    // Closes actionNotice's bar when it still shows text (a notice that no
+    // longer holds: the page answers again).
+    virtual void dismissNotice(const std::string& text) { }
+    // Busy background tabs (#640): tabs of site (all hidden) used cores of
+    // a processor core for two minutes. By default actionNotice with Keep
+    // Running, Always for This Site and Unload Tab(s), which call
+    // Browser::answerBusyTabs.
+    virtual void busyTabWarning(const std::string& site, const std::vector<uint64_t>& tabs, double cores);
     // The VPN button (#333, Vpn.h): its state changed, or whether it shows
     // (profile.showVpnButton).
     virtual void vpnChanged(const VpnState&) { }
@@ -1457,6 +1486,26 @@ public:
     // The downloads, running and earlier ones.
     Downloads& downloads() { return *fDownloads; }
 
+    // Energy Saver (#626) and busy background tabs (#640), Energy.cpp,
+    // docs/energy-saver.md: every 10 s while there are windows, the
+    // background tabs' CPU (busyTabWarning) and, while Energy Saver saves,
+    // unloading tabs unused for Profile::unloadUnusedMinutes; every 30 s
+    // the power state (UPower's OnBattery, the system's power saver;
+    // SUMMIT_ON_BATTERY=1 or 0 overrides). Saving also has the engine run
+    // pages' animations at 30 fps (webkit_summit_set_low_power_mode).
+    bool energySaving() const { return fEnergySaving.value_or(false); }
+    // Preferences changed the mode: whether it saves is decided again now.
+    void energySettingsChanged();
+    // The busy-tab notice's answer: "keep" (quiet for the site for two
+    // hours), "always" (the site joins Profile::keepAwakeSites) or "unload".
+    void answerBusyTabs(const std::string& site, const std::vector<uint64_t>& tabs, const std::string& action);
+    // The unresponsive page notice's Wait (asked again only after it
+    // answers) and End This Page (its web process ends; the tab shows that).
+    void waitForPage(Tab&);
+    void endPage(Tab&);
+    // A tab of any window by its id.
+    Tab* findTab(uint64_t id) const;
+
     // The desktop's icon for a file's type, as a PNG data: URL ("" for none),
     // size pixels square; set by the interface (downloads.getFileIcon).
     std::function<std::string(const std::string& path, int size)> fileIcon;
@@ -1734,10 +1783,39 @@ private:
     std::unique_ptr<McpService> fMcp;
     GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;
+    // Energy Saver and busy tabs (Energy.cpp).
+    void startEnergyChecks();
+    void stopEnergyChecks();
+    void energyTick();
+    void updateEnergySaver();
+    void checkBusyTabs(int64_t now);
+    void unloadUnusedTabs(int64_t now);
+    void editedFormAnswer(uint64_t tab, WebKitWebView*, std::optional<bool> edited);
+    void unresponsiveChanged(Tab&);
+    guint fEnergySource = 0;
+    unsigned fEnergyTicks = 0;
+    std::optional<bool> fEnergySaving;
+    GDBusProxy* fUPower = nullptr;
+    GCancellable* fUPowerCancellable = nullptr;
+    GObject* fPowerProfileMonitor = nullptr;
+    summit::energy::BusyMonitor fBusyTabs;
+    uint64_t fEnergyFormCheck = 0;
+    int64_t fEnergyFormCheckAt = 0;
     // url: the page a navigation goes to, whose site may have its own user
     // agent (#639; not in private and Tor tabs).
     WebKitWebsitePolicies* websitePolicies(bool tor = false, const std::string& url = { }, bool unrecorded = false);
 };
+
+// Preferences › General › Energy (#626): Energy Saver's modes (Profile::
+// energySaver's values, as air/OS's), and "Keep these sites awake" as text
+// (sites between commas or spaces, each normalized; empty ones dropped).
+struct EnergyModeChoice {
+    const char* id;
+    const char* label;
+};
+inline constexpr EnergyModeChoice kEnergyModes[] = { { "off", "Off" }, { "battery", "On battery" }, { "always", "Always" } };
+std::vector<std::string> ParseSiteList(const std::string& text);
+std::string SiteListText(const std::vector<std::string>& sites);
 
 // The Linux Preferences page that has an air/OS Preferences section's
 // settings (#631): "general", "privacy", "sites", "network" or "sync".

@@ -4,6 +4,7 @@
 // reports and the environment (McpService.h). None of them needs a looper of
 // Summit's, so they answer while the browser hangs.
 #include "McpService.h"
+#include "TaskManagerWindow.h"
 #include <WebKit/WebKitDiagnostics.h>
 #include <Directory.h>
 #include <Entry.h>
@@ -327,6 +328,20 @@ void RegisterMcpSystemTools(mcp::Server& server, const std::shared_ptr<McpContex
             }
             return ToolResult::Data({{"sampleMs", sample / 1000}, {"totalCores", Round(total, 100)}, {"processes", list},
                 {"system", SystemMemory()}});
+        }});
+
+    server.Add({"task_manager",
+        "Window › Task Manager's rows (#640): each of Summit's processes with the tabs (\"WINDOW.TAB\") and other "
+        "pages (extensions' background pages, workers) it serves, its CPU over sample_ms as a percentage of one core, "
+        "and its resident memory; unloaded tabs last. Whether Energy Saver saves now.",
+        Schema().Integer("sample_ms", "Measuring time (100-10000, default 1000)"),
+        [](const Json& arguments) {
+            const bigtime_t sample = mcp::IntegerArgument(arguments, "sample_ms", 1000, 100, 10000) * 1000;
+            const TaskSnapshot before = TakeTaskSnapshot();
+            snooze(sample);
+            const TaskSnapshot after = TakeTaskSnapshot();
+            return ToolResult::Data({{"sampleMs", sample / 1000}, {"energySaverSaving", energy::SavingNow()},
+                {"rows", energy::TaskRowsJSON(TaskRowsBetween(before, after))}});
         }});
 
     server.Add({"threads",

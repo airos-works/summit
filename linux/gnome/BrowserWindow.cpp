@@ -5,6 +5,7 @@
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
 
+#include "TaskManagerWindow.h"
 #include "TileArea.h"
 #include "WebViewWidget.h"
 #include "core/Address.h"
@@ -319,7 +320,7 @@ GtkWidget* ShortcutsWindow()
         { "Bookmarks, History and More", {
             { "Bookmark This Page", "win.bookmark" }, { "Show Bookmarks", "win.show-bookmarks" },
             { "Show History", "win.history" }, { "Add to Reading List", "win.add-reading-list" }, { "Feeds", "win.feeds" },
-            { "Downloads", "win.downloads" }, { "Extensions", "win.extensions" },
+            { "Downloads", "win.downloads" }, { "Extensions", "win.extensions" }, { "Task Manager", "win.task-manager" },
             { "Clear History and Website Data", "app.clear-data" }, { "Preferences", "app.preferences" } } },
     };
     std::string xml = "<interface><object class=\"GtkShortcutsWindow\" id=\"window\"><property name=\"modal\">1</property>"
@@ -856,6 +857,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append_submenu(section, "Sidebar", G_MENU_MODEL(fSidebarMenu));
     g_object_unref(fSidebarMenu);
     g_menu_append(section, "Privacy Report", "win.privacy-report");
+    g_menu_append(section, "Task Manager", "win.task-manager");
     g_menu_append(section, "Clear History and Website Data…", "app.clear-data");
     g_menu_append(section, "Import Bookmarks and History…", "win.import-bookmarks");
     g_menu_append(section, "Export Bookmarks…", "win.export-bookmarks");
@@ -2677,6 +2679,10 @@ void BrowserWindow::installActions()
                 window->present();
             else
                 gtk_window_destroy(window->gtkWindow());
+        } },
+        { "task-manager", [](BrowserWindow* self, GVariant*) {
+            // Summit's processes, their CPU and memory (#640).
+            summit::gnome::ShowTaskManager(self->gtkWindow());
         } },
         { "privacy-report", [](BrowserWindow* self, GVariant*) {
             // What the protections did in the last 30 days (#342, #483).
@@ -5843,6 +5849,13 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
         gtk_box_append(GTK_BOX(fActionNoticeButtons), button);
     }
     gtk_action_bar_set_revealed(GTK_ACTION_BAR(fActionNotice), TRUE);
+}
+
+void BrowserWindow::dismissNotice(const std::string& text)
+{
+    if (fActionNotice && gtk_action_bar_get_revealed(GTK_ACTION_BAR(fActionNotice))
+        && text == gtk_label_get_text(GTK_LABEL(fActionNoticeLabel)))
+        closeActionNotice();
 }
 
 void BrowserWindow::closeActionNotice()

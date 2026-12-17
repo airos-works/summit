@@ -1,3 +1,4 @@
+#include "EnergySaver.h"
 #include "core/ContentBlockerService.h"
 #include "OwnConnections.h"
 #include "core/ListsManifest.h"
@@ -1616,6 +1617,8 @@ void ContentBlockerService::Run()
         next = Now() + kLongestExpiry;
         for (const auto& [name, source] : fSources) next = std::min(next, source.updated + Expiry(source.expires));
         next = std::clamp(next, Now() + 600, Now() + 6 * 3600);
+        // Less often while Energy Saver saves (#626), at least once a day.
+        if (energy::SavingNow()) next = Now() + std::min<int64_t>((next - Now()) * energy::kBackgroundWorkFactor, 24 * 3600);
         if (changed) {
             rebuild = true;
             rebuildAt = Now();

@@ -1866,6 +1866,9 @@ void BrowserWindow::buildMenus()
     add(tools, QStringLiteral("Translate Te&xt…"), {}, [this] { showTranslateText(); }, "languages");
     add(tools, QStringLiteral("&Privacy Report"), {}, [this] { m_model->newTab(summit::desktop::Browser::kPrivacyReportURL, true, selectedTab()); },
         "security-high");
+    // Summit's processes, their CPU and memory (#640); Chrome's and air/OS's key.
+    add(tools, QStringLiteral("Task &Manager"), { QKeySequence(Qt::SHIFT | Qt::Key_Escape) }, [this] { showTaskManager(this); },
+        "utilities-system-monitor");
     add(tools, QStringLiteral("Web &Inspector"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I), QKeySequence(Qt::Key_F12) }, [this] {
         // The Web Inspector's own window (main.cpp, InspectorWindow).
         if (auto* tab = selectedTab())
@@ -3604,6 +3607,12 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
         m_actionNoticeButtons->addWidget(button);
     }
     m_actionNotice->show();
+}
+
+void BrowserWindow::dismissNotice(const std::string& text)
+{
+    if (m_actionNotice->isVisible() && m_actionNoticeText->text() == qt(text))
+        m_actionNotice->hide();
 }
 
 void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)

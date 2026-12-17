@@ -1,3 +1,4 @@
+#include "EnergySaver.h"
 #include "CloudSync.h"
 #include "Favicon.h"
 #include "LinkPrivacy.h"
@@ -299,7 +300,8 @@ struct Service::Impl {
     {
         due = Clock::time_point::max();
         if (account && account->interval > 0min && !account->paused && !status.signIn && pendingPassword.empty())
-            due = Clock::now() + (retry ? 60min : account->interval);
+            // Less often while Energy Saver saves (#626).
+            due = Clock::now() + (retry ? 60min : account->interval * (energy::SavingNow() ? energy::kBackgroundWorkFactor : 1));
     }
 
     void Start(Action action, Setup setup = {})

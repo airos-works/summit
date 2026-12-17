@@ -1,3 +1,4 @@
+#include "EnergySaver.h"
 #include "Feeds.h"
 #include "WebAppManifest.h"
 #include <nlohmann/json.hpp>
@@ -820,7 +821,8 @@ int64_t NextFeedCheck(const FeedSubscription& feed, bool succeeded, int64_t now)
         // Back off: twice as long after each failure in a row.
         wait = std::min<int64_t>(std::max<int64_t>(wait, 5 * 60) << std::min(feed.failures, 8), day);
     }
-    return now + wait;
+    // Less often while Energy Saver saves (#626).
+    return now + energy::BackgroundInterval(wait);
 }
 
 std::string FeedID(const std::string& url) { return HashHex(url); }

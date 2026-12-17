@@ -15,7 +15,7 @@ add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpClients.cpp src/core/McpAgent.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/Spaces.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
     src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
     src/core/PageProtections.cpp src/core/Tor.cpp src/core/PrivacyTest.cpp src/core/RequestOtr.cpp src/core/SinceLastVisit.cpp src/core/SinceLastVisitScript.cpp
-    src/core/CertificateRevocations.cpp src/core/ContainerRules.cpp)
+    src/core/CertificateRevocations.cpp src/core/ContainerRules.cpp src/core/EnergySaver.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
@@ -78,6 +78,9 @@ add_test(NAME summit_history_page COMMAND summit_history_page_tests)
 add_executable(summit_privacy_test_tests tests/PrivacyTestTests.cpp)
 target_link_libraries(summit_privacy_test_tests PRIVATE summit_core)
 add_test(NAME summit_privacy_test COMMAND summit_privacy_test_tests)
+add_executable(summit_energy_saver_tests tests/EnergySaverTests.cpp)
+target_link_libraries(summit_energy_saver_tests PRIVATE summit_core)
+add_test(NAME summit_energy_saver COMMAND summit_energy_saver_tests)
 add_executable(summit_since_last_visit_tests tests/SinceLastVisitTests.cpp)
 target_link_libraries(summit_since_last_visit_tests PRIVATE summit_core)
 add_test(NAME summit_since_last_visit COMMAND summit_since_last_visit_tests)
@@ -308,7 +311,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
         src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/ProtectionEvents.cpp
         src/ui/TorService.cpp src/ui/BrowserWindowTor.cpp src/ui/TorPreferences.cpp src/ui/BrowserWindowOffTheRecord.cpp
         src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp src/ui/BrowserWindowSpaces.cpp src/ui/BrowserWindowCompact.cpp src/ui/BrowserWindowExtensionTabs.cpp src/ui/BrowserWindowExtensionUI.cpp src/ui/BrowserWindowCommands.cpp src/ui/ShortcutsPreferences.cpp src/ui/FirstRunWindow.cpp src/ui/BrowserWindowCopyLinks.cpp
-        src/ui/ContentBlockerPreferences.cpp src/ui/BlockElementWindow.cpp src/ui/BrowserWindowElementPicker.cpp)
+        src/ui/ContentBlockerPreferences.cpp src/ui/BlockElementWindow.cpp src/ui/BrowserWindowElementPicker.cpp
+        src/ui/BrowserWindowEnergy.cpp src/ui/TaskManagerWindow.cpp src/ui/PowerSource.cpp)
     target_include_directories(Summit PRIVATE ${SUMMIT_WEBKIT_INCLUDE_DIR} /boot/system/develop/headers/private/netservices)
     target_compile_options(Summit PRIVATE -Wno-multichar)
     target_compile_definitions(Summit PRIVATE SUMMIT_MODERN_WEBKIT=$<BOOL:${SUMMIT_MODERN_WEBKIT}>)

@@ -104,6 +104,7 @@ public:
     void offerUndoClose(const std::string&) override;
     void showLinkPreview(summit::desktop::Tab&) override;
     void closeLinkPreview(summit::desktop::Tab&) override;
+    void dismissNotice(const std::string&) override;
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;

@@ -8,6 +8,7 @@
 #include "core/TabSelection.h"
 #include "core/LinkPreview.h"
 #include "core/TabHygiene.h"
+#include "core/EnergySaver.h"
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitView.h>
 #include "AutoFillStore.h"
@@ -391,6 +392,12 @@ private:
         // The page asks for the screen to stay on: a video with sound plays,
         // or it holds a screen wake lock (#88).
         bool keepScreenAwake = false;
+        // Energy Saver (#626): the page answers a form that was sent (the
+        // engine's "postPage"); when it was last seen on screen (the energy
+        // check's sampling); until when it is known to have a form with
+        // changes not sent.
+        bool postPage = false;
+        bigtime_t lastOnScreen = 0, editedFormUntil = 0;
         // Why the page's process ended ("crash", "memory"...), the view that
         // says so in place of the page, and whether that happened while the
         // tab was in the background (it then reloads when selected) (#71).
@@ -919,6 +926,32 @@ private:
     void UnloadBloatedTabsIfMemoryIsTight(int64 available, int64 total, const std::function<int64(const char*, int64)>& setting);
     void UnloadTabsBeforeMemoryRunsOut(int64 missing, const std::function<int64(const char*, int64)>& setting);
     bigtime_t fLastBloatedTabCheck = 0, fLastCriticalUnload = 0;
+    // Energy Saver (#626) and busy background tabs (#640;
+    // BrowserWindowEnergy.cpp): the application's kEnergyTick every 10 s.
+    void EnergyTick();
+    bigtime_t LastUsed(const Tab&) const;
+    bool OnScreenNow(const Tab&) const;
+    void CheckBusyTabs(bigtime_t now);
+    void UnloadUnusedTabs(bigtime_t now);
+    bool EnergyFormResult(const BMessage&);
+    void BusyNoticeAnswer(const BMessage&);
+    bool BusyNotice();
+    energy::BusyMonitor fBusy;
+    struct BusyWarning {
+        std::string site;
+        std::vector<int64> tabs;
+        double cores = 0;
+    };
+    std::optional<BusyWarning> fBusyWarning;
+    // The tab whose page is being asked about changed forms, and since when.
+    int64 fEnergyFormCheck = 0;
+    bigtime_t fEnergyFormCheckAt = 0;
+    // Running downloads and the tab each came from.
+    std::map<uint64, int64> fDownloadTabs;
+public:
+    // The task manager (#640): this window's tabs, as kTaskManagerTabs answers.
+    nlohmann::json TaskManagerTabs() const;
+private:
 #endif
     void Navigate(const std::string& text, bool resolved = false);
     std::vector<OpenTab> SuggestibleTabs();

@@ -616,6 +616,71 @@ QGroupBox* sinceLastVisitGroup(QWidget* parent)
     return group;
 }
 
+// Preferences › General › Energy (#626, #640), as air/OS's.
+QGroupBox* energyGroup(QWidget* parent)
+{
+    namespace energy = summit::energy;
+    const auto& profile = Browser::shared().profile();
+    auto* group = new QGroupBox(QStringLiteral("Energy"), parent);
+    auto* form = new QFormLayout(group);
+    auto* text = new QLabel(QStringLiteral("While Energy Saver saves, pages' animations run at 30 frames a second, background work waits "
+                                           "longer, and tabs you don't use are unloaded (they load again when you select them)."),
+        group);
+    text->setWordWrap(true);
+    form->addRow(text);
+    auto* mode = new QComboBox(group);
+    const std::string current = energy::ModeName(energy::ParseMode(profile.energySaver));
+    for (const auto& choice : summit::desktop::kEnergyModes) {
+        mode->addItem(QString::fromUtf8(choice.label), QString::fromUtf8(choice.id));
+        if (current == choice.id)
+            mode->setCurrentIndex(mode->count() - 1);
+    }
+    mode->setToolTip(QStringLiteral("On battery: also when the system's power saver is on."));
+    QObject::connect(mode, &QComboBox::currentIndexChanged, group, [mode](int) {
+        Browser::shared().profile().energySaver = mode->currentData().toString().toStdString();
+        Browser::shared().energySettingsChanged();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Energy Saver:"), mode);
+    auto* unload = new QComboBox(group);
+    for (int minutes : energy::UnloadChoices()) {
+        unload->addItem(qt(energy::UnloadLabel(minutes)), minutes);
+        if (profile.unloadUnusedMinutes == minutes)
+            unload->setCurrentIndex(unload->count() - 1);
+    }
+    // A value from elsewhere (sync, an edited profile) shows as itself.
+    if (unload->findData(profile.unloadUnusedMinutes) < 0) {
+        unload->addItem(qt(energy::UnloadLabel(profile.unloadUnusedMinutes)), profile.unloadUnusedMinutes);
+        unload->setCurrentIndex(unload->count() - 1);
+    }
+    unload->setToolTip(QStringLiteral("Not tabs on screen, playing sound, using the camera, microphone or screen, downloading, "
+                                      "with a changed form or a form's answer."));
+    QObject::connect(unload, &QComboBox::currentIndexChanged, group, [unload](int) {
+        Browser::shared().profile().unloadUnusedMinutes = unload->currentData().toInt();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("While saving, unload tabs not used for:"), unload);
+    auto* sites = new QLineEdit(qt(summit::desktop::SiteListText(profile.keepAwakeSites)), group);
+    sites->setPlaceholderText(QStringLiteral("example.com, music.example.org"));
+    sites->setToolTip(QStringLiteral("Never unloaded by Energy Saver nor warned about. A site covers its subdomains."));
+    QObject::connect(sites, &QLineEdit::editingFinished, group, [sites] {
+        auto list = summit::desktop::ParseSiteList(sites->text().toStdString());
+        sites->setText(qt(summit::desktop::SiteListText(list)));
+        Browser::shared().profile().keepAwakeSites = std::move(list);
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Keep these sites awake:"), sites);
+    auto* warnings = new QCheckBox(QStringLiteral("Warn about background tabs that use a lot of power"), group);
+    warnings->setToolTip(QStringLiteral("A hidden tab using most of a processor core for two minutes."));
+    warnings->setChecked(profile.busyTabWarnings);
+    QObject::connect(warnings, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().busyTabWarnings = on;
+        Browser::shared().saveSoon();
+    });
+    form->addRow(warnings);
+    return group;
+}
+
 QGroupBox* webAppsGroup(QWidget* parent)
 {
     auto* group = new QGroupBox(QStringLiteral("Web Apps"), parent);

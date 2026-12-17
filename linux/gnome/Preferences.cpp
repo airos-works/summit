@@ -2048,4 +2048,97 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
     g_signal_connect(pages, "map", G_CALLBACK(+[](GtkWidget* pages, gpointer) { RefillTrackedPages(ADW_PREFERENCES_GROUP(pages)); }), nullptr);
 }
 
+void AddEnergyGroup(AdwPreferencesPage* page)
+{
+    namespace energy = summit::energy;
+    const auto& profile = Browser::shared().profile();
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Energy");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
+        "While Energy Saver saves, pages' animations run at 30 frames a second, background work waits longer, "
+        "and tabs you don't use are unloaded (they load again when you select them).");
+
+    auto combo = [&](const char* title, const char* subtitle, const std::vector<std::string>& labels, guint selected) {
+        GtkStringList* names = gtk_string_list_new(nullptr);
+        for (const auto& label : labels)
+            gtk_string_list_append(names, label.c_str());
+        auto* row = adw_combo_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        if (subtitle)
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
+        adw_combo_row_set_model(ADW_COMBO_ROW(row), G_LIST_MODEL(names));
+        g_object_unref(names);
+        adw_combo_row_set_selected(ADW_COMBO_ROW(row), selected);
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
+        return row;
+    };
+    std::vector<std::string> labels;
+    guint selected = 1;
+    const std::string mode = energy::ModeName(energy::ParseMode(profile.energySaver));
+    for (size_t i = 0; i < std::size(summit::desktop::kEnergyModes); ++i) {
+        labels.push_back(summit::desktop::kEnergyModes[i].label);
+        if (mode == summit::desktop::kEnergyModes[i].id)
+            selected = i;
+    }
+    auto* saver = combo("Energy Saver", "On battery: also when the system's power saver is on.", labels, selected);
+    g_signal_connect(saver, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        const auto& modes = summit::desktop::kEnergyModes;
+        Browser::shared().profile().energySaver = modes[std::min<guint>(adw_combo_row_get_selected(row), std::size(modes) - 1)].id;
+        Browser::shared().energySettingsChanged();
+        Browser::shared().saveSoon();
+    }), nullptr);
+
+    labels.clear();
+    selected = 0;
+    const auto& choices = energy::UnloadChoices();
+    bool found = false;
+    for (size_t i = 0; i < choices.size(); ++i) {
+        labels.push_back(energy::UnloadLabel(choices[i]));
+        if (choices[i] == profile.unloadUnusedMinutes) {
+            selected = i;
+            found = true;
+        }
+    }
+    // A value from elsewhere (sync, an edited profile) shows as itself.
+    if (!found) {
+        labels.push_back(energy::UnloadLabel(profile.unloadUnusedMinutes));
+        selected = labels.size() - 1;
+    }
+    auto* unload = combo("While saving, unload tabs not used for",
+        "Not tabs on screen, playing sound, using the camera, microphone or screen, downloading, with a changed form or a form's answer.",
+        labels, selected);
+    g_signal_connect(unload, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        const auto& choices = summit::energy::UnloadChoices();
+        const guint index = adw_combo_row_get_selected(row);
+        if (index < choices.size()) {
+            Browser::shared().profile().unloadUnusedMinutes = choices[index];
+            Browser::shared().saveSoon();
+        }
+    }), nullptr);
+
+    auto* sites = adw_entry_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(sites), "Keep these sites awake (between commas)");
+    gtk_editable_set_text(GTK_EDITABLE(sites), summit::desktop::SiteListText(profile.keepAwakeSites).c_str());
+    adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(sites), TRUE);
+    gtk_widget_set_tooltip_text(sites, "Never unloaded by Energy Saver nor warned about. A site covers its subdomains.");
+    g_signal_connect(sites, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
+        auto list = summit::desktop::ParseSiteList(gtk_editable_get_text(GTK_EDITABLE(row)));
+        gtk_editable_set_text(GTK_EDITABLE(row), summit::desktop::SiteListText(list).c_str());
+        Browser::shared().profile().keepAwakeSites = std::move(list);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), sites);
+
+    auto* warnings = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(warnings), "Warn about background tabs that use a lot of power");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(warnings), "A hidden tab using most of a processor core for two minutes.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(warnings), profile.busyTabWarnings);
+    g_signal_connect(warnings, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().busyTabWarnings = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), warnings);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+}
+
 } // namespace summit::gnome

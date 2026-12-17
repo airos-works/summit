@@ -52,6 +52,10 @@
 // Browser profiles (#157).
 #include "ui/Profiles.h"
 #include "ui/TorService.h"
+// Energy Saver and the task manager (#626, #640).
+#include "ui/PowerSource.h"
+#include "ui/TaskManagerWindow.h"
+#include "core/EnergySaver.h"
 #include "core/Tor.h"
 #include "core/Bangs.h"
 #include "core/FirstRun.h"
@@ -1425,6 +1429,8 @@ public:
                 { "record_download_origin", &summit::Profile::recordDownloadOrigin },
                 // Shift+right-click shows Summit's menu (#638).
                 { "shift_context_menu", &summit::Profile::shiftContextMenu },
+                // Busy background tabs (#640).
+                { "busy_tab_warnings", &summit::Profile::busyTabWarnings },
                 { "background_notifications", &summit::Profile::backgroundNotifications },
                 // Preferences › Privacy: the start page's privacy statistics (#342).
                 { "show_privacy_stats", &summit::Profile::showPrivacyStats },
@@ -1569,9 +1575,34 @@ public:
                     changed = true;
                 }
                 if (changed) profile.ApplySearchSettings();
+                // Energy Saver (#626).
+                if (const char* mode = nullptr; message->FindString("energy_saver", &mode) == B_OK && mode) {
+                    const std::string name = summit::energy::ModeName(summit::energy::ParseMode(mode));
+                    if (profile.energySaver != name) { profile.energySaver = name; changed = true; }
+                }
+                if (int32 minutes = 0; message->FindInt32("unload_unused_minutes", &minutes) == B_OK && minutes >= 0
+                    && minutes <= 7 * 24 * 60 && profile.unloadUnusedMinutes != minutes) {
+                    profile.unloadUnusedMinutes = minutes;
+                    changed = true;
+                }
+                if (const char* text = nullptr; message->FindString("keep_awake_sites", &text) == B_OK && text) {
+                    std::vector<std::string> sites;
+                    std::string part;
+                    for (const char* c = text;; ++c) {
+                        if (!*c || *c == ',' || *c == ' ' || *c == '\n' || *c == ';') {
+                            if (auto host = summit::energy::NormalizeSite(part); !host.empty()
+                                && std::find(sites.begin(), sites.end(), host) == sites.end() && sites.size() < 500)
+                                sites.push_back(std::move(host));
+                            part.clear();
+                            if (!*c) break;
+                        } else part += *c;
+                    }
+                    if (profile.keepAwakeSites != sites) { profile.keepAwakeSites = std::move(sites); changed = true; }
+                }
                 return changed ? summit::SharedProfile::kSettingsChanged : 0;
             });
 #if SUMMIT_MODERN_WEBKIT
+            UpdateEnergySaver();
             if (hasAutoplay) {
                 const auto setting = fShared->Read([](const summit::Profile& profile) { return profile.autoplay; });
                 for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
@@ -1903,6 +1934,25 @@ public:
             // their tabs only when memory is short.
             if (!fQuitting && summit::BrowserWindow::MemoryIsShort())
                 for (const auto& record : fWindows) record.messenger.SendMessage(summit::kCheckMemory);
+            // Every 10 s the windows' Energy Saver and busy-tab checks, every
+            // 30 s the power source (#626, #640).
+            ++fEnergyTicks;
+            if (!fQuitting && fEnergyTicks % 6 == 0) UpdateEnergySaver();
+            if (!fQuitting && fEnergyTicks % 2 == 0)
+                for (const auto& record : fWindows) record.messenger.SendMessage(summit::kEnergyTick);
+            return;
+        }
+        if (message->what == summit::kShowTaskManager) {
+            if (fTaskManager.LockTarget()) {
+                BLooper* looper = nullptr;
+                fTaskManager.Target(&looper);
+                if (auto* window = dynamic_cast<BWindow*>(looper)) window->Activate();
+                if (looper) looper->Unlock();
+                return;
+            }
+            auto* window = new summit::TaskManagerWindow();
+            fTaskManager = BMessenger(window);
+            window->Show();
             return;
         }
         if (message->what == summit::kBounceSeen) {
@@ -3868,6 +3918,8 @@ private:
         // 5 s, once for the application rather than once per window (#621).
         BMessage check(kMemoryCheck);
         fMemoryCheck = std::make_unique<BMessageRunner>(BMessenger(this), &check, 5000000);
+        // Energy Saver's state from the start (#626).
+        UpdateEnergySaver();
         // The screen saver starting locks private and Tor windows (#430).
         be_roster->StartWatching(BMessenger(this), B_REQUEST_LAUNCHED);
         // What the last quit could not finish (#328).
@@ -4246,6 +4298,32 @@ private:
     // Private (1) and Tor (2) windows' sites, for their "this visit" permissions (#344).
     std::map<int32, std::map<BMessenger, std::set<std::string>>> fOtherOpenSites;
     std::unique_ptr<BMessageRunner> fForgettingRunner, fSyncRunner, fMemoryCheck, fFreeMemoryRelease;
+#if SUMMIT_MODERN_WEBKIT
+    // Energy Saver (#626): the memory check's ticks, whether it saves now;
+    // the task manager (#640).
+    uint64 fEnergyTicks = 0;
+    std::optional<bool> fEnergySaving;
+    BMessenger fTaskManager;
+    void UpdateEnergySaver()
+    {
+        const auto mode = summit::energy::ParseMode(fShared->Read([](const summit::Profile& profile) { return profile.energySaver; }));
+        // SUMMIT_ON_BATTERY=1 (or 0) pretends to run on battery (on mains): tests.
+        auto power = summit::ReadPowerState();
+        if (const char* value = getenv("SUMMIT_ON_BATTERY"); value && *value) {
+            power.known = true;
+            power.onBattery = *value == '1';
+        }
+        const bool saving = summit::energy::Saving(mode, power);
+        if (fEnergySaving == saving) return;
+        fEnergySaving = saving;
+        summit::energy::SetSavingNow(saving);
+#ifdef B_WEBKIT_HAS_LOW_POWER_MODE
+        BWebKitSetLowPowerMode(saving);
+#endif
+        std::fprintf(stderr, "Summit: Energy Saver %s (%s%s)\n", saving ? "saves" : "does not save", summit::energy::ModeName(mode),
+            power.known ? (power.onBattery ? ", on battery" : ", on mains") : ", no battery");
+    }
+#endif
     bigtime_t fLastFreeMemoryRelease = 0;
     int64 fForgettingDue = 0;
     // Shown while private and Tor windows are locked (#430).
@@ -4845,7 +4923,7 @@ private:
         state.aids = fShared->Read([](const summit::Profile& profile) {
             return summit::BrowsingAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast,
                 profile.minimumFontSize, profile.unloadWhenMemoryIsLow, profile.overrideColors, profile.recordDownloadOrigin,
-                profile.shiftContextMenu };
+                profile.shiftContextMenu, profile.energySaver, profile.unloadUnusedMinutes, profile.keepAwakeSites, profile.busyTabWarnings };
         });
         state.dictionaries = summit::SpellingDictionaries(SpellingDirectories());
         fShared->Read([&](const summit::Profile& profile) {
@@ -4950,6 +5028,12 @@ private:
             state.AddBool("override_colors", profile.overrideColors);
             state.AddBool("record_download_origin", profile.recordDownloadOrigin);
             state.AddBool("shift_context_menu", profile.shiftContextMenu);
+            state.AddString("energy_saver", profile.energySaver.c_str());
+            state.AddInt32("unload_unused_minutes", profile.unloadUnusedMinutes);
+            std::string sites;
+            for (const auto& site : profile.keepAwakeSites) sites += (sites.empty() ? "" : ", ") + site;
+            state.AddString("keep_awake_sites", sites.c_str());
+            state.AddBool("busy_tab_warnings", profile.busyTabWarnings);
             AddSitePermissions(state, profile);
             state.AddBool("prevent_cross_site_tracking", profile.preventCrossSiteTracking);
             state.AddString("extension_privacy_controls", summit::ExtensionPrivacyControlSummary(profile).c_str());

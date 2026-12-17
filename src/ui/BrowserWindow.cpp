@@ -1650,6 +1650,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #if SUMMIT_MODERN_WEBKIT
     AddItem(fWindowMenu, "Downloads", kToggleDownloadsPanel, 'J');
     AddItem(fWindowMenu, "Show Downloads Folder", kShowDownloads);
+    // #640: also Shift+Esc (DispatchMessage), as in Chrome.
+    AddItem(fWindowMenu, "Task Manager", kShowTaskManager);
 #else
     AddItem(fWindowMenu, "Downloads", kShowDownloads, 'J');
 #endif
@@ -4761,6 +4763,12 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
     } afterDispatch { *this, message ? message->what : 0 };
 #if SUMMIT_MODERN_WEBKIT
     if (message && (message->what == B_KEY_DOWN || fTabCycle.Active()) && CycleTabKey(*message)) return;
+    // Shift+Esc: the task manager (#640), as in Chrome.
+    if (message && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_ESCAPE
+        && (message->GetInt32("modifiers", 0) & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) == B_SHIFT_KEY) {
+        be_app->PostMessage(kShowTaskManager);
+        return;
+    }
     // The user clicked or typed: the page's next download is theirs (#436).
     if (message && (message->what == B_MOUSE_DOWN || message->what == B_KEY_DOWN) && dynamic_cast<BWebKitView*>(handler))
         if (auto* tab = ActiveTab(); tab && handler == tab->view) tab->downloadsSinceInput = 0;
@@ -7948,6 +7956,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #if SUMMIT_MODERN_WEBKIT
             if (HighlightLinkResult(*message)) break;
             if (TrackChangesResult(*message)) break;
+            if (EnergyFormResult(*message)) break;
 #endif
             if (ElementPickerResult(*message)) break;
             if (message->GetUInt64("identifier", 0) == kWebAppQuery) {
@@ -8050,6 +8059,33 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kDiscardTab:
             if (const auto error = DiscardTab(message->GetInt64("id", 0)); !error.empty()) fStatus->SetText(error.c_str());
             break;
+        // Energy Saver and busy tabs (#626, #640; BrowserWindowEnergy.cpp).
+        case kEnergyTick: EnergyTick(); break;
+        case kBusyNoticeAnswer: BusyNoticeAnswer(*message); break;
+        case kShowTaskManager: be_app->PostMessage(kShowTaskManager); break;
+        case kTaskManagerTabs: {
+            BMessage reply(B_REPLY);
+            reply.AddString("tabs", TaskManagerTabs().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace).c_str());
+            reply.AddBool("private", fPrivate);
+            message->SendReply(&reply);
+            break;
+        }
+        case kTaskManagerAction: {
+            const int64 id = message->GetInt64("id", 0);
+            Tab* target = FindTabByID(id);
+            if (!target) break;
+            const std::string action = message->GetString("action", "");
+            if (action == "unload") {
+                if (const auto error = DiscardTab(id); !error.empty()) fStatus->SetText(("Task Manager: " + error).c_str());
+            } else if (action == "reload") {
+                if (!target->deferredURL.empty()) SelectTab(id);
+                else if (target->view && PrepareTabNavigation(*target)) target->view->Reload();
+            } else if (action == "show") {
+                SelectTab(id);
+                Activate();
+            }
+            break;
+        }
         case kBackToPin: case kUpdatePin: {
             const int64 id = message->GetInt64("id", fSelected);
             auto* tab = FindTabByID(id);
@@ -8894,6 +8930,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 }
             }
             fDownloads.insert(identifier);
+            // A tab downloading stays loaded while Energy Saver saves (#626).
+            if (downloadTab) fDownloadTabs[identifier] = downloadTab->id;
             if (const char* url = nullptr; message->FindString("url", &url) == B_OK)
                 if (auto target = fSaveAsTargets.find(url); target != fSaveAsTargets.end()) {
                     fSaveAsDownloads[identifier] = target->second;
@@ -8924,6 +8962,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             uint32 result = B_WEBKIT_DOWNLOAD_FAILED;
             if (message->FindUInt64("identifier", &identifier) != B_OK || !identifier) break;
             fDownloads.erase(identifier);
+            fDownloadTabs.erase(identifier);
             message->FindUInt32("result", &result);
             // A held download (#436) that was quicker than its cancel (a
             // page's blob: or data: file is there at once): its file goes,
@@ -10344,6 +10383,10 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     }
     const bool wasPlaying = tab->playingAudio;
     message.FindBool("playingAudio", &tab->playingAudio);
+#if SUMMIT_MODERN_WEBKIT
+    // Energy Saver keeps an answer to a sent form loaded (#626).
+    message.FindBool("postPage", &tab->postPage);
+#endif
     // What it plays, for the tab menu (#144): asked again when it starts
     // playing or its title changes (the next track of a playlist).
     if (tab->view && tab->playingAudio && (!wasPlaying || tab->title != titleBefore))

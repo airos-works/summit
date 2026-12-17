@@ -59,6 +59,12 @@ QGroupBox* webAppsGroup(QWidget* parent);
 QGroupBox* translationGroup(QWidget* parent);
 // Since Last Visit (docs/since-last-visit.md).
 QGroupBox* sinceLastVisitGroup(QWidget* parent);
+// Preferences › General › Energy (#626, #640): Energy Saver's mode, unloading
+// unused tabs, sites kept awake and busy-tab warnings (Preferences.cpp).
+QGroupBox* energyGroup(QWidget* parent);
+// Tools › Task Manager (#640, TaskManagerWindow.cpp): Summit's processes
+// with their CPU and memory, as air/OS's; one for all windows.
+void showTaskManager(QWidget* parent);
 // Preferences › General › Debugging Tools: the built-in MCP server (Mcp.h).
 QGroupBox* mcpGroup(QWidget* parent);
 // Preferences › Privacy › AutoFill: addresses and form history (#149).
@@ -166,6 +172,7 @@ public:
     QWidget* m_preview = nullptr;
     QLabel* m_previewSite = nullptr;
     QWidget* m_previewPage = nullptr;
+    void dismissNotice(const std::string&) override;
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;

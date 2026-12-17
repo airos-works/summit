@@ -65,6 +65,8 @@ struct McpWindowEntry {
 // The windows MCP clients may reach: private and Tor ones only when the
 // settings allow it (McpPrivateWindowsAllowed).
 std::vector<McpWindowEntry> McpWindows();
+// Every window, private and Tor ones included (the task manager, #640).
+std::vector<McpWindowEntry> McpAllWindows();
 bool McpPrivateWindowsAllowed();
 
 // Whether Summit is under remote control (the MCP server listening, or the

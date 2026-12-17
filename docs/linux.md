@@ -1200,6 +1200,25 @@ A website can be installed as an app (#75), as on air/OS
   desktop entry and icon (the site's data stays). The profile keeps the apps
   (`webApps`), as air/OS's does.
 
+## Energy Saver and the Task Manager
+
+Energy Saver ([energy-saver.md](energy-saver.md), #626) reads UPower's
+`OnBattery` (system bus; without UPower it says "no battery state" once) and
+GLib's power-profile monitor (power-profiles-daemon's power-saver profile)
+every 30 s, and a battery under `/sys/class/power_supply`. While it saves it
+calls the engine's `webkit_summit_set_low_power_mode()` (found with `dlsym`;
+an older engine logs "the engine has no low power mode") and unloads unused
+background tabs with the core rules (`linux/common/Energy.cpp`; POST answers
+from the decide-policy request method, downloads from
+`webkit_download_get_web_view`). Settings › General › Energy has the same
+choices as air/OS.
+
+The busy-tab notice, Window (GNOME main menu, KDE Tools) › Task Manager
+(Shift+Esc), the `task_manager` MCP tool and the unresponsive-page notice
+(`notify::is-web-process-responsive`: Wait / End This Page) are described in
+[task-manager.md](task-manager.md); processes are read from
+`/proc/<pid>/stat` and `statm` (`linux/common/TaskManager.cpp`).
+
 ## Debugging tools (MCP server)
 
 Added 12 December 2026. Like air/OS ([mcp.md](mcp.md)), Summit for Linux can

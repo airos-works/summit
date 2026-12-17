@@ -835,6 +835,10 @@ void BrowserWindow::RefreshNoticeBar()
             {{"Wait", with(kWaitForPage, tab->id)}, {"Stop Page", with(kStopPage, tab->id)}});
         return;
     }
+#if SUMMIT_MODERN_WEBKIT
+    // A background tab that keeps using a lot of CPU (#640).
+    if (BusyNotice()) return;
+#endif
     if (!tab->debuggers.empty()) {
         // chrome.debugger (#444): shown while attached; only Stop ends it.
         std::string names;

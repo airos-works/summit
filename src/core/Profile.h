@@ -347,6 +347,17 @@ struct Profile {
     // Preferences › Browsing: unload long-unseen background tabs when memory
     // is low (#116).
     bool unloadWhenMemoryIsLow = true;
+    // Energy Saver (#626, docs/energy-saver.md), in profile.json as
+    // "energySaver": {"mode", "unloadAfterMinutes", "keepAwake",
+    // "busyTabWarnings"}. mode: "off", "battery" (on battery or when the
+    // system saves power) or "always"; while it saves, background tabs not
+    // used for unloadUnusedMinutes (0: never) are unloaded, except the
+    // keep-awake sites (host names, subdomains included). busyTabWarnings
+    // (#640): say when a hidden tab keeps using a lot of CPU.
+    std::string energySaver = "battery";
+    int unloadUnusedMinutes = 30;
+    std::vector<std::string> keepAwakeSites;
+    bool busyTabWarnings = true;
     // Downloads carry where they came from (#436): the SUMMIT:origin and
     // SUMMIT:referrer attributes, never in private windows.
     bool recordDownloadOrigin = true;

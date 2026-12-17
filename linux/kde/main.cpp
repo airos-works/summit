@@ -347,6 +347,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     }
     layout->addWidget(summit::kde::translationGroup(dialog));
     layout->addWidget(summit::kde::sinceLastVisitGroup(dialog));
+    layout->addWidget(summit::kde::energyGroup(dialog));
     layout->addWidget(summit::kde::profilesGroup(dialog));
     layout->addWidget(summit::kde::webAppsGroup(dialog));
     auto* developer = new QGroupBox(QStringLiteral("Developer"), dialog);

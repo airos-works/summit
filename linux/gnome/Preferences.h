@@ -22,6 +22,9 @@ void AddProfilesGroup(AdwPreferencesPage*);
 void AddTranslationGroup(AdwPreferencesPage*);
 // Since Last Visit (docs/since-last-visit.md).
 void AddSinceLastVisitGroup(AdwPreferencesPage*);
+// Preferences › General › Energy (#626, #640): Energy Saver's mode, unloading
+// unused tabs, sites kept awake and busy-tab warnings.
+void AddEnergyGroup(AdwPreferencesPage*);
 // Preferences › Privacy › Passwords: the saved accounts, Import, Export,
 // Check Passwords (#487, as air/OS's).
 void AddPasswordsGroup(AdwPreferencesPage*);
