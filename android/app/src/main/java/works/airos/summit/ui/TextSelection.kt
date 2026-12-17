@@ -3,6 +3,7 @@ package works.airos.summit.ui
 import android.content.ClipData
 import android.content.Intent
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -87,11 +88,15 @@ internal fun TextSelectionLayer(browser: Browser, tab: Tab) {
         var dragging by remember { mutableStateOf(which) }
         var drag by remember { mutableStateOf(Offset.Zero) }
         // As on Android: the start's handle hangs left of the selection's start, the end's right of its end, each
-        // with the corner that points at the text; the touch area is wider than the handle, centred on it.
-        val handleLeft = if (start) x - handle else x
-        val touchLeft = handleLeft - (touch - handle) / 2
+        // with the corner that points at the text; the touch area is wider than the handle, centred on it. At the
+        // window's edge a handle hangs the other way, as Chrome's do: the start's was mostly off the screen for text
+        // at the left edge, and too close to it to drag, where the edge's swipe is Back.
+        val hangsLeft = if (start) x - handle >= 0 else x + handle > width
+        val handleLeft = if (hangsLeft) x - handle else x
+        val touchLeft = (handleLeft - (touch - handle) / 2).coerceIn(0f, (width - touch).coerceAtLeast(0f))
         Box(
           Modifier.offset { IntOffset(touchLeft.roundToInt(), y.roundToInt()) }.size(HandleTouch)
+            .systemGestureExclusion()
             .semantics { contentDescription = if (start) "Selection start" else "Selection end" }
             .pointerInput(selection, which) {
               detectDragGestures(
@@ -109,13 +114,13 @@ internal fun TextSelectionLayer(browser: Browser, tab: Tab) {
                 },
               )
             },
-          contentAlignment = Alignment.TopCenter,
+          contentAlignment = Alignment.TopStart,
         ) {
           val color = MaterialTheme.colorScheme.primary
-          Canvas(Modifier.size(HandleSize)) {
+          Canvas(Modifier.offset { IntOffset((handleLeft - touchLeft).roundToInt(), 0) }.size(HandleSize)) {
             val r = size.minDimension / 2
             drawCircle(color, r, Offset(r, r))
-            drawRect(color, if (start) Offset(r, 0f) else Offset.Zero, Size(r, r))
+            drawRect(color, if (hangsLeft) Offset(r, 0f) else Offset.Zero, Size(r, r))
           }
         }
       }
