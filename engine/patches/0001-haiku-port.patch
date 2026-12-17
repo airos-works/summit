@@ -125578,7 +125578,7 @@ index 64dbc254d60ad4fb87da4d1c829e1d5ae7146544..9e5b8a12357ab534c66e33e17116db5d
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
-index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4bc4c7bae 100644
+index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d76f61e6c8 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
 @@ -27,8 +27,13 @@
@@ -125595,7 +125595,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  
  #if USE(CURL)
  
-@@ -38,28 +43,82 @@ namespace WebCore {
+@@ -38,28 +43,100 @@ namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(CurlRequestScheduler);
  
@@ -125634,12 +125634,31 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
 +    for (auto& worker : m_workers)
 +        states.append(worker->stateHaiku());
 +    return states;
-+}
-+
+ }
+ 
+-bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client)
 +void CurlRequestScheduler::wakeUpHaiku()
 +{
 +    for (auto& worker : m_workers)
 +        worker->wakeUpHaiku();
++}
++
++void CurlRequestScheduler::releaseFreeMemoryOnWorkersHaiku()
++{
++    ASSERT(isMainThread());
++    for (auto& worker : m_workers)
++        worker->releaseFreeMemoryHaiku();
++}
++
++void CurlRequestScheduler::Worker::releaseFreeMemoryHaiku()
++{
++    {
++        Locker locker { m_mutex };
++        if (!m_runThread)
++            return;
++        m_taskQueue.append([] { WTF::releaseFastMallocFreeMemoryForThisThread(); });
++    }
++    wakeUpThreadIfPossible();
 +}
 +
 +CurlRequestScheduler::WorkerStateHaiku CurlRequestScheduler::Worker::stateHaiku()
@@ -125658,9 +125677,8 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
 +{
 +    Locker locker { m_assignmentLock };
 +    return m_assignments.get(client);
- }
- 
--bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client)
++}
++
 +void CurlRequestScheduler::unassign(CurlRequestSchedulerClient* client)
 +{
 +    Locker locker { m_assignmentLock };
@@ -125686,7 +125704,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
      return true;
  }
  
-@@ -70,10 +129,47 @@ void CurlRequestScheduler::cancel(CurlRequestSchedulerClient* client)
+@@ -70,10 +147,47 @@ void CurlRequestScheduler::cancel(CurlRequestSchedulerClient* client)
      if (!client)
          return;
  
@@ -125735,7 +125753,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  {
      {
          Locker locker { m_mutex };
-@@ -83,7 +179,7 @@ void CurlRequestScheduler::callOnWorkerThread(Function<void()>&& task)
+@@ -83,7 +197,7 @@ void CurlRequestScheduler::callOnWorkerThread(Function<void()>&& task)
      startOrWakeUpThread();
  }
  
@@ -125744,7 +125762,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  {
      ASSERT(isMainThread());
  
-@@ -108,7 +204,7 @@ void CurlRequestScheduler::startOrWakeUpThread()
+@@ -108,7 +222,7 @@ void CurlRequestScheduler::startOrWakeUpThread()
      }, ThreadType::Network);
  }
  
@@ -125753,7 +125771,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  {
      Locker locker { m_multiHandleMutex };
      if (!m_curlMultiHandle)
-@@ -117,7 +213,7 @@ void CurlRequestScheduler::wakeUpThreadIfPossible()
+@@ -117,7 +231,7 @@ void CurlRequestScheduler::wakeUpThreadIfPossible()
      m_curlMultiHandle->wakeUp();
  }
  
@@ -125762,7 +125780,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  {
      ASSERT(!isMainThread());
  
-@@ -128,7 +224,7 @@ void CurlRequestScheduler::stopThreadIfNoMoreJobRunning()
+@@ -128,7 +242,7 @@ void CurlRequestScheduler::stopThreadIfNoMoreJobRunning()
      m_runThread = false;
  }
  
@@ -125771,7 +125789,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  {
      {
          Locker locker { m_mutex };
-@@ -142,7 +238,7 @@ void CurlRequestScheduler::stopThread()
+@@ -142,7 +256,7 @@ void CurlRequestScheduler::stopThread()
      }
  }
  
@@ -125780,7 +125798,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  {
      ASSERT(!isMainThread());
  
-@@ -157,7 +253,7 @@ void CurlRequestScheduler::executeTasks()
+@@ -157,7 +271,7 @@ void CurlRequestScheduler::executeTasks()
          task();
  }
  
@@ -125789,7 +125807,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  {
      ASSERT(!isMainThread());
  
-@@ -169,6 +265,13 @@ void CurlRequestScheduler::workerThread()
+@@ -169,6 +283,13 @@ void CurlRequestScheduler::workerThread()
          m_curlMultiHandle->setMaxHostConnections(m_maxHostConnections);
      }
  
@@ -125803,7 +125821,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
      while (true) {
          {
              Locker locker { m_mutex };
-@@ -176,16 +279,26 @@ void CurlRequestScheduler::workerThread()
+@@ -176,16 +297,26 @@ void CurlRequestScheduler::workerThread()
                  break;
          }
  
@@ -125830,7 +125848,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
          while (true) {
              int messagesInQueue = 0;
              CURLMsg* msg = m_curlMultiHandle->readInfo(messagesInQueue);
-@@ -193,10 +306,21 @@ void CurlRequestScheduler::workerThread()
+@@ -193,10 +324,21 @@ void CurlRequestScheduler::workerThread()
                  break;
  
              ASSERT(msg->msg == CURLMSG_DONE);
@@ -125852,7 +125870,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  //        stopThreadIfNoMoreJobRunning();
      }
  
-@@ -206,7 +330,7 @@ void CurlRequestScheduler::workerThread()
+@@ -206,7 +348,7 @@ void CurlRequestScheduler::workerThread()
      }
  }
  
@@ -125861,7 +125879,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  {
      client->retain();
  
-@@ -214,6 +338,9 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
+@@ -214,6 +356,9 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
          CURL* handle = client->setupTransfer();
          if (!handle) {
              completeTransfer(client, CURLE_FAILED_INIT);
@@ -125871,7 +125889,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
              return;
          }
  
-@@ -228,44 +355,48 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
+@@ -228,44 +373,48 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
      m_taskQueue.append(WTF::move(task));
  }
  
@@ -125940,7 +125958,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4
  
  }
 diff --git a/Source/WebCore/platform/network/curl/CurlRequestScheduler.h b/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
-index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..b5c907eda9e31a8bf2c002d9764d4c43e2276193 100644
+index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..48ba643cb274c92e5f7150dbce675ee561a64e3d 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
 @@ -29,10 +29,13 @@
@@ -125970,7 +125988,7 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..b5c907eda9e31a8bf2c002d9764d4c43
  class CurlRequestScheduler {
      WTF_MAKE_TZONE_ALLOCATED(CurlRequestScheduler);
      WTF_MAKE_NONCOPYABLE(CurlRequestScheduler);
-@@ -50,40 +59,80 @@ public:
+@@ -50,40 +59,85 @@ public:
      CurlRequestScheduler(long maxConnects, long maxTotalConnections, long maxHostConnections);
      ~CurlRequestScheduler();
  
@@ -125993,6 +126011,10 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..b5c907eda9e31a8bf2c002d9764d4c43
 +    WEBCORE_EXPORT Vector<WorkerStateHaiku> workerStatesHaiku();
 +    // Has every worker look at its transfers' sockets again. Any thread.
 +    void wakeUpHaiku();
++    // Has every running worker give its thread's free memory back to the
++    // system (Summit #620: what it allocated for transfers is held by its
++    // thread's heap until that thread collects). Main thread.
++    WEBCORE_EXPORT void releaseFreeMemoryOnWorkersHaiku();
 +#endif
  
  private:
@@ -126037,6 +126059,7 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..b5c907eda9e31a8bf2c002d9764d4c43
 +#if PLATFORM(HAIKU)
 +        WorkerStateHaiku stateHaiku();
 +        void wakeUpHaiku() { wakeUpThreadIfPossible(); }
++        void releaseFreeMemoryHaiku();
 +#endif
 +
 +    private:
@@ -144832,20 +144855,38 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..d6a4ef63491003d1c00449a52cc30608
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b04493abf4 100644
+index 61607bf0aa293c2022b790d813bb739f322ac9ec..1c074ba171ed35e1f9a991f1abe2da34311a0783 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-@@ -27,6 +27,9 @@
+@@ -27,6 +27,27 @@
  #include "config.h"
  #include "NetworkProcess.h"
  
 +#if USE(SUMMIT_DIAGNOSTICS)
 +#include "ProcessDiagnosticsReceiver.h"
 +#endif
++#if USE(SUMMIT_DIAGNOSTICS) || PLATFORM(HAIKU)
++#if PLATFORM(HAIKU)
++#include "ProcessDiagnosticsHaiku.h"
++#else
++#include "haiku/ProcessDiagnosticsHaiku.h"
++#endif
++#include <mutex>
++#include <wtf/JSONValues.h>
++#include <wtf/Threading.h>
++#if PLATFORM(HAIKU)
++#include <WebCore/CurlContext.h>
++#include <WebCore/CurlRequestScheduler.h>
++#include <wtf/haiku/RunLoopHaiku.h>
++#endif
++#if HAVE(MALLOC_TRIM)
++#include <malloc.h>
++#endif
++#endif
  #include "ArgumentCoders.h"
  #include "Attachment.h"
  #include "AuthenticationManager.h"
-@@ -100,6 +103,7 @@
+@@ -100,6 +121,7 @@
  #include <WebCore/UserContentURLPattern.h>
  #include <algorithm>
  #include <wtf/Borrow.h>
@@ -144853,7 +144894,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  #include <wtf/CallbackAggregator.h>
  #include <wtf/CryptographicallyRandomNumber.h>
  #include <wtf/NeverDestroyed.h>
-@@ -136,12 +140,19 @@
+@@ -136,12 +158,19 @@
  #if USE(SOUP)
  #include "NetworkSessionSoup.h"
  #include <WebCore/SoupNetworkSession.h>
@@ -144873,7 +144914,48 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  #if HAVE(WEBCONTENTRESTRICTIONS)
  #include <WebCore/MockParentalControlsURLFilter.h>
  #include <WebCore/ParentalControlsURLFilter.h>
-@@ -524,6 +535,11 @@ void NetworkProcess::initializeConnection(IPC::Connection* connection)
+@@ -516,6 +545,40 @@ void NetworkProcess::initializeNetworkProcess(NetworkProcessCreationParameters&&
+     RELEASE_LOG(Process, "%p - NetworkProcess::initializeNetworkProcess: Presenting processPID=%d", this, legacyPresentingApplicationPID());
+ }
+ 
++#if USE(SUMMIT_DIAGNOSTICS) || PLATFORM(HAIKU)
++// Summit (#620): a few seconds after tabs close the browser asks this process
++// to give the free memory its allocators hold back to the system. Haiku's
++// allocator (mimalloc) keeps a heap per thread: the main thread collects its
++// own (one pass: 1.6-5.5 ms in a VM), every running loop's thread and every curl
++// worker theirs. Elsewhere the allocator is process-wide and it, then glibc's
++// malloc_trim(), run on a thread of their own. Caches and connections stay;
++// this is not a memory pressure event. releaseMs: the main thread's part.
++static void addReleaseFreeMemoryActionSummit()
++{
++    static std::once_flag once;
++    std::call_once(once, [] {
++        ProcessDiagnosticsHaiku::addAction("release-free-memory", [] {
++            auto started = MonotonicTime::now();
++#if PLATFORM(HAIKU)
++            WTF::releaseFastMallocFreeMemoryForThisThread();
++            dispatchToRunningLoopsHaiku(WTF::releaseFastMallocFreeMemoryForThisThread);
++            WebCore::CurlContext::singleton().scheduler().releaseFreeMemoryOnWorkersHaiku();
++#else
++            Thread::create("Summit release"_s, [] {
++                WTF::releaseFastMallocFreeMemory();
++#if HAVE(MALLOC_TRIM)
++                malloc_trim(0);
++#endif
++            })->detach();
++#endif
++            auto report = JSON::Object::create();
++            report->setDouble("releaseMs"_s, (MonotonicTime::now() - started).milliseconds());
++            return report;
++        });
++    });
++}
++#endif
++
+ void NetworkProcess::initializeConnection(IPC::Connection* connection)
+ {
+     AuxiliaryProcess::initializeConnection(connection);
+@@ -524,6 +587,14 @@ void NetworkProcess::initializeConnection(IPC::Connection* connection)
      // in case the main thread is unresponsive or didClose() takes too long.
      connection->setDidCloseOnConnectionWorkQueueCallback(callExitSoon);
  
@@ -144881,11 +144963,14 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
 +    // Summit for Linux: the browser's debugging tools ask about this process.
 +    ProcessDiagnosticsReceiver::singleton().initializeConnection(*connection, "network");
 +#endif
++#if USE(SUMMIT_DIAGNOSTICS) || PLATFORM(HAIKU)
++    addReleaseFreeMemoryActionSummit();
++#endif
 +
      for (auto& supplement : m_supplements.values())
          supplement->initializeConnection(connection);
  
-@@ -945,6 +961,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
+@@ -945,6 +1016,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
  void NetworkProcess::destroySession(PAL::SessionID sessionID, CompletionHandler<void()>&& completionHandler)
  {
      RELEASE_ASSERT(RunLoop::isMain());
@@ -144896,7 +144981,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  
      if (auto session = m_networkSessions.take(sessionID)) {
          auto dataStoreIdentifier = session->dataStoreIdentifier();
-@@ -1011,6 +1031,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
+@@ -1011,6 +1086,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
          session->notificationManager().getAllPushSubscriptionOrigins(WTF::move(completionHandler));
          return;
      }
@@ -144908,7 +144993,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  #endif
      completionHandler({ });
  }
-@@ -1981,7 +2006,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
+@@ -1981,7 +2061,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
  
      LOG_WITH_STREAM(Network, stream << "(NetworkProcess) Preconnecting to URL "_s << url.string() << " (storedCredentialsPolicy "_s << (int)storedCredentialsPolicy << ")"_s);
  
@@ -144917,7 +145002,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  #if ENABLE(LEGACY_CUSTOM_PROTOCOL_MANAGER)
      if (RefPtr { supplement<LegacyCustomProtocolManager>() }->supportsScheme(url.protocol().toString()))
          return;
-@@ -2093,7 +2118,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
+@@ -2093,7 +2173,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
          }
      }
  
@@ -144926,7 +145011,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          callbackAggregator->m_websiteData.hostNamesWithHSTSCache = hostNamesWithHSTSCache(sessionID);
  #endif
-@@ -2161,6 +2186,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
+@@ -2161,6 +2241,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
  
  void NetworkProcess::deleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, WallTime modifiedSince, const HashSet<WebCore::ProcessIdentifier>& activeWebProcesses, CompletionHandler<void()>&& completionHandler)
  {
@@ -144937,7 +145022,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
      auto taskIdentifier = TaskIdentifier::generate();
      bool willWait = false;
      m_deleteWebsiteDataTasks.add(taskIdentifier, DeleteWebsiteDataTask { sessionID, websiteDataTypes, modifiedSince, WTF::move(completionHandler) });
-@@ -2215,7 +2244,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2215,7 +2299,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataImpl starts deleting data modified since %f for session %" PRIu64, modifiedSince.secondsSinceEpoch().value(), sessionID.toUInt64());
      CheckedPtr session = networkSession(sessionID);
  
@@ -144946,7 +145031,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          clearHSTSCache(sessionID, modifiedSince);
  #endif
-@@ -2223,6 +2252,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2223,6 +2307,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteAllCookiesModifiedSince(modifiedSince, [clearTasksHandler] { });
@@ -144960,7 +145045,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
      }
  
      if (websiteDataTypes.contains(WebsiteDataType::Credentials)) {
-@@ -2238,6 +2274,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2238,6 +2329,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
@@ -144970,7 +145055,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  #endif
      }
  
-@@ -2327,6 +2366,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+@@ -2327,6 +2421,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
  {
@@ -144981,7 +145066,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigin finished deleting data");
-@@ -2359,6 +2402,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
+@@ -2359,6 +2457,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
  
  void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
  {
@@ -144992,7 +145077,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigins finished deleting data");
-@@ -2371,9 +2418,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2371,9 +2473,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteCookiesForHostnames(borrowedCookieHostNames->span(), [clearTasksHandler] { });
@@ -145009,7 +145094,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
  #endif
-@@ -2401,6 +2454,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2401,6 +2509,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
@@ -145019,7 +145104,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  #endif
          }
      }
-@@ -2475,6 +2531,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2475,6 +2586,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -145030,7 +145115,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2584,6 +2644,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2584,6 +2699,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -145040,7 +145125,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  #endif
                  }
              }
-@@ -3021,6 +3084,11 @@ void NetworkProcess::systemDidWake()
+@@ -3021,6 +3139,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -145052,7 +145137,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3101,6 +3169,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3101,6 +3224,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -145121,7 +145206,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3329,6 +3459,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3329,6 +3514,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -145137,7 +145222,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  #endif
      callback();
  }
-@@ -3340,6 +3479,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3340,6 +3534,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -145149,7 +145234,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..543e1c2c37d19338cc45627af6e003b0
  #endif
      callback(0);
  }
-@@ -3832,6 +3976,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3832,6 +4031,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -149887,10 +149972,10 @@ index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..b24f8c4a6c65adc09f5ff8cfd218bcee
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
-index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..74fe55e1e669a9abf183be97b68e71ef71200aba 100644
+index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..818964ef231a6c71775ab5ba7d248cdc412def08 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
-@@ -29,11 +29,45 @@
+@@ -29,11 +29,117 @@
  #include "AuxiliaryProcessMain.h"
  #include "NetworkProcess.h"
  #include "NetworkSession.h"
@@ -149898,16 +149983,88 @@ index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..74fe55e1e669a9abf183be97b68e71ef
 +#include "ProcessDiagnosticsHaiku.h"
 +#include <WebCore/CurlContext.h>
 +#include <WebCore/CurlRequestScheduler.h>
++#include <cstring>
++#include <curl/curl.h>
++#include <openssl/crypto.h>
++#include <wtf/FastMalloc.h>
 +#include <wtf/WTFProcess.h>
 +#endif
  
  namespace WebKit {
  
++#if PLATFORM(HAIKU)
++// curl and OpenSSL allocate through the engine's allocator (Summit #620).
++// With libroot's malloc, what they held for a page's transfers and
++// connections (60-70 MiB after 14 heavy sites) stayed with the process after
++// the tabs closed; the engine's allocator gives free memory back, also when
++// the browser asks for it ("release-free-memory"). Failures are NULL, as
++// both libraries expect. OpenSSL still clears key material itself
++// (OPENSSL_cleanse in CRYPTO_clear_free) before it frees it.
++// SUMMIT_NETWORK_SYSTEM_MALLOC=1 leaves them on libroot's malloc.
++static void* summitMalloc(size_t size)
++{
++    void* result = nullptr;
++    return WTF::tryFastMalloc(size ? size : 1).getValue(result) ? result : nullptr;
++}
++static void* summitCalloc(size_t count, size_t size)
++{
++    void* result = nullptr;
++    return WTF::tryFastCalloc(count ? count : 1, size ? size : 1).getValue(result) ? result : nullptr;
++}
++static void* summitRealloc(void* pointer, size_t size)
++{
++    void* result = nullptr;
++    return WTF::tryFastRealloc(pointer, size ? size : 1).getValue(result) ? result : nullptr;
++}
++static void summitFree(void* pointer)
++{
++    fastFree(pointer);
++}
++static char* summitStrdup(const char* text)
++{
++    size_t length = strlen(text) + 1;
++    auto* copy = static_cast<char*>(summitMalloc(length));
++    if (copy)
++        memcpy(copy, text, length);
++    return copy;
++}
++static void* summitCryptoMalloc(size_t size, const char*, int)
++{
++    return size ? summitMalloc(size) : nullptr;
++}
++static void* summitCryptoRealloc(void* pointer, size_t size, const char*, int)
++{
++    if (!size) {
++        fastFree(pointer);
++        return nullptr;
++    }
++    return summitRealloc(pointer, size);
++}
++static void summitCryptoFree(void* pointer, const char*, int)
++{
++    fastFree(pointer);
++}
++
++static void useEngineAllocatorForNetworkLibraries()
++{
++    const char* value = getenv("SUMMIT_NETWORK_SYSTEM_MALLOC");
++    if (value && value[0] == '1')
++        return;
++    // OpenSSL first: curl's initialization starts OpenSSL's. Each refuses
++    // (and keeps its allocator) once it has allocated anything.
++    if (!CRYPTO_set_mem_functions(summitCryptoMalloc, summitCryptoRealloc, summitCryptoFree))
++        fprintf(stderr, "Summit: OpenSSL keeps the system allocator (it was used before the network process set it)\n");
++    if (curl_global_init_mem(CURL_GLOBAL_ALL, summitMalloc, summitFree, summitRealloc, summitStrdup, summitCalloc) != CURLE_OK)
++        fprintf(stderr, "Summit: curl keeps the system allocator\n");
++}
++#endif
++
  class NetworkProcessMainCurl final: public AuxiliaryProcessMainBase<NetworkProcess> {
  public:
 +#if PLATFORM(HAIKU)
 +    bool platformInitialize() override
 +    {
++        useEngineAllocatorForNetworkLibraries();
 +        // The browser's debugging tools ask this process about its transfers
 +        // (ProcessDiagnosticsHaiku.h); the scheduler's workers are read
 +        // under their own locks, so the answer needs no main thread.
@@ -149936,7 +150093,7 @@ index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..74fe55e1e669a9abf183be97b68e71ef
      void platformFinalize() override
      {
          Vector<PAL::SessionID> sessionIDs;
-@@ -47,7 +81,14 @@ public:
+@@ -47,7 +153,14 @@ public:
  
  int NetworkProcessMain(int argc, char** argv)
  {
@@ -180767,10 +180924,10 @@ index 0000000000000000000000000000000000000000..2d3e0a4128146f22778df2c807f1f0ea
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..882d9b037f7a7d057c7ec5c4868ae14c1d3253f2
+index 0000000000000000000000000000000000000000..9ad94385633fc8efc6e435747c7db6847aa73e11
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,274 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -180789,12 +180946,19 @@ index 0000000000000000000000000000000000000000..882d9b037f7a7d057c7ec5c4868ae14c
 +#include "WebViewPrivate.h"
 +#include "WebViewStateHaiku.h"
 +#include <Bitmap.h>
++#include <OS.h>
 +#include <condition_variable>
++#include <cstdio>
 +#include <cstdlib>
 +#include <memory>
 +#include <mutex>
++#include <wtf/FastMalloc.h>
 +#include <wtf/JSONValues.h>
++#include <wtf/MainThread.h>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/RunLoop.h>
++#include <wtf/Threading.h>
++#include <wtf/haiku/RunLoopHaiku.h>
 +
 +using namespace WebKit;
 +
@@ -180924,6 +181088,40 @@ index 0000000000000000000000000000000000000000..882d9b037f7a7d057c7ec5c4868ae14c
 +    return utf8(ProcessDiagnosticsHaiku::request(team, String::fromUTF8(request ? request : "{}"), Seconds::fromMicroseconds(timeout)));
 +}
 +
++// SUMMIT_RELEASE_TRACE=1: how long each thread took (the main thread's
++// must stay short: it is the browser's).
++static void releaseFreeMemoryOnThisThread()
++{
++    static const bool trace = [] {
++        const char* value = getenv("SUMMIT_RELEASE_TRACE");
++        return value && value[0] == '1';
++    }();
++    auto started = MonotonicTime::now();
++    WTF::releaseFastMallocFreeMemoryForThisThread();
++    if (trace)
++        fprintf(stderr, "Summit release: thread %d%s %.2f ms\n", static_cast<int>(find_thread(nullptr)), isMainThread() ? " (main)" : "", (MonotonicTime::now() - started).milliseconds());
++}
++
++void BWebKitReleaseFreeMemory()
++{
++    // The run loops of the engine's own threads; the main thread is the
++    // application's and is not among them.
++    dispatchToRunningLoopsHaiku(releaseFreeMemoryOnThisThread);
++    RunLoop::mainSingleton().dispatch([] {
++        releaseFreeMemoryOnThisThread();
++        Vector<team_id> teams;
++        for (auto& network : NetworkProcessProxy::allNetworkProcesses())
++            teams.append(network->processID());
++        if (teams.isEmpty())
++            return;
++        // The request waits for the answer: not on the main thread.
++        Thread::create("Summit release"_s, [teams = WTF::move(teams)] {
++            for (auto team : teams)
++                ProcessDiagnosticsHaiku::request(team, "{\"action\":\"release-free-memory\",\"timeoutMs\":5000}"_s, 6_s);
++        })->detach();
++    });
++}
++
 +std::string BWebKitView::Diagnostics(bigtime_t timeout) const
 +{
 +    auto state = m_state;
@@ -181006,10 +181204,10 @@ index 0000000000000000000000000000000000000000..882d9b037f7a7d057c7ec5c4868ae14c
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.h b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..95cdb518170cc380ddb34b14f0b3c643c26e015d
+index 0000000000000000000000000000000000000000..86cf05d707dac4d57b5a78d5c1ee14112a7dd856
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,79 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -181044,6 +181242,15 @@ index 0000000000000000000000000000000000000000..95cdb518170cc380ddb34b14f0b3c643
 +// saying so. Any thread; waits at most timeout. An empty string: no answer
 +// (not an engine process, or one without diagnostics).
 +WK_EXPORT std::string BWebKitProcessDiagnostics(team_id, const char* request, bigtime_t timeout = 5000000);
++
++// Gives the free memory the engine's allocator holds back to the system, in
++// this process (each running loop's thread collects its own heap, as a
++// critical memory release does) and in the network processes (on a thread
++// of their own: their main thread, run loops and curl workers; curl and
++// OpenSSL allocate there). Nothing cached is dropped. For a host to call a
++// few seconds after tabs close (Summit #620). Any thread; returns at once.
++#define B_WEBKIT_HAS_RELEASE_FREE_MEMORY 1
++WK_EXPORT void BWebKitReleaseFreeMemory();
 +
 +// Crash reports. A host that wants to hear about a web process that crashes
 +// creates a port and puts its id in the environment, as
@@ -185673,10 +185880,10 @@ index 79fdb7699f9cf3593d7865a50948a0bd3cc7b06b..2c61901be6a9407abed02a3e7f641c9d
  
 diff --git a/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp b/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c268bf2befcb5f04e5f49a8b563fa66809e8c6c5
+index 0000000000000000000000000000000000000000..9b21baa036a7e804324c2018dc76277402b721b5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,179 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// Summit for Linux: engine internals for the browser's debugging tools (its
@@ -185695,9 +185902,14 @@ index 0000000000000000000000000000000000000000..c268bf2befcb5f04e5f49a8b563fa668
 +#include "WebPageProxy.h"
 +#include "WebProcessProxy.h"
 +#include <glib.h>
++#include <wtf/FastMalloc.h>
 +#include <wtf/JSONValues.h>
 +#include <wtf/RunLoop.h>
++#include <wtf/Threading.h>
 +#include <wtf/text/CString.h>
++#if HAVE(MALLOC_TRIM)
++#include <malloc.h>
++#endif
 +
 +using namespace WebKit;
 +
@@ -185829,6 +186041,23 @@ index 0000000000000000000000000000000000000000..c268bf2befcb5f04e5f49a8b563fa668
 +    report->setArray("networkProcesses"_s, WTF::move(networkProcesses));
 +    auto text = makeUTF8CString(report->toJSONString());
 +    return g_strndup(text.legacyCStringPointer(), text.length());
++}
++
++// Gives the free memory the browser and its network processes hold back to
++// the system a few seconds after tabs close (Summit #620): this process's on a
++// thread of its own (the engine's allocator, then glibc's malloc_trim()), the
++// network processes' likewise when asked ("release-free-memory"). Nothing
++// cached is dropped. Main thread; returns at once.
++WK_EXPORT void webkit_summit_release_free_memory(void)
++{
++    for (Ref process : NetworkProcessProxy::allNetworkProcesses())
++        process->sendWithAsyncReply(Messages::ProcessDiagnosticsReceiver::Report(String("{\"action\":\"release-free-memory\",\"timeoutMs\":5000}"_s)), [](String&&) { });
++    Thread::create("Summit release"_s, [] {
++        WTF::releaseFastMallocFreeMemory();
++#if HAVE(MALLOC_TRIM)
++        malloc_trim(0);
++#endif
++    })->detach();
 +}
 +
 +} // extern "C"
