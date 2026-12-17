@@ -204,6 +204,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         }
         val vertical = wide && verticalTabs
         val windowWidth = maxWidth
+        val windowShape = maxWidth / maxHeight
         if (fullscreen) {
           SideEffect {
             browser.setToolbarCover(0, now = true)
@@ -214,7 +215,10 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         }
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
           when (panel) {
-            Panel.Tabs -> TabSwitcher(browser, columns = if (wide) 4 else 2, onDone = { panel = Panel.Page })
+            // The cards are the window's shape within limits: tall on a phone, wide on its side, where 0.8 would not
+            // fit one row.
+            Panel.Tabs -> TabSwitcher(browser, columns = if (wide) 4 else 2,
+              cardAspect = windowShape.coerceIn(0.8f, 2f), onDone = { panel = Panel.Page })
             Panel.Library -> LibraryScreen(browser, librarySection, onOpen = { url ->
               browser.go(url)
               panel = Panel.Page
@@ -241,7 +245,11 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 } else ExtensionToolbarTheme(browser, tab, header = true) {
                   Column {
                     Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
-                      onTabs = { panel = Panel.Tabs }, onLibrary = {
+                      onTabs = {
+                        // The current tab's card shows its page as it is now, as from the phone's bottom bar.
+                        tab?.let { browser.capturePicture(it) }
+                        panel = Panel.Tabs
+                      }, onLibrary = {
                         librarySection = 0
                         panel = Panel.Library
                       }, onMenu = { menuOpen = true })

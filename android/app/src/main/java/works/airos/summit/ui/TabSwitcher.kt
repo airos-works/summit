@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,6 +36,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,10 +62,14 @@ import kotlin.math.roundToInt
  * sideways swipe closes it.
  */
 @Composable
-fun TabSwitcher(browser: Browser, columns: Int, onDone: () -> Unit) {
+fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone: () -> Unit) {
   val private = browser.showingPrivate
   val tabs = browser.tabs.filter { it.private == private }
   var confirmCloseAll by remember { mutableStateOf(false) }
+  // Opens on the current tab's row, as Chrome's grid: with many tabs it would be out of sight below.
+  val grid = key(private) {
+    rememberLazyGridState(initialFirstVisibleItemIndex = tabs.indexOf(browser.selected).coerceAtLeast(0) / columns * columns)
+  }
 
   Column(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -87,13 +93,14 @@ fun TabSwitcher(browser: Browser, columns: Int, onDone: () -> Unit) {
     } else {
       LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
+        state = grid,
         modifier = Modifier.weight(1f),
         contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         items(tabs, key = { it.id }) { tab ->
-          TabCard(browser, tab, current = tab === browser.selected, onOpen = {
+          TabCard(browser, tab, current = tab === browser.selected, aspect = cardAspect, onOpen = {
             browser.select(tab)
             onDone()
           }, onClose = { browser.close(tab) })
@@ -133,7 +140,7 @@ fun TabSwitcher(browser: Browser, columns: Int, onDone: () -> Unit) {
 }
 
 @Composable
-private fun TabCard(browser: Browser, tab: Tab, current: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
+private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float, onOpen: () -> Unit, onClose: () -> Unit) {
   var dragX by remember { mutableFloatStateOf(0f) }
   val shape = RoundedCornerShape(14.dp)
   Column(
@@ -172,10 +179,11 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, onOpen: () -> 
       }
       IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(SummitIcons.Close, "Close", Modifier.size(16.dp)) }
     }
-    Box(Modifier.fillMaxWidth().aspectRatio(0.8f).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+    Box(Modifier.fillMaxWidth().aspectRatio(aspect).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
       val picture = tab.picture
       if (picture != null) {
-        Image(picture, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter,
+        // Cropped from the top left, where a page starts: a page wider than the card would lose its left edge.
+        Image(picture, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopStart,
           modifier = Modifier.fillMaxSize())
       } else {
         Text(tab.url.takeUnless { it.isBlank() || it == "about:blank" } ?: "New Tab", maxLines = 3, overflow = TextOverflow.Ellipsis,
