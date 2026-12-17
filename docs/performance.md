@@ -187,6 +187,106 @@ application's check reached the window and its background tabs unloaded.
 An extension package installed through the installer. Host unit tests
 pass.
 
+## 18 December 2026 — Where uBlock Origin's time goes on pages that change a lot (#616)
+
+**Setup.** air/OS VM (6 vCPUs, llvmpipe) on a busy shared host. uBlock
+Origin 1.77.4, the Firefox package from AMO, default lists, with generic
+hiding applied: the content blocker excepts browserbench.org, so the pages
+were served from the host's address. `tools/bench/compare-builds.py
+--config extensions --generic-hiding`.
+
+**What it costs.**
+
+- The 12 TodoMVC suites, 6 rounds (20 of 52 runs left out as disturbed):
+  uBlock Origin against none **-9.8 % [-17.0, -1.8]** (median per round
+  -8.1 %). The suites took 2698 ms per iteration without it and 3016 ms with
+  it, so it added about 320 ms.
+  - The most: jQuery +130 ms, ES6-Webpack-Complex-DOM +60 ms, JavaScript-ES5
+    +34 ms, Backbone +24 ms, Svelte-Complex-DOM +23 ms.
+  - About nothing: React-Complex-DOM, Preact, Vue.
+- Speedometer 3.1 as a whole, 6 rounds on a host at load 40-55 (6 of 17
+  runs left out): -0.02 % [-9.2, +10.1], 4.129 without and 4.137 with it.
+  That is too noisy to show either the 3-6 % measured on hardware (#290)
+  or a loss below 2 %. The other suites change little, so the TodoMVC
+  share of the loss above is about 2-3 % of the whole score.
+
+**The split.** These figures come from a copy of the content script with
+timers around its parts (`ubo-timed`): totals per suite document, kept in
+the page's `localStorage` and read through MCP after each run. They are per
+Speedometer iteration, over all 12 TodoMVC suites, from 3 runs.
+
+| Part | ms | What it does |
+| --- | --- | --- |
+| Surveyor's observer callback | 73.7 | walks every added node of every record (3300 records); its `querySelectorAll('[id],[class]')` is only 7.5 ms of this |
+| Survey frames | 50.2 | hashes ids and classes (24,000 elements), mostly the first survey of each Complex-DOM page (about 7 ms a load) |
+| domWatcher's frame | 20.1 | its listeners, chiefly the iframe collapser's `getElementsByTagName('iframe')` under each added element |
+| domWatcher's observer callback | 6.3 | keeps the added and removed node lists |
+| Answers to lookups | 1.4 | 24 lookups with about 70 new hashes each; no answer carried CSS |
+| **Its own JavaScript** | **152** | |
+
+- **Messages and style changes cost almost nothing here.** No lookup
+  answer carried CSS, so the survey caused no style change. The sheets
+  injected at document start cost the same with or without surveying.
+- **The rest, about 170 ms, is outside the callbacks.** It is the engine's
+  part of the two observers:
+  - finding and queueing records for every mutation (`subtree` on the
+    document, so every change in the page);
+  - turning records into JavaScript objects in the extension's world;
+  - collecting the wrappers made there.
+- **jQuery shows the pattern.** Its TodoMVC renders the whole list again
+  with `.html()` on each change. Most added `li` are gone before the
+  observer runs, but the surveyor still makes a wrapper for each to see
+  `parentElement === null`.
+- **The ablation agrees, roughly.** Variants of the package (6 rounds,
+  intervals all crossing zero apart from the full package's) gave these
+  scores against none:
+  - observers on but the survey of changes off: -5.3 %;
+  - no surveyor: -4.1 %;
+  - no domWatcher observer: -3.5 %.
+
+  A variant without lookups also stops surveying after its first 4 ms
+  slice, because only an answer schedules the next one. So it says nothing
+  about the messages alone.
+
+**Isolated worlds cost more per node.** `tools/bench/pages/wrappers.html`
+times the same observer work (walk the added nodes, query `[id],[class]`
+in them, read each class) in the page's world and in an extension's
+isolated world (`wrappers-extension/`). For 10,000 list items
+(50,000 elements), 4 rounds: page **24 ms**, isolated world **44 ms**
+(medians of 22-26 and 42-46). An isolated world keeps its wrappers in a
+hash map (`DOMWrapperWorld::wrappers()`); the page's world keeps them in a
+slot in each object. That costs about 0.4 µs more for each node an
+extension touches. For uBlock Origin on these suites, that is perhaps
+30-40 ms of the 320 ms.
+
+**Engine options considered, not done.**
+
+- A wrapper slot for one isolated world: 8 bytes in every DOM object, deep
+  changes to wrapper caching and GC, for at most about a tenth of this
+  cost. The upstream engine has not wanted per-node memory for this.
+- Cheaper records: the records are already shared between observers of
+  one world, and node wrappers are made only when read. The rest of the
+  cost is the walk, which the extension chooses.
+- A native class and id token watch, as Summit's own blocker uses (#351):
+  Helium's uBlock Origin core shows that it removes most of this cost. It
+  needs uBlock Origin to adopt an API, so it waits for interest upstream
+  (#616 proposal).
+
+**Proposal for uBlock Origin** (in #616, not filed upstream):
+
+- Do the surveyor's walk in its survey frame, not in the observer
+  callback. Queue the records' node lists, as domWatcher does, and drop
+  nodes that are no longer connected before any other work.
+- Use one observer for domWatcher and the surveyor.
+- Coalesce bursts: past some number of records in a frame, stop walking
+  them and survey the changed subtrees once after the burst. This is
+  Ardia's change; an ad may show briefly.
+- Have the collapser skip documents without iframes.
+- Remember class strings already hashed.
+
+The bar (under 2 %) is not met by Summit alone. What remains is the
+extension's own JavaScript and the observers it asks for.
+
 ## 17 December 2026 — What the page scripts cost, and starting them with the user (#614)
 
 Summit adds scripts to every page (src/ui/PageScripts.cpp,
@@ -9282,6 +9382,7 @@ The three findings that matter most:
 | `tools/bench/compare-builds.py` | **Comparing builds (#613)**: two or more builds interleaved in rotated order, fresh copies of warmed profiles, settled machine, paired differences per suite with 95 % intervals, a warning below -2 %; Speedometer, JetStream, MotionMark or a page of `pages/`; air/OS over SSH or Linux. See [Comparing builds](#17-december-2026--comparing-builds-and-the-check-before-a-release-613) |
 | `tools/bench/qemu-throttle.py` | `compare-builds.py --hook` that pauses the test VM for a while every period during one build's runs (a real slowdown for checking the tool) |
 | `tools/bench/pages/frames.html` | Batches of 60 frames (a small sign-in page, or empty) and 2000 rounds of synthetic focus, click, input, key and change events in a plain form: what page scripts cost per frame and per event (#614) |
+| `tools/bench/pages/wrappers.html` | The same MutationObserver work (walk added nodes, query `[id],[class]`, read classes) timed in the page's world and, with `wrappers-extension/` installed, in an extension's isolated world (#616) |
 | `tools/bench/serve-speedometer.py` | Threaded static server (127.0.0.1) for the pristine checkout in `.cache/speedometer-3.1`; injects the result collector into the served `index.html`; receives results; `--slowdown` stretches the runner's clock (self-test of compare-builds.py) |
 | `tools/bench/run-speedometer.py` | One benchmark run: load check, server, browser launch with a fresh profile, window sizing, contamination/crash/hang detection, screenshots, JSON, shutdown of its own instance, summary table. `--official` for browserbench.org |
 | `tools/bench/run-probe.py` + `pages/probe.html` | Port-level diagnostic page: JIT tier check, allocation/DOM/layout kernels, timer and task latency, rAF cadence, the cost of Speedometer's "async window" |

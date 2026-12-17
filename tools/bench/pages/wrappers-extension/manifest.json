@@ -1,0 +1,17 @@
+{
+  "manifest_version": 2,
+  "name": "Isolated-world probe",
+  "version": "1.0",
+  "description": "Measures a MutationObserver in an extension's isolated world for tools/bench/pages/wrappers.html (#616).",
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*"
+      ],
+      "js": [
+        "probe.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

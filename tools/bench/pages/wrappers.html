@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Isolated-world wrappers</title>
+<style>#wrappers-box { display: none; }</style>
+<p>What it costs a MutationObserver to look at the nodes a page adds, in the page's own script world and in an
+extension's isolated world (#616). Each round puts <code>nodes</code> list items (each with four elements inside)
+into a box with <code>innerHTML</code>. An observer then reads every added node's type, name and parent, queries
+<code>[id],[class]</code> in it and reads the class of each element found, as uBlock Origin's surveyor does.
+The isolated world's observer comes from the extension in <code>wrappers-extension/</code> (install it to measure
+it). Parameters: <code>nodes</code> (default 1000), <code>rounds</code> (default 12; the first is left out).
+Result: <code>window.summitBenchResult</code> (median ms per round of each world's observer callback; score = 1000 /
+their geometric mean).</p>
+<pre id="report"></pre>
+<div id="wrappers-box"></div>
+<script>
+'use strict';
+const parameters = new URLSearchParams(location.search);
+const nodeCount = Number(parameters.get('nodes') || 1000);
+const rounds = Number(parameters.get('rounds') || 12);
+const box = document.getElementById('wrappers-box');
+const item = '<li class="todo"><div class="view"><input class="toggle" type="checkbox"><label>Item</label>'
+    + '<button class="destroy"></button></div></li>';
+const html = '<ul class="todo-list">' + item.repeat(nodeCount) + '</ul>';
+// The same work as the extension's probe.js.
+const look = (records) => {
+    let seen = 0;
+    for (const record of records) {
+        for (const node of record.addedNodes) {
+            if (node.nodeType !== 1 || node.parentElement === null || node.localName === 'script') continue;
+            seen += 1;
+            if (node.firstElementChild === null) continue;
+            for (const element of node.querySelectorAll('[id],[class]')) {
+                seen += 1;
+                element.getAttribute('class');
+            }
+        }
+    }
+    return seen;
+};
+let pageMs = 0;
+const observer = new MutationObserver((records) => {
+    if (box.dataset.world !== 'page') return;
+    const start = performance.now();
+    look(records);
+    pageMs = performance.now() - start;
+});
+observer.observe(box, { childList: true, subtree: true });
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+const median = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted.length % 2 ? sorted[sorted.length >> 1] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+};
+const fill = async (world) => {
+    box.textContent = '';
+    await nextTask();
+    box.dataset.world = world;
+    box.innerHTML = html;
+    await nextTask();
+    box.dataset.world = '';
+};
+(async () => {
+    // Up to 5 seconds for the extension's content script (it starts at document idle).
+    for (let wait = 0; wait < 50 && !document.documentElement.dataset.wrappersProbe; ++wait)
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    const isolated = Boolean(document.documentElement.dataset.wrappersProbe);
+    const times = { page: [], isolated: [] };
+    for (let round = 0; round < rounds; ++round) {
+        await fill('page');
+        times.page.push(pageMs);
+        if (isolated) {
+            await fill('isolated');
+            times.isolated.push(Number(box.dataset.isolatedMs));
+        }
+    }
+    box.textContent = '';
+    const parts = { page: median(times.page.slice(1)) };
+    if (isolated) parts.isolated = median(times.isolated.slice(1));
+    const values = Object.values(parts);
+    const score = 1000 / Math.exp(values.reduce((sum, value) => sum + Math.log(value), 0) / values.length);
+    document.getElementById('report').textContent = JSON.stringify({ score, parts, times }, null, 1);
+    window.summitBenchResult = { score, parts, times };
+})();
+</script>
