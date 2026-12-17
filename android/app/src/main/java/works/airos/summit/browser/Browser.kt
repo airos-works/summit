@@ -1169,6 +1169,7 @@ class Browser private constructor(private val appContext: Context) {
         if (!tab.private && !offTheRecord.asking(tab)) tab.lastCommittedUrl = url
         if (tab.url != url) pictures.invalidate(tab)
         tab.url = url
+        tab.committedUrl = url
         tab.canGoBack = page.canGoBack()
         tab.canGoForward = page.canGoForward()
         sessionChanged(tab)
@@ -1189,6 +1190,16 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onDownloadStart(page: WebPage, download: WPEDownload) {
+        // A link to a file the server sends as an attachment starts as a load, and the page stays: its address went
+        // back in the address field, as in Chrome. The file's stayed there, and in the session, so a tab loaded again
+        // (shown after being discarded, or after a restart) asked for the file again, over a blank page.
+        val file = download.url.toString()
+        if (tab.url != tab.committedUrl && (tab.url == file || tab.url == download.requestedUrl?.toString())) {
+          tab.url = tab.committedUrl
+          tab.loading = false
+          tab.awaitingResponse = false
+          sessionChanged(tab)
+        }
         pageDownload(tab, download)
       }
 

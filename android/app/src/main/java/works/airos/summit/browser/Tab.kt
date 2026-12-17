@@ -30,6 +30,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   internal var safetyWarning by mutableStateOf<SafeBrowsing.Warning?>(null)
   internal var allowedNavigation: String? = null
   var url by mutableStateOf(url)
+  /** The address of the page the tab shows (its last committed load), private tabs' too; a new tab's to begin with. */
+  internal var committedUrl = url
   var title by mutableStateOf(title)
   var progress by mutableIntStateOf(0)
   internal var translation by mutableStateOf<PageTranslation.State?>(null)
