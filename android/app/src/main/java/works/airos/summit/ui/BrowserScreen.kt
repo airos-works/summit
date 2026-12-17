@@ -360,7 +360,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           SavedDetailsPrompt(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
         }
         if ((panel == Panel.Page || panel == Panel.Tabs) && !editing && !menuOpen) {
-          ClosedTabsBar(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
+          MessageBar(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
         }
         PrivacyReportHost(browser)
         browser.question?.let { question ->

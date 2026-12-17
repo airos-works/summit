@@ -224,6 +224,10 @@ class Browser private constructor(private val appContext: Context) {
   private val pictures = TabPictures<Tab>(maxLivePages * 2 * 1024 * 1024) { it.picture = null }
 
   init {
+    // A finished download offers to open the file, as Chrome's bar does; a failed one says so (it was silent).
+    downloads.onMessage = { item, text ->
+      showBarMessage(if (item.state == "done") BarMessage(text, "Open") { downloads.open(java.io.File(item.path)) } else BarMessage(text))
+    }
     downloads.confirmOpen = { name, site, open ->
       ask(Question("Open $name?", (if (site.isNotEmpty()) "It came from $site. " else "") +
         "Files of this kind can install or run programs, or open as web pages with access to your device's files.",
@@ -747,25 +751,44 @@ class Browser private constructor(private val appContext: Context) {
    * of them was shown, and the tab opened in place of the last one. Private, container and Tor tabs are never
    * recorded, so they never come back in the default store.
    */
-  class ClosedTabs(val count: Int, val shown: Int, val replacement: Tab?)
+  private class ClosedTabs(val count: Int, val shown: Int, val replacement: Tab?)
 
-  var closedTabs by mutableStateOf<ClosedTabs?>(null)
+  /**
+   * A short message at the foot of the page or the tabs (MessageBar), with an action, as Chrome's: "Tab closed ·
+   * Undo", "Downloaded … · Open". The next one replaces it; it goes after a few seconds.
+   */
+  class BarMessage(val text: String, val action: String? = null, val run: () -> Unit = {})
+
+  var barMessage by mutableStateOf<BarMessage?>(null)
     private set
+  private var undoMessage: BarMessage? = null
 
+  fun showBarMessage(message: BarMessage) {
+    undoMessage = null
+    barMessage = message
+  }
+
+  /** The bar's time is up, or its action ran. */
+  fun dismissBarMessage(message: BarMessage) {
+    if (barMessage !== message) return
+    barMessage = null
+    if (undoMessage === message) undoMessage = null
+  }
+
+  /** The closed tabs the bar offers back changed (Ctrl+Shift+T, an extension's sessions.restore): no more Undo. */
   fun forgetClosedTabs() {
-    closedTabs = null
+    undoMessage?.let { dismissBarMessage(it) }
   }
 
   /** Reopens the last tab (or tabs closed together) closed, where it was (Ctrl+Shift+T, as on the desktop). */
   fun reopenClosedTab(): Boolean {
-    closedTabs = null
+    forgetClosedTabs()
     return reopenClosed(select = true) != null
   }
 
   /** The Undo of the "Tab closed" bar: the tabs closed, back in their places, and the one shown shown again. */
-  fun undoCloseTabs() {
-    val closed = closedTabs ?: return
-    closedTabs = null
+  private fun undoCloseTabs(closed: ClosedTabs) {
+    forgetClosedTabs()
     reopenClosed(select = false)?.getOrNull(closed.shown)?.let { select(it) }
     // The empty tab put in place of the last one closed goes, as nothing was done in it.
     closed.replacement?.takeIf { it in tabs && it !== selected && !it.private && (it.url.isEmpty() || it.url == "about:blank") }
@@ -845,8 +868,12 @@ class Browser private constructor(private val appContext: Context) {
       val next = successorAfterClose(before, closing, visible, true, clearHighlightsOnActiveClose)
       if (next != null) select(next, highlighted) else replacement = newTab(homeUrl())
     }
-    if (undoable || recorded.isNotEmpty()) closedTabs = if (!undoable || recorded.isEmpty()) null
-      else ClosedTabs(recorded.size, recorded.indexOfFirst { it.first === visible }, replacement)
+    if (undoable && recorded.isNotEmpty()) {
+      val closed = ClosedTabs(recorded.size, recorded.indexOfFirst { it.first === visible }, replacement)
+      val message = BarMessage(if (closed.count == 1) "Tab closed" else "${closed.count} tabs closed", "Undo") { undoCloseTabs(closed) }
+      showBarMessage(message)
+      undoMessage = message
+    } else if (undoable || recorded.isNotEmpty()) forgetClosedTabs()
     if (tabs.none { it.private }) privateLocked = false
     for (visit in visits) {
       if (tabs.any { it.visit === visit }) continue

@@ -18,27 +18,29 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import works.airos.summit.browser.Browser
 
-private const val CLOSED_TABS_BAR_MS = 6000L
+private const val MESSAGE_BAR_MS = 6000L
 
 /**
- * "Tab closed · Undo" after the person closes tabs (a tab's ×, Close Tab, Close Others, Close All), as in Chrome and
- * Firefox: a mistaken tap no longer loses the tab. It goes after a few seconds, longer with a screen reader.
+ * Browser.barMessage at the foot of the page or the tabs, as Chrome's and Firefox's: "Tab closed · Undo" after the
+ * person closes tabs (a mistaken tap no longer loses them), "Downloaded … · Open" when a download ends. It goes
+ * after a few seconds, longer with a screen reader.
  */
 @Composable
-internal fun ClosedTabsBar(browser: Browser, modifier: Modifier) {
-  val closed = browser.closedTabs ?: return
+internal fun MessageBar(browser: Browser, modifier: Modifier) {
+  val message = browser.barMessage ?: return
   val accessibility = LocalAccessibilityManager.current
-  key(closed) {
+  key(message) {
     // Taps on it are its own, not the page's under it (MainActivity.pageUnder).
     DisposableEffect(Unit) { onDispose { browser.pageOverlay = null } }
     LaunchedEffect(Unit) {
-      delay(accessibility?.calculateRecommendedTimeoutMillis(CLOSED_TABS_BAR_MS, containsIcons = false,
-        containsText = true, containsControls = true) ?: CLOSED_TABS_BAR_MS)
-      if (browser.closedTabs === closed) browser.forgetClosedTabs()
+      delay(accessibility?.calculateRecommendedTimeoutMillis(MESSAGE_BAR_MS, containsIcons = false,
+        containsText = true, containsControls = message.action != null) ?: MESSAGE_BAR_MS)
+      browser.dismissBarMessage(message)
     }
     Snackbar(
       modifier = modifier.padding(horizontal = 16.dp).widthIn(max = 480.dp)
@@ -47,13 +49,18 @@ internal fun ClosedTabsBar(browser: Browser, modifier: Modifier) {
           browser.pageOverlay = android.graphics.Rect(bounds.left.toInt(), bounds.top.toInt(), bounds.right.toInt(), bounds.bottom.toInt())
         }
         .semantics { liveRegion = LiveRegionMode.Polite },
-      action = {
-        TextButton(onClick = browser::undoCloseTabs, colors = ButtonDefaults.textButtonColors(contentColor = SnackbarDefaults.actionColor)) {
-          Text("Undo")
+      action = message.action?.let { label ->
+        {
+          TextButton(onClick = {
+            browser.dismissBarMessage(message)
+            message.run()
+          }, colors = ButtonDefaults.textButtonColors(contentColor = SnackbarDefaults.actionColor)) {
+            Text(label)
+          }
         }
       },
     ) {
-      Text(if (closed.count == 1) "Tab closed" else "${closed.count} tabs closed")
+      Text(message.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
   }
 }

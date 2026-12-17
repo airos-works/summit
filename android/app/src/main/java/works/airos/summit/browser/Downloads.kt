@@ -50,6 +50,14 @@ class Downloads(private val context: Context) {
     if (showToasts()) Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
   }
 
+  /** How a page's download goes, for the person (Browser's message bar, Open once done); a toast without one. */
+  var onMessage: ((item: Item, text: String) -> Unit)? = null
+
+  private fun tell(item: Item, text: String) {
+    if (!showToasts()) return
+    onMessage?.invoke(item, text) ?: toast(text)
+  }
+
   private fun report(event: String, item: Item) {
     onPageDownload?.invoke(event, item)
   }
@@ -77,7 +85,8 @@ class Downloads(private val context: Context) {
     val nominal = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name).path
     item.path = nominal
     items.add(0, item)
-    toast("Downloading $name")
+    // In the bar its end replaces: a toast stayed over that bar for a quick download.
+    tell(item, "Downloading $name…")
     report("started", item)
     var lastReport = 0L
     download.start(partial, object : WPEDownload.Listener {
@@ -94,6 +103,19 @@ class Downloads(private val context: Context) {
 
       override fun onFinished(download: WPEDownload) {
         item.download = null
+        // The engine ends a download whose connection broke early as finished, and the piece was saved as the file
+        // (200 KB of a 5 MB one). A file well short of the length the server gave failed: a compressed response can
+        // come out a little shorter than that length, hence the margin.
+        val length = partial.length()
+        if (item.total > 0 && length + item.total / 100 < item.total) {
+          item.state = "failed"
+          item.error = "NETWORK_FAILED"
+          partial.delete()
+          Log.w("Summit", "a download ended early: $length of ${item.total} bytes")
+          tell(item, "Could not download $name: the connection ended early")
+          report("finished", item)
+          return
+        }
         // Where it came from (#436), for apps that show it (the Downloads collection's DOWNLOAD_URI and REFERER_URI);
         // never for private tabs, and not when Settings › Downloads turns it off.
         val record = !private && works.airos.summit.core.SummitCore.flag("recordDownloadOrigin")
@@ -109,7 +131,7 @@ class Downloads(private val context: Context) {
         partial.delete()
         item.received = maxOf(item.received, item.total)
         // A Tor tab's file (#357): the app that opens it connects outside Tor if it loads anything.
-        toast(if (item.state != "done") "Could not save $name"
+        tell(item, if (item.state != "done") "Could not save $name"
           else if (tor) "Downloaded $name. An app that opens it may connect outside Tor." else "Downloaded $name")
         report("finished", item)
       }
@@ -121,6 +143,7 @@ class Downloads(private val context: Context) {
         item.error = description
         partial.delete()
         Log.w("Summit", "a download failed: $description")
+        if (!item.cancelled) tell(item, "Could not download $name")
         report("finished", item)
       }
     })
