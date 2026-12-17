@@ -44,6 +44,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -164,6 +166,22 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   LaunchedEffect(imeVisible) {
     if (imeWasVisible && !imeVisible && editing) endEditing()
     imeWasVisible = imeVisible
+  }
+  // The page's field the keyboard came up for comes into view once the keyboard is up, as in Chrome: it stayed
+  // under the keyboard until something was typed in it.
+  val ime = WindowInsets.ime
+  val imeDensity = LocalDensity.current
+  LaunchedEffect(imeVisible) {
+    if (!imeVisible || editing) return@LaunchedEffect
+    // Settled: the same height some frames apart, at the end of the keyboard's animation.
+    var last = -1
+    while (true) {
+      val bottom = ime.getBottom(imeDensity)
+      if (bottom > 0 && bottom == last) break
+      last = bottom
+      delay(REVEAL_FIELD_DELAY_MS)
+    }
+    browser.revealFocusedField()
   }
 
   BackHandler(enabled = panel != Panel.Page || menuOpen || editing || browser.shieldPanel || tab?.canGoBack == true || tab != null) {
@@ -1283,3 +1301,5 @@ private fun ConnectionSheet(browser: Browser, tab: Tab) {
   )
 }
 
+/** How often the keyboard's height is checked until it settles, before the page's field is brought into view. */
+private const val REVEAL_FIELD_DELAY_MS = 100L

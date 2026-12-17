@@ -87,6 +87,20 @@ class Browser private constructor(private val appContext: Context) {
       fetch(href, { cache: 'reload', credentials: 'include' }).then(go, go);
       return true;
     })()"""
+    /** Browser.revealFocusedField: the focused field (in shadow trees too) scrolls into view, if it is out of it. */
+    private const val REVEAL_FIELD = """(() => {
+      let e = document.activeElement;
+      while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
+      if (!e || e === document.body || e === document.documentElement) return false;
+      const field = e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT' ||
+        (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/i.test(e.type));
+      if (!field && e.tagName !== 'IFRAME') return false;
+      const r = e.getBoundingClientRect(), v = window.visualViewport;
+      const top = v ? v.offsetTop : 0, bottom = top + (v ? v.height : innerHeight);
+      if (r.top >= top && r.bottom <= bottom) return false;
+      e.scrollIntoView({ block: r.height > bottom - top ? 'start' : 'nearest', inline: 'nearest' });
+      return true;
+    })()"""
     /** The token of fullscreenOrientation's pending checks. */
     private val FULLSCREEN_ORIENTATION = Any()
     /** The shape of the fullscreen element's video: "landscape", "portrait" or "none" (not known yet, or no video). */
@@ -306,6 +320,15 @@ class Browser private constructor(private val appContext: Context) {
     page.evaluateJavascriptInWorld(TextSelection.WORLD, RELOAD_FOR_LAYOUT) { result ->
       if (result != "true" && !page.isDestroyed) page.reload()
     }
+  }
+
+  /** Brings the page's focused text field into view if the keyboard covers it (BrowserScreen, when it is up). */
+  fun revealFocusedField() {
+    val v = view ?: return
+    if (!v.hasFocus()) return
+    val page = selected?.page ?: return
+    if (page.isDestroyed) return
+    page.evaluateJavascriptInWorld(TextSelection.WORLD, REVEAL_FIELD, null)
   }
 
   fun exitFullscreen() {
