@@ -92,6 +92,7 @@
 #include <WebPage.h>
 #include <WebSettings.h>
 #endif
+#include <WebKit/WebKitDiagnostics.h>
 #include <filesystem>
 #include <functional>
 #include <algorithm>
@@ -999,6 +1000,7 @@ public:
             if (torWindow && std::none_of(fWindows.begin(), fWindows.end(), [](const WindowRecord& window) { return window.tor; }))
                 EndTorSession();
 #endif
+            ScheduleFreeMemoryRelease();
             if (fQuitting) {
                 SUMMIT_QUIT_TRACE("window closed, %zu left", fWindows.size());
                 // Quitting keeps every window's tabs for the next start.
@@ -1666,6 +1668,19 @@ public:
             }
             return;
         }
+        if (message->what == summit::kPagesReleased) {
+            ScheduleFreeMemoryRelease();
+            return;
+        }
+        if (message->what == kReleaseFreeMemory) {
+            fFreeMemoryRelease.reset();
+            if (fQuitting) return;
+            fLastFreeMemoryRelease = system_time();
+#ifdef B_WEBKIT_HAS_RELEASE_FREE_MEMORY
+            BWebKitReleaseFreeMemory();
+#endif
+            return;
+        }
         if (message->what == kMemoryCheck) {
             // One check for the application (#621); the windows look at
             // their tabs only when memory is short.
@@ -2023,6 +2038,7 @@ public:
             fForgettingRunner.reset();
             fSyncRunner.reset();
             fMemoryCheck.reset();
+            fFreeMemoryRelease.reset();
             be_roster->StopWatching(BMessenger(this));
             BWebKitContext::SetExtensionProxyHandler(nullptr);
             BWebKitContext::SetExtensionPrivacyHandler(nullptr);
@@ -2820,7 +2836,8 @@ private:
         GiveNetworkSettings();
         CheckBlockerNotice();
     }
-    static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin', kMemoryCheck = 'amem';
+    static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin', kMemoryCheck = 'amem',
+        kReleaseFreeMemory = 'rfrm';
     // The choices the navigation filter follows (#324, #326).
     void GiveLinkPrivacyChoices()
     {
@@ -3245,6 +3262,18 @@ private:
         BMessage pulse(kSyncPulse);
         fSyncRunner = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, milliseconds > 0 ? milliseconds * 1000 : 1000000, 1);
     }
+    // Closed and unloaded tabs leave free memory with the allocators of the
+    // browser and the network process, which kept it (#620). It is given
+    // back 5 s after the last page of a burst goes, at most every 30 s
+    // (BWebKitReleaseFreeMemory(); performance.md, 17 December 2026).
+    void ScheduleFreeMemoryRelease()
+    {
+        if (fQuitting) return;
+        bigtime_t delay = 5000000;
+        if (fLastFreeMemoryRelease) delay = std::max(delay, fLastFreeMemoryRelease + 30000000 - system_time());
+        BMessage release(kReleaseFreeMemory);
+        fFreeMemoryRelease = std::make_unique<BMessageRunner>(BMessenger(this), &release, delay, 1);
+    }
     void ForgettingPulse()
     {
         const int64 now = std::time(nullptr);
@@ -3456,7 +3485,8 @@ private:
     std::map<BMessenger, std::set<std::string>> fOpenSites;
     // Private (1) and Tor (2) windows' sites, for their "this visit" permissions (#344).
     std::map<int32, std::map<BMessenger, std::set<std::string>>> fOtherOpenSites;
-    std::unique_ptr<BMessageRunner> fForgettingRunner, fSyncRunner, fMemoryCheck;
+    std::unique_ptr<BMessageRunner> fForgettingRunner, fSyncRunner, fMemoryCheck, fFreeMemoryRelease;
+    bigtime_t fLastFreeMemoryRelease = 0;
     int64 fForgettingDue = 0;
     // Shown while private and Tor windows are locked (#430).
     BMessenger fPrivateLock;

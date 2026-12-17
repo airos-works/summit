@@ -1,5 +1,85 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 17 December 2026 — Free memory given back after tabs close (#620)
+
+**What was measured.** The browser's and the network process's resident
+memory (air/OS: the MCP `memory` tool, which also splits it into libroot's
+`malloc heaps` and the engine's allocator, mimalloc, in
+`JavaScript heap and malloc`; Linux: `VmRSS` and `RssAnon` of
+`summit-gnome` and `WPENetworkProcess`) at the start on about:blank, with
+14 heavy sites open (Wikipedia, GitHub, BBC News, The Verge, MDN, YouTube,
+Hacker News, Amazon, CNN, Apple, Microsoft, Python docs, Stack Overflow,
+Reddit; 90 s after the last), then 3 s, 1 min and 3 min after closing 12 of
+them. air/OS: the x86_64 QEMU VM, a profile whose disk cache had seen the
+sites once. Linux: Debian 13 container under cage, the `latest-linux`
+packages (engine of 29 May builds) with `summit-gnome` rebuilt.
+
+**Before.** Nothing came back. air/OS, MiB resident, browser / network:
+start 40.0 / 32.7, 14 open 81.7 / 131.6, 1 min after closing 53.9 / 121.0,
+3 min 52.3 / 116.4. With a cold disk cache the network process reached
+248 MiB and still held 171.8 after 3 min and 186.2 after 10. Of the
+network process's 116 MiB at 3 min, 45.9 were libroot's malloc (4.3 at
+the start; curl and OpenSSL allocated there) and 58.0 the engine's
+allocator (16.5 at the start). Linux, RSS (anonymous): `summit-gnome`
+348.2 (193.0) at the start, 469.3 (258.9) with 14 open, 442.8 (256.3)
+3 min after closing, 461.2 (274.7) after 10; `WPENetworkProcess` 60.5
+(14.8), 130.6 (55.9), 129.6 (55.5), 127.3 (54.2).
+
+**What changed.**
+- 5 s after the last page of a burst goes (closed, unloaded, a link
+  preview's, a window's), at most every 30 s, the browser asks the engine
+  to give free memory back: `BWebKitReleaseFreeMemory()` on air/OS,
+  `webkit_summit_release_free_memory()` on Linux (looked up with `dlsym`,
+  so an older engine still runs; then only glibc's `malloc_trim()` runs).
+- air/OS's engine allocator keeps a heap per thread, so each thread
+  collects its own: the browser's engine run loops and its main thread
+  (0.6-0.9 ms there), and in the network process (diagnostics action
+  `release-free-memory`, also MCP `memory_action`) its main thread
+  (1.6-5.5 ms, three calls in the VM), its run loops and every curl worker.
+  On Linux the engine's allocator is process-wide: it and then
+  `malloc_trim(0)` run on a thread of their own in both processes, so
+  neither main thread waits. Caches and connections stay: this is not a
+  memory-pressure event.
+- The air/OS network process gives curl and OpenSSL the engine's allocator
+  (`curl_global_init_mem()` and `CRYPTO_set_mem_functions()` before either
+  is used). libroot's malloc kept what they freed; the engine's gives it
+  back. OpenSSL still clears key material itself (`OPENSSL_cleanse` in
+  `CRYPTO_clear_free`) before freeing it, and every OpenSSL buffer the
+  engine frees goes through `OPENSSL_free`. `SUMMIT_NETWORK_SYSTEM_MALLOC=1`
+  keeps libroot's malloc; `SUMMIT_RELEASE_TRACE=1` prints each browser
+  thread's collection time.
+
+**After.** air/OS, same order: start 43.3 / 32.3, 14 open 82.9 / 101.1,
+3 s after closing 56.5 / 95.3 (before the release), 1 min 54.4 / 76.0,
+3 min 53.6 / 74.0 (network: libroot 15.9, engine 45.6). In an earlier
+run a second release 10 minutes after the closes freed 0.4 MiB more: what
+is left is in use. Linux:
+`summit-gnome` 348.7 (194.7) at the start, 472.2 (263.0) with 14 open,
+359.9 (174.5) 1 min after closing and 359.9 (174.4) at 3 min: back to
+about its starting size. Its network process (this engine had no release action)
+stayed at 127.8 (56.3); `malloc_trim(0)` called in it by hand, what the
+action does there, took it to 115.9 (44.5), and glibc then held 43 MiB
+with 25 MiB of it in use.
+
+**Not reached: the network processes do not return to their starting
+size.** After the release the air/OS network process is 41 MiB above its
+start and Linux's about 30 MiB (anonymous), and it is memory in use, not
+free memory. On air/OS the network process still had 54 TCP connections
+open 3 min after the closes (two tabs stayed open; curl keeps idle
+connections with their TLS and HTTP/2 state), libroot still held 12 MiB
+more than at the start for the libraries that allocate there, and the
+engine's network state the rest. Closing idle connections sooner, or
+dropping per-site network state when the last tab of a site goes, is the
+next step.
+
+**Page loads.** Six sites three times each in new tabs, load event from
+navigation timing, the same build with curl and OpenSSL on libroot's
+malloc (`SUMMIT_NETWORK_SYSTEM_MALLOC=1`) and on the engine's, two runs
+each, interleaved: median response 154.5 vs 136.5 ms, median load
+780.5 vs 753.5 ms, sum of the sites' DOMContentLoaded medians 4,369 vs
+4,374 ms. No slower; the spread between runs on live sites (up to 2x on
+BBC News and GitHub) is larger than any difference.
+
 ## 17 December 2026 — An idle Summit wakes the CPU less (#621)
 
 **What is counted.** A wake-up is a thread switched in after it blocked

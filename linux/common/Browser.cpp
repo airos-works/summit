@@ -28,6 +28,10 @@
 
 #include <glib/gi18n.h>
 #include <libsoup/soup.h>
+#include <dlfcn.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -37,6 +41,7 @@
 
 #include <algorithm>
 #include <random>
+#include <thread>
 #include <tuple>
 #include <cmath>
 #include <cstring>
@@ -2446,6 +2451,35 @@ void Browser::wakeSync()
     }, this);
 }
 
+void Browser::scheduleFreeMemoryRelease()
+{
+    if (fQuitting)
+        return;
+    if (fFreeMemorySource)
+        g_source_remove(std::exchange(fFreeMemorySource, 0));
+    gint64 delay = 5000;
+    if (fLastFreeMemoryRelease)
+        delay = std::max<gint64>(delay, (fLastFreeMemoryRelease + 30 * G_USEC_PER_SEC - g_get_monotonic_time()) / 1000);
+    fFreeMemorySource = g_timeout_add(static_cast<guint>(delay), +[](gpointer data) -> gboolean {
+        auto* browser = static_cast<Browser*>(data);
+        browser->fFreeMemorySource = 0;
+        if (browser->fQuitting)
+            return G_SOURCE_REMOVE;
+        browser->fLastFreeMemoryRelease = g_get_monotonic_time();
+        // The engine's webkit_summit_release_free_memory() releases this
+        // process's and the network processes'; an older engine: glibc's here.
+        using Release = void (*)();
+        static const auto release = reinterpret_cast<Release>(dlsym(RTLD_DEFAULT, "webkit_summit_release_free_memory"));
+        if (release)
+            release();
+#ifdef __GLIBC__
+        else
+            std::thread([] { malloc_trim(0); }).detach();
+#endif
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
 void Browser::stopSync()
 {
     if (fSyncSource) g_source_remove(fSyncSource);
@@ -2456,6 +2490,8 @@ void Browser::stopSync()
 void Browser::quit()
 {
     stopSync();
+    if (fFreeMemorySource)
+        g_source_remove(std::exchange(fFreeMemorySource, 0));
     if (fSaveSource) {
         g_source_remove(fSaveSource);
         fSaveSource = 0;
@@ -3441,6 +3477,7 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     tab.fLoading = false;
     webkit_web_view_try_close(view);
     g_object_unref(view);
+    scheduleFreeMemoryRelease();
 }
 
 bool Tab::canDiscard() const

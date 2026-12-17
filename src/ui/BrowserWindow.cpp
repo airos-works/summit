@@ -2352,6 +2352,7 @@ void BrowserWindow::ReleasePage(Tab& tab)
     RemoveSafetyWarning(tab, false);
     if (fPictureInPictureTab == tab.id && fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
     delete tab.view;
+    be_app->PostMessage(kPagesReleased);
 }
 
 void BrowserWindow::CreateTab(const std::string& input, bool select, const char* extensionIdentifier, int32 index, uint64 command,
@@ -2690,6 +2691,7 @@ std::string BrowserWindow::DiscardTab(int64 id)
     DropTabAuthentications(id);
     old->RemoveSelf();
     delete old;
+    be_app->PostMessage(kPagesReleased);
     AttachPageView(*tab, webView, false);
     // It keeps its address, title and icon; its back and forward lists go.
     tab->deferredURL = LoadableURL(tab->url);

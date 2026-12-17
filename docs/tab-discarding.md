@@ -68,6 +68,12 @@ the background for 5 minutes when memory runs low", on by default; the
 profile's `unloadWhenMemoryIsLow`); the environment variables still
 override the limits.
 
+After tabs close or are unloaded (#620), 5 s after the last of a burst and
+at most every 30 s, the browser and the network process give the free
+memory their allocators hold back to the system (`BWebKitReleaseFreeMemory()`
+on air/OS, `webkit_summit_release_free_memory()` on Linux; see
+performance.md, 17 December 2026).
+
 Not done yet: unloading after a long time in the background regardless of
 memory.
 

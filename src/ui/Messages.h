@@ -97,6 +97,9 @@ constexpr uint32 kClearSiteDataRequest = 'pcld';
 // "window" its messenger, "closed" when it goes) for Forget when closed.
 constexpr uint32 kForgetSite = 'pfgs';
 constexpr uint32 kOpenSites = 'opst';
+// To the application: a window let go of pages (tabs closed or unloaded), so
+// the engine's free memory is given back a few seconds later (#620).
+constexpr uint32 kPagesReleased = 'pgrl';
 // Edit › Copy Clean Link and the address field's (#324); the tab menu's Forget This Site… ("id").
 constexpr uint32 kCopyCleanLink = 'cpcl';
 constexpr uint32 kPasteAndGo = 'pGo!';

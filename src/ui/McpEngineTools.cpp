@@ -230,8 +230,11 @@ void RegisterMcpEngineTools(mcp::Server& server, const std::shared_ptr<McpContex
     server.Add({"memory_action",
         "Asks a web process (a tab's, a team, or every web process) to free memory: gc runs a full JavaScript "
         "garbage collection (heap before and after), release-memory drops caches as under critical memory "
-        "pressure (memory report after). Shows what a page holds on to versus what can be released.",
-        Schema().Enum("action", "gc or release-memory", {"gc", "release-memory"}, true).String("tab", "A tab, for its web process")
+        "pressure (memory report after). Shows what a page holds on to versus what can be released. "
+        "release-free-memory, for the network process's team: what Summit asks of it a few seconds after tabs "
+        "close (#620), its allocators give their free memory back (releaseMs: how long its main thread took).",
+        Schema().Enum("action", "gc, release-memory or release-free-memory", {"gc", "release-memory", "release-free-memory"}, true)
+            .String("tab", "A tab, for its web process")
             .Integer("team", "A web process's team").Boolean("all", "Every web process"),
         [](const Json& arguments) {
             std::vector<team_id> teams;

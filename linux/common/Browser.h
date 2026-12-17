@@ -1448,6 +1448,12 @@ private:
     guint fSyncSource = 0;
     void serviceSync();
     void wakeSync();
+    // Closed and discarded tabs leave free memory with the browser's and the
+    // network process's allocators: given back 5 s after the last page of a
+    // burst goes, at most every 30 s (#620).
+    void scheduleFreeMemoryRelease();
+    guint fFreeMemorySource = 0;
+    gint64 fLastFreeMemoryRelease = 0;
     void stopSync();
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     std::unique_ptr<Pages> fPages;
