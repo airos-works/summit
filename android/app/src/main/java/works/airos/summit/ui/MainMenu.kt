@@ -49,6 +49,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.platform.LocalDensity
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
@@ -285,8 +288,14 @@ private fun MenuTile(icon: ImageVector, label: String, modifier: Modifier, onCli
     Column(Modifier.padding(horizontal = 4.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
       Icon(icon, null, Modifier.size(24.dp))
       Spacer(Modifier.height(6.dp))
-      Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center)
+      // The labels of the four tiles grow with the font size up to what fits a phone's quarter (14 dp), and shrink
+      // further only on a narrow screen: "Bookmarks" was "Book…" at Android's largest font size.
+      val density = LocalDensity.current
+      val largest = with(density) { minOf(MaterialTheme.typography.labelMedium.fontSize.toDp(), 14.dp).toSp() }
+      Text(label, style = MaterialTheme.typography.labelMedium.copy(fontSize = largest, lineHeight = TextUnit.Unspecified),
+        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+          minFontSize = with(density) { 9.dp.toSp() }, maxFontSize = largest))
     }
   }
 }

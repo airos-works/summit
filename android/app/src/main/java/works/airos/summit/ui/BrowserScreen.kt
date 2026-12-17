@@ -31,6 +31,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -909,12 +912,19 @@ fun ToolIcon(icon: ImageVector, description: String, enabled: Boolean = true, on
 
 @Composable
 private fun TabCountButton(count: Int, onClick: () -> Unit) {
-  IconButton(onClick = onClick) {
+  val label = if (count == 1) "1 tab" else "$count tabs"
+  IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
     Box(
       Modifier.size(22.dp).border(1.8.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(5.dp)),
       contentAlignment = Alignment.Center,
     ) {
-      Text(if (count > 99) ":D" else count.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+      // Part of the icon, so the size of the icon's box whatever the font size. With the theme's style its line
+      // height grew with the font size, the number was drawn below the box and clipped: at Android's largest, an
+      // empty box.
+      Text(if (count > 99) ":D" else count.toString(), maxLines = 1, softWrap = false,
+        style = androidx.compose.ui.text.TextStyle(fontSize = with(LocalDensity.current) { 11.dp.toSp() },
+          fontWeight = FontWeight.Bold),
+        modifier = Modifier.clearAndSetSemantics { })
     }
   }
 }
