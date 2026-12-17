@@ -158,6 +158,11 @@ class MainActivity : ComponentActivity() {
     return true
   }
 
+  override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>, menu: android.view.Menu?, deviceId: Int) {
+    super.onProvideKeyboardShortcuts(data, menu, deviceId)
+    data.add(KeyboardShortcuts.group())
+  }
+
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (!hasFocus) cycleOrder = longArrayOf()
@@ -167,6 +172,7 @@ class MainActivity : ComponentActivity() {
   override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
     if (::browser.isInitialized) browser.extensions.noteUserActivity()
     if (::browser.isInitialized && cycleTabs(event)) return true
+    if (::browser.isInitialized && KeyboardShortcuts.handle(browser, event)) return true
     if (::browser.isInitialized && event.keyCode == KeyEvent.KEYCODE_ESCAPE && !browser.fullscreen) {
       browser.preview?.let {
         if (event.action == KeyEvent.ACTION_DOWN) browser.finishPreview(it)

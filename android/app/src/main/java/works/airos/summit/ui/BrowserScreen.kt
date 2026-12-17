@@ -132,6 +132,11 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   // The Library's section to open with: the menu's Bookmarks and History tiles (0 and 2).
   var librarySection by remember { mutableIntStateOf(0) }
   var editing by remember { mutableStateOf(false) }
+  LaunchedEffect(browser.showPageRequests) {
+    if (browser.showPageRequests == 0) return@LaunchedEffect
+    panel = Panel.Page
+    menuOpen = false
+  }
   // The toolbars slide away as the page scrolls down (Browser.toolbarsHidden), unless something needs them.
   val barsHidden = preview == null && browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null && browser.pickingElement == null &&
     tab != null && !tab.crashed

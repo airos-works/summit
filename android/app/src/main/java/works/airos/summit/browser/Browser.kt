@@ -122,6 +122,8 @@ class Browser private constructor(private val appContext: Context) {
   var connectionInfo by mutableStateOf<Tab?>(null)
   /** Private tabs wait for the device's unlock (AndroidSettings.LOCK_PRIVATE_TABS, #479). */
   var privateLocked by mutableStateOf(false)
+  /** Counts the requests to show the page, closing panels and the menu (keyboard shortcuts, KeyboardShortcuts). */
+  var showPageRequests by mutableStateOf(0)
   /** A newer Summit for Android (#481), offered in the page menu. */
   var updateOffer by mutableStateOf<UpdateCheck.Offer?>(null)
   val updateCheck = UpdateCheck(appContext, { host }) { updateOffer = it }

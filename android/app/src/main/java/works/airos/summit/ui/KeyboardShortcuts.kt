@@ -1,0 +1,81 @@
+package works.airos.summit.ui
+
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import works.airos.summit.browser.Browser
+
+/**
+ * A hardware keyboard's browser shortcuts, as in Chrome and Firefox on Android: new, private and closed tabs, the
+ * address, find, reload, history and the tab by its number. Ctrl+Tab is MainActivity.cycleTabs. They come before the
+ * page, which does not get them; Android lists them with Meta+/ (group).
+ */
+object KeyboardShortcuts {
+  private const val CTRL = KeyEvent.META_CTRL_ON
+  private const val SHIFT = KeyEvent.META_SHIFT_ON
+  private const val ALT = KeyEvent.META_ALT_ON
+
+  private class Shortcut(val label: String, val keyCode: Int, val modifiers: Int, val run: (Browser) -> Unit)
+
+  private val shortcuts: List<Shortcut> = buildList {
+    add(Shortcut("New tab", KeyEvent.KEYCODE_T, CTRL) { b ->
+      b.newTab(private = b.selected?.private == true && b.selected?.tor != true)
+      b.showPageRequests++
+    })
+    add(Shortcut("New private tab", KeyEvent.KEYCODE_N, CTRL or SHIFT) { b ->
+      b.newTab(private = true)
+      b.showPageRequests++
+    })
+    add(Shortcut("Close tab", KeyEvent.KEYCODE_W, CTRL) { b -> b.selected?.let { b.close(it) } })
+    add(Shortcut("Close tab", KeyEvent.KEYCODE_F4, CTRL) { b -> b.selected?.let { b.close(it) } })
+    add(Shortcut("Go to the address", KeyEvent.KEYCODE_L, CTRL, ::focusAddress))
+    add(Shortcut("Go to the address", KeyEvent.KEYCODE_D, ALT, ::focusAddress))
+    add(Shortcut("Go to the address", KeyEvent.KEYCODE_F6, 0, ::focusAddress))
+    add(Shortcut("Find on page", KeyEvent.KEYCODE_F, CTRL) { b ->
+      b.showPageRequests++
+      if (b.findMatches == null) b.startFind()
+    })
+    add(Shortcut("Find next", KeyEvent.KEYCODE_G, CTRL) { b -> if (b.findMatches != null) b.findNext(true) })
+    add(Shortcut("Find previous", KeyEvent.KEYCODE_G, CTRL or SHIFT) { b -> if (b.findMatches != null) b.findNext(false) })
+    add(Shortcut("Reload", KeyEvent.KEYCODE_R, CTRL) { b -> b.selected?.page?.reload() })
+    add(Shortcut("Reload", KeyEvent.KEYCODE_F5, 0) { b -> b.selected?.page?.reload() })
+    add(Shortcut("Reload without the cache", KeyEvent.KEYCODE_R, CTRL or SHIFT) { b -> b.selected?.page?.reloadBypassingCache() })
+    add(Shortcut("Back", KeyEvent.KEYCODE_DPAD_LEFT, ALT) { b -> b.selected?.page?.takeIf { b.selected?.canGoBack == true }?.goBack() })
+    add(Shortcut("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ALT) { b -> b.selected?.page?.takeIf { b.selected?.canGoForward == true }?.goForward() })
+    for (n in 1..8)
+      add(Shortcut("Tab $n", KeyEvent.KEYCODE_1 + n - 1, CTRL) { b -> selectTab(b, n - 1) })
+    add(Shortcut("Last tab", KeyEvent.KEYCODE_9, CTRL) { b -> selectTab(b, -1) })
+  }
+
+  private fun focusAddress(browser: Browser) {
+    val tab = browser.selected ?: return
+    browser.showPageRequests++
+    tab.focusAddress = true
+  }
+
+  private fun selectTab(browser: Browser, index: Int) {
+    val current = browser.selected ?: return
+    val tabs = browser.peers(current)
+    val tab = (if (index < 0) tabs.lastOrNull() else tabs.getOrNull(index)) ?: return
+    browser.showPageRequests++
+    if (tab !== current) browser.select(tab)
+    browser.focusPage()
+  }
+
+  /** Runs the shortcut of a key press, if it is one; its release is taken too. */
+  fun handle(browser: Browser, event: KeyEvent): Boolean {
+    val modifiers = (if (event.isCtrlPressed) CTRL else 0) or (if (event.isShiftPressed) SHIFT else 0) or
+      (if (event.isAltPressed) ALT else 0)
+    if (event.isMetaPressed || event.isFunctionPressed) return false
+    val shortcut = shortcuts.firstOrNull { it.keyCode == event.keyCode && it.modifiers == modifiers } ?: return false
+    val current = browser.selected
+    if (current != null && current.private && browser.privateLocked) return false
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) shortcut.run(browser)
+    return true
+  }
+
+  /** The shortcuts, for Android's list of the app's shortcuts. */
+  fun group(): KeyboardShortcutGroup = KeyboardShortcutGroup("Summit",
+    shortcuts.distinctBy { it.label + it.modifiers }.filter { it.keyCode !in KeyEvent.KEYCODE_2..KeyEvent.KEYCODE_8 }
+      .map { KeyboardShortcutInfo(if (it.label == "Tab 1") "Tab 1 to 8" else it.label, it.keyCode, it.modifiers) })
+}
