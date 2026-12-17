@@ -359,6 +359,9 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         if (panel == Panel.Page && !editing && !menuOpen) {
           SavedDetailsPrompt(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
         }
+        if ((panel == Panel.Page || panel == Panel.Tabs) && !editing && !menuOpen) {
+          ClosedTabsBar(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
+        }
         PrivacyReportHost(browser)
         browser.question?.let { question ->
           androidx.compose.material3.AlertDialog(

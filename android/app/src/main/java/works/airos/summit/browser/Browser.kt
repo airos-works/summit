@@ -186,6 +186,11 @@ class Browser private constructor(private val appContext: Context) {
    * (BrowserScreen's SlidingBars), whose touches are the toolbar's. Set as the toolbars are placed.
    */
   var pageTouchableHeight = Int.MAX_VALUE
+  /**
+   * Where a bar floats over the page (the "Tab closed" bar), in window coordinates: touches there are the bar's, the
+   * rest of the page still takes them directly. Set by the bar as it is placed; null without one.
+   */
+  var pageOverlay: android.graphics.Rect? = null
   private var host: Activity? = null
   private var taskBeforeAttention: ActivityManager.TaskDescription? = null
   private var normalContext: WebContext? = null
@@ -639,7 +644,7 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** Closes the tabs beside tab in its window, but not the pinned ones, as Firefox's Close Other Tabs. */
-  fun closeOthers(tab: Tab) = closeTabs(peers(tab).filter { it !== tab && !it.pinned })
+  fun closeOthers(tab: Tab) = closeTabs(peers(tab).filter { it !== tab && !it.pinned }, undoable = true)
 
   fun peers(tab: Tab): List<Tab> {
     if (tab.private && privateLocked) return emptyList()
@@ -715,24 +720,87 @@ class Browser private constructor(private val appContext: Context) {
     show(tab)
   }
 
-  fun close(tab: Tab) = closeTabs(listOf(tab))
+  fun close(tab: Tab) = closeTabs(listOf(tab), undoable = true)
 
-  fun closeAll(private: Boolean) = closeTabs(tabs.filter { it.private == private })
+  fun closeAll(private: Boolean) = closeTabs(tabs.filter { it.private == private }, undoable = true)
 
-  fun closeTabs(requested: List<Tab>, clearHighlightsOnActiveClose: Boolean = false) {
+  /**
+   * Tabs the person just closed, offered back (the "Tab closed" bar's Undo): the last session the profile recorded
+   * as recently closed (chrome.sessions: a tab, or a window for tabs closed together), how many tabs it holds, which
+   * of them was shown, and the tab opened in place of the last one. Private, container and Tor tabs are never
+   * recorded, so they never come back in the default store.
+   */
+  class ClosedTabs(val count: Int, val shown: Int, val replacement: Tab?)
+
+  var closedTabs by mutableStateOf<ClosedTabs?>(null)
+    private set
+
+  fun forgetClosedTabs() {
+    closedTabs = null
+  }
+
+  /** Reopens the last tab (or tabs closed together) closed, where it was (Ctrl+Shift+T, as on the desktop). */
+  fun reopenClosedTab(): Boolean {
+    closedTabs = null
+    return reopenClosed(select = true) != null
+  }
+
+  /** The Undo of the "Tab closed" bar: the tabs closed, back in their places, and the one shown shown again. */
+  fun undoCloseTabs() {
+    val closed = closedTabs ?: return
+    closedTabs = null
+    reopenClosed(select = false)?.getOrNull(closed.shown)?.let { select(it) }
+    // The empty tab put in place of the last one closed goes, as nothing was done in it.
+    closed.replacement?.takeIf { it in tabs && it !== selected && !it.private && (it.url.isEmpty() || it.url == "about:blank") }
+      ?.let { closeTabs(listOf(it)) }
+  }
+
+  /** The last closed session's tabs, reopened (the first selected when select is true); null when there is none. */
+  private fun reopenClosed(select: Boolean): List<Tab>? {
+    val stored = SummitCore.takeClosedSession("").ifEmpty { return null }
+    SummitCore.save()
+    extensions.closedSessionsChanged()
+    val session = runCatching { JSONObject(stored) }.getOrNull() ?: return null
+    // As a restored session's: a tab in the background loads when it is shown, so Undo of Close All does not load
+    // every page at once.
+    fun open(entry: JSONObject, show: Boolean): Tab? {
+      val url = entry.optString("url").ifEmpty { return null }
+      return newTab(url, select = show).also {
+        it.lastCommittedUrl = url
+        if (it.title.isEmpty()) it.title = entry.optString("title")
+      }
+    }
+    val window = session.optJSONObject("window")?.optJSONArray("tabs")
+    if (window != null) {
+      // Tabs closed together come back after the others, in their order.
+      val opened = (0 until window.length()).mapNotNull { open(window.getJSONObject(it), false) }
+      if (select) opened.firstOrNull()?.let { select(it) }
+      return opened
+    }
+    val entry = session.optJSONObject("tab") ?: return null
+    val tab = open(entry, select) ?: return null
+    // The recorded index counts the tabs a closed tab is recorded among: neither private nor isolated ones.
+    var seen = 0
+    val place = tabs.indexOfFirst { it !== tab && !it.private && !it.isolated && seen++ == entry.optInt("index") }
+    moveTab(tab, if (place < 0) -1 else place)
+    return listOf(tab)
+  }
+
+  fun closeTabs(requested: List<Tab>, clearHighlightsOnActiveClose: Boolean = false, undoable: Boolean = false) {
     val before = tabs.toList()
     val visible = selected
     val closing = requested.toSet()
     if (visible in closing) preview?.let { finishPreview(it, restore = false) }
     val visits = mutableSetOf<Tab.Visit>()
     var save = false
+    // Tabs to reopen, with their index among the tabs recorded, at the time of each removal (chrome.sessions).
+    val recorded = mutableListOf<Pair<Tab, Int>>()
     for (tab in closing) {
       val index = tabs.indexOf(tab)
       if (index < 0) continue
-      // Keep the order and the index at the time of each removal for chrome.sessions.
       if (!tab.private) {
-        if (!tab.isolated && !tab.awaitingResponse && !offTheRecord.asking(tab))
-          extensions.tabClosed(tab, tabs.subList(0, index).count { !it.private && !it.isolated })
+        if (!tab.isolated && !tab.awaitingResponse && !offTheRecord.asking(tab) && extensions.reopenable(tab))
+          recorded += tab to tabs.subList(0, index).count { !it.private && !it.isolated }
         save = true
       }
       if (view?.page === tab.page && tab.live) view?.setPage(null)
@@ -752,10 +820,16 @@ class Browser private constructor(private val appContext: Context) {
       if (tab !== visible && tab.activeInWindow)
         successorAfterClose(before, closing, tab, false, clearHighlightsOnActiveClose)?.let { markActive(it, highlighted) }
     }
+    // Tabs the person closed together are one closed window, so Undo brings them all back.
+    if (undoable && recorded.size > 1) extensions.tabsClosed(recorded.map { it.first })
+    else for ((tab, index) in recorded) extensions.tabClosed(tab, index)
+    var replacement: Tab? = null
     if (visible != null && visible in closing) {
       val next = successorAfterClose(before, closing, visible, true, clearHighlightsOnActiveClose)
-      if (next != null) select(next, highlighted) else newTab(homeUrl())
+      if (next != null) select(next, highlighted) else replacement = newTab(homeUrl())
     }
+    if (undoable || recorded.isNotEmpty()) closedTabs = if (!undoable || recorded.isEmpty()) null
+      else ClosedTabs(recorded.size, recorded.indexOfFirst { it.first === visible }, replacement)
     if (tabs.none { it.private }) privateLocked = false
     for (visit in visits) {
       if (tabs.any { it.visit === visit }) continue
@@ -775,7 +849,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Back when the page cannot go back: a tab a page opened closes and shows its opener. */
   fun closeToOpener(tab: Tab): Boolean {
     val opener = tabs.firstOrNull { it.id == tab.openerId } ?: return false
-    close(tab)
+    closeTabs(listOf(tab))
     select(opener)
     return true
   }

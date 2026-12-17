@@ -29,6 +29,7 @@ object SummitCore {
   /** Queues a snapshot. Wait for disk and report write errors at durability boundaries. */
   @JvmStatic external fun save(wait: Boolean = false): String
   @JvmStatic external fun recordClosedTab(url: String, title: String, index: Int)
+  @JvmStatic external fun recordClosedWindow(urls: Array<String>, titles: Array<String>)
   @JvmStatic external fun recentlyClosed(limit: Int): String
   @JvmStatic external fun takeClosedSession(id: String): String
   @JvmStatic external fun updateTabHighlight(members: LongArray, active: Long, target: Long, highlight: Boolean,

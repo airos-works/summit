@@ -171,6 +171,26 @@ SUMMIT_JNI(void, recordClosedTab)(JNIEnv* env, jclass, jstring url, jstring titl
     gProfile.RecordClosedSession({ { ToString(env, url), ToString(env, title) } }, false, static_cast<size_t>(std::max(0, index)));
 }
 
+// Tabs closed together (Close All, Close Others) are one closed session, as a closed window on the desktop, so they
+// come back together and do not push the other 24 out.
+SUMMIT_JNI(void, recordClosedWindow)(JNIEnv* env, jclass, jobjectArray urls, jobjectArray titles)
+{
+    const auto count = env->GetArrayLength(urls);
+    if (env->GetArrayLength(titles) != count)
+        return;
+    std::vector<summit::PageRecord> pages;
+    pages.reserve(count);
+    for (jsize i = 0; i < count; ++i) {
+        auto url = static_cast<jstring>(env->GetObjectArrayElement(urls, i));
+        auto title = static_cast<jstring>(env->GetObjectArrayElement(titles, i));
+        pages.push_back({ ToString(env, url), ToString(env, title) });
+        env->DeleteLocalRef(url);
+        env->DeleteLocalRef(title);
+    }
+    std::lock_guard lock(gLock);
+    gProfile.RecordClosedSession(std::move(pages), true, 0);
+}
+
 SUMMIT_JNI(jstring, recentlyClosed)(JNIEnv* env, jclass, jint limit)
 {
     std::lock_guard lock(gLock);

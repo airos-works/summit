@@ -1640,10 +1640,23 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   /** A normal tab is closing (Browser.close): recently closed for chrome.sessions. */
+  /** A tab chrome.sessions records when it closes: not a popup's tab (a sign-in page), nor an empty one. */
+  fun reopenable(tab: Tab) = tab.url.isNotEmpty() && tab.url != "about:blank" && tab.extensionWindow == 0L && !tab.extensionPage
+
   fun tabClosed(tab: Tab, index: Int) {
-    // A popup's tab (a sign-in page) is not reopened, nor an empty one.
-    if (tab.url.isEmpty() || tab.url == "about:blank" || tab.extensionWindow != 0L || tab.extensionPage) return
+    if (!reopenable(tab)) return
     SummitCore.recordClosedTab(tab.url, tab.title, index)
+    closedSessionsChanged()
+  }
+
+  /** Tabs closed together, recorded as one closed window. */
+  fun tabsClosed(closed: List<Tab>) {
+    SummitCore.recordClosedWindow(closed.map { it.url }.toTypedArray(), closed.map { it.title }.toTypedArray())
+    closedSessionsChanged()
+  }
+
+  /** chrome.sessions.onChanged, after a session was recorded or taken. */
+  fun closedSessionsChanged() {
     if (ready) call(JSONObject().put("op", "sessionsChanged"))
   }
 
@@ -1659,6 +1672,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
     if (method != "restore" && method != "forget") return respond("B_NOT_SUPPORTED", emptyList(), "sessions.$method is not supported.", "")
     val wanted = arguments.optString("sessionId")
     val stored = SummitCore.takeClosedSession(wanted)
+    // The "Tab closed" bar would reopen other tabs than the ones it named.
+    browser.forgetClosedTabs()
     if (stored.isEmpty()) return respond("B_BAD_VALUE", emptyList(),
       if (wanted.isEmpty()) "There are no recently closed sessions." else "Could not find a session with that id.", "null")
     SummitCore.save()

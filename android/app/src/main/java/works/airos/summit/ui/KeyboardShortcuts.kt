@@ -28,6 +28,7 @@ object KeyboardShortcuts {
     })
     add(Shortcut("Close tab", KeyEvent.KEYCODE_W, CTRL) { b -> b.selected?.let { b.close(it) } })
     add(Shortcut("Close tab", KeyEvent.KEYCODE_F4, CTRL) { b -> b.selected?.let { b.close(it) } })
+    add(Shortcut("Reopen closed tab", KeyEvent.KEYCODE_T, CTRL or SHIFT) { b -> if (b.reopenClosedTab()) b.showPageRequests++ })
     add(Shortcut("Go to the address", KeyEvent.KEYCODE_L, CTRL, ::focusAddress))
     add(Shortcut("Go to the address", KeyEvent.KEYCODE_D, ALT, ::focusAddress))
     add(Shortcut("Go to the address", KeyEvent.KEYCODE_F6, 0, ::focusAddress))

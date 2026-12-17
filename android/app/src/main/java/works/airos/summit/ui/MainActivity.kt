@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
   private fun pageUnder(event: android.view.MotionEvent): android.view.View? {
     val page = browser.view ?: return null
     if (!browser.pageUncovered || !page.isAttachedToWindow || !page.isShown) return null
+    if (browser.pageOverlay?.contains(event.x.toInt(), event.y.toInt()) == true) return null
     page.getLocationInWindow(pageLocation)
     val x = event.x - pageLocation[0]
     val y = event.y - pageLocation[1]
