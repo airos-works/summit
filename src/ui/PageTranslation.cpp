@@ -1,6 +1,7 @@
 #include "PageTranslation.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ReaderMode.h"
+#include "core/OwnConnections.h"
 #include "core/PageLanguage.h"
 #include "SharedProfile.h"
 #include "core/Profile.h"
@@ -120,6 +121,9 @@ int TransferProgress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off
 }
 void FetchModel(const TranslationModelFile& model, const std::filesystem::path& path, Transfer& transfer)
 {
+    // Summit's own connections (#625): said where the download was asked for.
+    if (!summit::OwnConnectionAllowed("translation-models"))
+        throw std::runtime_error(summit::OwnConnectionOffText("translation-models"));
     static std::once_flag initialized;
     std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);

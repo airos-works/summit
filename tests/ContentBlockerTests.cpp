@@ -807,6 +807,56 @@ int main(int argc, char** argv)
         const auto blocked = BlockedHosts({ "||a.example^\n||b.example^$3p\n||c.example^$domain=x.com\n||d.example/path\n@@||b.example^\n0.0.0.0 e.example\n||A.example^\n||f.example^\n||f.example^$badfilter\n" });
         Expect(blocked == std::vector<std::string>({ "a.example", "e.example" }), "blocked hosts");
     }
+    // Pages the lists block whole (#636): $document, $doc and $all rules,
+    // their exceptions, and rules with conditions left out.
+    {
+        DocumentBlocks pages;
+        pages.Build({ { "badware", "! comment\n||bad.example^$doc\n||all.example^$all\n||script.example^$script\n"
+                                   "||sites.example/*.shtml$doc\n/tds/ae?tds_campaign=$doc\n||cond.example^$doc,domain=x.com\n"
+                                   ".com/c/*?s1=$doc,to=com\n||path.example/files/evil.exe^$all\n||pop.example^$doc,popup\n"
+                                   "||Upper.Example^$document\n||excepted.example^$doc\nbad.example##.ad\n/regex[0-9]/$doc\n" },
+            { "urlhaus", "||bad.example^$all\n||only.example^$all\n" },
+            { "my-filters", "@@||excepted.example^$document\n@@||sites.example/ok.shtml$doc\n" } });
+        Expect(pages.ListFor("https://bad.example/") == "badware" && pages.ListFor("http://www.bad.example/a?b") == "badware",
+            "document host and subdomain");
+        Expect(pages.ListFor("https://notbad.example/").empty() && pages.ListFor("https://example/").empty(), "other hosts");
+        Expect(pages.ListFor("https://all.example/x") == "badware" && pages.ListFor("https://only.example/") == "urlhaus", "$all");
+        Expect(pages.ListFor("https://script.example/").empty() && pages.ListFor("https://cond.example/").empty()
+                && pages.ListFor("https://a.com/c/x?s1=1").empty(), "types and conditions are not pages");
+        Expect(pages.ListFor("https://sites.example/a.shtml") == "badware" && pages.ListFor("https://sites.example/a.html").empty(),
+            "anchored pattern");
+        Expect(pages.ListFor("https://ads.test/tds/ae?tds_campaign=5") == "badware", "free pattern");
+        Expect(pages.ListFor("https://path.example/files/evil.exe") == "badware" && pages.ListFor("https://path.example/").empty(),
+            "a URL's own rule");
+        Expect(pages.ListFor("https://pop.example/") == "badware" && pages.ListFor("https://upper.example/") == "badware", "options and case");
+        Expect(pages.ListFor("https://excepted.example/").empty() && pages.ListFor("https://sites.example/ok.shtml").empty(),
+            "exceptions win");
+        Expect(pages.ListFor("https://regex1.example/").empty() && pages.ListFor("not a url").empty(), "no regular expressions");
+        Expect(pages.Hosts() == 8 && pages.Patterns() == 4, "counts " + std::to_string(pages.Hosts()) + " " + std::to_string(pages.Patterns()));
+        // Lookup cost: a list the size of the malware URL list (some 230,000
+        // addresses) and the badware list's hosts and patterns.
+        std::string big, hosts;
+        for (int i = 0; i < 230000; ++i) big += "||h" + std::to_string(i % 40000) + ".example/p" + std::to_string(i) + "^$all\n";
+        for (int i = 0; i < 3300; ++i) hosts += "||bad" + std::to_string(i) + ".example^$doc\n";
+        for (int i = 0; i < 150; ++i) hosts += "/c" + std::to_string(i) + "/*?id=*&z=$doc\n";
+        DocumentBlocks large;
+        const auto built = std::chrono::steady_clock::now();
+        large.Build({ { "badware", hosts }, { "urlhaus", big } });
+        const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - built).count();
+        const auto started = std::chrono::steady_clock::now();
+        size_t hits = 0;
+        constexpr int kLookups = 20000;
+        for (int i = 0; i < kLookups; ++i) {
+            const std::string url = "https://www.site" + std::to_string(i) + ".example/articles/2026/12/a-long-article-name?utm=1&id=" + std::to_string(i);
+            hits += !large.ListFor(url).empty();
+        }
+        hits += !large.ListFor("https://h5.example/p5").empty() + !large.ListFor("https://bad7.example/").empty();
+        const double micros = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count() / kLookups;
+        std::fprintf(stderr, "document blocks: %zu hosts, %zu patterns, built in %.0f ms, %.2f us a lookup\n", large.Hosts(), large.Patterns(),
+            buildMs, micros);
+        Expect(hits == 2, "large index hits");
+        Expect(micros < 50, "lookup in microseconds");
+    }
     // Differential updates.
     {
         const std::string text = "! Title: T\n! Diff-Path: ../patches/2026.12.1.644.patch#t\n||a.example^\n||b.example^\n||c.example^";

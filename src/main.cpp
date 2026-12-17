@@ -373,6 +373,9 @@ public:
 #endif
         fShared = std::make_shared<summit::SharedProfile>(fProfile / "profile.json");
         fShared->AddListener(BMessenger(this));
+        // Summit's own connections (#625): the user's switches, before any
+        // of them can run.
+        summit::SetOwnConnectionChoices(fShared->Read([](const summit::Profile& profile) { return profile.services; }));
 #if SUMMIT_MODERN_WEBKIT
         // The debugging server (Preferences › Developer) starts before the
         // engine, so that its log has the engine processes' output.
@@ -414,12 +417,13 @@ public:
         // apply from the first page; the sites the user excepted are given
         // to each context with its other site settings.
         {
-            auto [level, sitesOff] = fShared->Read([](const summit::Profile& profile) {
-                return std::make_pair(profile.contentBlocking, profile.contentBlockingOff);
+            auto [level, sitesOff, pageSitesOff] = fShared->Read([](const summit::Profile& profile) {
+                return std::make_tuple(profile.contentBlocking, profile.contentBlockingOff, profile.BlockerSitesOff());
             });
             auto& blocker = summit::ContentBlockerService::Shared();
             blocker.SetPlatform(summit::MakeContentBlockerPlatformHaiku());
             blocker.SetSitesOff(sitesOff);
+            blocker.SetPageSitesOff(std::move(pageSitesOff));
             // Not for WebDriver's sessions, as Safari's automation windows
             // have no content blockers: test pages load as they are written
             // (Interop runs), whatever a filter list matches in them.
@@ -1089,7 +1093,11 @@ public:
             OpenWindow(options);
             return;
         }
-        if (message->what == summit::kShowPreferences) { ShowPreferences(message->GetString("tab", nullptr)); return; }
+        if (message->what == summit::kShowPreferences) {
+            // An alert's other buttons ("which" above 0) only close it (OwnConnectionsUI.h).
+            if (message->GetInt32("which", 0) == 0) ShowPreferences(message->GetString("tab", nullptr));
+            return;
+        }
 #if SUMMIT_MODERN_WEBKIT
         if (message->what == summit::kCheckForUpdates) {
             if (fUpdates && !fQuitting) fUpdates->Check(true);
@@ -1174,6 +1182,34 @@ public:
                 reply.AddString("zone", summit::network::CheckProxyTimeZone(proxy).c_str());
                 target.SendMessage(&reply);
             }).detach();
+            return;
+        }
+        if ((message->what == summit::kPreferencesChanged && (message->HasBool("own_connections_enabled")
+                || message->HasString("own_connection") || message->HasBool("own_connections_answer")))
+            || message->what == summit::kOwnConnectionsAnswer) {
+            // Summit's own connections (#625): Preferences › Privacy, and the
+            // notice's Allow or Keep Off.
+            fShared->Change([&](summit::Profile& profile) -> uint32 {
+                const auto before = profile.services;
+                if (bool enabled = true; message->FindBool("own_connections_enabled", &enabled) == B_OK)
+                    profile.services.enabled = enabled;
+                if (const char* id = nullptr; message->FindString("own_connection", &id) == B_OK && id)
+                    summit::SetOwnConnectionOn(profile.services, id, message->GetBool("own_connection_on", true));
+                if (bool allow = false; message->FindBool("own_connections_answer", &allow) == B_OK
+                    || message->FindBool("allow", &allow) == B_OK)
+                    summit::AnswerPendingOwnConnections(profile.services, allow);
+                return profile.services == before ? 0 : summit::SharedProfile::kSettingsChanged;
+            });
+            const auto services = fShared->Read([](const summit::Profile& profile) { return profile.services; });
+            // The notice goes once answered in Preferences.
+            if (message->HasBool("own_connections_answer"))
+                for (const auto& window : fWindows) {
+                    BMessage dismiss(summit::kDismissWindowNotice);
+                    dismiss.AddString("if_text", fOwnConnectionsNotice.c_str());
+                    window.messenger.SendMessage(&dismiss);
+                }
+            summit::SetOwnConnectionChoices(services);
+            SendPreferencesState();
             return;
         }
         if (message->what == summit::kPreferencesChanged) {
@@ -2176,6 +2212,25 @@ private:
         if (BMessage offer; ProfileNotice().empty() && summit::RegionalOfferNotice(offer))
             if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&offer);
 #endif
+        // Summit's own connections (#625): a connection this version added
+        // stays off until the user answers, in the first window (the
+        // regional offer and a damaged profile's notice come first).
+        if (const auto pending = summit::PendingOwnConnections(summit::CurrentOwnConnectionChoices()); !pending.empty()) {
+            BMessage notice(summit::kWindowNotice);
+            fOwnConnectionsNotice = summit::OwnConnectionsNotice(pending);
+            notice.AddString("text", fOwnConnectionsNotice.c_str());
+            for (const bool allow : { true, false }) {
+                BMessage answer(summit::kOwnConnectionsAnswer);
+                answer.AddBool("allow", allow);
+                notice.AddString("button", allow ? "Allow" : "Keep Off");
+                notice.AddMessage("reply", &answer);
+            }
+            BMessage open(summit::kShowPreferences);
+            open.AddString("tab", "privacy");
+            notice.AddString("button", "Preferences…");
+            notice.AddMessage("reply", &open);
+            if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&notice);
+        }
     }
 
     struct WindowRecord {
@@ -2193,6 +2248,8 @@ private:
     uint64 fNextWindowKey = 1;
     std::shared_ptr<summit::SharedProfile> fShared;
     std::string fStartURL;
+    // The own connections' consent notice shown (#625).
+    std::string fOwnConnectionsNotice;
     BMessenger fPreferences;
     bool fQuitting = false;
     bool fRelaunch = false;
@@ -3665,19 +3722,25 @@ private:
             return;
         }
         summit::SiteShieldChoices choices;
-        std::set<std::string> sitesOff;
+        std::set<std::string> sitesOff, pageSitesOff;
         fShared->Change([&](summit::Profile& profile) -> uint32 {
             choices = profile.ShieldChoices(site);
             change(choices);
             const bool changed = profile.SetShieldChoices(site, choices);
             sitesOff = profile.contentBlockingOff;
+            pageSitesOff = profile.BlockerSitesOff();
             // Settings: Preferences › Privacy lists the sites.
             return changed ? summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged : 0;
         });
         summit::ContentBlockerService::Shared().SetSitesOff(sitesOff);
+        summit::ContentBlockerService::Shared().SetPageSitesOff(std::move(pageSitesOff));
         // "Forget this site's choices" forgets "Always for this site" of its
-        // embedded players and posts too (#469).
-        if (permission == "forget") summit::ContentBlockerService::Shared().SetEmbedsAllowed(site, false);
+        // embedded players and posts too (#469), and a visit despite the
+        // blocked page warning (#636).
+        if (permission == "forget") {
+            summit::ContentBlockerService::Shared().SetEmbedsAllowed(site, false);
+            summit::ContentBlockerService::Shared().SetPageAllowed(site, false, false);
+        }
         if (fWebKitContext) GiveShieldPolicies(*fWebKitContext, site, choices);
         // Private and Tor windows keep their own choices (#463, #462).
     }
@@ -4162,6 +4225,11 @@ private:
             state.AddString("webrtc_ip_policy", profile.webrtcIPPolicy.c_str());
             state.AddBool("vpn_network_lock", profile.vpnNetworkLock);
             state.AddBool("show_privacy_stats", profile.showPrivacyStats);
+            // Summit's own connections (#625).
+            state.AddBool("own_connections_enabled", profile.services.enabled);
+            for (const auto& id : profile.services.off) state.AddString("own_connection_off", id.c_str());
+            for (const auto* connection : summit::PendingOwnConnections(profile.services))
+                state.AddString("own_connection_pending", connection->id);
             state.AddBool("has_cross_site_cookie_sites", true);
             for (const auto& site : profile.crossSiteCookieSites) state.AddString("cross_site_cookie_site", site.c_str());
             state.AddBool("fingerprinting_protection", profile.fingerprintingProtection);

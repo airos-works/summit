@@ -599,7 +599,11 @@ certificate exceptions and bounce tracking protection.
   `core/OwnConnections.h` with the Linux differences). The update check
   only asks GitHub, there is no captive portal check, and sites' location
   requests go to the system's location service (GeoClue), not to a server
-  of Summit's.
+  of Summit's. Since #625 the list has the master switch ("Let Summit make
+  its own connections") and a switch for each connection (GNOME: switch
+  rows in the expander; KDE: check boxes under "Show What Summit Connects
+  To"); a connection a newer version adds waits for Allow or Keep Off there,
+  and the first window says so in a notice (docs/browser-privacy.md).
 
 ## History, bookmarks, the reading list and tabs
 

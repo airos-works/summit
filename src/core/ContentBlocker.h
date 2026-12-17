@@ -392,6 +392,55 @@ private:
     std::vector<std::string> fNames;
 };
 
+// Pages the lists block whole (#636): blocking rules with $document ($doc)
+// or $all, which a content rule list cannot apply to a top-level page
+// (uBlock Origin's "strict blocking"; most are uBlock's Badware risks and the
+// malware URL lists), less their exceptions (@@ rules with $document or
+// $all). Only rules whose options are those (and popup, important,
+// subdocument) count:
+// a rule with domain=, to=, parties or other conditions is left out. Main
+// frames are looked up before they load; a page that matches is replaced by
+// a warning. Built from the lists' texts like HostIndex; holds host digests
+// and the rules' patterns.
+class DocumentBlocks {
+public:
+    // lists: (name, text) in conversion order.
+    void Build(const std::vector<std::pair<std::string, std::string_view>>& lists);
+    // The list (its name) that blocks url as a page; empty when none does
+    // or an exception lets it load. The first list in conversion order.
+    std::string ListFor(std::string_view url) const;
+    // Whole hosts (||host^$document) and the other patterns.
+    size_t Hosts() const { return fHosts.size(); }
+    size_t Patterns() const { return fPatterns.size(); }
+    void clear();
+
+private:
+    struct Pattern {
+        uint32_t offset;
+        uint16_t length, list;
+        bool exception;
+        // The longest piece without wildcards: url must contain it, and
+        // so its first and last three letters (bits of Trigrams()).
+        uint32_t literalOffset;
+        uint16_t literalLength;
+        uint16_t firstTrigram, lastTrigram;
+    };
+    // The three-letter pieces of a text, hashed to kTrigramBits bits.
+    static constexpr size_t kTrigramBits = 4096;
+    static uint16_t Trigram(std::string_view text, size_t at);
+    bool Matches(const Pattern&, std::string_view url, const uint64_t* trigrams) const;
+    // Host digest and list, sorted; exceptions' list is kException.
+    std::vector<std::pair<uint64_t, uint16_t>> fHosts;
+    // Patterns anchored at a host (||host/path...), by its digest, sorted,
+    // and the others.
+    std::vector<std::pair<uint64_t, uint32_t>> fAnchored;
+    std::vector<uint32_t> fFree;
+    std::vector<Pattern> fPatterns;
+    std::string fText;
+    std::vector<std::string> fNames;
+    static constexpr uint16_t kException = 0xffff;
+};
+
 // The hosts the lists block whole (||host^ rules without options other than
 // types and parties, hosts files), less those an exception (@@||host^)
 // lets through, sorted: what the network process checks a request's

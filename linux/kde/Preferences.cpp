@@ -581,7 +581,9 @@ QGroupBox* profilesGroup(QWidget* parent)
     return group;
 }
 
-// Preferences › Privacy › Summit's Own Connections (#417), as air/OS's.
+// Preferences › Privacy › Summit's Own Connections (#417), as air/OS's: the
+// master switch and a switch for each (#625); a connection a new version
+// added waits for Allow or Keep Off.
 QGroupBox* ownConnectionsGroup(QWidget* parent)
 {
     auto* group = new QGroupBox(QStringLiteral("Summit's Own Connections"), parent);
@@ -590,17 +592,79 @@ QGroupBox* ownConnectionsGroup(QWidget* parent)
         "install id or usage data; all use a generic user agent and your proxy."), group);
     hint->setWordWrap(true);
     layout->addWidget(hint);
-    QString html;
-    for (const auto& connection : summit::desktop::OwnConnections()) {
-        html += QStringLiteral("<p><b>%1</b><br>To: %2<br>When: %3<br>Turned off by: %4</p>")
-                    .arg(QString::fromUtf8(connection.name).toHtmlEscaped(), QString::fromUtf8(connection.destination).toHtmlEscaped(),
-                        QString::fromUtf8(connection.when).toHtmlEscaped(), QString::fromUtf8(connection.control).toHtmlEscaped());
-    }
-    auto* list = new QLabel(html, group);
+    auto save = [] {
+        auto& browser = Browser::shared();
+        summit::SetOwnConnectionChoices(browser.profile().services);
+        browser.saveSoon();
+    };
+    const auto& choices = Browser::shared().profile().services;
+    auto* master = new QCheckBox(QStringLiteral("Let Summit make its own connections"), group);
+    master->setObjectName(QStringLiteral("ownConnectionsEnabled"));
+    master->setToolTip(QStringLiteral("Off: Summit contacts nothing by itself, only the sites you open and the connections "
+                                      "you set up (secure DNS, Sync, Tor)."));
+    master->setChecked(choices.enabled);
+    QObject::connect(master, &QCheckBox::toggled, group, [save](bool on) {
+        Browser::shared().profile().services.enabled = on;
+        save();
+    });
+    layout->addWidget(master);
+    std::vector<std::pair<std::string, QCheckBox*>> boxes;
+    auto* list = new QWidget(group);
     list->setObjectName(QStringLiteral("ownConnections"));
-    list->setTextFormat(Qt::RichText);
-    list->setWordWrap(true);
-    list->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* rows = new QVBoxLayout(list);
+    rows->setContentsMargins(18, 0, 0, 0);
+    for (const auto& connection : summit::desktop::OwnConnections()) {
+        QString text = QStringLiteral("To: %1<br>When: %2").arg(QString::fromUtf8(connection.destination).toHtmlEscaped(),
+            QString::fromUtf8(connection.when).toHtmlEscaped());
+        if (connection.switchable) {
+            auto* box = new QCheckBox(QString::fromUtf8(connection.name), list);
+            box->setObjectName(QStringLiteral("ownConnection-") + QString::fromUtf8(connection.id));
+            box->setChecked(summit::OwnConnectionAllowed(choices, connection.id));
+            box->setEnabled(choices.enabled);
+            QObject::connect(master, &QCheckBox::toggled, box, &QWidget::setEnabled);
+            const std::string id = connection.id;
+            QObject::connect(box, &QCheckBox::clicked, box, [id, save](bool on) {
+                summit::SetOwnConnectionOn(Browser::shared().profile().services, id, on);
+                save();
+            });
+            boxes.emplace_back(connection.id, box);
+            rows->addWidget(box);
+            text += QStringLiteral("<br>Off: %1").arg(QString::fromUtf8(connection.whenOff).toHtmlEscaped());
+            if (*connection.control)
+                text += QStringLiteral("<br>Also turned off by: %1").arg(QString::fromUtf8(connection.control).toHtmlEscaped());
+        } else {
+            auto* name = new QLabel(QStringLiteral("<b>%1</b>").arg(QString::fromUtf8(connection.name).toHtmlEscaped()), list);
+            rows->addWidget(name);
+            text += QStringLiteral("<br>Turned off by: %1").arg(QString::fromUtf8(connection.control).toHtmlEscaped());
+        }
+        auto* details = new QLabel(text, list);
+        details->setTextFormat(Qt::RichText);
+        details->setWordWrap(true);
+        details->setContentsMargins(24, 0, 0, 6);
+        details->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        rows->addWidget(details);
+    }
+    if (const auto pending = summit::PendingOwnConnections(choices); !pending.empty()) {
+        auto* row = new QWidget(group);
+        auto* line = new QHBoxLayout(row);
+        line->setContentsMargins(0, 0, 0, 0);
+        auto* text = new QLabel(QString::fromUtf8(summit::OwnConnectionsNotice(pending)), row);
+        text->setWordWrap(true);
+        line->addWidget(text, 1);
+        for (const bool allow : { false, true }) {
+            auto* button = new QPushButton(allow ? QStringLiteral("Allow") : QStringLiteral("Keep Off"), row);
+            QObject::connect(button, &QPushButton::clicked, row, [row, allow, save, boxes] {
+                auto& services = Browser::shared().profile().services;
+                summit::AnswerPendingOwnConnections(services, allow);
+                save();
+                for (const auto& [id, box] : boxes)
+                    box->setChecked(summit::OwnConnectionAllowed(services, id));
+                row->hide();
+            });
+            line->addWidget(button);
+        }
+        layout->addWidget(row);
+    }
     list->setVisible(false);
     auto* show = new QPushButton(QStringLiteral("Show What Summit Connects To"), group);
     show->setCheckable(true);

@@ -3360,4 +3360,201 @@ std::string MatchingRule(std::string_view text, std::string_view url)
     return { };
 }
 
+void DocumentBlocks::clear()
+{
+    *this = DocumentBlocks();
+}
+
+void DocumentBlocks::Build(const std::vector<std::pair<std::string, std::string_view>>& lists)
+{
+    clear();
+    for (size_t index = 0; index < lists.size() && index < kException; ++index) {
+        fNames.push_back(lists[index].first);
+        std::string_view text = lists[index].second;
+        while (!text.empty()) {
+            const size_t end = text.find('\n');
+            std::string_view line = Trim(text.substr(0, end));
+            text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+            if (line.empty() || line.front() == '!' || line.front() == '[' || line.front() == '#')
+                continue;
+            const size_t dollar = line.rfind('$');
+            if (dollar == std::string_view::npos || FindCosmetic(line))
+                continue;
+            const bool exception = StartsWith(line, "@@");
+            std::string_view pattern = line.substr(exception ? 2 : 0, dollar - (exception ? 2 : 0));
+            // Options: $document, $doc or $all, and only those that change
+            // nothing for a page (popup, important).
+            bool page = false, other = false;
+            std::string_view options = line.substr(dollar + 1);
+            while (!options.empty() && !other) {
+                const size_t comma = options.find(',');
+                const std::string option = Lower(Trim(options.substr(0, comma)));
+                options = comma == std::string_view::npos ? std::string_view() : options.substr(comma + 1);
+                if (option == "document" || option == "doc" || option == "all")
+                    page = true;
+                else if (option != "popup" && option != "important" && option != "subdocument" && option != "frame")
+                    other = true;
+            }
+            if (!page || other || pattern.empty() || pattern == "*" || pattern == "|" || pattern == "||"
+                || (pattern.size() > 1 && pattern.front() == '/' && pattern.back() == '/'))
+                continue;
+            const uint16_t list = exception ? kException : uint16_t(index);
+            // ||host^ (or ||host): the whole host.
+            if (StartsWith(pattern, "||")) {
+                std::string_view rest = pattern.substr(2);
+                const size_t stop = std::min(rest.find_first_of("^/*|?:"), rest.size());
+                const std::string_view host = rest.substr(0, stop);
+                if (host.empty() || host.find('.') == std::string_view::npos)
+                    continue;
+                const std::string_view tail = rest.substr(stop);
+                if (tail.empty() || tail == "^" || tail == "^|") {
+                    fHosts.emplace_back(HostDigest(host), list);
+                    continue;
+                }
+                if (rest[stop] != '*') {
+                    // Keyed by the host and the first part of the path when
+                    // the pattern spells it out (the malware URL lists hold
+                    // a quarter of a million addresses, most on two hosts).
+                    std::string key = Lower(host);
+                    if (tail.front() == '/') {
+                        const size_t segmentEnd = tail.find_first_of("/^*|?", 1);
+                        if (segmentEnd != std::string_view::npos && segmentEnd > 1 && tail[segmentEnd] == '/')
+                            key += tail.substr(0, segmentEnd);
+                    }
+                    fAnchored.emplace_back(HostDigest(key), uint32_t(fPatterns.size()));
+                } else
+                    fFree.push_back(uint32_t(fPatterns.size()));
+            } else
+                fFree.push_back(uint32_t(fPatterns.size()));
+            Pattern entry {};
+            entry.offset = uint32_t(fText.size());
+            entry.length = uint16_t(std::min<size_t>(pattern.size(), 0xffff));
+            entry.list = list;
+            entry.exception = exception;
+            std::string_view literal;
+            for (size_t at = 0; at < pattern.size();) {
+                const size_t stop = std::min(pattern.find_first_of("*^|", at), pattern.size());
+                if (stop - at > literal.size())
+                    literal = pattern.substr(at, stop - at);
+                at = stop + 1;
+            }
+            entry.literalOffset = entry.offset + uint32_t(literal.data() - pattern.data());
+            entry.literalLength = uint16_t(std::min<size_t>(literal.size(), entry.length));
+            const std::string lowerLiteral = Lower(literal);
+            entry.firstTrigram = lowerLiteral.size() >= 3 ? Trigram(lowerLiteral, 0) : 0xffff;
+            entry.lastTrigram = lowerLiteral.size() >= 3 ? Trigram(lowerLiteral, lowerLiteral.size() - 3) : 0xffff;
+            // Lower case: patterns match without case, and the address is
+            // looked up in lower case.
+            fText.append(Lower(pattern.substr(0, entry.length)));
+            fPatterns.push_back(entry);
+        }
+    }
+    std::sort(fHosts.begin(), fHosts.end());
+    fHosts.erase(std::unique(fHosts.begin(), fHosts.end()), fHosts.end());
+    std::sort(fAnchored.begin(), fAnchored.end());
+    fHosts.shrink_to_fit();
+    fAnchored.shrink_to_fit();
+    fFree.shrink_to_fit();
+    fPatterns.shrink_to_fit();
+    fText.shrink_to_fit();
+}
+
+uint16_t DocumentBlocks::Trigram(std::string_view text, size_t at)
+{
+    const uint32_t value = uint32_t(uint8_t(text[at])) | uint32_t(uint8_t(text[at + 1])) << 8 | uint32_t(uint8_t(text[at + 2])) << 16;
+    return uint16_t((value * 2654435761u) >> 20) % kTrigramBits;
+}
+
+// url in lower case; trigrams: its Trigram() bits.
+bool DocumentBlocks::Matches(const Pattern& entry, std::string_view url, const uint64_t* trigrams) const
+{
+    auto present = [&](uint16_t bit) { return bit == 0xffff || (trigrams[bit / 64] >> (bit % 64) & 1); };
+    if (!present(entry.firstTrigram) || !present(entry.lastTrigram))
+        return false;
+    const std::string_view literal(fText.data() + entry.literalOffset, entry.literalLength);
+    if (!literal.empty() && url.find(literal) == std::string_view::npos)
+        return false;
+    return PatternMatches(std::string_view(fText.data() + entry.offset, entry.length), url);
+}
+
+std::string DocumentBlocks::ListFor(std::string_view address) const
+{
+    if (fHosts.empty() && fPatterns.empty())
+        return { };
+    const std::string lowered = Lower(address);
+    const std::string_view url = lowered;
+    uint64_t trigrams[kTrigramBits / 64] = { };
+    for (size_t at = 0; at + 3 <= url.size(); ++at) {
+        const uint16_t bit = Trigram(url, at);
+        trigrams[bit / 64] |= uint64_t(1) << (bit % 64);
+    }
+    const size_t scheme = url.find("://");
+    if (scheme == std::string_view::npos)
+        return { };
+    std::string_view host = url.substr(scheme + 3);
+    host = host.substr(0, std::min(host.find_first_of("/:?#"), host.size()));
+    if (const size_t at = host.rfind('@'); at != std::string_view::npos)
+        host.remove_prefix(at + 1);
+    // The first blocking list, unless an exception matches.
+    uint16_t blocked = kException;
+    auto consider = [&](uint16_t list) {
+        if (list != kException && (blocked == kException || list < blocked))
+            blocked = list;
+    };
+    // The first part of the path ("/user" of /user/repo/...).
+    std::string_view segment;
+    {
+        const size_t hostEnd = size_t(host.data() + host.size() - url.data());
+        const size_t pathStart = url.find('/', hostEnd);
+        const size_t queryStart = std::min(url.find_first_of("?#", hostEnd), url.size());
+        if (pathStart < queryStart) {
+            const size_t segmentEnd = url.find('/', pathStart + 1);
+            if (segmentEnd < queryStart && segmentEnd > pathStart + 1)
+                segment = url.substr(pathStart, segmentEnd - pathStart);
+        }
+    }
+    bool excepted = false;
+    auto lookAnchored = [&](uint64_t digest) {
+        for (auto found = std::lower_bound(fAnchored.begin(), fAnchored.end(), std::make_pair(digest, uint32_t(0)));
+             found != fAnchored.end() && found->first == digest; ++found) {
+            const auto& entry = fPatterns[found->second];
+            if ((entry.exception || blocked == kException || entry.list < blocked) && Matches(entry, url, trigrams)) {
+                if (entry.exception)
+                    excepted = true;
+                else
+                    consider(entry.list);
+            }
+        }
+    };
+    for (std::string_view part = host; !part.empty() && !excepted;) {
+        const uint64_t digest = HostDigest(part);
+        for (auto found = std::lower_bound(fHosts.begin(), fHosts.end(), std::make_pair(digest, uint16_t(0)));
+             found != fHosts.end() && found->first == digest; ++found) {
+            if (found->second == kException)
+                excepted = true;
+            else
+                consider(found->second);
+        }
+        lookAnchored(digest);
+        if (!segment.empty())
+            lookAnchored(HostDigest(std::string(part).append(segment)));
+        const size_t dot = part.find('.');
+        if (dot == std::string_view::npos)
+            break;
+        part.remove_prefix(dot + 1);
+    }
+    for (size_t i = 0; i < fFree.size() && !excepted; ++i) {
+        const auto& entry = fPatterns[fFree[i]];
+        if ((entry.exception || blocked == kException || entry.list < blocked) && Matches(entry, url, trigrams)) {
+            if (entry.exception)
+                excepted = true;
+            else
+                consider(entry.list);
+        }
+    }
+    if (excepted || blocked == kException)
+        return { };
+    return fNames[blocked];
+}
+
 } // namespace summit::contentblocker

@@ -7909,6 +7909,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kCheckNetwork: CheckNetworkForErrorPages(); break;
         case summit::kCaptivePortalFound: OpenCaptivePortalTab(); break;
         case kWindowNotice: case kDismissWindowNotice: {
+            // Only that notice, if it is still shown (#625).
+            if (const char* text = nullptr; message->FindString("if_text", &text) == B_OK && fWindowNotice != text) break;
             // A button of the notice's own answers the application.
             if (BMessage reply; message->what == kDismissWindowNotice && message->FindMessage("reply", &reply) == B_OK)
                 be_app->PostMessage(&reply);

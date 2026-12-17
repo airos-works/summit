@@ -8,6 +8,7 @@
 #include "core/Fingerprinting.h"
 #include "core/LinkPrivacy.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnConnections.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
 #include "core/UserAgent.h"
@@ -379,6 +380,12 @@ void Protections::scheduleLinkListUpdate(unsigned seconds)
 
 void Protections::updateLinkLists()
 {
+    // Summit's own connections (#625): the rules Summit has stay in use;
+    // asked again in six hours.
+    if (!summit::OwnConnectionAllowed("link-privacy")) {
+        scheduleLinkListUpdate(6 * 3600);
+        return;
+    }
     const int64_t now = static_cast<int64_t>(time(nullptr));
     const int64_t updated = LinkListsUpdated(fLinkListDirectory);
     if (updated && now - updated < kLinkListInterval && now >= updated) {

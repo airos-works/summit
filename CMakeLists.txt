@@ -60,6 +60,12 @@ if(SUMMIT_SYNC_BIN)
 endif()
 add_executable(summit_tests tests/CoreTests.cpp)
 target_link_libraries(summit_tests PRIVATE summit_core)
+# The endpoint scan (#625): every host the code names is one of Summit's own
+# connections or named in tools/own-connections-named.txt.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME summit_own_connections COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_own_connections.py)
+endif()
 add_test(NAME summit_core COMMAND summit_tests)
 add_executable(summit_history_page_tests tests/HistoryPageTests.cpp)
 target_link_libraries(summit_history_page_tests PRIVATE summit_core)

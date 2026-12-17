@@ -1,0 +1,36 @@
+# Hosts the code names without Summit connecting to them by itself (#625).
+# tools/test_own_connections.py accepts a host found in src/, linux/ or
+# android/app/src/main only when it is in a "hosts" list of
+# src/core/OwnConnections.h or here. Example and test names (example.com,
+# *.example, *.test, *.invalid, *.localhost, single labels, addresses) need
+# no entry. One host a line, then why.
+
+# Namespaces and identifiers, never fetched
+www.w3.org             XML namespaces (SVG, XHTML)
+schemas.android.com    Android XML namespace
+jsonfeed.org           the JSON Feed version identifier the feed parser checks
+accounts.google.com    a URL pattern Sync's sign-in recognizes, not fetched
+
+# Credits, licences and documentation in comments or text
+www.apache.org         a licence link in a vendored header
+creativecommons.org    a licence link in the time zone data's credit
+www.geonames.org       the time zone data's credit
+bridges.torproject.org named in Tor preferences as where bridges come from
+gitlab.com             filter list homepages, opened only when clicked
+abpvn.com              a filter list's homepage, opened only when clicked
+summitbrowser.works    About links, opened only when clicked
+protonvpn.com          the Proton VPN download page, opened only when clicked
+www.torproject.org     a Tor Browser link on the Tor start page, opened only when clicked
+
+# Pages the user opens or searches the user makes (not Summit's own requests)
+duckduckgo.com         a search engine, asked only with what the user searches
+www.google.com         a search engine, asked only with what the user searches
+www.bing.com           a search engine, asked only with what the user searches
+duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion  DuckDuckGo in Tor windows, for the user's searches
+chromewebstore.google.com  the store pages the user opens
+youtube.com            feed links the feed reader recognizes
+www.youtube.com        feed links and video pages the user opens
+m.youtube.com          feed links the feed reader recognizes
+youtu.be               feed links the feed reader recognizes
+www.youtube-nocookie.com  videos embedded in the feed reader's pages the user opens
+i.ytimg.com            video pictures in the feed reader's pages the user opens

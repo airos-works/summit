@@ -27,7 +27,7 @@ bool PageProtections::Add(const std::string& kind, const std::string& url, const
         return true;
     }
     size_t* counter = kind == "blocked" ? &blocked : kind == "redirected" ? &redirected : kind == "cloaked" ? &cloaked
-        : kind == "cookies" ? &cookies : kind == "https" ? &https : nullptr;
+        : kind == "cookies" ? &cookies : kind == "https" ? &https : kind == "page" ? &pages : nullptr;
     if (!counter) return false;
     ++*counter;
     // A cookie notice list that stopped a request stopped the notice's
@@ -46,7 +46,7 @@ bool PageProtections::Add(const std::string& kind, const std::string& url, const
     ++found->count;
     // The blocker's reasons are told apart by list (and alias); the others
     // have one reason each.
-    const bool byList = kind == "blocked" || kind == "redirected" || kind == "cloaked";
+    const bool byList = kind == "blocked" || kind == "redirected" || kind == "cloaked" || kind == "page";
     auto reason = std::find_if(found->reasons.begin(), found->reasons.end(), [&](const Reason& known) {
         return known.kind == kind && (!byList || (known.list == list && known.cname == cname));
     });

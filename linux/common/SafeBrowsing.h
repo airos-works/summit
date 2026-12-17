@@ -15,6 +15,7 @@
 // download is stopped.
 #pragma once
 
+#include "core/ContentBlockerService.h"
 #include "core/SafeBrowsing.h"
 
 #include <atomic>
@@ -89,6 +90,9 @@ private:
 // token (summit-safety:back?token=…, summit-safety:visit?token=…), which
 // Browser takes from the tab showing it only.
 std::string SafetyWarningPage(summit::safebrowsing::Threat, const std::string& url, const std::string& token);
+// The same page for one the filter lists block whole (#636).
+std::string BlockedPageWarningPage(const summit::ContentBlockerService::PageBlock&, const std::string& url, const std::string& token,
+    bool unrecorded);
 constexpr const char* kSafetyScheme = "summit-safety";
 
 } // namespace summit::desktop

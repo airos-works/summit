@@ -1,12 +1,14 @@
 #pragma once
 #include "core/ContentBlocker.h"
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <condition_variable>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -180,6 +182,42 @@ public:
     std::vector<contentblocker::FilterList> RegionalOffer() const;
     void AnswerRegionalOffer(bool accept);
 
+    // Pages the lists block whole (#636; contentblocker::DocumentBlocks,
+    // mostly uBlock's Badware risks): the list that stops a page or frame at
+    // url before it is requested, and its title; empty when none does. Not
+    // when the user chose to visit the site anyway (SetPageAllowed), its
+    // blocker is off (SetPageSitesOff), or the lists are not in use for the
+    // page: privateSession says whose page it is, or nothing when that is
+    // not known (air/OS's engine check: the lists apply when any session
+    // uses them, and the window lets a page through for a session that does
+    // not, PassPageBriefly). Any thread; a few microseconds.
+    struct PageBlock {
+        std::string list, title;
+        // A security list's (Badware risks, the malware and phishing URL
+        // lists): the page is dangerous, not only an advertiser's.
+        bool dangerous = false;
+        bool empty() const { return list.empty(); }
+    };
+    PageBlock PageBlockedBy(const std::string& url, std::optional<bool> privateSession = std::nullopt) const;
+    // A PageBlock's list and title for a list's name.
+    PageBlock PageBlockOf(const std::string& list) const;
+    // The warning's Visit This Site Anyway: the site's (CrossSiteCookieSite)
+    // pages are not stopped again, as long as the profile keeps it
+    // (settings.json, "pagesAllowed") for a normal session, until private
+    // sessions end (SetPrivateSessions(false)) for a private one. allowed
+    // false forgets it (the shield panel's Forget).
+    void SetPageAllowed(const std::string& url, bool privateSession, bool allowed = true);
+    // Lets the pages of url's site load without the page check for a short
+    // while: the window's answer for a tab whose blocker is off for the
+    // page. A while, not one address: the load goes on through redirects
+    // and HTTPS-First's upgrade and fallback, each checked again.
+    void PassPageBriefly(const std::string& url);
+    // The sites (registrable domains) whose pages are not checked: their
+    // blocker is off or their shields are down (normal sessions' choices).
+    void SetPageSitesOff(std::set<std::string> sites);
+    // What the warning says about a page stopped for block (#636).
+    static std::string PageBlockExplanation(const PageBlock& block, const std::string& host);
+
     // Why a request was blocked (#319, #342): the list it most likely came
     // from (a ||host^ rule of it, the host index), else the group the
     // compiled list belongs to.
@@ -318,6 +356,13 @@ private:
     std::string fResourcesKey;
     contentblocker::HostIndex fHosts;
     std::string fIndexedKey;
+    // The page check's state (#636), behind its own lock: the engine asks
+    // on its main thread for every navigation. Taken after fMutex when both
+    // are.
+    mutable std::mutex fPageMutex;
+    std::shared_ptr<const contentblocker::DocumentBlocks> fPages;
+    std::set<std::string> fPagesAllowed, fPagesAllowedPrivate, fPageSitesOff;
+    std::map<std::string, std::chrono::steady_clock::time_point> fPagesPassed;
     std::thread fThread;
 };
 

@@ -154,6 +154,9 @@ constexpr uint32 kCheckNetwork = 'lenc';
 // regional filter list offer, #320).
 constexpr uint32 kWindowNotice = 'wntc';
 constexpr uint32 kDismissWindowNotice = 'wntd';
+// The own connections notice's Allow or Keep Off (#625), to the application:
+// "allow" bool.
+constexpr uint32 kOwnConnectionsAnswer = 'ocan';
 constexpr uint32 kDismissSoftwareRenderingNotice = 'srnd';
 }
 namespace summit {

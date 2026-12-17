@@ -1,4 +1,5 @@
 #include "core/ExtensionBlocklist.h"
+#include "OwnConnections.h"
 #include "core/ListsManifest.h"
 #include "core/ExtensionStoreDownload.h"
 #include "core/ExtensionUpdate.h"
@@ -193,6 +194,11 @@ bool ResolveFirefoxStoreItem(const ExtensionStoreItem& item, std::string& identi
 bool FetchExtensionBlocklist(const std::filesystem::path& root, const std::atomic<bool>& cancelled,
     std::string& text, std::string& error)
 {
+    // Summit's own connections (#625).
+    if (!OwnConnectionAllowed("extension-blocklist")) {
+        error = OwnConnectionOffText("extension-blocklist");
+        return false;
+    }
     const auto url = ExtensionBlocklistURL();
     if (url == kExtensionBlocklistURL) {
         ListMirror mirror(root);

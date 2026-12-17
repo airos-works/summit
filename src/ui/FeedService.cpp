@@ -1,6 +1,7 @@
 // Fetching feeds (#335, FeedService.h).
 #if SUMMIT_MODERN_WEBKIT
 #include "FeedService.h"
+#include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
 #include <Application.h>
 #include <Autolock.h>
@@ -67,6 +68,11 @@ Response Get(const std::string& url, const std::string& etag, const std::string&
     static std::once_flag initialized;
     std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     Response response;
+    // Summit's own connections (#625): said beside the feed.
+    if (!OwnConnectionAllowed("feeds")) {
+        response.error = OwnConnectionOffText("feeds");
+        return response;
+    }
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
     if (!curl) { response.error = "Could not start the request."; return response; }
     auto* handle = curl.get();

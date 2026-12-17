@@ -1,4 +1,5 @@
 #include "core/SafeBrowsingUpdate.h"
+#include "core/OwnConnections.h"
 #include "SafeBrowsing.h"
 
 #include "Protections.h"
@@ -249,6 +250,11 @@ void SafeBrowsing::run()
         }
         std::string error;
         bool succeeded = true;
+        // Summit's own connections (#625): said in the lists' status line.
+        if (!summit::OwnConnectionAllowed("site-warnings")) {
+            succeeded = false;
+            error = summit::OwnConnectionOffText("site-warnings");
+        } else
         for (auto& feed : fFeeds) {
             std::string failure;
             if (!updateFeed(feed, mirror, failure)) {
@@ -273,6 +279,26 @@ void SafeBrowsing::run()
     }
 }
 
+namespace {
+std::string WarningPage(const std::string& title, const std::string& explanation, const std::string& advice, const std::string& note,
+    const std::string& url, const std::string& token)
+{
+    const std::string link = std::string(kSafetyScheme) + ":";
+    return "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+           "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">"
+           "<title>" + summit::EscapeHTML(title) + "</title><style>"
+           "body{font:15px system-ui,sans-serif;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center;"
+           "background:#a21c1c;color:#fff}main{max-width:36em;padding:2em;text-align:center}"
+           "h1{font-size:1.7em;font-weight:700;margin:0 0 .6em}p{line-height:1.5}.address{opacity:.85;word-break:break-all}"
+           "nav{margin:1.6em 0}a{display:inline-block;font:inherit;padding:.5em 1.3em;margin:.3em;border-radius:6px;color:#fff;"
+           "text-decoration:none;border:1px solid #fff9}a.back{background:#fff;color:#a21c1c;font-weight:600}"
+           ".note{font-size:.85em;opacity:.8}</style></head><body><main><h1>" + summit::EscapeHTML(title) + "</h1><p>"
+           + summit::EscapeHTML(explanation) + "</p><p>" + summit::EscapeHTML(advice) + "</p><p class=address>" + summit::EscapeHTML(url)
+           + "</p><nav><a class=back href=\"" + link + "back?token=" + token + "\">Go Back</a><a href=\"" + link + "visit?token=" + token
+           + "\">Visit This Site Anyway</a></nav><p class=note>" + summit::EscapeHTML(note) + "</p></main></body></html>";
+}
+}
+
 std::string SafetyWarningPage(Threat threat, const std::string& url, const std::string& token)
 {
     // air/OS's texts (src/ui/BrowserWindowSafeBrowsing.cpp), on its warning red.
@@ -284,20 +310,20 @@ std::string SafetyWarningPage(Threat threat, const std::string& url, const std::
                  "information or damage your computer."
         : "This page on " + host + " may impersonate a trusted site to trick you into giving away your passwords, "
                  "credit card numbers or other personal information.";
-    const std::string link = std::string(kSafetyScheme) + ":";
-    return "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-           "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">"
-           "<title>" + summit::EscapeHTML(title) + "</title><style>"
-           "body{font:15px system-ui,sans-serif;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center;"
-           "background:#a21c1c;color:#fff}main{max-width:36em;padding:2em;text-align:center}"
-           "h1{font-size:1.7em;font-weight:700;margin:0 0 .6em}p{line-height:1.5}.address{opacity:.85;word-break:break-all}"
-           "nav{margin:1.6em 0}a{display:inline-block;font:inherit;padding:.5em 1.3em;margin:.3em;border-radius:6px;color:#fff;"
-           "text-decoration:none;border:1px solid #fff9}a.back{background:#fff;color:#a21c1c;font-weight:600}"
-           ".note{font-size:.85em;opacity:.8}</style></head><body><main><h1>" + summit::EscapeHTML(title) + "</h1><p>"
-           + summit::EscapeHTML(explanation) + "</p><p>Summit recommends that you go back.</p><p class=address>" + summit::EscapeHTML(url)
-           + "</p><nav><a class=back href=\"" + link + "back?token=" + token + "\">Go Back</a><a href=\"" + link + "visit?token=" + token
-           + "\">Visit This Site Anyway</a></nav><p class=note>Checked against block lists kept on this computer "
-             "(Preferences › Privacy › Security).</p></main></body></html>";
+    return WarningPage(title, explanation, "Summit recommends that you go back.",
+        "Checked against block lists kept on this computer (Preferences › Privacy › Security).", url, token);
+}
+
+std::string BlockedPageWarningPage(const summit::ContentBlockerService::PageBlock& block, const std::string& url, const std::string& token,
+    bool unrecorded)
+{
+    // air/OS's texts (Describe in src/ui/BrowserWindowSafeBrowsing.cpp).
+    const std::string host = summit::LoadFailureHost(url);
+    return WarningPage(block.dangerous ? "Dangerous Website Warning" : "Blocked Page Warning",
+        summit::ContentBlockerService::PageBlockExplanation(block, host),
+        std::string("Summit recommends that you go back. If you visit it anyway, Summit will not stop this site's pages again")
+            + (unrecorded ? " until your private windows close." : "."),
+        "Checked against the filter lists of Preferences › Privacy, kept on this computer.", url, token);
 }
 
 } // namespace summit::desktop

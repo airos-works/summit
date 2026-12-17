@@ -50,6 +50,71 @@ int main()
         CHECK(agent.find(id.rfind("edge", 0) == 0 ? "Edg/" : id.rfind("firefox", 0) == 0 ? "Firefox/"
             : id.rfind("chrome", 0) == 0 ? "Chrome/" : "Version/") != std::string::npos);
     }
+    {
+        // Summit's own connections (#625): ids, switches, the master switch
+        // and the consent for connections a later schema adds.
+        std::set<std::string> ids;
+        for (const auto& connection : kOwnConnections) {
+            CHECK(ids.insert(connection.id).second);
+            CHECK(FindOwnConnection(connection.id) == &connection);
+            CHECK(connection.since >= 1 && connection.since <= kOwnConnectionsSchema);
+            CHECK(!connection.switchable || std::string(connection.whenOff).size() > 10);
+            CHECK(connection.switchable || std::string(connection.control).size() > 3);
+        }
+        CHECK(kOwnConnectionsSchema == 1);
+        OwnConnectionChoices fresh;
+        CHECK(fresh.acceptedSchema == kOwnConnectionsSchema && fresh.enabled && fresh.off.empty());
+        CHECK(OwnConnectionAllowed(fresh, "updates") && OwnConnectionAllowed(fresh, "captive-portal"));
+        CHECK(!OwnConnectionAllowed(fresh, "no-such-connection"));
+        CHECK(PendingOwnConnections(fresh).empty());
+        OwnConnectionChoices master = fresh;
+        master.enabled = false;
+        for (const auto& connection : kOwnConnections)
+            CHECK(OwnConnectionAllowed(master, connection.id) == !connection.switchable);
+        OwnConnectionChoices one = fresh;
+        CHECK(SetOwnConnectionOn(one, "filter-lists", false) && !SetOwnConnectionOn(one, "filter-lists", false));
+        CHECK(!OwnConnectionAllowed(one, "filter-lists") && OwnConnectionAllowed(one, "updates"));
+        CHECK(!SetOwnConnectionOn(one, "sync", false) && !SetOwnConnectionOn(one, "unknown", false));
+        CHECK(SetOwnConnectionOn(one, "filter-lists", true) && OwnConnectionAllowed(one, "filter-lists"));
+        // A release that adds a connection: off until answered.
+        const std::array table { kOwnConnections[0], OwnConnection { .id = "new", .name = "New thing", .destination = "new.example",
+            .when = "daily", .control = "", .whenOff = "nothing new", .hosts = "new.example", .since = 2 } };
+        OwnConnectionChoices old = fresh;
+        old.acceptedSchema = 1;
+        CHECK(OwnConnectionsSchema(table) == 2);
+        CHECK(PendingOwnConnections(old, table).size() == 1 && !OwnConnectionAllowed(old, "new", table));
+        CHECK(OwnConnectionAllowed(old, "updates", table));
+        CHECK(OwnConnectionsNotice(PendingOwnConnections(old, table)).find("new.example for New thing") != std::string::npos);
+        OwnConnectionChoices kept = old;
+        CHECK(AnswerPendingOwnConnections(kept, false, table));
+        CHECK(kept.acceptedSchema == 2 && kept.off.contains("new") && !OwnConnectionAllowed(kept, "new", table));
+        CHECK(PendingOwnConnections(kept, table).empty() && !AnswerPendingOwnConnections(kept, true, table));
+        OwnConnectionChoices allowed = old;
+        allowed.off.insert("new");
+        CHECK(AnswerPendingOwnConnections(allowed, true, table));
+        CHECK(allowed.acceptedSchema == 2 && !allowed.off.contains("new") && OwnConnectionAllowed(allowed, "new", table));
+        // The process-wide gate the senders ask.
+        SetOwnConnectionChoices(master);
+        CHECK(!OwnConnectionAllowed("updates") && OwnConnectionAllowed("tor"));
+        CHECK(OwnConnectionOffText("updates").find("own connections are off") != std::string::npos);
+        SetOwnConnectionChoices(one);
+        CHECK(OwnConnectionAllowed("updates"));
+        SetOwnConnectionChoices(fresh);
+        // profile.json: a profile from before #625 accepted schema 1; the
+        // choices are written and read back; unknown ids are dropped.
+        std::string error;
+        auto older = nlohmann::json::parse(Profile().Serialize());
+        older.erase("services");
+        auto before = Profile::FromJSON(older, error);
+        CHECK(error.empty() && before.services.acceptedSchema == 1 && before.services.enabled);
+        Profile saved;
+        saved.services.enabled = false;
+        saved.services.off = { "feeds", "updates" };
+        auto document = nlohmann::json::parse(saved.Serialize());
+        document["services"]["off"].push_back("bogus");
+        auto loaded = Profile::FromJSON(document, error);
+        CHECK(error.empty() && loaded.services == saved.services);
+    }
     CHECK(FormatByteSize(0) == "0 bytes");
     CHECK(FormatByteSize(1) == "1 byte");
     CHECK(FormatByteSize(1023) == "1023 bytes");

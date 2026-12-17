@@ -1,5 +1,6 @@
 #include "core/SafeBrowsingUpdate.h"
 #include "SafeBrowsingService.h"
+#include "core/ContentBlockerService.h"
 #include "core/BuildTarget.h"
 #include <WebKit/WebKitView.h>
 #include <Button.h>
@@ -40,7 +41,13 @@ int64 Now() { return int64(std::time(nullptr)); }
 
 const char* EngineCheck(const char* url, void*)
 {
-    return safebrowsing::ThreatName(SafeBrowsingService::Shared().Check(url ? url : ""));
+    const std::string address = url ? url : "";
+    const auto threat = SafeBrowsingService::Shared().Check(address);
+    if (threat != Threat::None) return safebrowsing::ThreatName(threat);
+    // Pages the filter lists block whole (#636): the window asks the
+    // blocker which list, for the tab's session.
+    if (!ContentBlockerService::Shared().PageBlockedBy(address).empty()) return "blocked-page";
+    return nullptr;
 }
 
 struct Download {
@@ -367,6 +374,11 @@ void SafeBrowsingService::Run()
         }
         std::string error;
         bool succeeded = true;
+        // Summit's own connections (#625): said in Security's status line.
+        if (!OwnConnectionAllowed("site-warnings")) {
+            succeeded = false;
+            error = OwnConnectionOffText("site-warnings");
+        } else
         for (auto& feed : fFeeds) {
             std::string failure;
             if (!UpdateFeed(feed, mirror, failure)) {

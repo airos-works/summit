@@ -1,4 +1,5 @@
 #include "Location.h"
+#include "core/OwnConnections.h"
 #include <Entry.h>
 #include <FindDirectory.h>
 #include <Message.h>
@@ -84,6 +85,11 @@ size_t Collect(char* data, size_t size, size_t count, void* user)
 // the network kit).
 bool Post(const std::string& body, std::string& response, std::string& error)
 {
+    // Summit's own connections (#625).
+    if (!summit::OwnConnectionAllowed("location")) {
+        error = summit::OwnConnectionOffText("location");
+        return false;
+    }
     static std::once_flag initialized;
     std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     CURL* curl = curl_easy_init();

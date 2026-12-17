@@ -232,6 +232,9 @@ private:
     // the HTTPS-Only page's Continue (the http address) and the certificate
     // warning's (the address, and the certificate shown with its host).
     std::string fSafetyURL, fSafetyToken;
+    // A page the filter lists block whole (#636): the list whose warning
+    // shows (empty for Safe Browsing's).
+    std::string fSafetyList;
     std::shared_ptr<GTlsCertificate> fWarningCertificate;
     std::string fWarningHost;
     // Bounce tracking (#326): the address Summit itself last sent the page
@@ -1267,6 +1270,8 @@ private:
     // frame or a frame) to url is stopped as dangerous; a page's shows the
     // warning. A link of the warning (summit-safety:).
     bool stopDangerousNavigation(Tab&, const char* url, bool mainFrame);
+    // A page or frame the filter lists block whole (#636), the same way.
+    bool stopBlockedPage(Tab&, const char* url, bool mainFrame);
     void safetyLink(Tab&, const std::string& link);
     // A link page (the HTTPS-Only page, the certificate warning) whose links
     // carry a new token of the tab's.

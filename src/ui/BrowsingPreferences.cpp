@@ -3,6 +3,7 @@
 #include "FeatureMessages.h"
 #include "PasswordStore.h"
 #include "SecretVault.h"
+#include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
 #include "core/PasswordHealth.h"
 #include <curl/curl.h>
@@ -416,6 +417,9 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
             }
             std::vector<std::string> reused, breached;
             std::string error;
+            // Summit's own connections (#625): the breach check needs its switch.
+            if (breaches && !summit::OwnConnectionAllowed("password-check"))
+                error = summit::OwnConnectionOffText("password-check"), error.pop_back();
             for (const auto& [password, labels] : byPassword) {
                 if (labels.size() > 1)
                     for (const auto& label : labels) reused.push_back(label);

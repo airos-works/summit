@@ -25,6 +25,9 @@ struct PageProtections {
         std::vector<Reason> reasons;
     };
     size_t blocked = 0, redirected = 0, cloaked = 0, cookies = 0, https = 0, hidden = 0;
+    // Pages (or frames) the lists block whole, stopped before they were
+    // requested (#636): the warning shows instead.
+    size_t pages = 0;
     // A cookie notice was hidden ("hidden" by a "summit-cookies" list, #337),
     // or its consent platform blocked by one (it never shows).
     bool cookieNoticeHidden = false;
@@ -55,10 +58,10 @@ struct PageProtections {
     std::string ReadersText() const;
 
     // Requests stopped on the page: what the shield button's badge shows.
-    size_t Stopped() const { return blocked + redirected + cloaked; }
+    size_t Stopped() const { return blocked + redirected + cloaked + pages; }
     bool Empty() const { return Stopped() + cookies + https + hidden + parameters + redirectsSkipped.size() + readers.size() == 0; }
     // Adds an event ("blocked", "redirected", "cloaked", "cookies", "https",
-    // "hidden"; "parameters" with list the count removed, "redirect" with url
+    // "hidden", "page" with list the filter list's name; "parameters" with list the count removed, "redirect" with url
     // the redirector's site); false for an unknown kind, which is not counted.
     bool Add(const std::string& kind, const std::string& url, const std::string& list, const std::string& cname);
     void Clear() { *this = PageProtections(); }

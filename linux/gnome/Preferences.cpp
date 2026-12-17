@@ -1332,21 +1332,82 @@ void AddTorGroup(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 }
 
+// Summit's own connections (#417) with the master switch and a switch for
+// each (#625); a connection a new version added waits for Allow or Keep Off.
 void AddOwnConnectionsGroup(AdwPreferencesPage* page)
 {
     auto* group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Summit's Own Connections");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group), "Requests Summit makes by itself, not for a page "
         "you opened. None carries an install id or usage data; all use a generic user agent and your proxy.");
+    const auto& choices = Browser::shared().profile().services;
+    auto* master = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(master), "Let Summit make its own connections");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(master), "Off: Summit contacts nothing by itself, only the sites you open "
+        "and the connections you set up (secure DNS, Sync, Tor).");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(master), choices.enabled);
+    g_signal_connect(master, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        const bool on = adw_switch_row_get_active(row);
+        auto& browser = Browser::shared();
+        browser.profile().services.enabled = on;
+        summit::SetOwnConnectionChoices(browser.profile().services);
+        browser.saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), master);
+    if (const auto pending = summit::PendingOwnConnections(choices); !pending.empty()) {
+        auto* row = adw_action_row_new();
+        gchar* title = g_markup_escape_text(summit::OwnConnectionsNotice(pending).c_str(), -1);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        g_free(title);
+        adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
+        for (const bool allow : { false, true }) {
+            auto* button = gtk_button_new_with_label(allow ? "Allow" : "Keep Off");
+            gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+            if (allow)
+                gtk_widget_add_css_class(button, "suggested-action");
+            g_object_set_data(G_OBJECT(button), "summit-allow", GINT_TO_POINTER(allow));
+            g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer row) {
+                const bool allow = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "summit-allow"));
+                auto& browser = Browser::shared();
+                summit::AnswerPendingOwnConnections(browser.profile().services, allow);
+                summit::SetOwnConnectionChoices(browser.profile().services);
+                browser.saveSoon();
+                gtk_widget_set_visible(GTK_WIDGET(row), FALSE);
+            }), row);
+            adw_action_row_add_suffix(ADW_ACTION_ROW(row), button);
+        }
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
+    }
     auto* expander = adw_expander_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(expander), "What Summit connects to");
     for (const auto& connection : summit::desktop::OwnConnections()) {
-        auto* row = adw_action_row_new();
+        std::string text = std::string("To: ") + connection.destination + "\nWhen: " + connection.when;
+        GtkWidget* row;
+        if (connection.switchable) {
+            row = adw_switch_row_new();
+            text += std::string("\nOff: ") + connection.whenOff;
+            if (*connection.control)
+                text += std::string("\nAlso turned off by: ") + connection.control;
+            adw_switch_row_set_active(ADW_SWITCH_ROW(row), summit::OwnConnectionAllowed(choices, connection.id));
+            g_object_set_data(G_OBJECT(row), "summit-id", const_cast<char*>(connection.id));
+            g_object_bind_property(master, "active", row, "sensitive", G_BINDING_SYNC_CREATE);
+            g_signal_connect(row, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+                auto& browser = Browser::shared();
+                const char* id = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-id"));
+                auto& services = browser.profile().services;
+                if (const auto* connection = summit::FindOwnConnection(id); connection && summit::OwnConnectionPending(services, *connection))
+                    return; // Answered with Allow or Keep Off.
+                summit::SetOwnConnectionOn(services, id, adw_switch_row_get_active(row));
+                summit::SetOwnConnectionChoices(services);
+                browser.saveSoon();
+            }), nullptr);
+        } else {
+            row = adw_action_row_new();
+            text += std::string("\nTurned off by: ") + connection.control;
+        }
         gchar* title = g_markup_escape_text(connection.name, -1);
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
         g_free(title);
-        const std::string text = std::string("To: ") + connection.destination + "\nWhen: " + connection.when
-            + "\nTurned off by: " + connection.control;
         gchar* subtitle = g_markup_escape_text(text.c_str(), -1);
         adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
         g_free(subtitle);

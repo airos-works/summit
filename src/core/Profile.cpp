@@ -693,6 +693,18 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             if (auto last = updates->find("lastCheck"); last != updates->end() && last->is_number_integer() && *last >= 0)
                 profile.lastUpdateCheck = *last;
         }
+        profile.services.acceptedSchema = 1;
+        if (auto services = j.find("services"); services != j.end() && services->is_object()) {
+            if (auto enabled = services->find("enabled"); enabled != services->end() && enabled->is_boolean())
+                profile.services.enabled = *enabled;
+            if (auto accepted = services->find("acceptedSchema"); accepted != services->end() && accepted->is_number_integer()
+                && *accepted >= 0 && *accepted <= 1000)
+                profile.services.acceptedSchema = *accepted;
+            if (auto off = services->find("off"); off != services->end() && off->is_array())
+                for (const auto& id : *off)
+                    if (id.is_string() && FindOwnConnection(id.get<std::string>()))
+                        profile.services.off.insert(id.get<std::string>());
+        }
         if (auto handlers = j.find("protocolHandlers"); handlers != j.end() && handlers->is_object() && handlers->size() <= 1000) {
             for (const auto& [scheme, item] : handlers->items()) {
                 if (!item.is_object()) continue;
@@ -984,6 +996,14 @@ bool Profile::SetShieldChoices(const std::string& input, const SiteShieldChoices
         changed = true;
     }
     return changed;
+}
+
+std::set<std::string> Profile::BlockerSitesOff() const
+{
+    std::set<std::string> sites(contentBlockingOff.begin(), contentBlockingOff.end());
+    for (const auto& [site, entry] : siteShields)
+        if (entry.off) sites.insert(site);
+    return sites;
 }
 
 std::set<std::string> Profile::ShieldSites() const
@@ -1443,6 +1463,7 @@ std::string Profile::Serialize() const
             {"extensions", {{"developerMode", extensionDeveloperMode}}},
             // Without indentation: a third smaller (history is most of it),
             // written in full on every save (#218).
+            {"services", {{"enabled", services.enabled}, {"acceptedSchema", services.acceptedSchema}, {"off", services.off}}},
             {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump();
     }
     // Keep just one history row in the JSON tree at a time. The rest

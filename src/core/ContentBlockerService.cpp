@@ -1,5 +1,7 @@
 #include "core/ContentBlockerService.h"
+#include "OwnConnections.h"
 #include "core/ListsManifest.h"
+#include "core/Profile.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
@@ -168,6 +170,11 @@ void ContentBlockerService::SetLevel(Level level)
 
 void ContentBlockerService::SetPrivateSessions(bool open)
 {
+    if (!open) {
+        // Visit anyway in a private window lasts as long as its session.
+        std::lock_guard pageLock(fPageMutex);
+        fPagesAllowedPrivate.clear();
+    }
     if (fPrivateSessions.exchange(open) == open || fLevel.load() != Level::Off) return;
     {
         // At Off: the lists come into use or go.
@@ -544,6 +551,96 @@ void ContentBlockerService::AnswerRegionalOffer(bool accept)
         for (const auto& list : offer) SetListEnabled(list.name, true);
 }
 
+ContentBlockerService::PageBlock ContentBlockerService::PageBlockedBy(const std::string& url, std::optional<bool> privateSession) const
+{
+    // Private and Tor sessions block at Standard at least (#463).
+    if (fLevel.load() == Level::Off && !(privateSession ? *privateSession : fPrivateSessions.load())) return { };
+    if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) return { };
+    std::shared_ptr<const contentblocker::DocumentBlocks> pages;
+    {
+        std::lock_guard pageLock(fPageMutex);
+        pages = fPages;
+    }
+    if (!pages) return { };
+    const std::string list = pages->ListFor(url);
+    if (list.empty()) return { };
+    {
+        // The user's choices, only for a page that is blocked (the site's
+        // registrable domain costs more than the lookup).
+        const std::string site = CrossSiteCookieSite(url);
+        std::lock_guard pageLock(fPageMutex);
+        const auto passed = fPagesPassed.find(site);
+        if ((passed != fPagesPassed.end() && passed->second > std::chrono::steady_clock::now()) || fPageSitesOff.count(site) || fPagesAllowed.count(site)
+            || (privateSession.value_or(true) && fPagesAllowedPrivate.count(site)))
+            return { };
+    }
+    return PageBlockOf(list);
+}
+
+ContentBlockerService::PageBlock ContentBlockerService::PageBlockOf(const std::string& name) const
+{
+    PageBlock block;
+    block.list = name;
+    if (block.list == "my-filters")
+        block.title = "My filters";
+    else if (const FilterList* list = contentblocker::FindList(block.list)) {
+        block.title = list->title;
+        block.dangerous = list->category == Category::Security;
+    } else {
+        std::lock_guard lock(fMutex);
+        for (const auto& custom : fCustom)
+            if (custom.name == block.list) block.title = custom.title;
+    }
+    if (block.title.empty()) block.title = block.list;
+    return block;
+}
+
+void ContentBlockerService::SetPageAllowed(const std::string& url, bool privateSession, bool allowed)
+{
+    const std::string site = CrossSiteCookieSite(url);
+    if (site.empty()) return;
+    std::lock_guard lock(fMutex);
+    bool changed = false;
+    {
+        std::lock_guard pageLock(fPageMutex);
+        if (!allowed) {
+            fPagesAllowedPrivate.erase(site);
+            changed = fPagesAllowed.erase(site) > 0;
+        } else if (privateSession)
+            fPagesAllowedPrivate.insert(site);
+        else
+            changed = fPagesAllowed.size() < 10000 && fPagesAllowed.insert(site).second;
+    }
+    if (changed && !fDirectory.empty()) SaveSettings();
+}
+
+void ContentBlockerService::PassPageBriefly(const std::string& url)
+{
+    const std::string site = CrossSiteCookieSite(url);
+    if (site.empty()) return;
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard pageLock(fPageMutex);
+    std::erase_if(fPagesPassed, [&](const auto& entry) { return entry.second <= now; });
+    fPagesPassed[site] = now + std::chrono::seconds(30);
+}
+
+void ContentBlockerService::SetPageSitesOff(std::set<std::string> sites)
+{
+    std::lock_guard pageLock(fPageMutex);
+    fPageSitesOff = std::move(sites);
+}
+
+std::string ContentBlockerService::PageBlockExplanation(const PageBlock& block, const std::string& host)
+{
+    if (block.list == "my-filters")
+        return host + " is blocked by one of your own filters (My filters). Summit stopped the page before it loaded.";
+    if (block.dangerous)
+        return host + " is on the " + block.title + " list as dangerous: sites that spread malware, scams or fake downloads. "
+            "Summit stopped the page before it loaded.";
+    return "This page on " + host + " is on the " + block.title + " list as a page of advertising or tracking networks "
+        "(redirects, pop-ups, fake prizes). Summit stopped it before it loaded.";
+}
+
 ContentBlockerService::Why ContentBlockerService::WhyBlocked(const std::string& url, const std::string& identifier) const
 {
     Why why;
@@ -683,6 +780,11 @@ void ContentBlockerService::LoadSettings()
     if (const auto embeds = settings.find("embedSites"); embeds != settings.end() && embeds->is_array())
         for (const auto& site : *embeds)
             if (site.is_string() && fEmbedSites.size() < 10000) fEmbedSites.insert(site.get<std::string>());
+    if (const auto pages = settings.find("pagesAllowed"); pages != settings.end() && pages->is_array()) {
+        std::lock_guard pageLock(fPageMutex);
+        for (const auto& site : *pages)
+            if (site.is_string() && fPagesAllowed.size() < 10000) fPagesAllowed.insert(site.get<std::string>());
+    }
     if (const auto custom = settings.find("custom"); custom != settings.end() && custom->is_array()) {
         for (const auto& item : *custom) {
             if (!item.is_object()) continue;
@@ -721,9 +823,13 @@ void ContentBlockerService::SaveSettings()
     json custom = json::array();
     for (const auto& list : fCustom)
         custom.push_back({ { "name", list.name }, { "title", list.title }, { "url", list.url }, { "enabled", list.enabled }, { "file", list.file } });
-    const json settings = { { "version", 2 }, { "lastCheck", fLastCheck }, { "lastError", fError }, { "lists", lists }, { "groups", groups },
+    json settings = { { "version", 2 }, { "lastCheck", fLastCheck }, { "lastError", fError }, { "lists", lists }, { "groups", groups },
         { "choices", choices }, { "custom", custom }, { "regionalAnswered", fRegionalAnswered }, { "convertSeconds", fConvertSeconds },
         { "compileSeconds", fCompileSeconds }, { "embedSites", fEmbedSites } };
+    {
+        std::lock_guard pageLock(fPageMutex);
+        settings["pagesAllowed"] = fPagesAllowed;
+    }
     WriteFile(fDirectory / "settings.json", settings.dump(2) + "\n");
 }
 
@@ -1047,13 +1153,25 @@ void ContentBlockerService::IndexLists(std::unique_lock<std::mutex>& lock, const
     }
     contentblocker::HostIndex index;
     index.Build(named);
+    // Pages the lists block whole (#636), with My filters' rules and
+    // exceptions last.
+    std::string myFilters;
+    ReadFile(fDirectory / "my-filters.txt", myFilters);
+    named.emplace_back("my-filters", myFilters);
+    auto pages = std::make_shared<contentblocker::DocumentBlocks>();
+    pages->Build(named);
     const bool uncloaks = !sentTrackerHosts && fPlatform->UncloaksTrackers();
     const bool defer = uncloaks && fPlatform->TrackerHostsAfterFirstLoad() && !fPageLoadStarted.load();
     lock.lock();
     if (fStopping || fListsChanged || !ListsWanted()) return;
     fIndexedKey = std::move(key);
     fHosts = std::move(index);
-    std::fprintf(stderr, "Summit: content blocker: ready (%zu lists)\n", enabled.size());
+    std::fprintf(stderr, "Summit: content blocker: ready (%zu lists; %zu hosts and %zu addresses blocked as pages)\n", enabled.size(),
+        pages->Hosts(), pages->Patterns());
+    {
+        std::lock_guard pageLock(fPageMutex);
+        fPages = std::move(pages);
+    }
     fTrackerHostsPending = uncloaks;
     if (uncloaks && !defer) SendTrackerHosts(lock, views, local);
 }
@@ -1103,6 +1221,13 @@ void ContentBlockerService::PageLoadStarted()
 
 bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
 {
+    // Summit's own connections (#625): the lists Summit has stay in use;
+    // the Filter Lists status says why nothing is downloaded.
+    if (!OwnConnectionAllowed("filter-lists")) {
+        std::lock_guard lock(fMutex);
+        fError = OwnConnectionOffText("filter-lists");
+        return false;
+    }
     ListMirror mirror(fDirectory);
     std::vector<FilterList> lists;
     std::map<std::string, Source> sources;
@@ -1241,7 +1366,8 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
     if (!errors.empty()) {
         fError = errors;
         std::fprintf(stderr, "Summit: content blocker: %s\n", errors.c_str());
-    } else if (fError.find("could not be downloaded") != std::string::npos)
+    } else if (fError.find("could not be downloaded") != std::string::npos
+        || fError.find("Summit's own connections") != std::string::npos)
         fError.clear();
     SaveSettings();
     return changed;

@@ -18,23 +18,25 @@ inline const std::vector<summit::OwnConnection>& OwnConnections()
     static const std::vector<summit::OwnConnection> list = [] {
         std::vector<summit::OwnConnection> connections;
         for (auto connection : summit::kOwnConnections) {
-            const std::string_view name = connection.name;
-            if (name == "Captive portal check")
+            const std::string_view name = connection.id;
+            if (name == "captive-portal")
                 continue;
-            if (name == "Summit updates") {
+            if (name == "updates") {
                 connection.destination = "api.github.com (the release's page opens only when you choose Download)";
                 connection.when = "2 to 60 minutes after starting if due, then once a day for packaged builds";
                 connection.control = "General › \"Check for updates\"";
-            } else if (name == "Site warning lists") {
+            } else if (name == "site-warnings") {
                 connection.control = "Privacy › \"Warn about fraudulent and malicious websites\"";
-            } else if (name == "Filter lists") {
+            } else if (name == "filter-lists") {
                 connection.control = "Privacy › \"Block trackers and ads\"";
-            } else if (name == "Location") {
+            } else if (name == "location") {
                 connection.destination = "nowhere from Summit itself: the system's location service (GeoClue) "
                                          "answers, with its own provider";
-            } else if (name == "Feeds") {
+                connection.control = "the system's location settings, and Site Permissions › Location";
+                connection.switchable = false;
+            } else if (name == "feeds") {
                 connection.control = "Unfollow the feed (Feeds in the main menu)";
-            } else if (name == "Tor") {
+            } else if (name == "tor") {
                 connection.when = "only while a Tor window is open";
             }
             connections.push_back(connection);

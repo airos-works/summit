@@ -8,6 +8,8 @@
 #include "core/LinkPrivacy.h"
 #include "core/Address.h"
 #include "SafeBrowsingService.h"
+#include "core/ContentBlockerService.h"
+#include "core/Profile.h"
 #include "core/LoadError.h"
 #include <Button.h>
 #include <CardLayout.h>
@@ -16,6 +18,7 @@
 #include <StringView.h>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <vector>
 
@@ -71,9 +74,21 @@ struct WarningText {
     rgb_color background = kWarningBackground, text = kWarningText;
 };
 
-WarningText Describe(const std::string& reason, const std::string& url)
+// A page the filter lists block whole (#636): "blocked-page:" and the list's name.
+constexpr const char* kBlockedPage = "blocked-page:";
+
+WarningText Describe(const std::string& reason, const std::string& url, bool unrecorded)
 {
     const std::string host = LoadFailureHost(url);
+    if (reason.starts_with(kBlockedPage)) {
+        const auto block = ContentBlockerService::Shared().PageBlockOf(reason.substr(std::strlen(kBlockedPage)));
+        WarningText text { block.dangerous ? "Dangerous Website Warning" : "Blocked Page Warning",
+            ContentBlockerService::PageBlockExplanation(block, host) };
+        text.advice = std::string("Summit recommends that you go back. If you visit it anyway, Summit will not stop this site's pages again")
+            + (unrecorded ? " until your private windows close." : ".");
+        text.note = "Checked against the filter lists of Preferences › Privacy, kept on this computer.";
+        return text;
+    }
     if (reason.starts_with("request-otr")) {
         // Request-OTR (#345): a question, not a warning: in the system's
         // panel colours, as a Haiku alert, discreet on screen.
@@ -186,17 +201,50 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
         if (message.FindMessenger("view", &sender) != B_OK) return true;
         auto* tab = FindTab(sender);
         if (!tab) return true;
+        std::string reason = message.GetString("reason", "phishing");
+        const std::string url = message.GetString("url", "");
+        const bool frame = message.GetBool("frame", false);
+        if (reason == "blocked-page") {
+            // The engine's check does not know the tab: the blocker may be
+            // off for its session or site (#636). Such a page loads (its
+            // site is let through for a while, PassPageBriefly).
+            auto& blocker = ContentBlockerService::Shared();
+            const auto choices = ShieldChoicesFor(CrossSiteCookieSite(url), Unrecorded(*tab));
+            const auto block = choices.shields.off || choices.blockerOff ? ContentBlockerService::PageBlock()
+                : blocker.PageBlockedBy(url, Unrecorded(*tab));
+            if (block.empty()) {
+                if (!frame) {
+                    blocker.PassPageBriefly(url);
+                    if (PrepareTabNavigation(*tab)) tab->view->LoadURL(url.c_str());
+                }
+                return true;
+            }
+            reason = kBlockedPage + block.list;
+            // The shield counts it (#636), for the page the tab is on.
+            tab->protections.Add("page", url, block.list, "");
+            if (tab->id == fSelected) RefreshShield();
+            if (frame) {
+                tab->notice = "Summit stopped a frame of this page from loading " + DisplayText(linkprivacy::HostOf(url), 80)
+                    + (block.dangerous ? ", a site the " + block.title + " list marks as dangerous."
+                        : ", a page the " + block.title + " list blocks.");
+                tab->noticeUntil = system_time() + 15 * 1000000LL;
+                if (tab->id == fSelected) ShowTabStatus(*tab);
+                return true;
+            }
+            if (!Unrecorded(*tab) && !tab->container && block.dangerous) PrivacyStatsService::Shared().RecordDangerousBlocked();
+            ShowSafetyWarning(*tab, url, reason);
+            return true;
+        }
         if (!Unrecorded(*tab) && !tab->container) PrivacyStatsService::Shared().RecordDangerousBlocked();
-        if (message.GetBool("frame", false)) {
+        if (frame) {
             // A frame of the page (#435): stopped, the page stays.
-            const std::string reason = message.GetString("reason", "phishing");
-            tab->notice = "Summit stopped a frame of this page from loading " + DisplayText(linkprivacy::HostOf(message.GetString("url", "")), 80)
+            tab->notice = "Summit stopped a frame of this page from loading " + DisplayText(linkprivacy::HostOf(url), 80)
                 + (reason == "malware" ? ", a site known to spread malware." : ", a site known for phishing.");
             tab->noticeUntil = system_time() + 15 * 1000000LL;
             if (tab->id == fSelected) ShowTabStatus(*tab);
             return true;
         }
-        ShowSafetyWarning(*tab, message.GetString("url", ""), message.GetString("reason", "phishing"));
+        ShowSafetyWarning(*tab, url, reason);
         return true;
     }
 #endif
@@ -208,11 +256,16 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
             LeaveSafetyWarning(*tab);
             return true;
         }
-        // Only this address is allowed until Summit quits.
         const std::string url = tab->safetyURL;
         std::fprintf(stderr, "Summit: visiting %s despite the %s warning\n", LogAddress(url, Unrecorded(*tab) || tab->container).c_str(),
             tab->safetyReason.c_str());
-        SafeBrowsingService::Shared().AllowURL(url);
+        if (tab->safetyReason.starts_with(kBlockedPage))
+            // A page the filter lists block (#636): the site, kept with the
+            // profile (a private window's until its session ends).
+            ContentBlockerService::Shared().SetPageAllowed(url, Unrecorded(*tab));
+        else
+            // Only this address is allowed until Summit quits.
+            SafeBrowsingService::Shared().AllowURL(url);
         RemoveSafetyWarning(*tab);
         if (PrepareTabNavigation(*tab)) tab->view->LoadURL(url.c_str());
         return true;
@@ -249,7 +302,7 @@ void BrowserWindow::ShowSafetyWarning(Tab& tab, const std::string& url, const st
 {
     std::fprintf(stderr, "Summit: %s warning for %s\n", reason.c_str(), LogAddress(url, Unrecorded(tab) || tab.container).c_str());
     RemoveLoadErrorView(tab, false);
-    const auto text = Describe(reason, url);
+    const auto text = Describe(reason, url, Unrecorded(tab));
     auto* old = static_cast<SafetyWarningView*>(tab.safetyView);
     const bool hadFocus = old && old->HasFocus(CurrentFocus());
     auto* view = new SafetyWarningView(tab.id, text, DisplayURL(url));

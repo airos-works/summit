@@ -1,4 +1,5 @@
 #pragma once
+#include "OwnConnections.h"
 #include "NetworkSettings.h"
 #include "Bookmarks.h"
 #include "PageRecord.h"
@@ -401,6 +402,9 @@ struct Profile {
     // Every site with a choice of its own: those of siteShields and of the
     // lists above.
     std::set<std::string> ShieldSites() const;
+    // The sites whose blocker is off (contentBlockingOff) or whose shields
+    // are down: the blocked page check (#636) leaves their pages alone.
+    std::set<std::string> BlockerSitesOff() const;
     // Summit said once that its blocker and uBlock Origin were both on.
     bool contentBlockingNoticeShown = false;
     // Preferences › Privacy › Fingerprinting protection (#322, #323): pages
@@ -508,6 +512,11 @@ struct Profile {
     // question, in seconds since the epoch (0: never).
     bool checkForUpdates = true;
     int64_t lastUpdateCheck = 0;
+    // Summit's own connections (#625, OwnConnections.h): the master switch,
+    // the connections switched off and the schema the user answered, in
+    // profile.json as "services": {"enabled", "acceptedSchema", "off"}. A
+    // profile without it accepted schema 1 (the connections before #625).
+    OwnConnectionChoices services;
     bool SetProtocolHandler(const std::string& scheme, const ProtocolHandler&);
     bool RemoveProtocolHandler(const std::string& scheme);
     // In-memory variants use the same validation and size limits as disk

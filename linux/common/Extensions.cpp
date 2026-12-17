@@ -7,6 +7,7 @@
 #include "common/Browser.h"
 #include "core/Address.h"
 #include "core/ExtensionBlocklist.h"
+#include "core/OwnConnections.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/ExtensionIdentity.h"
 #include <fstream>
@@ -2069,7 +2070,8 @@ void Extensions::watchScreenLock()
 void Extensions::checkBlocklist()
 {
     const int64_t now = static_cast<int64_t>(time(nullptr));
-    if (fBlocklistFetching || fInstalled.empty() || !summit::ExtensionBlocklistDue(fRoot, now))
+    if (fBlocklistFetching || fInstalled.empty() || !summit::ExtensionBlocklistDue(fRoot, now)
+        || !summit::OwnConnectionAllowed("extension-blocklist"))
         return;
     fBlocklistFetching = true;
     std::thread([root = fRoot, cancelled = fStoreCancelled] {
@@ -2115,7 +2117,12 @@ void Extensions::updateRound(bool manual, const std::string& only)
         return;
     const int64_t now = static_cast<int64_t>(time(nullptr));
     std::vector<summit::ExtensionUpdateCheck> checks;
+    // Summit's own connections (#625): the stores are asked only with the
+    // user's switch on.
+    const bool storesAllowed = summit::OwnConnectionAllowed("extension-updates");
     for (auto& extension : fInstalled) {
+        if (!storesAllowed)
+            break;
         const auto& entry = extension.entry;
         if (!extension.loaded || !entry.enabled || entry.source.empty() || waitingUpdate(extension.identifier)
             || (!only.empty() && extension.identifier != only))
@@ -2132,7 +2139,8 @@ void Extensions::updateRound(bool manual, const std::string& only)
         if (!only.empty())
             answerUpdate(only, "no_update");
         if (manual && only.empty())
-            setStatus("No extension comes from the Chrome Web Store or Firefox Add-ons.");
+            setStatus(storesAllowed ? "No extension comes from the Chrome Web Store or Firefox Add-ons."
+                                    : summit::OwnConnectionOffText("extension-updates"));
         return;
     }
     fUpdating = true;

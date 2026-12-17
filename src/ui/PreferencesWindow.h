@@ -107,6 +107,14 @@ private:
     BPopUpMenu* fWebRTCPolicy = nullptr;
     BCheckBox* fVpnLock = nullptr;
     BCheckBox* fShowPrivacyStats = nullptr;
+    // Summit's own connections (#625).
+    void ShowOwnConnections(bool enabled, const BMessage& state);
+    BCheckBox* fOwnConnectionsEnabled = nullptr;
+    std::vector<std::pair<std::string, BCheckBox*>> fOwnConnectionBoxes;
+    BView* fOwnPendingRow = nullptr;
+    BStringView* fOwnPending = nullptr;
+    BButton* fOwnAllow = nullptr;
+    BButton* fOwnKeepOff = nullptr;
     BColumnListView* fCookieSites = nullptr;
     BrowsingPreferences* fBrowsing = nullptr;
     AutoFillPreferences* fAutoFill = nullptr;

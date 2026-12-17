@@ -1,3 +1,4 @@
+#include "core/OwnConnections.h"
 #include "core/ListsManifest.h"
 #include "LinkPrivacyService.h"
 #include "SafeBrowsingService.h"
@@ -262,6 +263,11 @@ void LinkPrivacyService::Load()
 
 bool LinkPrivacyService::Update(std::string& error)
 {
+    // Summit's own connections (#625): the rules Summit has stay in use.
+    if (!OwnConnectionAllowed("link-privacy")) {
+        error = OwnConnectionOffText("link-privacy");
+        return false;
+    }
     bool any = false;
     summit::ListMirror mirror(fDirectory);
     for (const auto& list : kLists) {

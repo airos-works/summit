@@ -1,4 +1,4 @@
-# Built-in ad and tracker blocker (#318; #319-#321, #337, #341, #342)
+# Built-in ad and tracker blocker (#318; #319-#321, #337, #341, #342, #636)
 
 Summit blocks trackers and ads by itself, without an extension, from the
 first start, in normal and private windows, containers and web apps. It reads
@@ -122,6 +122,61 @@ with a reply in that world (`ContentBlocker.attachEmbeds`,
   whether the page's embeds are stopped (blocker on, switch on, site not
   allowed, shields up) before it puts any placeholder up. Only clicks of the
   user load (`isTrusted`).
+
+### Blocked page warning (#636)
+
+A rule with `$document` (`$doc`) or `$all` blocks a whole page, which a
+content rule list cannot do for the page a tab opens: uBlock Origin calls it
+strict blocking, and most such rules are in uBlock filters – Badware risks
+(fake download sites, scams, malware hosts) and the malware URL list. Summit
+stops such a page before it is requested and shows the same warning as Safe
+Browsing's in its place: **Dangerous Website Warning**, "*host* is on the
+*list* list as dangerous" (for a security list; for EasyList's few ad-network
+pages, **Blocked Page Warning**), with **Go Back** and **Visit This Site
+Anyway**. Visiting anyway is remembered for the site (registrable domain) with
+the profile (`pagesAllowed` in the blocker's `settings.json`); in a private
+or Tor window it lasts until the last private window closes (on air/OS the
+site then passes in normal windows too while that session lasts: the
+engine's check is not told which window asks). The shield
+panel's Forget this site's choices forgets it. A frame of such a site is
+stopped too (the page stays, its status line says why). The shield counts the
+stopped page ("Dangerous page stopped (uBlock filters – Badware risks)").
+Nothing is checked where the blocker is off: level Off in a normal window,
+the site's blocker off or its shields down.
+
+- Rules: `contentblocker::DocumentBlocks` (`src/core/ContentBlocker.cpp`),
+  built with the host index from the texts of the lists in use and My
+  filters (`ContentBlockerService::IndexLists`). Counted: blocking rules
+  whose only options are `document`/`doc`/`all` (with `popup`, `important`,
+  `subdocument`); a rule with `domain=`, `to=`, a party or another
+  condition is left out, as are regular expressions. `@@` rules with
+  `$document`/`$all` are exceptions and win over any list, My filters'
+  included. Whole hosts (`||host^$doc`) are a sorted array of 64-bit host
+  digests; other host-anchored patterns are keyed by host, or by host and
+  first path segment when the pattern spells it out (the malware URL list's
+  230 000 addresses are mostly on two hosts); a trigram filter and the
+  pattern's longest literal skip most of them before the matcher runs.
+- Lookup: `ContentBlockerService::PageBlockedBy(url, privateSession)`, any
+  thread, no lock held during the match. On air/OS the engine's navigation
+  check (`BWebKitSetNavigationCheck`, `SafeBrowsingService.cpp`'s
+  `EngineCheck`) asks it after Safe Browsing and answers `blocked-page`; the
+  window (`BrowserWindowSafeBrowsing.cpp`) asks again with the tab's session
+  and site choices, and lets the page load when the blocker is off for that
+  tab: the site passes the check for 30 seconds (`PassPageBriefly`), as the
+  load may go on through redirects and HTTPS-First's upgrade and fallback,
+  each checked again (a single address let through once looped between
+  https and http). On Linux `Browser::stopBlockedPage` runs in
+  the decide-policy handler after Safe Browsing and loads the warning page
+  (`BlockedPageWarningPage`) as alternate HTML.
+- Cost (host, `tests/ContentBlockerTests.cpp`, `docbench` over the real
+  lists): Badware risks (3 185 hosts, 602 patterns) 2.6 µs a lookup;
+  with the malware URL list too (229 000 patterns) 3.3 µs, built in 0.5 s
+  on the blocker's thread; `PageBlockedBy` over the bundled default lists
+  4.3 µs a navigation (`tests/ContentBlockerServiceTests.cpp`). The site's
+  registrable domain (for the user's choices) is computed only for a page
+  that matches.
+- Not on Android yet: the service answers there too, but its navigation
+  policy (`SafeBrowsing.kt`) does not ask.
 
 ## How it works
 
@@ -305,7 +360,9 @@ for My filters): HTML filters (`##^`), `$removeparam` (#324), `$header`,
 `$replace`, `$urlskip`, `$denyallow`, `$to`, `$method`, `$document` blocks,
 `$popunder`, regular expressions WebKit cannot match, and a block of
 everything (`*$third-party`). With the default lists that is about 5 300 of
-230 000 lines, mostly `$document` blocks (badware) and `$removeparam`.
+230 000 lines, mostly `$document` blocks (badware) and `$removeparam`. The
+`$document` blocks are applied by the blocked page warning instead (#636,
+above), not by the content rule lists.
 
 One rule WebKit cannot parse fails the whole list, so the converter only
 writes regular expressions it built itself or checked against WebKit's

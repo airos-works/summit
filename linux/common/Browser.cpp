@@ -7,6 +7,7 @@
 #include "core/BookmarkIO.h"
 #include "core/BookmarkQueries.h"
 #include "core/CertificateRevocations.h"
+#include "core/OwnConnections.h"
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
@@ -1468,6 +1469,9 @@ std::string Browser::open(WPEDisplay* display)
     fProfilePath = fConfigDir / "profile.json";
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(fProfilePath);
     fProfile = std::move(load.profile);
+    // Summit's own connections (#625): the user's switches, before any of
+    // them can run.
+    summit::SetOwnConnectionChoices(fProfile.services);
     fFamiliarHosts = fProfile.FamiliarHosts();
     fProfileWritable = load.writable;
     fProfile.ApplySearchSettings();
@@ -1686,6 +1690,18 @@ std::string Browser::open(WPEDisplay* display)
     // What the last quit could not finish clearing (#328).
     resumeQuitClearing();
     scheduleUpdateCheck(true);
+    // A connection this version added stays off until the user answers in
+    // Preferences › Privacy (#625); the first window says so once.
+    g_timeout_add_seconds_once(3, [](gpointer) {
+        const auto pending = summit::PendingOwnConnections(summit::CurrentOwnConnectionChoices());
+        if (!sShared || pending.empty())
+            return;
+        for (auto& window : sShared->fWindows)
+            if (window->delegate()) {
+                window->delegate()->notice(summit::OwnConnectionsNotice(pending) + " Allow it in Preferences › Privacy.");
+                break;
+            }
+    }, nullptr);
     return load.error.empty() || load.writable ? std::string() : load.error;
 }
 
@@ -4791,6 +4807,7 @@ void Browser::showWarningPage(Tab& tab, const std::string& url, const std::strin
     snprintf(token, sizeof(token), "%08x%08x%08x%08x", random(), random(), random(), random());
     tab.fSafetyURL = url;
     tab.fSafetyToken = token;
+    tab.fSafetyList.clear();
     tab.fWarningCertificate = nullptr;
     tab.fWarningHost.clear();
     std::string html = WarningPageHtml(title, paragraphs, url, tab.fSafetyToken, continueAction, continueLabel);
@@ -4900,11 +4917,43 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     return true;
 }
 
+bool Browser::stopBlockedPage(Tab& tab, const char* url, bool mainFrame)
+{
+    if (!fProtections->blockerAvailable() || !url)
+        return false;
+    const std::string address = url;
+    const bool unrecorded = tab.unrecorded() || tab.isTor();
+    const auto choices = fProfile.ShieldChoices(summit::CrossSiteCookieSite(address));
+    if (choices.shields.off || choices.blockerOff)
+        return false;
+    const auto block = summit::ContentBlockerService::Shared().PageBlockedBy(address, unrecorded);
+    if (block.empty())
+        return false;
+    g_message("Summit: content blocker stopped a %s (%s): %s", mainFrame ? "page" : "frame", block.list.c_str(), url);
+    if (!tab.unrecorded() && block.dangerous)
+        fProtections->recordDangerousBlocked();
+    if (!mainFrame || !tab.fView) {
+        // A frame is not loaded; the page stays, and its shield counts it.
+        if (tab.fProtections.Add("page", address, block.list, "") && tab.window().delegate())
+            tab.window().delegate()->tabChanged(tab, ProtectionsChanged);
+        return true;
+    }
+    std::random_device random;
+    char token[33];
+    snprintf(token, sizeof(token), "%08x%08x%08x%08x", random(), random(), random(), random());
+    tab.fSafetyURL = address;
+    tab.fSafetyToken = token;
+    tab.fSafetyList = block.list;
+    std::string html = BlockedPageWarningPage(block, address, tab.fSafetyToken, unrecorded);
+    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url, nullptr);
+    return true;
+}
+
 bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
 {
     const auto threat = fSafeBrowsing->check(url);
     if (threat == summit::safebrowsing::Threat::None)
-        return false;
+        return stopBlockedPage(tab, url, mainFrame);
     g_message("Summit: safe browsing stopped a %s (%s): %s", mainFrame ? "page" : "frame", summit::safebrowsing::ThreatName(threat), url);
     if (!tab.unrecorded())
         fProtections->recordDangerousBlocked();
@@ -4917,6 +4966,7 @@ bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
     snprintf(token, sizeof(token), "%08x%08x%08x%08x", random(), random(), random(), random());
     tab.fSafetyURL = url;
     tab.fSafetyToken = token;
+    tab.fSafetyList.clear();
     std::string html = SafetyWarningPage(threat, url, tab.fSafetyToken);
     webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url, nullptr);
     return true;
@@ -4930,6 +4980,7 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         return;
     const std::string action = link.substr(prefix.size(), query - prefix.size());
     const std::string url = tab.fSafetyURL;
+    const std::string blockedList = std::exchange(tab.fSafetyList, std::string());
     auto certificate = std::exchange(tab.fWarningCertificate, nullptr);
     const std::string host = std::exchange(tab.fWarningHost, std::string());
     tab.fSafetyToken.clear();
@@ -4996,6 +5047,14 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         tab.fOtrPrompt.clear();
         if (auto host = WebHost(url); !host.empty())
             fOtrVisitedNormally.insert(host);
+        tab.fBrowserNavigation = url;
+        webkit_web_view_load_uri(tab.fView, url.c_str());
+    } else if (action == "visit" && !blockedList.empty()) {
+        // A page the filter lists block (#636): the site is not stopped
+        // again, kept with the profile (a private window's until its
+        // session ends), as on air/OS.
+        summit::ContentBlockerService::Shared().SetPageAllowed(url, tab.unrecorded() || tab.isTor());
+        g_message("Summit: content blocker: visiting %s anyway", url.c_str());
         tab.fBrowserNavigation = url;
         webkit_web_view_load_uri(tab.fView, url.c_str());
     } else if (action == "visit") {
@@ -5424,6 +5483,12 @@ void Browser::configurePage(Tab& tab)
             tab->fCrashed = false;
             browser.fExtensions->readerPageChanged(*tab, false);
             tab->fProtections.Clear();
+            // The blocked page warning (#636) counts on its own page.
+            if (!tab->fSafetyList.empty()) {
+                const char* shown = webkit_web_view_get_uri(view);
+                if (shown && tab->fSafetyURL == shown)
+                    tab->fProtections.Add("page", tab->fSafetyURL, tab->fSafetyList, "");
+            }
             // The page's translation went with it.
             browser.fTranslation->tabLoadStarted(*tab);
             browser.fElementPicker->tabLoadStarted(*tab);
@@ -5439,6 +5504,7 @@ void Browser::configurePage(Tab& tab)
                 && (!uri || (tab->fSafetyURL != uri && !(!tab->fOtrPrompt.empty() && !strcmp(uri, "about:blank#off-the-record"))))) {
                 tab->fSafetyToken.clear();
                 tab->fSafetyURL.clear();
+                tab->fSafetyList.clear();
                 tab->fOtrPrompt.clear();
             }
             GTlsCertificate* certificate = nullptr;
@@ -6127,6 +6193,9 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
     // Only HTTPS chosen again takes back the HTTPS-Only page's Continue.
     if (permission == "https-only" || permission == "forget")
         fHttpAllowedSites.erase(site);
+    // Forget takes back a visit despite the blocked page warning (#636).
+    if (permission == "forget")
+        summit::ContentBlockerService::Shared().SetPageAllowed(site, false, false);
     fProtections->siteChanged(site);
     applyHardened();
     applyCrossSiteCookies();
@@ -6416,6 +6485,12 @@ void Browser::checkForUpdates(bool now, Window* asker)
                 window->delegate()->notice(text);
         }
     };
+    // Summit's own connections (#625): off, or waiting for the user's answer.
+    if (!summit::OwnConnectionAllowed("updates")) {
+        fUpdateStatus.error = summit::OwnConnectionOffText("updates");
+        tell(askerID, fUpdateStatus.error);
+        return;
+    }
     const std::string installed = InstalledPackageVersion();
     fUpdateStatus.installed = installed;
     if (installed.empty()) {

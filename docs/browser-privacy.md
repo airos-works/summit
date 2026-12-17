@@ -467,3 +467,87 @@ browser machine's own packet capture. On the X399 (11 December 2026) every
 store was gone after clearing and in the next private session, and the
 fingerprints changed after a restart.
 
+## Summit's own connections: switches and consent (#625, 17 December 2026)
+
+Summit lists the requests it makes by itself, not for a page the user opened
+(#417, `src/core/OwnConnections.h`). Since #625 each of them can be switched
+off, one master switch turns them all off, and a connection that a later
+version adds stays off until the user has answered for it (Helium's
+"services" model; the idea only, none of its code).
+
+### What the user sees
+
+- **Preferences › Privacy › Summit's own connections** (air/OS; GNOME and
+  KDE the same, see linux.md): "Let Summit make its own connections" (the
+  master switch), then each connection with a switch, where it goes, when,
+  what stops working when it is off ("Off: …") and the other settings that
+  also stop it. The connections the user sets up (secure DNS, Proxy time
+  zone, Sync, Tor) have no switch of their own here: their settings are the
+  switch, and the master switch leaves them alone.
+- With a connection off, what asked for it says so with the way back:
+  File › Check for Updates… shows "Summit updates is off in Preferences ›
+  Privacy › Summit's own connections." with **Open Preferences**; Extensions
+  › Check for Updates says the same in its status line (Linux too); the
+  Filter Lists and fraudulent-site status lines show it as their error;
+  translating into a language without its model, refreshing a feed and the
+  password breach check give the same text where they report errors.
+- **Consent.** Every connection carries the services schema version that
+  added it (`since`); the profile keeps the version the user accepted. A
+  connection newer than that is off and listed as waiting. air/OS shows a
+  notice in the first window: "Summit can now connect to X for Y. Until you
+  allow it, it stays off." with **Allow**, **Keep Off** and
+  **Preferences…**; Preferences shows the same with Allow and Keep Off until
+  it is answered. Linux shows the sentence in a notice in the first window
+  and the buttons in Preferences. Keep Off turns the connection's switch off
+  and accepts the schema, so the question is not asked again.
+
+### How it works
+
+- `OwnConnection` has an `id`, `since`, `whenOff`, `hosts` (the host names
+  the code contacts for it) and `switchable`. `kOwnConnectionsSchema` is the
+  newest `since` (1: every connection existing before #625).
+- The profile keeps `"services": {"enabled", "acceptedSchema", "off"}`
+  (`Profile::services`, an `OwnConnectionChoices`). A profile written before
+  #625 accepted schema 1; a new profile accepts the current schema (the
+  first-run setup, #647, will ask instead).
+- The front end gives the profile's choices to `SetOwnConnectionChoices()`
+  when it reads the profile, before any sender starts, and after every
+  change. Senders ask `OwnConnectionAllowed(id)` before each request:
+  `UpdateChecker` (air/OS) and `Browser::checkForUpdates` (Linux); the
+  extension updaters of both and `runtime.requestUpdateCheck`;
+  `FetchExtensionBlocklist`; `safebrowsing::UpdateRevocations` and
+  `UpdateFeed` (both front ends, plus their own loops for the status line);
+  `ContentBlockerService::UpdateLists` (air/OS, Linux and Android's shared
+  blocker); `LinkPrivacyService` and Linux's `Protections`; the translation
+  model downloads of both; BeaconDB location; the captive portal probe; feed
+  refreshes of both; the password breach check of both. A refused sender
+  keeps what it has (lists, models, versions) and asks again on its next
+  round.
+- **Endpoint scan** (`tools/test_own_connections.py`, ctest
+  `summit_own_connections`, workflow `own-connections.yml` on every push):
+  every host the code under `src/`, `linux/` and `android/app/src/main`
+  names in an `http(s)://` or `ws(s)://` address must be in a `hosts` list
+  of `OwnConnections.h` or in `tools/own-connections-named.txt` (hosts named
+  without Summit contacting them by itself: namespaces, credits, links the
+  user clicks, search engines asked only with the user's searches, each with
+  its reason). Example and test names need no entry. Entries the code no
+  longer names fail too, so the list stays short.
+
+### Tests
+
+- `tests/CoreTests.cpp`: ids unique, every switch says what stops; the
+  master switch refuses every switchable connection and none of the
+  others; one switch; a table with a `since` 2 connection: pending, refused,
+  Keep Off and Allow; the process-wide gate; `profile.json` round trip and
+  a profile from before #625.
+- In the air/OS VM: see the #625 comment (network capture of a fresh
+  profile with the master switch off; the notice, Keep Off across restarts).
+
+### Not done
+
+- Android lists the connections in its own settings screen (Kotlin) without
+  switches; its senders do not ask the gate yet, except the shared blocker,
+  which keeps its default (allowed) there.
+- No self-hostable relay for these requests (Helium's services origin): a
+  separate issue.
+

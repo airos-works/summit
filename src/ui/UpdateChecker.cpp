@@ -24,6 +24,7 @@
 #include <Window.h>
 #include <image.h>
 #include "core/NetworkSettings.h"
+#include "OwnConnectionsUI.h"
 #include <curl/curl.h>
 #include <openssl/evp.h>
 #include <algorithm>
@@ -1231,6 +1232,11 @@ void UpdateChecker::Start()
 
 void UpdateChecker::Check(bool manual)
 {
+    // Summit's own connections (#625): off, or waiting for the user's answer.
+    if (!OwnConnectionAllowed("updates")) {
+        if (manual) ShowOwnConnectionOff("Summit Update", "updates");
+        return;
+    }
     if (fJob) {
         // The check under way says what it finds.
         if (manual) {
@@ -1376,7 +1382,8 @@ void UpdateChecker::MessageReceived(BMessage* message)
             break;
         case kTick: {
             const auto settings = fSettings();
-            if (settings.enabled && UpdateCheckDue(settings.lastCheck, std::time(nullptr))) Check(false);
+            if (settings.enabled && OwnConnectionAllowed("updates") && UpdateCheckDue(settings.lastCheck, std::time(nullptr)))
+                Check(false);
             break;
         }
         case kOpenRelease:

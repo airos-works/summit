@@ -360,6 +360,48 @@ int main(int argc, char** argv)
     Expect(status.active, phase + ": status says active");
     Expect(status.networkRules > 10000, phase + ": the network rules are counted");
     if (phase == "second") CheckHosts(record, resources, false);
+    if (phase == "second") {
+        // Pages the lists block whole (#636): the bundled Badware risks list
+        // has ||vlc.de^$doc; its exceptions and the user's choices win.
+        const auto block = service.PageBlockedBy("https://www.vlc.de/download", false);
+        Expect(block.list == "ublock-badware" && block.dangerous && !block.title.empty(), "badware page blocked: " + block.list);
+        Expect(service.PageBlockedBy("https://www.videolan.org/", false).empty(), "a page not on the lists");
+        Expect(service.PageBlockedBy("https://grab.onelink.me/x?af_dp=grab%3A%2F%2Fopen%3Fa", false).empty(), "an exception wins");
+        service.SetPageAllowed("https://vlc.de/", true);
+        Expect(!service.PageBlockedBy("https://vlc.de/", false).empty(), "a private visit anyway is not a normal one's");
+        Expect(service.PageBlockedBy("https://vlc.de/", true).empty() && service.PageBlockedBy("https://vlc.de/").empty(),
+            "a private visit anyway");
+        service.SetPrivateSessions(true);
+        service.SetPrivateSessions(false);
+        Expect(!service.PageBlockedBy("https://vlc.de/", true).empty(), "forgotten when private sessions end");
+        service.SetPageAllowed("https://www.vlc.de/x", false);
+        Expect(service.PageBlockedBy("https://vlc.de/", false).empty(), "visit anyway remembered");
+        std::string settings;
+        {
+            std::ifstream in(state / "settings.json");
+            std::stringstream text;
+            text << in.rdbuf();
+            settings = text.str();
+        }
+        Expect(settings.find("\"pagesAllowed\"") != std::string::npos && settings.find("\"vlc.de\"") != std::string::npos,
+            "visit anyway saved with the profile");
+        service.SetPageAllowed("https://vlc.de/", false, false);
+        Expect(!service.PageBlockedBy("https://vlc.de/", false).empty(), "forgotten");
+        service.PassPageBriefly("http://vlc.de/");
+        Expect(service.PageBlockedBy("https://vlc.de/").empty() && service.PageBlockedBy("http://www.vlc.de/a").empty()
+                && !service.PageBlockedBy("https://audacity.de/").empty(), "a site passed for a while");
+        service.SetPageSitesOff({ "audacity.de" });
+        Expect(service.PageBlockedBy("https://audacity.de/").empty(), "blocker off for the site");
+        service.SetPageSitesOff({ });
+        service.SetLevel(contentblocker::Level::Off);
+        Expect(service.PageBlockedBy("https://audacity.de/", false).empty() && !service.PageBlockedBy("https://audacity.de/", true).empty(),
+            "Off: private sessions only");
+        service.SetLevel(contentblocker::Level::Standard);
+        const auto started = std::chrono::steady_clock::now();
+        for (int i = 0; i < 10000; ++i) service.PageBlockedBy("https://www.example" + std::to_string(i) + ".com/articles/a-page?id=1", false);
+        std::printf("page check: %.2f us a navigation\n",
+            std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count() / 10000);
+    }
 
     if (phase == "first") {
         // Off: nothing in use; Standard again: the same lists, not compiled again.

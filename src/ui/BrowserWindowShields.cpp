@@ -36,6 +36,11 @@ std::string ReasonText(const PageProtections::Reason& reason)
     if (reason.kind == "https") return "Upgraded to HTTPS";
     if (reason.kind == "cloaked")
         return reason.cname.empty() ? "Cloaked tracker" : "Cloaked tracker (alias of " + reason.cname + ")";
+    if (reason.kind == "page") {
+        // A page the lists block whole (#636).
+        const auto block = ContentBlockerService::Shared().PageBlockOf(reason.list);
+        return (block.dangerous ? "Dangerous page stopped (" : "Page stopped (") + block.title + ")";
+    }
     const std::string title = ContentBlockerService::Shared().WhyBlocked(reason.sampleURL, reason.list).title;
     if (reason.kind == "redirected") return title.empty() ? "Stand-in served" : "Stand-in served (" + title + ")";
     return title.empty() ? "Blocked" : "Blocked by " + title;

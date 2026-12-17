@@ -1,4 +1,5 @@
 #pragma once
+#include "OwnConnections.h"
 #include "CertificateRevocations.h"
 #include "ListsManifest.h"
 #include "SafeBrowsing.h"
@@ -48,6 +49,11 @@ int64_t UpdateRevocations(const std::filesystem::path& directory, ListMirror& mi
     Download (*fetch)(const std::string&, const std::string&, const std::string&, bool,
         const std::atomic<bool>&, std::string&), const std::atomic<bool>& stopping, std::string& error)
 {
+    // Summit's own connections (#625): asked again in an hour.
+    if (!OwnConnectionAllowed("revocations")) {
+        error = OwnConnectionOffText("revocations");
+        return std::time(nullptr) + 3600;
+    }
     return revocations::Refresh(directory, mirror, [&](const std::string& url) -> std::optional<std::string> {
         if (stopping) return {};
         std::string failure;
@@ -65,6 +71,11 @@ std::optional<std::string> UpdateFeed(Feed& feed, const std::filesystem::path& d
     ListMirror& mirror, Download (*fetch)(const std::string&, const std::string&, const std::string&, bool,
         const std::atomic<bool>&, std::string&), const std::atomic<bool>& stopping, std::string& error)
 {
+    // Summit's own connections (#625): the lists Summit has stay in use.
+    if (!OwnConnectionAllowed("site-warnings")) {
+        error = OwnConnectionOffText("site-warnings");
+        return std::nullopt;
+    }
     const auto path = ListPath(directory, feed);
     std::error_code code;
     const bool have = database.Count(feed.list) && std::filesystem::exists(path, code);

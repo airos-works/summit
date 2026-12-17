@@ -1,6 +1,7 @@
 #include "ExtensionUpdater.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionInstaller.h"
+#include "core/OwnConnections.h"
 #include "core/ExtensionStoreDownload.h"
 #include "ExtensionTiming.h"
 #include "core/ExtensionBlocklist.h"
@@ -136,7 +137,7 @@ void ExtensionUpdater::Respond(const std::string& identifier, const std::string&
 }
 void ExtensionUpdater::RequestCheck(const std::string& identifier, Answer answer)
 {
-    if (fStopping) { answer("no_update", {}); return; }
+    if (fStopping || !OwnConnectionAllowed("extension-updates")) { answer("no_update", {}); return; }
     auto entry = std::find_if(fController.Entries().begin(), fController.Entries().end(), [&](const auto& entry) {
         return entry.installation.identifier == identifier;
     });
@@ -171,10 +172,14 @@ void ExtensionUpdater::Round(bool manual, const std::string& only)
     const int64_t now = std::time(nullptr);
     auto work = std::make_shared<Work>();
     const auto test = testUpdate();
+    // Summit's own connections (#625): the stores are asked only with the
+    // user's switch on (the test package comes from no store).
+    const bool storesAllowed = OwnConnectionAllowed("extension-updates");
     for (const auto& entry : fController.Entries()) {
         const auto& installation = entry.installation;
         if (!entry.installed || !entry.loaded || fWaiting.count(installation.identifier)
             || (installation.source.empty() && installation.identifier != test.first)) continue;
+        if (!storesAllowed && installation.identifier != test.first) continue;
         if (!only.empty() && installation.identifier != only) continue;
         if (!manual && (!installation.autoUpdate || !UpdateCheckDue(installation.checked, now))) continue;
         work->candidates.push_back({ installation.identifier, installation.name, installation.version, installation.source });
@@ -182,7 +187,8 @@ void ExtensionUpdater::Round(bool manual, const std::string& only)
     fManual = manual;
     fUpdated = fFailed = 0;
     const auto root = fDownloadRoot.parent_path();
-    work->fetchBlocklist = only.empty() && now - fBlocklistTried >= 3600 && ExtensionBlocklistDue(root, now) && !fController.Entries().empty();
+    work->fetchBlocklist = only.empty() && now - fBlocklistTried >= 3600 && ExtensionBlocklistDue(root, now) && !fController.Entries().empty()
+        && OwnConnectionAllowed("extension-blocklist");
     if (work->fetchBlocklist) fBlocklistTried = now;
     if (work->candidates.empty() && work->fetchBlocklist) {
         // Only the list is due: fetch it without a status line.
@@ -201,7 +207,8 @@ void ExtensionUpdater::Round(bool manual, const std::string& only)
     }
     if (work->candidates.empty()) {
         if (manual) {
-            fStatus = "No installed extension comes from the Chrome Web Store or Firefox Add-ons.";
+            fStatus = storesAllowed ? "No installed extension comes from the Chrome Web Store or Firefox Add-ons."
+                                    : OwnConnectionOffText("extension-updates");
             Changed();
         }
         return;

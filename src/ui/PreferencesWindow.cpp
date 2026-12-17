@@ -76,6 +76,9 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     siteBlock = 'pssb', siteRemove = 'pssr', siteDurationChosen = 'pssd', protocolSelected = 'ppse', protocolRemove = 'pprm',
     preventTrackingToggled = 'pptr', httpsFirstToggled = 'phtf', cookieSiteSelected = 'pcss', cookieSiteAdd = 'pcsa', cookieSiteRemove = 'pcsr',
     cookieSiteEdited = 'pcse', privacyStatsToggled = 'ppst';
+// Summit's own connections (#625): the master switch, one connection's switch
+// ("id"), and the consent's Allow or Keep Off ("allow").
+constexpr uint32 ownConnectionsToggled = 'pocm', ownConnectionToggled = 'poc1', ownConnectionsAnswered = 'poca';
 enum SiteColumn { kSiteColumn, kPermissionColumn, kSettingColumn };
 
 std::string SizeLabel(uintmax_t bytes)
@@ -585,26 +588,58 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     }
     fExtensionControls->Hide();
     // The requests Summit makes by itself (#417), as the website's privacy
-    // page lists them: where each goes, how often, what turns it off.
-    auto* ownConnections = new BTextView("own-connections");
-    ownConnections->MakeEditable(false);
-    ownConnections->SetStylable(true);
-    ownConnections->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
-    ownConnections->SetLowUIColor(B_PANEL_BACKGROUND_COLOR);
+    // page lists them: where each goes, how often, what turns it off; with
+    // the master switch and a switch for each (#625).
+    auto* ownConnections = new BGroupView("own-connections", B_VERTICAL, 4);
     {
-        std::string text;
-        std::vector<std::pair<int32, int32>> names;
+        auto wrapped = [](const std::string& name, const std::string& text) {
+            auto* view = new BTextView(name.c_str());
+            view->MakeEditable(false);
+            view->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+            view->SetLowUIColor(B_PANEL_BACKGROUND_COLOR);
+            const rgb_color color = tint_color(ui_color(B_PANEL_TEXT_COLOR), B_DARKEN_2_TINT);
+            view->SetFontAndColor(be_plain_font, B_FONT_ALL, &color);
+            view->SetText(text.c_str());
+            return view;
+        };
+        fOwnConnectionsEnabled = new BCheckBox("own-connections-enabled", "Let Summit make its own connections",
+            new BMessage(ownConnectionsToggled));
+        fOwnConnectionsEnabled->SetValue(B_CONTROL_ON);
+        fOwnPending = new BStringView("own-connections-pending", "");
+        fOwnPending->SetFont(be_bold_font);
+        fOwnAllow = new BButton("own-connections-allow", "Allow", new BMessage(ownConnectionsAnswered));
+        fOwnAllow->Message()->AddBool("allow", true);
+        fOwnKeepOff = new BButton("own-connections-keep-off", "Keep Off", new BMessage(ownConnectionsAnswered));
+        fOwnKeepOff->Message()->AddBool("allow", false);
+        fOwnPendingRow = BLayoutBuilder::Group<>(B_HORIZONTAL, 8).Add(fOwnPending).AddGlue().Add(fOwnKeepOff).Add(fOwnAllow).View();
+        fOwnPendingRow->Hide();
+        BLayoutBuilder::Group<>(ownConnections)
+            .Add(fOwnConnectionsEnabled)
+            .Add(wrapped("own-connections-master-hint", "Off: Summit contacts nothing by itself, only the sites you open, "
+                "and the connections you set up below (secure DNS, Sync, Tor)."))
+            .Add(fOwnPendingRow)
+            .AddStrut(4);
         for (const auto& connection : kOwnConnections) {
-            if (!text.empty()) text += "\n";
-            names.emplace_back(static_cast<int32>(text.size()), static_cast<int32>(text.size() + std::strlen(connection.name)));
-            text += std::string(connection.name) + "\n    To: " + connection.destination + "\n    When: " + connection.when
-                + "\n    Turned off by: " + connection.control + "\n";
+            std::string text = std::string("To: ") + connection.destination + ".\nWhen: " + connection.when + ".";
+            if (connection.switchable) {
+                auto* message = new BMessage(ownConnectionToggled);
+                message->AddString("id", connection.id);
+                auto* box = new BCheckBox((std::string("own-connection-") + connection.id).c_str(), connection.name, message);
+                box->SetValue(B_CONTROL_ON);
+                fOwnConnectionBoxes.emplace_back(connection.id, box);
+                text += std::string("\nOff: ") + connection.whenOff + ".";
+                if (*connection.control) text += std::string("\nAlso turned off by: ") + connection.control + ".";
+                ownConnections->AddChild(box);
+            } else {
+                auto* name = new BStringView((std::string("own-connection-") + connection.id).c_str(), connection.name);
+                name->SetFont(be_bold_font);
+                text += std::string("\nTurned off by: ") + connection.control + ".";
+                ownConnections->AddChild(name);
+            }
+            auto* hint = wrapped(std::string("own-connection-hint-") + connection.id, text);
+            hint->SetExplicitMinSize(BSize(400, B_SIZE_UNSET));
+            BLayoutBuilder::Group<>(ownConnections).AddGroup(B_VERTICAL, 0).SetInsets(24, 0, 0, 4).Add(hint).End();
         }
-        ownConnections->SetText(text.c_str());
-        const rgb_color color = ui_color(B_PANEL_TEXT_COLOR);
-        ownConnections->SetFontAndColor(0, ownConnections->TextLength(), be_plain_font, B_FONT_ALL, &color);
-        // Offsets are in bytes, as BTextView counts them.
-        for (const auto& [start, end] : names) ownConnections->SetFontAndColor(start, end, be_bold_font, B_FONT_ALL, &color);
     }
     auto* ownConnectionsHint = new BStringView("own-connections-hint", "Requests Summit makes by itself, not for a page "
         "you opened. None carries an install id or usage data; all use a generic user agent and your proxy.");
@@ -705,6 +740,32 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     // itself; ask the application for it now and then.
     BMessage refresh(kMcpStatus);
     fMcpRefresh = std::make_unique<BMessageRunner>(fOwner, &refresh, 3000000);
+}
+
+// Summit's own connections (#625) as the application says: the master
+// switch, the connections off ("own_connection_off") and those waiting for
+// the user's answer ("own_connection_pending", off until then).
+void PreferencesWindow::ShowOwnConnections(bool enabled, const BMessage& state)
+{
+    fOwnConnectionsEnabled->SetValue(enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+    auto listed = [&](const char* field, const std::string& id) {
+        const char* value = nullptr;
+        for (int32 i = 0; state.FindString(field, i, &value) == B_OK; ++i)
+            if (id == value) return true;
+        return false;
+    };
+    std::string pending;
+    for (const auto& [id, box] : fOwnConnectionBoxes) {
+        const bool waiting = listed("own_connection_pending", id);
+        box->SetValue(!waiting && !listed("own_connection_off", id) ? B_CONTROL_ON : B_CONTROL_OFF);
+        box->SetEnabled(enabled);
+        if (waiting) pending += std::string(pending.empty() ? "" : ", ") + box->Label();
+    }
+    fOwnPending->SetText(("New, waiting for your answer: " + pending).c_str());
+    if (pending.empty() != fOwnPendingRow->IsHidden()) {
+        if (pending.empty()) fOwnPendingRow->Hide();
+        else fOwnPendingRow->Show();
+    }
 }
 
 void PreferencesWindow::AddSection(const char* id, BView* content)
@@ -972,6 +1033,29 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         case httpsFirstToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("https_first", fHttpsFirst->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
+        case ownConnectionsToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("own_connections_enabled", fOwnConnectionsEnabled->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
+        case ownConnectionToggled: {
+            const char* id = message->GetString("id", "");
+            for (const auto& [name, box] : fOwnConnectionBoxes)
+                if (name == id) {
+                    BMessage changed(kPreferencesChanged);
+                    changed.AddString("own_connection", id);
+                    changed.AddBool("own_connection_on", box->Value() == B_CONTROL_ON);
+                    fOwner.SendMessage(&changed);
+                }
+            break;
+        }
+        case ownConnectionsAnswered: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("own_connections_answer", message->GetBool("allow", false));
             fOwner.SendMessage(&changed);
             break;
         }
@@ -1338,6 +1422,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             int32 count = 0;
             if (message->FindInt32("history_count", &count) == B_OK) ShowHistoryCount(count);
             if (message->FindInt32("trusted_certificates", &count) == B_OK) ShowTrustedCertificates(count);
+            if (bool enabled = true; fOwnConnectionsEnabled && message->FindBool("own_connections_enabled", &enabled) == B_OK)
+                ShowOwnConnections(enabled, *message);
             if (bool https = true; fHttpsFirst && message->FindBool("https_first", &https) == B_OK)
                 fHttpsFirst->SetValue(https ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool only = false; fHttpsOnly && message->FindBool("https_only", &only) == B_OK)

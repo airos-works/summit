@@ -3,6 +3,7 @@
 #include "Browser.h"
 #include "Protections.h"
 #include "Secrets.h"
+#include "core/OwnConnections.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/NetworkSettings.h"
 #include "core/PasswordHealth.h"
@@ -585,6 +586,9 @@ void CheckPasswords(bool breaches, std::function<void(std::string)> done)
             }
             std::vector<std::string> reused, breached;
             std::string error;
+            // Summit's own connections (#625): the breach check needs its switch.
+            if (breaches && !summit::OwnConnectionAllowed("password-check"))
+                error = summit::OwnConnectionOffText("password-check"), error.pop_back();
             for (const auto& [password, labels] : byPassword) {
                 if (labels.size() > 1)
                     reused.insert(reused.end(), labels.begin(), labels.end());

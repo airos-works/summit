@@ -1,4 +1,5 @@
 #include "AppNetwork.h"
+#include "core/OwnConnections.h"
 #include <curl/curl.h>
 #include <OS.h>
 #if SUMMIT_MODERN_WEBKIT
@@ -158,6 +159,8 @@ size_t KeepBody(char* data, size_t size, size_t count, void* body)
 void CheckForCaptivePortal(BMessenger target, bool force)
 {
     if (const char* off = std::getenv("SUMMIT_CAPTIVE_PORTAL"); off && !std::strcmp(off, "0")) return;
+    // Summit's own connections (#625).
+    if (!OwnConnectionAllowed("captive-portal")) return;
     {
         std::lock_guard lock(gMutex);
         if (gChoices.proxy.mode == "pac" || gChoices.proxy.Manual()) return;
