@@ -661,10 +661,12 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
     .getOrDefault(false)
 
   LaunchedEffect(tab?.id, tab?.focusAddress) {
-    // A blank tab the person opened starts with the keyboard up.
+    // A blank tab the person opened starts with the keyboard up. Ctrl+L while editing selects the address again, as
+    // in Chrome: typing replaces it (it was added to what had been typed).
     if (tab != null && tab.focusAddress) {
       tab.focusAddress = false
-      runCatching { requester.requestFocus() }
+      if (focused) value = value.copy(selection = TextRange(0, value.text.length))
+      else runCatching { requester.requestFocus() }
     }
   }
 
@@ -744,6 +746,12 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
             if (key.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
             val rows = input.rows
             when (key.keyCode) {
+              // Esc leaves the address as it was, as in Chrome (a hardware keyboard has no Back key to do it).
+              android.view.KeyEvent.KEYCODE_ESCAPE -> {
+                if (input.selected != null) input.selected = null
+                else if (!browser.focusPage()) focusManager.clearFocus()
+                true
+              }
               android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_DPAD_UP -> {
                 if (rows.isEmpty()) return@onPreviewKeyEvent false
                 val next = key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
