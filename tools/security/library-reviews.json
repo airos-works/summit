@@ -2,13 +2,14 @@
   "expat": {
     "tag": "R_2_11_0",
     "pins": [
-      "https://github.com/airos-works/libexpat.git@9f21692d80373f6e4318d738cf7d6570594cab47",
+      "https://github.com/airos-works/libexpat.git@74829ca5081d525543243e713e71c5e4edc3934e",
       "tools/android/cerbero-recipes/expat.recipe"
     ],
     "files": {
-      "tools/android/cerbero-recipes/expat.recipe": "af99cc3e36b5d076311fc43ee3546a1699626ea081cc07dca4865dadef323368",
+      "tools/android/cerbero-recipes/expat.recipe": "ee91bea0432def71a6a20265bdd1410d713f36971a2149601786bead629272fd",
       "tools/android/cerbero-recipes/expat/0001-upstream-2.11.0.patch": "eb313ce0abcb14a9759a5ec661cb48b1cda2bb099f477ae90685c361880b861b",
-      "tools/pi/build-deps-gnu-hash.sh": "3487cf1b1c9a60a311cf2d277a7da4a2f80d97043fea3e557c38a71bd24d4c04"
+      "tools/android/cerbero-recipes/expat/0002-cve-2026-154165.patch": "8eaa24390cdc23fd4be90f1776e6ccd4cd668d1dc511a9d609179c2a3eb15fb1",
+      "tools/pi/build-deps-gnu-hash.sh": "52d15cc4cca37470dbd3c6b1c2869493ad97a0dcea20324fbf7dc25a88449962"
     },
     "reports": {
       "CVE-2026-137951": {
@@ -30,6 +31,10 @@
       "CVE-2026-141596": {
         "modified": "2026-12-08T06:46:07.740859835Z",
         "url": "https://github.com/libexpat/libexpat/pull/1545"
+      },
+      "CVE-2026-154165": {
+        "modified": "2026-12-16T21:00:25.608720018Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1575"
       }
     }
   },

@@ -90,11 +90,12 @@ gcm() { local d=$1; shift; rm -rf $B/gl-$d
 freetype() { gcm freetype-2.15.0 -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_BZIP2=ON -DFT_REQUIRE_PNG=ON -DFT_REQUIRE_ZLIB=ON; }
 expat() {
     # Keep the original release tree intact. Use the same fixes as Android.
-    local tree=expat-2.11.0
-    local fixes="$SUMMIT_ROOT/tools/android/cerbero-recipes/expat/0001-upstream-2.11.0.patch"
+    local tree=expat-2.11.0 fix
     mkdir -p "$B/patched/$tree"
     rsync -a --exclude=/_b "$GS/$tree/" "$B/patched/$tree/" || return 1
-    patch -p1 --fuzz=0 --batch --forward -d "$B/patched/$tree" < "$fixes" || return 1
+    for fix in "$SUMMIT_ROOT"/tools/android/cerbero-recipes/expat/0*.patch; do
+        patch -p1 --fuzz=0 --batch --forward -d "$B/patched/$tree" < "$fix" || return 1
+    done
     GS="$B/patched" gcm "$tree" -DEXPAT_BUILD_TOOLS=OFF -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_TESTS=OFF -DEXPAT_BUILD_DOCS=OFF
 }
 fontconfig() { rm -rf $B/gl-fontconfig; mkdir -p $B/gl-fontconfig; cd $B/gl-fontconfig
@@ -142,5 +143,5 @@ step zlib zlib; step openssl-3.5.10 openssl; step nghttp2-1.71.0 nghttp2; step l
 step sqlite sqlite; step libxml2 libxml2; step libxslt libxslt; step jpeg jpeg; step png-1.6.59 png
 step webp webp; step lcms2-2.20 lcms2; step brotli-1.2.1 brotli; step woff2 woff2; step libzip libzip
 step icu icu; step execinfo execinfo
-step freetype-2.15.0 freetype; step expat-2.11.0-1 expat; step fontconfig fontconfig; step harfbuzz-15.2.0 harfbuzz; step epoxy epoxy
+step freetype-2.15.0 freetype; step expat-2.11.0-2 expat; step fontconfig fontconfig; step harfbuzz-15.2.0 harfbuzz; step epoxy epoxy
 echo ALL DEPS DONE $(date +%T)
