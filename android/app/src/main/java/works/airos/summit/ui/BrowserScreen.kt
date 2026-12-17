@@ -12,6 +12,18 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.background
@@ -988,22 +1000,72 @@ private fun TabStrip(browser: Browser) {
         else if (end > visible.last) scroll.animateScrollTo(end - scroll.viewportSize)
       }
     }
+    // A long press and drag moves a tab along the strip, as in Chrome and Safari on tablets: it follows the finger,
+    // taking a neighbour's place once past half of it. A long press without a drag opens the tab's menu, as the tab
+    // switcher's ⋮ and the vertical tabs' long press do.
+    var dragged by remember { mutableStateOf<Tab?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val tabWidthPx = with(density) { tabWidth.toPx() }
+    val currentTabs by rememberUpdatedState(tabs)
+    fun moveBy(tab: Tab, step: Int): Boolean {
+      val neighbour = currentTabs.getOrNull(currentTabs.indexOf(tab) + step) ?: return false
+      if (neighbour.pinned != tab.pinned) return false
+      browser.moveTab(tab, browser.tabs.indexOf(neighbour))
+      return true
+    }
     Row(
       Modifier.fillMaxWidth().fillMaxHeight().horizontalScroll(scroll).padding(horizontal = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      for (tab in tabs) {
+      for (tab in tabs) key(tab.id) {
         val current = tab === selected
-        // A long press opens the tab's menu, as the tab switcher's ⋮ and the vertical tabs' long press do.
         var menu by remember { mutableStateOf(false) }
-        Box {
+        val lifted = dragged === tab
+        Box(if (lifted) Modifier.zIndex(1f) else Modifier) {
           Row(
-            Modifier.width(tabWidth).padding(horizontal = 2.dp).height(30.dp)
+            Modifier.width(tabWidth)
+              .offset { IntOffset(if (lifted) dragOffset.roundToInt() else 0, 0) }
+              .padding(horizontal = 2.dp).height(30.dp)
+              .then(if (lifted) Modifier.shadow(6.dp, RoundedCornerShape(8.dp)) else Modifier)
               .clip(RoundedCornerShape(8.dp))
               .background(tabColor(tab, current))
               .containerMark(tab.container)
-              .combinedClickable(role = androidx.compose.ui.semantics.Role.Tab, onLongClickLabel = "Tab options",
-                onLongClick = { menu = true }) { browser.select(tab) }
+              .clickable(role = androidx.compose.ui.semantics.Role.Tab) { browser.select(tab) }
+              // Inside the click: it sees a release first (the main pass goes inwards out) and consumes the one that
+              // ends a long press or a drag, which would otherwise also select the tab.
+              .pointerInput(tab) {
+                var moved = 0f
+                detectDragGesturesAfterLongPress(
+                  onDragStart = {
+                    moved = 0f
+                    dragOffset = 0f
+                    dragged = tab
+                  },
+                  onDrag = { change, amount ->
+                    change.consume()
+                    moved += kotlin.math.abs(amount.x)
+                    dragOffset += amount.x
+                    while (dragOffset > tabWidthPx / 2 && moveBy(tab, 1)) dragOffset -= tabWidthPx
+                    while (dragOffset < -tabWidthPx / 2 && moveBy(tab, -1)) dragOffset += tabWidthPx
+                  },
+                  onDragEnd = {
+                    dragged = null
+                    dragOffset = 0f
+                    if (moved < viewConfiguration.touchSlop) menu = true
+                  },
+                  onDragCancel = {
+                    dragged = null
+                    dragOffset = 0f
+                  },
+                )
+              }
+              .semantics {
+                onLongClick("Tab options") { menu = true; true }
+                customActions = listOf(
+                  CustomAccessibilityAction("Move tab left") { moveBy(tab, -1) },
+                  CustomAccessibilityAction("Move tab right") { moveBy(tab, 1) },
+                )
+              }
               .padding(start = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
