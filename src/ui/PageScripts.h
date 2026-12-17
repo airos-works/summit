@@ -25,7 +25,9 @@ extern const char* const kPopupScript;
 // Extensions, navigator.requestMediaKeySystemAccess() is answered as a browser
 // without the key system answers (NotSupportedError), and summitDrm hears
 // {keySystem} once per page for a key system other than Clear Key, so that
-// the browser can say why the site's protected video does not play.
+// the browser can say why the site's protected video does not play. In secure
+// contexts only, as the real method is; mediaCapabilities.decodingInfo() with a
+// keySystemConfiguration answers unsupported too (#608, Windows).
 extern const char* const kDrmScript;
 extern const char* const kPictureInPictureScript;
 extern const char* const kPasswordScript;

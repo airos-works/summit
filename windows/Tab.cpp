@@ -54,7 +54,7 @@ void Tab::release()
 void Tab::create(WKPageConfigurationRef popup)
 {
     if (view) return;
-    auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode);
+    auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor);
     view = adopt(WKViewCreate(window.pageRect, popup ? popup : config.get(), window.hwnd));
     child = WKViewGetWindow(view.get());
     page = WKViewGetPage(view.get());
@@ -185,6 +185,17 @@ void Tab::navigate(std::string url)
         window.focusAddress();
         return;
     }
+    if (window.tor && !window.app.torReady()) {
+        // Nothing of a Tor window loads before tor is connected (#609): the
+        // address waits on the Tor page, and loads when tor is ready.
+        release();
+        record = { std::move(url) };
+        loading = failed = false;
+        error.clear();
+        window.app.startTor();
+        window.invalidate();
+        return;
+    }
     record = { std::move(url) };
     failed = false;
     error.clear();
@@ -219,7 +230,8 @@ void Tab::resized(RECT r)
 void Tab::applyUserAgent()
 {
     if (!page) return;
-    const auto& preset = FindUserAgentPreset(window.app.profile.userAgent);
+    // Tor windows all present Safari on macOS, whatever the setting (#609).
+    const auto& preset = FindUserAgentPreset(window.tor ? "safari-macos" : window.app.profile.userAgent);
     WKPageSetCustomUserAgent(page, wkString(wide(preset.agent)).get());
 }
 
@@ -241,6 +253,8 @@ void Tab::committed()
 {
     auto url = urlString(adopt(WKPageCopyActiveURL(page)).get());
     if (!url.empty()) record.url = std::move(url);
+    // A new page: the last one's protected video notice is gone.
+    if (!std::exchange(drmKeySystem, {}).empty()) window.noticeChanged(*this);
     auto& profile = window.app.profile;
     auto it = profile.siteZoom.find(ZoomKey(record.url));
     setZoom(it == profile.siteZoom.end() ? 1. : it->second);

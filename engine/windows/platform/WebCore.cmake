@@ -19,7 +19,8 @@ foreach (library avcodec avfilter avformat avutil swresample swscale)
 endforeach ()
 
 if (ENABLE_MEDIA_SOURCE)
-    set_source_files_properties("${SUMMIT_WINDOWS_PORT}/SummitDecoder.cpp" "${SUMMIT_WINDOWS_PORT}/SummitTempo.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    set_source_files_properties("${SUMMIT_WINDOWS_PORT}/SummitDecoder.cpp" "${SUMMIT_WINDOWS_PORT}/SummitTempo.cpp"
+        "${SUMMIT_WINDOWS_PORT}/MediaCapabilitiesWin.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     set(summit_parsers
         platform/graphics/haiku/DashManifestHaiku.cpp
         platform/graphics/haiku/DashPlaybackHaiku.cpp
@@ -49,6 +50,7 @@ if (ENABLE_MEDIA_SOURCE)
         "${SUMMIT_WINDOWS_PORT}/SummitDecoder.cpp"
         "${SUMMIT_WINDOWS_PORT}/SummitTempo.cpp"
         "${SUMMIT_WINDOWS_PORT}/FilePlayerWin.cpp"
+        "${SUMMIT_WINDOWS_PORT}/MediaCapabilitiesWin.cpp"
     )
     list(APPEND WebCore_LIBRARIES "${SUMMIT_DEPS}/lib/opus.lib")
 endif ()

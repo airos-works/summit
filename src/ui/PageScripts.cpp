@@ -25,20 +25,41 @@ window.open = function (url, target, features) {
 })();)js";
 
 const char* const kDrmScript = R"js((() => {
-if (window.__summitDrm || navigator.requestMediaKeySystemAccess) return;
+if (window.__summitDrm || navigator.requestMediaKeySystemAccess || !window.isSecureContext) return;
 window.__summitDrm = true;
 const handlers = window.webkit && window.webkit.messageHandlers;
 const handler = handlers && handlers.summitDrm;
 let told = false;
-const request = function requestMediaKeySystemAccess(keySystem, configurations) {
-  const name = String(keySystem);
-  if (handler && !told && name !== 'org.w3.clearkey') {
+const tell = (name) => {
+  if (handler && !told && name && name !== 'org.w3.clearkey') {
     told = true;
-    handler.postMessage(JSON.stringify({ keySystem: name })).catch(() => {});
+    try { handler.postMessage(JSON.stringify({ keySystem: name.slice(0, 199) })).catch(() => {}); } catch (error) {}
   }
+};
+const request = function requestMediaKeySystemAccess(keySystem, supportedConfigurations) {
+  if (arguments.length < 2) return Promise.reject(new TypeError('Not enough arguments'));
+  const name = String(keySystem);
+  if (!name) return Promise.reject(new TypeError('The keySystem parameter is empty.'));
+  if (!supportedConfigurations || !supportedConfigurations.length) return Promise.reject(new TypeError('The supportedConfigurations parameter is empty.'));
+  tell(name);
   return Promise.reject(new DOMException('Unsupported keySystem or supportedConfigurations.', 'NotSupportedError'));
 };
 Object.defineProperty(Navigator.prototype, 'requestMediaKeySystemAccess', { value: request, writable: true, configurable: true });
+// Without EME the engine ignores keySystemConfiguration and would report
+// the clear codecs as supported. Answer as a browser without the key system.
+const capabilities = window.MediaCapabilities && MediaCapabilities.prototype;
+const original = capabilities && capabilities.decodingInfo;
+if (original) {
+  Object.defineProperty(capabilities, 'decodingInfo', { value: function decodingInfo(configuration) {
+    let keySystem = null;
+    try { keySystem = configuration && configuration.keySystemConfiguration; } catch (error) {}
+    if (keySystem === null || keySystem === undefined) return original.apply(this, arguments);
+    let name = '';
+    try { name = String(keySystem.keySystem); } catch (error) {}
+    tell(name);
+    return original.apply(this, arguments).then(() => ({ supported: false, smooth: false, powerEfficient: false, keySystemAccess: null }));
+  }, writable: true, configurable: true });
+}
 })();)js";
 
 const char* const kPictureInPictureScript = R"js((() => {

@@ -78,6 +78,13 @@ that directory. Quit Summit before uninstalling.
 * Ctrl+Shift+N opens a private window with a separate, ephemeral data store.
   Closing the last private window discards that store. Files you download
   and bookmarks you deliberately add remain on disk.
+* Alt+Shift+N opens a [private window with Tor](tor-windows.md#windows-tor-windows-609).
+  Its pages reach the web only through the tor that Summit runs for it, in a
+  session of their own that ends with the last Tor window. The **Tor** button
+  beside the tabs shows the connection and has **New Tor circuits**, **End
+  Tor session** and the bridges. Onion addresses open only in Tor windows.
+* A page that asks for Widevine, PlayReady or FairPlay gets a notice that
+  Summit for Windows can't play DRM-protected video ([details](encrypted-media.md#windows-608)).
 * Ctrl+Shift+X opens [Manage extensions](#extensions) in a regular window.
   Alt+X opens the toolbar menu with actions for the current tab.
 * **Settings → Summit Sync** connects your normal profile to an
@@ -97,7 +104,7 @@ This is a native Win32 shell around the same pinned WebKit revision as the
 other Summit builds. It shares profile handling, address parsing, search,
 history, bookmarks, filter lists, update verification and other browser
 logic in [src/core](../src/core). Features in the main README describe the
-other ports too. Tor integration, WebRTC calls, the WebCodecs API and protected video
+other ports too. WebRTC calls, the WebCodecs API and protected video
 requiring a DRM module are unavailable in this preview.
 
 **Known playback issue.** Some YouTube videos stop within the first
@@ -169,7 +176,7 @@ cache. A full parallel build needs tens of GiB of RAM. Reduce
 runtime and Windows SDK. Review the applicable Microsoft license terms
 before using it. Keep the SDK and toolchain on the build host.
 
-Install Go 1.26 or newer for the sync helper. Point `SUMMIT_GO` at the
+Install Go 1.26 or newer for the sync helper and lyrebird. Point `SUMMIT_GO` at the
 Go executable if needed. On the x86-64 Ubuntu builder, the host dependencies include
 
 ```sh
@@ -190,14 +197,19 @@ and attempt. Each build performs these steps.
    [the shared engine patch](../engine/patches/0001-haiku-port.patch)
    to the [pinned upstream](../engine/sources.lock.json), then apply
    [the Windows overlay](../engine/windows/port.patch),
-   [the bindings for saved details and passkeys](../engine/windows/sync.patch)
-   and [the WebExtensions bindings](../engine/windows/extensions.patch).
+   [the bindings for saved details and passkeys](../engine/windows/sync.patch),
+   [the WebExtensions bindings](../engine/windows/extensions.patch)
+   and [the Tor session's network process and proxy](../engine/windows/tor.patch).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL
    port supplies the Windows libraries built on the Linux host.
    [build-zip.sh](../tools/windows/build-zip.sh) checks the pinned libzip
    source digest and links the static library with the same zlib as WebKit.
+   [build-tor.sh](../tools/windows/build-tor.sh) cross-builds `tor.exe` and
+   `lyrebird.exe` for the Tor windows with MinGW-w64 and Go (see
+   [Tor windows](tor-windows.md#windows-tor-windows-609)); it is skipped
+   while its revisions and source digests are unchanged.
 3. Reuse the engine when the last successful build has matching inputs
    and a Ninja dry run reports no work. Otherwise acquire the shared
    WebKit build lock for configuration and compilation. Use clang-cl, Ninja and
@@ -207,8 +219,10 @@ and attempt. Each build performs these steps.
    compact heap on demand. It retains output directories and source timestamps
    for incremental rebuilds. The engine lock is released before packaging.
 4. Build the native shell, launcher, updater, rclone helper and diagnostics.
-   Stage the transitive x64 DLL imports, WebKit resources, filter lists
-   and notices. A missing non-system DLL or writable ICU data section
+   Stage the transitive x64 DLL imports, WebKit resources, filter lists,
+   notices, and `tor.exe`, `lyrebird.exe` and Tor Browser's built-in
+   bridges in the version's `Tor` folder (both programs may import only
+   Windows' own DLLs). A missing non-system DLL or writable ICU data section
    fails the build. NSIS creates one compressed offline installer.
 5. On a GitHub-hosted Windows runner, verify the checksum, install the
    artifact and run the native tests against the installed DLLs. Exercise
@@ -1226,6 +1240,42 @@ stayed at 107 MiB on Windows 11. Summed working sets went from 134 to
 comparison of process startup alone gave repeat medians of
 639 and 622 ms across ten samples per build. Both used 195.5 MiB of
 private commit and 2.6 CPU seconds at the earlier 1.5-second sample.
+
+##### Content blocker and Defender (17 December)
+
+A Defender performance recording on the Windows 10 guest, during an update
+and an eight-tab run with a fresh test profile, found `Summit.exe` behind
+2,652 scans taking 126 seconds in all, 2,574 of them on `.tmp` files in
+`%TEMP%`. WebKit's rule compiler wrote each intermediate NFA to a temporary
+file and mapped it. Compiling Summit's lists made thousands of these files,
+some tens of megabytes, and Defender scanned each one when it closed. On
+Windows the NFA now stays in memory. During the same 150-second recording on
+Windows 11, Summit's scans went from 1,876 taking 31.3 seconds to 77 taking
+5.9 seconds, and `.tmp` scans from 1,837 to 21.
+
+That did not shorten these launches. A fresh profile has no compiled lists,
+so each launch in the test starts compiling them at once, and the window
+stage then takes seconds. The same Windows 11 test with
+`SUMMIT_CONTENT_BLOCKER=0` shows the difference:
+
+| Windows 11, 8 tabs, fresh profile | First launch (ms) | Repeats (ms) | Window stage (ms) | Network process created (ms) | Private commit (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| NFAs in temporary files | 12,804 | 1,215–4,726 | 464–6,340 | 634–6,146 | 199–256 |
+| NFAs in memory | 9,431 | 2,829–8,192 | 1,798–6,714 | 2,002–6,927 | 250–265 |
+| Content blocker off | 1,670 | 551–885 | 164–345 | 235–827 | 107 |
+
+The first launch is the time to the selected tab's second frame; one of the
+five repeats in the first row and three in the second reported no frame time.
+Private commit was sampled while the lists were still compiling, when the
+in-memory NFA is counted and a mapped file was not. No background tab made a
+request in these runs. The host was also running other builds, to different
+degrees, during all three.
+
+So on a new profile the first list compile, which is ours, is the dominant
+delay; it is not yet fixed. Existing profiles use their compiled lists at once
+and compile changed lists 15 seconds after the start. Compiles cut short by
+quitting also leave the compiled list's temporary file in `%TEMP%`: the Windows
+10 test account had 352 of them, 3.9 GB, after three days of tests.
 
 #### Display scaling
 

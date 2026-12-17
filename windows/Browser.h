@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Instance.h"
+#include "TorService.h"
 #include "core/Address.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
@@ -34,6 +35,8 @@ std::string externalURL(std::wstring_view);
 std::wstring windowText(HWND);
 std::wstring label(const PageRecord&);
 bool update(HWND, bool automatic);
+// The page-world scripts every window's pages get (#608: protected video).
+void installPageScripts(WKUserContentControllerRef);
 
 constexpr UINT closePage = WM_APP + 1;
 constexpr UINT refreshPage = WM_APP + 2;
@@ -44,6 +47,8 @@ enum Command : unsigned {
     BookmarksMenu, HistoryMenu, Downloads, ClearHistory, RestoreSession, AutoUpdate, BlockOff, BlockStandard, BlockAggressive,
     CheckUpdates, Inspect, About, Exit, DefaultBrowser, RefreshFromOrigin,
     AddressField, FindField, TabList, CloudSync, SavedSignIns, OwnConnections, ExtensionMenu, ManageExtensions,
+    DismissNotice, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
+    TorBridges = 900,
     SearchProvider = 1000, AgentProvider = 1500, ChooseTab = 2000,
     ChoosePage = 10000
 };
@@ -64,6 +69,8 @@ struct Tab {
     double zoom = 1;
     std::wstring error;
     std::string awaitingTitle;
+    // A key system the page asked for (#608), "-" once the notice is closed.
+    std::string drmKeySystem;
     explicit Tab(Window&, PageRecord);
     ~Tab();
     void create(WKPageConfigurationRef popup = nullptr);
@@ -88,7 +95,8 @@ struct Button {
 };
 struct Window {
     Application& app;
-    const bool privateMode;
+    // A Tor window (#609) is private too.
+    const bool privateMode, tor;
     HWND hwnd = nullptr, address = nullptr, find = nullptr, suggestions = nullptr, tip = nullptr;
     UINT dpi = 96;
     HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr;
@@ -99,7 +107,7 @@ struct Window {
     bool extensionRefresh = false;
     bool minimized = false, closing = false, pendingRefresh = false, filling = false;
     WINDOWPLACEMENT placement { sizeof(WINDOWPLACEMENT) };
-    RECT pageRect {}, addressRect {}, tabRow {};
+    RECT pageRect {}, addressRect {}, tabRow {}, noticeRect {};
     std::vector<std::unique_ptr<Tab>> tabs;
     size_t active = 0, first = 0;
     int tabWidth = 0, visibleCount = 0;
@@ -108,7 +116,7 @@ struct Window {
     std::vector<std::string> menuURLs;
     int suggestionIndex = -1;
     unsigned hover = 0;
-    Window(Application&, bool);
+    Window(Application&, bool privateMode, bool tor = false);
     ~Window();
     bool create(const WindowSession*);
     bool handle(MSG&);
@@ -121,6 +129,9 @@ struct Window {
     void layout();
     void paint(HDC, RECT);
     void chrome();
+    std::wstring notice() const;
+    std::wstring torStatus() const;
+    void noticeChanged(Tab&);
     void invalidate();
     void fillAddress(const std::wstring&);
     void focusAddress();
@@ -152,15 +163,30 @@ struct Application {
     Owned<WKContextRef> context;
     Owned<WKPreferencesRef> preferences;
     Owned<WKWebsiteDataStoreRef> store, privateStore;
+    // For pages without Sync's controller (private windows, a read-only profile).
+    Owned<WKUserContentControllerRef> pageScripts;
+    // The Tor session (#609): its own store, network process and preferences
+    // while a Tor window is open, and the tor that Summit runs for it.
+    Owned<WKWebsiteDataStoreRef> torStore;
+    Owned<WKPreferencesRef> torPreferences;
+    std::string torSecret;
     std::unique_ptr<WinSync> sync;
     std::unique_ptr<WinExtensions> extensions;
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
     UINT syncInterval = 0;
+    std::unique_ptr<TorService> tor;
     Application();
     ~Application();
-    WKWebsiteDataStoreRef dataStore(bool privateMode);
-    Owned<WKPageConfigurationRef> configuration(bool);
-    Window* open(bool privateMode, const WindowSession* = nullptr);
+    WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false);
+    Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false);
+    Window* open(bool privateMode, const WindowSession* = nullptr, bool torMode = false);
+    bool torReady() const { return tor && tor->state().ready(); }
+    void startTor();
+    void torChanged();
+    void setTorProxy();
+    std::string torBridges() const;
+    void setTorBridges(const std::string&);
+    void newTorCircuits();
     void closed(Window*);
     void schedule();
     void setSyncTimer(UINT interval);

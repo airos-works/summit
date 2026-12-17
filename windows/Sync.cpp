@@ -138,6 +138,7 @@ struct WinSync::Impl {
         , forms(app.path.parent_path() / L"form-history.json", true)
         , scripts(adopt(WKUserContentControllerCreate()))
     {
+        installPageScripts(scripts.get());
         sync::Stores stores;
         if (engine.details()) {
             stores.forms = &forms;
@@ -192,6 +193,7 @@ struct WinSync::Impl {
         installed = groups;
         WKUserContentControllerRemoveAllUserScripts(scripts.get());
         WKUserContentControllerRemoveAllUserMessageHandlers(scripts.get());
+        installPageScripts(scripts.get());
         auto install = [&](bool passwords, WKScriptMessageHandlerCallback callback) {
             auto script = adopt(WKStringCreateWithUTF8CString(SavedDetailsScript(passwords).c_str()));
             auto name = wkString(passwords ? L"summitPasswords" : L"summitAutoFill");

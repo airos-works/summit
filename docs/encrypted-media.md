@@ -14,16 +14,11 @@ cross-origin frames need delegation. Header allowlists support `self`, `*`,
 an empty list, exact quoted origins and, since 30 October, subdomain
 wildcards (below).
 
-**Not in the shipped engine (30 October).** CI configures the engine with
-`engine/arm64/rpi4-gl/init-cache-rtc.cmake` for both architectures, and that
-file sets `ENABLE_ENCRYPTED_MEDIA` to `OFF` (it has since 5 October; the port's
-own default is on). CI's x86_64 `CMakeCache.txt` has
-`ENABLE_ENCRYPTED_MEDIA:BOOL=OFF`, and `navigator.requestMediaKeySystemAccess`
-is undefined in a CI build. Everything on this page is compiled out of
-Summit's packages until that line is changed, which rebuilds the whole engine.
-The parsers and the decrypter are portable and tested on the host (below);
-the code under `ENABLE(ENCRYPTED_MEDIA)` was compiled with the option on, but
-the 30 October changes were not run in Summit.
+**Where it is built.** The air/OS engine is configured with
+`engine/arm64/rpi4-gl/init-cache-rtc.cmake` for both architectures, which has
+set `ENABLE_ENCRYPTED_MEDIA` to `ON` since 30 October (34a25b64; before that,
+from 5 October, it was off). Summit for Windows is built without EME: see
+[Windows](#windows-608) below.
 
 **Protected streaming video (#194).** Streaming services (YouTube TV's
 live and recorded programmes, Netflix, Disney+ and the like) need Widevine,
@@ -37,7 +32,11 @@ browser without the key system does, and reports the first key system other
 than Clear Key a page asks for; the window's notice bar then says that the
 site wants protected video (Widevine, FairPlay or PlayReady DRM) and that
 Summit can't play it. Ordinary YouTube videos ask for none.
-`SUMMIT_DRM_TRACE=1` prints each page's request.
+`SUMMIT_DRM_TRACE=1` prints each page's request. As the real method, the
+stand-in exists only in secure contexts. Since 17 December (#608) it also
+answers `navigator.mediaCapabilities.decodingInfo()` calls that carry a
+`keySystemConfiguration` with `supported: false` and no `keySystemAccess`,
+instead of the engine's answer for the clear configuration.
 
 Direct DASH tracks every media response's origin and CORS result. Cross-origin
 media without CORS permission exposes an empty encrypted event and taints
@@ -50,6 +49,86 @@ It does not provide Widevine, PlayReady, FairPlay, hardware robustness,
 persistent licenses, or commercial streaming-service certification. Those
 key systems and unsupported configurations are rejected. Keys remain in
 memory and are removed when their temporary session closes or is removed.
+
+## Windows (#608)
+
+Summit for Windows is built without EME (`ENABLE_ENCRYPTED_MEDIA` keeps
+WebKit's default, off, in `tools/windows/build-engine.sh`): the engine has no
+`MediaKeys`, `MediaKeySession`, `HTMLMediaElement.setMediaKeys()` or
+`encrypted` event, and no key system, Clear Key included. The page script
+above stands in for `navigator.requestMediaKeySystemAccess()` there, so
+sites learn that their key system is missing in the usual way and the
+window can say why their video won't play.
+
+**What pages get** (17 December, test builds of this change on the Windows 10
+and 11 guests, a test page and Chromium's `bear-640x360-v_frag*.mp4` vectors
+served from `localhost`):
+
+| Check | Result |
+| --- | --- |
+| `navigator.requestMediaKeySystemAccess` | The page script's stand-in on secure origins; `undefined` on plain `http://` origins other than `localhost` |
+| `MediaKeys`, `MediaKeySession`, `WebKitMediaKeys` | `undefined` |
+| `HTMLMediaElement.setMediaKeys`, `onencrypted` | Absent |
+| `org.w3.clearkey` | Rejected with `NotSupportedError`, no notice |
+| `com.widevine.alpha` | Rejected with `NotSupportedError`, notice |
+| `com.microsoft.playready`, `com.microsoft.playready.recommendation` | Rejected with `NotSupportedError`, notice |
+| `com.apple.fps`, `com.apple.fps.1_0` | Rejected with `NotSupportedError`, notice |
+| Empty key system, empty configuration list, one argument | `TypeError` |
+| `decodingInfo()`, H.264 MP4 without a key system | `supported: true`, `smooth: true`, `powerEfficient: false` |
+| `decodingInfo()` with a Clear Key or Widevine `keySystemConfiguration` | `supported: false`, `keySystemAccess: null` |
+| `canPlayType()` and `MediaSource.isTypeSupported()` for `avc1.64001E` | `probably`, `true` |
+| Clear `bear` file, through Media Source and from its URL | Played to the end |
+| Encrypted `bear` (CENC, 0.5 s clear lead), through Media Source | The clear lead played, then `MEDIA_ERR_DECODE` (at 0.47 s on Windows 10, 0.60 s on 11) |
+| Unencrypted control (`red.mp4`) | Played to the end |
+
+Two of these changed on 17 December. `decodingInfo()` used to report every
+configuration unsupported, because Windows had no media engine configuration
+factory: `MediaCapabilitiesWin.cpp` now answers from the same type checks as
+`canPlayType()`, and marks alpha, HDR, wide-gamut and spatial-audio
+configurations unsupported. Encrypted samples were dropped silently, so a
+protected stream played its clear lead and then reported `ended`; the player
+now reports a decode error at the first encrypted sample.
+
+**What the window says.** The first key system other than Clear Key that a
+page asks for, from either method, shows a notice above the page: "SITE wants
+to play protected video (Widevine DRM). Summit for Windows can't play
+DRM-protected video, so it won't play here." Widevine, PlayReady and FairPlay
+are named; anything else is shown as the page wrote it, shortened. The notice
+belongs to the tab, closes with its button, and goes with the next page.
+
+**Routes to protected video, assessed.** None of these is planned; they are
+what each would take.
+
+- **Clear Key.** The engine code is portable (the parsers and decrypter are
+  tested on the host) and works on air/OS. Windows would need
+  `ENABLE_ENCRYPTED_MEDIA=ON`, `CDMProxyHaiku.cpp`, `CencCryptoHaiku.cpp`
+  and the Clear Key CDM factory added to
+  `engine/windows/platform/WebCore.cmake`, a full engine rebuild, and a
+  Windows run of the EME checks (the native harness above is air/OS's). It
+  would serve test pages and open players, not streaming services, which
+  do not accept Clear Key.
+- **Widevine.** Google licenses its CDM, a closed library that implements
+  Chromium's CDM interface, to browser makers under agreement and ships it
+  through its own updater. Summit would need that licence, a host for
+  Chromium's CDM interface in the engine (WebKit has none on Windows), a
+  sandboxed CDM process, and the binary signing (Verified Media Path) that
+  many services require of desktop browsers. Desktop Widevine is
+  software-only, and services commonly cap its resolution. None of it can
+  be done without Google.
+- **PlayReady.** Windows 10 and 11 include PlayReady in Media Foundation,
+  which Edge uses through Media Foundation's content decryption module
+  interfaces (Chromium's Media Foundation CDM and renderer). Hardware
+  PlayReady decodes in a protected path whose frames cannot be read back,
+  and Summit's media path reads frames back for the compositor. It would
+  take a separate Media Foundation player presenting through
+  DirectComposition, outside WebKit's compositing, and services choose
+  which browsers they serve PlayReady content to.
+- **FairPlay** exists only in Safari on Apple's platforms.
+
+So the honest answer stays: Summit for Windows does not play DRM-protected
+video, and says so. If the owner wants any of it, Clear Key is the only
+route Summit can take on its own; PlayReady is a large engine project with
+an uncertain outcome; Widevine depends on Google.
 
 ## Supported encryption
 

@@ -40,6 +40,7 @@ configure() {
 "$repo/tools/windows/bootstrap.sh"
 "$repo/tools/windows/build-media.sh"
 "$repo/tools/windows/build-zip.sh"
+"$repo/tools/windows/build-tor.sh"
 "$repo/tools/windows/build-engine.sh"
 
 configure "$repo/windows" "$root/app" \

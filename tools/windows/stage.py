@@ -100,6 +100,21 @@ def stage(root, dest, commit):
             for notice in (source / project).glob(pattern):
                 if notice.is_file():
                     shutil.copy2(notice, licenses / (notice.parent.name + "-" + notice.name))
+    # Tor windows (#609): tor.exe and lyrebird.exe (build-tor.sh), which use
+    # only Windows' own DLLs, and Tor Browser's built-in bridges.
+    tor = root / "tor/out"
+    (dest / "Tor").mkdir()
+    for name in ("tor.exe", "lyrebird.exe"):
+        pe = subprocess.check_output(["llvm-readobj-20", "--file-headers", "--coff-imports", tor / name], text=True)
+        if "Format: COFF-x86-64" not in pe:
+            raise SystemExit(f"Wrong architecture: {name}")
+        for dep in re.findall(r"^  Name: (\S+)", pe, re.M):
+            if not dep.lower().startswith(("api-ms-", "ext-ms-")) and dep.lower().rsplit(".", 1)[0] not in system:
+                raise SystemExit(f"Unresolved import {dep} in {name}")
+        shutil.copy2(tor / name, dest / "Tor")
+    shutil.copy2(repo / "android/app/src/main/assets/tor/bridges.json", dest / "Tor")
+    for notice in sorted(tor.glob("*-LICENSE.txt")):
+        shutil.copy2(notice, licenses / notice.name)
     for notice in sorted((deps / "share").glob("*/copyright")):
         shutil.copy2(notice, licenses / (notice.parent.name + ".txt"))
     if any(item.name.startswith("avcodec-") for item in seen):

@@ -53,8 +53,8 @@ static void fitWindow(HWND hwnd, bool fullscreen = false)
             SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-Window::Window(Application& owner, bool priv)
-    : app(owner), privateMode(priv)
+Window::Window(Application& owner, bool priv, bool torMode)
+    : app(owner), privateMode(priv || torMode), tor(torMode)
 {
 }
 
@@ -86,6 +86,22 @@ bool Window::create(const WindowSession* session)
         }
     }
     fitWindow(hwnd);
+    if (tor) {
+        // Tor windows open with a page area rounded to 200 x 100 CSS pixels,
+        // as Tor Browser's new windows, so the size says less about the screen.
+        RECT frame {}, client {}, work {};
+        GetWindowRect(hwnd, &frame);
+        GetClientRect(hwnd, &client);
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+        double scale = dpi / 96.;
+        int extraWidth = (frame.right - frame.left) - client.right;
+        int extraHeight = (frame.bottom - frame.top) - client.bottom + px(88);
+        auto size = summit::tor::RoundedContentSize(
+            { int(client.right / scale), int((client.bottom - px(88)) / scale) },
+            { int((work.right - work.left - extraWidth) / scale), int((work.bottom - work.top - extraHeight) / scale) });
+        SetWindowPos(hwnd, nullptr, 0, 0, int(size.width * scale) + extraWidth, int(size.height * scale) + extraHeight,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     if (session) {
         for (auto& data : session->tabs)
             tabs.push_back(std::make_unique<Tab>(*this, data));
@@ -203,7 +219,20 @@ void Window::enter()
             return;
         }
     }
-    auto result = ResolveAddress(utf8(input));
+    auto typed = utf8(input);
+    if (auto onion = summit::tor::OnionAddress(typed)) {
+        // Onion sites open only through Tor (#609).
+        if (tor) navigate(*onion);
+        else if (MessageBoxW(hwnd, L"This is an onion site, which opens only through Tor. Open it in a Tor window?",
+                     L"Summit", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            if (auto* window = app.open(true, nullptr, true)) window->navigate(*onion);
+        }
+        return;
+    }
+    auto result = ResolveAddress(typed);
+    // Tor windows search with DuckDuckGo's onion service.
+    if (tor && result.error.empty() && result.search)
+        result.url = summit::tor::kTorSearchPrefix + PercentEncode(Trim(typed));
     if (result.error.empty()) navigate(result.url);
     else MessageBoxW(hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
 }
@@ -356,7 +385,11 @@ void Window::command(unsigned id)
     case Forward: if (page && WKPageCanGoForward(page)) WKPageGoForward(page); break;
     case RefreshFromOrigin:
     case Reload:
-        if (tab()->failed) navigate(tab()->record.url);
+        // Ctrl+R on the Tor page after tor failed tries again.
+        if (tor && app.tor && app.tor->state().phase == "failed" && (!page || tab()->failed)) {
+            app.startTor();
+            if (tab()->failed) navigate(tab()->record.url);
+        } else if (tab()->failed) navigate(tab()->record.url);
         else if (page) {
             if (tab()->loading && id == Reload) WKPageStopLoading(page);
             else if (id == RefreshFromOrigin) WKPageReloadFromOrigin(page);
@@ -383,6 +416,13 @@ void Window::command(unsigned id)
         break;
     case NewWindow: app.open(false); break;
     case PrivateWindow: app.open(true); break;
+    case TorWindow: app.open(true, nullptr, true); break;
+    case TorMenu: if (tor) menu(TorMenu); break;
+    case TorNewCircuits: if (tor) app.newTorCircuits(); break;
+    case TorEndSession:
+        for (auto& window : app.windows)
+            if (window->tor && !window->closing) PostMessageW(window->hwnd, WM_CLOSE, 0, 0);
+        break;
     case NextTab: select((active + 1) % tabs.size()); break;
     case PreviousTab: select((active + tabs.size() - 1) % tabs.size()); break;
     case AddressBar: focusAddress(); break;
@@ -486,8 +526,15 @@ void Window::command(unsigned id)
             + wide(SUMMIT_COMMIT).substr(0, 12) + L"\n\nsummitbrowser.works").c_str(), L"About Summit", MB_ICONINFORMATION);
         break;
     case Exit: PostMessageW(hwnd, WM_CLOSE, 0, 0); break;
+    case DismissNotice:
+        tab()->drmKeySystem = "-";
+        layout();
+        invalidate();
+        break;
     default:
-        if (id >= ChoosePage && id - ChoosePage < menuURLs.size()) navigate(menuURLs[id - ChoosePage]);
+        if (id >= TorBridges && id - TorBridges < summit::tor::BridgeChoices().size())
+            app.setTorBridges(summit::tor::BridgeChoices()[id - TorBridges].id);
+        else if (id >= ChoosePage && id - ChoosePage < menuURLs.size()) navigate(menuURLs[id - ChoosePage]);
         else if (id >= ChooseTab && id < ChoosePage) select(id - ChooseTab);
         else if (id >= AgentProvider && id - AgentProvider < UserAgentPresets().size()) {
             profile.userAgent = UserAgentPresets()[id - AgentProvider].id;
@@ -559,6 +606,7 @@ bool Window::handle(MSG& msg)
         case VK_RIGHT: id = Forward; break;
         case 'D': id = AddressBar; break;
         case 'F': id = Menu; break;
+        case 'N': if (shift) id = TorWindow; break;
         case 'X': if (!privateMode) id = ExtensionMenu; break;
         case VK_HOME: id = Home; break;
         }

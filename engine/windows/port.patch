@@ -3023,3 +3023,28 @@ index 9a2fcb8424..f92d8d42b5 100644
 -  ]
 +  }
  }
+diff --git a/Source/WebCore/platform/mediacapabilities/PlatformMediaEngineConfigurationFactory.cpp b/Source/WebCore/platform/mediacapabilities/PlatformMediaEngineConfigurationFactory.cpp
+index 04c1072..2908d0f 100644
+--- a/Source/WebCore/platform/mediacapabilities/PlatformMediaEngineConfigurationFactory.cpp
++++ b/Source/WebCore/platform/mediacapabilities/PlatformMediaEngineConfigurationFactory.cpp
+@@ -50,6 +50,10 @@
+ #include "PlatformMediaEngineConfigurationFactoryHaiku.h"
+ #endif
+ 
++#if PLATFORM(WIN) && USE(SUMMIT) && ENABLE(MEDIA_SOURCE)
++#include "MediaCapabilitiesWin.h"
++#endif
++
+ namespace WebCore {
+ 
+ NODELETE static bool& mockEnabled()
+@@ -70,6 +74,9 @@ static MediaEngineFactoryVector defaultFactories()
+ #endif
+ #if PLATFORM(HAIKU)
+     factories.append({ &createMediaPlayerDecodingConfigurationHaiku, nullptr });
++#endif
++#if PLATFORM(WIN) && USE(SUMMIT) && ENABLE(MEDIA_SOURCE)
++    factories.append({ &createMediaPlayerDecodingConfigurationWin, nullptr });
+ #endif
+     return factories;
+ }

@@ -3,10 +3,12 @@
 #include "Sync.h"
 #include "core/ContentBlockerService.h"
 #include "core/UpdateCheck.h"
+#include "ui/PageScripts.h"
 #include <commctrl.h>
 #include <ctime>
 #include <dxgi1_2.h>
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -17,10 +19,19 @@
 #include <WebKit/WKPageConfigurationRef.h>
 #include <WebKit/WKPreferencesRef.h>
 #include <WebKit/WKPreferencesRefPrivate.h>
+#include <WebKit/WKFrameInfoRef.h>
+#include <WebKit/WKPageFullScreenClient.h>
+#include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKString.h>
 #include <WebKit/WKURL.h>
+#include <WebKit/WKUserContentControllerRef.h>
+#include <WebKit/WKUserScriptRef.h>
 #include <WebKit/WKWebsiteDataStoreConfigurationRef.h>
 #include <WebKit/WKWebsiteDataStoreRef.h>
+#include <WebKit/WKWebsiteDataStoreRefCurl.h>
+
+// engine/windows/tor.patch: the store gets a network process of its own.
+extern "C" __declspec(dllimport) bool WKSummitWebsiteDataStoreUseOwnNetworkProcess(WKWebsiteDataStoreRef);
 
 namespace summit::win {
 static Application* application;
@@ -137,6 +148,40 @@ bool update(HWND window, bool automatic)
     return true;
 }
 
+// Protected video (#608): the engine has no EME and no CDM, so the page
+// script answers like a browser without the key system. A page that asks
+// for Widevine, PlayReady or FairPlay gets a notice that says why its
+// video won't play, where the site's own message is often a format error.
+static void protectedMedia(WKScriptMessageRef message, WKCompletionListenerRef listener, const void*)
+{
+    if (listener) WKCompletionListenerComplete(listener, adopt(WKStringCreateWithUTF8CString("")).get());
+    auto frame = WKScriptMessageGetFrameInfo(message);
+    auto page = frame ? WKFrameInfoGetPage(frame) : nullptr;
+    auto body = WKScriptMessageGetBody(message);
+    if (!application || !page || !body || WKGetTypeID(body) != WKStringGetTypeID()) return;
+    auto text = static_cast<WKStringRef>(body);
+    if (WKStringGetLength(text) > 512) return;
+    auto json = nlohmann::json::parse(utf8(string(text)), nullptr, false);
+    auto keySystem = json.is_object() && json["keySystem"].is_string() ? json["keySystem"].get<std::string>() : std::string();
+    if (keySystem.empty() || keySystem.size() >= 200) return;
+    for (auto& window : application->windows)
+        for (auto& tab : window->tabs)
+            if (tab->page == page && tab->drmKeySystem.empty()) {
+                tab->drmKeySystem = keySystem;
+                window->noticeChanged(*tab);
+                return;
+            }
+}
+
+void installPageScripts(WKUserContentControllerRef controller)
+{
+    auto source = adopt(WKStringCreateWithUTF8CString(kDrmScript));
+    auto script = adopt(WKUserScriptCreateWithSource(source.get(), kWKInjectAtDocumentStart, false));
+    WKUserContentControllerAddUserScript(controller, script.get());
+    WKUserContentControllerAddScriptMessageHandler(controller, adopt(WKStringCreateWithUTF8CString("summitDrm")).get(),
+        protectedMedia, nullptr);
+}
+
 // With only a software rasterizer, uploading a full-size video frame
 // to another process to paint a small rectangle wastes CPU and memory
 // bandwidth. Keep that work local. ANGLE can still provide WebGL, and
@@ -227,8 +272,19 @@ Application::~Application()
     application = nullptr;
 }
 
-WKWebsiteDataStoreRef Application::dataStore(bool privateMode)
+WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
 {
+    if (torMode) {
+        // Tor windows' data stays in memory, in a session of their own whose
+        // network process reaches the web only through tor (#609).
+        if (!torStore) {
+            torStore = adopt(WKWebsiteDataStoreCreateNonPersistentDataStore());
+            WKSummitWebsiteDataStoreUseOwnNetworkProcess(torStore.get());
+            torSecret = summit::tor::NewSecret();
+            setTorProxy();
+        }
+        return torStore.get();
+    }
     if (privateMode && !privateStore)
         privateStore = adopt(WKWebsiteDataStoreCreateNonPersistentDataStore());
     if (!privateMode && !store) {
@@ -249,18 +305,33 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode)
     return privateMode ? privateStore.get() : store.get();
 }
 
-Owned<WKPageConfigurationRef> Application::configuration(bool privateMode)
+Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool torMode)
 {
     auto config = adopt(WKPageConfigurationCreate());
-    WKPageConfigurationSetWebsiteDataStore(config.get(), dataStore(privateMode));
+    WKPageConfigurationSetWebsiteDataStore(config.get(), dataStore(privateMode, torMode));
     WKPageConfigurationSetContext(config.get(), context.get());
-    WKPageConfigurationSetPreferences(config.get(), preferences.get());
+    if (torMode && !torPreferences) {
+        // No DNS prefetching: the network process would ask the system's
+        // resolver, around tor.
+        torPreferences = adopt(WKPreferencesCreateCopy(preferences.get()));
+        WKPreferencesSetDNSPrefetchingEnabled(torPreferences.get(), false);
+    }
+    WKPageConfigurationSetPreferences(config.get(), torMode ? torPreferences.get() : preferences.get());
     if (sync && !privateMode) sync->configure(config.get());
+    else {
+        if (!pageScripts) {
+            pageScripts = adopt(WKUserContentControllerCreate());
+            installPageScripts(pageScripts.get());
+        }
+        WKPageConfigurationSetUserContentController(config.get(), pageScripts.get());
+    }
     return config;
 }
 
-Window* Application::open(bool privateMode, const WindowSession* session)
+Window* Application::open(bool privateMode, const WindowSession* session, bool torMode)
 {
+    // tor connects while the window opens.
+    if (torMode) startTor();
     // Start the selected page's processes while Win32 creates the first
     // window. Home is native and the other tabs have no views yet.
     if (restoring && windows.empty() && !privateMode && session && session->selected < session->tabs.size()) {
@@ -273,12 +344,13 @@ Window* Application::open(bool privateMode, const WindowSession* session)
         if (url.starts_with("https://") || url.starts_with("http://"))
             WKWebsiteDataStoreGetNetworkProcessIdentifier(dataStore(false));
     }
-    auto window = std::make_unique<Window>(*this, privateMode);
+    auto window = std::make_unique<Window>(*this, privateMode, torMode);
     auto* result = window.get();
     windows.push_back(std::move(window));
-    if (privateMode) ContentBlockerService::Shared().SetPrivateSessions(true);
+    if (result->privateMode) ContentBlockerService::Shared().SetPrivateSessions(true);
     if (!result->create(session)) {
         std::erase_if(windows, [result](auto& item) { return item.get() == result; });
+        if (torMode && tor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) tor->stop();
         return nullptr;
     }
     return result;
@@ -286,14 +358,98 @@ Window* Application::open(bool privateMode, const WindowSession* session)
 
 void Application::closed(Window* window)
 {
-    bool wasPrivate = window->privateMode;
+    bool wasPrivate = window->privateMode, wasTor = window->tor;
     std::erase_if(windows, [window](auto& item) { return item.get() == window; });
-    if (wasPrivate && std::ranges::none_of(windows, [](auto& w) { return w->privateMode; })) {
-        privateStore.reset();
-        ContentBlockerService::Shared().SetPrivateSessions(false);
+    // The last Tor window ends the Tor session: its data, its network
+    // process and tor (#609).
+    if (wasTor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) {
+        torStore.reset();
+        torSecret.clear();
+        if (tor) tor->stop();
     }
+    if (wasPrivate && !wasTor && std::ranges::none_of(windows, [](auto& w) { return w->privateMode && !w->tor; }))
+        privateStore.reset();
+    if (wasPrivate && std::ranges::none_of(windows, [](auto& w) { return w->privateMode; }))
+        ContentBlockerService::Shared().SetPrivateSessions(false);
     if (windows.empty()) quitAfterDownloads();
     else schedule();
+}
+
+// ---- Tor windows (#609) ----
+
+void Application::startTor()
+{
+    if (!tor)
+        tor = std::make_unique<TorService>(path.parent_path() / L"Tor", [this](const TorState&) { torChanged(); });
+    if (tor->running()) return;
+    summit::tor::Settings settings;
+    settings.bridges = torBridges();
+    tor->start(settings);
+}
+
+// Pages of the Tor session reach the web only through tor's SOCKS port. Until
+// tor is connected, and after it stopped or failed, the proxy is a closed
+// port on this computer: loads fail, and none goes around tor.
+void Application::setTorProxy()
+{
+    if (!torStore) return;
+    uint16_t port = torReady() ? tor->state().socksPort : 1;
+    auto proxy = "socks5h://summit-tor:" + torSecret + "@127.0.0.1:" + std::to_string(port);
+    auto url = adopt(WKURLCreateWithUTF8CString(proxy.c_str()));
+    WKWebsiteDataStoreEnableCustomNetworkProxySettings(torStore.get(), url.get(), wkString(L"").get());
+}
+
+void Application::torChanged()
+{
+    setTorProxy();
+    for (auto& window : windows) {
+        if (!window->tor || window->closing) continue;
+        // The address a tab waited with loads once tor is connected.
+        auto* current = window->tab();
+        if (torReady() && current && !current->page && !current->record.url.empty())
+            current->navigate(current->record.url);
+        window->layout();
+        window->invalidate();
+    }
+}
+
+// New circuits for the whole Tor session: a new secret makes new SOCKS
+// credentials for every site, so tor builds new circuits and no connection is
+// reused. Cookies and site data of the session stay.
+void Application::newTorCircuits()
+{
+    if (!torStore) return;
+    torSecret = summit::tor::NewSecret();
+    setTorProxy();
+    for (auto& window : windows)
+        if (window->tor && !window->closing && window->tab() && window->tab()->page)
+            WKPageReload(window->tab()->page);
+}
+
+static constexpr const wchar_t* settingsKey = L"Software\\airOS\\Summit";
+
+std::string Application::torBridges() const
+{
+    wchar_t value[32] {};
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"TorBridges", RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS)
+        return "none";
+    auto chosen = utf8(value);
+    for (const auto& choice : summit::tor::BridgeChoices())
+        if (chosen == choice.id && chosen != "custom") return chosen;
+    return "none";
+}
+
+void Application::setTorBridges(const std::string& bridges)
+{
+    auto value = wide(bridges);
+    RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, L"TorBridges", REG_SZ, value.c_str(), DWORD((value.size() + 1) * sizeof(wchar_t)));
+    // A running tor starts again with the new bridges.
+    if (tor && std::ranges::any_of(windows, [](auto& w) { return w->tor; })) {
+        summit::tor::Settings settings;
+        settings.bridges = torBridges();
+        tor->start(settings);
+    }
 }
 
 // Coalesce navigation, title and selection changes before copying the profile.

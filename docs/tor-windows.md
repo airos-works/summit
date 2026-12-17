@@ -11,7 +11,7 @@ your IP address from the sites, but a browser that is not built for Tor
 from the ground up is easier to fingerprint and to deanonymise than Tor
 Browser. People who need strong anonymity should use Tor Browser.
 
-Android has Tor tabs (#357) and Linux has Tor windows (#556): both are described below.
+Android has Tor tabs (#357), Linux has Tor windows (#556) and Windows has Tor windows (#609): all are described below.
 
 ## What the user sees
 
@@ -407,3 +407,113 @@ there shows **Open in a Tor Window**.
 - **Fixed since:** Tor windows have a network process of their own (#515,
   9b65ee1c), and the content blocker's site choices are per session, so a
   site's "blocker off" in a normal window no longer reaches Tor windows (#558).
+
+## Windows: Tor windows (#609)
+
+**New private window with Tor** (Alt+Shift+N) is in the Summit menu. The
+window is private and has a session of its own, separate from regular and
+private windows; its title ends in "Summit Private Browsing with Tor", its
+bars are purple, and a **Tor** button beside the tabs shows tor's state
+(starting, the bootstrap percentage, connected, not connected). Its menu
+has **New Tor circuits for this session**, **End Tor session** (closes every
+Tor window) and **Bridges** (none, or Tor Browser's built-in obfs4,
+Snowflake or meek). New tabs show the Tor page: tor's progress, the
+connection (the public Tor network or the bridges), the address that waits
+for tor, tor's error and "Press Ctrl+R to try again" when it failed, and
+that Summit isn't Tor Browser. Searches go to DuckDuckGo's onion service.
+An onion address typed in another window offers to open it in a Tor
+window; Tor windows open it, as http when no scheme was given.
+
+- **tor comes with Summit.** [`tools/windows/build-tor.sh`](../tools/windows/build-tor.sh)
+  cross-builds `tor.exe` from the revisions of air/OS's `summit_tor` and
+  Android's Tor tabs (airos-works/tor 0.4.9.18, libevent 2.1.13), with
+  OpenSSL (the Windows engine's release, digest from its vcpkg port) and
+  zlib linked in statically, using MinGW-w64 on the Linux builder, and
+  `lyrebird.exe` (obfs4, meek, WebTunnel, Snowflake) with Go. Both use only
+  Windows' own DLLs; `stage.py` checks that, and Setup installs them with
+  `bridges.json` (`android/app/src/main/assets/tor/bridges.json`) in the
+  version's `Tor` folder and their licences in `Licenses`. They update with
+  Summit: a new tor or lyrebird revision is a change to the script's pins
+  and ships in the next build. `SUMMIT_TOR_DIR` points a test build at
+  another folder.
+- **Summit's tor.** `windows/TorService.cpp` is the Linux worker ported to
+  Win32: it writes core's torrc (data in `%LOCALAPPDATA%\Summit\Tor`,
+  automatic loopback ports, cookie authentication, `IsolateSOCKSAuth`,
+  Summit as owner) and starts tor without a console in a job object that
+  kills tor and lyrebird with Summit. It authenticates with the cookie,
+  takes ownership and follows `STATUS_CLIENT` bootstrap events; no progress
+  for a minute after a warning, or for three minutes, is a failure. Paths go
+  to tor in their short (8.3) form, since tor takes its arguments in the
+  ANSI code page and the plugin path unquoted; lyrebird's path must have
+  no spaces after that, or the Tor page says so.
+- **The session.** The Tor windows share one non-persistent store. The
+  engine overlay [`engine/windows/tor.patch`](../engine/windows/tor.patch)
+  gives it a network process of its own (`WKSummitWebsiteDataStoreUseOwnNetworkProcess`,
+  the Linux and Android mechanism, here for curl), because libcurl's proxy,
+  DNS cache and TLS sessions are per process. Upstream's Windows port adds
+  every store to each network process it launches; the overlay makes it add
+  only the store that asked, as GTK, WPE and air/OS do. Without that, the
+  first Tor page moved the regular windows into the Tor network process.
+  The session's proxy is
+  `socks5h://summit-tor:SECRET@127.0.0.1:PORT` (names resolved by tor);
+  before tor is ready, and after it stopped or failed, PORT is 1, a closed
+  port, so loads fail rather than go around tor. For each request the
+  network process replaces the user name with the request's top-level site
+  (its registrable domain), so `IsolateSOCKSAuth` gives each site its own
+  circuits and libcurl never reuses a connection across sites; TLS session
+  resumption is off. **New Tor circuits** makes a new secret. WebSockets
+  use the session's proxy without the per-site name.
+- **The pages.** No DNS prefetching (it would ask the system's resolver),
+  the Safari macOS user agent, no extensions, history, suggestions, session
+  restore or Sync. The page area of a new Tor window is rounded down to
+  200 x 100 CSS pixels (core `RoundedContentSize`). WebRTC is not built on
+  Windows.
+- **Ending.** Closing the last Tor window releases the store, which ends
+  the session's network process, and stops tor (its control connection
+  closes, then the job ends it). Nothing of this starts before the first
+  Tor window: no tor, no extra network process.
+
+**Tested** on 17 December on the Windows 11 guest with a test build of this
+change, a fresh profile, and a packet capture of the guest's network
+interface on the host:
+
+- A regular launch ran Summit, one web process and one network process: no
+  tor, no extra network process and no connection for the feature. The first
+  Tor window started `tor.exe` (two loopback listeners) and showed its
+  bootstrap; the Tor session's network process started with its first page.
+- check.torproject.org said "Congratulations" in the Tor window and "Sorry.
+  You are not using Tor" in the regular window, before the Tor window
+  closed and after. The Tor network process's only connections were to
+  tor's SOCKS port; the regular network process kept its own.
+- Wikipedia (whose pages preconnect to other hosts), example.org,
+  example.com and example.net, opened only in the Tor window, caused no DNS
+  query from the guest; the regular window's sites did.
+- With tor killed, the next load in the Tor window started tor again and
+  loaded through it. With tor blocked by Windows Firewall, the Tor window
+  held the page, showed "tor reports: Permission denied", then after a minute
+  "Tor could not connect" with "Press Ctrl+R to try again"; nothing was sent
+  around tor. After removing the rule, Ctrl+R connected and loaded the page.
+- Closing the last Tor window ended tor and the Tor session's network and
+  web processes; the regular window kept working directly. Quitting with a
+  Tor window open and starting again restored only the regular window.
+- With the built-in obfs4 bridges chosen, tor started `lyrebird.exe`,
+  connected through the bridges and loaded pages; closing the window ended
+  both programs.
+- An earlier build of this change failed the regular-window check on the
+  Windows 10 guest: upstream WebKit on Windows adds every store to each new
+  network process, so the first Tor page moved the regular windows into the
+  Tor session's process. The overlay now stops that (above).
+
+Not exercised in this round: **New Tor circuits** and **End Tor session**
+from the Tor button's menu (both reuse the steps tested above), Snowflake
+and meek, and a cookie written in one session and read in the other
+(httpbin.org's cookie was stored in neither window, so that check needs
+another site).
+
+- **Not yet on Windows** (air/OS or Linux have them): **New Tor Connection
+  for This Site** (only new circuits for the whole session), your own
+  bridge lines, Onion-Location, the UTC / en-US / 100 ms timer hardening,
+  Accept-Language and fingerprinting protection settings of the Tor
+  session, per-session content blocker choices, the prompt before opening
+  a download (another program opens it outside Tor), and an MCP tool.
+

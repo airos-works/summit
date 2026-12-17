@@ -1,0 +1,147 @@
+diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+index 13a5369..3d40ff2 100644
+--- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
++++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+@@ -36,6 +36,10 @@
+ #include "CurlNetworkSettingsHaiku.h"
+ #endif
+ #include "CurlRequestScheduler.h"
++#if PLATFORM(WIN) && USE(SUMMIT)
++#include "CurlContext.h"
++#include "RegistrableDomain.h"
++#endif
+ #include "HTTPParsers.h"
+ #include "MIMETypeRegistry.h"
+ #include "NetworkLoadMetrics.h"
+@@ -807,6 +811,29 @@ CURL* CurlRequest::setupTransfer()
+ #endif
+ 
+     m_curlHandle->setURL(m_request.url(), m_localhostAlias);
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // Summit's Tor windows on Windows (#609): the Tor session has a network
++    // process of its own, whose proxy is tor's SOCKS port with the user name
++    // "summit-tor" and the session's secret. Each top-level site gets SOCKS
++    // credentials of its own (the site and the secret), so tor's
++    // IsolateSOCKSAuth gives it circuits of its own, and libcurl reuses no
++    // connection across sites. No TLS session is resumed, as in Tor Browser.
++    if (auto& proxy = CurlContext::singleton().proxySettings(); proxy.mode() == CurlProxySettings::Mode::Custom && proxy.user() == "summit-tor"_s) {
++        URL proxyURL { proxy.url() };
++        const URL& firstParty = m_request.firstPartyForCookies();
++        const URL& top = firstParty.protocolIsInHTTPFamily() && !firstParty.host().isEmpty() ? firstParty : m_request.url();
++        RegistrableDomain site { top };
++        String name = site.isEmpty() ? top.host().convertToASCIILowercase() : site.string();
++        if (name.isEmpty())
++            name = "--unknown--"_s;
++        auto handle = m_curlHandle->handle();
++        // Credentials in the proxy's address would win over these.
++        curl_easy_setopt(handle, CURLOPT_PROXY, makeUTF8CString(makeString(proxyURL.protocol(), "://"_s, proxyURL.host(), ':', proxyURL.port().value_or(9))).legacyCStringPointer());
++        curl_easy_setopt(handle, CURLOPT_PROXYUSERNAME, makeUTF8CString(name).legacyCStringPointer());
++        curl_easy_setopt(handle, CURLOPT_PROXYPASSWORD, makeUTF8CString(proxy.password()).legacyCStringPointer());
++        curl_easy_setopt(handle, CURLOPT_SSL_SESSIONID_CACHE, 0L);
++    }
++#endif
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+     if (m_networkSettingsHaiku)
+         m_usedSecureDNSHaiku = m_networkSettingsHaiku->apply(*m_curlHandle, m_request.url(), m_partitionHaiku, CurlNetworkSettingsHaiku::Use::Request, m_secureDNSFallbackHaiku,
+diff --git a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
+index 7c21991..028f3c3 100644
+--- a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
++++ b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
+@@ -48,3 +48,14 @@ void WKWebsiteDataStoreDisableNetworkProxySettings(WKWebsiteDataStoreRef dataSto
+ {
+     toImpl(dataStoreRef)->setNetworkProxySettings(WebCore::CurlProxySettings(WebCore::CurlProxySettings::Mode::NoProxy));
+ }
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// Summit's Tor windows (#609): the store gets a network process of its own,
++// launched when it first needs one, so that its proxy (tor's SOCKS port), TLS
++// sessions and connections never meet the other sessions'. False when the store
++// is in a network process already.
++extern "C" WK_EXPORT bool WKSummitWebsiteDataStoreUseOwnNetworkProcess(WKWebsiteDataStoreRef dataStoreRef)
++{
++    return toImpl(dataStoreRef)->useOwnNetworkProcessSummit();
++}
++#endif
+diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
+index c32d74d..b33a8da 100644
+--- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
++++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
+@@ -366,7 +366,11 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+     parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
+     parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
+ 
+-#if !PLATFORM(GTK) && !PLATFORM(WPE) && !PLATFORM(HAIKU) // These ports add only their own store after process creation.
++// These ports add only their own store after process creation. So does
++// Summit on Windows: its Tor session has a network process of its own (#609),
++// and adding every store to it would move the other sessions there, under
++// tor's proxy, and theirs onto the Tor session (curl's proxy is per process).
++#if !PLATFORM(GTK) && !PLATFORM(WPE) && !PLATFORM(HAIKU) && !(PLATFORM(WIN) && USE(SUMMIT))
+     parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
+     WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
+         addSession(websiteDataStore, SendParametersToNetworkProcess::No);
+@@ -1815,7 +1819,7 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
+     if (completionHandler)
+         completionHandler({ });
+ 
+-#if USE(SUMMIT) && USE(SOUP)
++#if USE(SUMMIT) && (USE(SOUP) || PLATFORM(WIN))
+     // A session's own network process (#515) is not the default: the
+     // default keeps serving the other sessions.
+     if (m_websiteDataStores.computeIsEmpty() && defaultNetworkProcess() == this)
+diff --git a/Source/WebKit/UIProcess/WebProcessCache.cpp b/Source/WebKit/UIProcess/WebProcessCache.cpp
+index f3164ae..1484d1f 100644
+--- a/Source/WebKit/UIProcess/WebProcessCache.cpp
++++ b/Source/WebKit/UIProcess/WebProcessCache.cpp
+@@ -167,7 +167,7 @@ bool WebProcessCache::canCacheProcess(WebProcessProxy& process) const
+             WEBPROCESSCACHE_RELEASE_LOG("canCacheProcess: Not caching process because its website data store is removing data", process.processID());
+             return false;
+         }
+-#if USE(SUMMIT) && USE(SOUP)
++#if USE(SUMMIT) && (USE(SOUP) || PLATFORM(WIN))
+         // An ephemeral session whose last page closed has ended
+         // (pageEndUsingWebsiteDataStore cleared its processes): a process
+         // whose responsiveness check ended after that would keep the session,
+diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
+index 2c4753a..0b18056 100644
+--- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
++++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
+@@ -354,7 +354,7 @@ void WebsiteDataStore::setNetworkProcess(NetworkProcessProxy& networkProcess)
+     m_networkProcess = networkProcess;
+ }
+ 
+-#if USE(SOUP) && USE(SUMMIT)
++#if (USE(SOUP) || PLATFORM(WIN)) && USE(SUMMIT)
+ bool WebsiteDataStore::useOwnNetworkProcessSummit()
+ {
+     if (m_networkProcess)
+@@ -367,7 +367,7 @@ bool WebsiteDataStore::useOwnNetworkProcessSummit()
+ NetworkProcessProxy& WebsiteDataStore::networkProcess() LIFETIME_BOUND
+ {
+     if (!m_networkProcess) {
+-#if USE(SOUP) && USE(SUMMIT)
++#if (USE(SOUP) || PLATFORM(WIN)) && USE(SUMMIT)
+         // Also after the session's own process crashed: a new one of its own.
+         Ref networkProcess = m_ownNetworkProcessSummit ? NetworkProcessProxy::create() : networkProcessForSession(m_sessionID);
+ #else
+diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
+index 3330e42..50b3fd2 100644
+--- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
++++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
+@@ -165,7 +165,7 @@ public:
+     NetworkProcessProxy& networkProcess() LIFETIME_BOUND;
+     NetworkProcessProxy* networkProcessIfExists() LIFETIME_BOUND { return m_networkProcess.get(); }
+     void setNetworkProcess(NetworkProcessProxy&);
+-#if USE(SOUP) && USE(SUMMIT)
++#if (USE(SOUP) || PLATFORM(WIN)) && USE(SUMMIT)
+     // Summit's Tor sessions (#515): a network process of the session's own,
+     // launched when the session first needs one. False once the session is
+     // in a network process already.
+@@ -727,7 +727,7 @@ private:
+ 
+     const RefPtr<API::HTTPCookieStore> m_cookieStore;
+     RefPtr<NetworkProcessProxy> m_networkProcess;
+-#if USE(SOUP) && USE(SUMMIT)
++#if (USE(SOUP) || PLATFORM(WIN)) && USE(SUMMIT)
+     bool m_ownNetworkProcessSummit { false };
+ #endif
+ 

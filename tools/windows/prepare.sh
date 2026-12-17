@@ -40,6 +40,7 @@ git -C "$checkout" apply --check "$windows"
 git -C "$checkout" apply "$windows"
 git -C "$checkout" apply "$repo/engine/windows/sync.patch"
 git -C "$checkout" apply "$repo/engine/windows/extensions.patch"
+git -C "$checkout" apply "$repo/engine/windows/tor.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"
