@@ -50,6 +50,7 @@ object ExtensionsNative {
   @JvmStatic external fun storeItem(url: String): String
   @JvmStatic external fun storeItemName(title: String): String
   @JvmStatic external fun storeOfferScript(offer: String): String
+  @JvmStatic external fun storeTitleShowsExtension(title: String): Boolean
   @JvmStatic external fun parseStoreOfferLink(url: String): String
   @JvmStatic external fun resolveFirefoxItem(url: String): String
   @JvmStatic external fun downloadStoreItem(url: String, temporaryDirectory: String): String
@@ -717,14 +718,25 @@ class Extensions(private val context: Context, private val browser: Browser) {
           }
         }
       }
-      val resolved = firefoxItems[slug] ?: return
-      if (resolved.has("error") || !resolved.optBoolean("extension", true)) return
-      identity = resolved.optString("identifier")
-      name = resolved.optString("name").ifEmpty { name }
+      val resolved = firefoxItems[slug]
+      if (resolved != null && !resolved.has("error")) {
+        if (!resolved.optBoolean("extension", true)) return
+        identity = resolved.optString("identifier")
+        name = resolved.optString("name").ifEmpty { name }
+      } else {
+        // Until (or unless) Mozilla's API answers, the page's title tells an
+        // extension from a theme, so the dialog comes up with the page; not
+        // when an installed extension has the same name (the API will tell).
+        val installedName = name.isNotEmpty() && installed.any { it.name == name }
+        if (!ExtensionsNative.storeTitleShowsExtension(tab.title) || (installedName && resolved == null)) return
+        identity = ""
+      }
     }
-    val installedItem = installed.firstOrNull { it.identifier == identity }
+    val installedItem = if (identity.isEmpty()) null else installed.firstOrNull { it.identifier == identity }
+    val firefox = item.optString("store") == "firefox"
     val offer = JSONObject().put("name", name.ifEmpty { installedItem?.name.orEmpty() })
       .put("installed", installedItem != null).put("disabled", false).put("token", storeOfferToken)
+      .put("item", item.optString("identifier")).put("store", if (firefox) "Firefox Add-ons" else "Chrome Web Store")
     page.evaluateJavascript(ExtensionsNative.storeOfferScript(offer.toString()), null)
     tab.storeOfferShown = true
   }

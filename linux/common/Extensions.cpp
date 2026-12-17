@@ -1692,14 +1692,27 @@ void Extensions::updateStoreOffer(Tab& tab)
             }).detach();
         }
         auto& resolved = fFirefoxItems[slug];
-        if (!resolved || resolved->contains("error") || !resolved->value("extension", true))
-            return;
-        identity = resolved->value("identifier", "");
-        if (auto resolvedName = resolved->value("name", ""); !resolvedName.empty())
-            name = resolvedName;
+        if (resolved && !resolved->contains("error")) {
+            if (!resolved->value("extension", true))
+                return;
+            identity = resolved->value("identifier", "");
+            if (auto resolvedName = resolved->value("name", ""); !resolvedName.empty())
+                name = resolvedName;
+        } else {
+            // Until (or unless) Mozilla's API answers, the page's title tells an
+            // extension from a theme, so the dialog comes up with the page; not
+            // when an installed extension has the same name (the API will tell).
+            bool installedName = std::any_of(fInstalled.begin(), fInstalled.end(),
+                [&](auto& extension) { return !name.empty() && extension.name == name; });
+            if (!summit::StoreTitleShowsExtension(tab.title()) || (installedName && !resolved))
+                return;
+            identity.clear();
+        }
     }
-    auto* installed = findInstalled(identity);
+    auto* installed = identity.empty() ? nullptr : findInstalled(identity);
     summit::StoreOffer offer;
+    offer.item = item->identifier;
+    offer.store = item->store == summit::ExtensionStoreItem::Store::Firefox ? summit::kFirefoxStoreName : summit::kChromeStoreName;
     offer.name = name.empty() && installed ? installed->name : name;
     offer.installed = installed;
     offer.disabled = installed && !installed->entry.enabled;

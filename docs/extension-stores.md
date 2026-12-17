@@ -1,16 +1,37 @@
 # Install from the extension stores
 
 Window → Extensions has links to the Chrome Web Store and Firefox Add-ons,
-plus a field for an extension's store link. On an extension detail page,
-the page gets a card, centred at the top of the page, with the Summit icon
-and **Install Extension** (see
-[issue-fixes-2026-10-19.md](issue-fixes-2026-10-19.md); the toolbar button
-that did the same was removed for issue #63). These entry points download
-the package and open the existing native permission review. The extension
-starts only after the user chooses Install. Store pages' own
+plus a field for an extension's store link. On any page of an extension in
+either store (its detail page, and its reviews, versions and other pages,
+also when the store moves to it without loading a new page), Summit opens a
+dialog in the middle of the page: the Summit icon, "Add *name* to Summit?",
+**Cancel** and **Install Extension** (the default). Cancel, Escape or a click
+beside the dialog turn it into a small card at the top of the page, so the
+page can be read and the extension still installed from the card; the card's
+× closes it for that page. (Before 17 December 2026 only the card was shown,
+see [issue-fixes-2026-10-19.md](issue-fixes-2026-10-19.md); the toolbar
+button that did the same was removed for issue #63.) Install Extension
+downloads the package and opens the existing native permission review. The
+extension starts only after the user chooses Install there. Store pages' own
 browser-specific install buttons are not required. When the page's extension
-is installed, the card says Manage Extension instead and opens the
-Extensions window with it selected.
+is installed, there is no dialog: the card says Manage Extension and opens
+the Extensions window with it selected.
+
+On Firefox Add-ons the page names an add-on by its slug, and Mozilla's API
+gives its add-on ID (to know whether it is installed) and whether it is an
+extension at all. The dialog does not wait for that answer when the page's
+title says it is an extension ("… – Get this Extension for Firefox"), unless
+an installed extension has the same name; themes, dictionaries and pages
+whose title does not tell (other languages, an add-on's reviews) wait for the
+API. Private windows do not ask the API, so there the title decides.
+
+The dialog lives in the page's top layer (a modal `<dialog>` in a closed
+shadow root, `core/StoreOffer.cpp`), above everything the store shows, and is
+the same on air/OS, Linux and Android. Its buttons are links with the
+window's secret token (`summit-extension:install|manage|dismiss?token=…`);
+Cancel needs no browser round trip. Shown again with the same offer on the
+same page, it changes nothing; once cancelled, it stays a card on the same
+add-on's other pages in that document.
 
 The installer accepts only HTTPS detail-page URLs on the official store
 origins. Chrome packages come from Google's CRX update service; their CRX3

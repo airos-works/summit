@@ -182,11 +182,7 @@ bool ResolveFirefoxStoreItem(const ExtensionStoreItem& item, std::string& identi
         const auto addon = nlohmann::json::parse(metadata.text);
         identifier = addon.at("guid").get<std::string>();
         extension = addon.value("type", "") == "extension";
-        // A translated field: one string, or one per language.
-        const auto& names = addon.at("name");
-        if (names.is_string()) name = names.get<std::string>();
-        else if (names.is_object() && names.contains("en-US") && names["en-US"].is_string()) name = names["en-US"].get<std::string>();
-        else if (names.is_object() && !names.empty() && names.begin()->is_string()) name = names.begin()->get<std::string>();
+        name = FirefoxTranslatedText(addon.at("name"));
         return !identifier.empty();
     } catch (const std::exception& exception) {
         error = exception.what();

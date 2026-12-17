@@ -9953,12 +9953,22 @@ void BrowserWindow::UpdateStoreOffer(Tab& tab)
                     target.SendMessage(&resolved);
                 }).detach();
             }
-            known = identity.resolved && identity.extension;
+            // Until Mozilla's API answers (or where it is not asked: private
+            // windows), the page's title tells an extension from a theme, so
+            // that the dialog comes up with the page. Not when an installed
+            // extension has the same name: the API will tell whether it is it.
+            const auto installed = fShared->InstalledExtensions();
+            const bool installedName = std::any_of(installed.begin(), installed.end(),
+                [&](const auto& entry) { return !name.empty() && entry.second.name == name; });
+            if (identity.resolved && !identity.identifier.empty()) known = identity.extension;
+            else known = StoreTitleShowsExtension(tab.title) && (!installedName || identity.resolved);
             if (!identity.name.empty()) name = identity.name;
         }
         if (known) {
             const auto installed = fShared->InstalledExtensions();
-            offer = StoreOffer { name, false, false, fStoreOfferToken };
+            const bool firefox = item->store == ExtensionStoreItem::Store::Firefox;
+            offer = StoreOffer { name, false, false, fStoreOfferToken, item->identifier,
+                firefox ? kFirefoxStoreName : kChromeStoreName };
             if (auto found = installed.find(StoreItemIdentifier(*item)); found != installed.end()) {
                 offer->installed = true;
                 offer->disabled = !found->second.enabled;

@@ -1,4 +1,5 @@
 #pragma once
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,4 +14,8 @@ struct ExtensionStoreItem {
 };
 // Only extension detail pages on the two official HTTPS stores are accepted.
 std::optional<ExtensionStoreItem> ParseExtensionStoreURL(std::string_view);
+// The text of one of Mozilla's translated fields (a string, or one per
+// language with "_default" naming the add-on's own language).
+std::string FirefoxTranslatedText(const nlohmann::json& field);
+
 }

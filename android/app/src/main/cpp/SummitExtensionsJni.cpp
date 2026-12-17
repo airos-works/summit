@@ -413,13 +413,20 @@ SUMMIT_EXT_JNI(jstring, storeItemName)(JNIEnv* env, jclass, jstring title)
     return ToJava(env, summit::StoreItemNameFromTitle(ToString(env, title)));
 }
 
-// The script that shows the card ({"name", "installed", "disabled", "token"}) or, given "", removes it.
+// Whether a Firefox Add-ons page's title says it shows an extension (core/StoreOffer.h).
+SUMMIT_EXT_JNI(jboolean, storeTitleShowsExtension)(JNIEnv* env, jclass, jstring title)
+{
+    return summit::StoreTitleShowsExtension(ToString(env, title)) ? JNI_TRUE : JNI_FALSE;
+}
+
+// The script that shows the dialog or card ({"name", "installed", "disabled", "token", "item", "store"}) or, given "", removes it.
 SUMMIT_EXT_JNI(jstring, storeOfferScript)(JNIEnv* env, jclass, jstring offerJson)
 {
     json in = json::parse(ToString(env, offerJson), nullptr, false);
     if (!in.is_object())
         return ToJava(env, summit::StoreOfferScript(nullptr));
-    summit::StoreOffer offer { in.value("name", ""), in.value("installed", false), in.value("disabled", false), in.value("token", "") };
+    summit::StoreOffer offer { in.value("name", ""), in.value("installed", false), in.value("disabled", false), in.value("token", ""),
+        in.value("item", ""), in.value("store", "") };
     return ToJava(env, summit::StoreOfferScript(&offer));
 }
 
