@@ -131,6 +131,19 @@ minimise, KWin not at all), so on Wayland the change was checked only for
 not getting in the way; on X11 the minimise and restore were (pages
 hidden, drawn again at once on restore).
 
+**Limits on Linux.** Neither toolkit reports a covered window: GTK 4 has
+no visibility events, Qt's expose state follows mapping, and X11's
+`VisibilityNotify` (which would need the toplevel's X window and an event
+filter in each front end) says "unobscured" for every window under a
+compositing window manager, which is what desktops run. On Wayland only
+`xdg_toplevel`'s `suspended` state can say it, and only mutter of the
+compositors tried acts on covered windows, by withholding frames. Under
+KWin and an X11 window manager a fully covered window therefore keeps
+drawing; minimised windows do not, anywhere. Under KWin on Wayland the KDE
+front end is not told of a minimise (xdg-shell has no such state), but
+KWin stops asking for frames, so the page stops drawing (0 wake-ups above)
+while it stays visible to scripts.
+
 ## 18 December 2026 — DNS prefetch into the cache the page's requests read (#622)
 
 **What was wrong.** `<link rel=dns-prefetch>` looked a name up for port
