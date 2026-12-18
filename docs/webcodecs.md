@@ -196,3 +196,103 @@ HE-AAC encoding verified on the X399 (25 Oct, he112 build, FFmpeg 8 with
 FDK): a second of 48 kHz tone round-tripped as HE-AAC (26 chunks of 2048
 samples, RMS 0.333), HE-AAC v2 (27 chunks, 0.326) and HE-AAC in ADTS (26
 chunks, 0.333); the lower RMS is the encoder's priming delay.
+
+## Windows (#607)
+
+The Windows build has WebCodecs too (`ENABLE_WEB_CODECS` in
+`tools/windows/build-engine.sh`). Decoders use the FFmpeg 9.1 DLLs that media
+playback uses. Those DLLs contain no encoders, so the encoders come from
+Windows and from the static libraries already in the build:
+
+| Codec | Decode | Encode |
+| --- | --- | --- |
+| H.264 (`avc1…`, `avc3…`; `avc` and `annexb`) | FFmpeg; D3D11VA or NVDEC for 1280×720 and up | Media Foundation's H.264 encoder (synchronous, local MFTs: Microsoft's software encoder) |
+| HEVC Main and Main 10 (`hev1…`, `hvc1…`) | FFmpeg; hardware for 1280×720 and up | – |
+| VP8 (`vp8`) | FFmpeg | – |
+| VP9 profile 0 (`vp09.00…`) | FFmpeg; hardware for 1280×720 and up | – |
+| AV1 (`av01…`) | dav1d through FFmpeg; hardware for 1280×720 and up | libaom, main profile 8-bit (`av01.0.*.08`), real-time speed 10 |
+| Opus | libopus | libopus |
+| AAC LC, HE-AAC, HE-AAC v2 | FFmpeg | – |
+| MP3 | FFmpeg's fixed-point decoder (`mp3`) | – |
+| FLAC, Vorbis | FFmpeg | – |
+| PCM, A-law, μ-law | in the engine | in the engine |
+
+`isConfigSupported()` reports exactly these. HEVC, VP8 and VP9 encoding are
+not offered, because no encoder for them is in the build. Windows' own HEVC
+and VP9 MFTs depend on the hardware and on Store extensions, so they are not
+used. `hardwareAcceleration: "prefer-software"` keeps decoding in software.
+For pictures smaller than 1280×720, software is used anyway, because
+opening a device costs more than decoding them. Hardware pictures come as
+NV12 without a copy, and software ones as I420. Other software formats,
+such as 10-bit, are converted to I420.
+
+The code is in `engine/windows/platform/WebCodecsVideoWin.cpp`:
+- The decoder is the `SummitMedia::Decoder` that media playback uses.
+- The H.264 encoder takes NV12 input with constant bit rate. With `avc`, its
+  first output carries an avcC description.
+- The AV1 encoder uses libaom's real-time mode: row multithreading, tile
+  columns at 640 and 1280 pixels wide, and key frames only when asked for.
+
+Audio is `WebCodecsAudioHaiku.cpp`, with the FFmpeg entry points loaded from
+the DLLs.
+
+Frames drawn on a canvas were black on Windows: canvas 2D draws in the GPU
+process, and drawing a `VideoFrame` there worked only on Cocoa. Summit now
+draws the frame's image instead (`RemoteGraphicsContextProxy::drawVideoFrame`,
+and `DisplayListRecorderImpl` for recorded lists).
+
+Verified on 0.1.9402.1 (18 December) on the Windows 11 guest (8 vCPUs, P4)
+and the Windows 10 guest (4 vCPUs, no GPU):
+- **`tests/fixtures/webcodecs.html` round trip.** H.264 `avc`, H.264
+  `annexb` and AV1 each encoded six canvas frames (one key frame) and decoded
+  them with the chunks' timestamps. All six colours came back within 5 of the
+  source on both guests.
+- **Opus.** 48 and 44.1 kHz went through as 50 packets, RMS 0.352.
+- **PCM, A-law and μ-law.** RMS 0.353–0.355.
+- **`tests/fixtures/webcodecs-audio-files.html`.** Every file decoded with
+  the same sample counts and levels as on the X399: AAC ADTS and raw
+  (13,312 frames, RMS 0.059), MP3 (13,824 frames, 0.055), FLAC (12,000
+  frames, `s16`, 0.062) and Vorbis (12,864 frames, 0.061).
+
+`tests/fixtures/webcodecs-decode.html` decodes ffmpeg-made streams. The page
+lists the commands. On both guests, every stream gave all its pictures. The
+middle pixel of the SMPTE bars came back as 0/188/6, and 0/191/6 for Main 10
+(75% green is about 0/191/0). VP8 gave 13/221/6, because VP8 carries no
+colour space and is shown as BT.601. Pictures per second:
+
+| Stream | Windows 11, software | Windows 11, hardware | Windows 10, software |
+| --- | ---: | ---: | ---: |
+| H.264 720p | 381 | 219 (NV12) | 317 |
+| HEVC 720p | 923 | 558 (NV12) | 619 |
+| HEVC Main 10 1080p | 113 | 109 (I420) | 123 |
+| VP8 720p | 1,935 | – | 1,446 |
+| VP9 720p | 1,967 | 433 (NV12) | 1,429 |
+| AV1 720p | 1,143 | 945 | 795 |
+| H.264 4K | 80 | 104 (NV12) | 95 |
+
+On Windows 11 the P4 decoded H.264, HEVC and VP9 (NV12 out). Main 10 and AV1
+fell back to software. On these small streams, the device round trip makes
+hardware slower than software, except at 4K. Windows 10 has no GPU, so its
+`prefer-hardware` runs were software too.
+
+`tests/fixtures/webcodecs-encode-bench.html` encodes 90 canvas frames as fast
+as it can (4 Mbit/s requested, key frames asked for at frames 0 and 60):
+
+| Configuration | Windows 11 (fps, kbit/s) | Windows 10 (fps, kbit/s) |
+| --- | --- | --- |
+| H.264 High 720p | 206, 2,514 | 77, 3,532 |
+| H.264 High 1080p | 99, 3,248 | 68, 4,056 |
+| H.264 Baseline 720p, `realtime` | 222, 3,251 | 93, 3,801 |
+| AV1 720p, `realtime` | 38, 3,507 | 26, 3,507 |
+| AV1 360p, `realtime` | 69, 2,918 | 71, 2,918 |
+
+Media Foundation's encoder adds a key frame of its own: three key frames for
+two requested.
+
+Memory and release: the 4K H.264 stream was decoded in software 30 more times
+in one page.
+- Windows 11, 80–114 fps: the web process stayed at 407–432 MiB private
+  while decoding, with no growth from repeat to repeat. It fell to 160 MiB
+  when the page finished and to 149 MiB 15 s later.
+- Windows 10, 87–123 fps: 486 MiB while decoding, then 128 and 114 MiB.
+- The GPU and network processes did not change on either guest.

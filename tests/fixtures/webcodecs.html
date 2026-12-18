@@ -16,6 +16,7 @@ const codecs = [
     { name: 'VP9', codec: 'vp09.00.10.08' },
     { name: 'H.264 (avc)', codec: 'avc1.42001f', avc: { format: 'avc' } },
     { name: 'H.264 (annexb)', codec: 'avc1.42001f', avc: { format: 'annexb' } },
+    { name: 'AV1', codec: 'av01.0.04M.08' },
 ];
 const log = text => { document.getElementById('log').textContent += text + '\n'; };
 const close = (a, b) => a.every((value, i) => Math.abs(value - b[i]) < 40);

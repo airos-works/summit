@@ -55,6 +55,28 @@ if (ENABLE_MEDIA_SOURCE)
     list(APPEND WebCore_LIBRARIES "${SUMMIT_DEPS}/lib/opus.lib")
 endif ()
 
+# Video frames in memory: air/OS's VideoFrameHaiku (I420, NV12 and RGB,
+# converted with libyuv, drawn with Skia). The MediaStream build adds it too.
+if (ENABLE_VIDEO AND NOT ENABLE_MEDIA_STREAM)
+    list(APPEND WebCore_SOURCES platform/graphics/haiku/VideoFrameHaiku.cpp)
+endif ()
+
+# WebCodecs (#607): video over the media player's FFmpeg decoders, Windows'
+# H.264 encoder transform and libaom's AV1 encoder (built for AVIF), audio
+# as on air/OS (FFmpeg's decoders, libopus, PCM).
+if (ENABLE_WEB_CODECS)
+    list(APPEND WebCore_SOURCES
+        platform/audio/haiku/WebCodecsAudioHaiku.cpp
+        "${SUMMIT_WINDOWS_PORT}/WebCodecsVideoWin.cpp"
+    )
+    list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES "${WEBCORE_DIR}/platform/audio/haiku")
+    set_source_files_properties(platform/audio/haiku/WebCodecsAudioHaiku.cpp PROPERTIES
+        INCLUDE_DIRECTORIES "${SUMMIT_DEPS}/include/opus"
+        SKIP_PRECOMPILE_HEADERS ON)
+    set_source_files_properties("${SUMMIT_WINDOWS_PORT}/WebCodecsVideoWin.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    list(APPEND WebCore_LIBRARIES mfplat mfuuid ole32 "${SUMMIT_DEPS}/lib/opus.lib" "${SUMMIT_DEPS}/lib/aom.lib")
+endif ()
+
 if (ENABLE_WEB_AUDIO)
     set(wav "${WEBCORE_DIR}/platform/audio/resources/Composite.wav")
     set(hrtf "${WebCore_DERIVED_SOURCES_DIR}/HaikuHRTFComposite.h")

@@ -68,6 +68,8 @@ public:
     int open(const AVCodecParameters&, AVRational timeBase, VideoDevice* = nullptr);
     int send(const AVPacket* packet) { return avcodec_send_packet(m_codec, packet); }
     int receive();
+    // After draining (a null packet), before decoding more.
+    void flushBuffers() { avcodec_flush_buffers(m_codec); }
     AVFrame& frame() { return *m_frame; }
     const char* backend() const;
     const char* codecName() const { return m_codec->codec->name; }

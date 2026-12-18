@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebCodecs encode bench</title>
+<!-- VideoEncoder speed (#607): each configuration that isConfigSupported()
+     accepts encodes 90 pre-drawn canvas frames as fast as it can, at
+     4 Mbit/s with key frames asked for at frames 0 and 60. The result (#result)
+     gives the chunks, key frames, frames per second and the bit rate. -->
+<canvas id="c" width="1280" height="720"></canvas>
+<pre id="result"></pre>
+<script>
+const configs = [
+    { name: 'H.264 720p', codec: 'avc1.64001f', width: 1280, height: 720 },
+    { name: 'H.264 1080p', codec: 'avc1.640028', width: 1920, height: 1080 },
+    { name: 'H.264 baseline 720p realtime', codec: 'avc1.42001f', width: 1280, height: 720, latencyMode: 'realtime' },
+    { name: 'AV1 720p realtime', codec: 'av01.0.05M.08', width: 1280, height: 720, latencyMode: 'realtime' },
+    { name: 'AV1 360p realtime', codec: 'av01.0.04M.08', width: 640, height: 360, latencyMode: 'realtime' },
+    { name: 'HEVC 720p', codec: 'hvc1.1.6.L93.B0', width: 1280, height: 720 },
+    { name: 'VP8 720p', codec: 'vp8', width: 1280, height: 720 },
+    { name: 'VP9 720p', codec: 'vp09.00.31.08', width: 1280, height: 720 },
+];
+(async () => {
+    const out = [];
+    const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+    for (const c of configs) {
+        const config = { codec: c.codec, width: c.width, height: c.height, bitrate: 4_000_000, framerate: 30, latencyMode: c.latencyMode || 'quality' };
+        const support = await VideoEncoder.isConfigSupported(config);
+        if (!support.supported) { out.push({ name: c.name, supported: false }); continue; }
+        canvas.width = c.width; canvas.height = c.height;
+        // Pre-made frames: a moving gradient, 90 pictures (3 s at 30 fps).
+        const frames = [];
+        for (let i = 0; i < 90; ++i) {
+            const g = ctx.createLinearGradient(i * 8, 0, c.width, c.height);
+            g.addColorStop(0, `hsl(${i * 4}, 80%, 50%)`); g.addColorStop(1, `hsl(${i * 4 + 180}, 80%, 50%)`);
+            ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
+            ctx.fillStyle = '#fff'; ctx.font = '120px sans-serif'; ctx.fillText(String(i), 100 + i * 5, 300);
+            frames.push(new VideoFrame(canvas, { timestamp: i * 33333, duration: 33333 }));
+        }
+        let chunks = 0, bytes = 0, keys = 0, errors = [];
+        const encoder = new VideoEncoder({ output: chunk => { chunks++; bytes += chunk.byteLength; if (chunk.type === 'key') keys++; }, error: e => errors.push(e.message) });
+        encoder.configure(config);
+        const start = performance.now();
+        frames.forEach((f, i) => encoder.encode(f, { keyFrame: i % 60 === 0 }));
+        try { await encoder.flush(); } catch (e) { errors.push(e.message); }
+        const ms = performance.now() - start;
+        encoder.close(); frames.forEach(f => f.close());
+        out.push({ name: c.name, supported: true, chunks, keys, fps: Math.round(90 * 1000 / ms), kbps: Math.round(bytes * 8 / 3 / 1000), errors: errors.length ? errors.join('; ') : undefined });
+    }
+    document.getElementById('result').textContent = JSON.stringify(out);
+})();
+</script>
