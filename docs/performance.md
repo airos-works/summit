@@ -169,6 +169,114 @@ scheduler's worker multi handles. The same wait between those workers is
 older than this change: the A build showed it as about 1.1 s more for the
 page's last image in 4 of 10 DNS over HTTPS loads.
 
+## 19 December 2026 — Free memory the allocators keep after the tabs close (#620)
+
+The section below left the network process 27 MiB above its start with
+every tab closed, nearly all of it free memory its two allocators kept.
+This round measured where that memory sits and what can give it back, on
+the network process and on the browser. air/OS VM, the same 14 sites,
+12 closed, then all; resident MiB, network process / browser, "released"
+after the `release-free-memory` action. One run each; between runs of one
+build the network process varied by up to 4 MiB at the same point.
+
+| build | start, released | 14 open | 3 min, released | all closed, released |
+| --- | --- | --- | --- | --- |
+| 18 December (landed) | 17.9 / 39.2 | 82.0 / 82.9 | 52.8 / 51.2 | 45.5 / 49.2 |
+| malloc of the whole process on mimalloc (not landed) | 18.7 / 49.4 | 78.1 / 96.8 | 49.8 / 63.1 | 45.0 / 55.0 |
+| SQLite on mimalloc, favicons | 17.9 / 39.5 | 79.5 / 82.6 | 52.8 / 52.1 | 45.1 / 47.7 |
+| and free blocks given back (landed) | 18.0 / 39.5 | 88.4 / 83.0 | 50.9 / 54.5 | 44.2 / 48.1 |
+
+**The network process.** A new report (engine report, topic `network`,
+`mimalloc`) walks mimalloc's pages: what is in use against what the pages
+hold, by block size and by how full each page is. With all tabs closed and
+released (landed build):
+
+| | pages hold | in use |
+| --- | --- | --- |
+| blocks up to 1 KiB | 11.3 | 3.5 |
+| blocks up to 16 KiB | 4.4 | 0.5 |
+| blocks up to 512 KiB | 6.6 | 0.9 |
+| larger blocks | 0.8 | 0.8 |
+| all pages | 23.2 | 5.7 |
+| of which pages under 10 % used (219 pages) | 11.2 | 0.4 |
+
+So the engine's heap has given back every page left empty, but most pages
+keep a block or two in use: about 17 MiB is free memory inside pages that
+cannot go back whole. libroot's malloc holds 9.1 MiB more (2.3 at the
+start), its page caches as in the section below.
+
+- SQLite now allocates from the engine's allocator in the network process
+  (`SQLiteDatabase::useFastMalloc`, `sqlite3_config(SQLITE_CONFIG_MALLOC)`
+  before any database opens; `SUMMIT_NETWORK_SYSTEM_MALLOC=1` keeps
+  SQLite's own). libroot's heaps after all closed went from 14.0-16.2 MiB
+  to 9.1; mimalloc's grew by about as much, so the total moved within the
+  spread of the runs.
+- On a release, each thread now also gives back the OS pages inside its
+  free blocks of 8 KiB and more (all but the first page of each block,
+  which holds the free list's link; theap.c, `_mi_summit_discard_free_blocks`,
+  `SUMMIT_MALLOC_KEEP_FREE_BLOCKS=1` keeps them). mimalloc's area was 0.7
+  MiB above what its pages hold after all closed against 2.8 without it,
+  and 0.5 against 4.7 at 3 min: about 2 MiB given back, a third of the free
+  memory in such blocks (the rest is probably in pages of threads that
+  had ended or that the release does not reach). A test of 4 threads freeing each
+  other's blocks, with mimalloc's own consistency checks on, passed.
+- The same happens on a curl worker when it closes its idle connections
+  (section below), as that ends with the thread's release.
+- Tried and dropped: every malloc of the process on mimalloc (the
+  executable defining `malloc`, `free` and the rest). Haiku's runtime
+  loader does not look in the executable for a library linked
+  symbolically (libWebKit, Mesa's libGL and libEGL), so such a library
+  freed with libroot what the executable had allocated with mimalloc, and
+  the browser crashed at start (`realpath` in the download registry). With
+  libWebKit's symbol binding off it ran, but it gave the network process
+  nothing (45.0 against 45.5 all closed) and cost the browser 10 MiB from
+  the start: mimalloc keeps pages per thread, and the browser has many.
+- Tried and dropped: taking the free blocks of nearly empty small pages
+  out of their free lists so their OS pages could go back. mimalloc 3
+  counts a page's free space from its block counts (a page with room is
+  offered to other threads and reused), so the blocks cannot simply leave
+  the list; a stress test failed.
+
+**Revisits.** The same six sites, each opened, closed and opened again
+150 s later (after the idle close and its release), the landed build
+against the same build with SQLite and the free blocks as before
+(`SUMMIT_NETWORK_SYSTEM_MALLOC=1 SUMMIT_MALLOC_KEEP_FREE_BLOCKS=1`), in
+the order new, old, old, new: sums of the second loads' medians 10842 and
+11011 ms new against 11435 and 10974 old (time to the response 1418 and
+1416 against 1707 and 1503).
+
+**The browser.** Profiled the same way (libroot's malloc through a
+preloaded sampler): libroot's heaps were 15.3 MiB at the start for 7.2 in
+use and 21 after all closed for 8.4, the engine's 9.8 and 11.6, and the
+browser's views of the two tabs that stayed open 7 MiB at 3 min. In use
+after all closed and fixed: the Safe Browsing lists (2.3 MiB parsed) and
+the content blocker's indexes. The growth is free memory libroot keeps,
+from what the browser allocates and frees: 874 MB over a run, mostly Safe
+Browsing's list updates, the content blocker's lists and JSON, and the
+Translation Kit: every
+favicon was decoded by asking each translator whether it reads the data,
+and the RAW translator allocates about 1 MiB each time it is asked. Favicons
+in PNG, GIF, JPEG, WebP and BMP now go straight to the translator for their
+format (`FaviconCache.cpp`): no RAW identify calls left in a profile of
+the same run (20 before). The browser ended at 47.7-48.1 MiB against 49.2,
+inside the spread.
+
+**What stays.** With every tab closed the network process holds about
+26 MiB more than at its start: 3-4 MiB in use (the CA store libcurl
+parses, OpenSSL's state, the Certificate Transparency log list, the
+cloaked-tracker hashes; above), about 17 MiB of free memory in mimalloc
+pages that also hold blocks in use, and 7 MiB in libroot's page caches.
+The browser holds 9-10 MiB more: 5-7 MiB in libroot's caches, 2 in the
+engine's heap and 2 in the views of the blank tab that stays open. Neither is in use;
+neither allocator can give it back while a block of the same page lives.
+
+**Not done.** Separating the network process's long-lived small objects
+(TLS sessions, DNS answers, the caches) from its per-connection ones, so
+pages empty when connections close; giving the release to the threads it
+does not reach yet; libroot's page caches (air/OS can build libroot with
+mimalloc, `HAIKU_LIBROOT_MALLOC`). The Linux change of 987a078f has not
+been on a `latest-linux` build yet.
+
 ## 18 December 2026 — What the network process kept after the tabs closed (#620)
 
 **What it was.** A sampling heap profile of the air/OS network process
@@ -301,8 +409,8 @@ The browser process was not profiled in this round: 39 MiB at the start,
 without these changes.
 
 Not done: SQLite on the engine's allocator in the network process (as curl
-and OpenSSL since 17 December), which would let the release give its
-freed memory back; libroot's allocator returning freed memory is air/OS's
+and OpenSSL since 17 December; done on 19 December, section above);
+libroot's allocator returning freed memory is air/OS's
 own (libroot can be built with mimalloc, `HAIKU_LIBROOT_MALLOC`). The
 Linux change has been compiled for WPE but not yet measured: the next
 `latest-linux` packages have it.
