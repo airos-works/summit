@@ -28085,10 +28085,10 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index 16a88804a1baa39ccdd9fc2870b6e2524d941298..5791717f1328ac59ea5fb78e22114da53895643f 100644
+index 16a88804a1baa39ccdd9fc2870b6e2524d941298..a03ddb27c4a9c9c2c0febee4f6c93762cf58651b 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
-@@ -1,52 +1,457 @@
+@@ -1,52 +1,462 @@
 +include(platform/Haiku.cmake)
  include(platform/ImageDecoders.cmake)
  include(platform/OpenSSL.cmake)
@@ -28418,10 +28418,15 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..5791717f1328ac59ea5fb78e22114da5
 +    list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES
 +        "${WEBCORE_DIR}/platform/mediastream/haiku"
 +    )
-+    # WebProcess frees the devices in use before it exits.
++    # WebProcess frees the devices in use before it exits. Captures run in
++    # the browser, which hands web processes the pictures and samples (#525).
 +    list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
++        platform/audio/haiku/HaikuAudioData.h
++        platform/graphics/haiku/VideoFrameHaiku.h
 +        platform/mediastream/haiku/HaikuCaptureNode.h
++        platform/mediastream/haiku/HaikuRemoteCapture.h
 +        platform/mediastream/haiku/HaikuSystemAudioCapture.h
++        platform/mediastream/haiku/HaikuVoiceProcessing.h
 +        platform/mediastream/haiku/HaikuWindowCapture.h
 +    )
 +
@@ -28552,7 +28557,7 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..5791717f1328ac59ea5fb78e22114da5
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -61,6 +466,247 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -61,6 +471,247 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -112223,10 +112228,10 @@ index 0000000000000000000000000000000000000000..b59f56027057be21b0b3eeaeb5f9ec3b
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuCaptureNode.cpp b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureNode.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f60d732697de465fa98a736caa8930b3b48b4f4
+index 0000000000000000000000000000000000000000..69883f98910a47ec29f754e968cf2bf5e8621648
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureNode.cpp
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,563 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -112249,12 +112254,16 @@ index 0000000000000000000000000000000000000000..5f60d732697de465fa98a736caa8930b
 +
 +#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 +
++#include <Application.h>
 +#include <Buffer.h>
 +#include <BufferConsumer.h>
++#include <Looper.h>
 +#include <MediaEventLooper.h>
 +#include <MediaRoster.h>
 +#include <OS.h>
 +#include <TimeSource.h>
++#include <atomic>
++#include <mutex>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
@@ -112467,18 +112476,71 @@ index 0000000000000000000000000000000000000000..5f60d732697de465fa98a736caa8930b
 +// counted, and one whose count reaches zero is deleted on the roster's
 +// thread while another thread may just have been handed it (see connect()).
 +// With a reference that never goes, the count of this one never reaches
-+// zero; the capture consumers use no other time source.
++// zero; the capture consumers use no other time source. It goes only as
++// the process exits (disconnectAllBeforeExit()).
++static bool keptSystemTimeSource;
++static std::atomic<BTimeSource*> keptTimeSource;
 +static void keepSystemTimeSource(BMediaRoster& roster)
 +{
-+    static bool kept = false;
-+    if (kept)
++    if (keptSystemTimeSource)
 +        return;
 +    media_node clock;
 +    if (roster.GetSystemTimeSource(&clock) != B_OK)
 +        return;
-+    if (roster.MakeTimeSourceFor(clock))
-+        kept = true;
++    if (auto* timeSource = roster.MakeTimeSourceFor(clock)) {
++        keptTimeSource = timeSource;
++        keptSystemTimeSource = true;
++    }
 +    roster.ReleaseNode(clock);
++}
++
++// A program's BApplication quits the loopers registered with it, in order,
++// as it is deleted, the Media Kit's roster among them, and the roster gives
++// back no buffer after that: a consumer still connected crashed in its
++// control thread returning one (the browser quitting during a call, 18
++// December 2026, summit#525). This looper, registered ahead of the roster,
++// lets go of the devices first.
++class HaikuCaptureQuitLooper final : public BLooper {
++public:
++    HaikuCaptureQuitLooper()
++        : BLooper("Summit capture quit")
++    {
++    }
++
++    void Quit() final
++    {
++        HaikuCaptureConnection::disconnectAllBeforeExit();
++        BLooper::Quit();
++    }
++};
++
++static void disconnectBeforeTheRosterQuits(BMediaRoster& roster)
++{
++    static std::once_flag once;
++    std::call_once(once, [&] {
++        if (!be_app)
++            return;
++        auto* looper = new HaikuCaptureQuitLooper;
++        if (be_app->RegisterLooper(looper) != B_OK) {
++            looper->Lock();
++            looper->Quit();
++            return;
++        }
++        // The roster registered itself when it was made: behind this one now.
++        if (be_app->UnregisterLooper(&roster) == B_OK)
++            be_app->RegisterLooper(&roster);
++    });
++}
++
++static void releaseConsumer(HaikuCaptureConsumer* consumer)
++{
++    if (!consumer)
++        return;
++    // Registered nodes go through the roster, as CodyCam does it.
++    if (BMediaRoster* roster = BMediaRoster::CurrentRoster())
++        roster->ReleaseNode(consumer->Node());
++    else
++        consumer->Release();
 +}
 +
 +// Outputs still connected to a consumer whose program has ended (it crashed,
@@ -112641,6 +112703,7 @@ index 0000000000000000000000000000000000000000..5f60d732697de465fa98a736caa8930b
 +    // camera's producer nor a sound card's node waits for the start time
 +    // it is given.
 +    keepSystemTimeSource(*roster);
++    disconnectBeforeTheRosterQuits(*roster);
 +    bigtime_t start = system_time() + 20000;
 +    roster->StartNode(consumer->Node(), start);
 +    // A sound card's input is usually running already (it plays too); a
@@ -112681,7 +112744,7 @@ index 0000000000000000000000000000000000000000..5f60d732697de465fa98a736caa8930b
 +{
 +    {
 +        Locker locker { liveConnectionsLock };
-+        if (liveConnections().isEmpty())
++        if (liveConnections().isEmpty() && !keptTimeSource)
 +            return;
 +    }
 +    // On a thread of its own: the media services may not answer, and the
@@ -112690,11 +112753,24 @@ index 0000000000000000000000000000000000000000..5f60d732697de465fa98a736caa8930b
 +    if (done < B_OK)
 +        return;
 +    thread_id thread = spawn_thread([](void* data) -> status_t {
++        Vector<HaikuCaptureConsumer*> consumers;
 +        {
 +            Locker locker { liveConnectionsLock };
-+            for (auto* connection : copyToVector(liveConnections()))
++            for (auto* connection : copyToVector(liveConnections())) {
 +                connection->disconnectLocked();
++                consumers.append(std::exchange(connection->m_consumer, nullptr));
++            }
 +        }
++        // A process that exits normally (the browser, summit#525) has its
++        // roster deleted by the Media Kit, which releases every time source
++        // proxy still in use while it walks their map, and a proxy's
++        // deletion takes it out of that map: the browser crashed as it quit
++        // after capturing (18 December 2026). The consumers hold the system
++        // clock's proxy, and so does keepSystemTimeSource().
++        for (auto* consumer : consumers)
++            releaseConsumer(consumer);
++        if (auto* timeSource = keptTimeSource.exchange(nullptr))
++            timeSource->Release();
 +        release_sem(static_cast<sem_id>(reinterpret_cast<intptr_t>(data)));
 +        return B_OK;
 +    }, "Summit capture disconnect", B_NORMAL_PRIORITY, reinterpret_cast<void*>(static_cast<intptr_t>(done)));
@@ -112707,17 +112783,13 @@ index 0000000000000000000000000000000000000000..5f60d732697de465fa98a736caa8930b
 +{
 +    if (m_consumer)
 +        m_consumer->setHandler(nullptr);
++    HaikuCaptureConsumer* consumer;
 +    {
 +        Locker locker { liveConnectionsLock };
 +        disconnectLocked();
++        consumer = std::exchange(m_consumer, nullptr);
 +    }
-+    // Registered nodes go through the roster, as CodyCam does it.
-+    if (m_consumer) {
-+        if (BMediaRoster* roster = BMediaRoster::CurrentRoster())
-+            roster->ReleaseNode(m_consumer->Node());
-+        else
-+            m_consumer->Release();
-+    }
++    releaseConsumer(consumer);
 +}
 +
 +} // namespace WebCore
@@ -112725,10 +112797,10 @@ index 0000000000000000000000000000000000000000..5f60d732697de465fa98a736caa8930b
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuCaptureNode.h b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureNode.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..baf606eb8a43e053820e4a472dc51c40fcf8a325
+index 0000000000000000000000000000000000000000..07cc63df2263baddce1f6f78d661a651553ec9e3
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureNode.h
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,101 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -112806,10 +112878,11 @@ index 0000000000000000000000000000000000000000..baf606eb8a43e053820e4a472dc51c40
 +
 +    const media_format& format() const { return m_format; }
 +
-+    // For a process about to end at once (_exit): disconnects every
-+    // connection still up, waiting half a second at most. The media services
-+    // do not break a dead program's connections, and a sound card's input
-+    // would stay in use for every program until they restart.
++    // For a process about to end: disconnects every connection still up
++    // and lets go of the time sources the capture held, waiting half a
++    // second at most. The media services do not break a dead program's
++    // connections, and a sound card's input would stay in use for every
++    // program until they restart.
 +    WEBCORE_EXPORT static void disconnectAllBeforeExit();
 +
 +private:
@@ -112831,10 +112904,10 @@ index 0000000000000000000000000000000000000000..baf606eb8a43e053820e4a472dc51c40
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuCaptureSources.cpp b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureSources.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d7a1de8341708f25caa205dbe8b9f037eb71673
+index 0000000000000000000000000000000000000000..a4843cee9a80bf087556b90080830fc94fd1feeb
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureSources.cpp
-@@ -0,0 +1,2076 @@
+@@ -0,0 +1,2131 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -112859,6 +112932,7 @@ index 0000000000000000000000000000000000000000..1d7a1de8341708f25caa205dbe8b9f03
 +
 +#include "HaikuAudioData.h"
 +#include "HaikuCaptureNode.h"
++#include "HaikuRemoteCapture.h"
 +#include "HaikuSystemAudioCapture.h"
 +#include "HaikuWindowCapture.h"
 +#include "HaikuVoiceProcessing.h"
@@ -113024,8 +113098,26 @@ index 0000000000000000000000000000000000000000..1d7a1de8341708f25caa205dbe8b9f03
 +    }
 +}
 +
++// Set in a web process whose captures run in the browser (#525).
++static HaikuRemoteCaptureFunction s_remoteCapture;
++
++void setHaikuRemoteCapture(HaikuRemoteCaptureFunction function)
++{
++    s_remoteCapture = function;
++}
++
++bool hasHaikuRemoteCapture()
++{
++    return !!s_remoteCapture;
++}
++
 +void HaikuCaptureDeviceManager::refresh()
 +{
++    if (s_remoteCapture) {
++        // The browser lists the devices and records them (#525).
++        m_computed = true;
++        return;
++    }
 +    MediaDeviceWatcherHaiku::start();
 +    Vector<CaptureDevice> devices;
 +    auto type = m_type == CaptureDevice::DeviceType::Camera ? B_MEDIA_RAW_VIDEO : B_MEDIA_RAW_AUDIO;
@@ -113067,6 +113159,8 @@ index 0000000000000000000000000000000000000000..1d7a1de8341708f25caa205dbe8b9f03
 +void HaikuDisplayCaptureDeviceManager::refresh()
 +{
 +    m_devices.clear();
++    if (s_remoteCapture)
++        return;
 +    BScreen screen(B_MAIN_SCREEN_ID);
 +    unsigned index = 0;
 +    while (screen.IsValid()) {
@@ -113128,6 +113222,8 @@ index 0000000000000000000000000000000000000000..1d7a1de8341708f25caa205dbe8b9f03
 +
 +CaptureSourceOrError HaikuAudioCaptureFactory::createAudioCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
 +{
++    if (s_remoteCapture)
++        return s_remoteCapture(device, WTF::move(hashSalts), constraints, pageIdentifier, false);
 +    if (device.type() == CaptureDevice::DeviceType::SystemAudio)
 +        return HaikuSystemAudioCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier);
 +    return HaikuAudioCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier);
@@ -113141,6 +113237,8 @@ index 0000000000000000000000000000000000000000..1d7a1de8341708f25caa205dbe8b9f03
 +
 +CaptureSourceOrError HaikuVideoCaptureFactory::createVideoCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
 +{
++    if (s_remoteCapture)
++        return s_remoteCapture(device, WTF::move(hashSalts), constraints, pageIdentifier, false);
 +    return HaikuVideoCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier);
 +}
 +
@@ -113152,7 +113250,30 @@ index 0000000000000000000000000000000000000000..1d7a1de8341708f25caa205dbe8b9f03
 +
 +CaptureSourceOrError HaikuDisplayCaptureFactory::createDisplayCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
 +{
++    if (s_remoteCapture)
++        return s_remoteCapture(device, WTF::move(hashSalts), constraints, pageIdentifier, false);
 +    return HaikuDisplayCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier);
++}
++
++static CaptureSourceOrError createLocalWindowContentSource(const CaptureDevice&, MediaDeviceHashSalts&&, const MediaConstraints*, std::optional<PageIdentifier>);
++
++CaptureSourceOrError createHaikuCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier, bool windowContentOnly)
++{
++    switch (device.type()) {
++    case CaptureDevice::DeviceType::Microphone:
++        return HaikuAudioCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier);
++    case CaptureDevice::DeviceType::SystemAudio:
++        return HaikuSystemAudioCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier);
++    case CaptureDevice::DeviceType::Camera:
++        return HaikuVideoCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier);
++    case CaptureDevice::DeviceType::Screen:
++    case CaptureDevice::DeviceType::Window:
++        if (windowContentOnly)
++            return createLocalWindowContentSource(device, WTF::move(hashSalts), constraints, pageIdentifier);
++        return HaikuDisplayCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier);
++    default:
++        return CaptureSourceOrError(CaptureSourceError { "Unknown capture device"_s, MediaAccessDenialReason::PermissionDenied });
++    }
 +}
 +
 +// Devices shared by the sources that capture from them.
@@ -113840,6 +113961,13 @@ index 0000000000000000000000000000000000000000..1d7a1de8341708f25caa205dbe8b9f03
 +// Screen.
 +
 +CaptureSourceOrError createHaikuWindowContentCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
++{
++    if (s_remoteCapture)
++        return s_remoteCapture(device, WTF::move(hashSalts), constraints, pageIdentifier, true);
++    return createLocalWindowContentSource(device, WTF::move(hashSalts), constraints, pageIdentifier);
++}
++
++static CaptureSourceOrError createLocalWindowContentSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
 +{
 +    if (device.type() != CaptureDevice::DeviceType::Window || !device.persistentId().startsWith("haiku-window:"_s) || !canCaptureHaikuWindowContent())
 +        return CaptureSourceOrError(CaptureSourceError { "The selected window cannot be recorded separately"_s, MediaAccessDenialReason::PermissionDenied });
@@ -115277,6 +115405,60 @@ index 0000000000000000000000000000000000000000..cb2e510b9c50a78bd7ae8a667f062b94
 +} // namespace WebCore
 +
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
+diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuRemoteCapture.h b/Source/WebCore/platform/mediastream/haiku/HaikuRemoteCapture.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..827c4c6190ba94397e4363b633ee71ef1ed107cd
+--- /dev/null
++++ b/Source/WebCore/platform/mediastream/haiku/HaikuRemoteCapture.h
+@@ -0,0 +1,48 @@
++/*
++ * Copyright (C) 2026 Summit contributors.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ */
++
++#pragma once
++
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++
++#include <WebCore/RealtimeMediaSourceFactory.h>
++
++namespace WebCore {
++
++// Capture in the browser (Summit #525). Web processes run as an account of
++// their own (#522); the browser (the UI process) records cameras,
++// microphones, the screen and the computer's sound for them and hands them
++// the pictures and samples (WebKit's UserMediaCaptureProxyHaiku and
++// RemoteCaptureHaiku).
++
++// In the browser: a source of the Haiku port for `device`, whichever
++// factories the center has (mock devices stay in the web process of the
++// page under test). `windowContentOnly`: a window without what covers it
++// (the extension desktopCapture grant, createHaikuWindowContentCaptureSource).
++CaptureSourceOrError createHaikuCaptureSource(const CaptureDevice&, MediaDeviceHashSalts&&, const MediaConstraints*, std::optional<PageIdentifier>, bool windowContentOnly);
++
++// In a web process: where its captures come from. Once set, the port's
++// factories hand out these sources and list no devices of their own, so
++// the process never opens a camera, a microphone or the screen. Set once,
++// before the first page.
++using HaikuRemoteCaptureFunction = CaptureSourceOrError (*)(const CaptureDevice&, MediaDeviceHashSalts&&, const MediaConstraints*, std::optional<PageIdentifier>, bool windowContentOnly);
++void setHaikuRemoteCapture(HaikuRemoteCaptureFunction);
++bool hasHaikuRemoteCapture();
++
++} // namespace WebCore
++
++#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuSystemAudioCapture.h b/Source/WebCore/platform/mediastream/haiku/HaikuSystemAudioCapture.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..8976192572e705b7c0ee640ace92fd34b7ba778a
@@ -115319,10 +115501,10 @@ index 0000000000000000000000000000000000000000..8976192572e705b7c0ee640ace92fd34
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.cpp b/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7070b788ec8939c4e2e53495a86342d25fe7176b
+index 0000000000000000000000000000000000000000..7ce5cd3fae7ecdb423308f06a18fc3ef4de23f88
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.cpp
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,349 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -115421,6 +115603,20 @@ index 0000000000000000000000000000000000000000..7070b788ec8939c4e2e53495a86342d2
 +// When a microphone was last processed (MonotonicTime seconds).
 +static std::atomic<double> lastCapture { 0 };
 +
++// Where the reference goes in a web process whose microphone the browser
++// records (#525).
++static std::atomic<HaikuVoiceProcessing::ReferenceSink> referenceSink { nullptr };
++
++void HaikuVoiceProcessing::setReferenceSink(ReferenceSink sink)
++{
++    referenceSink.store(sink);
++}
++
++void HaikuVoiceProcessing::noteRemoteCapture()
++{
++    lastCapture.store(nowSeconds(), std::memory_order_relaxed);
++}
++
 +bool HaikuVoiceProcessing::isListening()
 +{
 +    return isAvailable() && nowSeconds() - lastCapture.load(std::memory_order_relaxed) <= captureTimeout;
@@ -115443,6 +115639,8 @@ index 0000000000000000000000000000000000000000..7070b788ec8939c4e2e53495a86342d2
 +
 +HaikuVoiceProcessing::HaikuVoiceProcessing()
 +{
++    if (referenceSink.load())
++        return;
 +    auto processing = webrtc::BuiltinAudioProcessingBuilder().Build(webrtc::CreateEnvironment());
 +    // Kept for the life of the process.
 +    m_processing = processing.release();
@@ -115503,7 +115701,7 @@ index 0000000000000000000000000000000000000000..7070b788ec8939c4e2e53495a86342d2
 +
 +void HaikuVoiceProcessing::analyzeRender(const void* output, std::span<const float> samples, unsigned channels, unsigned sampleRate)
 +{
-+    if (!m_processing || !output || !channels || !sampleRate || samples.empty())
++    if ((!m_processing && !referenceSink.load(std::memory_order_relaxed)) || !output || !channels || !sampleRate || samples.empty())
 +        return;
 +    double now = nowSeconds();
 +    if (now - lastCapture.load(std::memory_order_relaxed) > captureTimeout) {
@@ -115616,7 +115814,10 @@ index 0000000000000000000000000000000000000000..7070b788ec8939c4e2e53495a86342d2
 +            m_renderPlane[frame] = sample;
 +            sample = 0;
 +        }
-+        m_processing->ProcessReverseStream(planes, config, config, planes);
++        if (auto sink = referenceSink.load(std::memory_order_relaxed))
++            sink(m_renderPlane.span());
++        else
++            m_processing->ProcessReverseStream(planes, config, config, planes);
 +        m_flushed += referenceChunk;
 +        ++m_referenceChunks;
 +    }
@@ -115655,10 +115856,10 @@ index 0000000000000000000000000000000000000000..7070b788ec8939c4e2e53495a86342d2
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.h b/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..657da536c048d6387c05a48fc03b157880c3d417
+index 0000000000000000000000000000000000000000..ec575a345073b09cdf42bfdd9132ddf956e0ecd6
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.h
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,119 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -115726,6 +115927,16 @@ index 0000000000000000000000000000000000000000..657da536c048d6387c05a48fc03b1578
 +    void analyzeRender(const void* output, std::span<const float>, unsigned channels, unsigned sampleRate);
 +    // The output stopped or went away.
 +    void renderEnded(const void* output);
++
++    // A web process whose microphone the browser records (#525): the mixed
++    // reference (48 kHz mono, 10 ms at a time, on any thread) goes to `sink`,
++    // for the browser's own processing, and this process has no audio
++    // processing module. Set once, before any audio plays.
++    using ReferenceSink = void (*)(std::span<const float>);
++    static void setReferenceSink(ReferenceSink);
++    // There: the browser processed the microphone just now (its samples
++    // came), so the outputs hand on what they play.
++    static void noteRemoteCapture();
 +
 +private:
 +    friend class NeverDestroyed<HaikuVoiceProcessing>;
@@ -167857,10 +168068,10 @@ index 0000000000000000000000000000000000000000..36d23b0de3f0b8dbc7e6bf295f652f8a
 +} // namespace WebKit
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..16b793f834e583ba125f65a624b049fe7ac4e740
+index 0000000000000000000000000000000000000000..d1324466f53bcf1e6151b1b0672194520f32a7fb
 --- /dev/null
 +++ b/Source/WebKit/PlatformHaiku.cmake
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,519 @@
 +include(Headers.cmake)
 +include(Platform/Curl.cmake)
 +
@@ -168024,19 +168235,29 @@ index 0000000000000000000000000000000000000000..16b793f834e583ba125f65a624b049fe
 +    )
 +endif ()
 +
-+# Media capture runs in the web process, as on GTK and WPE: the UI process
-+# asks it for the devices and to check a request's constraints
-+# (UserMediaCaptureManager, the GLib files, which are portable C++).
++# Media capture runs in the browser (Summit #525): the UI process lists the
++# devices, checks a request's constraints and records the cameras,
++# microphones and screens a page was granted for its web process
++# (UserMediaCaptureProxyHaiku), which gets the pictures and samples
++# (RemoteCaptureHaiku). With SUMMIT_CAPTURE_IN_WEB_PROCESS=1 it runs in the
++# web process, as on GTK and WPE: the UI process asks it for the devices and
++# to check a request's constraints (UserMediaCaptureManager, the GLib files,
++# which are portable C++).
 +if (ENABLE_MEDIA_STREAM)
 +    list(APPEND WebKit_SOURCES
 +        UIProcess/glib/UserMediaPermissionRequestManagerProxyGLib.cpp
++        UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp
 +        WebProcess/glib/UserMediaCaptureManager.cpp
++        WebProcess/haiku/RemoteCaptureHaiku.cpp
 +    )
 +    list(APPEND WebKit_MESSAGES_IN_FILES
++        UIProcess/haiku/UserMediaCaptureProxyHaiku
 +        WebProcess/glib/UserMediaCaptureManager
++        WebProcess/haiku/RemoteCaptureHaiku
 +    )
 +    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES
 +        "${WEBKIT_DIR}/WebProcess/glib"
++        "${WEBKIT_DIR}/WebProcess/haiku"
 +    )
 +endif ()
 +
@@ -168746,7 +168967,7 @@ index 84b6408645e1186ebadf35af8561a6aac278d65c..45d4b950da83eb6eed7491908c1b9d9a
              result.append('#endif\n')
      result.append('    MessageDescription { "<invalid message name>"_s, ReceiverName::Invalid%s, false, ProcessName::Unknown, ProcessName::Unknown }\n' % (", false" * len(attributes_to_generate_validators)))
 diff --git a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
-index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..2988989d0f5d6938fc2d39b222a4191994275266 100644
+index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..b92f6dfef805812edefcb8c470271bf29802df23 100644
 --- a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 +++ b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 @@ -446,6 +446,8 @@
@@ -168758,7 +168979,7 @@ index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..2988989d0f5d6938fc2d39b222a41919
      [Legacy] MessageParamReply RemoteMediaResourceLoader.DataReceived remoteData
      [Legacy] MessageParam RemoteBuffer.Copy data
      [Legacy] MessageParam RemoteQueue.WriteBuffer data
-@@ -579,3 +581,35 @@
+@@ -579,3 +581,40 @@
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial label std::span<const uint8_t>
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial context std::span<const uint8_t>
  [NeedsReview] MessageParamReply NetworkTransportSession.ExportKeyingMaterial keyingMaterial std::optional<Vector<uint8_t>>
@@ -168794,6 +169015,11 @@ index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..2988989d0f5d6938fc2d39b222a41919
 +# checks the size (width * height * 4, at most 1920x1080) before the browser
 +# copies them into its window.
 +[UnsafeWrapper, Docs='WebPageProxy::pictureInPictureFrameSummit checks the size and length before the embedder copies the pixels'] MessageParam WebPageProxy.PictureInPictureFrameSummit pixels Vector<uint8_t>
++
++# Summit's capture in the browser (#525): pictures the browser recorded for a
++# web process's camera or screen track, in a read-only buffer the web process
++# copies after checking it against the picture's layout (MediaCaptureHaiku.h).
++[NotSentFromWebContent] MessageParam RemoteCaptureHaiku.VideoBuffer buffer WebCore::SharedMemory::Handle
 diff --git a/Source/WebKit/Shared/API/c/WKBase.h b/Source/WebKit/Shared/API/c/WKBase.h
 index e576a9d2c619fdd9102ef5b80c843a90a0134cd8..eef59220899706a429bdce1d7a5af169da247b02 100644
 --- a/Source/WebKit/Shared/API/c/WKBase.h
@@ -176035,6 +176261,95 @@ index 0000000000000000000000000000000000000000..daa3355f836f4975b9d3ee80b65ecf4e
 +} // namespace WebKit
 +
 +#endif // PLATFORM(HAIKU)
+diff --git a/Source/WebKit/Shared/haiku/MediaCaptureHaiku.h b/Source/WebKit/Shared/haiku/MediaCaptureHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..12030511099df1bd6b7aace0591e2a01306b19c2
+--- /dev/null
++++ b/Source/WebKit/Shared/haiku/MediaCaptureHaiku.h
+@@ -0,0 +1,83 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++
++#include <WebCore/IntSize.h>
++#include <WebCore/VideoFrameHaiku.h>
++#include <array>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <optional>
++
++namespace WebKit {
++
++// Where cameras, microphones, the screen and the computer's sound are
++// recorded (Summit #525): in the browser (the UI process), which hands the
++// pictures and samples to the web process whose page asked for them. Web
++// processes run as an account of their own (#522) and never open a device.
++// SUMMIT_CAPTURE_IN_WEB_PROCESS=1 in the browser's environment records in
++// the web process instead, as before; both processes read it.
++inline bool captureInUIProcessHaiku()
++{
++    static const bool inUIProcess = [] {
++        const char* value = getenv("SUMMIT_CAPTURE_IN_WEB_PROCESS");
++        return !value || strcmp(value, "1");
++    }();
++    return inUIProcess;
++}
++
++// The pictures of a capture travel in a few shared buffers that the web
++// process hands back when it has copied them; a picture finds none free
++// when the web process is behind, and is dropped.
++constexpr uint32_t remoteCaptureVideoBufferCount = 3;
++
++// A picture in such a buffer: its planes one after the other, each row as
++// long as the picture's (no padding). Nothing for a format or size that is
++// not one.
++struct RemoteCaptureVideoLayout {
++    unsigned planeCount { 0 };
++    std::array<size_t, 3> rowBytes { };
++    std::array<size_t, 3> rows { };
++    size_t byteCount { 0 };
++};
++
++inline std::optional<RemoteCaptureVideoLayout> remoteCaptureVideoLayout(uint8_t format, WebCore::IntSize size)
++{
++    // 16384 x 16384 is more than any screen or camera has.
++    if (size.width() <= 0 || size.height() <= 0 || size.width() > 16384 || size.height() > 16384)
++        return std::nullopt;
++    size_t width = size.width();
++    size_t height = size.height();
++    size_t chromaWidth = (width + 1) / 2;
++    size_t chromaHeight = (height + 1) / 2;
++    RemoteCaptureVideoLayout layout;
++    switch (static_cast<WebCore::VideoFrameHaiku::Format>(format)) {
++    case WebCore::VideoFrameHaiku::Format::I420:
++        layout.planeCount = 3;
++        layout.rowBytes = { width, chromaWidth, chromaWidth };
++        layout.rows = { height, chromaHeight, chromaHeight };
++        break;
++    case WebCore::VideoFrameHaiku::Format::NV12:
++        layout.planeCount = 2;
++        layout.rowBytes = { width, 2 * chromaWidth, 0 };
++        layout.rows = { height, chromaHeight, 0 };
++        break;
++    case WebCore::VideoFrameHaiku::Format::BGRA:
++    case WebCore::VideoFrameHaiku::Format::RGBA:
++        layout.planeCount = 1;
++        layout.rowBytes = { 4 * width, 0, 0 };
++        layout.rows = { height, 0, 0 };
++        break;
++    default:
++        return std::nullopt;
++    }
++    for (unsigned plane = 0; plane < layout.planeCount; ++plane)
++        layout.byteCount += layout.rowBytes[plane] * layout.rows[plane];
++    return layout;
++}
++
++} // namespace WebKit
++
++#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebKit/Shared/haiku/NativeWebEventsHaiku.cpp b/Source/WebKit/Shared/haiku/NativeWebEventsHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..91eee9c9b6b28cbf66bf0ee5e0a61717bf98f562
@@ -177053,10 +177368,10 @@ index 0000000000000000000000000000000000000000..e5b76e31655a3a7a3f07c4ba7cd992ad
 +#endif // PLATFORM(HAIKU)
 diff --git a/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b24d6c65ae0096afc6535727c993305540c8c45c
+index 0000000000000000000000000000000000000000..b3901031f06555f77d2d2ffcd26172922b3e32b0
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
-@@ -0,0 +1,654 @@
+@@ -0,0 +1,677 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -177401,6 +177716,7 @@ index 0000000000000000000000000000000000000000..b24d6c65ae0096afc6535727c9933055
 +// process must no longer do.
 +struct SelfTest {
 +    std::string profileFile;
++    std::string profileFolder;
 +    std::string settingsFolder;
 +    port_id registrarPort { -1 };
 +    std::string program;
@@ -177440,7 +177756,21 @@ index 0000000000000000000000000000000000000000..b24d6c65ae0096afc6535727c9933055
 +            if (!profileFile.empty())
 +                break;
 +        }
-+        settingsFolder = directoryPath(B_USER_SETTINGS_DIRECTORY);
++        // A web process under its own account (summit#522) cannot list the
++        // profile to find a file in it: it checks the folder instead.
++        if (profileFile.empty()) {
++            if (const char* profile = std::getenv("SUMMIT_REQUIRE_WEB_USER"); profile && *profile == '/')
++                profileFolder = profile;
++        }
++        // The user's settings folder. For an account other than root,
++        // find_directory() names that account's home (/nonexistent for the
++        // web account), so the inherited HOME comes first.
++        struct stat info;
++        if (const char* home = std::getenv("HOME"); home && *home == '/'
++            && !stat((std::string(home) + "/config/settings").c_str(), &info) && S_ISDIR(info.st_mode))
++            settingsFolder = std::string(home) + "/config/settings";
++        else
++            settingsFolder = directoryPath(B_USER_SETTINGS_DIRECTORY);
 +        // The launch daemon names a server's ports after its job.
 +        registrarPort = find_port("x-vnd.haiku-registrar");
 +        if (registrarPort < 0)
@@ -177474,6 +177804,13 @@ index 0000000000000000000000000000000000000000..b24d6c65ae0096afc6535727c9933055
 +                check(file >= 0, "reads its profile", error);
 +            else
 +                check(file < 0 && error == EACCES, "cannot open a profile file", error);
++        }
++        if (!profileFolder.empty()) {
++            DIR* directory = opendir(profileFolder.c_str());
++            int error = directory ? 0 : errno;
++            if (directory)
++                closedir(directory);
++            check(!directory && error == EACCES, "cannot list the profile folder", error);
 +        }
 +        if (!settingsFolder.empty()) {
 +            DIR* directory = opendir(settingsFolder.c_str());
@@ -177596,7 +177933,8 @@ index 0000000000000000000000000000000000000000..b24d6c65ae0096afc6535727c9933055
 +        policy.addPath(decoder, pathRead | pathWrite);
 +
 +    // The servers it still talks to: app_server (drawing, bitmaps), and the
-+    // media servers (sound, video, camera and microphone). The registrar is
++    // media servers (sound; capture runs in the browser, summit#525, unless
++    // SUMMIT_CAPTURE_IN_WEB_PROCESS=1). The registrar is
 +    // not among them: it holds the clipboard and the MIME database and
 +    // relays messages to every application. The Media Kit asks it for the
 +    // media servers when a page first plays something, so it connects now.
@@ -249096,7 +249434,7 @@ index 5cd3b5f45c9b3b9916fa7f28e69cbdd621cbd764..d71bfb6d4c79b3e9672c0d47040d5bba
      String m_MIMEType;
      String m_title;
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851be04d987 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3cb16e07fd 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -249159,7 +249497,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  #endif
  
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -505,6 +522,17 @@
+@@ -505,6 +522,21 @@
  
  #if ENABLE(WK_WEB_EXTENSIONS)
  #include "WebExtensionController.h"
@@ -249174,10 +249512,14 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
 +
 +#if PLATFORM(HAIKU)
 +#include "StartupTraceHaiku.h"
++#endif
++
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#include "UserMediaCaptureProxyHaiku.h"
  #endif
  
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
-@@ -569,11 +597,26 @@
+@@ -569,11 +601,26 @@
  
  namespace WebKit {
  
@@ -249204,7 +249546,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  
  NODELETE static WeakListHashSet<WebPageProxy>& leastRecentlyVisiblePages()
  {
-@@ -992,7 +1035,7 @@ WebPageProxy::WebPageProxy(PageClient& pageClient, WebProcessProxy& process, Ref
+@@ -992,7 +1039,7 @@ WebPageProxy::WebPageProxy(PageClient& pageClient, WebProcessProxy& process, Ref
      , m_pageGroup(*configuration->pageGroup())
      , m_preferences(configuration->preferences())
      , m_userContentController(configuration->userContentController())
@@ -249213,7 +249555,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      , m_webExtensionController(configuration->webExtensionController())
      , m_weakWebExtensionController(configuration->weakWebExtensionController())
  #endif
-@@ -1053,8 +1096,11 @@ WebPageProxy::WebPageProxy(PageClient& pageClient, WebProcessProxy& process, Ref
+@@ -1053,8 +1100,11 @@ WebPageProxy::WebPageProxy(PageClient& pageClient, WebProcessProxy& process, Ref
      WebProcessPool::statistics().wkPageCount++;
  
      protect(preferences())->addPage(*this);
@@ -249226,7 +249568,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->addPage(*this);
  #endif
-@@ -1230,7 +1276,7 @@ bool WebPageProxy::modelElementEnabled()
+@@ -1230,7 +1280,7 @@ bool WebPageProxy::modelElementEnabled()
      return protect(preferences())->modelElementEnabled();
  }
  
@@ -249235,7 +249577,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  WebExtensionController* WebPageProxy::webExtensionController()
  {
      return m_webExtensionController.get() ?: m_weakWebExtensionController.get();
-@@ -1643,7 +1689,14 @@ RefPtr<WebBackForwardListItem> WebPageProxy::backForwardItemForCachingOutgoingDo
+@@ -1643,7 +1693,14 @@ RefPtr<WebBackForwardListItem> WebPageProxy::backForwardItemForCachingOutgoingDo
          return nullptr;
      }
  
@@ -249251,7 +249593,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
          if (!fromItem)
              WEBPAGEPROXY_RELEASE_LOG(ProcessSwapping, "backForwardItemForCachingOutgoingDocument: Not caching the document in process pid %i there is no associated WebBackForwardListItem", m_legacyMainFrameProcess->processID());
          else
-@@ -1929,6 +1982,12 @@ void WebPageProxy::didAttachToRunningProcess()
+@@ -1929,6 +1986,12 @@ void WebPageProxy::didAttachToRunningProcess()
      m_webDeviceOrientationUpdateProviderProxy = WebDeviceOrientationUpdateProviderProxy::create(*this);
  #endif
  
@@ -249264,7 +249606,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  #if !PLATFORM(IOS_FAMILY)
      auto currentOrientation = WebCore::naturalScreenOrientationType();
  #else
-@@ -2086,6 +2145,12 @@ void WebPageProxy::initializeWebPage(const Site& site, WebCore::SandboxFlags eff
+@@ -2086,6 +2149,12 @@ void WebPageProxy::initializeWebPage(const Site& site, WebCore::SandboxFlags eff
      WebPageInspectorController::pageWasAddedToProcess(browsingContextGroup, process, m_webPageID);
      // The WebProcess drops ConnectInspector for a frame it hasn't created yet.
      m_inspectorController->didCreateFrame(protect(*m_mainFrame));
@@ -249277,7 +249619,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  
      process->addVisitedLinkStoreUser(m_visitedLinkStore, identifier());
  
-@@ -2142,9 +2207,9 @@ void WebPageProxy::close()
+@@ -2142,9 +2211,9 @@ void WebPageProxy::close()
          dismissImmersiveElement([] { });
  #endif
  
@@ -249290,7 +249632,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      if (RefPtr webExtensionController = m_weakWebExtensionController.get())
          webExtensionController->removePage(*this);
  #endif
-@@ -2276,15 +2341,35 @@ bool WebPageProxy::tryClose()
+@@ -2276,15 +2345,35 @@ bool WebPageProxy::tryClose()
  
      // Close without delay if the process allows it. Our goal is to terminate
      // the process, so we check a per-process status bit.
@@ -249327,7 +249669,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
          // If we timed out, don't ask the client to close again.
          if (!protectedThis->internals().tryCloseTimeoutTimer.isActive())
              return;
-@@ -2292,12 +2377,19 @@ bool WebPageProxy::tryClose()
+@@ -2292,12 +2381,19 @@ bool WebPageProxy::tryClose()
          protectedThis->internals().tryCloseTimeoutTimer.stop();
          if (shouldClose)
              protectedThis->askClientToClose();
@@ -249347,7 +249689,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      WEBPAGEPROXY_RELEASE_LOG_ERROR(Process, "tryCloseTimedOut: Timed out waiting for the process to respond to the WebPage::TryClose IPC, closing the page now");
      askClientToClose();
  }
-@@ -2425,8 +2517,15 @@ void WebPageProxy::maybeInitializeSandboxExtensionHandle(WebProcessProxy& proces
+@@ -2425,8 +2521,15 @@ void WebPageProxy::maybeInitializeSandboxExtensionHandle(WebProcessProxy& proces
      if (auto sandboxExtensionHandle = createSandboxExtension("/"_s)) {
          WEBPAGEPROXY_RELEASE_LOG(Sandbox, "maybeInitializeSandboxExtensionHandle: created sandbox extension to root of filesystem");
          willAcquireUniversalFileReadSandboxExtension(process);
@@ -249363,7 +249705,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
          process.assumeReadAccessToBaseURL(*this, basePath, [sandboxExtensionHandle = WTF::move(*sandboxExtensionHandle), completionHandler = WTF::move(completionHandler)] () mutable {
              completionHandler(WTF::move(sandboxExtensionHandle));
          });
-@@ -4856,6 +4955,28 @@ void WebPageProxy::performDragOperation(DragData& dragData, const String& dragSt
+@@ -4856,6 +4959,28 @@ void WebPageProxy::performDragOperation(DragData& dragData, const String& dragSt
      if (!m_mainFrame)
          return;
  
@@ -249392,7 +249734,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      sendWithAsyncReplyToProcessContainingFrame(m_mainFrame->frameID(), Messages::WebPage::PerformDragOperation(m_mainFrame->frameID(), WTF::move(dragData), WTF::move(sandboxExtensionHandle), WTF::move(sandboxExtensionsForUpload)), [protectedThis = Ref { *this }, frameID = m_mainFrame->frameID()] (DragOperationResult dragOperationResult) mutable {
          protect(protectedThis->pageClient())->didPerformDragOperation(std::holds_alternative<bool>(dragOperationResult) ? std::get<bool>(dragOperationResult) : false);
      });
-@@ -5879,9 +6000,57 @@ bool WebPageProxy::handleKeyboardEvent(Ref<NativeWebKeyboardEvent>&& event)
+@@ -5879,9 +6004,57 @@ bool WebPageProxy::handleKeyboardEvent(Ref<NativeWebKeyboardEvent>&& event)
  
  const WebPreferencesStore& WebPageProxy::preferencesStore() const
  {
@@ -249450,7 +249792,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  #if ENABLE(TOUCH_EVENTS)
  
  static TrackingType mergeTrackingTypes(TrackingType a, TrackingType b)
-@@ -6213,6 +6382,9 @@ static void doneWithTouchEvents(PageClient& pageClient, const QueuedTouchEvents&
+@@ -6213,6 +6386,9 @@ static void doneWithTouchEvents(PageClient& pageClient, const QueuedTouchEvents&
  
  void WebPageProxy::discardQueuedTouchEvents()
  {
@@ -249460,7 +249802,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      internals().touchActions = WebCore::TouchAction::Auto;
      RefPtr pageClient = this->pageClient();
      while (!internals().touchEventQueue.isEmpty()) {
-@@ -6224,10 +6396,18 @@ void WebPageProxy::discardQueuedTouchEvents()
+@@ -6224,10 +6400,18 @@ void WebPageProxy::discardQueuedTouchEvents()
  
  void WebPageProxy::processNextQueuedTouchEvent()
  {
@@ -249481,7 +249823,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      auto frameID = m_mainFrame->frameID();
  
      ASSERT(!internals().touchEventQueue.isEmpty());
-@@ -6258,6 +6438,10 @@ void WebPageProxy::processNextQueuedTouchEvent()
+@@ -6258,6 +6442,10 @@ void WebPageProxy::processNextQueuedTouchEvent()
          // Ignore replies for events that have already been discarded, e.g. because the page was closed or the
          // web process exited. handleTouchEvent() never replaces the event at the head of the queue.
          auto& touchEventQueue = internals().touchEventQueue;
@@ -249492,7 +249834,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
          if (touchEventQueue.isEmpty() || touchEventQueue.first().forwardedEvent.ptr() != sentEvent.ptr())
              return;
  
-@@ -7806,8 +7990,16 @@ bool WebPageProxy::isPageOpenedByDOMShowingInitialEmptyDocument() const
+@@ -7806,8 +7994,16 @@ bool WebPageProxy::isPageOpenedByDOMShowingInitialEmptyDocument() const
  
  void WebPageProxy::setUserAgent(String&& userAgent, IsCustomUserAgent isCustomUserAgent)
  {
@@ -249510,7 +249852,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      m_userAgent = WTF::move(userAgent);
      m_hasCustomUserAgent = isCustomUserAgent == IsCustomUserAgent::Yes;
  
-@@ -7847,8 +8039,13 @@ void WebPageProxy::setCustomUserAgent(String&& customUserAgent)
+@@ -7847,8 +8043,13 @@ void WebPageProxy::setCustomUserAgent(String&& customUserAgent)
          return;
      }
  
@@ -249524,7 +249866,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  }
  
  void WebPageProxy::resumeActiveDOMObjectsAndAnimations()
-@@ -8025,6 +8222,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
+@@ -8025,6 +8226,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
  
      closeOverlayedViews();
  
@@ -249535,7 +249877,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      m_pageZoomFactor = zoomFactor;
  
      if (!hasRunningProcess())
-@@ -9574,6 +9775,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
+@@ -9574,6 +9779,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
  
  void WebPageProxy::preferencesDidChange()
  {
@@ -249549,7 +249891,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  #if ENABLE(ADAPTIVE_DARK_MODE)
      // AX custom color mode is toggled through a preference.
      effectivePageAppearanceMightHaveChanged();
-@@ -9643,7 +9851,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
+@@ -9643,7 +9855,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
  
  void WebPageProxy::frameWasRemoved(FrameIdentifier frameID, WebFrameProxy* frame, IPC::Connection* sender)
  {
@@ -249558,7 +249900,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(webPageIDInMainFrameProcess(), frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10198,7 +10406,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
+@@ -10198,7 +10410,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
          m_navigationClient->didStartProvisionalLoadForFrame(*this, WTF::move(request), WTF::move(frameInfo));
      }
  
@@ -249567,7 +249909,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10247,6 +10455,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
+@@ -10247,6 +10459,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
          process->didCommitMeaningfulProvisionalLoad();
  
      pageLoadState->commitChanges();
@@ -249578,7 +249920,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  
  #if ENABLE(WEBDRIVER_BIDI)
      // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#document-open-steps runs the URL and history
-@@ -10604,6 +10816,13 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -10604,6 +10820,13 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
      if (!frame)
          return;
  
@@ -249592,7 +249934,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      // BackForwardGoToItem is sent on the same connection ahead of this commit, so the current index has already advanced
      // and the traversal queue can stop waiting for the main-frame load; no-op unless it is waiting.
      if (frame->isMainFrame()) {
-@@ -10611,6 +10830,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -10611,6 +10834,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
          m_inspectorController->mainFrameDidCommitLoad();
          recordFirstPartyVisit(request.url());
          m_usingOverrideHardwareConcurrency = shouldUseOverrideHardwareConcurrency(request.url());
@@ -249604,7 +249946,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  
  #if ENABLE(GPU_PROCESS) && (ENABLE(VIDEO) || ENABLE(WEB_AUDIO))
          // The new document has no media sessions, and the GPU process hears that over a connection that is
-@@ -10796,6 +11020,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -10796,6 +11024,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
      }
      frame->commitCertificateInfo(request.url(), hasCertificateInfo);
      RefPtr committedNavigation = navigationID ? m_navigationState->navigation(*navigationID) : nullptr;
@@ -249614,7 +249956,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      frame->didCommitLoad(mimeType, containsPluginDocument, WTF::move(documentSecurityPolicy), WTF::move(cspOriginsThatUpgradeInsecureNavigations), WTF::move(webArchiveMainFrameOrigin), WTF::move(reportedOpaqueOriginIdentifier), committedNavigation ? committedNavigation->responseSandboxFlags(frameID) : SandboxFlags { });
  
      if (frame->isMainFrame()) {
-@@ -11679,6 +11906,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
+@@ -11679,6 +11910,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
      }
  }
  
@@ -249665,7 +250007,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection, FrameIdentifier frameID, std::optional<WebCore::NavigationIdentifier> navigationID, SameDocumentNavigationType navigationType, IPC::Untrusted<URL>&& untrustedURL, const UserData& userData)
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
-@@ -11713,6 +11984,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
+@@ -11713,6 +11988,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -249675,7 +250017,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11780,6 +12054,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
+@@ -11780,6 +12058,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -249685,7 +250027,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11942,6 +12219,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
+@@ -11942,6 +12223,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
  
      if (frame->isMainFrame()) {
          protectedPageLoadState->setTitle(transaction, String { title });
@@ -249696,7 +250038,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -12569,6 +12850,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -12569,6 +12854,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -249712,7 +250054,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -13205,11 +13495,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -13205,11 +13499,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -249756,7 +250098,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -13217,7 +13539,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -13217,7 +13543,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -249765,7 +250107,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -13419,6 +13741,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13419,6 +13745,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -249775,7 +250117,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -13437,6 +13762,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13437,6 +13766,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -249793,7 +250135,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  
          if (openerAppInitiatedState)
              newPage->m_lastNavigationWasAppInitiated = *openerAppInitiatedState;
-@@ -13475,6 +13811,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13475,6 +13815,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              return;
          }
  
@@ -249812,7 +250154,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
          ASSERT(newPage->m_mainFrame);
          reply(newPage->webPageIDInProcess(process), newPage->creationParameters(process, *protect(newPage->drawingArea()).get(), newPage->m_mainFrame->frameID(), std::nullopt));
  
-@@ -13739,8 +14087,12 @@ void WebPageProxy::askClientToClose()
+@@ -13739,8 +14091,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -249825,7 +250167,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -14689,6 +15041,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -14689,6 +15045,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
      WEBPAGEPROXY_RELEASE_LOG(Media, "setMuted, app state = %d, final state = %d", state.toRaw(), newState.toRaw());
  
      internals().mutedState = newState;
@@ -249835,7 +250177,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  
      if (!hasRunningProcess())
          return completionHandler();
-@@ -14715,6 +15070,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -14715,6 +15074,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
  
  void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  {
@@ -249846,7 +250188,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      m_mediaCaptureEnabled = enabled;
  
      if (!hasRunningProcess())
-@@ -14727,6 +15086,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
+@@ -14727,6 +15090,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  
  void WebPageProxy::stopMediaCapture(MediaProducerMediaCaptureKind kind, CompletionHandler<void()>&& completionHandler)
  {
@@ -249857,7 +250199,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      if (!hasRunningProcess())
          return completionHandler();
  
-@@ -14918,6 +15281,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -14918,6 +15285,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -249867,7 +250209,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  #endif
  }
  
-@@ -15092,16 +15458,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -15092,16 +15462,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -249929,7 +250271,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -15114,20 +15523,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -15114,20 +15527,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -249956,7 +250298,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -15140,20 +15553,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -15140,20 +15557,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -249983,7 +250325,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -16172,6 +16589,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -16172,6 +16593,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -250010,7 +250352,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -17260,6 +17697,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17260,6 +17701,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -250021,7 +250363,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -17286,7 +17727,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17286,7 +17731,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -250030,7 +250372,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -17339,6 +17780,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -17339,6 +17784,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -250044,7 +250386,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -17740,9 +18188,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -17740,9 +18192,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -250057,7 +250399,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -18220,6 +18668,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -18220,6 +18672,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -250074,7 +250416,21 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -18348,6 +18806,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+@@ -18310,6 +18772,13 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
+ 
+     activateMediaStreamCaptureInPage();
+ 
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++    // The browser records for the frame's web process what it was granted
++    // (Summit #525), as the GPU process does on Cocoa.
++    if (RefPtr frame = WebFrameProxy::webFrame(request.frameID()))
++        UserMediaCaptureProxyHaiku::allowCapture(frame->process(), request.requiresAudioCapture(), request.requiresVideoCapture(), request.requiresDisplayCapture());
++#endif
++
+ #if ENABLE(GPU_PROCESS)
+     Ref preferences = m_preferences;
+     if (!preferences->captureVideoInGPUProcessEnabled() && !preferences->captureAudioInGPUProcessEnabled())
+@@ -18348,6 +18817,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
      setMuted(mutedState, FromApplication::No);
  }
  
@@ -250133,7 +250489,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
  {
      Ref validationProcess = WebProcessProxy::fromConnection(connection);
-@@ -18359,6 +18869,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+@@ -18359,6 +18880,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
      MESSAGE_CHECK(process, frame);
      MESSAGE_CHECK(process, frame->page() == this);
  
@@ -250145,7 +250501,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  #if PLATFORM(MAC)
      CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
  #endif
-@@ -21732,7 +22247,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -21732,7 +22258,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -250159,7 +250515,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..1123604008a67ab28b6447f8f17b9851
  }
  #endif
  
-@@ -22823,6 +23344,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -22823,6 +23355,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
@@ -250985,7 +251341,7 @@ index 0eb9ab8428ea66249e6a843e6a73acc50d1ce2fb..069ccca0345b29f52359ec6b7a88d6b3
  #endif
      void textCheckerStateChanged();
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index 8124e7838333688937863f546f22be044432e829..aeea26706d60f4b9c2d3108b9ad331fee092ff05 100644
+index 8124e7838333688937863f546f22be044432e829..09220c136a76f5fe7f74eeb498d57d9e8069f290 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -250999,17 +251355,31 @@ index 8124e7838333688937863f546f22be044432e829..aeea26706d60f4b9c2d3108b9ad331fe
  #include "AuxiliaryProcessMessages.h"
  #include "DownloadProxyMap.h"
  #include "DrawingAreaProxy.h"
-@@ -85,6 +88,9 @@
+@@ -85,6 +88,12 @@
  #include "WebProcessCache.h"
  #include "WebProcessDataStoreParameters.h"
  #include "WebProcessMessages.h"
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include "NetworkProcessProxy.h"
 +#endif
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#include "UserMediaCaptureProxyHaiku.h"
++#endif
  #include "WebProcessPool.h"
  #include "WebProcessProxyMessages.h"
  #include "WebSWContextManagerConnectionMessages.h"
-@@ -292,6 +298,26 @@ Vector<Ref<WebProcessProxy>> WebProcessProxy::allProcesses()
+@@ -247,6 +256,10 @@ void WebProcessProxy::didStartRunningProcess()
+ void WebProcessProxy::didStopRunningProcess()
+ {
+     ASSERT(RunLoop::isMain());
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++    // The captures the browser records for this process stop (#525).
++    UserMediaCaptureProxyHaiku::processEnded(*this);
++#endif
+     if (!m_isRunningProcess)
+         return;
+     m_isRunningProcess = false;
+@@ -292,6 +305,26 @@ Vector<Ref<WebProcessProxy>> WebProcessProxy::allProcesses()
      });
  }
  
@@ -251036,7 +251406,7 @@ index 8124e7838333688937863f546f22be044432e829..aeea26706d60f4b9c2d3108b9ad331fe
  RefPtr<WebProcessProxy> WebProcessProxy::processForIdentifier(ProcessIdentifier identifier)
  {
      return allProcessMap().get(identifier);
-@@ -733,6 +759,16 @@ void WebProcessProxy::setWebsiteDataStore(WebsiteDataStore& dataStore)
+@@ -733,6 +766,16 @@ void WebProcessProxy::setWebsiteDataStore(WebsiteDataStore& dataStore)
      logger().setEnabled(this, isAlwaysOnLoggingAllowed());
      updateRegistrationWithDataStore();
      send(Messages::WebProcess::SetWebsiteDataStoreParameters(protect(processPool())->webProcessDataStoreParameters(*this, dataStore)), 0);
@@ -251053,7 +251423,7 @@ index 8124e7838333688937863f546f22be044432e829..aeea26706d60f4b9c2d3108b9ad331fe
  
      // Delay construction of the WebLockRegistryProxy until the WebProcessProxy has a data store since the data store holds the
      // LocalWebLockRegistry.
-@@ -1027,6 +1063,14 @@ void WebProcessProxy::shutDown()
+@@ -1027,6 +1070,14 @@ void WebProcessProxy::shutDown()
          destroyWasmDebuggerTarget();
  #endif
  
@@ -251068,7 +251438,7 @@ index 8124e7838333688937863f546f22be044432e829..aeea26706d60f4b9c2d3108b9ad331fe
      shutDownProcess();
  
  #if ENABLE(LOGD_BLOCKING_IN_WEBCONTENT)
-@@ -2036,6 +2080,10 @@ bool WebProcessProxy::detectAndHandleTermination()
+@@ -2036,6 +2087,10 @@ bool WebProcessProxy::detectAndHandleTermination()
  void WebProcessProxy::didReceiveInvalidMessage(IPC::Connection& connection, IPC::MessageName messageName, const Vector<uint32_t>& indexOfObjectFailingDecoding)
  {
      logInvalidMessage(connection, messageName);
@@ -251079,7 +251449,7 @@ index 8124e7838333688937863f546f22be044432e829..aeea26706d60f4b9c2d3108b9ad331fe
  
      WebProcessPool::didReceiveInvalidMessage(messageName);
  
-@@ -2141,6 +2189,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
+@@ -2141,6 +2196,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
  
      protect(processPool())->processDidFinishLaunching(*this);
      m_backgroundResponsivenessTimer->updateState();
@@ -251097,7 +251467,7 @@ index 8124e7838333688937863f546f22be044432e829..aeea26706d60f4b9c2d3108b9ad331fe
  
  #if ENABLE(IPC_TESTING_API)
      if (m_ignoreInvalidMessageForTesting)
-@@ -2312,6 +2371,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
+@@ -2312,6 +2378,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
      if (WebKit::isInspectorProcessPool(processPool()))
          return false;
  
@@ -251110,7 +251480,7 @@ index 8124e7838333688937863f546f22be044432e829..aeea26706d60f4b9c2d3108b9ad331fe
      return true;
  }
  
-@@ -2334,6 +2399,20 @@ void WebProcessProxy::maybeShutDown()
+@@ -2334,6 +2406,20 @@ void WebProcessProxy::maybeShutDown()
          return;
      }
  
@@ -251593,6 +251963,63 @@ index b39088824921493a661fa6c644e32322eaa7ef2c..559317c712f2b651c6768a195f18e129
          m_fpsThrottleCallCounter++;
          if (m_fpsThrottleCallCounter >= m_fpsThrottleRatio) {
              notifyObserversDisplayDidRefresh();
+diff --git a/Source/WebKit/UIProcess/glib/UserMediaPermissionRequestManagerProxyGLib.cpp b/Source/WebKit/UIProcess/glib/UserMediaPermissionRequestManagerProxyGLib.cpp
+index a3c929cc4deb88af85ce47b331b89d76d34c86c6..aedf651da67ef7112a2bc9ef505b62f5c4cda8e0 100644
+--- a/Source/WebKit/UIProcess/glib/UserMediaPermissionRequestManagerProxyGLib.cpp
++++ b/Source/WebKit/UIProcess/glib/UserMediaPermissionRequestManagerProxyGLib.cpp
+@@ -27,6 +27,11 @@
+ #include <WebCore/MediaConstraintType.h>
+ #include <WebCore/UserMediaRequest.h>
+ 
++#if PLATFORM(HAIKU)
++#include "MediaCaptureHaiku.h"
++#include <WebCore/RealtimeMediaSourceCenter.h>
++#endif
++
+ namespace IPC {
+ class Decoder;
+ template<> struct ArgumentCoder<WebCore::RealtimeMediaSourceCenter::ValidDevices> {
+@@ -39,11 +44,40 @@ using namespace WebCore;
+ 
+ void UserMediaPermissionRequestManagerProxy::validateUserMediaRequestConstraints(RealtimeMediaSourceCenter::ValidateHandler&& validateHandler, WebCore::MediaDeviceHashSalts&& deviceIDHashSalts)
+ {
++#if PLATFORM(HAIKU)
++    // The browser records, so it knows the devices and checks the request
++    // itself rather than believe the web process's answer (#525). Mock
++    // devices are the browser's too (syncWithWebCorePrefs()).
++    if (captureInUIProcessHaiku()) {
++        RealtimeMediaSourceCenter::singleton().validateRequestConstraints(WTF::move(validateHandler), m_currentUserMediaRequest->userRequest(), WTF::move(deviceIDHashSalts));
++        return;
++    }
++#endif
+     protect(m_page->legacyMainFrameProcess().connection())->sendWithAsyncReply(Messages::UserMediaCaptureManager::ValidateUserMediaRequestConstraints(m_currentUserMediaRequest->userRequest(), WTF::move(deviceIDHashSalts)), WTF::move(validateHandler));
+ }
+ 
+ void UserMediaPermissionRequestManagerProxy::platformGetMediaStreamDevices(bool revealIdsAndLabels, CompletionHandler<void(Vector<CaptureDeviceWithCapabilities>&&)>&& completionHandler)
+ {
++#if PLATFORM(HAIKU)
++    if (captureInUIProcessHaiku()) {
++        syncWithWebCorePrefs();
++        RealtimeMediaSourceCenter::singleton().getMediaStreamDevices([revealIdsAndLabels, completionHandler = WTF::move(completionHandler)](auto&& devices) mutable {
++            auto devicesWithCapabilities = WTF::compactMap(devices, [revealIdsAndLabels](auto& device) -> std::optional<CaptureDeviceWithCapabilities> {
++                RealtimeMediaSourceCapabilities deviceCapabilities;
++                if (device.isInputDevice()) {
++                    auto capabilities = RealtimeMediaSourceCenter::singleton().getCapabilities(device);
++                    if (!capabilities)
++                        return std::nullopt;
++                    if (revealIdsAndLabels)
++                        deviceCapabilities = WTF::move(*capabilities);
++                }
++                return CaptureDeviceWithCapabilities { WTF::move(device), WTF::move(deviceCapabilities) };
++            });
++            completionHandler(WTF::move(devicesWithCapabilities));
++        });
++        return;
++    }
++#endif
+     protect(m_page->legacyMainFrameProcess().connection())->sendWithAsyncReply(Messages::UserMediaCaptureManager::GetMediaStreamDevices(revealIdsAndLabels), WTF::move(completionHandler));
+ }
+ 
 diff --git a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp b/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
 index 778ef48b452de6b62d30be414fdb6ff41cd797f1..8fd16a8f4dcf135580fc4dbacbae32d772bbbc30 100644
 --- a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
@@ -262102,6 +262529,548 @@ index 0000000000000000000000000000000000000000..b17f322d99481d5e995f8cf96b4901d4
 +    std::lock_guard guard(languageLock);
 +    return languageName;
 +}
+diff --git a/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c541309b48d04f
+--- /dev/null
++++ b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp
+@@ -0,0 +1,424 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "UserMediaCaptureProxyHaiku.h"
++
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++
++#include "Connection.h"
++#include "MediaCaptureHaiku.h"
++#include "RemoteCaptureHaikuMessages.h"
++#include "UserMediaCaptureProxyHaikuMessages.h"
++#include "WebProcessProxy.h"
++#include <WebCore/HaikuAudioData.h>
++#include <WebCore/HaikuCaptureNode.h>
++#include <WebCore/HaikuRemoteCapture.h>
++#include <WebCore/MediaConstraints.h>
++#include <WebCore/MediaDeviceHashSalts.h>
++#include <WebCore/RealtimeMediaSource.h>
++#include <WebCore/RealtimeMediaSourceCapabilities.h>
++#include <WebCore/RealtimeMediaSourceSettings.h>
++#include <WebCore/SharedMemory.h>
++#include <WebCore/VideoFrameHaiku.h>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <wtf/Lock.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/TZoneMallocInlines.h>
++
++#if USE(LIBWEBRTC)
++#include <WebCore/HaikuVoiceProcessing.h>
++#endif
++
++namespace WebKit {
++using namespace WebCore;
++
++// One source the web process asked for, and its pictures or samples on
++// their way there. Main thread, except the media callbacks (the capture
++// threads).
++class UserMediaCaptureSourceProxyHaiku final
++    : public RefCounted<UserMediaCaptureSourceProxyHaiku>
++    , public RealtimeMediaSourceObserver
++    , private RealtimeMediaSource::AudioSampleObserver
++    , private RealtimeMediaSource::VideoFrameObserver
++    , public CanMakeCheckedPtr<UserMediaCaptureSourceProxyHaiku> {
++    WTF_MAKE_TZONE_ALLOCATED_INLINE(UserMediaCaptureSourceProxyHaiku);
++    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(UserMediaCaptureSourceProxyHaiku);
++public:
++    static Ref<UserMediaCaptureSourceProxyHaiku> create(RealtimeMediaSourceIdentifier identifier, Ref<IPC::Connection>&& connection, Ref<RealtimeMediaSource>&& source)
++    {
++        return adoptRef(*new UserMediaCaptureSourceProxyHaiku(identifier, WTF::move(connection), WTF::move(source)));
++    }
++
++    ~UserMediaCaptureSourceProxyHaiku()
++    {
++        unobserveMedia();
++        m_source->removeObserver(*this);
++    }
++
++    RealtimeMediaSource& source() { return m_source; }
++
++    void start()
++    {
++        // A web process could ask again and again; once observing, a
++        // second start would change nothing.
++        if (m_isObservingMedia)
++            return;
++        m_source->start();
++        observeMedia();
++    }
++
++    void stop()
++    {
++        m_source->stop();
++        unobserveMedia();
++    }
++
++    void end()
++    {
++        if (m_isEnded)
++            return;
++        m_isEnded = true;
++        unobserveMedia();
++        m_source->requestToEnd(*this);
++    }
++
++    void releaseVideoBuffer(uint32_t slot)
++    {
++        Locker locker { m_videoLock };
++        if (slot < remoteCaptureVideoBufferCount)
++            m_videoBuffers[slot].inUse = false;
++    }
++
++    // CanMakeCheckedPtr (both observer interfaces need it).
++    uint32_t checkedPtrCount() const final { return CanMakeCheckedPtr::checkedPtrCount(); }
++    uint32_t checkedPtrCountWithoutThreadCheck() const final { return CanMakeCheckedPtr::checkedPtrCountWithoutThreadCheck(); }
++    void incrementCheckedPtrCount() const final { CanMakeCheckedPtr::incrementCheckedPtrCount(); }
++    void decrementCheckedPtrCount() const final { CanMakeCheckedPtr::decrementCheckedPtrCount(); }
++    void setDidBeginCheckedPtrDeletion() final { CanMakeCheckedPtr::setDidBeginCheckedPtrDeletion(); }
++
++private:
++    UserMediaCaptureSourceProxyHaiku(RealtimeMediaSourceIdentifier identifier, Ref<IPC::Connection>&& connection, Ref<RealtimeMediaSource>&& source)
++        : m_identifier(identifier)
++        , m_connection(WTF::move(connection))
++        , m_source(WTF::move(source))
++    {
++        m_source->addObserver(*this);
++    }
++
++    void observeMedia()
++    {
++        if (m_isObservingMedia)
++            return;
++        m_isObservingMedia = true;
++        if (m_source->type() == RealtimeMediaSource::Type::Audio)
++            m_source->addAudioSampleObserver(*this);
++        else
++            m_source->addVideoFrameObserver(*this);
++    }
++
++    void unobserveMedia()
++    {
++        if (!m_isObservingMedia)
++            return;
++        m_isObservingMedia = false;
++        if (m_source->type() == RealtimeMediaSource::Type::Audio)
++            m_source->removeAudioSampleObserver(*this);
++        else
++            m_source->removeVideoFrameObserver(*this);
++    }
++
++    // RealtimeMediaSourceObserver
++    void sourceStopped() final
++    {
++        if (m_isEnded)
++            return;
++        unobserveMedia();
++        m_connection->send(Messages::RemoteCaptureHaiku::SourceStopped(m_identifier, m_source->captureDidFail()), 0);
++    }
++
++    void sourceMutedChanged() final
++    {
++        m_connection->send(Messages::RemoteCaptureHaiku::SourceMutedChanged(m_identifier, m_source->muted(), m_source->interrupted()), 0);
++    }
++
++    void sourceSettingsChanged() final
++    {
++        m_connection->send(Messages::RemoteCaptureHaiku::SourceSettingsChanged(m_identifier, m_source->settings()), 0);
++    }
++
++    void sourceConfigurationChanged() final
++    {
++        m_connection->send(Messages::RemoteCaptureHaiku::SourceConfigurationChanged(m_identifier, m_source->persistentID(), m_source->settings(), m_source->capabilities()), 0);
++    }
++
++    // AudioSampleObserver, on the capture thread: the samples as they are,
++    // interleaved float.
++    void audioSamplesAvailable(const MediaTime& time, const PlatformAudioData& data, const AudioStreamDescription& description, size_t frameCount) final
++    {
++        auto* audio = dynamicDowncast<HaikuAudioData>(data);
++        if (!audio || !audio->channelCount())
++            return;
++        auto samples = audio->samples();
++        size_t count = frameCount * audio->channelCount();
++        if (samples.size() < count)
++            return;
++        double captureTime = audio->captureTime() ? audio->captureTime()->secondsSinceEpoch().value() : 0;
++        bool voiceProcessing = false;
++#if USE(LIBWEBRTC)
++        // The web process hands on what it plays while the microphone is
++        // processed here (the echo to remove).
++        voiceProcessing = HaikuVoiceProcessing::isListening();
++#endif
++        m_connection->send(Messages::RemoteCaptureHaiku::AudioSamples(m_identifier, time, captureTime, description.sampleRate(), audio->channelCount(), samples.first(count), voiceProcessing), 0);
++    }
++
++    // VideoFrameObserver, on the capture thread: the picture into a free
++    // shared buffer, which the web process copies and hands back.
++    void videoFrameAvailable(VideoFrame& frame, VideoFrameTimeMetadata) final
++    {
++        auto* picture = dynamicDowncast<VideoFrameHaiku>(frame);
++        if (!picture)
++            return;
++        uint8_t format = static_cast<uint8_t>(picture->format());
++        auto layout = remoteCaptureVideoLayout(format, picture->size());
++        if (!layout)
++            return;
++
++        Locker locker { m_videoLock };
++        uint32_t slot = 0;
++        while (slot < remoteCaptureVideoBufferCount && m_videoBuffers[slot].inUse)
++            ++slot;
++        if (slot == remoteCaptureVideoBufferCount)
++            return; // The web process is behind: this picture is dropped.
++
++        auto& buffer = m_videoBuffers[slot];
++        if (!buffer.memory || buffer.memory->size() < layout->byteCount) {
++            buffer.memory = SharedMemory::allocate(layout->byteCount);
++            if (!buffer.memory)
++                return;
++            auto handle = buffer.memory->createHandle(SharedMemory::Protection::ReadOnly);
++            if (!handle) {
++                buffer.memory = nullptr;
++                return;
++            }
++            m_connection->send(Messages::RemoteCaptureHaiku::VideoBuffer(m_identifier, slot, WTF::move(*handle)), 0);
++        }
++
++        auto destination = buffer.memory->mutableSpan();
++        size_t offset = 0;
++        for (unsigned plane = 0; plane < layout->planeCount; ++plane) {
++            auto& source = picture->plane(plane);
++            size_t rowBytes = layout->rowBytes[plane];
++            for (size_t row = 0; row < layout->rows[plane]; ++row) {
++                memcpy(destination.subspan(offset, rowBytes).data(), source.data + row * source.stride, rowBytes);
++                offset += rowBytes;
++            }
++        }
++        buffer.inUse = true;
++        auto size = picture->size();
++        m_connection->send(Messages::RemoteCaptureHaiku::VideoFrameReady(m_identifier, slot, format, size.width(), size.height(), frame.presentationTime(), frame.isMirrored(), static_cast<uint16_t>(frame.rotation()), picture->isOpaque()), 0);
++    }
++
++    const RealtimeMediaSourceIdentifier m_identifier;
++    const Ref<IPC::Connection> m_connection;
++    const Ref<RealtimeMediaSource> m_source;
++    bool m_isObservingMedia { false };
++    bool m_isEnded { false };
++
++    struct VideoBuffer {
++        RefPtr<SharedMemory> memory;
++        bool inUse { false };
++    };
++    Lock m_videoLock;
++    std::array<VideoBuffer, remoteCaptureVideoBufferCount> m_videoBuffers WTF_GUARDED_BY_LOCK(m_videoLock);
++};
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(UserMediaCaptureProxyHaiku);
++
++static HashMap<WebCore::ProcessIdentifier, std::unique_ptr<UserMediaCaptureProxyHaiku>>& captureProxies()
++{
++    static NeverDestroyed<HashMap<WebCore::ProcessIdentifier, std::unique_ptr<UserMediaCaptureProxyHaiku>>> proxies;
++    return proxies;
++}
++
++void UserMediaCaptureProxyHaiku::allowCapture(WebProcessProxy& process, bool audio, bool video, bool display)
++{
++    if (!captureInUIProcessHaiku() || (!audio && !video && !display))
++        return;
++    // The media services keep a device connected to the nodes of a program
++    // that ended: the browser lets go of its devices as it exits, as web
++    // processes did (WebProcess.cpp).
++    static std::once_flag exitHandler;
++    std::call_once(exitHandler, [] {
++        atexit([] {
++            HaikuCaptureConnection::disconnectAllBeforeExit();
++        });
++    });
++    auto& proxy = captureProxies().ensure(process.coreProcessIdentifier(), [&] {
++        auto proxy = makeUniqueWithoutRefCountedCheck<UserMediaCaptureProxyHaiku>(process);
++        process.addMessageReceiver(Messages::UserMediaCaptureProxyHaiku::messageReceiverName(), *proxy);
++        return proxy;
++    }).iterator->value;
++    // Granted for the life of the process, as with the GPU process on
++    // Cocoa (GPUConnectionToWebProcess::updateCaptureAccess).
++    proxy->m_allowsAudio |= audio;
++    proxy->m_allowsVideo |= video;
++    proxy->m_allowsDisplay |= display;
++}
++
++void UserMediaCaptureProxyHaiku::processEnded(WebProcessProxy& process)
++{
++    auto proxy = captureProxies().take(process.coreProcessIdentifier());
++    if (!proxy)
++        return;
++    process.removeMessageReceiver(Messages::UserMediaCaptureProxyHaiku::messageReceiverName());
++    proxy->stopAll();
++}
++
++UserMediaCaptureProxyHaiku::UserMediaCaptureProxyHaiku(WebProcessProxy& process)
++    : m_process(process)
++{
++}
++
++UserMediaCaptureProxyHaiku::~UserMediaCaptureProxyHaiku()
++{
++    stopAll();
++}
++
++void UserMediaCaptureProxyHaiku::ref() const
++{
++    m_process->ref();
++}
++
++void UserMediaCaptureProxyHaiku::deref() const
++{
++    m_process->deref();
++}
++
++void UserMediaCaptureProxyHaiku::stopAll()
++{
++    auto sources = std::exchange(m_sources, { });
++    for (auto& source : sources.values())
++        source->end();
++#if USE(LIBWEBRTC)
++    HaikuVoiceProcessing::singleton().renderEnded(this);
++#endif
++}
++
++bool UserMediaCaptureProxyHaiku::allows(CaptureDevice::DeviceType type) const
++{
++    switch (type) {
++    case CaptureDevice::DeviceType::Microphone:
++        return m_allowsAudio;
++    case CaptureDevice::DeviceType::Camera:
++        return m_allowsVideo;
++    case CaptureDevice::DeviceType::Screen:
++    case CaptureDevice::DeviceType::Window:
++    case CaptureDevice::DeviceType::SystemAudio:
++        return m_allowsDisplay;
++    default:
++        return false;
++    }
++}
++
++#define MESSAGE_CHECK(assertion) MESSAGE_CHECK_BASE(assertion, connection.get())
++#define MESSAGE_CHECK_COMPLETION(assertion, completion) MESSAGE_CHECK_COMPLETION_BASE(assertion, connection.get(), completion)
++
++void UserMediaCaptureProxyHaiku::createSource(RealtimeMediaSourceIdentifier identifier, CaptureDevice&& device, MediaDeviceHashSalts&& hashSalts, MediaConstraints&& constraints, bool windowContentOnly, PageIdentifier pageIdentifier, CreateSourceCallback&& callback)
++{
++    Ref connection = m_process->connection();
++    MESSAGE_CHECK_COMPLETION(!m_sources.contains(identifier), callback(false, CaptureSourceError { "The source exists"_s, MediaAccessDenialReason::InvalidAccess }, { }, { }));
++    if (!allows(device.type()) || (windowContentOnly && device.type() != CaptureDevice::DeviceType::Window)) {
++        callback(false, CaptureSourceError { "Request is not allowed"_s, MediaAccessDenialReason::PermissionDenied }, { }, { });
++        return;
++    }
++    if (constraints.isValid) {
++        MESSAGE_CHECK_COMPLETION(constraints.mandatoryConstraints.isValid(), callback(false, CaptureSourceError { "Invalid mandatoryConstraints"_s, MediaAccessDenialReason::InvalidConstraint }, { }, { }));
++        for (auto& advancedConstraint : constraints.advancedConstraints)
++            MESSAGE_CHECK_COMPLETION(advancedConstraint.isValid(), callback(false, CaptureSourceError { "Invalid advancedConstraints"_s, MediaAccessDenialReason::InvalidConstraint }, { }, { }));
++    }
++
++    auto sourceOrError = createHaikuCaptureSource(device, WTF::move(hashSalts), constraints.isValid ? &constraints : nullptr, pageIdentifier, windowContentOnly);
++    if (!sourceOrError) {
++        callback(false, WTF::move(sourceOrError.error), { }, { });
++        return;
++    }
++
++    auto proxy = UserMediaCaptureSourceProxyHaiku::create(identifier, WTF::move(connection), sourceOrError.source());
++    m_sources.add(identifier, proxy);
++    Ref source = proxy->source();
++    source->whenReady([proxy = WTF::move(proxy), callback = WTF::move(callback)](CaptureSourceError&& error) mutable {
++        Ref source = proxy->source();
++        bool created = !error;
++        callback(created, WTF::move(error), RealtimeMediaSourceSettings { source->settings() }, RealtimeMediaSourceCapabilities { source->capabilities() });
++    });
++}
++
++void UserMediaCaptureProxyHaiku::startProducingData(RealtimeMediaSourceIdentifier identifier)
++{
++    if (RefPtr proxy = m_sources.get(identifier))
++        proxy->start();
++}
++
++void UserMediaCaptureProxyHaiku::stopProducingData(RealtimeMediaSourceIdentifier identifier)
++{
++    if (RefPtr proxy = m_sources.get(identifier))
++        proxy->stop();
++}
++
++void UserMediaCaptureProxyHaiku::removeSource(RealtimeMediaSourceIdentifier identifier)
++{
++    if (RefPtr proxy = m_sources.take(identifier))
++        proxy->end();
++}
++
++void UserMediaCaptureProxyHaiku::applyConstraints(RealtimeMediaSourceIdentifier identifier, MediaConstraints&& constraints, ApplyConstraintsCallback&& callback)
++{
++    Ref connection = m_process->connection();
++    MESSAGE_CHECK_COMPLETION(constraints.isValid && constraints.mandatoryConstraints.isValid(), callback(std::nullopt, MediaConstraintType::Unknown, "Invalid constraints"_s));
++    for (auto& advancedConstraint : constraints.advancedConstraints)
++        MESSAGE_CHECK_COMPLETION(advancedConstraint.isValid(), callback(std::nullopt, MediaConstraintType::Unknown, "Invalid constraints"_s));
++
++    RefPtr proxy = m_sources.get(identifier);
++    if (!proxy) {
++        callback(std::nullopt, MediaConstraintType::Unknown, "The source is gone"_s);
++        return;
++    }
++    Ref source = proxy->source();
++    source->applyConstraints(constraints, [proxy, callback = WTF::move(callback)](auto&& error) mutable {
++        if (error) {
++            callback(std::nullopt, error->invalidConstraint, WTF::move(error->message));
++            return;
++        }
++        callback(RealtimeMediaSourceSettings { proxy->source().settings() }, MediaConstraintType::Unknown, { });
++    });
++}
++
++void UserMediaCaptureProxyHaiku::releaseVideoBuffer(RealtimeMediaSourceIdentifier identifier, uint32_t slot)
++{
++    Ref connection = m_process->connection();
++    MESSAGE_CHECK(slot < remoteCaptureVideoBufferCount);
++    if (RefPtr proxy = m_sources.get(identifier))
++        proxy->releaseVideoBuffer(slot);
++}
++
++void UserMediaCaptureProxyHaiku::echoReference(std::span<const float> samples)
++{
++#if USE(LIBWEBRTC)
++    // 10 ms at 48 kHz, mono (HaikuVoiceProcessing::flushRenderLocked()).
++    Ref connection = m_process->connection();
++    MESSAGE_CHECK(samples.size() <= 4800);
++    HaikuVoiceProcessing::singleton().analyzeRender(this, samples, 1, 48000);
++#else
++    UNUSED_PARAM(samples);
++#endif
++}
++
++#undef MESSAGE_CHECK
++#undef MESSAGE_CHECK_COMPLETION
++
++} // namespace WebKit
++
++#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.h b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4c1ec6a14a32af321b45354287c9ceaee2839bcb
+--- /dev/null
++++ b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.h
+@@ -0,0 +1,78 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++
++#include "MessageReceiver.h"
++#include <WebCore/CaptureDevice.h>
++#include <WebCore/MediaConstraintType.h>
++#include <WebCore/PageIdentifier.h>
++#include <WebCore/RealtimeMediaSourceIdentifier.h>
++#include <span>
++#include <wtf/CompletionHandler.h>
++#include <wtf/HashMap.h>
++#include <wtf/TZoneMalloc.h>
++#include <wtf/WeakRef.h>
++
++namespace WebCore {
++class RealtimeMediaSourceCapabilities;
++class RealtimeMediaSourceSettings;
++struct CaptureSourceError;
++struct MediaConstraints;
++struct MediaDeviceHashSalts;
++}
++
++namespace WebKit {
++
++class UserMediaCaptureSourceProxyHaiku;
++class WebProcessProxy;
++
++// The captures of one web process, recorded in the browser (Summit #525):
++// cameras, microphones, screens, windows and the computer's sound. The web
++// process asks for a source of a device its page was granted
++// (WebPageProxy::willStartCapture), starts and stops it, and gets the
++// pictures and samples (WebProcess/haiku/RemoteCaptureHaiku). It also hands
++// on what it plays, the echo the browser's voice processing removes from the
++// microphone.
++class UserMediaCaptureProxyHaiku final : public IPC::MessageReceiver {
++    WTF_MAKE_TZONE_ALLOCATED(UserMediaCaptureProxyHaiku);
++public:
++    // A page of `process` was granted these kinds of capture.
++    static void allowCapture(WebProcessProxy&, bool audio, bool video, bool display);
++    // The process exited or is going away: its captures stop.
++    static void processEnded(WebProcessProxy&);
++
++    explicit UserMediaCaptureProxyHaiku(WebProcessProxy&);
++    ~UserMediaCaptureProxyHaiku();
++
++    void ref() const final;
++    void deref() const final;
++
++    void didReceiveMessage(IPC::Connection&, IPC::Decoder&) final;
++
++private:
++    using CreateSourceCallback = CompletionHandler<void(bool created, WebCore::CaptureSourceError&&, WebCore::RealtimeMediaSourceSettings&&, WebCore::RealtimeMediaSourceCapabilities&&)>;
++    using ApplyConstraintsCallback = CompletionHandler<void(std::optional<WebCore::RealtimeMediaSourceSettings>&&, WebCore::MediaConstraintType, String&&)>;
++
++    // Messages::UserMediaCaptureProxyHaiku
++    void createSource(WebCore::RealtimeMediaSourceIdentifier, WebCore::CaptureDevice&&, WebCore::MediaDeviceHashSalts&&, WebCore::MediaConstraints&&, bool windowContentOnly, WebCore::PageIdentifier, CreateSourceCallback&&);
++    void startProducingData(WebCore::RealtimeMediaSourceIdentifier);
++    void stopProducingData(WebCore::RealtimeMediaSourceIdentifier);
++    void removeSource(WebCore::RealtimeMediaSourceIdentifier);
++    void applyConstraints(WebCore::RealtimeMediaSourceIdentifier, WebCore::MediaConstraints&&, ApplyConstraintsCallback&&);
++    void releaseVideoBuffer(WebCore::RealtimeMediaSourceIdentifier, uint32_t slot);
++    void echoReference(std::span<const float>);
++
++    bool allows(WebCore::CaptureDevice::DeviceType) const;
++    void stopAll();
++
++    WeakRef<WebProcessProxy> m_process;
++    bool m_allowsAudio { false };
++    bool m_allowsVideo { false };
++    bool m_allowsDisplay { false };
++    HashMap<WebCore::RealtimeMediaSourceIdentifier, Ref<UserMediaCaptureSourceProxyHaiku>> m_sources;
++};
++
++} // namespace WebKit
++
++#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.messages.in b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.messages.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..1230623805489287a0a29b0e01ccc610975d8062
+--- /dev/null
++++ b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.messages.in
+@@ -0,0 +1,22 @@
++# Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
++
++# A web process's captures, recorded in the browser (Summit #525).
++
++#if ENABLE(MEDIA_STREAM)
++
++[
++    ExceptionForEnabledBy,
++    DispatchedFrom=WebContent,
++    DispatchedTo=UI
++]
++messages -> UserMediaCaptureProxyHaiku {
++    CreateSource(WebCore::RealtimeMediaSourceIdentifier id, WebCore::CaptureDevice device, struct WebCore::MediaDeviceHashSalts hashSalts, struct WebCore::MediaConstraints constraints, bool windowContentOnly, WebCore::PageIdentifier pageIdentifier) -> (bool created, struct WebCore::CaptureSourceError error, WebCore::RealtimeMediaSourceSettings settings, WebCore::RealtimeMediaSourceCapabilities capabilities)
++    StartProducingData(WebCore::RealtimeMediaSourceIdentifier id)
++    StopProducingData(WebCore::RealtimeMediaSourceIdentifier id)
++    RemoveSource(WebCore::RealtimeMediaSourceIdentifier id)
++    ApplyConstraints(WebCore::RealtimeMediaSourceIdentifier id, struct WebCore::MediaConstraints constraints) -> (std::optional<WebCore::RealtimeMediaSourceSettings> settings, enum:uint8_t WebCore::MediaConstraintType invalidConstraint, String message)
++    ReleaseVideoBuffer(WebCore::RealtimeMediaSourceIdentifier id, uint32_t slot)
++    EchoReference(std::span<const float> samples)
++}
++
++#endif
 diff --git a/Source/WebKit/UIProcess/haiku/WebColorPickerHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebColorPickerHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..7f0f82faf4ddc6bba0c5392912b862afbf66217f
@@ -322416,6 +323385,514 @@ index 0000000000000000000000000000000000000000..bc3c562f4a48082b218132b02244485e
 +} // namespace WebKit
 +
 +#endif
+diff --git a/Source/WebKit/WebProcess/haiku/RemoteCaptureHaiku.cpp b/Source/WebKit/WebProcess/haiku/RemoteCaptureHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..cac1d48eb91d317de786d5ff24c8f49946e83a51
+--- /dev/null
++++ b/Source/WebKit/WebProcess/haiku/RemoteCaptureHaiku.cpp
+@@ -0,0 +1,404 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "RemoteCaptureHaiku.h"
++
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++
++#include "Connection.h"
++#include "MediaCaptureHaiku.h"
++#include "RemoteCaptureHaikuMessages.h"
++#include "UserMediaCaptureProxyHaikuMessages.h"
++#include "WebProcess.h"
++#include <WebCore/CaptureDevice.h>
++#include <WebCore/HaikuAudioData.h>
++#include <WebCore/HaikuRemoteCapture.h>
++#include <WebCore/MediaConstraints.h>
++#include <WebCore/MediaDeviceHashSalts.h>
++#include <WebCore/RealtimeMediaSource.h>
++#include <WebCore/RealtimeMediaSourceCapabilities.h>
++#include <WebCore/RealtimeMediaSourceSettings.h>
++#include <WebCore/VideoFrameHaiku.h>
++#include <cstring>
++#include <wtf/MainThread.h>
++
++#if USE(LIBWEBRTC)
++#include <WebCore/HaikuVoiceProcessing.h>
++#endif
++
++namespace WebKit {
++using namespace WebCore;
++
++static IPC::Connection* browserConnection()
++{
++    return WebProcess::singleton().parentProcessConnection();
++}
++
++// A camera, microphone, screen, window or the computer's sound, recorded by
++// the browser. Main thread, except the pictures and samples (the queue).
++class RemoteCaptureSourceHaiku final : public RealtimeMediaSource, public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<RemoteCaptureSourceHaiku, WTF::DestructionThread::MainRunLoop> {
++public:
++    static CaptureSourceOrError create(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier, bool windowContentOnly)
++    {
++        if (!pageIdentifier)
++            return CaptureSourceOrError(CaptureSourceError { "The request has no page"_s, MediaAccessDenialReason::InvalidAccess });
++        RefPtr connection = browserConnection();
++        if (!connection)
++            return CaptureSourceOrError(CaptureSourceError { "The browser is gone"_s, MediaAccessDenialReason::HardwareError });
++
++        Ref source = adoptRef(*new RemoteCaptureSourceHaiku(device, WTF::move(hashSalts), pageIdentifier));
++        RemoteCaptureHaiku::singleton().addSource(source);
++        MediaConstraints constraintsToSend = constraints ? *constraints : MediaConstraints { };
++        connection->sendWithAsyncReply(Messages::UserMediaCaptureProxyHaiku::CreateSource(source->m_identifier, device, source->deviceIDHashSalts(), constraintsToSend, windowContentOnly, *pageIdentifier),
++            [weakSource = ThreadSafeWeakPtr { source.get() }](bool created, CaptureSourceError&& error, RealtimeMediaSourceSettings&& settings, RealtimeMediaSourceCapabilities&& capabilities) mutable {
++                // A reply the browser never sent (no grant for this process,
++                // or the connection closed) comes with default values.
++                if (!created && !error)
++                    error = CaptureSourceError { "The browser did not create the source"_s, MediaAccessDenialReason::PermissionDenied };
++                if (RefPtr source = weakSource.get())
++                    source->created(WTF::move(error), WTF::move(settings), WTF::move(capabilities));
++            });
++        return CaptureSourceOrError(WTF::move(source));
++    }
++
++    ~RemoteCaptureSourceHaiku()
++    {
++        failReadyCallbacks();
++        if (!m_removed) {
++            RemoteCaptureHaiku::singleton().removeSource(m_identifier);
++            if (RefPtr connection = browserConnection())
++                connection->send(Messages::UserMediaCaptureProxyHaiku::RemoveSource(m_identifier), 0);
++        }
++    }
++
++    WTF_ABSTRACT_THREAD_SAFE_REF_COUNTED_AND_CAN_MAKE_WEAK_PTR_IMPL;
++
++    RealtimeMediaSourceIdentifier identifier() const { return m_identifier; }
++
++    const RealtimeMediaSourceCapabilities& capabilities() final { return m_capabilities; }
++    const RealtimeMediaSourceSettings& settings() final { return m_settings; }
++
++    void whenReady(CompletionHandler<void(CaptureSourceError&&)>&& callback) final
++    {
++        if (m_isReady) {
++            callback(CaptureSourceError { m_failure });
++            return;
++        }
++        m_readyCallbacks.append(WTF::move(callback));
++    }
++
++    void applyConstraints(const MediaConstraints& constraints, ApplyConstraintsHandler&& callback) final
++    {
++        RefPtr connection = browserConnection();
++        if (!connection) {
++            callback(ApplyConstraintsError { MediaConstraintType::Unknown, "The browser is gone"_s });
++            return;
++        }
++        connection->sendWithAsyncReply(Messages::UserMediaCaptureProxyHaiku::ApplyConstraints(m_identifier, constraints),
++            [weakThis = ThreadSafeWeakPtr { *this }, callback = WTF::move(callback)](std::optional<RealtimeMediaSourceSettings>&& settings, MediaConstraintType invalidConstraint, String&& message) mutable {
++                if (!settings) {
++                    callback(ApplyConstraintsError { invalidConstraint, WTF::move(message) });
++                    return;
++                }
++                if (RefPtr protectedThis = weakThis.get())
++                    protectedThis->setSettings(WTF::move(*settings));
++                callback({ });
++            });
++    }
++
++    // From the browser, on the main thread.
++    void stoppedByBrowser(bool didFail)
++    {
++        if (didFail)
++            captureFailed();
++        else
++            end();
++    }
++
++    void mutedChanged(bool muted, bool interrupted)
++    {
++        m_interrupted = interrupted;
++        notifyMutedChange(muted);
++    }
++
++    void setSettings(RealtimeMediaSourceSettings&& settings)
++    {
++        auto changed = m_settings.difference(settings);
++        m_settings = WTF::move(settings);
++        notifySettingsDidChangeObservers(changed);
++    }
++
++    void configurationChangedInBrowser(String&& persistentID, RealtimeMediaSourceSettings&& settings, RealtimeMediaSourceCapabilities&& capabilities)
++    {
++        setPersistentId(WTF::move(persistentID));
++        setSettings(WTF::move(settings));
++        m_capabilities = WTF::move(capabilities);
++        setName(m_settings.label());
++        RealtimeMediaSource::configurationChanged();
++    }
++
++    // From the browser, on the queue.
++    void audioSamples(const MediaTime& time, double captureTime, double sampleRate, uint32_t channels, std::span<const float> samples)
++    {
++        if (!channels || channels > 64 || !(sampleRate > 0) || samples.empty() || samples.size() % channels)
++            return;
++        std::optional<MonotonicTime> capturedAt;
++        if (captureTime > 0)
++            capturedAt = MonotonicTime::fromRawSeconds(captureTime);
++        HaikuAudioData data(samples, channels, capturedAt);
++        HaikuAudioStreamDescription description(sampleRate, channels);
++        audioSamplesAvailable(time, data, description, samples.size() / channels);
++    }
++
++    void videoBuffer(uint32_t slot, SharedMemory::Handle&& handle)
++    {
++        if (slot >= remoteCaptureVideoBufferCount)
++            return;
++        m_videoBuffers[slot] = SharedMemory::map(WTF::move(handle), SharedMemory::Protection::ReadOnly);
++    }
++
++    void videoFrameReady(uint32_t slot, uint8_t format, IntSize size, const MediaTime& time, bool mirrored, uint16_t rotation, bool opaque)
++    {
++        if (slot >= remoteCaptureVideoBufferCount)
++            return;
++        RefPtr<VideoFrameHaiku> picture;
++        auto layout = remoteCaptureVideoLayout(format, size);
++        RefPtr memory = m_videoBuffers[slot];
++        if (layout && memory && memory->size() >= layout->byteCount) {
++            picture = VideoFrameHaiku::create(static_cast<VideoFrameHaiku::Format>(format), size, time, mirrored, videoFrameRotation(rotation));
++            auto source = memory->span();
++            size_t offset = 0;
++            for (unsigned plane = 0; plane < layout->planeCount; ++plane) {
++                auto& destination = picture->plane(plane);
++                size_t rowBytes = layout->rowBytes[plane];
++                for (size_t row = 0; row < layout->rows[plane]; ++row) {
++                    memcpy(destination.data + row * destination.stride, source.subspan(offset, rowBytes).data(), rowBytes);
++                    offset += rowBytes;
++                }
++            }
++            picture->setIsOpaque(opaque);
++        }
++        // Copied (or not usable): the browser may fill the buffer again.
++        if (RefPtr connection = browserConnection())
++            connection->send(Messages::UserMediaCaptureProxyHaiku::ReleaseVideoBuffer(m_identifier, slot), 0);
++        if (!picture)
++            return;
++
++        if (size != m_lastPictureSize) {
++            m_lastPictureSize = size;
++            callOnMainRunLoop([weakThis = ThreadSafeWeakPtr { *this }, size] {
++                if (RefPtr protectedThis = weakThis.get())
++                    protectedThis->setIntrinsicSize(size);
++            });
++        }
++        videoFrameAvailable(*picture, { });
++    }
++
++private:
++    RemoteCaptureSourceHaiku(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, std::optional<PageIdentifier> pageIdentifier)
++        : RealtimeMediaSource(device, WTF::move(hashSalts), pageIdentifier)
++        , m_identifier(RealtimeMediaSourceIdentifier::generate())
++        , m_deviceType(device.type())
++    {
++    }
++
++    static VideoFrameRotation videoFrameRotation(uint16_t rotation)
++    {
++        switch (rotation) {
++        case static_cast<uint16_t>(VideoFrameRotation::UpsideDown):
++            return VideoFrameRotation::UpsideDown;
++        case static_cast<uint16_t>(VideoFrameRotation::Right):
++            return VideoFrameRotation::Right;
++        case static_cast<uint16_t>(VideoFrameRotation::Left):
++            return VideoFrameRotation::Left;
++        default:
++            return VideoFrameRotation::None;
++        }
++    }
++
++    void created(CaptureSourceError&& error, RealtimeMediaSourceSettings&& settings, RealtimeMediaSourceCapabilities&& capabilities)
++    {
++        if (m_isReady)
++            return;
++        if (!error) {
++            m_capabilities = WTF::move(capabilities);
++            setSettings(WTF::move(settings));
++            setName(m_settings.label());
++        }
++        m_isReady = true;
++        m_failure = WTF::move(error);
++        for (auto& callback : std::exchange(m_readyCallbacks, { }))
++            callback(CaptureSourceError { m_failure });
++    }
++
++    void failReadyCallbacks()
++    {
++        for (auto& callback : std::exchange(m_readyCallbacks, { }))
++            callback(CaptureSourceError { "The source is gone"_s, MediaAccessDenialReason::InvalidAccess });
++    }
++
++    bool isCaptureSource() const final { return true; }
++    CaptureDevice::DeviceType deviceType() const final { return m_deviceType; }
++    bool interrupted() const final { return m_interrupted; }
++
++    void startProducingData() final
++    {
++        m_interrupted = false;
++        if (RefPtr connection = browserConnection())
++            connection->send(Messages::UserMediaCaptureProxyHaiku::StartProducingData(m_identifier), 0);
++    }
++
++    void stopProducingData() final
++    {
++        m_interrupted = false;
++        if (RefPtr connection = browserConnection())
++            connection->send(Messages::UserMediaCaptureProxyHaiku::StopProducingData(m_identifier), 0);
++    }
++
++    void didEnd() final
++    {
++        if (m_removed)
++            return;
++        m_removed = true;
++        RemoteCaptureHaiku::singleton().removeSource(m_identifier);
++        if (RefPtr connection = browserConnection())
++            connection->send(Messages::UserMediaCaptureProxyHaiku::RemoveSource(m_identifier), 0);
++    }
++
++    const RealtimeMediaSourceIdentifier m_identifier;
++    const CaptureDevice::DeviceType m_deviceType;
++    RealtimeMediaSourceCapabilities m_capabilities;
++    RealtimeMediaSourceSettings m_settings;
++    bool m_isReady { false };
++    bool m_removed { false };
++    std::atomic<bool> m_interrupted { false };
++    CaptureSourceError m_failure;
++    Vector<CompletionHandler<void(CaptureSourceError&&)>> m_readyCallbacks;
++
++    // The queue's.
++    std::array<RefPtr<SharedMemory>, remoteCaptureVideoBufferCount> m_videoBuffers;
++    IntSize m_lastPictureSize;
++};
++
++static CaptureSourceOrError createRemoteCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier, bool windowContentOnly)
++{
++    return RemoteCaptureSourceHaiku::create(device, WTF::move(hashSalts), constraints, pageIdentifier, windowContentOnly);
++}
++
++#if USE(LIBWEBRTC)
++// What this process plays, mixed (48 kHz mono, 10 ms at a time), for the
++// browser's echo canceller. Any audio thread.
++static void sendEchoReference(std::span<const float> samples)
++{
++    if (RefPtr connection = browserConnection())
++        connection->send(Messages::UserMediaCaptureProxyHaiku::EchoReference(samples), 0);
++}
++#endif
++
++void RemoteCaptureHaiku::initialize()
++{
++    if (!captureInUIProcessHaiku())
++        return;
++    singleton();
++    setHaikuRemoteCapture(createRemoteCaptureSource);
++#if USE(LIBWEBRTC)
++    HaikuVoiceProcessing::setReferenceSink(sendEchoReference);
++#endif
++}
++
++RemoteCaptureHaiku& RemoteCaptureHaiku::singleton()
++{
++    // For the life of the process.
++    static RemoteCaptureHaiku* manager = &adoptRef(*new RemoteCaptureHaiku).leakRef();
++    return *manager;
++}
++
++RemoteCaptureHaiku::RemoteCaptureHaiku()
++    : m_queue(WorkQueue::create("Summit capture"_s, WorkQueue::QOS::UserInteractive))
++{
++    if (RefPtr connection = browserConnection())
++        connection->addWorkQueueMessageReceiver(Messages::RemoteCaptureHaiku::messageReceiverName(), m_queue, *this);
++}
++
++void RemoteCaptureHaiku::addSource(RemoteCaptureSourceHaiku& source)
++{
++    Locker locker { m_lock };
++    m_sources.set(source.identifier(), ThreadSafeWeakPtr { source });
++}
++
++void RemoteCaptureHaiku::removeSource(RealtimeMediaSourceIdentifier identifier)
++{
++    Locker locker { m_lock };
++    m_sources.remove(identifier);
++}
++
++RefPtr<RemoteCaptureSourceHaiku> RemoteCaptureHaiku::source(RealtimeMediaSourceIdentifier identifier)
++{
++    Locker locker { m_lock };
++    return m_sources.get(identifier).get();
++}
++
++void RemoteCaptureHaiku::sourceStopped(RealtimeMediaSourceIdentifier identifier, bool didFail)
++{
++    callOnMainRunLoop([this, identifier, didFail] {
++        if (RefPtr source = this->source(identifier))
++            source->stoppedByBrowser(didFail);
++    });
++}
++
++void RemoteCaptureHaiku::sourceMutedChanged(RealtimeMediaSourceIdentifier identifier, bool muted, bool interrupted)
++{
++    callOnMainRunLoop([this, identifier, muted, interrupted] {
++        if (RefPtr source = this->source(identifier))
++            source->mutedChanged(muted, interrupted);
++    });
++}
++
++void RemoteCaptureHaiku::sourceSettingsChanged(RealtimeMediaSourceIdentifier identifier, RealtimeMediaSourceSettings&& settings)
++{
++    callOnMainRunLoop([this, identifier, settings = settings.isolatedCopy()]() mutable {
++        if (RefPtr source = this->source(identifier))
++            source->setSettings(WTF::move(settings));
++    });
++}
++
++void RemoteCaptureHaiku::sourceConfigurationChanged(RealtimeMediaSourceIdentifier identifier, String&& persistentID, RealtimeMediaSourceSettings&& settings, RealtimeMediaSourceCapabilities&& capabilities)
++{
++    callOnMainRunLoop([this, identifier, persistentID = WTF::move(persistentID).isolatedCopy(), settings = settings.isolatedCopy(), capabilities = capabilities.isolatedCopy()]() mutable {
++        if (RefPtr source = this->source(identifier))
++            source->configurationChangedInBrowser(WTF::move(persistentID), WTF::move(settings), WTF::move(capabilities));
++    });
++}
++
++void RemoteCaptureHaiku::audioSamples(RealtimeMediaSourceIdentifier identifier, const MediaTime& time, double captureTime, double sampleRate, uint32_t channels, std::span<const float> samples, bool voiceProcessing)
++{
++#if USE(LIBWEBRTC)
++    if (voiceProcessing)
++        HaikuVoiceProcessing::noteRemoteCapture();
++#else
++    UNUSED_PARAM(voiceProcessing);
++#endif
++    if (RefPtr source = this->source(identifier))
++        source->audioSamples(time, captureTime, sampleRate, channels, samples);
++}
++
++void RemoteCaptureHaiku::videoBuffer(RealtimeMediaSourceIdentifier identifier, uint32_t slot, SharedMemory::Handle&& handle)
++{
++    if (RefPtr source = this->source(identifier))
++        source->videoBuffer(slot, WTF::move(handle));
++}
++
++void RemoteCaptureHaiku::videoFrameReady(RealtimeMediaSourceIdentifier identifier, uint32_t slot, uint8_t format, int32_t width, int32_t height, const MediaTime& time, bool mirrored, uint16_t rotation, bool opaque)
++{
++    RefPtr source = this->source(identifier);
++    if (!source) {
++        if (RefPtr connection = browserConnection())
++            connection->send(Messages::UserMediaCaptureProxyHaiku::ReleaseVideoBuffer(identifier, slot), 0);
++        return;
++    }
++    source->videoFrameReady(slot, format, IntSize(width, height), time, mirrored, rotation, opaque);
++}
++
++} // namespace WebKit
++
++#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/WebProcess/haiku/RemoteCaptureHaiku.h b/Source/WebKit/WebProcess/haiku/RemoteCaptureHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..144480b30c996347983eb405a99682b248627ea8
+--- /dev/null
++++ b/Source/WebKit/WebProcess/haiku/RemoteCaptureHaiku.h
+@@ -0,0 +1,65 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++
++#include "WorkQueueMessageReceiver.h"
++#include <WebCore/RealtimeMediaSourceIdentifier.h>
++#include <WebCore/SharedMemory.h>
++#include <span>
++#include <wtf/HashMap.h>
++#include <wtf/Lock.h>
++#include <wtf/MediaTime.h>
++#include <wtf/ThreadSafeWeakPtr.h>
++#include <wtf/WorkQueue.h>
++
++namespace WebCore {
++class RealtimeMediaSourceCapabilities;
++class RealtimeMediaSourceSettings;
++}
++
++namespace WebKit {
++
++class RemoteCaptureSourceHaiku;
++
++// This web process's captures, recorded by the browser (Summit #525,
++// UIProcess/haiku/UserMediaCaptureProxyHaiku): the port's capture factories
++// hand out RemoteCaptureSourceHaiku sources, whose pictures and samples come
++// from the browser on a queue of their own (not this process's main thread,
++// which a page can keep busy). What this process plays goes to the browser
++// too, for its echo canceller.
++class RemoteCaptureHaiku final : public IPC::WorkQueueMessageReceiver<WTF::DestructionThread::Any> {
++public:
++    // As the web process starts: captures come from the browser unless
++    // SUMMIT_CAPTURE_IN_WEB_PROCESS=1.
++    static void initialize();
++    static RemoteCaptureHaiku& singleton();
++
++    // Main thread.
++    void addSource(RemoteCaptureSourceHaiku&);
++    void removeSource(WebCore::RealtimeMediaSourceIdentifier);
++
++    void didReceiveMessage(IPC::Connection&, IPC::Decoder&) final;
++
++private:
++    RemoteCaptureHaiku();
++
++    RefPtr<RemoteCaptureSourceHaiku> source(WebCore::RealtimeMediaSourceIdentifier);
++
++    // Messages::RemoteCaptureHaiku, on m_queue.
++    void sourceStopped(WebCore::RealtimeMediaSourceIdentifier, bool didFail);
++    void sourceMutedChanged(WebCore::RealtimeMediaSourceIdentifier, bool muted, bool interrupted);
++    void sourceSettingsChanged(WebCore::RealtimeMediaSourceIdentifier, WebCore::RealtimeMediaSourceSettings&&);
++    void sourceConfigurationChanged(WebCore::RealtimeMediaSourceIdentifier, String&& persistentID, WebCore::RealtimeMediaSourceSettings&&, WebCore::RealtimeMediaSourceCapabilities&&);
++    void audioSamples(WebCore::RealtimeMediaSourceIdentifier, const MediaTime&, double captureTime, double sampleRate, uint32_t channels, std::span<const float>, bool voiceProcessing);
++    void videoBuffer(WebCore::RealtimeMediaSourceIdentifier, uint32_t slot, WebCore::SharedMemory::Handle&&);
++    void videoFrameReady(WebCore::RealtimeMediaSourceIdentifier, uint32_t slot, uint8_t format, int32_t width, int32_t height, const MediaTime&, bool mirrored, uint16_t rotation, bool opaque);
++
++    const Ref<WorkQueue> m_queue;
++    Lock m_lock;
++    HashMap<WebCore::RealtimeMediaSourceIdentifier, ThreadSafeWeakPtr<RemoteCaptureSourceHaiku>> m_sources WTF_GUARDED_BY_LOCK(m_lock);
++};
++
++} // namespace WebKit
++
++#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/WebProcess/haiku/RemoteCaptureHaiku.messages.in b/Source/WebKit/WebProcess/haiku/RemoteCaptureHaiku.messages.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad83a53c515302ce7549528cf6cff971da1a9e8a
+--- /dev/null
++++ b/Source/WebKit/WebProcess/haiku/RemoteCaptureHaiku.messages.in
+@@ -0,0 +1,21 @@
++# Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
++
++# The browser's captures for this web process (Summit #525).
++
++#if ENABLE(MEDIA_STREAM)
++
++[
++    DispatchedFrom=UI,
++    DispatchedTo=WebContent
++]
++messages -> RemoteCaptureHaiku {
++    SourceStopped(WebCore::RealtimeMediaSourceIdentifier id, bool didFail)
++    SourceMutedChanged(WebCore::RealtimeMediaSourceIdentifier id, bool muted, bool interrupted)
++    SourceSettingsChanged(WebCore::RealtimeMediaSourceIdentifier id, WebCore::RealtimeMediaSourceSettings settings)
++    SourceConfigurationChanged(WebCore::RealtimeMediaSourceIdentifier id, String persistentID, WebCore::RealtimeMediaSourceSettings settings, WebCore::RealtimeMediaSourceCapabilities capabilities)
++    AudioSamples(WebCore::RealtimeMediaSourceIdentifier id, MediaTime time, double captureTime, double sampleRate, uint32_t channels, std::span<const float> samples, bool voiceProcessing)
++    VideoBuffer(WebCore::RealtimeMediaSourceIdentifier id, uint32_t slot, WebCore::SharedMemory::Handle buffer)
++    VideoFrameReady(WebCore::RealtimeMediaSourceIdentifier id, uint32_t slot, uint8_t format, int32_t width, int32_t height, MediaTime time, bool mirrored, uint16_t rotation, bool opaque)
++}
++
++#endif
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcess.rdef b/Source/WebKit/WebProcess/haiku/WebProcess.rdef
 new file mode 100644
 index 0000000000000000000000000000000000000000..6549d7f5c9eac54d993817a051d3965dba9302ef
@@ -322719,10 +324196,10 @@ index 0000000000000000000000000000000000000000..a150bd67553ae6f1864c655cd04be661
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b66956bc22c0a65b839bae34604f58c64c1ba326
+index 0000000000000000000000000000000000000000..591ea5ecf5bbed13ca63b78985f82e25c6340cf8
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,336 @@
 +/*
 + * Copyright (C) 2014,2019 Haiku, Inc.
 + *
@@ -322759,6 +324236,7 @@ index 0000000000000000000000000000000000000000..b66956bc22c0a65b839bae34604f58c6
 +
 +#include "WebProcessCreationParameters.h"
 +#include "WebProcessDiagnosticsHaiku.h"
++#include "RemoteCaptureHaiku.h"
 +#include "WebProcessDataStoreParameters.h"
 +#include "WebSleepDisablerClient.h"
 +#include <Application.h>
@@ -322938,6 +324416,11 @@ index 0000000000000000000000000000000000000000..b66956bc22c0a65b839bae34604f58c6
 +    // Cocoa, and the browser keeps the screen on while it shows the page
 +    // (ScreenAwakeRequestsHaiku in UIProcess/haiku/WebView.cpp).
 +    WebCore::sleepDisablerClient() = makeUnique<WebSleepDisablerClient>();
++#if ENABLE(MEDIA_STREAM)
++    // Cameras, microphones and the screen are recorded by the browser, which
++    // hands this process the pictures and samples (#525).
++    RemoteCaptureHaiku::initialize();
++#endif
 +}
 +
 +// The GPU display, made on first need (#170). Declared where it is used:
