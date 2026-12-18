@@ -1107,36 +1107,30 @@ above. The WebGL 2 context recovered after each of two GPU service exits.
 
 ### Measured against the ordinary renderer (#477)
 
-On 18 December 2026 the same POCO C95 Pro ran a release build (main
-4ee5b403 with the CI engine of c6afa8a, sideload-signed) in both modes.
-A measurement-only change, not committed, let that build read
-`summit.env` from its external files folder and show over the lock
-screen. Thermal status stayed 0. Isolated counts as
-"meaningfully slower" when it loses more than 5 % on Speedometer 3.1 or
-on scrolling, or more than 10 % of frames on WebGL or video. By that
-measure it is still slower everywhere that paints a lot:
+On 18 December 2026 the same POCO C95 Pro ran release builds in both
+modes, sideload-signed: first main 4ee5b403 with the CI engine of
+c6afa8a, then the same with the engine changes below. A
+measurement-only change, not committed, let those builds read
+`summit.env` from their external files folder and show over the lock
+screen. Thermal status stayed 0. Isolated counts as "meaningfully
+slower" when it loses more than 5 % on Speedometer 3.1 or on scrolling,
+or more than 10 % of frames on WebGL or video. By that measure it is
+still slower everywhere that paints a lot, except scrolling:
 
-| Check | Ordinary | Isolated |
-| --- | --- | --- |
-| `scroll.html?frames=300&idleFrames=60`, 2 + 2 runs | 59.95–60.05 fps | 50.59–50.86 fps |
-| Speedometer 3.1, 2 + 2 runs | 3.674, 3.71 | 2.92, 2.885 |
-| WebGL Aquarium, 500 fish | 59.5–60 fps | 15 fps |
-| 1080p30 H.264 file, 30 s | 896 frames, 0 dropped, CPU 59 % | 660 frames, CPU 217 % |
-| Same through Media Source Extensions | 897 frames, CPU 61 % | 746 frames, CPU 196 % |
-| 640 × 480 canvas sent through a loopback call (VP8), 30 s | 20.1, 22.1 frames/s | 18.4, 17.5 frames/s |
-| 10 minutes of browsing (16 sites, scrolling) | CPU 465 s, 23.6 mAh, PSS median 1.80 GB | CPU 597 s, 26.5 mAh, PSS median 1.16 GB |
+| Check | Ordinary | Isolated, CI engine | Isolated, with the fixes below |
+| --- | --- | --- | --- |
+| `scroll.html?frames=300&idleFrames=60`, 2 runs each | 59.95–60.07 fps | 50.59–50.86 fps | 60.02, 60.07 fps |
+| Speedometer 3.1 | 3.674, 3.71, 3.675 | 2.92, 2.885 (wrong, see below) | 2.422 |
+| WebGL Aquarium, 500 fish | 59.5–60 fps | 15 fps | 17 fps |
+| 1080p30 H.264 file, 30 s | 896 frames, 0 dropped, CPU 59 % | 660 frames, CPU 217 % | not changed |
+| Same through Media Source Extensions | 897 frames, CPU 61 % | 746 frames, CPU 196 % | not changed |
+| 640 × 480 canvas sent through a loopback call (VP8), 30 s | 20.1, 22.1 frames/s | 18.4, 17.5 frames/s | not changed |
+| 10 minutes of browsing (16 sites, scrolling) | CPU 465 s, 23.6 mAh, PSS median 1.80 GB | CPU 597 s, 26.5 mAh, PSS median 1.16 GB | not measured |
 
 The mAh figures are Android's own estimate for the app (batterystats
 with the charger reported unplugged), not a meter. Isolated used less
 memory because renderers hold no GPU memory and their processes end
-sooner. In Speedometer most of the loss is canvas: Charts-chartjs took
-656 ms instead of 177 ms and Perf-Dashboard 731 ms instead of 318 ms,
-the other suites about 12 % more. A trace of the isolated Aquarium
-spent about 20 ms a frame in the GPU process (drawing and reading back
-the canvas) and 37 ms on the renderer's main thread painting the page
-with that picture, one after the other. Before this can be the default,
-WebGL and video need to reach the screen without a trip through the
-renderer's software painting, and 2D canvas needs a faster path.
+sooner.
 
 Downloads, file uploads (picked in Android's document picker), a
 WebExtension (content script, background messages, storage) and Tor
@@ -1145,21 +1139,51 @@ Android in either mode. Camera and microphone could not be checked:
 the engine has no capture devices on Android in either mode
 (`enumerateDevices()` is empty and `getUserMedia()` never answers).
 
-Two problems of isolated renderers showed up in these checks:
+Engine changes for isolated renderers, all Android only:
 
-- Without compositing the page scale is the root view's own transform,
-  and repaints land at the unscaled place: on a page shown zoomed out (no
-  viewport tag, or pinch zoom) changed parts stay as they were. To see
-  it, animate a `canvas` or text with `requestAnimationFrame()` on a page
-  without a viewport tag; `tools/bench/pages/rtc-selftest.html` shows it
-  too. `RenderObject::issueRepaint()` substitutes the view for a missing
-  repaint container without applying the view's transform, and a full
-  layout's paint offset cache leaves the transform out as well.
-- Every scroll repaints the whole view in software (the GLib
-  `DrawingArea::scroll()` asks for a full repaint): in the scroll test
-  the renderer's main thread was busy for 12 of 15 seconds, which is the
-  50 fps above. WebCore says what moved, so the last frame's pixels can
-  move and only the uncovered strip be painted.
+- Page scale. Without compositing the page scale is the root view's
+  own transform, and repaints landed at the unscaled place: on a page
+  shown zoomed out (no viewport tag, or pinch zoom) changed parts
+  stayed as they were. `RenderObject::issueRepaint()` now maps a repaint
+  that falls back to the view through the view's transform, and a full
+  layout of a transformed view no longer uses the paint offset cache,
+  which leaves the transform out. A canvas and a `div` animated on pages
+  without a viewport tag, and `tools/bench/pages/rtc-selftest.html`,
+  now update. Speedometer runs at page scale 0.42 on the phone
+  (`width=850`), so the CI engine's isolated scores above skipped most
+  repaints; 2.422 is the honest figure.
+- Scrolling. The GLib `DrawingArea::scroll()` asked for a full repaint
+  on every scroll; the software frame renderer now moves the last
+  frame's pixels and paints only the uncovered strip and what WebCore
+  marked. `SUMMIT_SCROLL_BLIT=0` turns this off (in processes that read
+  `summit.env`; isolated ones do not). Screenshots after scripted
+  scrolling of the page, an overflow scroller and an iframe, with fixed
+  and sticky boxes, were identical with and without it.
+- WebGL. The GPU process reads the frame straight into the shared
+  bitmap and turns it upright and into BGRA in one pass, instead of a
+  read, a flip and a draw into a new bitmap; the renderer draws that
+  image directly instead of copying it into a canvas-sized buffer
+  first. Per Aquarium frame the renderer's main thread went from 39 to
+  32 ms and the GPU process's GL thread from 23 to 22 ms.
+
+What still keeps isolation opt-in:
+
+- WebGL: 17 fps against 60. Most of a frame is now the driver's
+  read-back of the 1024 × 1024 canvas into memory and the renderer's
+  bilinear scaling of it into the page, one after the other. The way
+  out is to put the GPU process's buffer on the screen without the
+  renderer: an `AHardwareBuffer` the UI process shows in its own
+  `SurfaceControl` under the canvas's place, as ordinary renderers'
+  compositors already use. That needs the canvas's rectangle, clip and
+  stacking from the renderer, and a hole in the page's frame for opaque
+  canvases.
+- Video: isolated UIDs cannot use Android's codec service, so isolated
+  renderers decode in software (CPU 217 % against 59 %). Decoding and
+  showing video in the GPU process is the fix.
+- 2D canvas: Charts-chartjs spends 57 % of the renderer's main thread
+  in Skia's software path filling and stroking; ordinary renderers
+  draw it on the GPU. Only drawing canvases in the GPU process (WebKit's
+  remote canvas, not built for WPE) would close that gap.
 
 Isolation stays opt-in, in debug builds only.
 
