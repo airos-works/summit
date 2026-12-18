@@ -81529,7 +81529,7 @@ index 0000000000000000000000000000000000000000..5437db318814a5d368231f6dcf87d651
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8cf0a5bbebb570fb162097d84e7426b6ce5e73fd
+index 0000000000000000000000000000000000000000..cec4c34088a925976085181e7c2f9e6c1ece0494
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 @@ -0,0 +1,3929 @@
@@ -84086,7 +84086,7 @@ index 0000000000000000000000000000000000000000..8cf0a5bbebb570fb162097d84e7426b6
 +    , m_playbackTimer(RunLoop::mainSingleton(), "MediaPlayerPrivateHaikuMSE::PlaybackTimer"_s, this, &MediaPlayerPrivateHaikuMSE::playbackTimerFired)
 +    , m_hiddenVideoTimerHaiku(RunLoop::mainSingleton(), "MediaPlayerPrivateHaikuMSE::HiddenVideoTimer"_s, this, &MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku)
 +{
-+#if USE(SUMMIT)
++#if USE(SUMMIT) && PLATFORM(HAIKU)
 +    // The renderers' threads wait for the clock while it is stopped (#684).
 +    m_clock.setChangeHandler([this] {
 +        if (m_videoRenderer)
