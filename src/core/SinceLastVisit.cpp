@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <iterator>
+#include <limits>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -38,7 +39,9 @@ uint64_t Fnv1a(std::string_view text)
     return hash;
 }
 
-constexpr char kMagic[4] = { 'S', 'L', 'V', '1' };
+// SLV1 files (the first version) were kept for every page visited: they are
+// removed when the folder is read.
+constexpr char kMagic[4] = { 'S', 'L', 'V', '2' };
 constexpr uint64_t kHashMask = (uint64_t(1) << 53) - 1;
 constexpr size_t kMaxKey = 2048;
 
@@ -62,8 +65,8 @@ uint32_t Get32(const unsigned char* data)
     for (int i = 0; i < 4; ++i) value |= uint32_t(data[i]) << (8 * i);
     return value;
 }
-// magic, base time, last time, key length, base count, last count.
-constexpr size_t kHeader = 4 + 8 + 8 + 4 + 4 + 4;
+// magic, base time, last time, key length, base count.
+constexpr size_t kHeader = 4 + 8 + 8 + 4 + 4;
 
 // The hashes a message carries: whole numbers in 0..2^53, at most
 // Store::kMaxHashes * 2 of them.
@@ -84,20 +87,6 @@ std::vector<uint64_t> HashesOf(const json& message)
     return hashes;
 }
 
-// The union of two sorted lists: all of current, then as much of earlier
-// as fits.
-std::vector<uint64_t> Merge(const std::vector<uint64_t>& current, const std::vector<uint64_t>& earlier)
-{
-    std::vector<uint64_t> extra;
-    std::set_difference(earlier.begin(), earlier.end(), current.begin(), current.end(), std::back_inserter(extra));
-    const size_t room = Store::kMaxHashes > current.size() ? Store::kMaxHashes - current.size() : 0;
-    if (extra.size() > room) extra.resize(room);
-    std::vector<uint64_t> merged;
-    merged.reserve(current.size() + extra.size());
-    std::merge(current.begin(), current.end(), extra.begin(), extra.end(), std::back_inserter(merged));
-    return merged;
-}
-
 std::vector<uint64_t> Unique(std::vector<uint64_t> hashes)
 {
     std::sort(hashes.begin(), hashes.end());
@@ -107,15 +96,9 @@ std::vector<uint64_t> Unique(std::vector<uint64_t> hashes)
 }
 } // namespace
 
-std::string GapLabel(int minutes)
-{
-    if (minutes < 60) return std::to_string(minutes) + " minutes";
-    if (minutes < 1440) return std::to_string(minutes / 60) + (minutes == 60 ? " hour" : " hours");
-    return minutes == 1440 ? "1 day" : std::to_string(minutes / 1440) + " days";
-}
-
 std::string KeepLabel(int days)
 {
+    if (days <= 0) return "Never";
     if (days == 7) return "1 week";
     if (days == 365) return "1 year";
     if (days % 30 == 0) return std::to_string(days / 30) + (days == 30 ? " month" : " months");
@@ -204,18 +187,16 @@ bool Store::Read(const fs::path& path, Entry& entry, bool headerOnly) const
         return false;
     entry.baseTime = static_cast<int64_t>(Get64(header + 4));
     entry.lastTime = static_cast<int64_t>(Get64(header + 12));
-    const uint32_t keyLength = Get32(header + 20), baseCount = Get32(header + 24), lastCount = Get32(header + 28);
-    if (keyLength == 0 || keyLength > kMaxKey || baseCount > kMaxHashes || lastCount > kMaxHashes) return false;
+    const uint32_t keyLength = Get32(header + 20), baseCount = Get32(header + 24);
+    if (keyLength == 0 || keyLength > kMaxKey || baseCount > kMaxHashes) return false;
     entry.key.resize(keyLength);
     if (!file.read(entry.key.data(), keyLength)) return false;
     if (headerOnly) return true;
-    std::string data((baseCount + lastCount) * size_t(8), '\0');
+    std::string data(baseCount * size_t(8), '\0');
     if (!file.read(data.data(), static_cast<std::streamsize>(data.size()))) return false;
     const auto* bytes = reinterpret_cast<const unsigned char*>(data.data());
     entry.base.resize(baseCount);
-    entry.last.resize(lastCount);
     for (uint32_t i = 0; i < baseCount; ++i) entry.base[i] = Get64(bytes + 8 * i);
-    for (uint32_t i = 0; i < lastCount; ++i) entry.last[i] = Get64(bytes + 8 * (baseCount + i));
     return true;
 }
 
@@ -226,10 +207,8 @@ bool Store::Write(const fs::path& path, const Entry& entry) const
     Put64(out, static_cast<uint64_t>(entry.lastTime));
     Put32(out, static_cast<uint32_t>(entry.key.size()));
     Put32(out, static_cast<uint32_t>(entry.base.size()));
-    Put32(out, static_cast<uint32_t>(entry.last.size()));
     out += entry.key;
     for (auto hash : entry.base) Put64(out, hash);
-    for (auto hash : entry.last) Put64(out, hash);
     std::error_code error;
     fs::create_directories(path.parent_path(), error);
     auto temporary = path;
@@ -243,40 +222,100 @@ bool Store::Write(const fs::path& path, const Entry& entry) const
     return !error;
 }
 
-Store::Visit Store::Record(const std::string& key, const std::vector<uint64_t>& reported, bool first, int64_t now, int64_t gap)
+void Store::ScanLocked(const std::function<bool(const Entry&)>& remove, size_t* removed) const
+{
+    fTracked.clear();
+    fLoaded = true;
+    std::error_code error;
+    if (!fs::is_directory(fDirectory, error)) return;
+    for (fs::recursive_directory_iterator it(fDirectory, error), end; !error && it != end; it.increment(error)) {
+        if (!it->is_regular_file(error)) continue;
+        const auto& path = it->path();
+        std::error_code removal;
+        if (path.extension() == ".new") { fs::remove(path, removal); continue; }
+        if (path.extension() != ".slv") continue;
+        Entry entry;
+        // An unreadable file (or one of the first version's) is no tracked page's.
+        if (!Read(path, entry, true) || (remove && remove(entry))) {
+            if (fs::remove(path, removal) && removed) ++*removed;
+            continue;
+        }
+        fTracked.insert(entry.key);
+    }
+}
+
+void Store::LoadLocked() const
+{
+    if (!fLoaded) ScanLocked({});
+}
+
+void Store::Load() const
+{
+    std::lock_guard lock(fLock);
+    LoadLocked();
+}
+
+bool Store::Tracked(const std::string& key) const
+{
+    if (key.empty()) return false;
+    std::lock_guard lock(fLock);
+    LoadLocked();
+    return fTracked.contains(key);
+}
+
+bool Store::Track(const std::string& key, const std::vector<uint64_t>& hashes, int64_t now)
+{
+    if (key.empty() || key.size() > kMaxKey) return false;
+    std::lock_guard lock(fLock);
+    LoadLocked();
+    const auto base = Unique(hashes);
+    // No hashes (a page with no text yet): the next visit's are the base.
+    Entry entry { key, base.empty() ? 0 : now, now, base };
+    if (!Write(PathOf(key), entry)) return false;
+    fTracked.insert(key);
+    return true;
+}
+
+bool Store::Untrack(const std::string& key)
+{
+    std::lock_guard lock(fLock);
+    LoadLocked();
+    std::error_code error;
+    const bool removed = fs::remove(PathOf(key), error);
+    return fTracked.erase(key) > 0 || removed;
+}
+
+Store::Visit Store::Record(const std::string& key, const std::vector<uint64_t>& reported, bool first, int64_t now)
 {
     Visit visit;
     if (key.empty() || key.size() > kMaxKey) return visit;
-    std::vector<uint64_t> hashes = Unique(reported);
     std::lock_guard lock(fLock);
+    LoadLocked();
+    if (!fTracked.contains(key)) return visit;
     const auto path = PathOf(key);
     Entry entry;
-    const bool known = Read(path, entry) && entry.key == key;
-    if (!known) {
-        entry = Entry { key, 0, now, {}, hashes };
-    } else {
-        // Away long enough: the last visit is the one to compare with. A
-        // clock set back counts as away too.
-        if (first && (now - entry.lastTime >= gap || now < entry.lastTime) && !entry.last.empty()) {
-            entry.base = std::move(entry.last);
-            entry.baseTime = entry.lastTime;
-            entry.last = hashes;
-        } else {
-            // A reload or a page that changed while shown: what it showed
-            // counts with what it showed before.
-            entry.last = Merge(hashes, entry.last);
-        }
-        entry.lastTime = now;
-        if (entry.baseTime && !entry.base.empty()) {
-            visit.since = entry.baseTime;
-            visit.known = entry.base.size();
-            for (size_t i = 0; i < reported.size(); ++i) {
-                const auto hash = reported[i] & kHashMask;
-                if (!std::binary_search(entry.base.begin(), entry.base.end(), hash)) visit.fresh.push_back(static_cast<uint32_t>(i));
-            }
-        }
+    if (!Read(path, entry) || entry.key != key) {
+        fTracked.erase(key);
+        return visit;
     }
-    Write(path, entry);
+    visit.tracked = true;
+    if (!entry.baseTime) {
+        // Tracked with nothing to compare with: this is it.
+        entry.base = Unique(reported);
+        entry.baseTime = entry.lastTime = now;
+        if (!entry.base.empty()) Write(path, entry);
+        return visit;
+    }
+    if (first) {
+        entry.lastTime = now;
+        Write(path, entry);
+    }
+    visit.since = entry.baseTime;
+    visit.known = entry.base.size();
+    for (size_t i = 0; i < reported.size(); ++i) {
+        const auto hash = reported[i] & kHashMask;
+        if (!std::binary_search(entry.base.begin(), entry.base.end(), hash)) visit.fresh.push_back(static_cast<uint32_t>(i));
+    }
     return visit;
 }
 
@@ -284,29 +323,29 @@ bool Store::MarkSeen(const std::string& key, const std::vector<uint64_t>& report
 {
     if (key.empty() || key.size() > kMaxKey) return false;
     std::lock_guard lock(fLock);
-    auto hashes = Unique(reported);
-    Entry entry { key, now, now, hashes, hashes };
+    LoadLocked();
+    if (!fTracked.contains(key)) return false;
+    Entry entry { key, now, now, Unique(reported) };
     return Write(PathOf(key), entry);
+}
+
+std::vector<Store::Page> Store::Pages() const
+{
+    std::vector<Page> pages;
+    std::lock_guard lock(fLock);
+    ScanLocked([&](const Entry& entry) {
+        pages.push_back({ entry.key, entry.baseTime, entry.lastTime });
+        return false;
+    });
+    std::sort(pages.begin(), pages.end(), [](const Page& a, const Page& b) { return a.lastVisit > b.lastVisit; });
+    return pages;
 }
 
 template<class Match> size_t Store::ForgetIf(Match match)
 {
     std::lock_guard lock(fLock);
     size_t removed = 0;
-    std::error_code error;
-    if (!fs::is_directory(fDirectory, error)) return 0;
-    for (fs::recursive_directory_iterator it(fDirectory, error), end; !error && it != end; it.increment(error)) {
-        if (!it->is_regular_file(error)) continue;
-        const auto& path = it->path();
-        if (path.extension() == ".new") { fs::remove(path, error); continue; }
-        if (path.extension() != ".slv") continue;
-        Entry entry;
-        // An unreadable file is no page's.
-        if (!Read(path, entry, true) || match(entry)) {
-            std::error_code removal;
-            if (fs::remove(path, removal)) ++removed;
-        }
-    }
+    ScanLocked([&](const Entry& entry) { return match(entry); }, &removed);
     return removed;
 }
 
@@ -315,6 +354,8 @@ void Store::ForgetAll()
     std::lock_guard lock(fLock);
     std::error_code error;
     fs::remove_all(fDirectory, error);
+    fTracked.clear();
+    fLoaded = true;
 }
 
 namespace {
@@ -359,11 +400,11 @@ size_t Store::ForgetMatching(const std::function<bool(const std::string& key, in
 
 size_t Store::Prune(int64_t now, int keepDays, size_t maxPages)
 {
-    const int64_t oldest = now - int64_t(std::max(keepDays, 1)) * 24 * 60 * 60 * 1000;
-    std::vector<std::pair<int64_t, fs::path>> kept;
+    const int64_t oldest = keepDays > 0 ? now - int64_t(keepDays) * 24 * 60 * 60 * 1000 : std::numeric_limits<int64_t>::min();
+    std::vector<std::pair<int64_t, std::string>> kept;
     size_t removed = ForgetIf([&](const Entry& entry) {
         if (entry.lastTime < oldest) return true;
-        kept.emplace_back(entry.lastTime, PathOf(entry.key));
+        kept.emplace_back(entry.lastTime, entry.key);
         return false;
     });
     if (kept.size() > maxPages) {
@@ -371,7 +412,8 @@ size_t Store::Prune(int64_t now, int keepDays, size_t maxPages)
         std::sort(kept.begin(), kept.end());
         for (size_t i = 0; i < kept.size() - maxPages; ++i) {
             std::error_code error;
-            if (fs::remove(kept[i].second, error)) ++removed;
+            if (fs::remove(PathOf(kept[i].second), error)) ++removed;
+            fTracked.erase(kept[i].second);
         }
     }
     return removed;
@@ -380,54 +422,90 @@ size_t Store::Prune(int64_t now, int keepDays, size_t maxPages)
 size_t Store::Count() const
 {
     std::lock_guard lock(fLock);
-    size_t count = 0;
-    std::error_code error;
-    if (!fs::is_directory(fDirectory, error)) return 0;
-    for (fs::recursive_directory_iterator it(fDirectory, error), end; !error && it != end; it.increment(error))
-        if (it->path().extension() == ".slv") ++count;
-    return count;
+    LoadLocked();
+    return fTracked.size();
 }
 
-Outcome Handle(Store& store, const SinceLastVisitPreferences& preferences, const std::string& pageURL, std::string_view text,
-    int64_t now, bool unrecorded, std::string_view partition)
+namespace {
+// The page a message or a script's result is about: its own address when it
+// moved within the tab's origin (a pushState), else the tab's.
+std::string PageOf(const std::string& pageURL, const json& message)
 {
-    Outcome outcome { R"({"on":false})", {} };
-    if (unrecorded || text.size() > 512 * 1024) return outcome;
-    const auto message = json::parse(text, nullptr, false);
-    if (!message.is_object()) return outcome;
-    // The page's own address when it moved within its origin (a pushState).
     std::string url = pageURL;
     if (auto reported = message.find("url"); reported != message.end() && reported->is_string()) {
         const auto candidate = reported->get<std::string>();
         if (!ProtocolOrigin(candidate).empty() && ProtocolOrigin(candidate) == ProtocolOrigin(pageURL)) url = candidate;
     }
     const std::string page = PageKey(url);
-    const std::string host = KeyHost(page);
-    if (page.empty() || host.empty() || !SinceLastVisitOn(preferences, host)) return outcome;
+    return KeyHost(page).empty() ? std::string() : page;
+}
+} // namespace
+
+Outcome Handle(Store& store, const SinceLastVisitPreferences& preferences, const std::string& pageURL, std::string_view text,
+    int64_t now, bool unrecorded, std::string_view partition)
+{
+    Outcome outcome { R"({"on":false})" };
+    if (unrecorded || !preferences.enabled || text.size() > 512 * 1024) return outcome;
+    const auto message = json::parse(text, nullptr, false);
+    if (!message.is_object()) return outcome;
+    const std::string page = PageOf(pageURL, message);
+    if (page.empty()) return outcome;
     const std::string key = StoreKey(partition, page);
     const std::string type = message.value("type", "");
-    if (type == "off") {
-        outcome.turnOff = CrossSiteCookieSite(host);
-        store.ForgetSite(outcome.turnOff);
-        return outcome;
-    }
+    const auto untracked = json { { "on", true }, { "tracked", false } }.dump();
     if (type == "hello") {
-        outcome.reply = json { { "on", true }, { "style", preferences.style } }.dump();
+        outcome.reply = json { { "on", true }, { "tracked", store.Tracked(key) }, { "style", preferences.style } }.dump();
         return outcome;
     }
+    if (type == "untrack") {
+        store.Untrack(key);
+        outcome.reply = untracked;
+        return outcome;
+    }
+    // Tracking starts only from the browser's own menus (TrackPage()).
     const auto hashes = HashesOf(message);
     if (type == "seen") {
-        store.MarkSeen(key, hashes, now);
-        outcome.reply = R"({"on":true})";
+        outcome.reply = store.MarkSeen(key, hashes, now) ? R"({"on":true,"tracked":true})" : untracked;
         return outcome;
     }
     if (type != "visit") return outcome;
-    const bool first = message.value("first", false);
-    const auto visit = store.Record(key, hashes, first, now, int64_t(preferences.gapMinutes) * 60 * 1000);
-    json reply = { { "on", true }, { "style", preferences.style }, { "since", visit.since }, { "known", visit.known },
-        { "fresh", visit.fresh } };
-    outcome.reply = reply.dump();
+    const auto visit = store.Record(key, hashes, message.value("first", false), now);
+    if (!visit.tracked) {
+        outcome.reply = untracked;
+        return outcome;
+    }
+    outcome.reply = json { { "on", true }, { "tracked", true }, { "style", preferences.style }, { "since", visit.since },
+        { "known", visit.known }, { "fresh", visit.fresh } }.dump();
     return outcome;
+}
+
+bool CanTrack(const SinceLastVisitPreferences& preferences, const std::string& pageURL, bool unrecorded)
+{
+    return preferences.enabled && !unrecorded && !KeyHost(PageKey(pageURL)).empty();
+}
+
+bool IsTracked(const Store& store, const std::string& pageURL, std::string_view partition)
+{
+    const auto page = PageKey(pageURL);
+    return !page.empty() && store.Tracked(StoreKey(partition, page));
+}
+
+bool TrackPage(Store& store, const SinceLastVisitPreferences& preferences, const std::string& pageURL, std::string_view result,
+    int64_t now, bool unrecorded, std::string_view partition)
+{
+    if (!CanTrack(preferences, pageURL, unrecorded) || result.size() > 1024 * 1024) return false;
+    auto value = json::parse(result, nullptr, false);
+    // Some engines hand a script's string value over as a JSON string.
+    if (value.is_string()) value = json::parse(value.get<std::string>(), nullptr, false);
+    if (!value.is_object()) return false;
+    const std::string page = PageOf(pageURL, value);
+    return !page.empty() && store.Track(StoreKey(partition, page), HashesOf(value), now);
+}
+
+bool UntrackPage(Store& store, const std::string& pageURL, std::string_view partition)
+{
+    const auto page = PageKey(pageURL);
+    return !page.empty() && store.Untrack(StoreKey(partition, page));
 }
 
 } // namespace summit::sincelastvisit

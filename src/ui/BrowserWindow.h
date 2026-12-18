@@ -1128,6 +1128,12 @@ private:
     // Since Last Visit (BrowserWindowSinceLastVisit.cpp).
     void AddSinceLastVisitScript(BWebKitView* view, bool unrecorded);
     void SinceLastVisitMessage(Tab* tab, BMessage& message, uint64 token);
+    // The page menu's Track Changes (track) and Stop Tracking Changes; the
+    // track script's result; whether the menu offers them, and which.
+    void TrackChanges(Tab* tab, bool track);
+    bool TrackChangesResult(const BMessage& result);
+    bool CanTrackChanges(const Tab& tab) const;
+    bool ChangesTracked(const Tab& tab) const;
     // group: the tab group it is in afterwards (a drag along the strip).
     void MoveTabTo(int64 id, size_t index, std::optional<int64> group = std::nullopt);
     void SetTabPinned(int64 id, bool pinned);

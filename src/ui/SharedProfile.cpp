@@ -56,12 +56,14 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
     fProfile.windows.clear();
     fForms = std::make_unique<FormHistory>(fPath.parent_path() / "form-history.json", fWritable);
     fSinceLastVisit = std::make_unique<sincelastvisit::Store>(fPath.parent_path() / "since-last-visit");
-    // Pages not visited for longer than the setting, at most kMaxPages;
-    // off a while after start, so start-up does not wait for it.
+    // The tracked pages are read at once (the page menus ask whether a page
+    // is tracked); those not visited for longer than the setting, at most
+    // kMaxPages, go a while after start, so start-up does not wait for it.
     if (fWritable) {
         const int keepDays = fProfile.sinceLastVisit.keepDays;
         const bool enabled = fProfile.sinceLastVisit.enabled;
         std::thread([store = fSinceLastVisit.get(), keepDays, enabled] {
+            store->Load();
             std::this_thread::sleep_for(std::chrono::seconds(20));
             if (enabled) store->Prune(sincelastvisit::Now(), keepDays);
             else store->ForgetAll();

@@ -2504,6 +2504,15 @@ void BrowserWindow::installActions()
         { "history", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kHistoryPage); } },
         { "show-bookmarks", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kBookmarksPage); } },
         { "reading-list", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kReadingListPage); } },
+        // Since Last Visit: the page menu's Track Changes and Stop Tracking Changes.
+        { "track-changes", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().sinceLastVisit().track(*tab);
+        } },
+        { "untrack-changes", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().sinceLastVisit().untrack(*tab);
+        } },
         { "add-reading-list", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab()) {
                 auto message = browser().pages().addToReadingList(*tab);
@@ -5401,6 +5410,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             g_menu_append(page, browser().isBookmarked(url) ? "Remove Bookmark" : "Bookmark This Page", "win.bookmark");
         if (!fModel->isPrivate() && summit::IsReadingListURL(url))
             g_menu_append(page, "Add to Reading List", "win.add-reading-list");
+        // Since Last Visit: the next visit shows what changed since now.
+        if (browser().sinceLastVisit().canTrack(*info.tab))
+            g_menu_append(page, browser().sinceLastVisit().tracked(*info.tab) ? "Stop Tracking Changes" : "Track Changes",
+                browser().sinceLastVisit().tracked(*info.tab) ? "win.untrack-changes" : "win.track-changes");
         if (!url.empty())
             AppendItem(page, "Copy Page Address", "win.copy-text", url);
         if (g_str_has_prefix(url.c_str(), "https://") || g_str_has_prefix(url.c_str(), "http://"))

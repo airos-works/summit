@@ -1,9 +1,11 @@
-// Since Last Visit (docs/since-last-visit.md): page keys, the visit compared
-// with, forgetting, and the messages every front end answers with Handle().
+// Since Last Visit (docs/since-last-visit.md): page keys, tracking, the base
+// compared with, forgetting, and the messages every front end answers with
+// Handle().
 #include "core/SinceLastVisit.h"
 #include <nlohmann/json.hpp>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <unistd.h>
 static int failures = 0;
@@ -11,9 +13,7 @@ static int failures = 0;
 
 int main()
 {
-    CHECK(summit::sincelastvisit::GapLabel(5) == "5 minutes" && summit::sincelastvisit::GapLabel(120) == "2 hours"
-        && summit::sincelastvisit::GapLabel(1440) == "1 day" && summit::sincelastvisit::GapLabel(720) == "12 hours");
-    CHECK(summit::sincelastvisit::KeepLabel(7) == "1 week" && summit::sincelastvisit::KeepLabel(90) == "3 months"
+    CHECK(summit::sincelastvisit::KeepLabel(0) == "Never" && summit::sincelastvisit::KeepLabel(90) == "3 months"
         && summit::sincelastvisit::KeepLabel(30) == "1 month" && summit::sincelastvisit::KeepLabel(365) == "1 year");
     using namespace summit::sincelastvisit;
     using json = nlohmann::json;
@@ -35,66 +35,90 @@ int main()
 
     const auto directory = std::filesystem::temp_directory_path() / ("summit-slv-test-" + std::to_string(getpid()));
     std::filesystem::remove_all(directory);
-    Store store(directory);
     const std::string key = "https://example.com/news";
     const int64_t t0 = 1'800'000'000'000;
-    const int64_t gap = 30 * minute;
 
-    // First visit: nothing to compare with.
-    auto visit = store.Record(key, { 1, 2, 3 }, true, t0, gap);
-    CHECK(visit.since == 0 && visit.fresh.empty() && store.Count() == 1);
-    // A reload soon after: still nothing (no earlier visit yet), but what it
-    // shows is remembered with the first load's.
-    visit = store.Record(key, { 1, 2, 3, 4 }, true, t0 + minute, gap);
-    CHECK(visit.since == 0 && visit.fresh.empty());
-    // Back a day later: 5 and 6 are new; 4 came with the reload, so is known.
-    visit = store.Record(key, { 5, 1, 2, 6, 3, 4 }, true, t0 + day, gap);
-    CHECK(visit.since == t0 + minute && visit.known == 4);
-    CHECK(visit.fresh == std::vector<uint32_t>({ 0, 3 }));
-    // A reload keeps the same earlier visit, so the marks stay.
-    visit = store.Record(key, { 5, 1, 2, 6, 3, 4 }, true, t0 + day + 5 * minute, gap);
-    CHECK(visit.since == t0 + minute && visit.fresh == std::vector<uint32_t>({ 0, 3 }));
-    // More of the page later in the same visit (first: false).
-    visit = store.Record(key, { 5, 1, 2, 6, 3, 4, 7 }, false, t0 + day + 6 * minute, gap);
-    CHECK(visit.since == t0 + minute && visit.fresh == std::vector<uint32_t>({ 0, 3, 6 }));
-    // The next visit compares with that one, 7 included.
-    visit = store.Record(key, { 8, 7, 5 }, true, t0 + 2 * day, gap);
-    CHECK(visit.since == t0 + day + 6 * minute && visit.fresh == std::vector<uint32_t>({ 0 }));
-    // Mark as Seen: what is there now is the earlier visit.
-    CHECK(store.MarkSeen(key, { 8, 7, 5, 9 }, t0 + 2 * day + minute));
-    visit = store.Record(key, { 8, 7, 5, 9 }, true, t0 + 2 * day + 2 * minute, gap);
+    // Files of the first version (every page visited, SLV1) are removed when
+    // the folder is first read: those pages were never tracked.
+    {
+        std::filesystem::create_directories(directory / "ab");
+        std::ofstream(directory / "ab" / "abababababababab.slv", std::ios::binary) << "SLV1 old page data that is long enough to have a header";
+    }
+    Store store(directory);
+    CHECK(store.Count() == 0 && !std::filesystem::exists(directory / "ab" / "abababababababab.slv"));
+
+    // Nothing is kept for a page that is not tracked.
+    auto visit = store.Record(key, { 1, 2, 3 }, true, t0);
+    CHECK(!visit.tracked && visit.fresh.empty() && store.Count() == 0 && !store.Tracked(key));
+    CHECK(!store.MarkSeen(key, { 1 }, t0) && store.Count() == 0);
+    // Track Changes: what the page shows then is what visits compare with.
+    CHECK(store.Track(key, { 1, 2, 3 }, t0) && store.Tracked(key) && store.Count() == 1);
+    visit = store.Record(key, { 1, 2, 3 }, true, t0 + minute);
+    CHECK(visit.tracked && visit.since == t0 && visit.known == 3 && visit.fresh.empty());
+    // Back a day later: 5 and 6 are new.
+    visit = store.Record(key, { 5, 1, 2, 6, 3 }, true, t0 + day);
+    CHECK(visit.since == t0 && visit.fresh == std::vector<uint32_t>({ 0, 3 }));
+    // Every load compares with the same base until the person keeps tracking:
+    // a reload, a later report and another day keep the marks.
+    visit = store.Record(key, { 5, 1, 2, 6, 3 }, true, t0 + day + 5 * minute);
+    CHECK(visit.since == t0 && visit.fresh == std::vector<uint32_t>({ 0, 3 }));
+    visit = store.Record(key, { 5, 1, 2, 6, 3, 7 }, false, t0 + day + 6 * minute);
+    CHECK(visit.fresh == std::vector<uint32_t>({ 0, 3, 5 }));
+    visit = store.Record(key, { 8, 1 }, true, t0 + 2 * day);
+    CHECK(visit.since == t0 && visit.fresh == std::vector<uint32_t>({ 0 }));
+    // Keep Tracking: what is there now is the base.
+    CHECK(store.MarkSeen(key, { 8, 1, 9 }, t0 + 2 * day + minute));
+    visit = store.Record(key, { 8, 1, 9 }, true, t0 + 2 * day + 2 * minute);
     CHECK(visit.since == t0 + 2 * day + minute && visit.fresh.empty());
-    // A clock set back counts as a new visit, never a negative gap.
-    visit = store.Record(key, { 10 }, true, t0, gap);
-    CHECK(visit.fresh == std::vector<uint32_t>({ 0 }));
+    // Pages: the last visited first.
+    CHECK(store.Track("https://other.example/", { 1 }, t0 + 3 * day));
+    auto pages = store.Pages();
+    CHECK(pages.size() == 2 && pages[0].key == "https://other.example/" && pages[1].key == key
+        && pages[1].since == t0 + 2 * day + minute && pages[1].lastVisit == t0 + 2 * day + 2 * minute);
+    // Stop Tracking.
+    CHECK(store.Untrack(key) && !store.Tracked(key) && store.Count() == 1);
+    CHECK(!store.Record(key, { 1 }, true, t0 + 4 * day).tracked && store.Count() == 1);
+    // A page tracked with no text yet: its next visit's blocks are the base.
+    CHECK(store.Track("https://empty.example/", {}, t0));
+    visit = store.Record("https://empty.example/", { 4, 5 }, true, t0 + day);
+    CHECK(visit.tracked && visit.since == 0 && visit.fresh.empty());
+    visit = store.Record("https://empty.example/", { 4, 5, 6 }, true, t0 + 2 * day);
+    CHECK(visit.since == t0 + day && visit.fresh == std::vector<uint32_t>({ 2 }));
+    // The tracked pages are read again by another store of the same folder.
+    CHECK(Store(directory).Tracked("https://empty.example/") && Store(directory).Count() == 2);
+    store.ForgetAll();
     // Hash lists are capped.
     {
         std::vector<uint64_t> many;
         for (uint64_t i = 0; i < Store::kMaxHashes + 500; ++i) many.push_back(i + 100);
-        store.Record("https://big.example/", many, true, t0, gap);
-        visit = store.Record("https://big.example/", many, true, t0 + day, gap);
+        store.Track("https://big.example/", many, t0);
+        visit = store.Record("https://big.example/", many, true, t0 + day);
         CHECK(visit.known == Store::kMaxHashes && visit.fresh.size() == 500);
+        store.Untrack("https://big.example/");
     }
 
     // Forgetting.
-    store.Record("https://www.other.org/a", { 1 }, true, t0 + 3 * day, gap);
-    store.Record("https://other.org/b", { 1 }, true, t0 + 3 * day, gap);
-    store.Record("https://notother.org/c", { 1 }, true, t0 + 3 * day, gap);
-    CHECK(store.Count() == 5);
-    CHECK(store.ForgetSite("other.org") == 2 && store.Count() == 3);
-    CHECK(store.ForgetVisitedBetween(t0 + 3 * day, t0 + 3 * day) == 1 && store.Count() == 2);
-    // Not visited for keepDays: forgotten; then the oldest beyond the cap.
-    store.Record("https://recent.example/", { 1 }, true, t0 + 100 * day, gap);
-    CHECK(store.Prune(t0 + 100 * day, 30) == 2 && store.Count() == 1);
-    store.Record("https://recent.example/2", { 1 }, true, t0 + 101 * day, gap);
-    CHECK(store.Prune(t0 + 101 * day, 30, 1) == 1 && store.Count() == 1);
+    store.Track(key, { 1 }, t0 + 2 * day);
+    store.Track("https://www.other.org/a", { 1 }, t0 + 3 * day);
+    store.Track("https://other.org/b", { 1 }, t0 + 3 * day);
+    store.Track("https://notother.org/c", { 1 }, t0 + 3 * day);
+    CHECK(store.Count() == 4);
+    CHECK(store.ForgetSite("other.org") == 2 && store.Count() == 2 && !store.Tracked("https://other.org/b"));
+    CHECK(store.ForgetVisitedBetween(t0 + 3 * day, t0 + 3 * day) == 1 && store.Count() == 1);
+    // Not visited for keepDays: forgotten; 0 keeps them; then the oldest
+    // beyond the cap.
+    store.Track("https://recent.example/", { 1 }, t0 + 100 * day);
+    CHECK(store.Prune(t0 + 100 * day, 0) == 0 && store.Count() == 2);
+    CHECK(store.Prune(t0 + 100 * day, 30) == 1 && store.Count() == 1);
+    store.Track("https://recent.example/2", { 1 }, t0 + 101 * day);
+    CHECK(store.Prune(t0 + 101 * day, 30, 1) == 1 && store.Count() == 1 && store.Tracked("https://recent.example/2"));
     CHECK(store.ForgetMatching([](const std::string& key, int64_t) { return key.find("recent.example") != std::string::npos; }) == 1);
     CHECK(store.Count() == 0);
-    store.Record("https://a.example/", { 1 }, true, t0, gap);
-    store.Record("https://b.example/", { 1 }, true, t0 + day, gap);
+    store.Track("https://a.example/", { 1 }, t0);
+    store.Track("https://b.example/", { 1 }, t0 + day);
     CHECK(store.ForgetMatching([&](const std::string&, int64_t last) { return last >= t0 + day; }) == 1 && store.Count() == 1);
     store.ForgetAll();
-    CHECK(store.Count() == 0);
+    CHECK(store.Count() == 0 && !store.Tracked("https://a.example/"));
     // Site data: the chosen sites; a time range; all but the kept sites. The
     // pages of a container (a partition) go with the profile's.
     CHECK(StoreKey("", "https://x.example/") == "https://x.example/");
@@ -102,26 +126,23 @@ int main()
     CHECK(KeyPage("container-3 https://x.example/") == "https://x.example/" && KeyPage("https://x.example/") == "https://x.example/");
     CHECK(KeyHost("container-3 https://www.x.example:8080/a b") == "www.x.example");
     CHECK(ContainerPartition(0).empty() && ContainerPartition(7) == "container-7");
-    store.Record("https://www.one.example/", { 1 }, true, t0, gap);
-    store.Record("container-2 https://one.example/", { 1 }, true, t0, gap);
-    store.Record("https://two.example/", { 1 }, true, t0 + day, gap);
-    store.Record("https://kept.example/", { 1 }, true, t0 + day, gap);
+    store.Track("https://www.one.example/", { 1 }, t0);
+    store.Track("container-2 https://one.example/", { 1 }, t0);
+    store.Track("https://two.example/", { 1 }, t0 + day);
+    store.Track("https://kept.example/", { 1 }, t0 + day);
     CHECK(store.ForgetSiteData({ "one.example" }, 0) == 2 && store.Count() == 2);
-    store.Record("https://one.example/", { 1 }, true, t0, gap);
+    store.Track("https://one.example/", { 1 }, t0);
     CHECK(store.ForgetSiteData({}, t0 + day, { "kept.example" }) == 1 && store.Count() == 2);
     CHECK(store.ForgetSiteData({}, 0, { "kept.example" }) == 1 && store.Count() == 1);
     CHECK(store.ForgetSiteData({}, 0) == 1 && store.Count() == 0);
-    store.Record("container-2 https://recent.example/", { 1 }, true, t0, gap);
+    store.Track("container-2 https://recent.example/", { 1 }, t0);
     CHECK(store.ForgetMatching([](const std::string& key, int64_t) { return key == "https://recent.example/"; }) == 1);
     // Damaged files are no page's and are cleared.
-    store.Record(key, { 1 }, true, t0, gap);
+    store.Track(key, { 1 }, t0);
+    store.Track("https://damaged.example/", { 1 }, t0);
     for (auto& entry : std::filesystem::recursive_directory_iterator(directory))
-        if (entry.is_regular_file()) std::filesystem::resize_file(entry.path(), 10);
-    visit = store.Record(key, { 1, 2 }, true, t0 + day, gap);
-    CHECK(visit.since == 0);
-    store.Record("https://damaged.example/", { 1 }, true, t0, gap);
-    for (auto& entry : std::filesystem::recursive_directory_iterator(directory))
-        if (entry.is_regular_file() && entry.path().extension() == ".slv") std::filesystem::resize_file(entry.path(), 3);
+        if (entry.is_regular_file() && entry.path().extension() == ".slv") std::filesystem::resize_file(entry.path(), 10);
+    CHECK(!store.Record(key, { 1, 2 }, true, t0 + day).tracked);
     CHECK(store.Prune(t0, 30) == 2 && store.Count() == 0);
 
     // Messages.
@@ -129,86 +150,107 @@ int main()
     auto message = [](const std::string& type, const std::string& url, std::vector<uint64_t> hashes, bool first = true) {
         return json { { "type", type }, { "url", url }, { "hashes", hashes }, { "first", first } }.dump();
     };
+    auto handle = [&](const std::string& tab, const std::string& text, int64_t now, bool unrecorded = false, std::string_view partition = {}) {
+        return json::parse(Handle(store, preferences, tab, text, now, unrecorded, partition).reply);
+    };
+    auto trackResult = [](const std::string& url, std::vector<uint64_t> hashes) { return json { { "url", url }, { "hashes", hashes } }.dump(); };
     const std::string page = "https://site.example/article";
-    auto reply = json::parse(Handle(store, preferences, page, message("visit", page, { 11, 12 }), t0, false).reply);
-    CHECK(reply["on"] == true && reply["since"] == 0 && reply["style"] == "tint");
-    reply = json::parse(Handle(store, preferences, page, message("visit", page, { 13, 11, 12 }), t0 + day, false).reply);
-    CHECK(reply["since"] == t0 && reply["fresh"] == json::array({ 0 }) && reply["known"] == 2);
-    // Hello: whether to read the page at all; records nothing.
-    reply = json::parse(Handle(store, preferences, "https://hello.example/", R"({"type":"hello"})", t0, false).reply);
-    CHECK(reply["on"] == true && reply["style"] == "tint" && store.Count() == 1);
-    CHECK(json::parse(Handle(store, preferences, "https://hello.example/", R"({"type":"hello"})", t0, true).reply)["on"] == false);
-    // A container's tab has its own memory of the page: the profile's visit
-    // (fresh {0} above) is not the container's, nor the other way round.
-    reply = json::parse(Handle(store, preferences, page, message("visit", page, { 13, 11, 12 }), t0 + day, false, "container-4").reply);
-    CHECK(reply["since"] == 0 && store.Count() == 2);
-    reply = json::parse(Handle(store, preferences, page, message("visit", page, { 14, 13 }), t0 + 2 * day, false, "container-4").reply);
+    // Untracked: hello says so, a visit keeps nothing, Keep Tracking does nothing.
+    auto reply = handle(page, R"({"type":"hello"})", t0);
+    CHECK(reply["on"] == true && reply["tracked"] == false && reply["style"] == "tint");
+    reply = handle(page, message("visit", page, { 11, 12 }), t0);
+    CHECK(reply["on"] == true && reply["tracked"] == false && store.Count() == 0);
+    CHECK(handle(page, message("seen", page, { 11 }), t0)["tracked"] == false && store.Count() == 0);
+    // The page cannot track itself: only the browser's menus do.
+    CHECK(handle(page, message("track", page, { 11 }), t0)["on"] == false && store.Count() == 0);
+    // Track Changes, with the track script's result (as text, or as a JSON
+    // string the way some engines hand it over).
+    CHECK(CanTrack(preferences, page, false) && !CanTrack(preferences, page, true) && !CanTrack(preferences, "summit:history", false));
+    CHECK(!IsTracked(store, page));
+    CHECK(TrackPage(store, preferences, page, trackResult(page + "#comments", { 11, 12 }), t0, false));
+    CHECK(IsTracked(store, page + "?utm_source=feed") && store.Count() == 1);
+    reply = handle(page, R"({"type":"hello"})", t0);
+    CHECK(reply["tracked"] == true);
+    reply = handle(page, message("visit", page, { 13, 11, 12 }), t0 + day);
+    CHECK(reply["tracked"] == true && reply["since"] == t0 && reply["fresh"] == json::array({ 0 }) && reply["known"] == 2);
+    const std::string other = "https://site.example/other";
+    CHECK(TrackPage(store, preferences, page, json(trackResult(other, { 1 })).dump(), t0, false) && IsTracked(store, other));
+    CHECK(UntrackPage(store, other) && !IsTracked(store, other) && store.Count() == 1);
+    // Not for private tabs, other origins, pages that are not web pages, junk.
+    CHECK(!TrackPage(store, preferences, page, trackResult(page, { 1 }), t0, true));
+    CHECK(!TrackPage(store, preferences, "summit:history", trackResult("summit:history", { 1 }), t0, false));
+    CHECK(TrackPage(store, preferences, page, trackResult("https://evil.example/", { 1 }), t0, false)
+        && !IsTracked(store, "https://evil.example/") && store.Count() == 1);
+    CHECK(!TrackPage(store, preferences, page, "not json", t0, false) && store.Count() == 1);
+    // A container's tab has its own tracked pages: the profile's is not the
+    // container's, nor the other way round.
+    CHECK(handle(page, R"({"type":"hello"})", t0, false, "container-4")["tracked"] == false);
+    CHECK(!IsTracked(store, page, "container-4"));
+    CHECK(TrackPage(store, preferences, page, trackResult(page, { 13 }), t0 + day, false, "container-4") && store.Count() == 2);
+    reply = handle(page, message("visit", page, { 14, 13 }), t0 + 2 * day, false, "container-4");
     CHECK(reply["since"] == t0 + day && reply["fresh"] == json::array({ 0 }));
-    // Clearing the last day's site data takes the container's (seen then),
-    // not the profile's.
+    // Clearing the last day's site data takes the container's (visited
+    // then), not the profile's.
     CHECK(store.ForgetSiteData({}, t0 + 2 * day) == 1 && store.Count() == 1);
     // Private, Tor and off-the-record tabs: nothing answered, nothing kept.
-    reply = json::parse(Handle(store, preferences, "https://private.example/", message("visit", "https://private.example/", { 1 }), t0, true).reply);
-    CHECK(reply["on"] == false && store.Count() == 1);
-    // Another origin's address in the message is not taken.
-    Handle(store, preferences, page, message("visit", "https://evil.example/", { 1 }), t0 + 2 * day, false);
-    CHECK(store.Count() == 1);
-    // The page's own move within its origin is.
-    Handle(store, preferences, page, message("visit", "https://site.example/other", { 1 }), t0 + 2 * day, false);
-    CHECK(store.Count() == 2);
+    CHECK(handle(page, R"({"type":"hello"})", t0, true)["on"] == false);
+    // Another origin's address in a message is not taken; the page's own move
+    // within its origin is.
+    CHECK(handle(page, message("hello", "https://evil.example/", {}), t0)["tracked"] == true);
+    CHECK(handle(page, message("hello", other, {}), t0)["tracked"] == false);
     // Pages that are not web pages, junk, a big message.
-    CHECK(json::parse(Handle(store, preferences, "summit:history", message("visit", "summit:history", { 1 }), t0, false).reply)["on"] == false);
-    CHECK(json::parse(Handle(store, preferences, page, "not json", t0, false).reply)["on"] == false);
-    CHECK(json::parse(Handle(store, preferences, page, std::string(600 * 1024, ' '), t0, false).reply)["on"] == false);
+    CHECK(handle("summit:history", message("visit", "summit:history", { 1 }), t0)["on"] == false);
+    CHECK(handle(page, "not json", t0)["on"] == false);
+    CHECK(handle(page, std::string(600 * 1024, ' '), t0)["on"] == false);
     // Hashes that are not 53-bit whole numbers do not break anything (1.5
-    // counts as 1, which the visit above had).
-    reply = json::parse(Handle(store, preferences, page,
-        R"({"type":"visit","first":true,"url":"https://site.example/article","hashes":[-1,"x",1.5,9007199254740991,null]})", t0 + 3 * day, false).reply);
+    // counts as 1, which the base has: the other origin's result above
+    // tracked the tab's own page again, with { 1 }).
+    reply = handle(page, R"({"type":"visit","first":true,"url":"https://site.example/article","hashes":[-1,"x",1.5,9007199254740991,11]})", t0 + 3 * day);
     CHECK(reply["on"] == true && reply["fresh"] == json::array({ 0, 1, 3, 4 }));
-    // Mark as Seen.
-    reply = json::parse(Handle(store, preferences, page, message("seen", page, { 40, 41 }), t0 + 4 * day, false).reply);
-    CHECK(reply["on"] == true);
-    reply = json::parse(Handle(store, preferences, page, message("visit", page, { 40, 41 }), t0 + 4 * day + minute, false).reply);
+    // Keep Tracking.
+    reply = handle(page, message("seen", page, { 40, 41 }), t0 + 4 * day);
+    CHECK(reply["on"] == true && reply["tracked"] == true);
+    reply = handle(page, message("visit", page, { 40, 41 }), t0 + 4 * day + minute);
     CHECK(reply["since"] == t0 + 4 * day && reply["fresh"].empty());
-    // Turn Off for This Site: the site to save, and its pages go.
-    auto outcome = Handle(store, preferences, "https://www.site.example/x", R"({"type":"off"})", t0, false);
-    CHECK(outcome.turnOff == "site.example" && json::parse(outcome.reply)["on"] == false && store.Count() == 0);
-    preferences.offSites.insert(outcome.turnOff);
-    CHECK(!summit::SinceLastVisitOn(preferences, "news.site.example") && summit::SinceLastVisitOn(preferences, "othersite.example"));
-    reply = json::parse(Handle(store, preferences, page, message("visit", page, { 1 }), t0, false).reply);
-    CHECK(reply["on"] == false && store.Count() == 0);
-    // Off everywhere.
-    preferences.offSites.clear();
+    // Stop Tracking.
+    reply = handle(page, R"({"type":"untrack"})", t0 + 5 * day);
+    CHECK(reply["on"] == true && reply["tracked"] == false && store.Count() == 0);
+    CHECK(handle(page, message("visit", page, { 40 }), t0 + 5 * day)["tracked"] == false && store.Count() == 0);
+    // Off everywhere: no menu item, no answers.
     preferences.enabled = false;
-    CHECK(json::parse(Handle(store, preferences, page, message("visit", page, { 1 }), t0, false).reply)["on"] == false);
-    // The gap and style choices come through.
+    CHECK(!CanTrack(preferences, page, false) && !TrackPage(store, preferences, page, trackResult(page, { 1 }), t0, false));
+    CHECK(handle(page, R"({"type":"hello"})", t0)["on"] == false);
+    // The style choice comes through.
     preferences.enabled = true;
     preferences.style = "count";
-    preferences.gapMinutes = 5;
-    Handle(store, preferences, page, message("visit", page, { 1 }), t0, false);
-    reply = json::parse(Handle(store, preferences, page, message("visit", page, { 2 }), t0 + 6 * minute, false).reply);
+    CHECK(TrackPage(store, preferences, page, trackResult(page, { 1 }), t0, false));
+    reply = handle(page, message("visit", page, { 2 }), t0 + 6 * minute);
     CHECK(reply["style"] == "count" && reply["since"] == t0 && reply["fresh"] == json::array({ 0 }));
 
-    // Preferences in profile.json: nearest choices, unknown styles ignored.
+    // Preferences in profile.json: nearest choices, unknown styles ignored,
+    // the first version's choices dropped.
     summit::Profile profile;
     profile.sinceLastVisit.enabled = false;
     profile.sinceLastVisit.style = "marks";
-    profile.sinceLastVisit.gapMinutes = 120;
     profile.sinceLastVisit.keepDays = 365;
-    profile.sinceLastVisit.offSites = { "example.com" };
     auto saved = json::parse(profile.Serialize());
-    CHECK(saved["sinceLastVisit"]["style"] == "marks" && saved["sinceLastVisit"]["offSites"] == json::array({ "example.com" }));
-    saved["sinceLastVisit"]["gapMinutes"] = 100;
+    CHECK(saved["sinceLastVisit"]["style"] == "marks" && saved["sinceLastVisit"]["keepDays"] == 365
+        && !saved["sinceLastVisit"].contains("offSites") && !saved["sinceLastVisit"].contains("gapMinutes"));
     saved["sinceLastVisit"]["keepDays"] = 1000;
     saved["sinceLastVisit"]["style"] = "loud";
+    saved["sinceLastVisit"]["gapMinutes"] = 100;
     saved["sinceLastVisit"]["offSites"] = json::array({ "https://www.example.org/page", 5 });
     std::string error;
     auto loaded = summit::Profile::FromJSON(saved, error);
     CHECK(error.empty());
-    CHECK(!loaded.sinceLastVisit.enabled && loaded.sinceLastVisit.gapMinutes == 120 && loaded.sinceLastVisit.keepDays == 365);
-    CHECK(loaded.sinceLastVisit.style == "tint" && loaded.sinceLastVisit.offSites == std::set<std::string>({ "example.org" }));
+    CHECK(!loaded.sinceLastVisit.enabled && loaded.sinceLastVisit.keepDays == 365 && loaded.sinceLastVisit.style == "tint");
+    saved["sinceLastVisit"]["keepDays"] = 7;
+    CHECK(summit::Profile::FromJSON(saved, error).sinceLastVisit.keepDays == 30);
+    saved["sinceLastVisit"]["keepDays"] = 0;
+    CHECK(summit::Profile::FromJSON(saved, error).sinceLastVisit.keepDays == 0);
     saved.erase("sinceLastVisit");
     CHECK(summit::Profile::FromJSON(saved, error).sinceLastVisit == summit::SinceLastVisitPreferences() && error.empty());
+    CHECK(summit::SinceLastVisitPreferences().keepDays == 0);
 
     std::filesystem::remove_all(directory);
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);

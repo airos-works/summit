@@ -181,6 +181,13 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
     }
     val extra = buildList<Triple<ImageVector, String, () -> Unit>> {
       if (web) add(Triple(SummitIcons.ReadingList, "Add to Reading List") { SummitCore.addToReadingList(tab.url, tab.title); Unit })
+      // Since Last Visit: the next visit shows what changed since now.
+      if (web && works.airos.summit.browser.SinceLastVisit.canTrack(tab)) {
+        val slv = works.airos.summit.browser.SinceLastVisit
+        val tell: (String) -> Unit = { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
+        if (slv.isTracked(tab)) add(Triple(SummitIcons.History, "Stop Tracking Changes") { slv.untrack(tab, tell) })
+        else add(Triple(SummitIcons.History, "Track Changes") { slv.track(tab, tell) })
+      }
       // The address without its tracking parameters (#529, Copy Clean Link as on air/OS and Linux).
       if (web) add(Triple(SummitIcons.Copy, "Copy Clean Link") {
         context.getSystemService(android.content.ClipboardManager::class.java)

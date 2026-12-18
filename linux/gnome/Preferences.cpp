@@ -1883,56 +1883,68 @@ void RunWhenAllowed(GtkWidget* anchor, const std::string& what, std::function<vo
 }
 
 // Since Last Visit (docs/since-last-visit.md), as air/OS's Preferences ›
-// Since Last Visit: the switch, the style, the gap that makes a new visit,
-// how long pages are remembered (and Forget), and the sites where it is off.
-void FillSinceLastVisitSites(AdwPreferencesGroup* group)
-{
-    RemoveRows(group);
-    auto* rows = static_cast<std::vector<GtkWidget*>*>(g_object_get_data(G_OBJECT(group), "summit-rows"));
-    const auto& sites = Browser::shared().profile().sinceLastVisit.offSites;
-    if (sites.empty()) {
-        auto* row = adw_action_row_new();
-        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "None");
-        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), "Turn it off for a site from the counter’s ⋯ menu.");
-        adw_preferences_group_add(group, row);
-        rows->push_back(row);
-        return;
-    }
-    for (const auto& site : sites) {
-        auto* row = adw_action_row_new();
-        g_autofree char* title = g_markup_escape_text(site.c_str(), -1);
-        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
-        auto* remove = gtk_button_new_from_icon_name("user-trash-symbolic");
-        gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
-        gtk_widget_set_tooltip_text(remove, "Remove");
-        gtk_widget_add_css_class(remove, "flat");
-        g_object_set_data_full(G_OBJECT(remove), "summit-site", g_strdup(site.c_str()), g_free);
-        g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
-            Browser::shared().profile().sinceLastVisit.offSites.erase(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-site")));
-            Browser::shared().saveSoon();
-            g_object_ref(group);
-            g_idle_add_once([](gpointer data) {
-                FillSinceLastVisitSites(ADW_PREFERENCES_GROUP(data));
-                g_object_unref(data);
-            }, group);
-        }), group);
-        adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
-        adw_preferences_group_add(group, row);
-        rows->push_back(row);
-    }
-}
-
+// Since Last Visit: the switch (the page menu's Track Changes), the style,
+// when pages not visited stop being tracked, and the tracked pages.
 namespace {
-void ShowRememberedPages(GtkWidget* row)
+void FillTrackedPages(AdwPreferencesGroup* group);
+
+// Refills the group once the store's worker has read the pages (the group
+// may be gone by then).
+void RefillTrackedPages(AdwPreferencesGroup* group)
 {
-    auto show = LaterFor(row, [](GtkWidget* row, const std::string& text) {
-        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), text.c_str());
+    auto* weak = g_new0(GWeakRef, 1);
+    g_weak_ref_init(weak, group);
+    auto ref = std::shared_ptr<GWeakRef>(weak, [](GWeakRef* weak) {
+        g_weak_ref_clear(weak);
+        g_free(weak);
     });
-    Browser::shared().sinceLastVisit().count([show](size_t pages) {
-        show(std::to_string(pages) + (pages == 1 ? " page" : " pages") + " remembered, as fingerprints of their paragraphs, never the text");
+    Browser::shared().sinceLastVisit().pages([ref](std::vector<summit::sincelastvisit::Store::Page> pages) {
+        auto* group = static_cast<AdwPreferencesGroup*>(g_weak_ref_get(ref.get()));
+        if (!group)
+            return;
+        RemoveRows(group);
+        auto* rows = static_cast<std::vector<GtkWidget*>*>(g_object_get_data(G_OBJECT(group), "summit-rows"));
+        auto* stopAll = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(group), "summit-stop-all"));
+        if (stopAll)
+            gtk_widget_set_sensitive(stopAll, !pages.empty());
+        if (pages.empty()) {
+            auto* row = adw_action_row_new();
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "None");
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row), "Right-click a page and choose Track Changes.");
+            adw_preferences_group_add(group, row);
+            rows->push_back(row);
+        }
+        for (const auto& page : pages) {
+            auto* row = adw_action_row_new();
+            g_autofree char* title = g_markup_escape_text(summit::desktop::SinceLastVisit::label(page.key).c_str(), -1);
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+            gtk_widget_set_tooltip_text(row, summit::desktop::SinceLastVisit::label(page.key).c_str());
+            auto* stop = gtk_button_new_from_icon_name("user-trash-symbolic");
+            gtk_widget_set_valign(stop, GTK_ALIGN_CENTER);
+            gtk_widget_set_tooltip_text(stop, "Stop Tracking");
+            gtk_widget_add_css_class(stop, "flat");
+            g_object_set_data_full(G_OBJECT(stop), "summit-key", g_strdup(page.key.c_str()), g_free);
+            g_signal_connect(stop, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
+                gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+                auto* weak = g_new0(GWeakRef, 1);
+                g_weak_ref_init(weak, group);
+                Browser::shared().sinceLastVisit().untrackKey(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-key")), [weak] {
+                    if (auto* group = static_cast<AdwPreferencesGroup*>(g_weak_ref_get(weak))) {
+                        RefillTrackedPages(group);
+                        g_object_unref(group);
+                    }
+                    g_weak_ref_clear(weak);
+                    g_free(weak);
+                });
+            }), group);
+            adw_action_row_add_suffix(ADW_ACTION_ROW(row), stop);
+            adw_preferences_group_add(group, row);
+            rows->push_back(row);
+        }
+        g_object_unref(group);
     });
 }
-}
+} // namespace
 
 void AddSinceLastVisitGroup(AdwPreferencesPage* page)
 {
@@ -1942,10 +1954,10 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
     auto* group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Since Last Visit");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
-        "When you come back to a page, what is new or changed since you last read it is marked, and a counter steps through it. "
-        "Not in private or Tor windows.");
+        "Right-click a page and choose Track Changes. When you come back to it, what is new or changed is marked, and you keep "
+        "tracking it from there or stop. Not in private or Tor windows.");
     auto* enabled = adw_switch_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(enabled), "Show what changed since my last visit");
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(enabled), "Offer Track Changes in the page menu");
     adw_switch_row_set_active(ADW_SWITCH_ROW(enabled), preferences.enabled);
     g_signal_connect(enabled, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
         Browser::shared().profile().sinceLastVisit.enabled = adw_switch_row_get_active(row);
@@ -1965,7 +1977,6 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
         g_object_unref(names);
         adw_combo_row_set_selected(ADW_COMBO_ROW(row), selected);
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
-        g_object_bind_property(enabled, "active", row, "sensitive", G_BINDING_SYNC_CREATE);
         return row;
     };
     std::vector<std::string> labels;
@@ -1976,20 +1987,9 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
             selected = i;
     }
     auto* style = combo("Show changes", nullptr, labels, selected);
+    g_object_bind_property(enabled, "active", style, "sensitive", G_BINDING_SYNC_CREATE);
     g_signal_connect(style, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
         Browser::shared().profile().sinceLastVisit.style = slv::kStyles[std::min<guint>(adw_combo_row_get_selected(row), std::size(slv::kStyles) - 1)].id;
-        Browser::shared().saveSoon();
-    }), nullptr);
-    labels.clear();
-    selected = 0;
-    for (size_t i = 0; i < std::size(Choices::kGapChoices); ++i) {
-        labels.push_back(slv::GapLabel(Choices::kGapChoices[i]));
-        if (preferences.gapMinutes == Choices::kGapChoices[i])
-            selected = i;
-    }
-    auto* gap = combo("A new visit after", "Changes you see while you stay, and reloads sooner than this, count as the same visit.", labels, selected);
-    g_signal_connect(gap, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
-        Browser::shared().profile().sinceLastVisit.gapMinutes = Choices::kGapChoices[std::min<guint>(adw_combo_row_get_selected(row), std::size(Choices::kGapChoices) - 1)];
         Browser::shared().saveSoon();
     }), nullptr);
     labels.clear();
@@ -1999,47 +1999,53 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
         if (preferences.keepDays == Choices::kKeepChoices[i])
             selected = i;
     }
-    auto* keep = combo("Remember pages for", "Pages are also forgotten with history and with cookies and site data.", labels, selected);
-    gtk_widget_set_sensitive(keep, TRUE);
-    g_signal_connect(keep, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+    auto* keep = combo("Stop tracking pages not visited for", "Clearing history or a site’s cookies and data also stops tracking its pages.",
+        labels, selected);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+
+    auto* pages = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(pages), "Tracked pages");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(pages),
+        "Only fingerprints of each page’s paragraphs are kept, on this computer; never the text.");
+    g_object_set_data_full(G_OBJECT(pages), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
+        delete static_cast<std::vector<GtkWidget*>*>(data);
+    });
+    auto* stopAll = gtk_button_new_with_mnemonic("_Stop Tracking All…");
+    gtk_widget_set_valign(stopAll, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(stopAll, "flat");
+    g_object_set_data(G_OBJECT(pages), "summit-stop-all", stopAll);
+    g_signal_connect(stopAll, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* pages) {
+        auto* dialog = adw_alert_dialog_new("Stop tracking every page?", "What Summit kept of them is forgotten.");
+        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "stop", "_Stop Tracking All", nullptr);
+        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "stop", ADW_RESPONSE_DESTRUCTIVE);
+        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+        g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, AdwPreferencesGroup* pages) {
+            if (g_strcmp0(response, "stop"))
+                return;
+            Browser::shared().sinceLastVisit().forgetAll();
+            RefillTrackedPages(pages);
+        }), pages, G_CONNECT_DEFAULT);
+        adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+    }), pages);
+    adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(pages), stopAll);
+    g_signal_connect(keep, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, AdwPreferencesGroup* pages) {
         const int days = Choices::kKeepChoices[std::min<guint>(adw_combo_row_get_selected(row), std::size(Choices::kKeepChoices) - 1)];
         Browser::shared().profile().sinceLastVisit.keepDays = days;
         Browser::shared().saveSoon();
-        auto& store = Browser::shared().sinceLastVisit().store();
-        // Pages older than the new setting go now (on another thread).
-        std::thread([&store, days] { store.Prune(slv::Now(), days); }).detach();
-    }), nullptr);
-
-    auto* remembered = adw_action_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(remembered), "Remembered pages");
-    auto* forget = gtk_button_new_with_mnemonic("_Forget…");
-    gtk_widget_set_valign(forget, GTK_ALIGN_CENTER);
-    g_signal_connect(forget, "clicked", G_CALLBACK(+[](GtkButton* button, GtkWidget* row) {
-        auto* dialog = adw_alert_dialog_new("Forget every remembered page?", "The next visit to each page then shows no changes.");
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "forget", "_Forget", nullptr);
-        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "forget", ADW_RESPONSE_DESTRUCTIVE);
-        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-        g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, GtkWidget* row) {
-            if (g_strcmp0(response, "forget"))
-                return;
-            Browser::shared().sinceLastVisit().forgetAll();
-            ShowRememberedPages(row);
-        }), row, G_CONNECT_DEFAULT);
-        adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
-    }), remembered);
-    adw_action_row_add_suffix(ADW_ACTION_ROW(remembered), forget);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), remembered);
-    ShowRememberedPages(remembered);
-    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
-
-    auto* sites = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(sites), "Sites where Since Last Visit is off");
-    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(sites), "A site covers its subdomains.");
-    g_object_set_data_full(G_OBJECT(sites), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
-        delete static_cast<std::vector<GtkWidget*>*>(data);
-    });
-    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(sites));
-    FillSinceLastVisitSites(ADW_PREFERENCES_GROUP(sites));
+        // Pages not visited for longer than the new setting go now (on the
+        // store's worker, before the list is read again).
+        if (days > 0) {
+            g_object_ref(pages);
+            Browser::shared().sinceLastVisit().prune(days, [pages] {
+                RefillTrackedPages(pages);
+                g_object_unref(pages);
+            });
+        }
+    }), pages);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(pages));
+    RefillTrackedPages(ADW_PREFERENCES_GROUP(pages));
+    // Pages tracked from a browser window meanwhile.
+    g_signal_connect(pages, "map", G_CALLBACK(+[](GtkWidget* pages, gpointer) { RefillTrackedPages(ADW_PREFERENCES_GROUP(pages)); }), nullptr);
 }
 
 } // namespace summit::gnome

@@ -13,32 +13,32 @@ class BStringView;
 
 namespace summit {
 class SharedProfile;
-// Preferences › Since Last Visit (docs/since-last-visit.md): whether pages
-// show what changed since the last visit, how (tint, marks or only the
-// counter), how long away counts as a new visit, how long pages are
-// remembered, the sites where it is off (also set from the page's own
-// counter), and a button that forgets every remembered page now.
+// Preferences › Since Last Visit (docs/since-last-visit.md): whether the
+// page menu offers Track Changes, how changes are shown (tint, marks or only
+// the counter), the tracked pages (each can stop being tracked, or all at
+// once) and when pages not visited stop being tracked.
 class SinceLastVisitPreferencesView : public BGroupView {
 public:
     explicit SinceLastVisitPreferencesView(std::shared_ptr<SharedProfile> profile);
     void AttachedToWindow() override;
     void DetachedFromWindow() override;
     void MessageReceived(BMessage* message) override;
+    void WindowActivated(bool active) override;
 
 private:
     void ShowSettings();
-    // The pages remembered, counted on another thread (kCounted).
-    void CountPages();
+    // The tracked pages, read on another thread (kListed: "key" strings).
+    void ListPages();
+    void ShowPages(const BMessage& listed);
     std::shared_ptr<SharedProfile> fProfile;
     BCheckBox* fEnabled;
     BMenuField* fStyle;
-    BMenuField* fGap;
     BMenuField* fKeep;
-    BListView* fSites;
-    BButton* fRemoveSite;
-    BButton* fForget;
+    BListView* fPages;
+    BButton* fStopPage;
+    BButton* fStopAll;
     BStringView* fStatus;
-    std::vector<std::string> fSiteRows;
+    std::vector<std::string> fPageKeys;
 };
 }
 #endif

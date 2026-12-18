@@ -12,8 +12,11 @@ WinSinceLastVisit::WinSinceLastVisit(Application& application)
     : app(application)
     , store(std::make_shared<sincelastvisit::Store>(app.path.parent_path() / L"since-last-visit"))
 {
-    // Pages not visited for longer than the setting, a while after start.
+    // The tracked pages are read at once (the ⋯ menu asks whether a page is
+    // tracked); those not visited for longer than the setting go a while
+    // after start.
     std::thread([store = store, enabled = app.profile.sinceLastVisit.enabled, days = app.profile.sinceLastVisit.keepDays] {
+        store->Load();
         std::this_thread::sleep_for(std::chrono::seconds(20));
         if (enabled) store->Prune(sincelastvisit::Now(), days);
         else store->ForgetAll();
@@ -25,7 +28,7 @@ void WinSinceLastVisit::install(WKUserContentControllerRef controller, Install a
     if (!controller || !add) return;
     // Installed while the feature is off too: the script asks first and
     // does nothing more then, so turning it on needs no new window.
-    auto script = adopt(WKStringCreateWithUTF8CString(sincelastvisit::kSinceLastVisitScript));
+    auto script = adopt(WKStringCreateWithUTF8CString(sincelastvisit::PageScript()));
     auto name = adopt(WKStringCreateWithUTF8CString(sincelastvisit::kHandlerName));
     add(controller, name.get(), script.get(), message, this);
 }
@@ -52,9 +55,76 @@ void WinSinceLastVisit::message(WKScriptMessageRef message, WKCompletionListener
     auto outcome = sincelastvisit::Handle(*self.store, self.app.profile.sinceLastVisit, url,
         utf8(string(static_cast<WKStringRef>(body))), sincelastvisit::Now(), !recorded);
     respond(outcome.reply);
-    // Turn Off for <site>, from the counter's menu.
-    if (!outcome.turnOff.empty() && self.app.profile.sinceLastVisit.offSites.insert(outcome.turnOff).second)
-        self.app.schedule();
+}
+
+namespace {
+bool Recorded(Application& app, WKPageRef page)
+{
+    for (const auto& window : app.windows)
+        for (const auto& tab : window->tabs)
+            if (tab->page == page && !window->privateMode) return true;
+    return false;
+}
+
+// The tab of page, if it is still open.
+Tab* TabOf(Application& app, WKPageRef page)
+{
+    for (const auto& window : app.windows)
+        for (const auto& tab : window->tabs)
+            if (tab->page == page) return tab.get();
+    return nullptr;
+}
+
+void Tell(Tab& tab, const wchar_t* text)
+{
+    tab.status = text;
+    tab.window.noticeChanged(tab);
+}
+} // namespace
+
+void WinSinceLastVisit::pageItem(HMENU menu, Tab& tab)
+{
+    if (!tab.page || !sincelastvisit::CanTrack(app.profile.sinceLastVisit, tab.record.url, !Recorded(app, tab.page))) return;
+    // A stat of nothing: the store has the tracked pages in memory.
+    if (sincelastvisit::IsTracked(*store, tab.record.url))
+        AppendMenuW(menu, MF_STRING, SinceLastVisitUntrack, L"Stop &tracking changes");
+    else
+        AppendMenuW(menu, MF_STRING, SinceLastVisitTrack, L"&Track changes");
+}
+
+void WinSinceLastVisit::track(Tab& tab)
+{
+    if (!tab.page || !sincelastvisit::CanTrack(app.profile.sinceLastVisit, tab.record.url, !Recorded(app, tab.page))) return;
+    // The page's blocks as they are now. This engine runs scripts only in
+    // the page's own world: the script has no lasting effect, but the page
+    // could see it run (docs/since-last-visit.md).
+    struct Context {
+        WinSinceLastVisit* self;
+        WKPageRef page;
+        std::string url;
+    };
+    auto* context = new Context { this, tab.page, tab.record.url };
+    WKPageEvaluateJavaScriptInMainFrame(tab.page, adopt(WKStringCreateWithUTF8CString(sincelastvisit::TrackScript())).get(), context,
+        [](WKTypeRef result, WKErrorRef error, void* data) {
+            std::unique_ptr<Context> context(static_cast<Context*>(data));
+            auto* tab = TabOf(context->self->app, context->page);
+            if (!tab) return;
+            // Another page since: not the one the person chose to track.
+            if (error || !result || WKGetTypeID(result) != WKStringGetTypeID() || tab->record.url != context->url) {
+                Tell(*tab, L"Summit could not read this page to track its changes.");
+                return;
+            }
+            const bool tracked = sincelastvisit::TrackPage(*context->self->store, context->self->app.profile.sinceLastVisit,
+                context->url, utf8(string(static_cast<WKStringRef>(result))), sincelastvisit::Now(), false);
+            Tell(*tab, tracked ? L"Tracking changes on this page: the next visit shows what changed."
+                               : L"Summit could not track this page’s changes.");
+        });
+}
+
+void WinSinceLastVisit::untrack(Tab& tab)
+{
+    sincelastvisit::UntrackPage(*store, tab.record.url);
+    Tell(tab, L"Stopped tracking changes on this page.");
 }
 
 void WinSinceLastVisit::forgetAll()
@@ -75,50 +145,57 @@ void WinSinceLastVisit::menu(HMENU settings, bool enabled)
     };
     auto root = CreatePopupMenu();
     AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(root), L"Since &Last Visit");
-    add(root, SinceLastVisitToggle, L"Show what changed since my last visit", enabled, preferences.enabled);
+    add(root, SinceLastVisitToggle, L"Offer Track changes in the ⋯ menu", enabled, preferences.enabled);
     auto styles = CreatePopupMenu();
     for (size_t i = 0; i < std::size(sincelastvisit::kStyles); ++i)
         add(styles, SinceLastVisitStyle + unsigned(i), wide(sincelastvisit::kStyles[i].label), true,
             preferences.style == sincelastvisit::kStyles[i].id);
     AppendMenuW(root, MF_POPUP | (preferences.enabled ? 0 : MF_GRAYED), reinterpret_cast<UINT_PTR>(styles), L"Show changes");
-    auto gaps = CreatePopupMenu();
-    for (size_t i = 0; i < std::size(SinceLastVisitPreferences::kGapChoices); ++i)
-        add(gaps, SinceLastVisitGap + unsigned(i), wide(sincelastvisit::GapLabel(SinceLastVisitPreferences::kGapChoices[i])), true,
-            preferences.gapMinutes == SinceLastVisitPreferences::kGapChoices[i]);
-    AppendMenuW(root, MF_POPUP | (preferences.enabled ? 0 : MF_GRAYED), reinterpret_cast<UINT_PTR>(gaps), L"A new visit after");
     auto keeps = CreatePopupMenu();
     for (size_t i = 0; i < std::size(SinceLastVisitPreferences::kKeepChoices); ++i)
         add(keeps, SinceLastVisitKeep + unsigned(i), wide(sincelastvisit::KeepLabel(SinceLastVisitPreferences::kKeepChoices[i])), true,
             preferences.keepDays == SinceLastVisitPreferences::kKeepChoices[i]);
-    AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(keeps), L"Remember pages for");
-    // The sites where it is off: choosing one turns it on again there.
-    offSites.assign(preferences.offSites.begin(), preferences.offSites.end());
-    if (offSites.size() > SinceLastVisitSiteLimit) offSites.resize(SinceLastVisitSiteLimit);
-    auto sites = CreatePopupMenu();
-    if (offSites.empty()) add(sites, 0, L"None (turn it off for a site from the page’s counter)", false);
-    for (size_t i = 0; i < offSites.size(); ++i)
-        add(sites, SinceLastVisitSite + unsigned(i), L"Turn on again for " + wide(offSites[i]));
-    AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(sites), L"Sites where it is off");
+    AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(keeps), L"Stop tracking pages not visited for");
+    // The tracked pages (a few small files' headers): choosing one stops
+    // tracking it.
+    pages.clear();
+    for (const auto& page : store->Pages()) {
+        if (pages.size() >= SinceLastVisitPageLimit) break;
+        pages.push_back(page.key);
+    }
+    auto tracked = CreatePopupMenu();
+    if (pages.empty()) add(tracked, 0, L"None (choose Track changes in the ⋯ menu on a page)", false);
+    for (size_t i = 0; i < pages.size(); ++i) {
+        auto name = wide(std::string(sincelastvisit::KeyPage(pages[i])));
+        if (name.size() > 80) name = name.substr(0, 77) + L"…";
+        for (size_t pos = 0; (pos = name.find(L'&', pos)) != name.npos; pos += 2) name.insert(pos, 1, L'&');
+        add(tracked, SinceLastVisitPage + unsigned(i), L"Stop tracking " + name);
+    }
+    AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(tracked), L"Tracked pages");
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
-    add(root, SinceLastVisitForget, L"Forget remembered pages…", enabled);
+    add(root, SinceLastVisitStopAll, L"Stop tracking all pages…", enabled && !pages.empty());
 }
 
-bool WinSinceLastVisit::command(unsigned id)
+bool WinSinceLastVisit::command(unsigned id, Tab* current)
 {
     auto& preferences = app.profile.sinceLastVisit;
+    if (id == SinceLastVisitTrack || id == SinceLastVisitUntrack) {
+        if (current && id == SinceLastVisitTrack) track(*current);
+        else if (current) untrack(*current);
+        return true;
+    }
     if (id == SinceLastVisitToggle) preferences.enabled = !preferences.enabled;
     else if (id >= SinceLastVisitStyle && id - SinceLastVisitStyle < std::size(sincelastvisit::kStyles))
         preferences.style = sincelastvisit::kStyles[id - SinceLastVisitStyle].id;
-    else if (id >= SinceLastVisitGap && id - SinceLastVisitGap < std::size(SinceLastVisitPreferences::kGapChoices))
-        preferences.gapMinutes = SinceLastVisitPreferences::kGapChoices[id - SinceLastVisitGap];
     else if (id >= SinceLastVisitKeep && id - SinceLastVisitKeep < std::size(SinceLastVisitPreferences::kKeepChoices)) {
         preferences.keepDays = SinceLastVisitPreferences::kKeepChoices[id - SinceLastVisitKeep];
-        prune(preferences.keepDays);
-    } else if (id >= SinceLastVisitSite && id - SinceLastVisitSite < offSites.size())
-        preferences.offSites.erase(offSites[id - SinceLastVisitSite]);
-    else if (id == SinceLastVisitForget) {
+        if (preferences.keepDays > 0) prune(preferences.keepDays);
+    } else if (id >= SinceLastVisitPage && id - SinceLastVisitPage < pages.size()) {
+        store->Untrack(pages[id - SinceLastVisitPage]);
+        return true;
+    } else if (id == SinceLastVisitStopAll) {
         HWND owner = GetForegroundWindow();
-        if (MessageBoxW(owner, L"Forget every page Since Last Visit remembers? The next visit to each page then shows no changes.",
+        if (MessageBoxW(owner, L"Stop tracking changes on every page? What Summit kept of them is forgotten.",
                 L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES)
             forgetAll();
         return true;

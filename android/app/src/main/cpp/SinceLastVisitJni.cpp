@@ -50,8 +50,11 @@ void OpenSinceLastVisit(const std::filesystem::path& profileDirectory, bool enab
         std::lock_guard lock(gStoreLock);
         gStore = store;
     }
-    // Pages not visited for longer than the setting, a while after start.
+    // The tracked pages are read at once (the menu asks whether a page is
+    // tracked); those not visited for longer than the setting go a while
+    // after start.
     std::thread([store, enabled, keepDays] {
+        store->Load();
         std::this_thread::sleep_for(std::chrono::seconds(20));
         if (enabled)
             store->Prune(sincelastvisit::Now(), keepDays);
@@ -86,30 +89,82 @@ void ForgetSinceLastVisitSite(const std::string& site)
 
 SUMMIT_SLV_JNI(jstring, script)(JNIEnv* env, jclass)
 {
-    return env->NewStringUTF(summit::sincelastvisit::kSinceLastVisitScript);
+    return env->NewStringUTF(summit::sincelastvisit::PageScript());
 }
 
-// A page script message: {"reply": what the page gets, "turnedOff": true
-// when the site was just turned off (the profile then needs saving)}.
+SUMMIT_SLV_JNI(jstring, trackScript)(JNIEnv* env, jclass)
+{
+    return env->NewStringUTF(summit::sincelastvisit::TrackScript());
+}
+
+namespace {
+summit::SinceLastVisitPreferences Preferences()
+{
+    std::lock_guard lock(gLock);
+    return gProfile.sinceLastVisit;
+}
+std::string Partition(jint container)
+{
+    return summit::sincelastvisit::ContainerPartition(container > 0 ? container : 0);
+}
+} // namespace
+
+// A page script message: {"reply": what the page gets}.
 SUMMIT_SLV_JNI(jstring, handle)(JNIEnv* env, jclass, jstring pageURL, jstring body, jboolean unrecorded, jint container)
 {
     auto store = Store();
-    summit::SinceLastVisitPreferences preferences;
-    {
-        std::lock_guard lock(gLock);
-        preferences = gProfile.sinceLastVisit;
-    }
-    nlohmann::json result = { { "reply", "{}" }, { "turnedOff", false } };
-    if (store) {
-        auto outcome = summit::sincelastvisit::Handle(*store, preferences, ToString(env, pageURL), ToString(env, body),
-            summit::sincelastvisit::Now(), unrecorded, summit::sincelastvisit::ContainerPartition(container > 0 ? container : 0));
-        result["reply"] = outcome.reply;
-        if (!outcome.turnOff.empty()) {
-            std::lock_guard lock(gLock);
-            result["turnedOff"] = gProfile.sinceLastVisit.offSites.insert(outcome.turnOff).second;
+    nlohmann::json result = { { "reply", "{}" } };
+    if (store)
+        result["reply"] = summit::sincelastvisit::Handle(*store, Preferences(), ToString(env, pageURL), ToString(env, body),
+            summit::sincelastvisit::Now(), unrecorded, Partition(container)).reply;
+    return env->NewStringUTF(result.dump().c_str());
+}
+
+// The menu's Track Changes and Stop Tracking Changes.
+SUMMIT_SLV_JNI(jboolean, canTrack)(JNIEnv* env, jclass, jstring pageURL, jboolean unrecorded)
+{
+    return summit::sincelastvisit::CanTrack(Preferences(), ToString(env, pageURL), unrecorded);
+}
+
+SUMMIT_SLV_JNI(jboolean, isTracked)(JNIEnv* env, jclass, jstring pageURL, jint container)
+{
+    auto store = Store();
+    return store && summit::sincelastvisit::IsTracked(*store, ToString(env, pageURL), Partition(container));
+}
+
+// result: the track script's value, as evaluateJavascriptInWorld gives it.
+SUMMIT_SLV_JNI(jboolean, track)(JNIEnv* env, jclass, jstring pageURL, jstring result, jboolean unrecorded, jint container)
+{
+    auto store = Store();
+    return store && summit::sincelastvisit::TrackPage(*store, Preferences(), ToString(env, pageURL), ToString(env, result),
+        summit::sincelastvisit::Now(), unrecorded, Partition(container));
+}
+
+SUMMIT_SLV_JNI(void, untrack)(JNIEnv* env, jclass, jstring pageURL, jint container)
+{
+    if (auto store = Store())
+        summit::sincelastvisit::UntrackPage(*store, ToString(env, pageURL), Partition(container));
+}
+
+// The tracked pages, the last visited first: [{"key", "address", "container"}].
+SUMMIT_SLV_JNI(jstring, pages)(JNIEnv* env, jclass)
+{
+    auto pages = nlohmann::json::array();
+    if (auto store = Store()) {
+        for (const auto& page : store->Pages()) {
+            const std::string address(summit::sincelastvisit::KeyPage(page.key));
+            const std::string partition = page.key.size() > address.size() ? page.key.substr(0, page.key.size() - address.size() - 1) : "";
+            pages.push_back({ { "key", page.key }, { "address", address },
+                { "container", partition.starts_with("container-") ? std::atoi(partition.c_str() + 10) : 0 } });
         }
     }
-    return env->NewStringUTF(result.dump().c_str());
+    return env->NewStringUTF(pages.dump().c_str());
+}
+
+SUMMIT_SLV_JNI(void, untrackKey)(JNIEnv* env, jclass, jstring key)
+{
+    if (auto store = Store())
+        store->Untrack(ToString(env, key));
 }
 
 SUMMIT_SLV_JNI(jlong, count)(JNIEnv*, jclass)

@@ -253,7 +253,7 @@ void Tab::committed()
     auto url = urlString(adopt(WKPageCopyActiveURL(page)).get());
     if (!url.empty()) record.url = std::move(url);
     // A new page: the last one's protected video notice is gone.
-    if (!std::exchange(drmKeySystem, {}).empty()) window.noticeChanged(*this);
+    if (!std::exchange(drmKeySystem, {}).empty() | !std::exchange(status, {}).empty()) window.noticeChanged(*this);
     auto& profile = window.app.profile;
     auto it = profile.siteZoom.find(ZoomKey(record.url));
     setZoom(it == profile.siteZoom.end() ? 1. : it->second);

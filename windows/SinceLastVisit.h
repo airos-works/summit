@@ -7,10 +7,11 @@
 
 namespace summit::win {
 
-// Since Last Visit (docs/since-last-visit.md), as air/OS's: the page script
-// in the top frame of regular windows' pages (WinSync's content controller;
-// private windows have none), its messages, and the remembered pages in
-// since-last-visit\ beside the profile. UI thread, except where noted.
+// Since Last Visit (docs/since-last-visit.md), as air/OS's: the ⋯ menu's
+// Track Changes, the page script in the top frame of regular windows' pages
+// (WinSync's content controller; private windows have none), its messages,
+// and the tracked pages in since-last-visit\ beside the profile. UI thread,
+// except where noted.
 class WinSinceLastVisit {
 public:
     explicit WinSinceLastVisit(Application&);
@@ -18,18 +19,24 @@ public:
     // pages share: again each time WinSync empties it.
     using Install = void (*)(WKUserContentControllerRef, WKStringRef, WKStringRef, WKScriptMessageHandlerCallback, const void*);
     void install(WKUserContentControllerRef, Install);
-    // Clearing history, and a new "remember pages for" (on a thread).
+    // Clearing history, and a new "stop tracking pages not visited for" (on
+    // a thread).
     void forgetAll();
     void prune(int days);
-    // The settings submenu's items and their commands (Window.cpp).
+    // The ⋯ menu's Track Changes (or Stop Tracking Changes) for the tab's
+    // page, the settings submenu's items, and their commands (Window.cpp).
+    void pageItem(HMENU menu, Tab&);
     void menu(HMENU settings, bool enabled);
-    bool command(unsigned id);
+    bool command(unsigned id, Tab* current);
 
 private:
     static void message(WKScriptMessageRef, WKCompletionListenerRef, const void*);
+    void track(Tab&);
+    void untrack(Tab&);
     Application& app;
     std::shared_ptr<sincelastvisit::Store> store;
-    std::vector<std::string> offSites;
+    // The settings submenu's tracked pages (store keys), as it was built.
+    std::vector<std::string> pages;
 };
 
 }

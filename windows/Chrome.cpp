@@ -120,6 +120,7 @@ std::wstring Window::notice() const
 {
     auto* current = tab();
     if (!current || fullscreen) return {};
+    if (!current->status.empty()) return current->status;
     const auto& key = current->drmKeySystem;
     if (key.empty() || key == "-") return {};
     auto system = key.starts_with("com.widevine") ? std::string("Widevine")
@@ -418,6 +419,8 @@ void Window::menu(unsigned kind)
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);
+        // Since Last Visit: the next visit shows what changed since now.
+        if (!privateMode && app.sinceLastVisit) app.sinceLastVisit->pageItem(root, *tab());
         separator(root);
         auto engines = submenu(L"&Search engine");
         unsigned engine = SearchProvider;

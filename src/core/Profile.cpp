@@ -84,43 +84,25 @@ static SinceLastVisitPreferences SinceLastVisitFromJSON(const json& value)
     if (auto style = value.find("style"); style != value.end() && style->is_string()
         && (*style == "tint" || *style == "marks" || *style == "count"))
         preferences.style = *style;
-    // Anything but a listed choice takes the nearest one.
-    auto nearest = [](const json& number, const auto& choices, int fallback) {
-        if (!number.is_number()) return fallback;
-        const double wanted = number.get<double>();
-        int best = fallback;
-        double distance = -1;
-        for (int choice : choices)
-            if (distance < 0 || std::abs(choice - wanted) < distance) { distance = std::abs(choice - wanted); best = choice; }
-        return best;
-    };
-    if (auto gap = value.find("gapMinutes"); gap != value.end())
-        preferences.gapMinutes = nearest(*gap, SinceLastVisitPreferences::kGapChoices, preferences.gapMinutes);
-    if (auto keep = value.find("keepDays"); keep != value.end())
-        preferences.keepDays = nearest(*keep, SinceLastVisitPreferences::kKeepChoices, preferences.keepDays);
-    if (auto sites = value.find("offSites"); sites != value.end() && sites->is_array() && sites->size() <= 10000)
-        for (const auto& site : *sites)
-            if (site.is_string())
-                if (auto host = CrossSiteCookieSite(site.get<std::string>()); !host.empty()) preferences.offSites.insert(host);
+    // 0 is "never"; any other number takes the nearest listed time.
+    if (auto keep = value.find("keepDays"); keep != value.end() && keep->is_number()) {
+        const double wanted = keep->get<double>();
+        if (wanted <= 0) {
+            preferences.keepDays = 0;
+        } else {
+            double distance = -1;
+            for (int choice : SinceLastVisitPreferences::kKeepChoices)
+                if (choice > 0 && (distance < 0 || std::abs(choice - wanted) < distance)) {
+                    distance = std::abs(choice - wanted);
+                    preferences.keepDays = choice;
+                }
+        }
+    }
     return preferences;
 }
 static json SinceLastVisitToJSON(const SinceLastVisitPreferences& preferences)
 {
-    return {{"enabled", preferences.enabled}, {"style", preferences.style}, {"gapMinutes", preferences.gapMinutes},
-        {"keepDays", preferences.keepDays}, {"offSites", preferences.offSites}};
-}
-
-bool SinceLastVisitOn(const SinceLastVisitPreferences& preferences, const std::string& site)
-{
-    if (!preferences.enabled) return false;
-    // A site's choice covers its subdomains.
-    for (std::string host = site; !host.empty();) {
-        if (preferences.offSites.contains(host)) return false;
-        const auto dot = host.find('.');
-        if (dot == std::string::npos) break;
-        host.erase(0, dot + 1);
-    }
-    return true;
+    return {{"enabled", preferences.enabled}, {"style", preferences.style}, {"keepDays", preferences.keepDays}};
 }
 
 TranslationOffer DecideTranslation(const TranslationPreferences& preferences, const std::string& language, const std::string& site,
@@ -2081,7 +2063,6 @@ bool Profile::ForgetSite(const std::string& site)
     changed |= std::erase_if(siteZoom, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
     changed |= std::erase_if(passwordNever, ofSite) > 0;
     changed |= std::erase_if(translation.neverSites, ofSite) > 0;
-    changed |= std::erase_if(sinceLastVisit.offSites, ofSite) > 0;
     changed |= std::erase_if(protocolHandlers, [&](const auto& entry) {
         return entry.second.kind == "web" && (ofSite(entry.second.origin) || ofSite(entry.second.target));
     }) > 0;

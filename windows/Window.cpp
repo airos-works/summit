@@ -3,6 +3,7 @@
 #include "Extensions.h"
 #include "Sync.h"
 #include "core/UserAgent.h"
+#include <utility>
 #include "core/Zoom.h"
 #include <commctrl.h>
 #include <commdlg.h>
@@ -529,12 +530,17 @@ void Window::command(unsigned id)
         break;
     case Exit: PostMessageW(hwnd, WM_CLOSE, 0, 0); break;
     case DismissNotice:
+        if (!std::exchange(tab()->status, {}).empty()) {
+            layout();
+            invalidate();
+            break;
+        }
         tab()->drmKeySystem = "-";
         layout();
         invalidate();
         break;
     default:
-        if (app.sinceLastVisit && app.sinceLastVisit->command(id)) break;
+        if (app.sinceLastVisit && app.sinceLastVisit->command(id, tab())) break;
         if (id >= TorBridges && id - TorBridges < summit::tor::BridgeChoices().size())
             app.setTorBridges(summit::tor::BridgeChoices()[id - TorBridges].id);
         else if (id >= ChoosePage && id - ChoosePage < menuURLs.size()) navigate(menuURLs[id - ChoosePage]);

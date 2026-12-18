@@ -523,9 +523,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     // Since Last Visit (docs/since-last-visit.md).
     else if (key == "sinceLastVisit") value = flag(gProfile.sinceLastVisit.enabled);
     else if (key == "sinceLastVisitStyle") value = gProfile.sinceLastVisit.style;
-    else if (key == "sinceLastVisitGap") value = std::to_string(gProfile.sinceLastVisit.gapMinutes);
     else if (key == "sinceLastVisitKeep") value = std::to_string(gProfile.sinceLastVisit.keepDays);
-    else if (key == "sinceLastVisitOffSites") value = json(gProfile.sinceLastVisit.offSites).dump();
     else if (key == "verticalTabs") value = flag(gProfile.verticalTabs);
     else if (key == "verticalTabsCollapsed") value = flag(gProfile.verticalTabsCollapsed);
     else if (key == "verticalTabsWidth") value = std::to_string(gProfile.verticalTabsWidth);
@@ -595,17 +593,12 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "sinceLastVisitStyle") {
         if (value != "tint" && value != "marks" && value != "count") return false;
         gProfile.sinceLastVisit.style = value;
-    } else if (key == "sinceLastVisitGap" || key == "sinceLastVisitKeep") {
+    } else if (key == "sinceLastVisitKeep") {
         const int number = std::atoi(value.c_str());
-        auto offered = [number](const auto& choices) { return std::find(std::begin(choices), std::end(choices), number) != std::end(choices); };
-        if (key == "sinceLastVisitGap") {
-            if (!offered(summit::SinceLastVisitPreferences::kGapChoices)) return false;
-            gProfile.sinceLastVisit.gapMinutes = number;
-        } else {
-            if (!offered(summit::SinceLastVisitPreferences::kKeepChoices)) return false;
-            gProfile.sinceLastVisit.keepDays = number;
-        }
-    } else if (key == "sinceLastVisitAllowSite") gProfile.sinceLastVisit.offSites.erase(value);
+        const auto& choices = summit::SinceLastVisitPreferences::kKeepChoices;
+        if (std::find(std::begin(choices), std::end(choices), number) == std::end(choices)) return false;
+        gProfile.sinceLastVisit.keepDays = number;
+    }
     else if (key == "verticalTabs") gProfile.verticalTabs = on;
     else if (key == "verticalTabsCollapsed") gProfile.verticalTabsCollapsed = on;
     // Logical pixels (dp), 0 for the front end's default; as Profile::FromJSON clamps it.

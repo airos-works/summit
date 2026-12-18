@@ -44,7 +44,10 @@ SinceLastVisit::SinceLastVisit(Browser& browser)
             lock.lock();
         }
     });
-    // Pages not visited for longer than the setting go a while after start.
+    // The tracked pages are read at once (the page menus ask whether a page
+    // is tracked); those not visited for longer than the setting go a while
+    // after start.
+    post([this] { fStore.Load(); });
     fPruneSource = g_timeout_add_seconds(20, [](gpointer data) -> gboolean {
         auto* self = static_cast<SinceLastVisit*>(data);
         self->fPruneSource = 0;
@@ -94,7 +97,7 @@ void SinceLastVisit::pageCreated(Tab& tab)
     if (!webkit_user_content_manager_register_script_message_handler_with_reply(manager, sincelastvisit::kHandlerName, kWorld))
         return;
     g_signal_connect(manager, "script-message-with-reply-received::summitSinceLastVisit", G_CALLBACK(message), this);
-    auto* script = webkit_user_script_new_for_world(sincelastvisit::kSinceLastVisitScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+    auto* script = webkit_user_script_new_for_world(sincelastvisit::PageScript(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, kWorld, nullptr, nullptr);
     if (summit::testing::PageScriptEnabled("sincelastvisit"))
         webkit_user_content_manager_add_script(manager, script);
@@ -166,9 +169,6 @@ gboolean SinceLastVisit::message(WebKitUserContentManager* manager, JSCValue* va
             JSCValue* result = jsc_value_new_string(jsc_value_get_context(pending->value), outcome.reply.c_str());
             webkit_script_message_reply_return_value(pending->reply, result);
             g_object_unref(result);
-            // Turn Off for <site>, from the counter's menu.
-            if (!outcome.turnOff.empty() && self->fBrowser.profile().sinceLastVisit.offSites.insert(outcome.turnOff).second)
-                self->fBrowser.saveProfile();
         });
     });
     return TRUE;
@@ -198,15 +198,127 @@ void SinceLastVisit::forgetSiteData(std::vector<std::string> sites, int64_t sinc
     });
 }
 
-void SinceLastVisit::count(std::function<void(size_t)> done)
+bool SinceLastVisit::canTrack(Tab& tab) const
 {
-    post([this, done = std::move(done)] {
-        const size_t pages = fStore.Count();
-        OnMain([alive = std::weak_ptr<bool>(fAlive), done, pages] {
+    const char* uri = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
+    return uri && sincelastvisit::CanTrack(fBrowser.profile().sinceLastVisit, uri, tab.unrecorded());
+}
+
+bool SinceLastVisit::tracked(Tab& tab) const
+{
+    const char* uri = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
+    return uri && sincelastvisit::IsTracked(fStore, uri, sincelastvisit::ContainerPartition(tab.container()));
+}
+
+void SinceLastVisit::notice(uint64_t window, const std::string& text)
+{
+    for (auto& open : fBrowser.windows())
+        if (open->id() == window && open->delegate())
+            open->delegate()->notice(text);
+}
+
+void SinceLastVisit::track(Tab& tab)
+{
+    const uint64_t window = tab.window().id();
+    if (!canTrack(tab)) {
+        notice(window, "Changes can be tracked on web pages, outside private windows and off-the-record visits.");
+        return;
+    }
+    // The page's blocks as they are now, read in the script's own world (the
+    // page's scripts see nothing of it).
+    struct Context {
+        SinceLastVisit* self;
+        std::weak_ptr<bool> alive;
+        uint64_t window;
+        std::string uri;
+        bool unrecorded;
+        std::string partition;
+    };
+    auto* context = new Context { this, fAlive, window, webkit_web_view_get_uri(tab.view()), tab.unrecorded(),
+        sincelastvisit::ContainerPartition(tab.container()) };
+    webkit_web_view_evaluate_javascript(tab.view(), sincelastvisit::TrackScript(), -1, kWorld, nullptr, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Context> context(static_cast<Context*>(data));
+            g_autoptr(GError) error = nullptr;
+            g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, &error);
+            if (context->alive.expired())
+                return;
+            auto* self = context->self;
+            const char* uri = webkit_web_view_get_uri(WEBKIT_WEB_VIEW(object));
+            g_autofree char* text = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
+            // Another page since: not the one the person chose to track.
+            if (!text || !uri || context->uri != uri) {
+                self->notice(context->window, "Summit could not read this page to track its changes.");
+                return;
+            }
+            self->post([self, alive = context->alive, preferences = self->fBrowser.profile().sinceLastVisit, uri = context->uri,
+                           result = std::string(text), unrecorded = context->unrecorded, partition = context->partition,
+                           window = context->window] {
+                const bool tracked = sincelastvisit::TrackPage(self->fStore, preferences, uri, result, sincelastvisit::Now(),
+                    unrecorded, partition);
+                OnMain([self, alive, tracked, window] {
+                    if (!alive.expired())
+                        self->notice(window, tracked ? "Tracking changes on this page: the next visit shows what changed."
+                                                     : "Summit could not track this page’s changes.");
+                });
+            });
+        }, context);
+}
+
+void SinceLastVisit::untrack(Tab& tab)
+{
+    const char* uri = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
+    if (!uri)
+        return;
+    post([this, uri = std::string(uri), partition = sincelastvisit::ContainerPartition(tab.container()), window = tab.window().id()] {
+        sincelastvisit::UntrackPage(fStore, uri, partition);
+        OnMain([this, alive = std::weak_ptr<bool>(fAlive), window] {
             if (!alive.expired())
-                done(pages);
+                notice(window, "Stopped tracking changes on this page.");
         });
     });
+}
+
+void SinceLastVisit::pages(std::function<void(std::vector<sincelastvisit::Store::Page>)> done)
+{
+    post([this, done = std::move(done)] {
+        auto pages = fStore.Pages();
+        OnMain([alive = std::weak_ptr<bool>(fAlive), done, pages = std::move(pages)]() mutable {
+            if (!alive.expired())
+                done(std::move(pages));
+        });
+    });
+}
+
+void SinceLastVisit::untrackKey(const std::string& key, std::function<void()> done)
+{
+    post([this, key, done = std::move(done)] {
+        fStore.Untrack(key);
+        OnMain([alive = std::weak_ptr<bool>(fAlive), done] {
+            if (!alive.expired() && done)
+                done();
+        });
+    });
+}
+
+void SinceLastVisit::prune(int days, std::function<void()> done)
+{
+    post([this, days, done = std::move(done)] {
+        fStore.Prune(sincelastvisit::Now(), days);
+        OnMain([alive = std::weak_ptr<bool>(fAlive), done] {
+            if (!alive.expired() && done)
+                done();
+        });
+    });
+}
+
+std::string SinceLastVisit::label(const std::string& key)
+{
+    const std::string page(sincelastvisit::KeyPage(key));
+    if (page.size() == key.size())
+        return page;
+    const std::string partition = key.substr(0, key.size() - page.size() - 1);
+    return partition.starts_with("container-") ? page + "  (container " + partition.substr(10) + ")" : page;
 }
 
 } // namespace summit::desktop

@@ -261,26 +261,17 @@ struct TranslationPreferences {
 // through it. What it remembers of pages is kept apart
 // (sincelastvisit::Store); these are only the choices.
 struct SinceLastVisitPreferences {
+    // Whether pages can be tracked at all (the page menus' Track Changes).
     bool enabled = true;
     // "tint" (the new text tinted, marks beside the scroll bar and the
     // counter), "marks" (the marks and the counter; a change is tinted only
     // while it is stepped to) or "count" (the counter only).
     std::string style = "tint";
-    // How long the person must have been away for a load to count as a new
-    // visit; loads closer together compare with the same earlier visit, so
-    // that a reload keeps the marks.
-    int gapMinutes = 30;
-    // Pages not visited for this long are forgotten.
-    int keepDays = 90;
-    // Sites where it is off (CrossSiteCookieSite() names; a site covers its
-    // subdomains).
-    std::set<std::string> offSites;
-    static constexpr int kGapChoices[] = { 5, 30, 120, 720, 1440 };
-    static constexpr int kKeepChoices[] = { 7, 30, 90, 365 };
+    // Tracked pages not visited for this long stop being tracked; 0: never.
+    int keepDays = 0;
+    static constexpr int kKeepChoices[] = { 30, 90, 365, 0 };
     bool operator==(const SinceLastVisitPreferences&) const = default;
 };
-// Whether pages of site (a host) get it: on, and not turned off there.
-bool SinceLastVisitOn(const SinceLastVisitPreferences&, const std::string& host);
 enum class TranslationOffer { None, Offer, Automatic, AutomaticLocal };
 // What a page in language on site gets: the rules for the site, then for
 // the language, then whether pages are offered at all.

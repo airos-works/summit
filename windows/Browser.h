@@ -56,9 +56,9 @@ enum Command : unsigned {
     DismissNotice, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     TorBridges = 900,
     SearchProvider = 1000, AgentProvider = 1500,
-    // Since Last Visit's settings (SinceLastVisit.cpp).
-    SinceLastVisitToggle = 1700, SinceLastVisitStyle = 1710, SinceLastVisitGap = 1720, SinceLastVisitKeep = 1730,
-    SinceLastVisitForget = 1740, SinceLastVisitSite = 1800, SinceLastVisitSiteLimit = 150,
+    // Since Last Visit's menu items and settings (SinceLastVisit.cpp).
+    SinceLastVisitToggle = 1700, SinceLastVisitStyle = 1710, SinceLastVisitKeep = 1730, SinceLastVisitStopAll = 1740,
+    SinceLastVisitTrack = 1750, SinceLastVisitUntrack = 1751, SinceLastVisitPage = 1800, SinceLastVisitPageLimit = 150,
     ChooseTab = 2000,
     ChoosePage = 10000
 };
@@ -82,6 +82,9 @@ struct Tab {
     std::string awaitingTitle;
     // A key system the page asked for (#608), "-" once the notice is closed.
     std::string drmKeySystem;
+    // What a command on this page did (Since Last Visit's Track Changes), in
+    // the notice bar until it is closed or the tab moves on.
+    std::wstring status;
     explicit Tab(Window&, PageRecord);
     ~Tab();
     void create(WKPageConfigurationRef popup = nullptr);

@@ -7947,6 +7947,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (FeedProbeResult(*message)) break;
 #if SUMMIT_MODERN_WEBKIT
             if (HighlightLinkResult(*message)) break;
+            if (TrackChangesResult(*message)) break;
 #endif
             if (ElementPickerResult(*message)) break;
             if (message->GetUInt64("identifier", 0) == kWebAppQuery) {
@@ -9144,6 +9145,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case kCopyAddress: case kCopyMarkdown: CopyPageLink(message->what); break;
         case kCopyLinkWithHighlight: CopyLinkWithHighlight(); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kTrackChanges: TrackChanges(FindTabByID(message->GetInt64("tab", 0)), message->GetBool("track", true)); break;
+        case kSinceLastVisitStatus: fStatus->SetText(message->GetString("text", "")); break;
+#endif
         case kForgetSiteFromTab: {
             const Tab* tab = FindTabByID(message->GetInt64("id", 0));
             if (tab) AskToForgetSite(ShieldSite(*tab));
@@ -9589,6 +9594,16 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         auto* later = new BMenuItem("Add to Reading List", new BMessage(kAddToReadingList));
         later->SetEnabled(!Unrecorded(*tab) && IsReadingListURL(tab->url));
         menu->AddItem(later);
+#if SUMMIT_MODERN_WEBKIT
+        // Since Last Visit: the next visit shows what changed since now.
+        if (CanTrackChanges(*tab)) {
+            const bool tracked = ChangesTracked(*tab);
+            auto* track = new BMessage(kTrackChanges);
+            track->AddInt64("tab", tab->id);
+            track->AddBool("track", !tracked);
+            menu->AddItem(new BMenuItem(tracked ? "Stop Tracking Changes" : "Track Changes", track));
+        }
+#endif
         auto* copyAddress = new BMenuItem("Copy Page Address", copy(tab->url));
         copyAddress->SetEnabled(!DisplayURL(tab->url).empty());
         menu->AddItem(copyAddress);

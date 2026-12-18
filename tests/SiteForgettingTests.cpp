@@ -97,7 +97,6 @@ int main()
         profile.fingerprintingOff = { "example.com", "other.org" };
         profile.passwordNever = { "https://login.example.com" };
         profile.translation.neverSites = { "example.com" };
-        profile.sinceLastVisit.offSites = { "example.com", "other.org" };
         profile.tabPreferences.unreadBadgesOff = { "mail.example.com", "other.org" };
         profile.protocolHandlers["web+x"] = { "web", "https://example.com/?u=%s", "https://example.com" };
         profile.protocolHandlers["mailto"] = { "app", "/bin/mail", "" };
@@ -115,7 +114,6 @@ int main()
         Expect(profile.siteShields.empty() && profile.crossSiteCookieSites.empty() && profile.contentBlockingOff.empty()
                 && profile.fingerprintingOff.size() == 1, "protection choices forgotten");
         Expect(profile.passwordNever.empty() && profile.translation.neverSites.empty(), "never-save and never-translate forgotten");
-        Expect(profile.sinceLastVisit.offSites == std::set<std::string>({ "other.org" }), "Since Last Visit's site choice forgotten");
         Expect(profile.tabPreferences.unreadBadgesOff == std::set<std::string>({ "other.org" }), "unread count choice forgotten");
         Expect(profile.protocolHandlers.size() == 1 && profile.declinedProtocolHandlers.empty(), "the site's handlers forgotten");
         Expect(profile.externalApplications["zoommtg"] == std::set<std::string>({ "https://other.org" }), "external application forgotten");

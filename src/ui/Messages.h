@@ -112,6 +112,11 @@ constexpr uint32 kCopyCleanLink = 'cpcl';
 constexpr uint32 kCopyAddress = 'cpad';
 constexpr uint32 kCopyMarkdown = 'cpmd';
 constexpr uint32 kCopyLinkWithHighlight = 'cplh';
+// The page menu's Track Changes and Stop Tracking Changes (Since Last Visit,
+// BrowserWindowSinceLastVisit.cpp): "tab" (int64), "track" (bool). The
+// outcome comes back as kSinceLastVisitStatus ("text").
+constexpr uint32 kTrackChanges = 'slvT';
+constexpr uint32 kSinceLastVisitStatus = 'slvS';
 constexpr uint32 kPasteAndGo = 'pGo!';
 constexpr uint32 kBackToPin = 'bpIn';
 constexpr uint32 kUpdatePin = 'upIn';

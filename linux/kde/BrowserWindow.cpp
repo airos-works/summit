@@ -4975,6 +4975,18 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             menu->addAction(browser().isBookmarked(url) ? QStringLiteral("Remove Bookmark") : QStringLiteral("Bookmark This Page"), m_bookmark, &QAction::trigger);
         if (!m_model->isPrivate() && summit::IsReadingListURL(url))
             menu->addAction(QStringLiteral("Add to Reading List"), m_addReadingList, &QAction::trigger);
+        // Since Last Visit: the next visit shows what changed since now.
+        if (browser().sinceLastVisit().canTrack(*info.tab)) {
+            const bool tracked = browser().sinceLastVisit().tracked(*info.tab);
+            menu->addAction(tracked ? QStringLiteral("Stop Tracking Changes") : QStringLiteral("Track Changes"), this, [this, tracked] {
+                if (auto* tab = selectedTab()) {
+                    if (tracked)
+                        browser().sinceLastVisit().untrack(*tab);
+                    else
+                        browser().sinceLastVisit().track(*tab);
+                }
+            });
+        }
         if (!url.empty())
             menu->addAction(QStringLiteral("Copy Page Address"), this, [address = qt(url)] { QGuiApplication::clipboard()->setText(address); });
         if (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0)

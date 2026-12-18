@@ -520,12 +520,12 @@ QGroupBox* sinceLastVisitGroup(QWidget* parent)
     const auto& preferences = Browser::shared().profile().sinceLastVisit;
     auto* group = new QGroupBox(QStringLiteral("Since Last Visit"), parent);
     auto* form = new QFormLayout(group);
-    auto* text = new QLabel(QStringLiteral("When you come back to a page, what is new or changed since you last read it is marked, "
-                                           "and a counter steps through it. Not in private or Tor windows."),
+    auto* text = new QLabel(QStringLiteral("Right-click a page and choose Track Changes. When you come back to it, what is new or "
+                                           "changed is marked, and you keep tracking it from there or stop. Not in private or Tor windows."),
         group);
     text->setWordWrap(true);
     form->addRow(text);
-    auto* enabled = new QCheckBox(QStringLiteral("Show what changed since my last visit"), group);
+    auto* enabled = new QCheckBox(QStringLiteral("Offer Track Changes in the page menu"), group);
     enabled->setChecked(preferences.enabled);
     form->addRow(enabled);
     auto* style = new QComboBox(group);
@@ -539,93 +539,80 @@ QGroupBox* sinceLastVisitGroup(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(QStringLiteral("Show changes:"), style);
-    auto* gap = new QComboBox(group);
-    for (int minutes : Choices::kGapChoices) {
-        gap->addItem(qt(slv::GapLabel(minutes)), minutes);
-        if (preferences.gapMinutes == minutes)
-            gap->setCurrentIndex(gap->count() - 1);
-    }
-    QObject::connect(gap, &QComboBox::currentIndexChanged, group, [gap](int) {
-        Browser::shared().profile().sinceLastVisit.gapMinutes = gap->currentData().toInt();
-        Browser::shared().saveSoon();
-    });
-    gap->setToolTip(QStringLiteral("Changes you see while you stay, and reloads sooner than this, count as the same visit."));
-    form->addRow(QStringLiteral("A new visit after:"), gap);
-    QObject::connect(enabled, &QCheckBox::toggled, group, [style, gap](bool on) {
+    QObject::connect(enabled, &QCheckBox::toggled, group, [style](bool on) {
         Browser::shared().profile().sinceLastVisit.enabled = on;
         Browser::shared().saveSoon();
         style->setEnabled(on);
-        gap->setEnabled(on);
     });
     style->setEnabled(preferences.enabled);
-    gap->setEnabled(preferences.enabled);
+    // The tracked pages (each can stop being tracked, or all of them).
+    auto* pagesLabel = new QLabel(QStringLiteral("Tracked pages (only fingerprints of their paragraphs are kept, on this computer; "
+                                                 "never the text):"), group);
+    pagesLabel->setWordWrap(true);
+    form->addRow(pagesLabel);
+    auto* pages = new QListWidget(group);
+    pages->setMaximumHeight(140);
+    form->addRow(pages);
+    auto* status = new QLabel(group);
+    auto* stop = new QPushButton(QStringLiteral("Stop Tracking"), group);
+    auto* stopAll = new QPushButton(QStringLiteral("Stop Tracking All…"), group);
+    stop->setEnabled(false);
+    stopAll->setEnabled(false);
+    QPointer<QListWidget> list = pages;
+    QPointer<QLabel> statusLabel = status;
+    QPointer<QPushButton> stopAllButton = stopAll;
+    auto fill = [list, statusLabel, stopAllButton] {
+        Browser::shared().sinceLastVisit().pages([list, statusLabel, stopAllButton](std::vector<slv::Store::Page> tracked) {
+            if (!list || !statusLabel || !stopAllButton)
+                return;
+            list->clear();
+            for (const auto& page : tracked) {
+                auto* item = new QListWidgetItem(qt(summit::desktop::SinceLastVisit::label(page.key)), list);
+                item->setData(Qt::UserRole, qt(page.key));
+                item->setToolTip(item->text());
+            }
+            statusLabel->setText(tracked.empty() ? QStringLiteral("No pages tracked")
+                                                 : QStringLiteral("%1 %2 tracked").arg(tracked.size())
+                                                       .arg(tracked.size() == 1 ? QStringLiteral("page") : QStringLiteral("pages")));
+            stopAllButton->setEnabled(!tracked.empty());
+        });
+    };
+    fill();
+    QObject::connect(pages, &QListWidget::currentRowChanged, group, [stop](int row) { stop->setEnabled(row >= 0); });
+    QObject::connect(stop, &QPushButton::clicked, group, [pages, fill] {
+        if (!pages->currentItem())
+            return;
+        Browser::shared().sinceLastVisit().untrackKey(pages->currentItem()->data(Qt::UserRole).toString().toStdString(), fill);
+    });
+    QObject::connect(stopAll, &QPushButton::clicked, group, [group, fill] {
+        if (QMessageBox::question(group, QStringLiteral("Stop Tracking All"),
+                QStringLiteral("Stop tracking changes on every page? What Summit kept of them is forgotten."))
+            != QMessageBox::Yes)
+            return;
+        Browser::shared().sinceLastVisit().forgetAll();
+        fill();
+    });
+    auto* buttons = new QHBoxLayout;
+    buttons->addWidget(status, 1);
+    buttons->addWidget(stop);
+    buttons->addWidget(stopAll);
+    form->addRow(buttons);
     auto* keep = new QComboBox(group);
     for (int days : Choices::kKeepChoices) {
         keep->addItem(qt(slv::KeepLabel(days)), days);
         if (preferences.keepDays == days)
             keep->setCurrentIndex(keep->count() - 1);
     }
-    QObject::connect(keep, &QComboBox::currentIndexChanged, group, [keep](int) {
+    QObject::connect(keep, &QComboBox::currentIndexChanged, group, [keep, fill](int) {
         const int days = keep->currentData().toInt();
         Browser::shared().profile().sinceLastVisit.keepDays = days;
         Browser::shared().saveSoon();
-        // Pages older than the new setting go now (on another thread).
-        auto& store = Browser::shared().sinceLastVisit().store();
-        std::thread([&store, days] { store.Prune(slv::Now(), days); }).detach();
+        // Pages not visited for longer than the new setting go now.
+        if (days > 0)
+            Browser::shared().sinceLastVisit().prune(days, fill);
     });
-    keep->setToolTip(QStringLiteral("Pages are also forgotten with history and with cookies and site data."));
-    form->addRow(QStringLiteral("Remember pages for:"), keep);
-    auto* remembered = new QLabel(group);
-    remembered->setWordWrap(true);
-    QPointer<QLabel> label = remembered;
-    auto count = [label] {
-        Browser::shared().sinceLastVisit().count([label](size_t pages) {
-            if (label)
-                label->setText(QStringLiteral("%1 %2 remembered, as fingerprints of their paragraphs, never the text.")
-                                   .arg(pages).arg(pages == 1 ? QStringLiteral("page") : QStringLiteral("pages")));
-        });
-    };
-    count();
-    auto* forget = new QPushButton(QStringLiteral("Forget Remembered Pages…"), group);
-    QObject::connect(forget, &QPushButton::clicked, group, [group, count] {
-        if (QMessageBox::question(group, QStringLiteral("Forget Remembered Pages"),
-                QStringLiteral("Forget every page Since Last Visit remembers? The next visit to each page then shows no changes."))
-            != QMessageBox::Yes)
-            return;
-        Browser::shared().sinceLastVisit().forgetAll();
-        count();
-    });
-    auto* rememberedRow = new QHBoxLayout;
-    rememberedRow->addWidget(remembered, 1);
-    rememberedRow->addWidget(forget);
-    form->addRow(rememberedRow);
-    // The sites where it is off (set from the counter's ⋯ menu).
-    auto* sites = new QListWidget(group);
-    sites->setMaximumHeight(100);
-    auto fill = [sites] {
-        sites->clear();
-        for (const auto& site : Browser::shared().profile().sinceLastVisit.offSites)
-            sites->addItem(qt(site));
-    };
-    fill();
-    auto* remove = new QPushButton(QStringLiteral("Remove"), group);
-    remove->setEnabled(false);
-    QObject::connect(sites, &QListWidget::currentRowChanged, group, [remove](int row) { remove->setEnabled(row >= 0); });
-    QObject::connect(remove, &QPushButton::clicked, group, [sites, fill] {
-        if (!sites->currentItem())
-            return;
-        Browser::shared().profile().sinceLastVisit.offSites.erase(sites->currentItem()->text().toStdString());
-        Browser::shared().saveSoon();
-        fill();
-    });
-    auto* sitesLabel = new QLabel(QStringLiteral("Sites where it is off (a site covers its subdomains; turn it off from the counter's ⋯ menu):"), group);
-    sitesLabel->setWordWrap(true);
-    form->addRow(sitesLabel);
-    form->addRow(sites);
-    auto* removeRow = new QHBoxLayout;
-    removeRow->addStretch();
-    removeRow->addWidget(remove);
-    form->addRow(removeRow);
+    keep->setToolTip(QStringLiteral("Clearing history or a site's cookies and data also stops tracking its pages."));
+    form->addRow(QStringLiteral("Stop tracking pages not visited for:"), keep);
     return group;
 }
 

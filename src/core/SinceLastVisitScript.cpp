@@ -1,25 +1,12 @@
 #include "SinceLastVisit.h"
 
+#include <string>
+
 namespace summit::sincelastvisit {
-// Kept to what WebKit gives every port: no page API is replaced, nothing is
-// put in the page's world, and the page's DOM gets one element (the closed
-// shadow root that shows the counter and the marks) only while there is
-// something to show. The tint uses the CSS Custom Highlight API, so the
-// page's own elements are never changed.
-const char* const kSinceLastVisitScript = R"js((() => {
-if (window.top !== window || window.__summitSinceLastVisit) return;
-const handlers = window.webkit && window.webkit.messageHandlers;
-const handler = handlers && handlers.summitSinceLastVisit;
-if (!handler || !/^https?:$/.test(location.protocol)) return;
-const api = window.__summitSinceLastVisit = {};
-
-// ---------------------------------------------------------------- messages
-const send = (message) => handler.postMessage(JSON.stringify(message)).then((reply) => {
-  if (reply && typeof reply === 'object') return reply;
-  try { return JSON.parse(reply || '{}') || {}; } catch (error) { return {}; }
-}).catch(() => ({}));
-const pageURL = () => location.href.replace(/#.*$/, '');
-
+namespace {
+// How the page's text is split into blocks and hashed: the same for the
+// page script and Track Changes, so that their hashes compare.
+const char* const kBlocks = R"js(
 // ------------------------------------------------------------------ blocks
 // Text is grouped by its nearest block: a paragraph, list item, table row,
 // heading... (a table cell's text goes with its row). Navigation, banners,
@@ -81,28 +68,23 @@ const MAX_BLOCKS = 6000;
 // A block's text and hash from the last scan: most blocks are unchanged at
 // the next one.
 const memo = new WeakMap();
-// The page's blocks in document order: {element, nodes, hash, text}. Gives
-// the page the main thread back every few milliseconds.
-const scan = async () => {
+// The page's blocks in document order, into out: {element, nodes, hash}. A
+// generator: it yields every so often, so the page script can give the page
+// the main thread back, while Track Changes runs it through at once.
+function* scanBlocks(out) {
   const found = new Map();
   const order = [];
   const cache = new Map();
   let texts = 0;
-  let until = performance.now() + 8;
-  const pause = async () => {
-    if (performance.now() < until) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    until = performance.now() + 8;
-  };
-  const walk = async (root) => {
+  function* walk(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode: (node) => node.nodeType === 1 && skipped(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     });
     let count = 0;
     for (let node; (node = walker.nextNode()) && order.length < MAX_BLOCKS && texts < 200000;) {
-      if ((++count & 255) === 0) await pause();
+      if ((++count & 255) === 0) yield;
       if (node.nodeType === 1) {
-        if (node.shadowRoot) await walk(node.shadowRoot);
+        if (node.shadowRoot) yield* walk(node.shadowRoot);
         continue;
       }
       const value = node.nodeValue;
@@ -121,11 +103,10 @@ const scan = async () => {
       entry.nodes.push(node);
       entry.parts.push(value);
     }
-  };
-  if (document.body) await walk(document.body);
-  const blocks = [];
+  }
+  if (document.body) yield* walk(document.body);
   for (let index = 0; index < order.length; index++) {
-    if ((index & 63) === 0) await pause();
+    if ((index & 63) === 0) yield;
     const entry = order[index];
     const raw = entry.parts.join(' ').slice(0, 20000);
     let known = memo.get(entry.element);
@@ -134,9 +115,29 @@ const scan = async () => {
       known = { raw, hash: (text.match(LETTERS) || []).length < 3 ? null : hash53(text) };
       memo.set(entry.element, known);
     }
-    if (known.hash !== null) blocks.push({ element: entry.element, nodes: entry.nodes, hash: known.hash });
+    if (known.hash !== null) out.push({ element: entry.element, nodes: entry.nodes, hash: known.hash });
   }
-  return blocks;
+}
+)js";
+
+// Kept to what WebKit gives every port: no page API is replaced, nothing is
+// put in the page's world, and the page's DOM gets one element (the closed
+// shadow root that shows the counter and the marks) only while there is
+// something to show. The tint uses the CSS Custom Highlight API, so the
+// page's own elements are never changed. Pages that are not tracked are not
+// read at all.
+const char* const kPage = R"js(
+// Gives the page the main thread back every few milliseconds.
+const scan = async () => {
+  const out = [];
+  const steps = scanBlocks(out);
+  let until = performance.now() + 8;
+  while (!steps.next().done) {
+    if (performance.now() < until) continue;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    until = performance.now() + 8;
+  }
+  return out;
 };
 const shown = (element) => {
   if (!element.isConnected) return false;
@@ -184,7 +185,7 @@ const describe = (since) => {
 
 const STYLE = `
 :host { all: initial; }
-.pill { position: fixed; right: 18px; bottom: 18px; pointer-events: auto; display: flex; align-items: center; gap: 2px;
+.pill { position: absolute; right: 18px; bottom: 18px; pointer-events: auto; display: flex; align-items: center; gap: 2px;
   max-width: calc(100vw - 36px); box-sizing: border-box; padding: 4px 4px 4px 12px; border-radius: 18px;
   background: rgba(32, 33, 36, 0.94); color: #f4f4f4; font: 13px/1.3 system-ui, -apple-system, "Noto Sans", sans-serif;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); user-select: none; transition: opacity 0.2s, transform 0.2s; }
@@ -199,17 +200,17 @@ button:hover { background: rgba(255, 255, 255, 0.14); }
 button:focus-visible { outline: 2px solid #8ab4ff; outline-offset: -2px; }
 .position { font-size: 12px; opacity: 0.8; min-width: 38px; text-align: center; white-space: nowrap; }
 .position[hidden] { display: none; }
-.menu { position: fixed; right: 18px; bottom: 60px; pointer-events: auto; display: flex; flex-direction: column; padding: 4px;
-  border-radius: 10px; background: rgba(32, 33, 36, 0.96); color: #f4f4f4; font: 13px system-ui, -apple-system, sans-serif;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
-.menu button { justify-content: flex-start; border-radius: 6px; padding: 0 10px; }
-.collapsed .label .since, .collapsed .nav, .collapsed .wide { display: none; }
-.ticks { position: fixed; top: 0; right: 0; bottom: 0; pointer-events: none; }
+.actions { display: flex; gap: 2px; }
+.keep { background: rgba(255, 191, 31, 0.22); }
+.keep:hover { background: rgba(255, 191, 31, 0.36); }
+.collapsed .label .since, .collapsed .nav, .collapsed .actions, .quiet .nav, .quiet .keep { display: none; }
+.ticks { position: absolute; right: 0; bottom: 0; pointer-events: none; }
 .tick { position: absolute; right: 0; height: 3px; background: rgba(255, 180, 0, 0.9); border-radius: 1px; }
-.flash { position: fixed; pointer-events: none; border: 2px solid rgba(255, 166, 0, 0.95); border-radius: 4px; transition: opacity 0.6s; }
+.flash { position: absolute; pointer-events: none; border: 2px solid rgba(255, 166, 0, 0.95); border-radius: 4px; transition: opacity 0.6s; }
 @media (max-width: 600px) { .pill { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); justify-content: space-between; }
-  .pill.collapsed { left: auto; }
-  .menu { right: 12px; bottom: calc(56px + env(safe-area-inset-bottom)); } }
+  .pill:not(.collapsed) { flex-wrap: wrap; row-gap: 2px; }
+  .pill:not(.collapsed) .actions { order: 1; flex-basis: 100%; justify-content: flex-end; }
+  .pill.collapsed { left: auto; } }
 @media (prefers-reduced-motion: reduce) { .pill, .flash { transition: none; } }
 `;
 
@@ -234,8 +235,13 @@ const button = (text, label, action) => {
 };
 const makeView = () => {
   const host = element('summit-since-last-visit');
-  host.style.cssText = 'all:initial !important;position:fixed !important;inset:0 !important;pointer-events:none !important;'
-    + 'z-index:2147483647 !important;display:block !important;contain:strict !important';
+  // A line along the bottom of the window that what it shows hangs above:
+  // Android's engine lifts fixed elements anchored to the bottom above its
+  // toolbars (setObscuredBottom), but not fixed ones inside one that fills
+  // the window.
+  host.style.cssText = 'all:initial !important;position:fixed !important;left:0 !important;right:0 !important;bottom:0 !important;'
+    + 'height:0 !important;overflow:visible !important;pointer-events:none !important;z-index:2147483647 !important;'
+    + 'display:block !important;contain:layout style !important';
   const root = host.attachShadow({ mode: 'closed' });
   if (root.adoptedStyleSheets !== undefined && window.CSSStyleSheet) {
     const sheet = new CSSStyleSheet();
@@ -257,15 +263,17 @@ const makeView = () => {
   const next = button('↓', 'Next change', () => step(1));
   previous.classList.add('nav');
   next.classList.add('nav');
-  const seen = button('Mark as Seen', 'Mark as seen: compare with this visit from now on', () => markSeen());
-  seen.classList.add('wide');
-  const more = button('⋯', 'More', () => toggleMenu());
-  more.classList.add('wide');
-  const close = button('✕', 'Hide for this page', () => teardown(false));
+  // Keep Tracking: these changes count as seen, the next visit shows what
+  // changes from now on. Stop Tracking: the page is forgotten.
+  const actions = element('span', 'actions');
+  const keep = button('Keep Tracking', 'Keep tracking: mark these changes as seen', () => keepTracking());
+  keep.classList.add('keep');
+  actions.append(keep, button('Stop Tracking', 'Stop tracking changes on this page', () => stopTracking()));
+  const close = button('✕', 'Hide until the next visit', () => teardown(false));
   const live = element('span');
   live.setAttribute('aria-live', 'polite');
   live.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)';
-  pill.append(element('span', 'dot'), label, previous, position, next, seen, more, close, live);
+  pill.append(element('span', 'dot'), label, previous, position, next, actions, close, live);
   label.addEventListener('click', (event) => {
     if (!event.isTrusted) return;
     if (pill.classList.contains('collapsed')) expand(); else step(1);
@@ -280,7 +288,7 @@ const makeView = () => {
     else if (event.key === 'Escape') { event.preventDefault(); teardown(false); }
   });
   root.append(ticks, pill);
-  return { host, root, ticks, pill, title, since, position, live, menu: null, collapseTimer: 0 };
+  return { host, root, ticks, pill, title, since, position, live, collapseTimer: 0 };
 };
 const attach = () => {
   if (!view) view = makeView();
@@ -291,27 +299,15 @@ const expand = () => {
   view.pill.classList.remove('collapsed');
   clearTimeout(view.collapseTimer);
   view.collapseTimer = setTimeout(() => {
-    if (view && !view.pill.matches(':hover') && !view.pill.contains(view.root.activeElement) && !view.menu) view.pill.classList.add('collapsed');
+    if (view && !view.pill.matches(':hover') && !view.pill.contains(view.root.activeElement)) view.pill.classList.add('collapsed');
   }, 9000);
 };
-const toggleMenu = () => {
-  if (!view) return;
-  if (view.menu) { view.menu.remove(); view.menu = null; return; }
-  const menu = element('div', 'menu');
-  let site = location.hostname.replace(/^www\./, '');
-  menu.append(button('Turn Off for ' + site, 'Turn off Since Last Visit for ' + site, () => turnOff()),
-    button('Hide for This Page', 'Hide for this page', () => teardown(false)));
-  view.root.append(menu);
-  view.menu = menu;
-  menu.querySelector('button').focus();
-};
-
 // ------------------------------------------------------------------- state
 // One page visit: its blocks, what is marked, the visit compared with.
 let visit = null;
 let watcher = null;
 let stopped = false;
-const resetVisit = () => { visit = { url: pageURL(), since: 0, style: 'tint', blocks: [], marked: [], current: -1, initial: new WeakSet(), mostlyNew: false }; };
+const resetVisit = () => { visit = { url: pageURL(), since: 0, style: 'tint', blocks: [], marked: [], current: -1, initial: new WeakSet(), mostlyNew: false, unchanged: false }; };
 
 const paint = () => {
   if (!visit) return;
@@ -327,13 +323,16 @@ const paint = () => {
     if (current) { tintRules(); CSS.highlights.set(CURRENT, highlightOf([current])); }
     else CSS.highlights.delete(CURRENT);
   }
-  if (!marked.length && !visit.mostlyNew) {
+  // A tracked page with nothing new says so for a moment.
+  const quiet = !marked.length && !visit.mostlyNew;
+  if (quiet && !visit.unchanged) {
     if (view) { view.pill.classList.add('hidden'); view.ticks.replaceChildren(); }
     return;
   }
   attach();
   const count = marked.length;
-  view.title.textContent = visit.mostlyNew ? 'Mostly new' : count === 1 ? '1 change' : `${count} changes`;
+  view.pill.classList.toggle('quiet', quiet);
+  view.title.textContent = quiet ? 'No changes' : visit.mostlyNew ? 'Mostly new' : count === 1 ? '1 change' : `${count} changes`;
   view.since.textContent = 'since your visit ' + describe(visit.since);
   view.pill.querySelectorAll('.nav').forEach((part) => { part.style.display = visit.mostlyNew ? 'none' : ''; });
   view.position.textContent = visit.current >= 0 ? `${visit.current + 1} of ${count}` : '';
@@ -347,7 +346,9 @@ const placeTicks = () => {
   if (visit.style === 'count' || visit.mostlyNew || !visit.marked.length) return;
   const scrolling = document.scrollingElement || document.documentElement;
   const height = Math.max(scrolling.scrollHeight, 1);
-  const track = window.innerHeight;
+  // From the top of the window to what toolbars over the page leave of it.
+  const track = Math.round(view.host.getBoundingClientRect().top) || window.innerHeight;
+  view.ticks.style.height = track + 'px';
   // Over the scroll bar, or a thin strip where it overlays the page.
   const bar = Math.max(window.innerWidth - document.documentElement.clientWidth, 6);
   view.ticks.style.width = bar + 'px';
@@ -384,9 +385,10 @@ const flash = (block) => {
   if (!view) return;
   afterScroll(() => {
     const rect = block.element.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
+    if (!view || !rect.width || !rect.height) return;
     const box = element('div', 'flash');
-    Object.assign(box.style, { left: rect.left - 4 + 'px', top: rect.top - 4 + 'px', width: rect.width + 8 + 'px', height: rect.height + 8 + 'px' });
+    const base = view.host.getBoundingClientRect();
+    Object.assign(box.style, { left: rect.left - base.left - 4 + 'px', top: rect.top - base.top - 4 + 'px', width: rect.width + 8 + 'px', height: rect.height + 8 + 'px' });
     view.root.append(box);
     setTimeout(() => { box.style.opacity = '0'; }, 900);
     setTimeout(() => box.remove(), 1600);
@@ -409,18 +411,19 @@ const step = (direction) => {
   if (view) view.live.textContent = `Change ${visit.current + 1} of ${count}`;
   expand();
 };
-const markSeen = () => {
+const keepTracking = () => {
   if (!visit) return;
   const hashes = visit.blocks.map((block) => block.hash);
   send({ type: 'seen', url: visit.url, hashes });
   visit.marked = [];
   visit.mostlyNew = false;
+  visit.unchanged = false;
   visit.current = -1;
   visit.since = Date.now();
   paint();
 };
-const turnOff = () => {
-  send({ type: 'off', url: pageURL() });
+const stopTracking = () => {
+  send({ type: 'untrack', url: visit ? visit.url : pageURL() });
   teardown(true);
 };
 const teardown = (stop) => {
@@ -460,15 +463,25 @@ const apply = (blocks, reply, first) => {
     if (fresh.has(index) && (visit.initial.has(block.element) || index < lastKnown)) marked.push(block);
   });
   if (first) visit.mostlyNew = reply.known > 0 && marked.length >= 8 && marked.length > 0.6 * visible.length;
+  if (first) visit.unchanged = !marked.length;
+  else if (marked.length) visit.unchanged = false;
   visit.marked = marked;
   visit.current = before ? marked.indexOf(before) : -1;
   paint();
-  if (first && view && marked.length) {
-    view.live.textContent = visit.mostlyNew ? 'Most of this page is new since your last visit'
+  if (first && view) {
+    view.live.textContent = !marked.length ? 'No changes since your last visit'
+      : visit.mostlyNew ? 'Most of this page is new since your last visit'
       : `${marked.length} ${marked.length === 1 ? 'change' : 'changes'} since your last visit`;
     expand();
   }
-  if (first && visit.mostlyNew) setTimeout(() => { if (visit && visit.mostlyNew && view && !view.pill.matches(':hover')) teardown(false); }, 6000);
+  // "No changes" goes away by itself.
+  if (first && visit.unchanged) {
+    setTimeout(() => {
+      if (!visit || !visit.unchanged || !view || view.pill.matches(':hover') || view.pill.contains(view.root.activeElement)) return;
+      visit.unchanged = false;
+      paint();
+    }, 5000);
+  }
 };
 
 // --------------------------------------------------------------- lifecycle
@@ -506,17 +519,22 @@ const report = async (first) => {
   if (own !== generation) return;
   const reply = await send({ type: 'visit', first, url: visit.url, hashes: blocks.map((block) => block.hash) });
   if (own !== generation) return;
-  if (!reply.on) { teardown(true); return; }
+  // No longer tracked (Stop Tracking elsewhere, or cleared): nothing to show.
+  if (!reply.on || !reply.tracked) { teardown(true); return; }
   apply(blocks, reply, first);
 };
-let greeted = null;
 const start = async () => {
   const own = ++generation;
   resetVisit();
-  // Off here (or everywhere): nothing more, not even reading the page.
-  if (!greeted) greeted = send({ type: 'hello', url: pageURL() });
-  const hello = await greeted;
+  stopped = false;
+  const hello = await send({ type: 'hello', url: pageURL() });
+  if (own !== generation) return;
+  // Off (private tabs, or the feature off): nothing more, ever.
   if (!hello.on) { stopped = true; return; }
+  watchAddress();
+  // Not tracked: the page is not read; only another address of the page's
+  // own (a single-page application's) is asked about.
+  if (!hello.tracked) { stopped = true; return; }
   await ready();
   await loaded();
   await visible();
@@ -527,15 +545,32 @@ const start = async () => {
   if (own === generation && !stopped) watch();
 };
 
-// Later changes of the page: more content, or another page of a site that
-// changes its address itself.
-let rescanTimer = 0, rescanWait = 3000, rescans = 0, watchStarted = 0;
+// A page that changes its address itself (pushState) is another page.
+let addressWatched = false;
+const checkAddress = () => { if (visit && pageURL() !== visit.url) navigated(); };
+const watchAddress = () => {
+  if (addressWatched) return;
+  addressWatched = true;
+  window.addEventListener('popstate', checkAddress);
+  if (window.navigation && typeof navigation.addEventListener === 'function') {
+    navigation.addEventListener('navigatesuccess', checkAddress);
+    return;
+  }
+  // Without the Navigation API: after the clicks and title changes that come
+  // with such navigations (no observer of the whole page while it is not
+  // tracked).
+  document.addEventListener('click', () => { setTimeout(checkAddress, 50); setTimeout(checkAddress, 600); }, true);
+  if (document.head) new MutationObserver(checkAddress).observe(document.head, { childList: true, subtree: true, characterData: true });
+};
+
+// Later changes of a tracked page: more content.
+let rescanTimer = 0, rescanWait = 3000, rescans = 0, watchStarted = 0, layoutWatched = false;
 const watch = () => {
   if (watcher) return;
   watchStarted = performance.now();
   watcher = new MutationObserver((records) => {
-    if (stopped) return;
     if (visit && pageURL() !== visit.url) { navigated(); return; }
+    if (stopped) return;
     const meaningful = records.some((record) => {
       if (view && (record.target === view.host || record.target === document.documentElement && [...record.addedNodes].includes(view.host))) return false;
       if (record.type === 'characterData') return true;
@@ -553,7 +588,8 @@ const watch = () => {
     }, rescanWait);
   });
   watcher.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  window.addEventListener('popstate', () => { if (visit && pageURL() !== visit.url) navigated(); });
+  if (layoutWatched) return;
+  layoutWatched = true;
   window.addEventListener('resize', () => { if (visit && visit.marked.length) placeTicks(); });
   // After layout changes the marks beside the scroll bar move too.
   if (window.ResizeObserver) {
@@ -567,6 +603,7 @@ const watch = () => {
 const navigated = () => {
   if (highlights) { CSS.highlights.delete(TINT); CSS.highlights.delete(CURRENT); }
   if (view) { view.pill.classList.add('hidden'); view.ticks.replaceChildren(); }
+  if (watcher) { watcher.disconnect(); watcher = null; }
   clearTimeout(rescanTimer);
   rescanTimer = 0;
   rescans = 0;
@@ -580,5 +617,40 @@ api.previous = () => step(-1);
 api.count = () => (visit && visit.marked.length) || 0;
 
 start();
-})();)js";
+)js";
+} // namespace
+
+const char* PageScript()
+{
+    static const std::string script = std::string("(() => {")
+        + R"js(
+if (window.top !== window || window.__summitSinceLastVisit) return;
+const handlers = window.webkit && window.webkit.messageHandlers;
+const handler = handlers && handlers.summitSinceLastVisit;
+if (!handler || !/^https?:$/.test(location.protocol)) return;
+const api = window.__summitSinceLastVisit = {};
+
+// ---------------------------------------------------------------- messages
+const send = (message) => handler.postMessage(JSON.stringify(message)).then((reply) => {
+  if (reply && typeof reply === 'object') return reply;
+  try { return JSON.parse(reply || '{}') || {}; } catch (error) { return {}; }
+}).catch(() => ({}));
+const pageURL = () => location.href.replace(/#.*$/, '');
+)js" + kBlocks + kPage + "\n})();";
+    return script.c_str();
+}
+
+const char* TrackScript()
+{
+    // Its value is the result: no lasting effect on the page.
+    static const std::string script = std::string("(() => {\n") + kBlocks + R"js(
+const out = [];
+if (window.top === window && /^https?:$/.test(location.protocol)) {
+  const steps = scanBlocks(out);
+  while (!steps.next().done);
+}
+return JSON.stringify({ url: location.href.replace(/#.*$/, ''), hashes: out.map((block) => block.hash) });
+})())js";
+    return script.c_str();
+}
 } // namespace summit::sincelastvisit
