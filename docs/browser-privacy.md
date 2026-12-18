@@ -409,15 +409,19 @@ token kept in memory (as the reader view and feeds are) remains to do.
 
 ## Since Last Visit (17 December 2026)
 
-[Since Last Visit](since-last-visit.md) remembers, for each page visited in a
-recorded tab, a 53-bit hash of each paragraph of the last two visits, in
-`since-last-visit/` beside the profile, so a later visit can mark what changed.
-No text, title or page content is kept; the files are not synced and not in
-the profile's backup copies. Private, Tor and off-the-record tabs never get the
-script. Clearing history (all of it or a time range), a site's history and
-Forget This Site forget the pages too; pages expire after the "Remember pages
-for" setting (3 months by default) and there are at most 20000. Turning the
-feature off stops the script before it reads the page. Because the page's own
+[Since Last Visit](since-last-visit.md) remembers, only for the pages the
+person tracks (the page menu's Track Changes, since 18 December 2026; it was
+every page visited before), a 53-bit hash of each paragraph as the page was
+when tracked or last kept tracked, in `since-last-visit/` beside the profile,
+so a later visit can mark what changed. Other pages are not read: the script
+asks whether the page is tracked and stops. The first version's files (every
+page visited) are deleted when the folder is first read. No text, title or
+page content is kept; the files are not synced and not in the profile's
+backup copies. Private, Tor and off-the-record tabs never get the script.
+Clearing history (all of it or a time range), a site's history and Forget
+This Site stop tracking the pages too; pages not visited for the "Stop
+tracking pages not visited for" setting (never, by default) stop being
+tracked, and there are at most 20000. Because the page's own
 scripts can see the marks (its `CSS.highlights`), the memory is also site
 data: clearing cookies and site data (Preferences, on quit, Forget When Closed,
 bounce tracking protection, `browsingData.remove`) clears it the same way, and

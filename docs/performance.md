@@ -452,7 +452,8 @@ The testing switch `SUMMIT_PAGE_SCRIPTS` leaves some out. It takes a comma
 list of popups, drm, pip, history, passwords, passkeys, forms, embeds,
 autofill and sincelastvisit (on Linux also selection and follow); `none`
 adds none. The top document's since-last-visit script came after these
-measurements. All measurements are
+measurements; it reads a page only when the person tracks it, and otherwise
+only asks the browser once. All measurements are
 `tools/bench/compare-builds.py` runs of one build with different switches,
 in the air/OS VM (6 vCPUs, llvmpipe, on a shared host: see #613 for its
 noise).

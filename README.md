@@ -143,17 +143,18 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
 
 **Since Last Visit** (only in Summit; [details](docs/since-last-visit.md))
 
-- Come back to a page and Summit marks what is new or changed since you last
-  read it: a soft tint on the new paragraphs, ticks beside the scroll bar, and
-  a counter ("4 changes · since your visit 2 days ago") whose arrows step
-  through them. Forum threads, changelogs, wikis, status pages, issues and
-  live stories show what happened while you were away, on every site and
-  with no account. Only fingerprints of each paragraph are kept, on the
-  device, never the text; it is off in private and Tor tabs, forgotten with
-  history and with the site's cookies, and set in Preferences (on, tint or
-  marks or only the counter, how long away makes a new visit, how long pages
-  are remembered, sites where it is off) on air/OS, Haiku, Linux, Android and
-  Windows.
+- Right-click a page and choose **Track Changes**. When you come back, Summit
+  marks what is new or changed since then: a soft tint on the new paragraphs,
+  ticks beside the scroll bar, and a counter ("4 changes · since your visit 2
+  days ago") whose arrows step through them, with **Keep Tracking** (the
+  changes count as seen) and **Stop Tracking**. Forum threads, changelogs,
+  wikis, status pages, issues and live stories show what happened while you
+  were away, on any site and with no account. Pages you don't track are not
+  read. Only fingerprints of each paragraph are kept, on the device, never the
+  text; it is off in private and Tor tabs, forgotten with history and with the
+  site's cookies, and set in Preferences (tint or marks or only the counter,
+  the tracked pages, when pages not visited stop being tracked) on air/OS,
+  Haiku, Linux, Android and Windows.
 
 **Tabs, windows and pages**
 
