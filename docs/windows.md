@@ -1363,6 +1363,8 @@ Times are from starting the launcher, in milliseconds.
 | Content blocker off | 2,649 | 1,774–3,335 | 1,091–1,369 | 0 | 125–126 |
 | No prepared lists (fallback) | 26,104 | 2,433–2,630 | 1,201–1,332 | 23,951, then 0 | 179–198 |
 | First launch after a reboot | 16,918 | 1,841–2,522 | 1,168–1,690 | 2,901, then 0 | – |
+| Existing profile, one page, after a reboot | 15,963 | 2,493–4,362 | 907–1,297 | 1,760, then 0 | 169–190 |
+| The same after another reboot | 6,645 | 1,691–5,351 | 1,125–1,338 | 777, then 0 | 179–189 |
 
 A new profile with prepared lists now starts as fast as one without the
 content blocker. In the previous round its first launch took 9.4 seconds and
@@ -1371,8 +1373,18 @@ blocker. In the first row the first launch also ran the newly installed web
 process and DLLs for the first time. In the fallback the window opened at the
 usual time, but the first page waited 24 seconds for the compile, as designed.
 After the reboot the page waited 2.9 seconds while the profile copied and
-loaded the prepared lists with Defender's cache cold. Most of the remaining
-14 seconds came after the navigation went ahead.
+loaded the prepared lists with Defender's cache cold. An existing profile
+only loads its lists, and waited 0.8 and 1.8 seconds after two reboots. The
+first launch after a reboot read 195 to 255 MiB across the guest, against at
+most 19 MiB for repeats. Most of its time came after the navigation went
+ahead and varied from 6.6 to 16 seconds. A Defender recording of the faster
+of those launches found 6.0 seconds of scanning in Summit's processes over
+150 seconds, mostly the list sources (`ublock-filters.txt` 0.53 s,
+`easylist.txt` 0.36 s) and DLLs, while Windows' own drivers and resource
+files took longer. Those first launches are a cold Windows start, not
+Summit's code; the pages' wait for the lists is the part that is ours. It is
+the cost of not loading pages without protection, and it is zero once the
+lists are in memory.
 
 Setup took 181 seconds on Windows 10 and 193 seconds on Windows 11, with both
 guests installing at the same time; preparing the lists took about two
@@ -1382,7 +1394,8 @@ browser runs, so this does not delay a launch.
 Windows 10 measurements in this round are not comparable. Its evaluation
 licence has expired, so Windows shuts down an hour after each boot, and during
 that hour Windows servicing (`TiWorker`), Defender and the search indexer kept
-the guest's disk 190 to 300% busy. The window stage took 5 to 38 seconds with
+the guest's disk 190 to 300% busy; the guest later stopped to install
+updates. The window stage took 5 to 38 seconds with
 the content blocker on and 5 to 31 seconds with it off. The time went to
 starting the web and network processes, not to anything in Summit.
 
