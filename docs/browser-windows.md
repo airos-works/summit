@@ -155,7 +155,9 @@ page comes back at its place; Back and Forward go where they went before.
   (`tests/SessionStateTests.cpp` for the file): three pages scrolled to
   5000, 3000 and 1500 px and Back to the second came back after quit and
   start, Reopen Closed Tab and unloading, each at its place, with Back and
-  Forward; a private window's pages and closed tab left nothing in the
+  Forward; after scrolling the current page further (3500 px with a script,
+  then 5500 px with the wheel) and quitting at once, it came back there; a
+  private window's pages and closed tab left nothing in the
   file; 100 restored tabs with real four-entry lists (about 460 bytes each)
   made a 78 KB profile (16 KB without the lists).
 
@@ -204,6 +206,12 @@ page comes back at its place; Back and Forward go where they went before.
   `fState`); `Window::newTab` turns a saved one back into `fState`, which
   `createPage` restores. WPE's encoding leaves out form data and POST bodies
   in Summit (`WebKitWebViewSessionState.cpp`, `USE(SUMMIT)`).
+  The current page's place reaches the list while the person stays on it:
+  with composited scrolling WebKit learned it only when the page was left,
+  so `WebPage::didChangeScrollOffsetForFrame` starts the 300 ms
+  scrolled-page timer and `pageStoppedScrolling` sends the item to the UI
+  process (`HistoryItem::notifyChanged`, `USE(SUMMIT)`). `SharedProfile`
+  counts a changed list as a session change, so the save at quit writes it.
 - `TabStrip` (`src/ui/Chrome.cpp`) computes one `Layout` for its width and
   tab count (scroll area, tab width, arrows, New Tab and List All Tabs
   buttons, and where each unpinned tab and group label starts) that drawing,
