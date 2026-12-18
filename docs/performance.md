@@ -1,5 +1,40 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 19 December 2026 — Paused MSE players stop polling (#684)
+
+A paused Haiku MSE player kept two threads polling: `Summit MSE present`
+waited 10 ms at a time for the stopped clock (about 100 wake-ups a second)
+and `Summit MSE audio decoder` 20 ms at a time for room in its PCM queue
+(about 50). Now the clock counts its changes and tells both renderers when
+it starts, stops, moves or changes rate (`HaikuMSEClock::setChangeHandler`);
+while it is stopped or at rate 0, the present thread and the audio decoder
+wait without a timeout until it changes, a flush or seek, or teardown. The
+hidden-video timer (1 s) also stops while the player is paused. And
+`BSoundPlayer::Stop()` within the start's lead time (`Latency()` + 5 ms) is
+undone when the start comes, after which the node sends buffers for good
+(94 wake-ups a second: unmuting a muted autoplaying video pauses it at
+once); the stop now waits until the start has happened.
+
+Measured in the VM (`tools/bench/wakeups/wakecount`, per thread):
+
+| | Before | After |
+| --- | --- | --- |
+| Test page, MSE H.264 + AAC, paused (muted) | present 98.8, audio decoder 49.8 wake-ups/s | 0, 0 |
+| Played with sound, paused | present 98.5, audio decoder 49.7 | 0, 0 |
+| Muted autoplay unmuted (paused at once) | audio output kept running | stopped |
+| 15 background tabs, 600 s, freezing off (two runs) | 1502, 1485 wake-ups/s (web processes) | 327, 323 |
+| The same, freezing on | 1118, 1315 | 183, 232 |
+
+Play, pause, seek while paused and while playing, and play with sound
+after a click all still work on the test page. Linux (GStreamer's MSE
+path): a paused MSE video in the container woke its web process 0.03 times
+a second (WebM VP9 and MP4 H.264), so nothing to change there.
+
+Still seen and not from the MSE player: a web process whose page has an
+unmuted media element, paused, wakes about 30 times a second on its
+`WebKit timers` thread (18 on its main thread), with MSE or a plain
+`<audio>` (#690).
+
 ## 18 December 2026 — Covered windows stop drawing on air/OS (#619)
 
 **Measured first** (VM, hrev 3631 with llvmpipe, Summit CI 20261217.0529;

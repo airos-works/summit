@@ -213,9 +213,17 @@ The muted news video stopped decoding once frozen: its player had decoded
 2387 and 2386 frames by the end of the runs with freezing, 22950 and 22996
 without (the page still saw it playing); with freezing off it alone took
 about 520 s of the 590 s. Most remaining wake-ups are one news page's
-seven paused MSE players, whose threads poll 150 times a second each while
-paused, frozen or not (#684); a sports page holding a WebSocket stayed
-awake by the rules.
+seven paused MSE players, whose threads polled 150 times a second each while
+paused, frozen or not (#684, since fixed: below); a sports page holding a
+WebSocket stayed awake by the rules.
+
+**After #684** (paused MSE players block instead of polling; the same 15
+sites, VM and order, 19 December): web processes 327 and 323 wake-ups a
+second with freezing off, 183 and 232 with it on (93.3 and 94.1 % of a core
+off, 7.3 and 10.8 % on); the news page with the seven paused players went
+from about 935 wake-ups a second to 15. Switching back, freezing on: 91-239
+ms, the newspaper front page 1925 and 1846 ms for its first switch (off:
+1974 and 1103), as before.
 
 **Switching back** (first frame after the tab is shown, ms, four switches
 per tab after 70 s in the background, freezing on: frozen tabs):
