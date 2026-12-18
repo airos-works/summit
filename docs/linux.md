@@ -2206,6 +2206,29 @@ at airos-summit.local; it publishes the `latest-linux` release).
   on their own): WebKit keeps large inline buffers on the stack. The hardened
   packages ran Speedometer, the `visl` and WebGL tests and five busy sites
   without a FORTIFY abort or any crash.
+- Profile-guided optimization and ThinLTO (#610, [pgo.md](pgo.md#linux-clang)):
+  CI builds the x86_64 engine with the profile `engine/pgo.json` pins as
+  `linux-x86_64` (`tools/pgo/fetch-profile.py` fetches it by its SHA-256 and
+  the build log shows its check) and links it with ThinLTO
+  (`SUMMIT_LINUX_LTO=thin`, the default on x86_64): lld optimizes across
+  WebKit's files with 16 jobs at most (`--thinlto-jobs`) and keeps unchanged
+  modules' code in the build folder's `thinlto-cache`. With a profile, hot
+  and never-run functions go to `.text.hot` and `.text.unlikely`, kept
+  together (`-z keep-text-section-prefix`), and the never-run blocks of hot
+  functions are moved out of them (`-split-machine-functions`). Identical
+  code folding (`--icf`), which stalled Speedometer on Android, is not used.
+  The hardening flags are unchanged. `SUMMIT_LINUX_PGO=generate` builds the
+  instrumented engine for training, `use:/FILE.profdata` another profile,
+  `SUMMIT_LINUX_LTO=off` a build without LTO. The arm64 engine has neither
+  yet: training needs arm64 hardware (under emulation JIT tier-up and the
+  benchmarks' own pacing do not resemble real use), and ThinLTO on its own
+  was not measured there.
+  Speedometer 3.1 in ten alternating rounds in the build container on the
+  build server, pinned to 8 cores, with no engine build running
+  ([performance.md](performance.md#19-december-2026--linux-engine-with-pgo-and-thinlto-610-612)):
+  8.65 for the engine without either, 10.66 with the profile
+  (+23.2%), 11.01 with the profile and ThinLTO (+27.3%, all ten rounds
+  faster). Container numbers, not a desktop's.
 - Engine builds on the build server hold its engine build lock
   (`/data2/airos/locks/webkit-build.lock`, which air/OS's CI takes too) from
   configuring to installing, however small, and use 16 jobs unless

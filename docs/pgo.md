@@ -11,6 +11,7 @@ and its SHA-256). A missing key gives CI an unprofiled build.
 | `x86_64-r1beta6` | GCC | Haiku R1/beta6 x86_64 under KVM | llvmpipe |
 | `x86_64` | GCC | air/OS on the X399 | GTX 1070, NVK |
 | `arm64` | GCC | air/OS on the ROCK 5 ITX | Mali-G610, Panfrost |
+| `linux-x86_64` | Clang | the Linux build container on the build server, headless | llvmpipe |
 | Android arm64 | Clang (NDK) | a phone ([android.md](android.md)) | its GPU |
 
 The two Haiku x86_64 builds have different SDKs, libraries and graphics
@@ -40,8 +41,10 @@ transforms read back in the same frame, cards added and removed), a table of
 large JSON response rendered from a template), a form (typing through the
 editing commands, rich text, validation, a background save and a real
 submission), a canvas chart (paths, gradients, text, shadows, clipping,
-image data, PNG and JPEG encoding) and a single-page application (a router
-on `pushState` and `popstate`, `localStorage`, observers). They go from one
+image data, PNG and JPEG encoding; then a WebGL scene textured from it) and
+a single-page application (a router on `pushState` and `popstate`,
+`localStorage`, observers, IndexedDB, and a frame that a service worker
+serves and fills from its cache). They go from one
 to the next by navigation, then back through the history (the application's
 own entries, then pages from the back/forward cache or loaded again) and
 forward. The server fills the article, grid and table into the pages, so the
@@ -187,6 +190,66 @@ Python documentation. Check the scroll distances before comparing timings.
 Keep all scores and report their spread. Publish verified counter archives
 under unique names in the [PGO release](https://github.com/airos-works/summit/releases/tag/pgo-profiles)
 and verify each download against its checksum before updating the manifest.
+
+## Linux (Clang)
+
+`tools/linux/build-engine.sh` builds an instrumented engine with
+`SUMMIT_LINUX_PGO=generate` and an optimized one with
+`SUMMIT_LINUX_PGO=use:/PATH.profdata` (OptionsWPE.cmake's
+`SUMMIT_ANDROID_PGO_*` options, which Android had first), with ThinLTO on
+x86_64 ([linux.md](linux.md#building)). CI fetches the profile
+`engine/pgo.json` pins for the architecture (`linux-x86_64`;
+`tools/pgo/fetch-profile.py`, checked against its SHA-256) and prints
+its check in the build log: how many functions with counts each hot group
+has.
+
+Train in the build container on the build server, x86_64 only:
+
+```sh
+export SUMMIT_LINUX_ROOT=... SUMMIT_PGO_BENCH=$PWD/.cache SUMMIT_PGO_CPUS=40-47
+SUMMIT_LINUX_PGO=generate tools/linux/run.sh tools/linux/build-engine.sh x86_64
+cp -a $SUMMIT_LINUX_ROOT/engine/x86_64 $SUMMIT_LINUX_ROOT/engine-generate
+tools/pgo/linux.sh train $SUMMIT_LINUX_ROOT/engine-generate results/linux-train
+```
+
+`tools/pgo/linux.sh` runs each segment in a fresh windowless browser
+(`tools/pgo/linux-trainer.c` on WPE's headless platform, Mesa's software
+renderer, web processes without their sandbox), adds wheel input and keys,
+merges each segment's `.profraw` files, checks the captures and writes the
+weighted `merged.profdata`. The instrumented processes write their counters
+every 10 seconds; the trainer waits 25 seconds at the end of each segment for
+the last write. `tools/pgo/linux.sh measure ENGINE_DIR OUT` runs one
+Speedometer, JetStream and MotionMark and the page loads on any engine.
+
+Clang names a function local to its file by the path of the file compiled,
+so a profile only fits an engine built from the same source and build
+directories. Build the instrumented and the optimized engine in the same
+directories, or rewrite the paths with `tools/pgo/remap-profdata.sh`.
+Publish a profile with CI's paths:
+
+```sh
+tools/pgo/remap-profdata.sh merged.profdata linux-x86_64.profdata \
+    "$SUMMIT_LINUX_ROOT/webkit-src=/data3/airos/summit-linux-ci/webkit-ci" \
+    "$SUMMIT_LINUX_ROOT/build/engine-x86_64=/data3/airos/summit-linux-ci/build/engine-x86_64"
+zstd -19 linux-x86_64.profdata -o summit-pgo-linux-x86_64-DATE.profdata.zst
+sha256sum summit-pgo-linux-x86_64-DATE.profdata.zst
+```
+
+Ninja does not track a profile's contents: a new profile has a new name
+(fetch-profile.py names it by its SHA-256), so the flags change and the
+engine is compiled again.
+
+On the same instrumented engine, the shared workload's default weights
+and the previous air/OS mix (Speedometer twice, the site visits three
+times) gave the same Speedometer 3.1 score with ThinLTO, 11.01 and
+11.14 in ten alternating rounds (medians 11.17 and 11.18; the
+difference is within the noise), so CI uses the broader mix.
+Speedometer improved 27% over the unprofiled engine
+([performance.md](performance.md#19-december-2026--linux-engine-with-pgo-and-thinlto-610-612)).
+arm64 needs arm64 hardware for training: under
+emulation the engine runs far too slowly for the timing-driven parts of the
+workload (JIT tier-up, animation frames, the benchmarks' own pacing) to
+resemble real use, so the arm64 engine has no profile yet.
 
 ## Android and Windows
 

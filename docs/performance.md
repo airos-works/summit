@@ -1,5 +1,56 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 19 December 2026 — Linux engine with PGO and ThinLTO (#610, #612)
+
+**What was measured.** Speedometer 3.1 on four builds of the Linux x86_64
+engine from the same WebKit source (d36e87a2 with Summit's patches as of
+d9f3f2fb):
+
+- **baseline**: CI's engine of d9f3f2fb, no profile, no LTO.
+- **PGO**: the profile trained on the shared workload of `tools/pgo`
+  (#612: Speedometer, JetStream, MotionMark, the local pages and the
+  site visits, default weights), without LTO.
+- **PGO + ThinLTO**: the same profile with ThinLTO, as CI now builds it
+  (`linux-x86_64` in `engine/pgo.json`).
+- **old mix + ThinLTO**: a profile from the same instrumented engine
+  weighted like the previous air/OS training (Speedometer twice and the
+  site visits three times, nothing else), with ThinLTO.
+
+The profiles were trained in the Linux build container on the build
+server (`tools/pgo/linux.sh train`, headless WPE, llvmpipe).
+`tools/pgo/linux.sh measure` ran each Speedometer in a fresh container and
+a fresh windowless browser, pinned to 8 cores (cpuset 20-27) with 16 GB.
+It ran in ten rounds that alternated the builds. The order rotated
+each round and reversed for rounds 5-8 (ABCD, BCDA, ..., then DCBA, ...).
+Each round held the build server's engine build lock, so no engine
+compiled meanwhile. Other workers' test VMs and smaller compiles ran on
+other cores. Round 7's last run (PGO + ThinLTO, 9.75) ran with the
+load average at 21 and is the one outlier. These are container numbers
+on the build server (two Xeon E5-2680 v4, 56 threads), not a desktop's.
+
+| Build | Scores by round (1-10) | Mean | Median | SD | Paired vs baseline |
+| --- | --- | ---: | ---: | ---: | ---: |
+| baseline | 8.64, 8.56, 8.44, 8.54, 8.45, 8.45, 8.90, 8.91, 8.93, 8.72 | 8.654 | 8.601 | 0.200 | — |
+| PGO | 10.76, 10.59, 10.69, 10.32, 10.52, 10.36, 10.99, 10.83, 10.76, 10.76 | 10.657 | 10.722 | 0.210 | +23.2% (10/10) |
+| PGO + ThinLTO | 11.19, 11.23, 10.97, 10.75, 11.39, 11.06, 9.75, 11.26, 11.38, 11.16 | 11.013 | 11.173 | 0.485 | +27.3% (10/10) |
+| old mix + ThinLTO | 11.21, 11.27, 10.92, 11.32, 10.75, 11.16, 10.85, 11.47, 11.14, 11.27 | 11.136 | 11.184 | 0.227 | +28.7% (10/10) |
+
+ThinLTO added 3.4% to the profile on its own (paired, 9 of 10 rounds;
+95% interval -0.5% to +7.3%). The two training mixes do not differ
+measurably on Speedometer. The new mix was 1.1% lower on the paired
+mean (95% interval -4.1% to +1.9%). Without round 7 it was 0.1% lower
+(-2.4% to +2.2%), with medians 11.19 and 11.21. The new mix trains more
+of the engine for the same Speedometer score (96,894 functions with
+counts against 105,582 for the old mix. The old mix has more site-only
+code and the new one more JIT and WebAssembly code; docs/pgo.md), so CI
+uses it.
+
+Library sizes: `libWPEWebKit-2.0.so` is 217 MB in the baseline, 226 MB
+with PGO and 235 MB with PGO and ThinLTO (unstripped, with debug
+information). The PGO + ThinLTO engine passed `tools/linux/package.sh`,
+including its hardening check (#458). The arm64 engine is unchanged:
+training needs arm64 hardware.
+
 ## 19 December 2026 — Paused MSE players stop polling (#684)
 
 A paused Haiku MSE player kept two threads polling: `Summit MSE present`

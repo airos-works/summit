@@ -12,11 +12,22 @@
 # (/opt/summit in the container: env.sh), which tools/linux/build-app.sh builds
 # against and tools/linux/package.sh takes. Dependencies come from
 # tools/linux/build-deps.sh.
+#
+# Profile-guided optimization and link-time optimization (docs/linux.md, #610):
+#   SUMMIT_LINUX_PGO=use:/FILE.profdata  optimize with this profile (CI: the
+#                       one engine/pgo.json names, tools/pgo/fetch-profile.py)
+#   SUMMIT_LINUX_PGO=generate  an instrumented engine for training
+#                       (tools/pgo/linux.sh); its processes write their
+#                       counters to $HOME/pgo every 10 seconds (WTF::initialize)
+#   SUMMIT_LINUX_LTO=thin|off  ThinLTO; the default is thin for x86_64 and
+#                       off for arm64 (not measured there) and for instrumented
+#                       builds
+# Ninja does not track a profile's contents: a new profile needs a new file name.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 summit_require_container "$@"
 
-[ $# -ge 1 ] || { sed -n 2,13p "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n 2,24p "$0"; exit 2; }
 
 # One engine build at a time on the machine (each takes about all of its
 # memory): the build servers' lock, which air/OS's CI engine builds take too
@@ -44,6 +55,45 @@ grep -q SUMMIT_LINUX "$SUMMIT_ENGINE_SOURCE/Source/cmake/OptionsWPE.cmake" ||
 # which rebuilds it.
 CFLAGS_="$SUMMIT_HARDEN_CFLAGS $SUMMIT_HARDEN_ENGINE_ARCH_CFLAGS"
 LDFLAGS_="-fuse-ld=lld $SUMMIT_HARDEN_LDFLAGS"
+
+# The profile (OptionsWPE.cmake's options, named for Android, which had them
+# first): instrumented builds as Android's, with indirect-call targets profiled.
+PGO_GENERATE=OFF PGO_USE=
+case "${SUMMIT_LINUX_PGO:-}" in
+    "") ;;
+    generate) PGO_GENERATE=ON ;;
+    use:/*)
+        PGO_USE="${SUMMIT_LINUX_PGO#use:}"
+        [ -f "$PGO_USE" ] || { echo "no profile $PGO_USE" >&2; exit 1; } ;;
+    *) echo "SUMMIT_LINUX_PGO: generate or use:/PATH.profdata" >&2; exit 1 ;;
+esac
+# ThinLTO, as the Android engine (docs/android.md): Clang writes bitcode and
+# lld inlines and optimizes across WebKit's files before it generates the code,
+# in parallel; the cache keeps unchanged modules' code. libWPEWebKit's link
+# needs ~30 GB with 16 jobs from scratch: no more jobs than that. With a
+# profile, hot and never-run functions go to .text.hot and .text.unlikely and
+# lld keeps them together (keep-text-section-prefix), and the code generation
+# moves never-run blocks of hot functions out of them (split-machine-functions:
+# at the link with ThinLTO, else in the compiler).
+# Identical code folding (--icf) stalled Speedometer on Android: not used.
+LTO="${SUMMIT_LINUX_LTO:-}"
+if [ -z "$LTO" ]; then
+    LTO=off
+    [ "$SUMMIT_ARCH" != x86_64 ] || [ "$PGO_GENERATE" = ON ] || LTO=thin
+fi
+case "$LTO" in
+    thin)
+        [ "$PGO_GENERATE" = OFF ] || { echo "instrumented builds are built without LTO" >&2; exit 1; }
+        lto_jobs=$(( SUMMIT_LINUX_JOBS < 16 ? SUMMIT_LINUX_JOBS : 16 ))
+        LDFLAGS_="$LDFLAGS_ -Wl,--thinlto-jobs=$lto_jobs,--thinlto-cache-dir=$SUMMIT_ENGINE_BUILD/thinlto-cache"
+        LDFLAGS_="$LDFLAGS_ -Wl,--thinlto-cache-policy=prune_after=168h:cache_size_bytes=20g"
+        [ -z "$PGO_USE" ] || LDFLAGS_="$LDFLAGS_ -Wl,-mllvm,-split-machine-functions" ;;
+    off)
+        LTO=
+        [ -z "$PGO_USE" ] || CFLAGS_="$CFLAGS_ -fsplit-machine-functions" ;;
+    *) echo "SUMMIT_LINUX_LTO: thin or off" >&2; exit 1 ;;
+esac
+[ -z "$PGO_USE" ] || LDFLAGS_="$LDFLAGS_ -Wl,-z,keep-text-section-prefix"
 FLAGS_STAMP="$SUMMIT_ENGINE_BUILD/.summit-flags"
 # OPTIONS_VERSION: raised when an option below changes that a build
 # directory's cache would otherwise keep (CMake keeps a cached value over a
@@ -51,7 +101,8 @@ FLAGS_STAMP="$SUMMIT_ENGINE_BUILD/.summit-flags"
 # 3: use Summit's libsoup for cookie write dates even on builders that
 # previously found a system copy (#541).
 OPTIONS_VERSION=3
-[ "$(cat "$FLAGS_STAMP" 2>/dev/null)" = "$CFLAGS_ | $LDFLAGS_ | $OPTIONS_VERSION" ] || RECONFIGURE=1
+FLAGS="$CFLAGS_ | $LDFLAGS_ | $OPTIONS_VERSION | pgo $PGO_GENERATE ${PGO_USE:-none} | lto ${LTO:-off}"
+[ "$(cat "$FLAGS_STAMP" 2>/dev/null)" = "$FLAGS" ] || RECONFIGURE=1
 
 if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
     mkdir -p "$SUMMIT_ENGINE_BUILD"
@@ -127,11 +178,14 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -DENABLE_WK_WEB_EXTENSIONS=ON
         # Passkeys and security keys, air/OS's authenticator (USE_SUMMIT_PASSKEYS).
         -DENABLE_WEB_AUTHN=ON
+        -DSUMMIT_ANDROID_PGO_GENERATE="$PGO_GENERATE"
+        -DSUMMIT_ANDROID_PGO_USE="$PGO_USE"
+        -DLTO_MODE="$LTO"
     )
     # shellcheck disable=SC2206
     OPTIONS+=(${SUMMIT_ENGINE_CMAKE_EXTRA:-})
     cmake "${OPTIONS[@]}"
-    echo "$CFLAGS_ | $LDFLAGS_ | $OPTIONS_VERSION" > "$FLAGS_STAMP"
+    echo "$FLAGS" > "$FLAGS_STAMP"
 fi
 
 build() {

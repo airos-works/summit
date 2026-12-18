@@ -16,5 +16,11 @@
     "sha256": "6e59d40c4c8eafc96e4d8ff25817ea8a93250eb69ec5a4e993cb6c6a5065dfe9",
     "trained": "16 December 2026 on air/OS on ROCK 5 ITX, Mali-G610 with Panfrost. Summit 63a376dd, WebKit d36e87a2, SDK cc96312bb611518aa36acfe5968efffa778c6119. Two Speedometer 3.1 runs and 14 site visits with scrolling.",
     "result": "Speedometer 3.1 mean over four fresh runs per build on the same engine revision. 6.389 with this profile and 5.086 with the previous profile (+25.62%). See docs/performance.md for individual scores and scrolling."
+  },
+  "linux-x86_64": {
+    "url": "https://github.com/airos-works/summit/releases/download/pgo-profiles/summit-pgo-linux-x86_64-20261218.profdata.zst",
+    "sha256": "f2917f030e2a68e5413b6d446505ffa83ec99bf42f3a510266116074379744f2",
+    "trained": "18 December 2026 in the Linux build container on the build server, headless WPE with llvmpipe. Summit d9f3f2fb with the shared workload of tools/pgo (#612), WebKit d36e87a2. All segments: Speedometer, JetStream, MotionMark, the local pages and the site visits, merged with the default weights. Paths rewritten to CI's source and build folders.",
+    "result": "Speedometer 3.1 over ten alternating rounds on the same source, pinned to 8 cores: mean 11.01 with this profile and ThinLTO, 10.66 with the profile alone, 8.65 for CI's engine without either (+27.3% paired). See docs/linux.md."
   }
 }

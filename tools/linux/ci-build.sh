@@ -19,6 +19,7 @@
 #                          (tools/prepare-webkit.py into $SUMMIT_LINUX_ROOT/webkit-ci)
 #   SUMMIT_LINUX_JOBS      parallel jobs
 #   SUMMIT_LINUX_MEMORY    the build container's memory limit (run.sh)
+#   (the engines' PGO profiles: engine/pgo.json, kept in $SUMMIT_LINUX_ROOT/profiles)
 #
 # Output: OUT_DIR gets the packages, the AppImages (with their .zsync files),
 # the debug information archives and build-info.txt (commit, engine patch hash).
@@ -72,7 +73,13 @@ for arch in "${ARCHES[@]}"; do
         tools/linux/run.sh tools/linux/build-deps.sh "$arch"
     fi
     echo "== $arch: engine"
-    tools/linux/run.sh tools/linux/build-engine.sh "$arch"
+    # The profile engine/pgo.json pins for this architecture, fetched by its
+    # SHA-256 (none: an engine without PGO), and what it covers (docs/pgo.md).
+    profile="$(python3 tools/pgo/fetch-profile.py "linux-$arch" "$SUMMIT_LINUX_ROOT/profiles")"
+    echo "PGO profile: ${profile:-none}"
+    [ -z "$profile" ] || tools/linux/run.sh python3 tools/pgo/check-capture.py clang "$profile" --merged ||
+        echo "warning: the pinned profile does not pass its check (above)"
+    SUMMIT_LINUX_PGO="${profile:+use:$profile}" tools/linux/run.sh tools/linux/build-engine.sh "$arch"
     echo "== $arch: interfaces"
     tools/linux/run.sh tools/linux/build-app.sh "$arch"
     tools/linux/build-sync.sh "$arch"
