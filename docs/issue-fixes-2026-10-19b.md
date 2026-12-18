@@ -45,7 +45,10 @@ browser opened: the "Open this link in another application?" prompt appears.
   one page at a time, and draws each into the job: the page as a picture at
   the printer's resolution (at most 200 dpi), with the title and date at the
   top and the address and "3 of 8" at the bottom. **File › Page Setup…**
-  changes the paper.
+  changes the paper. The job is named after the title with any `/` made a
+  `-`: the print kit names its spool file after the job, and a page
+  without a title (named after its URL) printed nothing until 18 December
+  2026.
 - **File › Save as PDF…** (Shift+Alt+S) writes a vector PDF: text stays text,
   fonts are embedded. A4, 0.5 inch margins (or the paper of the last print).
 - Engine: `WebPage::drawPagesForPrintingHaiku` (`WebProcess/WebPage/haiku/

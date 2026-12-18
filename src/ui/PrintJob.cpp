@@ -117,7 +117,12 @@ PrintJob::~PrintJob()
 
 void PrintJob::Begin()
 {
-    fJob = std::make_unique<BPrintJob>(fTitle.empty() ? "Summit page" : fTitle.c_str());
+    // BPrintJob names its spool file after the job: a slash (a page without
+    // a title is named after its URL) made that a path into a folder that
+    // does not exist, and the job ended without a word.
+    std::string jobName = fTitle.empty() ? "Summit page" : fTitle;
+    std::replace(jobName.begin(), jobName.end(), '/', '-');
+    fJob = std::make_unique<BPrintJob>(jobName.c_str());
     {
         std::lock_guard lock(sSettingsLock);
         if (sPageSettings) fJob->SetSettings(new BMessage(*sPageSettings));
