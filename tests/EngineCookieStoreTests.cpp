@@ -133,6 +133,40 @@ static void checkPartitionedCookies()
     invalid.partitionKey = "https://sub.shop.example/path"_s;
     check(!database.setCookie(invalid), "structured writes reject noncanonical partition keys");
 }
+// A host that is itself a public suffix (#667): httpbin.org and
+// postman-echo.com are, in the list's private section, and set their cookies
+// on a 302. Uses github.io, which has been on the list for years.
+static void checkPublicSuffixHosts()
+{
+    CookieJarDB database(":memory:"_s);
+    database.open();
+    URL suffix("https://github.io/cookies/set?a=1"_s), page("https://site.github.io/"_s), shown("https://github.io/cookies"_s);
+    auto names = [&](const URL& url) {
+        Vector<String> result;
+        if (auto cookies = database.searchCookies(url, url, std::nullopt, std::nullopt, std::nullopt)) {
+            for (auto& cookie : *cookies)
+                result.append(cookie.name);
+        }
+        return result;
+    };
+    check(database.setCookie(suffix, suffix, "plain=1; Path=/"_s, CookieJarDB::Source::Network),
+        "a host-only cookie from a 302 of a public-suffix host is stored");
+    check(database.setCookie(suffix, suffix, "secure=1; Secure; Path=/"_s, CookieJarDB::Source::Network),
+        "a Secure host-only cookie of a public-suffix host is stored");
+    check(database.setCookie(suffix, suffix, "named=1; Path=/; Domain=github.io"_s, CookieJarDB::Source::Network),
+        "Domain= the public-suffix host itself is stored");
+    check(database.setCookie(shown, shown, "script=1; Path=/"_s, CookieJarDB::Source::Script),
+        "a script on a public-suffix host can set its own cookie");
+    auto atSuffix = names(shown);
+    check(atSuffix.size() == 4 && atSuffix.contains("plain"_s) && atSuffix.contains("secure"_s) && atSuffix.contains("named"_s),
+        "the redirect's target is sent the public-suffix host's cookies");
+    check(names(page).isEmpty(), "a public-suffix host's cookies stay host-only, away from its subdomains");
+    check(!database.setCookie(page, page, "wide=1; Path=/; Domain=github.io"_s, CookieJarDB::Source::Network)
+        && !database.setCookie(URL("https://shop.example.co.uk/"_s), URL("https://shop.example.co.uk/"_s), "wide=1; Domain=co.uk"_s, CookieJarDB::Source::Network),
+        "a subdomain still cannot set a cookie for a public suffix");
+    check(!names(shown).contains("wide"_s), "a refused public-suffix cookie reaches no host");
+}
+
 #if SUMMIT_COOKIE_CHANGE_TESTS
 void runCookieChangeChecks(void (*)(bool, const char*));
 void runCookieExpiryTimerChecks(void (*)(bool, const char*), Function<void()>&&);
@@ -143,6 +177,7 @@ void runCookieChangeIPCChecks(void (*)(bool, const char*));
 static void runChecks()
 {
     checkPartitionedCookies();
+    checkPublicSuffixHosts();
 #if SUMMIT_COOKIE_IPC_TESTS
     runCookieChangeIPCChecks(check);
 #endif

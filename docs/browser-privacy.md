@@ -172,7 +172,8 @@ driven with `tools/bench/summitctl` (new commands: `newprivatewindow`,
 `clearhistory`/`clearcache`/`clearsitedata`, `preferences`; `state` and
 `windows` report `private` and each tab's zoom) and VNC mouse input, with a
 cookie/storage echo server on the LAN (`httpbin.org` and `postman-echo.com`
-are on the Public Suffix List, so no browser keeps their cookies):
+are on the Public Suffix List, and the curl ports refused their own cookies
+until #667; see networking.md):
 
 - a cookie set in a normal window is not seen in a private one and vice versa;
   two private windows share theirs; after the last private window closed a new

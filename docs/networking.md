@@ -322,3 +322,36 @@ Finally, a copy of the original browser's schema-2 profile migrated to schema
 column and their row IDs, acquired empty partition keys, and remained usable
 by the page. The original profile was unchanged. The test bundle was installed
 alongside the existing browser, and all acceptance checks used isolated profiles.
+
+## Cookies at a public suffix (#574, #667)
+
+Some sites are themselves on the [Public Suffix List](https://publicsuffix.org/)
+(its private section lists hosting services' and companies' domains):
+`httpbin.org`, `postman-echo.com`, `github.io`. Their own host-only cookies
+must still be kept, as Chrome and Firefox keep them ([RFC 6265bis,
+section 5.7](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis),
+step 9). Only a cookie for a whole public suffix, which would reach every site
+under it, is refused.
+
+- **libsoup ports (Linux, Android)**: Summit's libsoup patch
+  `tools/android/cerbero-recipes/libsoup/0003-host-only-cookies.patch` (#574)
+  refuses only domain cookies (leading dot) for a public suffix.
+- **curl ports (Windows, air/OS)**: `CookieJarDB` refused every cookie whose
+  domain was a public suffix, host-only ones included, so `httpbin.org` and
+  `postman-echo.com` never kept a cookie, from a redirect (`/cookies/set`) or a
+  plain response (`/response-headers`), in normal or private windows (#667).
+  Now `CookieJarDB::setCookie` and `canAcceptCookie` follow step 9: a
+  host-only cookie from such a host is kept; `Domain=` naming the public
+  suffix the request went to makes the cookie host-only; `Domain=` naming
+  another public suffix (`Domain=co.uk` from `shop.example.co.uk`, or
+  `Domain=github.io` from `site.github.io`) refuses the cookie, as before.
+  `tests/EngineCookieStoreTests.cpp` (`checkPublicSuffixHosts`) covers these
+  on the engine's own cookie database, with the URLs of a cookie set on a
+  redirect.
+
+Checked on 18 December in the Windows 10 guest (0.1.9302.1): `httpbin.org`
+and `postman-echo.com` kept the cookies their `/cookies/set` redirects set
+and sent them back on the next request, in a normal and in a private window;
+a `Secure; SameSite=Lax` cookie from `httpbin.org/response-headers` was kept
+too, and the private window saw only its own. The same redirect test against
+a host on the list passed on Linux (six of six cookies, #574).
