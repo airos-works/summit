@@ -10,6 +10,11 @@
 #include <gio/gio.h>
 #include <wpe/wpe-platform.h>
 
+#if GTK_CHECK_VERSION(4, 14, 0) && defined(GTK_ACCESSIBILITY_ATSPI)
+#define SUMMIT_PAGE_ACCESSIBLE 1
+#include <gtk/a11y/gtkatspi.h>
+#endif
+
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/wayland/gdkwayland.h>
 #endif
@@ -20,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
 
 #ifndef EGL_DRM_RENDER_NODE_FILE_EXT
 #define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
@@ -47,6 +53,9 @@ G_DECLARE_FINAL_TYPE(SummitWPEClipboardGtk, summit_wpe_clipboard_gtk, SUMMIT, WP
 #define SUMMIT_TYPE_WPE_IM_CONTEXT_GTK (summit_wpe_im_context_gtk_get_type())
 G_DECLARE_FINAL_TYPE(SummitWPEIMContextGtk, summit_wpe_im_context_gtk, SUMMIT, WPE_IM_CONTEXT_GTK, WPEInputMethodContext)
 
+#define SUMMIT_TYPE_WPE_VIEW_ACCESSIBLE_GTK (summit_wpe_view_accessible_gtk_get_type())
+G_DECLARE_FINAL_TYPE(SummitWPEViewAccessibleGtk, summit_wpe_view_accessible_gtk, SUMMIT, WPE_VIEW_ACCESSIBLE_GTK, GObject)
+
 G_END_DECLS
 
 struct _SummitWPEDisplayGtk {
@@ -66,6 +75,16 @@ struct _SummitWPEViewGtk {
     // another window): its next widget shows it until the page draws again,
     // since a page that does not change draws nothing.
     GdkTexture* lastFrame;
+    // The page's accessibility tree: the web process's AT-SPI root ("bus
+    // name:path", wpe_view_accessible_bind), which the widget showing the
+    // view embeds as its accessible child.
+    char* plugID;
+    GObject* accessible; // SummitWPEViewAccessibleGtk
+};
+
+struct _SummitWPEViewAccessibleGtk {
+    GObject parent;
+    SummitWPEViewGtk* view; // not owned: the view outlives it
 };
 
 struct _SummitWPEToplevelGtk {
@@ -116,6 +135,8 @@ struct _SummitWebViewWidget {
     // where the page is in the widget (centred over a grey background).
     int pageWidth, pageHeight;
     int pageX, pageY;
+    // The page's accessibility tree, in the web process (the view's plugID).
+    GtkAccessible* pageAccessible;
 };
 
 G_DEFINE_FINAL_TYPE(SummitWPEDisplayGtk, summit_wpe_display_gtk, WPE_TYPE_DISPLAY)
@@ -124,9 +145,16 @@ G_DEFINE_FINAL_TYPE(SummitWPEToplevelGtk, summit_wpe_toplevel_gtk, WPE_TYPE_TOPL
 G_DEFINE_FINAL_TYPE(SummitWPEScreenGtk, summit_wpe_screen_gtk, WPE_TYPE_SCREEN)
 G_DEFINE_FINAL_TYPE(SummitWPEClipboardGtk, summit_wpe_clipboard_gtk, WPE_TYPE_CLIPBOARD)
 G_DEFINE_FINAL_TYPE(SummitWPEIMContextGtk, summit_wpe_im_context_gtk, WPE_TYPE_INPUT_METHOD_CONTEXT)
-G_DEFINE_FINAL_TYPE(SummitWebViewWidget, summit_web_view_widget, GTK_TYPE_WIDGET)
+static void summitWPEViewAccessibleGtkInterfaceInit(WPEViewAccessibleInterface*);
+G_DEFINE_FINAL_TYPE_WITH_CODE(SummitWPEViewAccessibleGtk, summit_wpe_view_accessible_gtk, G_TYPE_OBJECT,
+    G_IMPLEMENT_INTERFACE(WPE_TYPE_VIEW_ACCESSIBLE, summitWPEViewAccessibleGtkInterfaceInit))
+static void summitWebViewWidgetAccessibleInterfaceInit(GtkAccessibleInterface*);
+G_DEFINE_FINAL_TYPE_WITH_CODE(SummitWebViewWidget, summit_web_view_widget, GTK_TYPE_WIDGET,
+    G_IMPLEMENT_INTERFACE(GTK_TYPE_ACCESSIBLE, summitWebViewWidgetAccessibleInterfaceInit))
 
 static void summitWebViewWidgetPresentBuffer(SummitWebViewWidget*, WPEBuffer*, const WPERectangle*, guint);
+static void summitWebViewWidgetSetPageAccessible(SummitWebViewWidget*, const char* plugID);
+static void widgetClearPageAccessible(SummitWebViewWidget*);
 
 // ---------------------------------------------------------------- screens
 
@@ -941,10 +969,49 @@ static gboolean viewGtkCanBeMapped(WPEView* wpeView)
     return view->widget && gtk_widget_get_mapped(GTK_WIDGET(view->widget));
 }
 
+// The page's accessibility tree: WebKit gives the view its web process's
+// AT-SPI root, and the widget showing the view embeds it, so that a screen
+// reader walking the window's tree reaches the page.
+static void viewAccessibleGtkBind(WPEViewAccessible* accessible, const char* plugID)
+{
+    auto* view = SUMMIT_WPE_VIEW_ACCESSIBLE_GTK(accessible)->view;
+    if (!view)
+        return;
+    g_free(view->plugID);
+    view->plugID = g_strdup(plugID);
+    if (view->widget)
+        summitWebViewWidgetSetPageAccessible(view->widget, plugID);
+}
+
+static void summitWPEViewAccessibleGtkInterfaceInit(WPEViewAccessibleInterface* iface)
+{
+    iface->bind = viewAccessibleGtkBind;
+}
+
+static void summit_wpe_view_accessible_gtk_class_init(SummitWPEViewAccessibleGtkClass*) { }
+static void summit_wpe_view_accessible_gtk_init(SummitWPEViewAccessibleGtk*) { }
+
+static WPEViewAccessible* viewGtkGetAccessible(WPEView* wpeView)
+{
+    auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
+    if (!view->accessible) {
+        auto* accessible = SUMMIT_WPE_VIEW_ACCESSIBLE_GTK(g_object_new(SUMMIT_TYPE_WPE_VIEW_ACCESSIBLE_GTK, nullptr));
+        accessible->view = view;
+        view->accessible = G_OBJECT(accessible);
+    }
+    return WPE_VIEW_ACCESSIBLE(view->accessible);
+}
+
 static void viewGtkDispose(GObject* object)
 {
+    auto* view = SUMMIT_WPE_VIEW_GTK(object);
     summit::desktop::frames::Forget(WPE_VIEW(object));
-    g_clear_object(&SUMMIT_WPE_VIEW_GTK(object)->lastFrame);
+    g_clear_object(&view->lastFrame);
+    if (view->accessible) {
+        SUMMIT_WPE_VIEW_ACCESSIBLE_GTK(view->accessible)->view = nullptr;
+        g_clear_object(&view->accessible);
+    }
+    g_clear_pointer(&view->plugID, g_free);
     G_OBJECT_CLASS(summit_wpe_view_gtk_parent_class)->dispose(object);
 }
 
@@ -956,6 +1023,7 @@ static void summit_wpe_view_gtk_class_init(SummitWPEViewGtkClass* klass)
     viewClass->set_cursor_from_name = viewGtkSetCursorFromName;
     viewClass->set_cursor_from_bytes = viewGtkSetCursorFromBytes;
     viewClass->can_be_mapped = viewGtkCanBeMapped;
+    viewClass->get_accessible = viewGtkGetAccessible;
 }
 
 static void summit_wpe_view_gtk_init(SummitWPEViewGtk*) { }
@@ -1461,6 +1529,7 @@ static void widgetDispose(GObject* object)
         gtk_picture_set_paintable(GTK_PICTURE(widget->picture), nullptr);
         widget->texture = nullptr;
     }
+    widgetClearPageAccessible(widget);
     g_clear_pointer(&widget->offload, gtk_widget_unparent);
     widget->picture = nullptr;
     if (widget->view) {
@@ -1495,6 +1564,70 @@ static bool grabViewFrame(WPEView* wpeView, summit::desktop::frames::Picture& pi
     picture.stride = static_cast<int>(stride);
     picture.pixels.assign(data, data + size);
     return true;
+}
+
+// ---------------------------------------------------------------- widget: accessibility
+
+// The page's root, before the picture, as the widget's first accessible
+// child (GTK 4.14's AT-SPI socket; WebKitGTK does the same).
+//
+// GTK embeds the socket (and stops hiding it) when its accessibility context
+// is realized, which happens when its parent is set only if the parent's own
+// context is realized: the widget's is realized once a screen reader first
+// asks for it, often after the page is bound, and GTK has no call that tells.
+// So each query for the widget's children sets the socket's parent again,
+// which realizes it at the first query after the widget's own (and does
+// nothing once it is).
+static GtkAccessible* widgetGetFirstAccessibleChild(GtkAccessible* accessible)
+{
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(accessible);
+    if (widget->pageAccessible) {
+        gtk_accessible_set_accessible_parent(widget->pageAccessible, nullptr, nullptr);
+        gtk_accessible_set_accessible_parent(widget->pageAccessible, accessible, GTK_ACCESSIBLE(gtk_widget_get_first_child(GTK_WIDGET(widget))));
+        return GTK_ACCESSIBLE(g_object_ref(widget->pageAccessible));
+    }
+    if (auto* child = gtk_widget_get_first_child(GTK_WIDGET(widget)))
+        return GTK_ACCESSIBLE(g_object_ref(child));
+    return nullptr;
+}
+
+static void summitWebViewWidgetAccessibleInterfaceInit(GtkAccessibleInterface* iface)
+{
+    iface->get_first_accessible_child = widgetGetFirstAccessibleChild;
+}
+
+static void widgetClearPageAccessible(SummitWebViewWidget* widget)
+{
+    if (!widget->pageAccessible)
+        return;
+    gtk_accessible_set_accessible_parent(widget->pageAccessible, nullptr, nullptr);
+    g_clear_object(&widget->pageAccessible);
+}
+
+// plugID: "bus name:object path"; a unique bus name may come without its ':'.
+static void summitWebViewWidgetSetPageAccessible(SummitWebViewWidget* widget, const char* plugID)
+{
+    widgetClearPageAccessible(widget);
+    const char* path = plugID ? strchr(plugID, '/') : nullptr;
+    if (!path || path == plugID || path[-1] != ':')
+        return;
+#if !defined(SUMMIT_PAGE_ACCESSIBLE)
+    return; // GTK before 4.14 cannot embed another process's AT-SPI tree.
+#else
+    std::string busName(plugID, path - 1 - plugID);
+    if (!g_dbus_is_name(busName.c_str()) && g_dbus_is_unique_name((":" + busName).c_str()))
+        busName.insert(0, ":");
+    if (!g_dbus_is_name(busName.c_str()) || !g_variant_is_object_path(path))
+        return;
+    GError* error = nullptr;
+    widget->pageAccessible = gtk_at_spi_socket_new(busName.c_str(), path, &error);
+    if (!widget->pageAccessible) {
+        g_warning("Summit: the page's accessibility tree cannot be embedded: %s", error ? error->message : "unknown error");
+        g_clear_error(&error);
+        return;
+    }
+    gtk_accessible_set_accessible_parent(widget->pageAccessible, GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE(gtk_widget_get_first_child(GTK_WIDGET(widget))));
+#endif
 }
 
 static void summit_web_view_widget_class_init(SummitWebViewWidgetClass* klass)
@@ -1569,6 +1702,8 @@ GtkWidget* summit_web_view_widget_new(WebKitWebView* webView)
         }
         g_clear_object(&view->lastFrame);
         view->widget = widget;
+        if (view->plugID)
+            summitWebViewWidgetSetPageAccessible(widget, view->plugID);
         // An input method context made before the widget existed.
     } else {
         g_warning("Summit: the web view was not created on the GTK display");
@@ -1586,6 +1721,8 @@ GtkWidget* summit_web_view_widget_new_for_view(WPEView* wpeView)
     auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
     g_clear_object(&view->lastFrame);
     view->widget = widget;
+    if (view->plugID)
+        summitWebViewWidgetSetPageAccessible(widget, view->plugID);
     if (auto* toplevel = wpe_view_get_toplevel(wpeView); toplevel && SUMMIT_IS_WPE_TOPLEVEL_GTK(toplevel))
         SUMMIT_WPE_TOPLEVEL_GTK(toplevel)->titlesWindow = true;
     return GTK_WIDGET(widget);

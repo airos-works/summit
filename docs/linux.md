@@ -980,6 +980,21 @@ Speaking ends it. The voices are eSpeak NG's, loaded at run time
 ([web-apis.md](web-apis.md#speech-synthesis-145)). Test:
 `kit/ui/steps/speech.txt` (image `summit-uitest:speech`, with eSpeak NG).
 
+**Screen readers** (GNOME). The page's accessibility tree is in its web
+process, on the AT-SPI bus. WebKit gives the view that tree's root
+("bus name:path", `wpe_view_accessible_bind()`), and the web view widget
+(`WebViewWidget.cpp`) embeds it with GTK 4.14's `GtkAtSpiSocket` as its
+first accessible child, as WebKitGTK's web view does. A screen reader walking
+the window's tree then reaches the page, and the page root's `Parent` is the
+widget. GTK embeds the socket only once the widget's own accessibility object
+exists on the bus, which is when a screen reader first asks for it, so the
+socket is parented again at each query of the widget's children. The first
+walk of a new page finds the widget without the page; the next one finds it.
+Checked on 19 December: from the application's root, the second walk reached
+the page's buttons with site isolation off, and both the page's and a
+cross-site iframe's with it on. On KDE the page's tree is not in the
+window's: Qt's AT-SPI bridge has no way to embed another process's objects.
+
 ## Tab tiling
 
 Tab tiling (#336) works as it does on air/OS. It uses core `TabTiling`, and
@@ -1750,10 +1765,8 @@ Thresholds for turning the switch on by default on Linux:
 
 The switch therefore stays off by default.
 
-The GNOME front end does not embed the page's AT-SPI tree in the
-window's: the web view widget is an empty group. A screen reader that
-walks the window's tree reaches no web content, even with the switch
-off. The page's tree is on the accessibility bus under `/org/a11y/webkit/accessible`.
+The GNOME front end now embeds the page's AT-SPI tree in the window's (see
+[Accessibility](#accessibility)). KDE does not.
 
 Track the [WebKit frame architecture](https://github.com/WebKit/Documentation/blob/main/docs/Deep%20Dive/SiteIsolation.md),
 [WPE process swaps](https://bugs.webkit.org/show_bug.cgi?id=320671),
