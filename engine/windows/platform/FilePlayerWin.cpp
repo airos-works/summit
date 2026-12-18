@@ -7,14 +7,47 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <wtf/MainThread.h>
+#include <wtf/MonotonicTime.h>
 #include <wtf/Scope.h>
 #include <wtf/Threading.h>
 #include <wtf/WeakPtr.h>
 
 namespace WebCore {
+
+// SUMMIT_MEDIA_TRACE=<file>: each reader's ranges, their completions and the
+// waits between them, appended to <file> (#600: playback that stopped for
+// want of data).
+static FILE* readerTraceFile()
+{
+    static FILE* file = [] {
+        const char* path = std::getenv("SUMMIT_MEDIA_TRACE");
+        return path && *path ? std::fopen(path, "a") : nullptr;
+    }();
+    return file;
+}
+
+WTF_ATTRIBUTE_PRINTF(2, 3)
+static void traceReader(const void* reader, const char* format, ...)
+{
+    auto* file = readerTraceFile();
+    if (!file)
+        return;
+    char line[256];
+    va_list arguments;
+    va_start(arguments, format);
+    std::vsnprintf(line, sizeof(line), format, arguments);
+    va_end(arguments);
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    std::fprintf(file, "%.3f %p %s\n", MonotonicTime::now().secondsSinceEpoch().seconds(), reader, line);
+    std::fflush(file);
+}
 
 // FFmpeg only sees a seekable AVIO buffer. WebKit's platform media loader
 // handles every range, redirect, cookie and access-control decision. The
@@ -32,6 +65,7 @@ public:
     {
         m_url = url;
         m_hooks.reset(0);
+        traceReader(this, "start");
         m_thread = Thread::create("Summit media reader"_s, [this] {
             if (!readPackets() && !m_stop) {
                 m_error = true;
@@ -77,6 +111,8 @@ public:
 
     void complete(uint64_t id, std::vector<uint8_t>&& bytes, int64_t length)
     {
+        traceReader(this, "complete %llu (active %llu) %zu bytes of %lld", static_cast<unsigned long long>(id),
+            static_cast<unsigned long long>(m_activeRequest), bytes.size(), static_cast<long long>(length));
         if (m_stop || !id || m_activeRequest != id)
             return;
         {
@@ -120,14 +156,26 @@ public:
             uint64_t last = start + (m_length < 0 ? 256 * 1024 : 1024 * 1024) - 1;
             if (m_length > 0)
                 last = std::min(last, static_cast<uint64_t>(m_length - 1));
+            traceReader(this, "request %llu bytes %llu-%llu", static_cast<unsigned long long>(m_activeRequest),
+                static_cast<unsigned long long>(start), static_cast<unsigned long long>(last));
             lock.unlock();
             m_hooks.request(m_activeRequest, { m_url, SummitDASH::ByteRange { start, last }, nullptr }, 32 * 1024 * 1024);
             lock.lock();
         }
+        unsigned delivered = 0;
         while (!m_stop && !m_packets.empty()) {
             unsigned track = m_packets.front().track;
-            if (!m_hooks.canEnqueue(track))
+            if (!m_hooks.canEnqueue(track)) {
+                if (readerTraceFile() && m_blockedTrack != static_cast<int>(track)) {
+                    size_t ofTrack = std::count_if(m_packets.begin(), m_packets.end(), [track](auto& packet) { return packet.track == track; });
+                    traceReader(this, "track %u is full: %zu packets (%zu its own), %zu bytes wait; the other track %s", track,
+                        m_packets.size(), ofTrack, m_bytes, m_hooks.canEnqueue(!track) ? "takes more" : "is full too");
+                }
+                m_blockedTrack = track;
                 break;
+            }
+            m_blockedTrack = -1;
+            ++delivered;
             auto sample = WTF::move(m_packets.front().sample);
             m_packets.pop_front();
             m_bytes -= sample.data.size();
@@ -135,6 +183,18 @@ public:
             lock.unlock();
             m_hooks.enqueue(track, m_tracks[track], WTF::move(sample), 0);
             lock.lock();
+        }
+        if (delivered && readerTraceFile())
+            traceReader(this, "delivered %u, %zu packets and %zu bytes left%s", delivered, m_packets.size(), m_bytes,
+                m_waiting ? ", reader waits for bytes" : "");
+        if (readerTraceFile()) {
+            auto now = MonotonicTime::now();
+            if (now - m_lastStatus >= 1_s) {
+                m_lastStatus = now;
+                traceReader(this, "status: %zu packets, %zu bytes, request %llu, %s%s%s, front track %d", m_packets.size(), m_bytes,
+                    static_cast<unsigned long long>(m_activeRequest), m_waiting ? "reader waits for bytes" : "reader reads",
+                    m_eof ? ", end of file" : "", m_ended ? ", ended" : "", m_packets.empty() ? -1 : static_cast<int>(m_packets.front().track));
+            }
         }
         bool signal = m_eof && m_packets.empty() && !m_ended;
         if (signal)
@@ -167,6 +227,8 @@ private:
     {
         if (m_scheduled.exchange(true))
             return;
+        if (readerTraceFile())
+            traceReader(this, "schedule");
         callOnMainThread([weak = m_weak] {
             RefPtr reader = weak.get();
             if (!reader || reader->m_stop) return;
@@ -187,6 +249,7 @@ private:
         if (m_position < m_windowStart || m_position - m_windowStart >= static_cast<int64_t>(m_window.size())) {
             m_requestedPosition = m_position;
             m_waiting = true;
+            traceReader(this, "needs bytes at %lld", static_cast<long long>(m_position));
             schedule();
             m_wake.wait(lock, [&] { return m_stop || !m_waiting; });
             if (m_stop || m_networkError)
@@ -285,6 +348,8 @@ private:
     size_t m_bytes { 0 };
     unsigned m_generation { 0 };
     bool m_waiting { false }, m_eof { false };
+    int m_blockedTrack { -1 };
+    MonotonicTime m_lastStatus;
     int64_t m_length { -1 }, m_windowStart { 0 }, m_position { 0 }, m_requestedPosition { 0 };
 };
 bool SummitFileReader::readPackets()
@@ -334,10 +399,13 @@ bool SummitFileReader::readPackets()
     m_hasAudio = audio >= 0;
     m_duration = format->duration > 0 ? format->duration / static_cast<double>(AV_TIME_BASE) : std::numeric_limits<double>::infinity();
     m_metadata = true;
+    traceReader(this, "metadata: %s%s, %.3f s", video >= 0 ? "video" : "", audio >= 0 ? " audio" : "", m_duration.load());
     schedule();
 
     while (!m_stop) {
         std::unique_lock lock(m_mutex);
+        if (readerTraceFile() && !m_stop && !m_seek && !m_eof && (m_bytes >= 8 * 1024 * 1024 || m_packets.size() >= 384))
+            traceReader(this, "reader full: %zu packets, %zu bytes", m_packets.size(), m_bytes);
         m_wake.wait(lock, [&] {
             return m_stop || m_seek || (!m_eof && m_bytes < 8 * 1024 * 1024 && m_packets.size() < 384);
         });

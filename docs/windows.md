@@ -1117,6 +1117,58 @@ reported no compute contexts and 88 MiB of device memory in use by the
 first idle sample. Power fell below 10 W after 6–36 seconds with the
 control and 14–36 seconds with the change.
 
+##### Thread priorities and where playback falls behind (18 December)
+
+WebKit gives its threads a quality-of-service class; on Windows these were
+ignored and every thread ran at normal priority, so a busy program of normal
+priority competed equally with video decoding and the compositor. Threads
+that ask for `UserInteractive` now run at above-normal priority and
+`Realtime` threads at the highest normal priority. FFmpeg's frame threads,
+which WebKit does not create, raise themselves to above normal when they
+first allocate a picture. `SUMMIT_THREAD_QOS=0` turns both off for
+comparisons.
+
+`SUMMIT_MEDIA_TRACE=<file>` makes the file and media-source reader append its
+requests, completions, waits and queue state to a file, with a status line
+each second. `SUMMIT_VIDEO_THREADS=<n>` overrides the number of decoder
+threads.
+
+Both guests ran 0.1.9302.1 with the same uhd test as above (12 seconds of 4K
+H.264 at 60 fps, then 12 seconds of 4K Main 10 HEVC at 30 fps), software
+decoding unless noted, in ABBA order: two runs idle and two with busy threads
+(five on Windows 11, two on Windows 10) per setting. Windows CI and other
+builds were running on the host, at load averages of 14 to 67 on its 56
+threads. Drops are totals over the four runs of 720 and 360 frames each;
+gaps are the largest between video frames in milliseconds.
+
+| Windows 11, software | H.264 drops | HEVC drops | H.264 gaps | HEVC gaps |
+| --- | ---: | ---: | --- | --- |
+| Normal priorities (`SUMMIT_THREAD_QOS=0`) | 243 | 21 | 79–721 | 94–265 |
+| Raised priorities | 51 | 41 | 97–189 | 116–344 |
+
+With the P4, NVDEC dropped 2 and 15 H.264 frames with normal priorities and
+9 with raised ones under load; automatic selection dropped 5 idle and 24
+under load, and no HEVC frames. The first NVDEC playback after the guest
+booted took 6.2 seconds to start, later ones 0.6 to 1.2 seconds. That one
+run ran past the page's time limit.
+
+Windows 10 (four vCPUs) cannot decode this H.264 clip in software in real
+time. Each run dropped 82 to 544 H.264 frames with either setting, and five
+of eight ran past the time limit while the decoder still had seconds of
+video queued. The reader trace shows where it falls behind. Early on the
+reader waited for bytes: each 1 MiB range took 0.2 to 1.1 seconds to arrive
+while the decoder used the guest's CPUs, although the local server sent each
+in a few milliseconds. After that the bytes were there and the decoder could
+not keep up: 68 to 210 packets waited for room in the renderer's queue. The
+four decoder threads each used about 40% of a vCPU. In three further runs,
+eight decoder threads dropped 162 and 114 frames against 408 with four.
+These Windows 10 runs were made during the hour after a boot while Windows
+servicing kept the guest busy (see the #599 measurements below), so they
+are only an indication.
+
+Between five and ten seconds after playback, Summit and its helpers used
+0 to 0.06 seconds of CPU time in all of these runs.
+
 #### First launch after an update or restart
 
 For a restored page or an external link, Summit starts the first web
@@ -1271,11 +1323,68 @@ in-memory NFA is counted and a mapped file was not. No background tab made a
 request in these runs. The host was also running other builds, to different
 degrees, during all three.
 
-So on a new profile the first list compile, which is ours, is the dominant
-delay; it is not yet fixed. Existing profiles use their compiled lists at once
-and compile changed lists 15 seconds after the start. Compiles cut short by
-quitting also leave the compiled list's temporary file in `%TEMP%`: the Windows
-10 test account had 352 of them, 3.9 GB, after three days of tests.
+So on a new profile the first list compile, which is ours, was the dominant
+delay.
+
+##### Prepared lists and held pages (18 December)
+
+Setup now compiles the lists once, after its runtime check, by running
+`Summit.exe --prepare-blocker` at below-normal priority with a three-minute
+limit. The result goes to `content-blocker\Prepared` beside the browser. A new
+profile copies those compiled lists and their keys instead of compiling them;
+the usual check against the profile's own lists follows 15 seconds after the
+start, as for any profile. If Setup could not prepare them, the profile
+compiles them as before.
+
+The browser no longer looks the lists up or compiles them before its first
+window. The content blocker starts once the windows exist. Until its lists are
+in use, a page's navigation waits in the policy decision and then goes ahead
+with them, so no page loads unprotected; after 60 seconds without lists pages
+load anyway. The startup trace's second line records the restored page's web
+and network process starts, the first navigation and when it went ahead.
+
+Compiles now write their temporary file beside the lists in the profile's
+`ContentBlocker\Store` instead of `%TEMP%`, and the next start removes one
+that a quit cut short. Old unfinished compiles in `%TEMP%` (eight letters or
+digits and `.tmp`, at least 4 KiB, older than an hour, whose 64-byte header is
+still the placeholder) are removed 30 seconds after a start, at most 100 files
+checked per start. The Windows 10 test account went from 352 such files to
+none. Quitting eight seconds after a first launch, during the compile, left
+a 22 MB `ContentRuleList….tmp` in the store; the next start removed it.
+
+Windows 11 guest, eight restored tabs, startup test with fresh test profiles
+except where noted. The host was running other builds during all of these.
+Times are from starting the launcher, in milliseconds.
+
+| Windows 11 | Second frame, first launch | Second frame, repeats | Window stage | First page held | Private commit (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| After the update, prepared lists | 10,878 | 2,325–3,756 | 1,106–2,021 | 1,452, then 0 | 169–196 |
+| Again, new profile | 2,367 | 1,730–2,665 | 1,138–1,286 | 0 | 176–189 |
+| Content blocker off | 2,649 | 1,774–3,335 | 1,091–1,369 | 0 | 125–126 |
+| No prepared lists (fallback) | 26,104 | 2,433–2,630 | 1,201–1,332 | 23,951, then 0 | 179–198 |
+| First launch after a reboot | 16,918 | 1,841–2,522 | 1,168–1,690 | 2,901, then 0 | – |
+
+A new profile with prepared lists now starts as fast as one without the
+content blocker. In the previous round its first launch took 9.4 seconds and
+its repeats 2.8 to 8.2 seconds. The window stage no longer depends on the
+blocker. In the first row the first launch also ran the newly installed web
+process and DLLs for the first time. In the fallback the window opened at the
+usual time, but the first page waited 24 seconds for the compile, as designed.
+After the reboot the page waited 2.9 seconds while the profile copied and
+loaded the prepared lists with Defender's cache cold. Most of the remaining
+14 seconds came after the navigation went ahead.
+
+Setup took 181 seconds on Windows 10 and 193 seconds on Windows 11, with both
+guests installing at the same time; preparing the lists took about two
+minutes and one minute of that. Updates install in the background while the
+browser runs, so this does not delay a launch.
+
+Windows 10 measurements in this round are not comparable. Its evaluation
+licence has expired, so Windows shuts down an hour after each boot, and during
+that hour Windows servicing (`TiWorker`), Defender and the search indexer kept
+the guest's disk 190 to 300% busy. The window stage took 5 to 38 seconds with
+the content blocker on and 5 to 31 seconds with it off. The time went to
+starting the web and network processes, not to anything in Summit.
 
 #### Display scaling
 

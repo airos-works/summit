@@ -8,8 +8,38 @@
 #include <cstring>
 #include <string_view>
 #include <thread>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace SummitMedia {
+
+// SUMMIT_THREAD_QOS=0: playback's threads at normal priority, as the engine's
+// (WTF's ThreadingWin.cpp) then are too.
+static bool raisePlaybackThreads()
+{
+    static const bool raise = [] {
+        auto* setting = std::getenv("SUMMIT_THREAD_QOS");
+        return !setting || std::strcmp(setting, "0");
+    }();
+    return raise;
+}
+
+// FFmpeg's frame threads take their pictures' buffers here. Each is raised,
+// once, to the priority of the playback worker waiting for its pictures, so
+// that busy programs of normal priority do not make the decoder fall behind
+// (#600). Hardware frames come from the same default allocator.
+static int bufferForRaisedThread(AVCodecContext* context, AVFrame* frame, int flags)
+{
+    static thread_local bool raised;
+    if (!raised) {
+        raised = true;
+        if (GetThreadPriority(GetCurrentThread()) < THREAD_PRIORITY_ABOVE_NORMAL)
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+    return avcodec_default_get_buffer2(context, frame, flags);
+}
 
 static AVPixelFormat chooseFormat(AVCodecContext* codec, const AVPixelFormat* formats)
 {
@@ -97,7 +127,12 @@ int Decoder::open(const AVCodecParameters& parameters, AVRational timeBase, Vide
         if ((parameters.codec_id == AV_CODEC_ID_H264 || parameters.codec_id == AV_CODEC_ID_HEVC)
             && pixels >= 1920 * 1080)
             workers = std::max(workers, std::min(processors, 4u));
+        // SUMMIT_VIDEO_THREADS: frame threads for software decoding (#600 measurements).
+        if (auto* threads = std::getenv("SUMMIT_VIDEO_THREADS"); threads && std::atoi(threads) > 0)
+            workers = static_cast<unsigned>(std::min(std::atoi(threads), 16));
         m_codec->thread_count = workers;
+        if (workers > 1 && raisePlaybackThreads())
+            m_codec->get_buffer2 = bufferForRaisedThread;
         auto* setting = std::getenv("SUMMIT_VIDEO_DECODER");
         std::string_view mode = setting ? setting : "auto";
         if (hardware && mode != "software"
