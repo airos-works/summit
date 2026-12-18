@@ -1104,9 +1104,64 @@ to 49.12 and 49.51 fps, with 58.2 fps in the ordinary renderer.
 
 The phone passed the 18 stream checks and all 11 playback checks
 above. The WebGL 2 context recovered after each of two GPU service exits.
-Isolation remains opt-in. Software painting still costs time, especially
-on WebGL pages. Check physical camera and microphone use, sustained
-video playback and power consumption before making it the default.
+
+### Measured against the ordinary renderer (#477)
+
+On 18 December 2026 the same POCO C95 Pro ran a release build (main
+4ee5b403 with the CI engine of c6afa8a, sideload-signed) in both modes.
+A measurement-only change, not committed, let that build read
+`summit.env` from its external files folder and show over the lock
+screen. Thermal status stayed 0. Isolated counts as
+"meaningfully slower" when it loses more than 5 % on Speedometer 3.1 or
+on scrolling, or more than 10 % of frames on WebGL or video. By that
+measure it is still slower everywhere that paints a lot:
+
+| Check | Ordinary | Isolated |
+| --- | --- | --- |
+| `scroll.html?frames=300&idleFrames=60`, 2 + 2 runs | 59.95–60.05 fps | 50.59–50.86 fps |
+| Speedometer 3.1, 2 + 2 runs | 3.674, 3.71 | 2.92, 2.885 |
+| WebGL Aquarium, 500 fish | 59.5–60 fps | 15 fps |
+| 1080p30 H.264 file, 30 s | 896 frames, 0 dropped, CPU 59 % | 660 frames, CPU 217 % |
+| Same through Media Source Extensions | 897 frames, CPU 61 % | 746 frames, CPU 196 % |
+| 640 × 480 canvas sent through a loopback call (VP8), 30 s | 20.1, 22.1 frames/s | 18.4, 17.5 frames/s |
+| 10 minutes of browsing (16 sites, scrolling) | CPU 465 s, 23.6 mAh, PSS median 1.80 GB | CPU 597 s, 26.5 mAh, PSS median 1.16 GB |
+
+The mAh figures are Android's own estimate for the app (batterystats
+with the charger reported unplugged), not a meter. Isolated used less
+memory because renderers hold no GPU memory and their processes end
+sooner. In Speedometer most of the loss is canvas: Charts-chartjs took
+656 ms instead of 177 ms and Perf-Dashboard 731 ms instead of 318 ms,
+the other suites about 12 % more. A trace of the isolated Aquarium
+spent about 20 ms a frame in the GPU process (drawing and reading back
+the canvas) and 37 ms on the renderer's main thread painting the page
+with that picture, one after the other. Before this can be the default,
+WebGL and video need to reach the screen without a trip through the
+renderer's software painting, and 2D canvas needs a faster path.
+
+Downloads, file uploads (picked in Android's document picker), a
+WebExtension (content script, background messages, storage) and Tor
+tabs worked in isolated renderers. Printing is not available on
+Android in either mode. Camera and microphone could not be checked:
+the engine has no capture devices on Android in either mode
+(`enumerateDevices()` is empty and `getUserMedia()` never answers).
+
+Two problems of isolated renderers showed up in these checks:
+
+- Without compositing the page scale is the root view's own transform,
+  and repaints land at the unscaled place: on a page shown zoomed out (no
+  viewport tag, or pinch zoom) changed parts stay as they were. To see
+  it, animate a `canvas` or text with `requestAnimationFrame()` on a page
+  without a viewport tag; `tools/bench/pages/rtc-selftest.html` shows it
+  too. `RenderObject::issueRepaint()` substitutes the view for a missing
+  repaint container without applying the view's transform, and a full
+  layout's paint offset cache leaves the transform out as well.
+- Every scroll repaints the whole view in software (the GLib
+  `DrawingArea::scroll()` asks for a full repaint): in the scroll test
+  the renderer's main thread was busy for 12 of 15 seconds, which is the
+  50 fps above. WebCore says what moved, so the last frame's pixels can
+  move and only the uncovered strip be painted.
+
+Isolation stays opt-in, in debug builds only.
 
 ## Automated tests (WebDriver)
 
