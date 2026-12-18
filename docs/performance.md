@@ -277,6 +277,122 @@ scheduler's worker multi handles. The same wait between those workers is
 older than this change: the A build showed it as about 1.1 s more for the
 page's last image in 4 of 10 DNS over HTTPS loads.
 
+## 19 December 2026 — What the release reaches, and what stays (#620)
+
+Two more levers on the free memory the section below found in the network
+process's mimalloc pages: giving curl's and OpenSSL's allocations a heap of
+their own, so that pages empty when connections close, and making the
+release reach every thread's pages. air/OS VM, the same 14 sites, 12
+closed, then all; resident MiB, network process / browser, "released"
+after the `release-free-memory` action; one run each. The runs of this round were in a new boot of the VM, in
+which both processes started with 1.2 MiB more "other mapped memory"
+than in the rows before.
+
+| build | start, released | 14 open | 3 min, released | all closed, released |
+| --- | --- | --- | --- | --- |
+| 19 December, section below (landed) | 18.0 / 39.5 | 88.4 / 83.0 | 50.9 / 54.5 | 44.2 / 48.1 |
+| curl and OpenSSL on a heap of their own (not landed) | 20.4 / 40.7 | 106.2 / 77.1 | 55.0 / 55.1 | 46.9 / 50.1 |
+| the release reaches every thread's pages (landed) | 19.3 / 40.7 | 86.3 / 83.8 | 49.7 / 53.4 | 42.1 / 46.7 | |
+
+**A heap of their own: dropped.** mimalloc 3 has first-class heaps
+(`mi_heap_new`; bmalloc's own isolated heaps are libpas, which this port
+does not use), so curl's and OpenSSL's allocation callbacks went to a
+second heap and everything else stayed on the main one. It made things
+worse at every point: the network process was 1-18 MiB larger, the second
+heap held 14.6 MiB of pages for 4.3 MiB in use with every tab closed, and
+mimalloc's pages over both heaps grew from 22 to 27 MiB. Each thread keeps
+partly used pages for each block size in each heap, so a second heap
+doubles them, and what curl and OpenSSL keep after the connections close
+is spread over the same pages as what they freed: each curl worker's
+parsed CA store (libcurl caches one per multi handle; 0.6-1.0 MiB in use
+on each of the four workers with every tab closed), the TLS session
+cache, the DNS cache. A per-connection arena would need allocations to
+say which connection they belong to; neither library's callbacks do. The
+"landed" row is the same build with the second heap switched off; the
+landed code no longer has it.
+
+**Every thread.** A new report (engine report, topic `network`,
+`mimalloc.byThread`) gives what each thread's pages hold, in use and free
+in blocks of 8 KiB and more, with the thread's name once a release has
+reached it (`SUMMIT_MALLOC_RELEASE_LOG=1` also prints each thread's
+release). With every tab closed and released:
+
+| thread | pages hold | in use | free in blocks of 8 KiB+ |
+| --- | --- | --- | --- |
+| main (`NetworkProcess`) | 6.2 | 0.9 | 3.0 |
+| `persistent` (a work queue) | 3.2 | 0.3 | 2.3 |
+| four curl workers | 2.3-3.1 each, 10.6 | 0.6-0.8 each, 2.8 | 0.4 |
+| threads that have ended | 1.1 | 1.1 | 0 |
+| eight other queues | 1.0 | 0.6 | 0 |
+| threads no release reached | 0.1 | 0 | 0 |
+
+So the release already reached every live thread that holds pages (the
+threads it has not reached hold 0.09 MiB). What it missed were the pages
+of threads that had ended (mimalloc's "abandoned" pages: 4.5 MiB 3 minutes
+after the closes, from curl's and the engine's short-lived threads), which
+mimalloc hands to another thread only when that thread allocates blocks
+of the same size. The release now takes them over on the main thread
+first (`_mi_summit_reclaim_abandoned`, arena.c) and the main thread runs
+the whole release (`WTF::releaseFastMallocFreeMemory`), so their empty
+pages go back and their large free blocks are discarded too. The pages of
+ended threads that remain (1.1 MiB) are full: every block in use.
+
+What the release gives back of the free memory in blocks of 8 KiB and
+more, mimalloc's area against its pages (from the start's difference):
+"about a third" in the section below (1.4 of 5.7 MiB with every tab
+closed, 1.7 at 3 min) became 3.5 of 5.7 MiB with every tab closed (61 %) and 3.0 of 7.6 at 3 min (40 %). The rest is the first OS page of
+each free block, which holds the free list's link, and blocks of 8-16 KiB,
+which have at most one page to give.
+
+**What stays.** With every tab closed and released the network process
+holds 22.8 MiB more than at its start:
+
+- mimalloc: 22.2 MiB of pages for 5.7 MiB in use. The free memory is
+  in blocks under 8 KiB (10.3 MiB, by block size 16 B-4 KiB: 0.3, 1.0, 1.3, 1.4, 1.3, 0.9, 1.1, 1.6 and 1.4 MiB),
+  which share pages with blocks still in use: 194 pages are under 10 %
+  used (10.2 MiB for 0.4 in use). Such memory cannot leave a page while a
+  block of it lives, and the blocks cannot leave their free lists (the
+  section below).
+- In use: the CA store (each of the four curl workers keeps its own
+  parsed copy, 0.6-1.0 MiB each), OpenSSL's and curl's state, the
+  Certificate Transparency log list, the cloaked-tracker hashes, the
+  network process's own tables.
+- libroot's malloc: 8.8 MiB against 2.2 at the start, for about 1.9 in
+  use (sampled), the rest in its page caches (nghttp2, the content
+  decoders and the system kits allocate there). libroot has no call that
+  empties them.
+- Code and other mappings: about 1 MiB (libraries' pages touched by the
+  pages that were open).
+
+The browser ends 6.0 MiB above its start, nearly all of it libroot's
+page caches (19.4-22 MiB against 15.8, for 8.4-8.8 in use; section
+below).
+
+**Revisits.** The same six sites, each opened, closed and opened again 150 s
+later, this build against the section below's (landed) in the order new,
+old, old, new: sums of the second loads' medians 10354 and 10180 ms new
+against 12339 and 16177 old (time to the response 1407 and 1721 against
+1589 and 1734). Not slower.
+
+**libroot.** A proposal for air/OS, not done here (#620): measured with
+the executable defining `malloc` (section below), mimalloc for every
+allocation gave the network process nothing (45.0 against 45.5 MiB with
+every tab closed) and cost the browser 10 MiB from the start, as
+mimalloc keeps pages per thread; building libroot with mimalloc
+(`HAIKU_LIBROOT_MALLOC = mimalloc`) would do the same. A smaller change
+would pay more: a libroot call that empties OpenBSD malloc's page caches
+(per pool a cache of up to 8192 pages, and the pages allocator's), which
+the engine's release could call. From the free memory libroot holds,
+up to about 7 MiB in the network process (9 resident for 1.9 in use)
+and 10-13 MiB in the browser (19-22 for 8.4-8.8).
+
+**Linux.** The `latest-linux` build of 266620c (with 987a078f), the same
+14 sites in a container: every site closed dropped its SoupSession a
+minute after its tab ("no page at it") and forgot its TLS sessions
+(`SUMMIT_TLS_SESSIONS_LOG=1`: 11 sites, 1-7 sessions each), no crash;
+the network process's anonymous memory was 14.8 MiB at the start, 59.4
+with 14 open and 47.0 one and three minutes after closing 12.
+
 ## 19 December 2026 — Free memory the allocators keep after the tabs close (#620)
 
 The section below left the network process 27 MiB above its start with
@@ -380,8 +496,9 @@ neither allocator can give it back while a block of the same page lives.
 
 **Not done.** Separating the network process's long-lived small objects
 (TLS sessions, DNS answers, the caches) from its per-connection ones, so
-pages empty when connections close; giving the release to the threads it
-does not reach yet; libroot's page caches (air/OS can build libroot with
+pages empty when connections close (tried, section above); giving the
+release to the threads it does not reach yet (done, section above);
+libroot's page caches (air/OS can build libroot with
 mimalloc, `HAIKU_LIBROOT_MALLOC`). The Linux change of 987a078f has not
 been on a `latest-linux` build yet.
 
