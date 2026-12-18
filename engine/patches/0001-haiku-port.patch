@@ -62020,7 +62020,7 @@ index 06b199654b906c399313f5f2b11f0a14748d3ee8..0cb54077bd7958fdf90e8cc0862a3692
      auto* context = GLContextWrapper::currentContext();
      if (!context)
 diff --git a/Source/WebCore/platform/graphics/egl/GLFenceEGL.cpp b/Source/WebCore/platform/graphics/egl/GLFenceEGL.cpp
-index 50c9a318c24841914dac15429a14360d27a2e6c8..c4d7eecb171790674e7d26805d0f189474c2b3d2 100644
+index 50c9a318c24841914dac15429a14360d27a2e6c8..22ee50ffd81db0a005b8f66ac40df384ca62727f 100644
 --- a/Source/WebCore/platform/graphics/egl/GLFenceEGL.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GLFenceEGL.cpp
 @@ -19,6 +19,9 @@
@@ -62068,7 +62068,7 @@ index 50c9a318c24841914dac15429a14360d27a2e6c8..c4d7eecb171790674e7d26805d0f1894
          return;
  
      if (display->checkVersion(1, 5))
-@@ -114,8 +128,12 @@ void GLFenceEGL::clientWait()
+@@ -114,10 +128,30 @@ void GLFenceEGL::clientWait()
  
  void GLFenceEGL::serverWait()
  {
@@ -62081,8 +62081,26 @@ index 50c9a318c24841914dac15429a14360d27a2e6c8..c4d7eecb171790674e7d26805d0f1894
 +    if (!display || display->eglDisplay() == EGL_NO_DISPLAY)
          return;
  
++#if USE(SUMMIT)
++    // A context waits on a fence once: whatever it queues later runs after that wait. NVIDIA's
++    // driver (580.x) duplicates the sync's native fence descriptor in every eglWaitSync() and
++    // closes one when the sync is destroyed, so each further wait on one sync from one context
++    // leaked a descriptor (waits from other contexts do not). A GPU-painted page waits on an
++    // image atlas's upload fence once per tile that draws from it; at the descriptor limit
++    // (1024) the next wait never ended, and the context's GPU work with it (#687).
++    {
++        Locker locker { m_serverWaitLock };
++        auto* context = eglGetCurrentContext();
++        if (m_serverWaitContexts.contains(context))
++            return;
++        m_serverWaitContexts.append(context);
++    }
++#endif
++
      // Fences are nearly always signaled by the time they are waited on, so skip the server wait in
-@@ -143,11 +161,15 @@ void GLFenceEGL::serverWait()
+     // that case. Besides saving work, this avoids an NVIDIA driver leak (580.178.04): the native
+     // fence fd it duplicates in eglWaitSync() is never closed when another wait is queued on the
+@@ -143,11 +177,15 @@ void GLFenceEGL::serverWait()
  #if OS(UNIX)
  UnixFileDescriptor GLFenceEGL::exportFD()
  {
@@ -62100,10 +62118,19 @@ index 50c9a318c24841914dac15429a14360d27a2e6c8..c4d7eecb171790674e7d26805d0f1894
  
      return UnixFileDescriptor { eglDupNativeFenceFDANDROID(display->eglDisplay(), m_sync), UnixFileDescriptor::Adopt };
 diff --git a/Source/WebCore/platform/graphics/egl/GLFenceEGL.h b/Source/WebCore/platform/graphics/egl/GLFenceEGL.h
-index dbfea2c993511821034ff52b6c4a9a804e60d7a1..5c177bd09042004b8d9d69394ef6f10864d431bc 100644
+index dbfea2c993511821034ff52b6c4a9a804e60d7a1..7550a8b3bc5f7d71e6c5d85a4536bba3072733df 100644
 --- a/Source/WebCore/platform/graphics/egl/GLFenceEGL.h
 +++ b/Source/WebCore/platform/graphics/egl/GLFenceEGL.h
-@@ -28,6 +28,10 @@ typedef void* EGLSync;
+@@ -23,11 +23,19 @@
+ 
+ #include "GLFence.h"
+ #include <wtf/ThreadSafeWeakPtr.h>
++#if USE(SUMMIT)
++#include <wtf/Lock.h>
++#include <wtf/Vector.h>
++#endif
+ 
+ typedef void* EGLSync;
  
  namespace WebCore {
  
@@ -62114,12 +62141,15 @@ index dbfea2c993511821034ff52b6c4a9a804e60d7a1..5c177bd09042004b8d9d69394ef6f108
  class GLFenceEGL final : public GLFence {
  public:
      static std::unique_ptr<GLFence> create(const GLDisplay&);
-@@ -46,6 +50,9 @@ private:
+@@ -46,6 +54,12 @@ private:
  #endif
  
      ThreadSafeWeakPtr<GLDisplay> m_display;
 +#if USE(SUMMIT)
 +    RefPtr<GLContextState> m_contextState;
++    // The EGL contexts that have queued a server wait on this fence.
++    Lock m_serverWaitLock;
++    Vector<void*, 2> m_serverWaitContexts WTF_GUARDED_BY_LOCK(m_serverWaitLock);
 +#endif
      EGLSync m_sync { nullptr };
  #if OS(UNIX)
