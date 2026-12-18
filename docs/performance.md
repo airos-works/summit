@@ -1,5 +1,55 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 18 December 2026 — Covered windows stop drawing on air/OS (#619)
+
+**Measured first** (VM, hrev 3631 with llvmpipe, Summit CI 20261217.0529;
+`tools/bench/wakeups/wakecount`, 30 s per state after 10 s, the states in
+the order shown, shown, covered, minimised, minimised, covered, shown): one
+window with a page that animates (a CSS animation and a canvas redrawn on
+every animation frame), shown, covered entirely by a Terminal window, and
+minimised. CPU (% of a core) and wake-ups per second of Summit, its web
+process and app_server:
+
+| State | Before: CI 0529 (% of a core, wake-ups/s) | After (% of a core, wake-ups/s) |
+| --- | --- | --- |
+| Shown | 169.4 %, 5105; 102.3 %, 3123 | 241.7 %, 4961; 167.2 %, 5087; 177.4 %, 5276 |
+| Covered | 28.6 %, 727; 25.1 %, 752 | 8.9 %, 156; 0.8 %, 47; 0.6 %, 37; 0.2 %, 15 |
+| Minimised | 0.7 %, 40; 0.2 %, 19 | 1.2 %, 38; 1.3 %, 17 |
+
+(The VM had 12 GB for the runs before and 8 GB for those after; shown
+varies with llvmpipe from run to run. The after column has one more
+covered, covered, shown set; its first covered run came right after the
+window had been shown.)
+
+A covered window cost far more than a minimised one. Its page still ran at
+about 10 frames a second (`frame_stats`), so that the view's frames, which
+app_server never asked it to draw, were acknowledged by a timeout.
+
+**What changed.** `BrowserWindow::DirectConnected` (app_server's direct
+connection, which every browser window has and which it updates whenever
+the window's visible region changes) notes an empty clip list: other
+windows cover this one entirely. After a second (windows dragged across it
+only pass) the window tells its pages' views `BWebKitView::SetOccluded`,
+which the engine treats as a minimised window: not shown, so animation
+frames, timers' pace and painting stop and the page's
+`document.visibilityState` is `hidden`. The view keeps its last frame (ten
+minutes, as for a hidden tab), so uncovering any part of the window shows
+that frame at once, and the page draws again at once. Not while a page of
+the window captures (a call's own video; a shared screen may show the
+window), plays in Picture in Picture, or MCP tools worked on the window in
+the last minute; a page WebDriver drives is never treated as covered.
+Sound goes on. A window that app_server leaves disconnected (a screen scaled
+in software, a front buffer split over GPUs) gets no clip lists and draws as
+before; `SUMMIT_COVERED_DRAWING=1` turns it off, `SUMMIT_COVERAGE_TRACE=1`
+prints a `[coverage]` line each time. Linux and Windows: not changed here
+(see #619).
+
+**After** (the same VM and page, this change): a covered window now costs
+what a minimised one does, a thirtieth of what it did. With the Terminal
+window 100 pixels short of covering it, the page ran at 51 frames a second
+(`frame_stats`, the strip still showing), and uncovered it was back at 61
+frames a second with its content on screen.
+
 ## 18 December 2026 — DNS prefetch into the cache the page's requests read (#622)
 
 **What was wrong.** `<link rel=dns-prefetch>` looked a name up for port

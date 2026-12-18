@@ -595,6 +595,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto text = j.find("zoomTextOnly"); text != j.end() && text->is_boolean()) profile.zoomTextOnly = text->get<bool>();
         for (auto [name, field] : { std::pair { "caretBrowsing", &profile.caretBrowsing }, std::pair { "reduceMotion", &profile.reduceMotion },
                 std::pair { "increaseContrast", &profile.increaseContrast }, std::pair { "unloadWhenMemoryIsLow", &profile.unloadWhenMemoryIsLow },
+                std::pair { "freezeHiddenTabs", &profile.freezeHiddenTabs },
                 std::pair { "overrideColors", &profile.overrideColors },
                 std::pair { "recordDownloadOrigin", &profile.recordDownloadOrigin },
                 std::pair { "shiftContextMenu", &profile.shiftContextMenu },
@@ -1646,7 +1647,7 @@ std::string Profile::Serialize() const
             {"energySaver", {{"mode", energySaver}, {"unloadAfterMinutes", unloadUnusedMinutes}, {"keepAwake", keepAwakeSites}, {"busyTabWarnings", busyTabWarnings}}},
             {"translation", TranslationToJSON(translation)}, {"sinceLastVisit", SinceLastVisitToJSON(sinceLastVisit)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
-            {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"shiftContextMenu", shiftContextMenu}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
+            {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"freezeHiddenTabs", freezeHiddenTabs}, {"recordDownloadOrigin", recordDownloadOrigin}, {"shiftContextMenu", shiftContextMenu}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"recentTabOrder", recentTabOrder},
             {"tabPreferences", {{"pinnedClose", tabPreferences.pinnedClose}, {"unreadBadges", tabPreferences.unreadBadges},
                 {"unreadBadgesOff", tabPreferences.unreadBadgesOff}, {"closeUnusedHours", tabPreferences.closeUnusedHours},

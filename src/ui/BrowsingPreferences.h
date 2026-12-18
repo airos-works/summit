@@ -16,7 +16,7 @@ class BTextControl;
 
 namespace summit {
 // Preferences › Browsing › Accessibility (#118; the first three are also in
-// the View menu) and Memory (#116).
+// the View menu) and Memory (#116, #617).
 struct BrowsingAids {
     bool caretBrowsing = false, reduceMotion = false, increaseContrast = false;
     int minimumFontSize = 0;
@@ -29,6 +29,7 @@ struct BrowsingAids {
     int unloadUnusedMinutes = 30;
     std::vector<std::string> keepAwakeSites;
     bool busyTabWarnings = true;
+    bool freezeHiddenTabs = true;
 };
 
 // Preferences › Browsing (#66, #67, #70): media that play by themselves,
@@ -71,6 +72,7 @@ private:
     BMenuField* fUnloadUnused;
     BTextControl* fKeepAwake;
     BCheckBox* fBusyTabs;
+    BCheckBox* fFreeze;
     BCheckBox* fDownloadOrigin = nullptr;
     std::vector<std::string> fAppIDs;
     // The list's passkey rows (PasskeyStore): row, site and credential.

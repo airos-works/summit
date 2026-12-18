@@ -13,6 +13,7 @@
 #pragma once
 
 #include "core/TabSelection.h"
+#include "core/TabFreezing.h"
 #include "core/CloudSync.h"
 #include "core/Suggest.h"
 #include "core/Address.h"
@@ -265,6 +266,8 @@ private:
     int64_t fEditedFormUntil = 0;
     bool fUnresponsive = false, fWaitedForPage = false;
     uint64_t fSelectionOrder = 0;
+    // Freezing while hidden (#617).
+    summit::TabFreezer fFreezer;
     std::string fPinTarget;
     std::string fPinTitle;
     int64_t fLastUsed = 0;
@@ -1221,6 +1224,11 @@ public:
     void setZoom(Tab&, double zoom);
     void zoom(Tab&, int direction); // +1 in, -1 out, 0 back to 100 %
     void setMuted(Tab&, bool muted);
+    // Freezing tabs hidden for a while (#617, core TabFreezing.h): asks the
+    // engine to freeze or wake tabs whose time came and sets a timer for the
+    // next. Runs with every budget check, the engine's answers, the timer and
+    // the preference (profile().freezeHiddenTabs).
+    void updateFreezing();
     // A link of a scheme another application opens (mailto:, tel:, magnet:,
     // zoommtg:...): opened in the desktop's application for it, after asking,
     // unless the site was always allowed (#437). userGesture: a click, not a
@@ -1528,6 +1536,7 @@ private:
     void removeTab(Window&, Tab&);
     void scheduleBudgetCheck(int64_t deadline = 0);
     void enforceBudget();
+    bool freezeExempt(const Tab&) const;
     void showLoadError(Tab&, const char* uri, GError*);
     // Safe Browsing (#483): whether a navigation of the tab's page (its main
     // frame or a frame) to url is stopped as dangerous; a page's shows the
@@ -1740,6 +1749,9 @@ private:
     size_t fMaxLivePages = 8;
     guint fBudgetSource = 0;
     int64_t fBudgetDeadline = 0;
+    guint fFreezeSource = 0;
+    int64_t fFreezeDue = 0;
+    summit::FreezeTimings fFreezeTimings = summit::FreezeTimings::FromEnvironment();
     std::string fInspectorAddress;
     uint64_t fNextWindowId = 1000;
     Window* fFocused = nullptr;

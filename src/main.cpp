@@ -1425,6 +1425,7 @@ public:
             std::vector<std::pair<const char*, bool summit::Profile::*>> flags {
                 { "caret_browsing", &summit::Profile::caretBrowsing }, { "reduce_motion", &summit::Profile::reduceMotion },
                 { "increase_contrast", &summit::Profile::increaseContrast }, { "unload_when_memory_is_low", &summit::Profile::unloadWhenMemoryIsLow },
+                { "freeze_hidden_tabs", &summit::Profile::freezeHiddenTabs },
                 { "override_colors", &summit::Profile::overrideColors },
                 { "record_download_origin", &summit::Profile::recordDownloadOrigin },
                 // Shift+right-click shows Summit's menu (#638).
@@ -1601,6 +1602,9 @@ public:
                 }
                 return changed ? summit::SharedProfile::kSettingsChanged : 0;
             });
+            // Frozen tabs wake at once when freezing is turned off (#617).
+            if (message->HasBool("freeze_hidden_tabs"))
+                for (const auto& record : fWindows) record.messenger.SendMessage(summit::kCheckFreezing);
 #if SUMMIT_MODERN_WEBKIT
             UpdateEnergySaver();
             if (hasAutoplay) {
@@ -4923,7 +4927,7 @@ private:
         state.aids = fShared->Read([](const summit::Profile& profile) {
             return summit::BrowsingAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast,
                 profile.minimumFontSize, profile.unloadWhenMemoryIsLow, profile.overrideColors, profile.recordDownloadOrigin,
-                profile.shiftContextMenu, profile.energySaver, profile.unloadUnusedMinutes, profile.keepAwakeSites, profile.busyTabWarnings };
+                profile.shiftContextMenu, profile.energySaver, profile.unloadUnusedMinutes, profile.keepAwakeSites, profile.busyTabWarnings, profile.freezeHiddenTabs };
         });
         state.dictionaries = summit::SpellingDictionaries(SpellingDirectories());
         fShared->Read([&](const summit::Profile& profile) {
@@ -5025,6 +5029,7 @@ private:
             state.AddBool("increase_contrast", profile.increaseContrast);
             state.AddInt32("minimum_font_size", profile.minimumFontSize);
             state.AddBool("unload_when_memory_is_low", profile.unloadWhenMemoryIsLow);
+            state.AddBool("freeze_hidden_tabs", profile.freezeHiddenTabs);
             state.AddBool("override_colors", profile.overrideColors);
             state.AddBool("record_download_origin", profile.recordDownloadOrigin);
             state.AddBool("shift_context_menu", profile.shiftContextMenu);

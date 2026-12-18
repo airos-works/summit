@@ -358,6 +358,9 @@ struct Profile {
     int unloadUnusedMinutes = 30;
     std::vector<std::string> keepAwakeSites;
     bool busyTabWarnings = true;
+    // Preferences › Browsing: freeze tabs hidden for a while (#617,
+    // TabFreezing.h).
+    bool freezeHiddenTabs = true;
     // Downloads carry where they came from (#436): the SUMMIT:origin and
     // SUMMIT:referrer attributes, never in private windows.
     bool recordDownloadOrigin = true;

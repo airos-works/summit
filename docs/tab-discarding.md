@@ -110,6 +110,140 @@ not sent, is downloading, or its site is on the keep-awake list. **From the
 busy-tab notice and the Task Manager** (#640,
 [task-manager.md](task-manager.md)).
 
+## Freezing tabs left in the background (#617)
+
+A tab in the background for five minutes is frozen: its page's tasks,
+timers, animation frames and dedicated workers stop, as in the back/forward
+cache, and its silent media (a muted video playing by itself) pauses. Its
+process, memory and connections stay, so selecting it shows it at once and
+it goes on where it stopped. The page gets the Page Lifecycle `freeze`
+event (on `document`) before it stops and `resume` when it goes on.
+
+- **Waking now and then:** a frozen tab wakes for 10 s every five minutes
+  (the timers that fell due run, so mail and chat pages update their titles
+  and badges) and freezes again. An extension's message to the tab
+  (`tabs.sendMessage`) or a script the browser or an extension runs in it
+  wakes it for 30 s. Selecting it (or showing it in Split View) wakes it
+  before it is drawn; a navigation wakes it too.
+- **Never frozen** (the browser's rules, `BrowserWindow::FreezeExempt` on
+  air/OS): tabs on screen (selected, in a shown Split View, previewed), tabs
+  playing sound, capturing the camera, microphone or screen or keeping the
+  screen on, Summit's own and extension pages, tabs with Developer Tools, a
+  waiting dialog, Reader view, Picture in Picture or full screen, and pages
+  of sites allowed to send notifications. Linux's `Browser::freezeExempt`
+  checks what its front ends know: sound, capture, Summit's own and
+  extension pages, Reader view, Split View, Picture in Picture and the
+  notification permission (Developer Tools are the engine's check).
+- **Refused by the engine** (it answers why and the browser asks again a
+  minute later): pages that load (the document or any request, `fetch()`
+  and uploads included), hold a WebSocket, WebTransport, WebRTC or
+  EventSource connection, have an XMLHttpRequest under way, hold or wait for
+  a Web Lock, have an IndexedDB transaction open, are inspected (Web
+  Inspector, MCP page tools) or driven by WebDriver.
+
+Preferences › Browsing › Memory has the switch ("Freeze tabs left in the
+background for 5 minutes", on by default; the profile's `freezeHiddenTabs`),
+as do the GNOME and KDE Preferences › Browsing. `SUMMIT_FREEZE_AFTER_S`
+(300; 0 turns freezing off), `SUMMIT_FREEZE_WAKE_EVERY_S` (300; 0: no wakes)
+and `SUMMIT_FREEZE_WAKE_FOR_S` (10) change the times; `SUMMIT_FREEZE_TRACE=1`
+prints a `[freeze]` line (air/OS) or message (Linux) for each answer, with
+the reason a page stayed awake.
+
+### How
+
+`core/TabFreezing.h` (`TabFreezer`, one per tab) decides when to ask; the
+window (air/OS) or `Browser::updateFreezing` (Linux) sets one timer for the
+next tab whose time comes, never a periodic one. The engine's
+`BWebKitView::SetFrozen` (answered with `B_WEBKIT_FREEZE_CHANGED`) and, for
+WPE, `webkit_summit_web_view_set_frozen` send `WebPage::SetSummitFrozen` to
+the web process, where `WebCore/page/SummitPageFreezing.cpp` checks the
+blockers and freezes the page with `Page::suspendActiveDOMObjectsAndAnimations`
+(each document's event loop task group: DOM timers, animation frames, the
+script runner; dedicated workers, which upstream suspends only for the
+back/forward cache); media elements pause their players
+(`HTMLMediaElement::suspend`; the page still sees them play, and they go on
+when it resumes).
+When a frozen page runs again, for a wake or for good, the timers that fell
+due while it was frozen run at once (`dom/EventLoop.cpp` asks
+`summitResumingFrozenPage`), not after the time they had left when it froze,
+and the alignment of a hidden page's timers, which grows to minutes the
+longer it stays hidden, starts again from a second: a ten-second wake runs
+what is due.
+`WebPage::suspend()` (the back/forward cache's `suspendPage`) was not used:
+it detaches the frames and closes connections and locks, and the page would
+have to be rebuilt to be shown. WebSockets, WebTransport, WebRTC, EventSource,
+XMLHttpRequest, IndexedDB transactions and Web Lock managers note themselves
+in a registry while they exist (main thread, documents only), so the check
+is a lookup of the page's live ones (`ActiveDOMObject::hasPendingActivity`).
+
+Air/OS's web processes count their main thread's wakeups (`RunLoopHaiku`:
+each run loop and timer message), reported with the process's CPU time as
+`mainThreadWakeups` and `cpuMs` by the MCP `engine_report` (process part).
+
+Android and Windows: not wired. Android keeps only 2-8 pages loaded and
+discards the rest (android.md › Tabs and memory); the Windows front end does
+not call the engine's freezing yet.
+
+### Measured (air/OS VM)
+
+`tools/bench/wakeups/wakecount` counted 600 s of CPU time and wake-ups
+(threads switched in after blocking) of every Summit process, with the
+sites open in background tabs and `about:blank` selected, after 120 s of
+rest. These are VM numbers (QEMU, llvmpipe): compare the columns,
+not with hardware.
+
+**Before** (Summit CI 20261217.0529, 20 sites, 12 GB VM): the web
+processes used 539.5 s of CPU in one run (90 % of a core; one news front
+page decoding a muted 1080p video took 501 s of it) and 70.1 s in another
+(11.7 % of a core, 1185 wake-ups a second) where that video did not play.
+
+**With freezing** (this change, 15 of the sites, 8 GB VM: the 20 ran it out
+of memory; freezing after 60 s for the test, runs in the order on, off,
+off, on, 16 tabs and 17 web processes in each):
+
+| 600 s, 15 background tabs | Freezing off | Freezing on |
+| --- | --- | --- |
+| Web processes, % of a core | 97.6, 98.7 | 12.1, 14.0 |
+| Web processes, wake-ups/s | 1502, 1485 | 1118, 1315 |
+| The same without the page with paused MSE videos | 311, 284 | 184, 197 |
+| Summit, % of a core | 4.8, 4.8 | 4.6, 4.5 |
+| All Summit processes, % of a core | 103.6, 104.6 | 17.7, 19.7 |
+
+The muted news video stopped decoding once frozen: its player had decoded
+2387 and 2386 frames by the end of the runs with freezing, 22950 and 22996
+without (the page still saw it playing); with freezing off it alone took
+about 520 s of the 590 s. Most remaining wake-ups are one news page's
+seven paused MSE players, whose threads poll 150 times a second each while
+paused, frozen or not (#684); a sports page holding a WebSocket stayed
+awake by the rules.
+
+**Switching back** (first frame after the tab is shown, ms, four switches
+per tab after 70 s in the background, freezing on: frozen tabs):
+
+| Tab | Freezing off | Freezing on |
+| --- | --- | --- |
+| News site | 319, 162, 145, 227 / 295, 219, 184, 195 | 258, 197, 177, 209 / 239, 141, 251, 179 |
+| Documentation site | 300, 235, 148, 233 / 329, 206, 181, 142 | 242, 135, 166, 213 / 266, 197, 178, 154 |
+| Newspaper front page | 1229, 190, 312, 694 / 2181, 500, 306, 704 | 1997, 225, 138, 439 / 2252, 310, 155, 506 |
+
+(The first switch to the newspaper page is slow either way.) Frozen tabs come
+back no slower.
+
+**Pages that must keep working** (`SUMMIT_FREEZE_AFTER_S=30`,
+`SUMMIT_FREEZE_WAKE_EVERY_S=60`, `SUMMIT_FREEZE_WAKE_FOR_S=5`, 200 s in the
+background): a chat page on a WebSocket kept counting (never frozen: "awake:
+websocket"); a playing music page went on playing (never asked); a 120 MB
+XMLHttpRequest upload finished (refused while it ran, "awake: loading",
+frozen once done); a page polling with `setInterval` (as mail pages do) froze four
+times and woke three, its timer running 2-3 ticks in each 5 s wake, with
+`freeze` and `resume` events; a page busy with a timer and a worker stopped
+between wakes.
+
+**Linux** (container, CI 0529 `summit-gnome` under headless cage, 20 sites,
+600 s): the web processes used about 14.3 s of CPU (2.4 % of a core) and
+26.5 wake-ups a second before. After: not measured; the WPE engine with
+this change is built by CI after it lands.
+
 ## Fixture
 
 `tests/fixtures/extensions/tab-discard/`: install it, read memory during the

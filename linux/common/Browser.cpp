@@ -57,6 +57,9 @@
 // The engine's hardened mode (#456, Platform/summit/SummitFingerprintingWPE.cpp).
 extern "C" void webkit_summit_inspector_set_window_handler(void (*)(WPEView*, guint event, gpointer), gpointer);
 extern "C" void webkit_summit_web_view_show_inspector(WebKitWebView*);
+// Freezing a hidden tab's page (#617, UIProcess/API/wpe/SummitFreezingWPE.cpp).
+extern "C" void webkit_summit_web_view_set_frozen(WebKitWebView*, gboolean frozen,
+    void (*answer)(WebKitWebView*, gboolean frozen, const char* blocker, gpointer), gpointer userData);
 extern "C" void webkit_summit_hardened_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // A session's network settings, its secure DNS (#484, NetworkProcess/soup/SummitSecureDNSSoup.cpp).
 extern "C" void webkit_summit_network_session_set_network_settings(WebKitNetworkSession*, const char* settingsJSON);
@@ -3957,6 +3960,7 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         }
     }
     tab.fView = view;
+    tab.fFreezer.Reset();
     tab.fPageCreated = NowMs();
     scheduleBudgetCheck();
     tab.fCrashed = false;
@@ -4269,8 +4273,82 @@ void Browser::scheduleBudgetCheck(int64_t deadline)
     }, this, nullptr);
 }
 
+// Tabs that stay awake however long they are hidden (#617), as air/OS's
+// BrowserWindow::FreezeExempt: what the user would miss (sound, capture,
+// notifications), works with (Split View, Picture in Picture, Reader view)
+// and pages that are not ordinary web pages. The engine refuses more by
+// itself (connections, loads, locks, Web Inspector, WebDriver).
+bool Browser::freezeExempt(const Tab& tab) const
+{
+    if (!tab.fView || tab.fCrashed || tab.fPlayingAudio || tab.capturing() || tab.fExtensionPage || tab.fReaderActive)
+        return true;
+    if (tab.fUrl.empty() || tab.fUrl.starts_with("summit:") || summit::IsExtensionPageURL(tab.fUrl))
+        return true;
+    if (tab.window().tilingOf(tab) || (fPictureInPicture && fPictureInPicture->showing(tab)))
+        return true;
+    const std::string origin = summit::ProtocolOrigin(tab.fUrl);
+    const auto permission = fProfile.sitePermissions.find("notifications");
+    if (origin.empty() || permission == fProfile.sitePermissions.end())
+        return false;
+    const auto found = permission->second.find(origin);
+    return found != permission->second.end() && found->second;
+}
+
+void Browser::updateFreezing()
+{
+    if (fQuitting)
+        return;
+    const int64_t now = NowMs();
+    int64_t next = 0;
+    for (auto& window : fWindows) {
+        for (auto& tab : window->tabs()) {
+            // No page (not loaded, discarded) or none running: nothing frozen.
+            if (!tab->fView || tab->fCrashed) {
+                tab->fFreezer.Reset();
+                continue;
+            }
+            const summit::TabFreezer::Facts facts { fProfile.freezeHiddenTabs, window->onScreen(*tab), freezeExempt(*tab) };
+            const auto action = tab->fFreezer.Update(facts, now, fFreezeTimings);
+            if (action != summit::FreezeAction::None && tab->fView) {
+                webkit_summit_web_view_set_frozen(tab->fView, action == summit::FreezeAction::Freeze,
+                    +[](WebKitWebView* view, gboolean frozen, const char* blocker, gpointer) {
+                        Browser& browser = Browser::shared();
+                        for (auto& window : browser.fWindows) {
+                            for (auto& tab : window->tabs()) {
+                                if (tab->fView != view)
+                                    continue;
+                                tab->fFreezer.Answered(frozen, blocker && *blocker, NowMs(), browser.fFreezeTimings);
+                                if (g_getenv("SUMMIT_FREEZE_TRACE"))
+                                    g_message("Summit: tab %" G_GUINT64_FORMAT " %s%s%s", tab->fId, frozen ? "frozen" : "awake",
+                                        blocker ? ": " : "", blocker ? blocker : "");
+                            }
+                        }
+                        browser.updateFreezing();
+                    }, nullptr);
+            }
+            if (const int64_t due = tab->fFreezer.NextCheck(); due && (!next || due < next))
+                next = due;
+        }
+    }
+    if (fFreezeSource && next == fFreezeDue)
+        return;
+    if (fFreezeSource)
+        g_source_remove(std::exchange(fFreezeSource, 0));
+    fFreezeDue = next;
+    if (!next)
+        return;
+    fFreezeSource = g_timeout_add_full(G_PRIORITY_DEFAULT_IDLE, static_cast<guint>(std::max<int64_t>(500, next - now)), [](gpointer data) -> gboolean {
+        auto* browser = static_cast<Browser*>(data);
+        browser->fFreezeSource = 0;
+        browser->fFreezeDue = 0;
+        browser->updateFreezing();
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
 void Browser::enforceBudget()
 {
+    updateFreezing();
     // Every live page costs memory, including young and protected pages.
     size_t live = 0;
     for (auto& window : fWindows)

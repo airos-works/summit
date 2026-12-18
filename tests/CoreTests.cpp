@@ -8,6 +8,7 @@
 #include "core/InternalPages.h"
 #include "core/Zoom.h"
 #include "core/TabSelection.h"
+#include "core/TabFreezing.h"
 #include "core/LinkPreview.h"
 #include "core/Suggest.h"
 #include "core/DownloadText.h"
@@ -786,6 +787,48 @@ int main()
         CHECK(cycle.Step(order, false) == 3 && cycle.Finish(order) == 3);
         CHECK(cycle.Step({3, 2, 1}, false) == 2);
         CHECK(cycle.Step({3, 2}, false) == 3);
+    }
+    {
+        // Freezing hidden tabs (#617): after 5 minutes hidden, waking for
+        // 10 s every 5 minutes, at once when shown or exempt, a minute after
+        // a refusal, and asking again when an answer never comes.
+        const FreezeTimings timings;
+        TabFreezer tab;
+        TabFreezer::Facts hidden { true, false, false }, shown { true, true, false }, exempt { true, false, true };
+        CHECK(tab.Update(shown, 0, timings) == FreezeAction::None && !tab.NextCheck());
+        CHECK(tab.Update(hidden, 1000, timings) == FreezeAction::None && tab.NextCheck() == 301000);
+        CHECK(tab.Update(hidden, 300999, timings) == FreezeAction::None);
+        CHECK(tab.Update(hidden, 301000, timings) == FreezeAction::Freeze);
+        CHECK(tab.Update(hidden, 302000, timings) == FreezeAction::None && tab.NextCheck() == 311000);
+        tab.Answered(false, true, 303000, timings);
+        CHECK(!tab.Frozen() && tab.Update(hidden, 304000, timings) == FreezeAction::None && tab.NextCheck() == 363000);
+        CHECK(tab.Update(hidden, 363000, timings) == FreezeAction::Freeze);
+        tab.Answered(true, false, 363500, timings);
+        CHECK(tab.Frozen() && tab.Update(hidden, 364000, timings) == FreezeAction::None && tab.NextCheck() == 663500);
+        CHECK(tab.Update(hidden, 663500, timings) == FreezeAction::Thaw && tab.Wakes() == 1);
+        tab.Answered(false, false, 663600, timings);
+        CHECK(tab.Update(hidden, 664000, timings) == FreezeAction::None && tab.NextCheck() == 673500);
+        CHECK(tab.Update(hidden, 673500, timings) == FreezeAction::Freeze);
+        tab.Answered(true, false, 673600, timings);
+        CHECK(tab.Update(shown, 700000, timings) == FreezeAction::Thaw);
+        tab.Answered(false, false, 700100, timings);
+        CHECK(tab.Update(shown, 701000, timings) == FreezeAction::None && !tab.Frozen());
+        // Hidden again: a new wait. Exempt or turned off: woken, never frozen.
+        CHECK(tab.Update(hidden, 800000, timings) == FreezeAction::None && tab.NextCheck() == 1100000);
+        CHECK(tab.Update(hidden, 1100000, timings) == FreezeAction::Freeze);
+        tab.Answered(true, false, 1100000, timings);
+        CHECK(tab.Update(exempt, 1200000, timings) == FreezeAction::Thaw);
+        tab.Answered(false, false, 1200000, timings);
+        CHECK(tab.Update(exempt, 2000000, timings) == FreezeAction::None);
+        CHECK(tab.Update({ false, false, false }, 2000000, timings) == FreezeAction::None);
+        // An answer that never comes (the process went away): asked again.
+        TabFreezer lost;
+        CHECK(lost.Update(hidden, 0, timings) == FreezeAction::None);
+        CHECK(lost.Update(hidden, 300000, timings) == FreezeAction::Freeze);
+        CHECK(lost.Update(hidden, 309999, timings) == FreezeAction::None);
+        CHECK(lost.Update(hidden, 310000, timings) == FreezeAction::Freeze);
+        lost.Reset();
+        CHECK(!lost.Frozen() && !lost.NextCheck());
     }
 
     char directory[] = "/tmp/summit-core-XXXXXX";

@@ -29,6 +29,13 @@ constexpr uint32 kShowTaskManager = 'ttmg';
 constexpr uint32 kTaskManagerTabs = 'ttmt';
 // The task manager's actions to a window: "action" "unload" or "reload", tab "id".
 constexpr uint32 kTaskManagerAction = 'ttma';
+// Freeze or wake tabs now (#617, TabFreezing.h): a tab's time came, or
+// Preferences › Browsing changed.
+constexpr uint32 kCheckFreezing = 'tfrz';
+// Other windows began or stopped covering the window entirely (#619), and its
+// one-shot recheck.
+constexpr uint32 kCheckCoverage = 'tcov';
+constexpr uint32 kCoverageSettled = 'tcvs';
 // The page's context menu went ("serial" names it).
 constexpr uint32 kPageMenuClosed = 'pgmc';
 constexpr uint32 kPageMenuOpened = 'pgmo';

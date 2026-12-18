@@ -2685,6 +2685,8 @@ bool BrowserWindow::Tab::RequiresNewView(std::string_view destination) const
 void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensionPage)
 {
     tab.view = webView;
+    tab.freezer.Reset();
+    if (fOccluded) webView->SetOccluded(true);
     tab.extensionViewOrigin = extensionPage ? extensionOrigin(tab.url) : std::string_view { };
     tab.messenger = BMessenger(webView);
     tab.frames = new FrameHistory();
@@ -2968,6 +2970,97 @@ void BrowserWindow::UnloadTabsIfMemoryIsLow()
     }
 }
 
+// Tabs that stay awake however long they are hidden (#617): what the user
+// would miss (sound, capture, a call, notifications, a waiting dialog), what
+// the user works with (Developer Tools, Split View, Picture in Picture, full
+// screen, Reader view), and pages that are not ordinary web pages. The engine
+// refuses more by itself (connections, loads, locks; WebKitView.h).
+bool BrowserWindow::FreezeExempt(const Tab& tab) const
+{
+    if (!tab.view || !tab.deferredURL.empty() || tab.processExited || tab.crashView || tab.errorView || tab.safetyView) return true;
+    if (tab.playingAudio || tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen || tab.keepScreenAwake) return true;
+    if (tab.url.empty() || tab.url.starts_with("summit:") || summit::IsExtensionPageURL(tab.url) || !tab.extensionViewOrigin.empty())
+        return true;
+    if (tab.devTools.IsValid() || tab.dialogWaiting || tab.readerActive || tab.closeQueued || tab.closeRequested
+        || fPictureInPictureTab == tab.id || fFullScreenTab == tab.id || TilingOf(tab.id))
+        return true;
+    // A site allowed to send notifications.
+    const std::string origin = summit::ProtocolOrigin(tab.url);
+    return !origin.empty() && fShared->Read([&](const Profile& profile) {
+        const auto permission = profile.sitePermissions.find("notifications");
+        if (permission == profile.sitePermissions.end()) return false;
+        const auto found = permission->second.find(origin);
+        return found != permission->second.end() && found->second;
+    });
+}
+
+// Window thread. A window covered for a second stops drawing its pages
+// (#619) as a minimized one does; any part of it uncovered draws them at
+// once (their views show the last frame until the next). Not while a page
+// of it captures (a call's own video; a shared screen may show this window),
+// plays in Picture in Picture or MCP tools worked on it in the last minute
+// (WebDriver's pages are the engine's own case). SUMMIT_COVERED_DRAWING=1
+// draws covered windows as before.
+void BrowserWindow::UpdateCoverage()
+{
+    static const bool disabled = [] {
+        const char* value = std::getenv("SUMMIT_COVERED_DRAWING");
+        return value && !std::strcmp(value, "1");
+    }();
+    constexpr bigtime_t settle = 1000000, mcpHold = 60000000;
+    const bigtime_t now = system_time();
+    const bool coveredNow = !disabled && fCoveredByOthers.load();
+    bool exempt = fPictureInPictureTab != 0;
+    for (const auto& tab : fTabs)
+        exempt = exempt || tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen;
+    bigtime_t recheck = 0;
+    if (coveredNow && fLastMcpRequest && now - fLastMcpRequest < mcpHold) {
+        exempt = true;
+        recheck = fLastMcpRequest + mcpHold - now;
+    }
+    bool occluded = coveredNow && !exempt;
+    if (occluded && !fOccluded && now - fCoveredSince < settle) {
+        occluded = false;
+        recheck = std::max(recheck, fCoveredSince + settle - now);
+    }
+    if (occluded != fOccluded) {
+        fOccluded = occluded;
+        for (auto& tab : fTabs)
+            if (tab.view) tab.view->SetOccluded(occluded);
+        if (std::getenv("SUMMIT_COVERAGE_TRACE"))
+            std::fprintf(stderr, "[coverage] window %s: pages %s\n", Title(), occluded ? "not drawn (covered)" : "drawn");
+    }
+    fCoverageRunner.reset();
+    if (recheck > 0) {
+        BMessage message(kCoverageSettled);
+        fCoverageRunner = std::make_unique<BMessageRunner>(BMessenger(this), &message, recheck, 1);
+    }
+}
+
+void BrowserWindow::UpdateTabFreezing()
+{
+    const bool enabled = fShared->Read([](const Profile& profile) { return profile.freezeHiddenTabs; });
+    const int64 now = system_time() / 1000;
+    int64 next = 0;
+    for (auto& tab : fTabs) {
+        // No page running: nothing frozen.
+        if (!tab.view || tab.processExited) {
+            tab.freezer.Reset();
+            continue;
+        }
+        const summit::TabFreezer::Facts facts { enabled, TabOnScreen(tab.id) || fPreview.source == tab.id, FreezeExempt(tab) };
+        const auto action = tab.freezer.Update(facts, now, fFreezeTimings);
+        if (action != summit::FreezeAction::None && tab.view) tab.view->SetFrozen(action == summit::FreezeAction::Freeze);
+        if (const int64 due = tab.freezer.NextCheck(); due && (!next || due < next)) next = due;
+    }
+    if (fFreezeRunner && next == fFreezeDue) return;
+    fFreezeDue = next;
+    fFreezeRunner.reset();
+    if (!next) return;
+    BMessage check(kCheckFreezing);
+    fFreezeRunner = std::make_unique<BMessageRunner>(BMessenger(this), &check, std::max<int64>(next - now, 500) * 1000, 1);
+}
+
 // Resident memory of a web process, without the screen buffer every one of
 // them maps from app_server (shared, "direct present back buffer").
 static int64 WebProcessResidentBytes(team_id team)
@@ -3131,6 +3224,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         fSelected = id;
 #if SUMMIT_MODERN_WEBKIT
         if (!forClose) fTabs[i].selectionOrder = ++fTabOrder;
+        // A frozen tab wakes before it is shown; the one left starts its wait (#617).
+        UpdateTabFreezing();
 #endif
         // A hidden tab that is selected is back in the strip, as in Firefox.
         fTabs[i].hidden = false;
@@ -4951,7 +5046,7 @@ void BrowserWindow::ScheduleSessionSave(uint32 what)
 {
     if (fSaveTimer || what == kSaveSession || what == B_MOUSE_MOVED || what == B_PULSE
 #if SUMMIT_MODERN_WEBKIT
-        || what == kCheckMemory || fClosingWindow
+        || what == kCheckMemory || what == kCheckFreezing || what == B_WEBKIT_FREEZE_CHANGED || what == kCheckCoverage || what == kCoverageSettled || fClosingWindow
 #endif
         )
         return;
@@ -5155,6 +5250,15 @@ void BrowserWindow::DirectConnected(direct_buffer_info* info)
     fDirectDaemon = find_thread(nullptr);
     if (forward)
         BWebKitView::WindowDirectConnected(this, info);
+    // An empty clip list: other windows cover this one entirely (#619).
+    // B_DIRECT_STOP (hidden, minimized, another workspace, a scaled screen)
+    // says nothing of that; the pages know the rest themselves.
+    const bool covered = info && (info->buffer_state & B_DIRECT_MODE_MASK) != B_DIRECT_STOP && info->clip_list_count == 0;
+    if (fCoveredByOthers.exchange(covered) != covered) {
+        // Not waiting for the window: app_server waits for this thread.
+        BMessage check(kCheckCoverage);
+        BMessenger(this).SendMessage(&check, static_cast<BHandler*>(nullptr), 0);
+    }
     fDirectConnections.fetch_add(1);
 }
 
@@ -8056,6 +8160,33 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kCheckMemory: UnloadTabsIfMemoryIsLow(); break;
+        case kCheckCoverage:
+            fCoveredSince = system_time();
+            UpdateCoverage();
+            break;
+        case kCoverageSettled:
+            fCoverageRunner.reset();
+            UpdateCoverage();
+            break;
+        case kCheckFreezing:
+            fFreezeRunner.reset();
+            fFreezeDue = 0;
+            UpdateTabFreezing();
+            break;
+        case B_WEBKIT_FREEZE_CHANGED: {
+            BMessenger view;
+            if (message->FindMessenger("view", &view) != B_OK) break;
+            if (auto* tab = FindTab(view)) {
+                const bool frozen = message->GetBool("frozen", false);
+                const char* blocker = message->GetString("blocker", "");
+                tab->freezer.Answered(frozen, *blocker, system_time() / 1000, fFreezeTimings);
+                if (getenv("SUMMIT_FREEZE_TRACE"))
+                    fprintf(stderr, "[freeze] tab %lld %s%s%s (%s)\n", static_cast<long long>(tab->id), frozen ? "frozen" : "awake",
+                        *blocker ? ": " : "", blocker, tab->url.c_str());
+            }
+            UpdateTabFreezing();
+            break;
+        }
         case kDiscardTab:
             if (const auto error = DiscardTab(message->GetInt64("id", 0)); !error.empty()) fStatus->SetText(error.c_str());
             break;
@@ -9079,6 +9210,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case B_WEBKIT_STATE_CHANGED: case B_WEBKIT_PROCESS_EXITED:
             WebKitStateChanged(*message);
+            // A page that started capturing draws even when covered (#619).
+            if (fOccluded || fCoveredByOthers.load()) UpdateCoverage();
+            // A tab opened behind starts its wait; one that stopped playing
+            // sound or loading may freeze (#617).
+            UpdateTabFreezing();
             break;
         case B_WEBKIT_FIND_RESULT:
             WebKitFindResult(*message);
@@ -9251,6 +9387,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kMcpRequest: {
             if (!McpRequestFromSummit(*message)) break;
             if (McpIsolated(message)) break;
+            // MCP tools read and screenshot the drawn pages (#619).
+            fLastMcpRequest = system_time();
+            if (fOccluded) UpdateCoverage();
             BMessage reply(B_REPLY);
             reply.AddString("reply", McpRequest(message->GetString("request", "{}")).c_str());
             message->SendReply(&reply);
@@ -10215,6 +10354,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         CancelTranslation(*tab);
         tab->translation = {};
         tab->processExited = true;
+        tab->freezer.Reset();
         tab->loading = false;
         tab->progress = 0;
         tab->keepScreenAwake = false;

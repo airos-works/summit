@@ -709,6 +709,17 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), spelling);
+    // Freezing hidden tabs (#617), as air/OS's Preferences › Browsing › Memory.
+    auto* freeze = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(freeze), "Freeze tabs left in the background for 5 minutes");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(freeze), "A frozen tab's scripts pause until you select it; tabs with sound or calls stay awake.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(freeze), profile.freezeHiddenTabs);
+    g_signal_connect(freeze, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().freezeHiddenTabs = adw_switch_row_get_active(row);
+        Browser::shared().updateFreezing();
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), freeze);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
 
     auto* appearance = adw_preferences_group_new();

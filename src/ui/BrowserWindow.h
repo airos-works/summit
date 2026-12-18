@@ -3,6 +3,7 @@
 #include "core/Profile.h"
 #include "core/FeedPages.h"
 #include "core/TabTiling.h"
+#include "core/TabFreezing.h"
 #include "core/Suggest.h"
 #include "core/Shortcuts.h"
 #include "core/TabSelection.h"
@@ -388,6 +389,8 @@ private:
         std::string sessionValues;
         bool reportedHidden = false;
         int64 reportedSplitView = -1;
+        // Freezing while hidden (#617).
+        summit::TabFreezer freezer;
         bool softwareRendering = false;
         // The page asks for the screen to stay on: a video with sound plays,
         // or it holds a screen wake lock (#88).
@@ -952,6 +955,25 @@ public:
     // The task manager (#640): this window's tabs, as kTaskManagerTabs answers.
     nlohmann::json TaskManagerTabs() const;
 private:
+    // Freezing tabs hidden for a while (#617, TabFreezing.h): asks the engine
+    // to freeze or wake tabs whose time came, and sets a runner (kCheckFreezing)
+    // for the next one. Called on selection, the engine's answers and the runner.
+    void UpdateTabFreezing();
+    bool FreezeExempt(const Tab& tab) const;
+    summit::FreezeTimings fFreezeTimings = summit::FreezeTimings::FromEnvironment();
+    std::unique_ptr<BMessageRunner> fFreezeRunner;
+    int64 fFreezeDue = 0;
+    // Windows that cover this one entirely (#619). DirectConnected (the
+    // direct daemon thread) sets fCoveredByOthers from app_server's clip
+    // list and tells the window; a second later UpdateCoverage treats its
+    // pages as not shown (BWebKitView::SetOccluded) unless something needs
+    // them drawn. Shown again at once when any part of it is uncovered.
+    void UpdateCoverage();
+    std::atomic<bool> fCoveredByOthers { false };
+    bool fOccluded = false;
+    bigtime_t fCoveredSince = 0;
+    bigtime_t fLastMcpRequest = 0;
+    std::unique_ptr<BMessageRunner> fCoverageRunner;
 #endif
     void Navigate(const std::string& text, bool resolved = false);
     std::vector<OpenTab> SuggestibleTabs();

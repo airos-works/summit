@@ -125,6 +125,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
     for (const auto& site : aids.keepAwakeSites) sites += (sites.empty() ? "" : ", ") + site;
     fKeepAwake = new BTextControl("keep-awake", "Keep these sites awake:", sites.c_str(), new BMessage(keepAwakeEdited));
     fBusyTabs = aid("busy-tabs", "Tell me when a background tab keeps using a lot of power", "busy_tab_warnings", aids.busyTabWarnings);
+    fFreeze = aid("freeze-tabs", "Freeze tabs left in the background for 5 minutes", "freeze_hidden_tabs", aids.freezeHiddenTabs);
     fDownloadOrigin = aid("download-origin", "Record where downloaded files came from (Tracker shows it; Summit asks before opening risky ones)",
         "record_download_origin", aids.recordDownloadOrigin);
     fShiftContextMenu = aid("shift-context-menu", "Shift+right-click shows Summit's menu, even where a page replaces it",
@@ -212,6 +213,8 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fUnload)
             .Add(Hint("memory-hint", "An unloaded tab keeps its place and loads again when you select it."))
+            .Add(fFreeze)
+            .Add(Hint("freeze-hint", "A frozen tab's scripts pause until you select it; tabs with sound or calls stay awake."))
         .End()
         .AddStrut(6)
         .Add(Title("energy-title", "Energy"))
@@ -269,7 +272,8 @@ void BrowsingPreferences::ShowState(const BMessage& state)
     for (auto [name, box] : { std::pair { "caret_browsing", fCaretBrowsing }, std::pair { "reduce_motion", fReduceMotion },
             std::pair { "increase_contrast", fIncreaseContrast }, std::pair { "unload_when_memory_is_low", fUnload },
             std::pair { "override_colors", fOverrideColors }, std::pair { "record_download_origin", fDownloadOrigin },
-            std::pair { "shift_context_menu", fShiftContextMenu }, std::pair { "busy_tab_warnings", fBusyTabs } })
+            std::pair { "shift_context_menu", fShiftContextMenu }, std::pair { "busy_tab_warnings", fBusyTabs },
+            std::pair { "freeze_hidden_tabs", fFreeze } })
         if (state.FindBool(name, &value) == B_OK) box->SetValue(value ? B_CONTROL_ON : B_CONTROL_OFF);
     if (const char* mode = nullptr; state.FindString("energy_saver", &mode) == B_OK)
         for (int32 i = 0; auto* item = fEnergySaver->Menu()->ItemAt(i); ++i)
@@ -292,7 +296,7 @@ void BrowsingPreferences::AttachedToWindow()
     for (BView* view : { static_cast<BView*>(fSpelling), static_cast<BView*>(fSavePasswords),
             static_cast<BView*>(fShow), static_cast<BView*>(fRemove), static_cast<BView*>(fCaretBrowsing),
             static_cast<BView*>(fReduceMotion), static_cast<BView*>(fIncreaseContrast), static_cast<BView*>(fOverrideColors),
-            static_cast<BView*>(fUnload), static_cast<BView*>(fDownloadOrigin), static_cast<BView*>(fShiftContextMenu),
+            static_cast<BView*>(fUnload), static_cast<BView*>(fFreeze), static_cast<BView*>(fDownloadOrigin), static_cast<BView*>(fShiftContextMenu),
             static_cast<BView*>(fKeepAwake), static_cast<BView*>(fBusyTabs) })
         if (auto* control = dynamic_cast<BControl*>(view)) control->SetTarget(this);
     for (const char* name : { "import-passwords", "export-passwords", "primary-password", "check-passwords" })
