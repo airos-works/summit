@@ -57,9 +57,6 @@
 // The engine's hardened mode (#456, Platform/summit/SummitFingerprintingWPE.cpp).
 extern "C" void webkit_summit_inspector_set_window_handler(void (*)(WPEView*, guint event, gpointer), gpointer);
 extern "C" void webkit_summit_web_view_show_inspector(WebKitWebView*);
-// Freezing a hidden tab's page (#617, UIProcess/API/wpe/SummitFreezingWPE.cpp).
-extern "C" void webkit_summit_web_view_set_frozen(WebKitWebView*, gboolean frozen,
-    void (*answer)(WebKitWebView*, gboolean frozen, const char* blocker, gpointer), gpointer userData);
 extern "C" void webkit_summit_hardened_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // A session's network settings, its secure DNS (#484, NetworkProcess/soup/SummitSecureDNSSoup.cpp).
 extern "C" void webkit_summit_network_session_set_network_settings(WebKitNetworkSession*, const char* settingsJSON);
@@ -3094,6 +3091,8 @@ void Browser::closeWindow(Window& window)
     window.fDelegate = nullptr;
     if (window.fCleanUpSource)
         g_source_remove(std::exchange(window.fCleanUpSource, 0));
+    if (window.fCoverageSource)
+        g_source_remove(std::exchange(window.fCoverageSource, 0));
     window.closeAll();
     if (fFocused == &window)
         fFocused = nullptr;
@@ -4296,7 +4295,12 @@ bool Browser::freezeExempt(const Tab& tab) const
 
 void Browser::updateFreezing()
 {
-    if (fQuitting)
+    // Freezing a hidden tab's page (#617, UIProcess/API/wpe/SummitFreezingWPE.cpp),
+    // looked up so that an engine without it still runs (nothing freezes).
+    using SetFrozen = void (*)(WebKitWebView*, gboolean frozen,
+        void (*answer)(WebKitWebView*, gboolean frozen, const char* blocker, gpointer), gpointer userData);
+    static const auto webkit_summit_web_view_set_frozen = reinterpret_cast<SetFrozen>(dlsym(RTLD_DEFAULT, "webkit_summit_web_view_set_frozen"));
+    if (fQuitting || !webkit_summit_web_view_set_frozen)
         return;
     const int64_t now = NowMs();
     int64_t next = 0;
@@ -4391,8 +4395,76 @@ void Browser::changed(Tab& tab, unsigned changes)
         // Sound and capture keep a tab from the clean-up (#633).
         tab.window().scheduleCleanUp();
     }
+    // A capture draws a covered window again (#619).
+    if ((changes & CaptureChanged) && tab.window().fCovered)
+        updateCoverage(tab.window());
     if (auto* delegate = tab.window().delegate())
         delegate->tabChanged(tab, changes);
+}
+
+void Browser::setWindowCovered(Window& window, bool covered)
+{
+    if (window.fCovered == covered)
+        return;
+    window.fCovered = covered;
+    if (covered)
+        window.fCoveredSince = g_get_monotonic_time();
+    updateCoverage(window);
+}
+
+void Browser::noteMcpRequest()
+{
+    fLastMcpRequest = g_get_monotonic_time();
+    for (auto& window : fWindows) {
+        if (window->fOccluded)
+            updateCoverage(*window);
+    }
+}
+
+void Browser::updateCoverage(Window& window)
+{
+    static const bool disabled = [] {
+        const char* value = g_getenv("SUMMIT_COVERED_DRAWING");
+        return value && !std::strcmp(value, "1");
+    }();
+    constexpr int64_t settle = 1000000, mcpHold = 60000000;
+    const int64_t now = g_get_monotonic_time();
+    const bool covered = !disabled && window.fCovered;
+    bool exempt = fAutomation;
+    for (auto& tab : window.tabs())
+        exempt = exempt || tab->capturing() || (fPictureInPicture && fPictureInPicture->showing(*tab));
+    int64_t recheck = 0;
+    if (covered && fLastMcpRequest && now - fLastMcpRequest < mcpHold) {
+        exempt = true;
+        recheck = fLastMcpRequest + mcpHold - now;
+    }
+    bool occluded = covered && !exempt;
+    if (occluded && !window.fOccluded && now - window.fCoveredSince < settle) {
+        occluded = false;
+        recheck = std::max(recheck, window.fCoveredSince + settle - now);
+    }
+    if (occluded != window.fOccluded) {
+        window.fOccluded = occluded;
+        if (auto* delegate = window.delegate())
+            delegate->setPagesOccluded(occluded);
+        if (g_getenv("SUMMIT_COVERAGE_TRACE"))
+            g_printerr("[coverage] window %" G_GUINT64_FORMAT ": pages %s\n", window.id(), occluded ? "not drawn (covered)" : "drawn");
+    }
+    if (window.fCoverageSource)
+        g_source_remove(std::exchange(window.fCoverageSource, 0));
+    if (recheck > 0) {
+        window.fCoverageSource = g_timeout_add(static_cast<guint>((recheck + 999) / 1000), [](gpointer data) -> gboolean {
+            auto& browser = Browser::shared();
+            for (auto& window : browser.windows()) {
+                if (window->id() == GPOINTER_TO_SIZE(data)) {
+                    window->fCoverageSource = 0;
+                    browser.updateCoverage(*window);
+                    break;
+                }
+            }
+            return G_SOURCE_REMOVE;
+        }, GSIZE_TO_POINTER(window.id()));
+    }
 }
 
 void Browser::reload(Tab& tab, bool bypassCache)

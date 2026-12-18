@@ -4604,6 +4604,14 @@ void BrowserWindow::reportWindowState()
     else if (gtk_window_is_maximized(window))
         state = "maximized";
     fModel->setState(state);
+    // Out of view (#619): suspended by the compositor (as it decides: covered,
+    // minimised, another workspace) or minimised.
+    browser().setWindowCovered(*fModel, summit_web_view_widget_window_hidden_from_view(window));
+}
+
+void BrowserWindow::setPagesOccluded(bool occluded)
+{
+    summit_web_view_widget_set_window_occluded(GTK_WINDOW(fWindow), occluded);
 }
 
 void BrowserWindow::requestClose()

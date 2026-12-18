@@ -1424,11 +1424,19 @@ static void widgetUnrealize(GtkWidget* gtkWidget)
     GTK_WIDGET_CLASS(summit_web_view_widget_parent_class)->unrealize(gtkWidget);
 }
 
+// Whether the widget's window has its pages occluded (#619,
+// summit_web_view_widget_set_window_occluded).
+static bool widgetWindowOccluded(GtkWidget* gtkWidget)
+{
+    auto* root = gtk_widget_get_root(gtkWidget);
+    return root && g_object_get_data(G_OBJECT(root), "summit-pages-occluded");
+}
+
 static void widgetMap(GtkWidget* gtkWidget)
 {
     GTK_WIDGET_CLASS(summit_web_view_widget_parent_class)->map(gtkWidget);
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
-    if (widget->view)
+    if (widget->view && !widgetWindowOccluded(gtkWidget))
         wpe_view_map(widget->view);
 }
 
@@ -1613,6 +1621,50 @@ void summit_web_view_widget_get_page_area(SummitWebViewWidget* widget, int* widt
     g_return_if_fail(SUMMIT_IS_WEB_VIEW_WIDGET(widget));
     *width = widget->view ? wpe_view_get_width(widget->view) : 0;
     *height = widget->view ? wpe_view_get_height(widget->view) : 0;
+}
+
+static void setOccludedBelow(GtkWidget* parent, bool occluded)
+{
+    for (auto* child = gtk_widget_get_first_child(parent); child; child = gtk_widget_get_next_sibling(child)) {
+        if (SUMMIT_IS_WEB_VIEW_WIDGET(child)) {
+            auto* widget = SUMMIT_WEB_VIEW_WIDGET(child);
+            if (!widgetOwnsView(widget) || !gtk_widget_get_mapped(child))
+                continue;
+            if (occluded) {
+                // As an unmap: the frame on the way is let go; the picture
+                // keeps the last one.
+                widget->fence.cancel();
+                widgetFlushRendered(widget);
+                wpe_view_unmap(widget->view);
+            } else
+                wpe_view_map(widget->view);
+            continue;
+        }
+        setOccludedBelow(child, occluded);
+    }
+}
+
+void summit_web_view_widget_set_window_occluded(GtkWindow* window, gboolean occluded)
+{
+    g_return_if_fail(GTK_IS_WINDOW(window));
+    if (!!g_object_get_data(G_OBJECT(window), "summit-pages-occluded") == !!occluded)
+        return;
+    g_object_set_data(G_OBJECT(window), "summit-pages-occluded", occluded ? GINT_TO_POINTER(1) : nullptr);
+    setOccludedBelow(GTK_WIDGET(window), occluded);
+}
+
+gboolean summit_web_view_widget_window_hidden_from_view(GtkWindow* window)
+{
+    g_return_val_if_fail(GTK_IS_WINDOW(window), FALSE);
+    auto* surface = gtk_native_get_surface(GTK_NATIVE(window));
+    if (!surface || !GDK_IS_TOPLEVEL(surface))
+        return FALSE;
+    auto state = gdk_toplevel_get_state(GDK_TOPLEVEL(surface));
+    unsigned hidden = GDK_TOPLEVEL_STATE_MINIMIZED;
+#if GTK_CHECK_VERSION(4, 12, 0)
+    hidden |= GDK_TOPLEVEL_STATE_SUSPENDED;
+#endif
+    return (state & hidden) != 0;
 }
 
 void summit_web_view_widget_set_offload(SummitWebViewWidget* widget, gboolean enabled)

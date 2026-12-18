@@ -1289,8 +1289,24 @@ void BrowserWindow::changeEvent(QEvent* event)
         auto state = windowState();
         m_model->setState(state & Qt::WindowFullScreen ? "fullscreen" : state & Qt::WindowMinimized ? "minimized"
                 : state & Qt::WindowMaximized ? "maximized" : "normal");
+        reportCoverage();
     }
     QMainWindow::changeEvent(event);
+}
+
+// Out of view (#619): minimised. Qt tells no more: QWindow::isExposed()
+// stays false after a restore on X11 until something paints, and KWin tells
+// clients nothing of windows covering theirs.
+void BrowserWindow::reportCoverage()
+{
+    if (!m_model)
+        return;
+    browser().setWindowCovered(*m_model, isVisible() && (windowState() & Qt::WindowMinimized));
+}
+
+void BrowserWindow::setPagesOccluded(bool occluded)
+{
+    WebViewWidget::setWindowOccluded(this, occluded);
 }
 
 void BrowserWindow::showEvent(QShowEvent* event)

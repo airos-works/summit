@@ -58,6 +58,11 @@ public:
     // Responsive Design Mode (#155): the page at that size (CSS pixels; an
     // invalid size: the widget's), at most the widget's, centred over grey.
     void setPageSize(QSize);
+    // Covered windows (#619): every page widget in window stops drawing (its
+    // engine view is unmapped, so the page is not shown; the widget keeps its
+    // last frame) and maps again when this says false. Widgets shown in the
+    // window meanwhile follow it.
+    static void setWindowOccluded(QWidget* window, bool occluded);
 
 Q_SIGNALS:
     // The mouse's back and forward buttons, which go to the shell.

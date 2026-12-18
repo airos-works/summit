@@ -164,6 +164,8 @@ Json OnMain(std::function<void(std::function<void(Json)> reply, std::function<vo
             call->finished = true;
             call->done.notify_all();
         };
+        // Covered windows draw while MCP tools work (#619).
+        Browser::shared().noteMcpRequest();
         try {
             call->start(reply, fail);
         } catch (const std::exception& exception) {

@@ -96,6 +96,7 @@ public:
     void tabSelected(summit::desktop::Tab&) override;
     void tabChanged(summit::desktop::Tab&, unsigned changes) override;
     void pageCreated(summit::desktop::Tab&) override;
+    void setPagesOccluded(bool) override;
     void pageDestroying(summit::desktop::Tab&) override;
     void tabMoved(summit::desktop::Tab&, size_t index) override;
     void requestClose() override;
@@ -200,6 +201,7 @@ protected:
     void showEvent(QShowEvent*) override;
     void roundTorSize();
     bool m_torSized = false;
+    void reportCoverage();
     void changeEvent(QEvent*) override;
     bool eventFilter(QObject*, QEvent*) override;
     // A tab dragged from the strip onto the page (as air/OS): this window's

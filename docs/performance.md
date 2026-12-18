@@ -41,14 +41,51 @@ the last minute; a page WebDriver drives is never treated as covered.
 Sound goes on. A window that app_server leaves disconnected (a screen scaled
 in software, a front buffer split over GPUs) gets no clip lists and draws as
 before; `SUMMIT_COVERED_DRAWING=1` turns it off, `SUMMIT_COVERAGE_TRACE=1`
-prints a `[coverage]` line each time. Linux and Windows: not changed here
-(see #619).
+prints a `[coverage]` line each time. Linux: below; Windows: not changed
+here (see #619).
 
 **After** (the same VM and page, this change): a covered window now costs
 what a minimised one does, a thirtieth of what it did. With the Terminal
 window 100 pixels short of covering it, the page ran at 51 frames a second
 (`frame_stats`, the strip still showing), and uncovered it was back at 61
 frames a second with its content on screen.
+
+**Linux.** The same page in a Debian 13 container, CI build 20261218.0424
+(before) against this change (after), `summit-gnome` and `summit-kde`, each
+state 15 s after settling; CPU of Summit and its web process together (% of
+a core, llvmpipe), and their wake-ups a second. Covered: a fullscreen
+terminal on top.
+
+| Compositor | Front end | Shown | Covered | Minimised |
+| --- | --- | --- | --- | --- |
+| mutter 48 (headless) | GNOME, before / after | 673 %, 82,500 / 649 %, 81,200 | 0.1 %, 0 / 0.0 %, 0 | after, a test build minimising itself: 0.0 %, 0 |
+| mutter 48 (headless) | KDE, before / after | 879 %, 92,800 / 939 %, 106,300 | 0.1 %, 1 / 0.0 %, 0 | not measured |
+| KWin 6.3 (virtual) | GNOME, before / after | 672 %, 82,200 / 679 %, 86,300 | 684 %, 86,400 / 673 %, 84,400 | 0.0 %, 0 / 0.1 %, 1 |
+| KWin 6.3 (virtual) | KDE, before / after | 884 %, 90,100 / 895 %, 82,800 | 845 %, 85,500 / 855 %, 81,700 | 0.0 %, 0 / 0.1 %, 0 |
+| X11 (Xvfb, openbox) | GNOME, before / after | 82,100 / 82,600 wake-ups/s | 84,100 / 84,300 | 2.4 / 3.6 |
+| X11 (Xvfb, openbox) | KDE, before / after | 115,200 / 116,800 | 115,300 / 117,000 | 3.5 / 3.8 |
+
+The page draws when the compositor asks for a frame (GTK's frame clock,
+Qt's update requests), so Summit already stops where the compositor stops
+asking: mutter asks no covered or minimised window, KWin and an X11 window
+manager no minimised one. KWin and X11 still ask a covered window for
+every frame and tell the client nothing about windows over it (Wayland has
+no such event; Qt's expose state does not change), so a covered window
+there costs what a shown one does, with or without this change.
+
+**What changed on Linux.** A window the desktop minimises (X11) or
+suspends (`GDK_TOPLEVEL_STATE_SUSPENDED`, xdg-shell's suspended state, GTK
+4.12 and later; GTK on X11 sets it with minimised) is treated as covered
+by the same rules as air/OS (`Browser::setWindowCovered`, a second's wait,
+the same exceptions): its page views are unmapped, so the pages are hidden
+(`document.visibilityState`, throttled timers) as well as not drawn, and
+the widgets keep their last frame. On KDE only the minimised state counts:
+`QWindow::isExposed()` stayed false after a restore on X11 until something
+painted, which left pages unmapped. Neither headless compositor above sent
+the suspended state in these runs (mutter 48 not within 25 s of a
+minimise, KWin not at all), so on Wayland the change was checked only for
+not getting in the way; on X11 the minimise and restore were (pages
+hidden, drawn again at once on restore).
 
 ## 18 December 2026 — DNS prefetch into the cache the page's requests read (#622)
 

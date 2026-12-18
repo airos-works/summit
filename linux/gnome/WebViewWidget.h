@@ -40,5 +40,15 @@ void summit_web_view_widget_set_page_size(SummitWebViewWidget* widget, int width
 // The page's size now.
 void summit_web_view_widget_get_page_area(SummitWebViewWidget* widget, int* width, int* height);
 void summit_web_view_widget_set_offload(SummitWebViewWidget* widget, gboolean enabled);
+// Covered windows (#619): every page widget in the window stops drawing
+// (its engine view is unmapped, so the page is not shown; the widget keeps
+// its last frame), and maps again when this says false. Widgets mapped into
+// the window meanwhile follow it.
+void summit_web_view_widget_set_window_occluded(GtkWindow* window, gboolean occluded);
+// Whether the desktop has the window out of view: suspended (xdg_toplevel's
+// suspended state, sent as the compositor decides: covered, minimised,
+// another workspace; GTK 4.12 and later, and GTK on X11 with minimised) or
+// minimised (X11).
+gboolean summit_web_view_widget_window_hidden_from_view(GtkWindow* window);
 
 G_END_DECLS

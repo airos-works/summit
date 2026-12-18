@@ -384,6 +384,11 @@ public:
     virtual void tabChanged(Tab&, unsigned changes) = 0;
     // The tab got its page (tab.view()): the interface makes its widget.
     virtual void pageCreated(Tab&) = 0;
+    // Whether the window's pages are drawn (#619, Browser::setWindowCovered):
+    // occluded, every page view of the window is treated as not shown (the
+    // engine's view unmapped; the widget keeps showing its last frame) until
+    // this says false, at once when any part of the window shows again.
+    virtual void setPagesOccluded(bool) { }
     // The tab's page goes: the interface drops its widget for it.
     virtual void pageDestroying(Tab&) = 0;
     virtual void tabMoved(Tab&, size_t index) = 0;
@@ -819,6 +824,12 @@ private:
     guint fCleanUpSource = 0;
     int64_t fCleanUpDue = 0;
     void cleanUp();
+    // Covered by other windows, suspended or minimised (#619,
+    // Browser::setWindowCovered), since when, and whether its pages are
+    // treated as not shown now.
+    bool fCovered = false, fOccluded = false;
+    int64_t fCoveredSince = 0;
+    guint fCoverageSource = 0;
     std::unique_ptr<Tab> fPreview;
     uint64_t fPreviewSource = 0;
     int64_t fNextTiling = 1;
@@ -1229,6 +1240,18 @@ public:
     // next. Runs with every budget check, the engine's answers, the timer and
     // the preference (profile().freezeHiddenTabs).
     void updateFreezing();
+    // Covered windows (#619): the front end says whether the window is
+    // hidden from view, covered entirely by other windows, suspended by the
+    // compositor or minimised. After a second its pages stop drawing
+    // (WindowDelegate::setPagesOccluded), as a minimised window's do on
+    // air/OS, unless a page of it captures, plays in Picture in Picture, the
+    // browser is under WebDriver or MCP tools worked in the last minute; they
+    // draw again at once when it is uncovered. SUMMIT_COVERED_DRAWING=1 keeps
+    // drawing; SUMMIT_COVERAGE_TRACE=1 prints each change.
+    void setWindowCovered(Window&, bool covered);
+    // An MCP tool call reached the main loop: covered windows draw for a
+    // minute (the tools read and capture the pages).
+    void noteMcpRequest();
     // A link of a scheme another application opens (mailto:, tel:, magnet:,
     // zoommtg:...): opened in the desktop's application for it, after asking,
     // unless the site was always allowed (#437). userGesture: a click, not a
@@ -1537,6 +1560,7 @@ private:
     void scheduleBudgetCheck(int64_t deadline = 0);
     void enforceBudget();
     bool freezeExempt(const Tab&) const;
+    void updateCoverage(Window&);
     void showLoadError(Tab&, const char* uri, GError*);
     // Safe Browsing (#483): whether a navigation of the tab's page (its main
     // frame or a frame) to url is stopped as dangerous; a page's shows the
@@ -1751,6 +1775,7 @@ private:
     int64_t fBudgetDeadline = 0;
     guint fFreezeSource = 0;
     int64_t fFreezeDue = 0;
+    int64_t fLastMcpRequest = 0;
     summit::FreezeTimings fFreezeTimings = summit::FreezeTimings::FromEnvironment();
     std::string fInspectorAddress;
     uint64_t fNextWindowId = 1000;

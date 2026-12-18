@@ -625,7 +625,26 @@ void WebViewWidget::showEvent(QShowEvent* event)
     if (m_view) {
         const QSize size = pageRect().size();
         wpe_view_resized(m_view, size.width(), size.height());
-        wpe_view_map(m_view);
+        if (!window()->property("summitPagesOccluded").toBool())
+            wpe_view_map(m_view);
+    }
+}
+
+void WebViewWidget::setWindowOccluded(QWidget* window, bool occluded)
+{
+    if (!window || window->property("summitPagesOccluded").toBool() == occluded)
+        return;
+    window->setProperty("summitPagesOccluded", occluded);
+    for (auto* widget : window->findChildren<WebViewWidget*>()) {
+        if (!widget->m_view || !widget->isVisible() || widget->window() != window)
+            continue;
+        if (occluded) {
+            // As a hide: the frame on the way is let go; the widget keeps
+            // the last one.
+            wpe_view_unmap(widget->m_view);
+            widget->flushPending();
+        } else
+            wpe_view_map(widget->m_view);
     }
 }
 
