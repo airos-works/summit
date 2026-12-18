@@ -131,8 +131,15 @@ private:
             if (params->codec_id == AV_CODEC_ID_OPUS && params->extradata_size >= 19)
                 params->extradata[10] = params->extradata[11] = 0;
         }
-        SummitMedia::Decoder decoder;
-        int result = decoder.open(*params, { 1, 1000000 }, video ? &device : nullptr);
+        auto decoder = std::make_unique<SummitMedia::Decoder>();
+        // A first hardware device can take seconds to create (#600): up to
+        // 1080p, start in software and move to the device at a key frame
+        // once it exists. Larger pictures wait for the device. Software
+        // falls far behind on them and takes the CPU from the page: 4K60
+        // H.264 dropped 113 to 149 of 720 frames before the move.
+        bool softwareKeepsUp = int64_t(info.width) * info.height <= 1920 * 1088;
+        int result = decoder->open(*params, { 1, 1000000 }, video ? &device : nullptr,
+            softwareKeepsUp ? SummitMedia::Decoder::Hardware::Later : SummitMedia::Decoder::Hardware::Wait);
         if (result < 0) {
             MSE_TRACE("opening %s failed: %d\n", info.codec.c_str(), result);
             return false;
@@ -155,15 +162,15 @@ private:
                 packet->duration = duration;
                 packet->flags = flags;
             }
-            result = decoder.send(bytes.empty() ? nullptr : packet.get());
+            result = decoder->send(bytes.empty() ? nullptr : packet.get());
             if (result < 0) {
                 MSE_TRACE("sending %s failed: %d\n", info.codec.c_str(), result);
                 return false;
             }
-            while (current(generation) && !(result = decoder.receive())) {
-                auto& frame = decoder.frame();
+            while (current(generation) && !(result = decoder->receive())) {
+                auto& frame = decoder->frame();
                 int64_t time = frame.pts == AV_NOPTS_VALUE ? pts : frame.pts;
-                if (!output.present(decoder, time, generation, trimStart, trimEnd))
+                if (!output.present(*decoder, time, generation, trimStart, trimEnd))
                     return false;
             }
             return !current(generation) || result == AVERROR_EOF || result == AVERROR(EAGAIN);
@@ -181,6 +188,23 @@ private:
             if constexpr (requires { output.skipLateAVC(*sample, pts, nalLengthSize); }) {
                 if (nalLengthSize && output.skipLateAVC(*sample, pts, nalLengthSize))
                     continue;
+            }
+            if (decoder->awaitingHardware() && sample->isSync() && device.settled()) {
+                // Drain the software decoder's pictures, then go on from this
+                // key frame on the device. Keep software if it did not come.
+                auto next = device.active() ? std::make_unique<SummitMedia::Decoder>() : nullptr;
+                if (next && next->open(*params, { 1, 1000000 }, &device) >= 0 && next->usesHardware()) {
+                    if (!submit({ }, 0, 0, 0, 0, 0, 0))
+                        return false;
+                    if (!current(generation))
+                        return true;
+                    MSE_TRACE("%s moves to %s after %.0f ms\n", info.codec.c_str(), "hardware", (MonotonicTime::now() - start).milliseconds());
+                    decoder = std::move(next);
+                } else {
+                    // The software decoder stays; stop asking.
+                    next.reset();
+                    decoder->stopAwaitingHardware();
+                }
             }
             if (!sample->preroll().empty() && info.timescale) {
                 MediaTime remaining = MediaTime::zeroTime();

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -16,9 +17,13 @@ extern "C" {
 
 namespace SummitMedia {
 
-// Device creation can take hundreds of milliseconds. Retain one reference
+// Device creation can take hundreds of milliseconds, and the first CUDA
+// context after Windows starts several seconds (#600). Retain one reference
 // on the playback worker while a seek or an adaptive stream replaces its
 // decoder. Release it when the track stays idle so the GPU can power down.
+// Playback up to 1080p does not wait for a slow device: it creates it on a
+// thread of its own, decodes in software meanwhile and moves to the device
+// at a key frame. Larger pictures wait for it.
 class VideoDevice {
 public:
     VideoDevice() = default;
@@ -28,11 +33,20 @@ public:
     bool active() const { return m_device; }
     void release() { av_buffer_unref(&m_device); }
     bool attach(AVCodecContext&, AVHWDeviceType);
+    // Starts creating the first available device of these types, unless
+    // one is attached already. True when attach() can go ahead without
+    // creating one: a device is there or each type is known to fail.
+    bool prepare(std::span<const AVHWDeviceType>, int waitMilliseconds);
+    // A creation started by prepare() has finished.
+    bool settled();
 
 private:
+    struct Creation;
+    void adopt();
     AVBufferRef* m_device { nullptr };
     bool m_noD3D { false };
     bool m_noCUDA { false };
+    std::shared_ptr<Creation> m_creation;
 };
 
 // A CPU picture, either a reference to software planes or a transfer
@@ -65,7 +79,11 @@ public:
     Decoder(const Decoder&) = delete;
     Decoder& operator=(const Decoder&) = delete;
 
-    int open(const AVCodecParameters&, AVRational timeBase, VideoDevice* = nullptr);
+    // With Hardware::Later, a device that is still being created is not
+    // waited for: the decoder opens in software and awaitingHardware() says
+    // so. Reopen it at a key frame once the device settled().
+    enum class Hardware { Wait, Later };
+    int open(const AVCodecParameters&, AVRational timeBase, VideoDevice* = nullptr, Hardware = Hardware::Wait);
     int send(const AVPacket* packet) { return avcodec_send_packet(m_codec, packet); }
     int receive();
     // After draining (a null packet), before decoding more.
@@ -73,11 +91,15 @@ public:
     AVFrame& frame() { return *m_frame; }
     const char* backend() const;
     const char* codecName() const { return m_codec->codec->name; }
+    bool usesHardware() const { return m_codec && m_codec->hw_device_ctx; }
+    bool awaitingHardware() const { return m_awaitingHardware; }
+    void stopAwaitingHardware() { m_awaitingHardware = false; }
     static constexpr int64_t maxPixels = 8192LL * 4320;
 
 private:
     AVCodecContext* m_codec { nullptr };
     AVFrame* m_frame { nullptr };
+    bool m_awaitingHardware { false };
 };
 
 // Convert arbitrary PCM to interleaved float samples at the mixer's rate.

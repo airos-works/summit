@@ -1213,6 +1213,64 @@ frames; in the second, `hls` had a gap over 500 ms and `dash` dropped 37 of
 179 frames. Windows servicing kept the guest disk 150 to 200% busy during
 these runs.
 
+##### The first hardware decoder and the second range (19 December)
+
+Creating the first CUDA device after Windows starts takes three to six
+seconds on the Tesla P4, and a new web process takes about 0.7 seconds more
+for its own. Playback waited for it. The device is now created on a thread
+of its own. Video up to 1080p starts in software if the device is not there
+within 150 ms and moves to it at the next key frame: the software decoder's
+pictures are drained first, and a device that fails leaves the track in
+software. Larger video still waits for the device: in software, 4K60 H.264
+dropped 113 of 720 frames before the move after a boot and 149 in a warm
+process, with pauses of 1.2 to 1.4 seconds, because software decoding at
+that size falls behind and takes the CPU from the page. A device that failed
+once is not tried again in the same process.
+
+The uhd test on Windows 11 with NVDEC, first playback after a restart and
+then again in a new browser process (start is the time from the play request
+to the first frame, in milliseconds):
+
+| Build | First after restart | Warm |
+| --- | --- | --- |
+| 0.1.9402.1, waits for the device | 3,711, 9 H.264 drops | 937 |
+| 0.1.9403.1, software first at every size | 1,181, 113 drops, 1.4 s pause | 483, 149 drops |
+| 0.1.9404.1, software first up to 1080p | 4,152, 10 drops | 752, 1 drop |
+
+Automatic selection (D3D11VA first, which this adapter does not offer) gave
+3,805 and 910 ms with 0.1.9402.1. HEVC Main 10 started in 291 to 461 ms in
+all runs, because by then the process has its device.
+
+The file reader used to ask for the next 1 MiB range only when the demuxer
+needed its bytes. With the CPUs busy decoding, each range took 0.2 to 1.1
+seconds to arrive although the server sent it in a few milliseconds, and the
+decoder waited. Now the reader keeps one range ahead: the next request goes
+out when the previous one completes, and the demuxer takes its bytes from the
+range already read (`window from read-ahead` in the reader trace).
+`SUMMIT_READ_AHEAD=0` turns this off for comparisons. On Windows 11 with
+software decoding, two runs each in alternating order with 0.1.9403.1:
+
+| Read-ahead | H.264 drops | Largest H.264 gaps (ms) | HEVC drops |
+| --- | --- | --- | --- |
+| Off | 64, 24 | 240, 160 | 0, 2 |
+| On | 7, 12 | 65, 81 | 1, 0 |
+
+With 0.1.9404.1, which has both, at matched conditions on the same day:
+
+- The uhd test on Windows 11 with five busy threads passed with NVDEC (15
+  H.264 drops, largest gap 150 ms), automatic selection (11, 117 ms) and
+  software decoding (19, 96 ms). HEVC Main 10 dropped none.
+- The standard clip suite passed twice on Windows 11 (automatic selection, at
+  most 9 drops per clip) and twice on the clean Windows 10 guest (software,
+  at most 1 drop per clip). 0.1.9402.1 on the same Windows 10 guest passed
+  once and failed once: its first clip dropped 72 of 360 frames.
+- Between five and ten seconds after playback, Summit and its helpers used 0
+  to 0.06 seconds of CPU time, and the P4 reported 0% GPU and decoder use and
+  9 MiB of memory, at 7.1 to 7.6 W (24 W in one sample just after a run).
+
+Windows 10 with four vCPUs still cannot decode 4K60 H.264 in software in real
+time (see above). That is the guest's limit, not a stall.
+
 #### First launch after an update or restart
 
 For a restored page or an external link, Summit starts the first web
@@ -1471,6 +1529,107 @@ We have not found what the wait is, so this is still open. On Windows 11 the
 same stage takes 1.1 to 2.0 seconds. The `%TEMP%` clean-up found no unfinished
 compiles left on either guest (119 and 69 files of the name pattern, none
 with the placeholder header).
+
+##### What the Windows 10 process starts wait for (19 December)
+
+A kernel trace of one of those Windows 10 launches (file I/O, file system
+filters, Defender's events and CPU samples once a millisecond) shows what
+the `Executive` waits were: Windows loading DLLs and Defender scanning the
+files as they were opened.
+
+- Windows 10 loads a program's DLLs on loader worker threads, and the main
+  thread waits for them in an `Executive` wait. Defender's file system filter
+  scans each file before its open completes.
+- Each scan took 50 to 120 ms in Defender's engine, but the requests waited
+  in its queue for up to 5.6 seconds. Summit's main thread waited 5.6
+  seconds to open `Profile.json` and a loader thread 5.5 seconds for
+  `jpeg62.dll`. The network process waited 4.6 seconds for its `salt` file
+  and then 4.7 seconds for `altsvc-cache.txt` before it could answer the
+  browser. The browser's threads waited 15.4 seconds for scans in all, 7.1
+  of them on the main thread.
+- One of Defender's real-time protection threads (`MpRtp.dll`) used a whole
+  vCPU from the moment Summit started until 37 seconds later. Defender
+  checked Summit's unsigned files for signatures and sent cloud reports
+  (`IsSignedFile`, `GetHashes(ValidateTrust)`, `spynet_report`). Windows
+  servicing (`TiWorker`) deleted 1,101 files in the same minute.
+- Before it started the web process, the main thread spent about a second
+  on Summit's own setup with a cold disk: 460 ms preparing Windows Hello for
+  Sync (`UserConsentVerifier`, `twinapi.appcore.dll` and `ncrypt.dll`), then
+  the extension service and loading `WindowsCodecs.dll`.
+
+Summit's own work before the first page was the smaller part. Most of the
+time went to Defender, and some of it to creating the processes: the old
+record had the first web process created at 332 ms, but `CreateProcess` only
+returned on the main thread at 4,140 ms, and the network process was created
+only after that.
+
+##### A clean Windows 10 guest and Defender (19 December)
+
+The Windows 10 guest was reinstalled from Microsoft's Windows 10 Enterprise
+LTSC 2021 evaluation ISO (build 19044.1288), as downloaded from the
+Evaluation Center. That image's evaluation period has already ended: it
+installs, but `slmgr /dlv` reports `TIMEBASED_EVAL` with status
+`Notification` (0xC004F009, grace time expired), activation fails, and the
+licensing service shuts Windows down about an hour after each boot. Nothing
+was done about that. Runs were kept within the hour after a boot. The
+update service installed the servicing stack, the Defender platform
+(4.18.26110.10) and signatures, and the .NET rollup. The September 2026
+cumulative update could not finish within an hour before Windows shut down,
+in two tries, and was left out. Then automatic updates, the update, search
+and delivery optimization services and scheduled maintenance were turned
+off.
+
+Startup.ps1 with eight restored tabs, six launches after a restart (the
+first is the cold one), 0.1.9402.1, without and with a temporary Defender
+exclusion of Summit's program and profile folders and its four executables,
+which was removed afterwards. Times are milliseconds from Summit's start to
+the first navigation's policy request:
+
+| Guest | Defender | Cold | Warm (5 launches) |
+| --- | --- | ---: | --- |
+| Windows 10, 4 vCPUs | on | 29,449 | 8,105–12,684 |
+| Windows 10, 4 vCPUs | Summit excluded | 3,865 | 378–604 |
+| Windows 11, 8 vCPUs | on | 4,008 | 1,149–1,675 |
+| Windows 11, 8 vCPUs | Summit excluded | 2,611 | 451–594 |
+
+On Windows 10 without the exclusion, each `CreateProcess` for the web and
+the network process took four to five seconds during startup, one after the
+other. The same call from a test program, for the same executable, outside
+Summit's startup, returned in 10 ms, with or without handle inheritance,
+from the desktop or a service session. A Defender performance recording
+of a warm run counted 195 scans of Summit's files taking 12 seconds in all.
+`WebKit2.dll` (1.2 s), `JavaScriptCore.dll` and `libcrypto-3-x64.dll` were
+scanned once each and then served from Defender's cache. Its cloud requests
+took 0.1 to 0.5 s each. Neither explains a process creation waiting five
+seconds, and Defender's own log says nothing more about it. Defender is
+what makes the difference, so it is reported here as Windows' part.
+Signing the executables and DLLs (Authenticode) is the usual way to get
+Defender to trust them. That needs a code signing certificate.
+
+Off the main thread: an experiment that was not merged. Two test builds
+created WebKit's processes on another thread, so that a slow `CreateProcess`
+would not hold up the browser, and started the first page's web and network
+processes before the content blocker, Since Last Visit, Sync and the
+extension service. 0.1.9403.1 created the processes in parallel, 0.1.9404.1
+one at a time in the order asked for. The window was ready at once, but on
+Windows 11 the first navigation came later:
+
+| Build | Windows 10, warm | Windows 11, warm |
+| --- | --- | --- |
+| 0.1.9402.1, on the main thread | 8,105–12,684 | 1,149–1,675 |
+| 0.1.9403.1, parallel, other thread | – | 1,214–4,486 |
+| 0.1.9404.1, in order, other thread | 5,541–7,357 | 5,384–6,799 |
+
+Sampling the threads showed why. On the main thread, `CreateProcess`
+returned 0.44 s after Windows 11 had created the web process. On another
+thread, while the browser went on to open its window, the new process's
+first thread waited 3 to 3.3 seconds to run. Created in parallel, the network process ran at once and the web
+process still waited. With the Defender exclusion both builds started their
+processes at once and navigated in about 0.4 seconds, so this wait is
+Defender's as well. A kernel trace with stacks could not be decoded with the
+Windows Performance Toolkit on the Windows 11 guest, so where exactly it
+waits remains open. Windows 10 gained 3 to 5 seconds and Windows 11 lost 4,
+so both changes were left out. The patches are kept with the #599 notes.
 
 #### Display scaling
 

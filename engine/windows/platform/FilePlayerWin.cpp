@@ -10,6 +10,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <wtf/MainThread.h>
@@ -47,6 +48,17 @@ static void traceReader(const void* reader, const char* format, ...)
     std::lock_guard guard(lock);
     std::fprintf(file, "%.3f %p %s\n", MonotonicTime::now().secondsSinceEpoch().seconds(), reader, line);
     std::fflush(file);
+}
+
+// SUMMIT_READ_AHEAD=0: one range at a time, each asked for only when the
+// demuxer needs its bytes (the behaviour before #600, for comparisons).
+static bool readAhead()
+{
+    static const bool enabled = [] {
+        const char* setting = std::getenv("SUMMIT_READ_AHEAD");
+        return !setting || std::strcmp(setting, "0");
+    }();
+    return enabled;
 }
 
 // FFmpeg only sees a seekable AVIO buffer. WebKit's platform media loader
@@ -111,29 +123,43 @@ public:
 
     void complete(uint64_t id, std::vector<uint8_t>&& bytes, int64_t length)
     {
-        traceReader(this, "complete %llu (active %llu) %zu bytes of %lld", static_cast<unsigned long long>(id),
-            static_cast<unsigned long long>(m_activeRequest), bytes.size(), static_cast<long long>(length));
+        traceReader(this, "complete %llu (active %llu%s) %zu bytes of %lld", static_cast<unsigned long long>(id),
+            static_cast<unsigned long long>(m_activeRequest), m_requestAhead ? ", ahead" : "", bytes.size(), static_cast<long long>(length));
         if (m_stop || !id || m_activeRequest != id)
             return;
+        bool again = false;
         {
             std::lock_guard lock(m_mutex);
             m_activeRequest = 0;
-            if (bytes.empty() || (m_length >= 0 && m_length != length) || length < 0
-                || m_requestedPosition >= length || static_cast<int64_t>(bytes.size()) > length - m_requestedPosition)
+            bool valid = !bytes.empty() && (m_length < 0 || m_length == length) && length >= 0
+                && m_requestStart < length && static_cast<int64_t>(bytes.size()) <= length - m_requestStart;
+            if (m_requestAhead) {
+                // A failed read-ahead is not an error: the demuxer asks again.
+                if (valid) {
+                    m_ahead = WTF::move(bytes);
+                    m_aheadStart = m_requestStart;
+                }
+                if (m_waiting && takeAhead(m_requestedPosition))
+                    m_waiting = false;
+                again = m_waiting || m_wantAhead;
+            } else if (!valid)
                 m_networkError = true;
             else {
                 m_length = length;
-                m_windowStart = m_requestedPosition;
+                m_windowStart = m_requestStart;
                 m_window = WTF::move(bytes);
+                wantAhead();
+                again = m_wantAhead;
             }
-            m_waiting = false;
+            if (!m_requestAhead)
+                m_waiting = false;
         }
         m_wake.notify_all();
         // A paused player has no playback timer. If this range fills an
         // already nonempty packet queue, the reader can block without
         // scheduling another pump. Let the page observe the end of the
         // request even then. Coalesce with any pending packet delivery.
-        if (m_data && !m_networkError)
+        if ((m_data || again) && !m_networkError)
             schedule();
     }
 
@@ -148,8 +174,35 @@ public:
             return;
         }
         std::unique_lock lock(m_mutex);
+        // A read-ahead that the demuxer will not use (it sought elsewhere)
+        // gives way to the range it waits for.
+        if (m_waiting && m_activeRequest && m_requestAhead
+            && (m_requestedPosition < m_requestStart || m_requestedPosition >= m_requestStart + 1024 * 1024)) {
+            auto cancelled = std::exchange(m_activeRequest, 0);
+            traceReader(this, "cancel read-ahead %llu", static_cast<unsigned long long>(cancelled));
+            lock.unlock();
+            m_hooks.cancel(cancelled);
+            lock.lock();
+        }
+        if (!m_waiting && !m_activeRequest && m_wantAhead) {
+            m_wantAhead = false;
+            int64_t start = m_windowStart + static_cast<int64_t>(m_window.size());
+            if (m_length > 0 && start < m_length && !(m_aheadStart == start && !m_ahead.empty())) {
+                m_activeRequest = ++m_nextRequest;
+                m_requestStart = start;
+                m_requestAhead = true;
+                uint64_t last = std::min<uint64_t>(start + 1024 * 1024 - 1, m_length - 1);
+                traceReader(this, "request %llu bytes %lld-%llu ahead", static_cast<unsigned long long>(m_activeRequest),
+                    static_cast<long long>(start), static_cast<unsigned long long>(last));
+                lock.unlock();
+                m_hooks.request(m_activeRequest, { m_url, SummitDASH::ByteRange { static_cast<uint64_t>(start), last }, nullptr }, 32 * 1024 * 1024);
+                lock.lock();
+            }
+        }
         if (m_waiting && !m_activeRequest) {
             m_activeRequest = ++m_nextRequest;
+            m_requestStart = m_requestedPosition;
+            m_requestAhead = false;
             auto start = static_cast<uint64_t>(m_requestedPosition);
             // A small first probe for fast start, larger sequential reads
             // thereafter. An HTTP 200 fallback has its own hard byte limit.
@@ -246,6 +299,9 @@ private:
             return AVERROR_EXIT;
         if (count <= 0 || (m_length >= 0 && m_position >= m_length))
             return AVERROR_EOF;
+        if ((m_position < m_windowStart || m_position - m_windowStart >= static_cast<int64_t>(m_window.size()))
+            && takeAhead(m_position))
+            schedule();
         if (m_position < m_windowStart || m_position - m_windowStart >= static_cast<int64_t>(m_window.size())) {
             m_requestedPosition = m_position;
             m_waiting = true;
@@ -323,6 +379,25 @@ private:
         return true;
     }
 
+    // With m_mutex held: make the read-ahead range the window if it holds
+    // this position, and want the range after it.
+    bool takeAhead(int64_t position)
+    {
+        if (m_ahead.empty() || position < m_aheadStart || position - m_aheadStart >= static_cast<int64_t>(m_ahead.size()))
+            return false;
+        traceReader(this, "window from read-ahead at %lld", static_cast<long long>(m_aheadStart));
+        m_window = std::exchange(m_ahead, { });
+        m_windowStart = std::exchange(m_aheadStart, -1);
+        wantAhead();
+        return true;
+    }
+
+    void wantAhead()
+    {
+        if (readAhead() && m_length > 0 && m_windowStart + static_cast<int64_t>(m_window.size()) < m_length)
+            m_wantAhead = true;
+    }
+
     bool readPackets();
     struct Packet {
         unsigned track;
@@ -351,6 +426,11 @@ private:
     int m_blockedTrack { -1 };
     MonotonicTime m_lastStatus;
     int64_t m_length { -1 }, m_windowStart { 0 }, m_position { 0 }, m_requestedPosition { 0 };
+    // Read-ahead (#600): the next range, asked for as soon as a window
+    // arrives, so the demuxer need not wait a whole round trip per range.
+    std::vector<uint8_t> m_ahead;
+    int64_t m_aheadStart { -1 }, m_requestStart { 0 };
+    bool m_requestAhead { false }, m_wantAhead { false };
 };
 bool SummitFileReader::readPackets()
 {

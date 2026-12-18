@@ -4,8 +4,12 @@
 #include <libyuv/convert_argb.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string_view>
 #include <thread>
 #ifndef NOMINMAX
@@ -58,18 +62,107 @@ static AVPixelFormat chooseFormat(AVCodecContext* codec, const AVPixelFormat* fo
     return software;
 }
 
+// A device type that failed once fails for the whole process: trying D3D11
+// on an adapter without video decoding costs 0.2 to 0.8 s each time.
+static std::atomic<bool> processNoD3D, processNoCUDA;
+
+struct VideoDevice::Creation {
+    std::mutex lock;
+    std::condition_variable done;
+    bool finished { false };
+    AVBufferRef* device { nullptr };
+    bool noD3D { false };
+    bool noCUDA { false };
+    ~Creation() { av_buffer_unref(&device); }
+};
+
+void VideoDevice::adopt()
+{
+    if (!m_creation)
+        return;
+    {
+        std::lock_guard lock(m_creation->lock);
+        if (!m_creation->finished)
+            return;
+        m_noD3D |= m_creation->noD3D;
+        m_noCUDA |= m_creation->noCUDA;
+        if (!m_device && m_creation->device)
+            m_device = av_buffer_ref(m_creation->device);
+    }
+    m_creation = nullptr;
+}
+
+bool VideoDevice::settled()
+{
+    adopt();
+    return !m_creation;
+}
+
+bool VideoDevice::prepare(std::span<const AVHWDeviceType> types, int waitMilliseconds)
+{
+    adopt();
+    if (m_device)
+        return true;
+    std::vector<AVHWDeviceType> wanted;
+    for (auto type : types) {
+        bool cuda = type == AV_HWDEVICE_TYPE_CUDA;
+        if (!(cuda ? m_noCUDA || processNoCUDA : m_noD3D || processNoD3D))
+            wanted.push_back(type);
+    }
+    if (wanted.empty())
+        return true;
+    if (!m_creation) {
+        auto creation = std::make_shared<Creation>();
+        m_creation = creation;
+        std::thread([creation, wanted = std::move(wanted)] {
+            AVBufferRef* device = nullptr;
+            bool noD3D = false, noCUDA = false;
+            for (auto type : wanted) {
+                if (av_hwdevice_ctx_create(&device, type, nullptr, nullptr, 0) >= 0)
+                    break;
+                device = nullptr;
+                (type == AV_HWDEVICE_TYPE_CUDA ? noCUDA : noD3D) = true;
+            }
+            if (noD3D)
+                processNoD3D = true;
+            if (noCUDA)
+                processNoCUDA = true;
+            {
+                std::lock_guard lock(creation->lock);
+                creation->device = device;
+                creation->noD3D = noD3D;
+                creation->noCUDA = noCUDA;
+                creation->finished = true;
+            }
+            creation->done.notify_all();
+        }).detach();
+    }
+    {
+        auto creation = m_creation;
+        std::unique_lock lock(creation->lock);
+        if (waitMilliseconds < 0)
+            creation->done.wait(lock, [&] { return creation->finished; });
+        else
+            creation->done.wait_for(lock, std::chrono::milliseconds(waitMilliseconds), [&] { return creation->finished; });
+    }
+    return settled();
+}
+
 bool VideoDevice::attach(AVCodecContext& context, AVHWDeviceType type)
 {
+    adopt();
     for (int i = 0; auto* config = avcodec_get_hw_config(context.codec, i); ++i) {
         if (config->device_type != type || !(config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))
             continue;
-        auto& unavailable = type == AV_HWDEVICE_TYPE_CUDA ? m_noCUDA : m_noD3D;
-        if (unavailable)
+        bool cuda = type == AV_HWDEVICE_TYPE_CUDA;
+        auto& unavailable = cuda ? m_noCUDA : m_noD3D;
+        if (unavailable || (cuda ? processNoCUDA : processNoD3D))
             return false;
         if (!m_device || reinterpret_cast<AVHWDeviceContext*>(m_device->data)->type != type) {
             AVBufferRef* device = nullptr;
             if (av_hwdevice_ctx_create(&device, type, nullptr, nullptr, 0) < 0) {
                 unavailable = true;
+                (cuda ? processNoCUDA : processNoD3D) = true;
                 return false;
             }
             av_buffer_unref(&m_device);
@@ -88,7 +181,7 @@ bool VideoDevice::attach(AVCodecContext& context, AVHWDeviceType type)
     return false;
 }
 
-int Decoder::open(const AVCodecParameters& parameters, AVRational timeBase, VideoDevice* hardware)
+int Decoder::open(const AVCodecParameters& parameters, AVRational timeBase, VideoDevice* hardware, Hardware when)
 {
     if (m_codec || parameters.width < 0 || parameters.height < 0
         || int64_t(parameters.width) * parameters.height > maxPixels || parameters.ch_layout.nb_channels > 32)
@@ -137,7 +230,25 @@ int Decoder::open(const AVCodecParameters& parameters, AVRational timeBase, Vide
         std::string_view mode = setting ? setting : "auto";
         if (hardware && mode != "software"
             && (!smallAVC || hardware->active() || mode == "d3d11va" || mode == "nvdec")) {
-            if (mode == "nvdec")
+            // The device types this decoder can use, in the order tried.
+            auto supports = [&](AVHWDeviceType type) {
+                for (int i = 0; auto* config = avcodec_get_hw_config(codec, i); ++i) {
+                    if (config->device_type == type && (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))
+                        return true;
+                }
+                return false;
+            };
+            AVHWDeviceType types[2];
+            size_t count = 0;
+            if (mode != "nvdec" && supports(AV_HWDEVICE_TYPE_D3D11VA))
+                types[count++] = AV_HWDEVICE_TYPE_D3D11VA;
+            if (mode != "d3d11va" && supports(AV_HWDEVICE_TYPE_CUDA))
+                types[count++] = AV_HWDEVICE_TYPE_CUDA;
+            // A device made earlier in this process takes tens of
+            // milliseconds; wait that long rather than start in software.
+            if (!hardware->prepare(std::span(types, count), when == Hardware::Later ? 150 : -1))
+                m_awaitingHardware = true;
+            else if (mode == "nvdec")
                 hardware->attach(*m_codec, AV_HWDEVICE_TYPE_CUDA);
             else if (!hardware->attach(*m_codec, AV_HWDEVICE_TYPE_D3D11VA) && mode != "d3d11va")
                 hardware->attach(*m_codec, AV_HWDEVICE_TYPE_CUDA);
