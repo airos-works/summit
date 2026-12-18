@@ -38155,7 +38155,7 @@ index a089d29e2ff12ffb2330451fe2f9300bf478a166..3e2a5e9a09bf30bde1cb91dac91e9e8b
  }
  
 diff --git a/Source/WebCore/html/HTMLMediaElement.cpp b/Source/WebCore/html/HTMLMediaElement.cpp
-index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539de413feb1 100644
+index b196ede809b792f8e969ac07d92e782223e2ddf8..5599afa5ca4773cd9f368f04cd4f4b7514d88080 100644
 --- a/Source/WebCore/html/HTMLMediaElement.cpp
 +++ b/Source/WebCore/html/HTMLMediaElement.cpp
 @@ -26,6 +26,9 @@
@@ -38168,7 +38168,20 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
  
  #if ENABLE(VIDEO)
  
-@@ -794,8 +797,23 @@ void HTMLMediaElement::initializeMediaSession()
+@@ -752,8 +755,12 @@ void HTMLMediaElement::initializeMediaSession()
+                 mediaSession->addBehaviorRestriction(MediaElementSession::RequireUserGestureForLoad);
+         }
+ 
++#if !USE(SUMMIT)
++        // Summit's Energy Saver (#626) uses low power mode for its 30 fps
++        // rendering only: videos keep starting by themselves, as on mains.
+         if (page && page->isLowPowerModeEnabled())
+             mediaSession->addBehaviorRestriction(MediaElementSession::RequireUserGestureForVideoDueToLowPowerMode);
++#endif
+ 
+         if (page && page->isAggressiveThermalMitigationEnabled())
+             mediaSession->addBehaviorRestriction(MediaElementSession::RequireUserGestureForVideoDueToAggressiveThermalMitigation);
+@@ -794,8 +801,23 @@ void HTMLMediaElement::initializeMediaSession()
      mediaSession->clientWillBeginAutoplaying();
  }
  
@@ -38192,7 +38205,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
      HTMLMEDIAELEMENT_RELEASE_LOG(Destructor);
  
      if (m_seekRequest->hasCallback())
-@@ -996,6 +1014,10 @@ void HTMLMediaElement::unregisterWithDocument(Document& document)
+@@ -996,6 +1018,10 @@ void HTMLMediaElement::unregisterWithDocument(Document& document)
  
  void HTMLMediaElement::didMoveToNewDocument(Document& oldDocument, Document& newDocument)
  {
@@ -38203,7 +38216,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
      ActiveDOMObject::didMoveToNewDocument(newDocument);
      HTMLMEDIAELEMENT_RELEASE_LOG(DidMoveToNewDocument);
  
-@@ -1597,6 +1619,24 @@ HTMLMediaElement::NetworkState HTMLMediaElement::networkState() const
+@@ -1597,6 +1623,24 @@ HTMLMediaElement::NetworkState HTMLMediaElement::networkState() const
  
  String HTMLMediaElement::canPlayType(const String& mimeType) const
  {
@@ -38228,7 +38241,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
      MediaEngineSupportParameters parameters {
          .type = ContentType(mimeType),
          .supportsLimitedMatroska = limitedMatroskaSupportEnabled(),
-@@ -1924,7 +1964,28 @@ void HTMLMediaElement::selectMediaResource()
+@@ -1924,7 +1968,28 @@ void HTMLMediaElement::selectMediaResource()
  
  void HTMLMediaElement::queueSelectMediaResourceTask()
  {
@@ -38258,7 +38271,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
          HTMLMEDIAELEMENT_RELEASE_LOG_WITH_THIS(&element, SelectMediaResourceLambdaTaskFired);
          // 5. If the media element’s blocked-on-parser flag is false, then populate the list of pending text tracks.
          // HTMLMediaElement::textTracksAreReady will need "... the text tracks whose mode was not in the
-@@ -2060,6 +2121,11 @@ void HTMLMediaElement::queueSelectMediaResourceTask()
+@@ -2060,6 +2125,11 @@ void HTMLMediaElement::queueSelectMediaResourceTask()
              // No type or key system information is available when the url comes
              // from the 'src' attribute so MediaPlayer
              // will have to pick a media engine based on the file extension.
@@ -38270,7 +38283,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
              ContentType contentType;
              element.loadResource(absoluteURL, contentType);
              HTMLMEDIAELEMENT_RELEASE_LOG_WITH_THIS(&element, SelectMediaResourceUsingSrcAttributeUrl);
-@@ -3191,7 +3257,13 @@ void HTMLMediaElement::mediaLoadingFailedFatally(MediaPlayer::NetworkState error
+@@ -3191,7 +3261,13 @@ void HTMLMediaElement::mediaLoadingFailedFatally(MediaPlayer::NetworkState error
          ASSERT_NOT_REACHED();
  
  #if ENABLE(MEDIA_SOURCE)
@@ -38285,7 +38298,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
  #endif
  
      // 3 - Set the element's networkState attribute to the NETWORK_IDLE value.
-@@ -3822,7 +3894,15 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
+@@ -3822,7 +3898,15 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
      // 4. If the media data is CORS-same-origin and not mixed content, run the following steps:
      //   4.1. Let initDataType be the string representing the Initialization Data Type of the Initialization Data.
      //   4.2. Let initData be the Initialization Data.
@@ -38302,7 +38315,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
  
      // 5. Queue a task to create an event named encrypted that does not bubble and is not cancellable using the
      //    MediaEncryptedEvent interface with its type attribute set to encrypted and its isTrusted attribute
-@@ -3832,7 +3912,7 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
+@@ -3832,7 +3916,7 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
      //      initData = initData
      auto initializer = MediaEncryptedEvent::Init {
          { false, false, false },
@@ -38311,7 +38324,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
          WTF::move(initData)
      };
      scheduleEvent(MediaEncryptedEvent::create(eventNames().encryptedEvent, WTF::move(initializer), Event::IsTrusted::Yes));
-@@ -6450,7 +6530,7 @@ void HTMLMediaElement::handlePlaybackPositionChanged()
+@@ -6450,7 +6534,7 @@ void HTMLMediaElement::handlePlaybackPositionChanged()
      bool canReachEnd = true;
  #if ENABLE(MEDIA_SOURCE)
      if (m_mediaSource)
@@ -38320,7 +38333,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
  #endif
  
      // When the current playback position reaches the end of the media resource then the user agent must follow these steps:
-@@ -6946,8 +7026,17 @@ bool HTMLMediaElement::endedPlayback() const
+@@ -6946,8 +7030,17 @@ bool HTMLMediaElement::endedPlayback() const
      // of playback is forwards, Either the media element does not have a loop attribute specified,
      // or the media element has a current media controller.
      MediaTime now = currentMediaTime();
@@ -38339,7 +38352,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..5374a93a5031c12e744045d840e7539d
  
      // or the current playback position is the earliest possible position and the direction
      // of playback is backwards
-@@ -9166,7 +9255,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
+@@ -9166,7 +9259,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
  
  HTMLMediaElement::SleepType HTMLMediaElement::shouldDisableSleep() const
  {
@@ -182857,10 +182870,10 @@ index 0000000000000000000000000000000000000000..61a7a26cd66cc64202f0b869c0668a23
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9ad94385633fc8efc6e435747c7db6847aa73e11
+index 0000000000000000000000000000000000000000..b4a643f7afdcf281678b3a375e98235401937289
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,281 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -183055,6 +183068,13 @@ index 0000000000000000000000000000000000000000..9ad94385633fc8efc6e435747c7db684
 +    });
 +}
 +
++void BWebKitSetLowPowerMode(bool enabled)
++{
++    RunLoop::mainSingleton().dispatch([enabled] {
++        WebProcessProxy::setLowPowerModeSummit(enabled);
++    });
++}
++
 +std::string BWebKitView::Diagnostics(bigtime_t timeout) const
 +{
 +    auto state = m_state;
@@ -183137,10 +183157,10 @@ index 0000000000000000000000000000000000000000..9ad94385633fc8efc6e435747c7db684
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.h b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..86cf05d707dac4d57b5a78d5c1ee14112a7dd856
+index 0000000000000000000000000000000000000000..443b286cf82b996d98a351878811062f8b86642c
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.h
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,87 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -183184,6 +183204,14 @@ index 0000000000000000000000000000000000000000..86cf05d707dac4d57b5a78d5c1ee1411
 +// few seconds after tabs close (Summit #620). Any thread; returns at once.
 +#define B_WEBKIT_HAS_RELEASE_FREE_MEMORY 1
 +WK_EXPORT void BWebKitReleaseFreeMemory();
++
++// Energy Saver (Summit #626): every page's low power mode, as WebKit's
++// LowPowerModeNotifier would set it on a device saving power. Pages then get
++// 30 rendering updates (requestAnimationFrame callbacks) a second, wider
++// timer alignment, and their compositors 30 frames a second. Pages of web
++// processes started later get it too. Any thread; returns at once.
++#define B_WEBKIT_HAS_LOW_POWER_MODE 1
++WK_EXPORT void BWebKitSetLowPowerMode(bool enabled);
 +
 +// Crash reports. A host that wants to hear about a web process that crashes
 +// creates a port and puts its id in the environment, as
@@ -185786,10 +185814,10 @@ index 0000000000000000000000000000000000000000..483a3cbe80806161006814bf6acaebaf
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5d8f4b2bdfaddd190cddb1a0b2ade0c218c35b43
+index 0000000000000000000000000000000000000000..4cae9424c1a8b9b05e7c5690eefa77cf920aa11e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,766 @@
+@@ -0,0 +1,769 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -186054,6 +186082,9 @@ index 0000000000000000000000000000000000000000..5d8f4b2bdfaddd190cddb1a0b2ade0c2
 +    // can see asks, keep the screen blanker away, for example by putting
 +    // the pointer where it already is every 20 s (set_mouse_position).
 +    B_WEBKIT_STATE_CHANGED = 'wsta',
++    // State snapshots include "postPage" (bool): the committed page is the
++    // answer to a form that was sent (POST), which loading it again would
++    // send again.
 +    // State snapshots include "softwareRendering" (bool): the web process
 +    // selected CPU rendering because graphics acceleration is unavailable.
 +    // The page's web process is gone. A second notice follows with "reason":
@@ -188256,10 +188287,10 @@ index 79fdb7699f9cf3593d7865a50948a0bd3cc7b06b..2c61901be6a9407abed02a3e7f641c9d
  
 diff --git a/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp b/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b21baa036a7e804324c2018dc76277402b721b5
+index 0000000000000000000000000000000000000000..3d92af330db466540391ae793290d8336f4aabd1
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,189 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// Summit for Linux: engine internals for the browser's debugging tools (its
@@ -188434,6 +188465,16 @@ index 0000000000000000000000000000000000000000..9b21baa036a7e804324c2018dc762774
 +        malloc_trim(0);
 +#endif
 +    })->detach();
++}
++
++// Energy Saver (Summit #626): every page's low power mode, as WebKit's
++// LowPowerModeNotifier sets it when power-profiles-daemon saves power (30
++// rendering updates a second, wider timer alignment); off gives the pages
++// that notifier's own state back. Pages of web processes started later get
++// it too. Main thread.
++WK_EXPORT void webkit_summit_set_low_power_mode(gboolean enabled)
++{
++    WebProcessProxy::setLowPowerModeSummit(enabled);
 +}
 +
 +} // extern "C"
@@ -248956,7 +248997,7 @@ index 0eb9ab8428ea66249e6a843e6a73acc50d1ce2fb..069ccca0345b29f52359ec6b7a88d6b3
  #endif
      void textCheckerStateChanged();
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index 8124e7838333688937863f546f22be044432e829..63634d1ddd38bad2a57ebf00f7acc1e4e58d962d 100644
+index 8124e7838333688937863f546f22be044432e829..aeea26706d60f4b9c2d3108b9ad331fee092ff05 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -248980,7 +249021,34 @@ index 8124e7838333688937863f546f22be044432e829..63634d1ddd38bad2a57ebf00f7acc1e4
  #include "WebProcessPool.h"
  #include "WebProcessProxyMessages.h"
  #include "WebSWContextManagerConnectionMessages.h"
-@@ -733,6 +739,16 @@ void WebProcessProxy::setWebsiteDataStore(WebsiteDataStore& dataStore)
+@@ -292,6 +298,26 @@ Vector<Ref<WebProcessProxy>> WebProcessProxy::allProcesses()
+     });
+ }
+ 
++#if USE(SUMMIT)
++static bool s_lowPowerModeSummit;
++
++bool WebProcessProxy::lowPowerModeSummit()
++{
++    return s_lowPowerModeSummit;
++}
++
++void WebProcessProxy::setLowPowerModeSummit(bool enabled)
++{
++    if (s_lowPowerModeSummit == enabled)
++        return;
++    s_lowPowerModeSummit = enabled;
++    for (Ref process : allProcesses()) {
++        if (!process->isDummyProcessProxy())
++            process->send(Messages::WebProcess::SetLowPowerModeSummit(enabled), 0);
++    }
++}
++#endif
++
+ RefPtr<WebProcessProxy> WebProcessProxy::processForIdentifier(ProcessIdentifier identifier)
+ {
+     return allProcessMap().get(identifier);
+@@ -733,6 +759,16 @@ void WebProcessProxy::setWebsiteDataStore(WebsiteDataStore& dataStore)
      logger().setEnabled(this, isAlwaysOnLoggingAllowed());
      updateRegistrationWithDataStore();
      send(Messages::WebProcess::SetWebsiteDataStoreParameters(protect(processPool())->webProcessDataStoreParameters(*this, dataStore)), 0);
@@ -248997,7 +249065,7 @@ index 8124e7838333688937863f546f22be044432e829..63634d1ddd38bad2a57ebf00f7acc1e4
  
      // Delay construction of the WebLockRegistryProxy until the WebProcessProxy has a data store since the data store holds the
      // LocalWebLockRegistry.
-@@ -1027,6 +1043,14 @@ void WebProcessProxy::shutDown()
+@@ -1027,6 +1063,14 @@ void WebProcessProxy::shutDown()
          destroyWasmDebuggerTarget();
  #endif
  
@@ -249012,7 +249080,7 @@ index 8124e7838333688937863f546f22be044432e829..63634d1ddd38bad2a57ebf00f7acc1e4
      shutDownProcess();
  
  #if ENABLE(LOGD_BLOCKING_IN_WEBCONTENT)
-@@ -2036,6 +2060,10 @@ bool WebProcessProxy::detectAndHandleTermination()
+@@ -2036,6 +2080,10 @@ bool WebProcessProxy::detectAndHandleTermination()
  void WebProcessProxy::didReceiveInvalidMessage(IPC::Connection& connection, IPC::MessageName messageName, const Vector<uint32_t>& indexOfObjectFailingDecoding)
  {
      logInvalidMessage(connection, messageName);
@@ -249023,10 +249091,14 @@ index 8124e7838333688937863f546f22be044432e829..63634d1ddd38bad2a57ebf00f7acc1e4
  
      WebProcessPool::didReceiveInvalidMessage(messageName);
  
-@@ -2141,6 +2169,13 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
+@@ -2141,6 +2189,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
  
      protect(processPool())->processDidFinishLaunching(*this);
      m_backgroundResponsivenessTimer->updateState();
++#if USE(SUMMIT)
++    if (lowPowerModeSummit())
++        send(Messages::WebProcess::SetLowPowerModeSummit(true), 0);
++#endif
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    // The session's proxy, secure DNS and GPC for the media player (#329).
 +    if (RefPtr dataStore = m_websiteDataStore) {
@@ -249037,7 +249109,7 @@ index 8124e7838333688937863f546f22be044432e829..63634d1ddd38bad2a57ebf00f7acc1e4
  
  #if ENABLE(IPC_TESTING_API)
      if (m_ignoreInvalidMessageForTesting)
-@@ -2312,6 +2347,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
+@@ -2312,6 +2371,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
      if (WebKit::isInspectorProcessPool(processPool()))
          return false;
  
@@ -249050,7 +249122,7 @@ index 8124e7838333688937863f546f22be044432e829..63634d1ddd38bad2a57ebf00f7acc1e4
      return true;
  }
  
-@@ -2334,6 +2375,20 @@ void WebProcessProxy::maybeShutDown()
+@@ -2334,6 +2399,20 @@ void WebProcessProxy::maybeShutDown()
          return;
      }
  
@@ -249071,6 +249143,23 @@ index 8124e7838333688937863f546f22be044432e829..63634d1ddd38bad2a57ebf00f7acc1e4
      // shutDownProcess() can re-entrantly trigger maybeShutDown() when
      // cancelAsyncReplyHandlers() releases shutdown-preventing scope tokens.
      if (state() == State::Terminated || m_isShuttingDown || !canTerminateAuxiliaryProcess())
+diff --git a/Source/WebKit/UIProcess/WebProcessProxy.h b/Source/WebKit/UIProcess/WebProcessProxy.h
+index 62bcf172acf928ca6a9f2ff5394cccae837c7adb..b7ae4c60ce09d58d5288c5ee3586cea74632beb1 100644
+--- a/Source/WebKit/UIProcess/WebProcessProxy.h
++++ b/Source/WebKit/UIProcess/WebProcessProxy.h
+@@ -298,6 +298,12 @@ public:
+     static RefPtr<WebProcessProxy> processForIdentifier(WebCore::ProcessIdentifier);
+     static Ref<WebProcessProxy> fromConnection(const IPC::Connection&);
+     static Vector<Ref<WebProcessProxy>> allProcesses();
++#if USE(SUMMIT)
++    // Energy Saver (Summit #626): low power mode for the pages of every web
++    // process, those started later included (WebProcess::setLowPowerModeSummit).
++    static void setLowPowerModeSummit(bool enabled);
++    static bool lowPowerModeSummit();
++#endif
+     NODELETE static WebPageProxy* webPage(WebPageProxyIdentifier);
+     NODELETE static WebPageProxy* webPage(WebCore::PageIdentifier);
+     NODELETE static WebPageProxy* audioCapturingWebPage();
 diff --git a/Source/WebKit/UIProcess/WebURLSchemeTask.cpp b/Source/WebKit/UIProcess/WebURLSchemeTask.cpp
 index 7ec75253b67b1aa7405e592d0c675d9194d20851..778528279db979c33e5bbf84b0d89c654c79fb9d 100644
 --- a/Source/WebKit/UIProcess/WebURLSchemeTask.cpp
@@ -261651,10 +261740,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d2502d32764c2034ae85ea9d4eca824a6f0bccf
+index 0000000000000000000000000000000000000000..a39192a879a07f40b92189e6bdbfe44423e9fb98
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4524 @@
+@@ -0,0 +1,4537 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -263320,6 +263409,9 @@ index 0000000000000000000000000000000000000000..1d2502d32764c2034ae85ea9d4eca824
 +            state->blockedRequests = 0;
 +#if USE(SUMMIT)
 +            syncDeviceInterfacesHaiku(page, *state);
++            // The page answers a form that was sent (Energy Saver keeps it
++            // loaded, Summit #626): the state's "postPage".
++            state->postPageHaiku = navigation && equalLettersIgnoringASCIICase(navigation->currentRequest().httpMethod(), "post"_s);
 +#endif
 +        }
 +#if USE(SUMMIT)
@@ -265013,6 +265105,9 @@ index 0000000000000000000000000000000000000000..1d2502d32764c2034ae85ea9d4eca824
 +        tabs->tabDidChange(m_page->identifier(), changes);
 +    }
 +    message.AddBool("keepScreenAwake", ScreenAwakeRequestsHaiku::singleton().keepsScreenAwake(*m_page));
++#if USE(SUMMIT)
++    message.AddBool("postPage", m_state->postPageHaiku);
++#endif
 +#if ENABLE(MEDIA_STREAM)
 +    auto mediaState = m_page->reportedMediaState();
 +    message.AddBool("capturingCamera", mediaState.containsAny({ WebCore::MediaProducerMediaState::HasActiveVideoCaptureDevice, WebCore::MediaProducerMediaState::HasMutedVideoCaptureDevice }));
@@ -265137,7 +265232,14 @@ index 0000000000000000000000000000000000000000..1d2502d32764c2034ae85ea9d4eca824
 +            auto fragmentDocument = request.httpMethod() == "GET"_s && url.hasFragmentIdentifier()
 +                && equalIgnoringFragmentIdentifier(url, m_page->pageLoadState().url())
 +                ? m_state->documentIdentifier : std::nullopt;
-+            String fragmentURL = fragmentDocument ? url.string() : String();
++            // The document's address loses a fragment directive (":~:text=",
++            // Summit #644): keep what didSameDocumentNavigation will compare.
++            String fragmentURL;
++            if (fragmentDocument) {
++                URL documentURL = url;
++                documentURL.consumeFragmentDirective();
++                fragmentURL = documentURL.string();
++            }
 +            navigationChangedHaiku(m_state);
 +            beginUnidentifiedLoadHaiku(m_state);
 +            const bigtime_t started = system_time();
@@ -267485,10 +267587,10 @@ index 0000000000000000000000000000000000000000..2f93298527cdd41e71a322f56fefe49e
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2b48ef067c5f4d1e3aa9f00fa9d69c042adad265
+index 0000000000000000000000000000000000000000..461c0ce025fa137269dc06fa8ce8c8166870ede3
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,322 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -267587,6 +267689,9 @@ index 0000000000000000000000000000000000000000..2b48ef067c5f4d1e3aa9f00fa9d69c04
 +    explicit WebViewStateHaiku(BMessenger);
 +    ~WebViewStateHaiku();
 +
++    // The committed page answers a POST (a form that was sent): the
++    // state's "postPage" (Summit #626). Main thread.
++    bool postPageHaiku { false };
 +    std::mutex mutex;
 +    WebViewGeometryHaiku geometry;
 +    BMessenger view;
@@ -309456,7 +309561,7 @@ index fff337cb2657c87acbfa68cbe921ad339d221124..bb8d2ad81ac3934c6da17c1d8ab19fd5
  #include "UpdateInfo.h"
  #include "WebDisplayRefreshMonitor.h"
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
-index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..f882ff268546afd315eace6320f737d1d8aa37ee 100644
+index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..6a70e7591214e8695dda8a7f3208362773365288 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 @@ -51,10 +51,58 @@
@@ -309615,7 +309720,7 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..f882ff268546afd315eace6320f737d1
  
      if (m_renderer) {
          if (m_layerTreeStateIsFrozen)
-@@ -270,10 +382,19 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
+@@ -270,10 +382,30 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
      m_renderer->scheduleRenderingUpdate();
  }
  
@@ -309623,6 +309728,17 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..f882ff268546afd315eace6320f737d1
 +std::optional<std::pair<MonotonicTime, Seconds>> DrawingAreaCoordinatedGraphics::compositorFrameGridHaiku() const
 +{
 +    return m_renderer ? m_renderer->compositorFrameGridHaiku() : std::nullopt;
++}
++#endif
++
++#if PLATFORM(HAIKU)
++void DrawingAreaCoordinatedGraphics::renderingUpdateFramesPerSecondChanged()
++{
++    // Energy Saver's low power mode (Summit #626) paces the compositor too.
++    if (!m_renderer)
++        return;
++    RefPtr page = m_webPage->corePage();
++    m_renderer->lowPowerModeChangedHaiku(page && page->isLowPowerModeEnabled());
 +}
 +#endif
 +
@@ -309636,15 +309752,18 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..f882ff268546afd315eace6320f737d1
  void DrawingAreaCoordinatedGraphics::activityStateDidChange(OptionSet<ActivityState> changed, ActivityStateChangeID, CompletionHandler<void()>&& completionHandler)
  {
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
-index 144a52b0535bcca87364ddb36b9c20f0b096533c..09c7c61acf905eab4d77425a5ff2176adc4588b2 100644
+index 144a52b0535bcca87364ddb36b9c20f0b096533c..2dc380c5b836271952131e91aec467ea4b82099f 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
-@@ -90,8 +90,13 @@ private:
+@@ -90,8 +90,16 @@ private:
      WebCore::GraphicsLayerFactory* graphicsLayerFactory() override;
      void setRootCompositingLayer(WebCore::Frame&, WebCore::GraphicsLayer*) override;
      void triggerRenderingUpdate() override;
 +#if USE(SUMMIT)
 +    std::optional<std::pair<MonotonicTime, Seconds>> compositorFrameGridHaiku() const override;
++#endif
++#if PLATFORM(HAIKU)
++    void renderingUpdateFramesPerSecondChanged() override;
 +#endif
  
 +#if HAVE(DISPLAY_LINK)
@@ -309653,7 +309772,7 @@ index 144a52b0535bcca87364ddb36b9c20f0b096533c..09c7c61acf905eab4d77425a5ff2176a
  
      void activityStateDidChange(OptionSet<WebCore::ActivityState>, ActivityStateChangeID, CompletionHandler<void()>&&) override;
      void attachViewOverlayGraphicsLayer(WebCore::FrameIdentifier, WebCore::GraphicsLayer*) override;
-@@ -133,6 +138,9 @@ private:
+@@ -133,6 +141,9 @@ private:
      std::unique_ptr<FrameRenderer> m_renderer;
  
      bool m_supportsAsyncScrolling { true };
@@ -309737,7 +309856,7 @@ index 832cf9654eda96a582713c2bc24b76914546f982..73a7dc2957947d274efffba7eb065811
      if (canUpdateRendering())
          updateRendering();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
-index 00c4231598a4fea297208e68b53a36a7355cdb3f..bbbd8a8abc035ed67131913b9b027205d15fa5fe 100644
+index 00c4231598a4fea297208e68b53a36a7355cdb3f..d4996f37e0320f87a68d159a87e996a9a34e69cb 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
 @@ -27,6 +27,9 @@
@@ -309750,7 +309869,7 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..bbbd8a8abc035ed67131913b9b027205
  
  namespace WebCore {
  class FloatPoint;
-@@ -80,6 +83,12 @@ public:
+@@ -80,6 +83,14 @@ public:
  
      virtual void releaseMemory(WTF::Critical) = 0;
  
@@ -309758,12 +309877,14 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..bbbd8a8abc035ed67131913b9b027205
 +    // When the compositor's last frame was due, and its period: the grid the
 +    // page's rendering updates keep to (RenderingUpdateScheduler).
 +    virtual std::optional<std::pair<MonotonicTime, Seconds>> compositorFrameGridHaiku() const { return std::nullopt; }
++    // Energy Saver (Summit #626): the page's low power mode changed.
++    virtual void lowPowerModeChangedHaiku(bool) { }
 +#endif
 +
      void setLayerTreeStateIsFrozen(bool);
      void updateRenderingWithForcedRepaintAsync(CompletionHandler<void()>&&);
  
-@@ -88,6 +97,11 @@ protected:
+@@ -88,6 +99,11 @@ protected:
  
      virtual bool canUpdateRendering() const = 0;
      virtual void updateRendering() = 0;
@@ -309775,7 +309896,7 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..bbbd8a8abc035ed67131913b9b027205
  
      virtual void scheduleRenderingUpdateRunLoopObserver();
      void invalidateRenderingUpdateRunLoopObserver();
-@@ -97,6 +111,11 @@ protected:
+@@ -97,6 +113,11 @@ protected:
      bool m_layerTreeStateIsFrozen { false };
      bool m_isSuspended { false };
      bool m_isUpdatingRendering { false };
@@ -309788,7 +309909,7 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..bbbd8a8abc035ed67131913b9b027205
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3554ba3ba 100644
+index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..50038f23844f21d915e5284c07c9055ba96d4e8d 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -28,10 +28,14 @@
@@ -309888,7 +310009,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
  }
  
  uint64_t LayerTreeHost::surfaceID() const
-@@ -129,21 +188,207 @@ uint64_t LayerTreeHost::surfaceID() const
+@@ -129,20 +188,206 @@ uint64_t LayerTreeHost::surfaceID() const
      return m_compositor->surfaceID();
  }
  
@@ -309954,12 +310075,12 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
 +#if PLATFORM(HAIKU)
 +        checkRenderingStallHaiku();
 +#endif
-         return;
-     }
- 
-     scheduleRenderingUpdateRunLoopObserver();
- }
- 
++        return;
++    }
++
++    scheduleRenderingUpdateRunLoopObserver();
++}
++
 +#if PLATFORM(HAIKU)
 +// A page that still runs but has waited seconds for the composition it asked
 +// for has stopped drawing (typing showed only after a tab switch). Asking for
@@ -309972,8 +310093,8 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
 +{
 +    if (!m_isWaitingForRenderer || m_isSuspended || m_layerTreeStateIsFrozen) {
 +        m_stallRecoveryStartedAtHaiku = std::nullopt;
-+        return;
-+    }
+         return;
+     }
 +    auto now = MonotonicTime::now();
 +    Seconds waited = now - m_waitingForRendererSinceHaiku;
 +    if (waited < 2_s) {
@@ -310004,7 +310125,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
 +    m_livenessIdleChecksHaiku = 0;
 +    m_livenessTimerHaiku.startRepeating(1_s);
 +}
-+
+ 
 +// Once a second: a page in view that something asked to draw but that has had
 +// no rendering update for two seconds has stalled somewhere between WebCore's
 +// refresh timer, this host's update observer and the compositor (typed text
@@ -310089,13 +310210,12 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
 +        restartRenderingUpdateSchedulerHaiku(*corePage);
 +    if (m_renderingUpdateRunLoopObserver->isScheduled())
 +        m_renderingUpdateRunLoopObserver->invalidate();
-+    scheduleRenderingUpdateRunLoopObserver();
-+}
+     scheduleRenderingUpdateRunLoopObserver();
+ }
 +#endif
-+
+ 
  void LayerTreeHost::scheduleRenderingUpdateRunLoopObserver()
  {
-     FrameRenderer::scheduleRenderingUpdateRunLoopObserver();
 @@ -159,14 +404,79 @@ bool LayerTreeHost::canUpdateRendering() const
  
  void LayerTreeHost::updateRendering()
@@ -310434,7 +310554,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
  }
  
  void LayerTreeHost::notifyCompositionRequired()
-@@ -387,6 +891,18 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
+@@ -387,6 +891,23 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
  #endif
  }
  
@@ -310448,12 +310568,17 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
 +{
 +    return m_compositor->frameGridHaiku();
 +}
++
++void LayerTreeHost::lowPowerModeChangedHaiku(bool enabled)
++{
++    m_compositor->setLowPowerModeHaiku(enabled);
++}
 +#endif
 +
  RunLoop* LayerTreeHost::compositingRunLoop() const
  {
      return m_compositor->runLoop();
-@@ -420,7 +936,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
+@@ -420,7 +941,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
  {
      auto nativeImageID = nativeImage->uniqueID();
      auto addResult = m_imageBackingStores.ensure(nativeImageID, [&] {
@@ -310465,7 +310590,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
      });
      return addResult.iterator->value;
  }
-@@ -430,14 +950,81 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+@@ -430,14 +955,81 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
      return adoptRef(*new GraphicsLayerCoordinated(layerType, client, CoordinatedPlatformLayer::create(*this)));
  }
  
@@ -310547,7 +310672,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
      Ref webPage = m_webPage;
      if (RefPtr drawingArea = webPage->drawingArea())
          drawingArea->didCompleteRenderingUpdateDisplay();
-@@ -449,9 +1036,61 @@ void LayerTreeHost::didRenderFrame()
+@@ -449,9 +1041,61 @@ void LayerTreeHost::didRenderFrame()
  
  void LayerTreeHost::requestCompositionForRenderingUpdate()
  {
@@ -310609,7 +310734,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
  
          if (!m_pendingForceRepaint && m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
-@@ -463,8 +1102,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
+@@ -463,8 +1107,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
                  updateRenderingWithForcedRepaint();
              else if (m_forcedRepaintAsyncCallback)
                  m_forcedRepaintAsyncCallback();
@@ -310625,7 +310750,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
  
          WTFEndSignpost(this, DidComposite);
      });
-@@ -607,6 +1252,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+@@ -607,6 +1257,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
@@ -310640,7 +310765,7 @@ index 77de7817b028ee856fbe9f5b1f6cedf43a1443ae..a5eda0cc3f00e635ab651e3a0996a1c3
      m_compositor->releaseMemory(critical);
  }
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
-index dcbc79c5a984271e0946d30a5420412df4891ae5..34d9cb5c9f67914ff36ac6e5538398f34d4c629f 100644
+index dcbc79c5a984271e0946d30a5420412df4891ae5..9cb20d71e7f58a348cd2d0a91ed726d095637d80 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 @@ -43,6 +43,7 @@
@@ -310664,18 +310789,19 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..34d9cb5c9f67914ff36ac6e5538398f3
  
  #if ENABLE(DAMAGE_TESTING)
      void notifyFrameDamageForTesting(WebCore::Region&&);
-@@ -97,6 +104,10 @@ private:
+@@ -97,6 +104,11 @@ private:
      void requestComposition(WebCore::CompositionReason) override;
      void didChangeLayerPendingScrollingPosition(WebCore::CoordinatedPlatformLayer&) override;
      void didApplyLayerScrollingPositions() override;
 +#if PLATFORM(HAIKU)
 +    std::optional<MonotonicTime> nextFrameTimeHaiku(MonotonicTime) const override;
 +    std::optional<std::pair<MonotonicTime, Seconds>> compositorFrameGridHaiku() const override;
++    void lowPowerModeChangedHaiku(bool) override;
 +#endif
      RunLoop* compositingRunLoop() const override;
      int maxTextureSize() const override;
      void willPaintTile() override;
-@@ -115,6 +126,10 @@ private:
+@@ -115,6 +127,10 @@ private:
      void scheduleRenderingUpdateRunLoopObserver() override;
      bool canUpdateRendering() const override;
      void updateRendering() override;
@@ -310686,7 +310812,7 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..34d9cb5c9f67914ff36ac6e5538398f3
      void suspend() override;
      void resume() override;
      void sizeDidChange() override;
-@@ -143,6 +158,10 @@ private:
+@@ -143,6 +159,10 @@ private:
  
      const WeakRef<WebPage> m_webPage;
      const Ref<CoordinatedSceneState> m_sceneState;
@@ -310697,7 +310823,7 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..34d9cb5c9f67914ff36ac6e5538398f3
      WebCore::GraphicsLayer* m_rootCompositingLayer { nullptr };
      WebCore::GraphicsLayer* m_overlayCompositingLayer { nullptr };
      bool m_pendingResize { false };
-@@ -150,6 +169,40 @@ private:
+@@ -150,6 +170,40 @@ private:
      bool m_waitUntilPaintingFinished { false };
      bool m_isWaitingForRenderer { false };
      bool m_scheduledWhileWaitingForRenderer { false };
@@ -310819,7 +310945,7 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..293515db1b7113a70ac980e8b8e570ad
      const Ref<AcceleratedSurface> m_surface;
      std::unique_ptr<WebCore::GLContext> m_context;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a93037dde 100644
+index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..abda267d4bd19119b9f4e7112056eb6046ed1ce7 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -310878,7 +311004,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  #if USE(LIBEPOXY)
  #include <epoxy/egl.h>
  #include <epoxy/gl.h>
-@@ -64,43 +93,173 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -64,43 +93,176 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <GLES2/gl2.h>
  #endif
  
@@ -311003,6 +311129,9 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
 +    }
 +    if (framesPerSecond)
 +        m_minimumFrameInterval = 1_s / framesPerSecond;
++    m_nominalFrameIntervalHaiku = m_minimumFrameInterval;
++    if (webPage.corePage()->isLowPowerModeEnabled())
++        m_minimumFrameInterval = std::max(m_minimumFrameInterval, 1_s / 30);
 +    m_surface->setRenderTargetReleasedHandler([this] { renderTargetReleased(); });
 +    m_surface->setRedisplayHandlerHaiku([this] { requestComposition(CompositionReason::Animation); });
 +#endif
@@ -311053,7 +311182,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -110,19 +269,517 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -110,19 +272,517 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
          auto nativeSurfaceHandle = (GLNativeWindowType)m_surface->window();
          auto context = GLContext::create(PlatformDisplay::sharedDisplay(), nativeSurfaceHandle);
          if (!context || !context->makeContextCurrent()) {
@@ -311344,12 +311473,12 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
 +            m_releasedWhileHiddenHaiku = false;
 +        }
 +        ready = true;
-+    });
+     });
 +    if (ready)
 +        WTFLogAlways("Summit compositor: replacement ready at=%.6f", MonotonicTime::now().secondsSinceEpoch().seconds());
 +    return ready;
-+}
-+
+ }
+ 
 +void ThreadedCompositor::resumeAfterContextLossHaiku()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -311557,10 +311686,10 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
 +    m_textureMapper->warmShaderProgramsHaiku();
 +    m_workQueue->dispatch([this, protectedThis = Ref { *this }, remaining, waitsForQuiet] {
 +        warmShaderProgramsHaiku(remaining - 1, waitsForQuiet);
-     });
- }
++    });
++}
 +#endif
- 
++
 +#if PLATFORM(HAIKU) || USE(SUMMIT_DIAGNOSTICS)
 +ThreadedCompositor::~ThreadedCompositor()
 +{
@@ -311572,7 +311701,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -143,12 +800,33 @@ void ThreadedCompositor::invalidate()
+@@ -143,12 +803,33 @@ void ThreadedCompositor::invalidate()
  
      m_didCompositeRunLoopObserver->invalidate();
      m_workQueue->dispatchSync([this] {
@@ -311606,7 +311735,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
      });
      m_sceneState = nullptr;
      m_layerTreeHost = nullptr;
-@@ -156,6 +834,59 @@ void ThreadedCompositor::invalidate()
+@@ -156,6 +837,68 @@ void ThreadedCompositor::invalidate()
      m_surface = nullptr;
  }
  
@@ -311661,12 +311790,21 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
 +        return std::nullopt;
 +    return std::make_pair(MonotonicTime::fromRawSeconds(flushedDue), interval);
 +}
++
++void ThreadedCompositor::setLowPowerModeHaiku(bool enabled)
++{
++    ASSERT(RunLoop::isMain());
++    // Frames keep to a grid of this period on the compositing thread.
++    m_workQueue->dispatch([this, protectedThis = Ref { *this }, enabled] {
++        m_minimumFrameInterval = enabled ? std::max(m_nominalFrameIntervalHaiku, 1_s / 30) : m_nominalFrameIntervalHaiku;
++    });
++}
 +#endif
 +
  void ThreadedCompositor::startRenderTimer()
  {
      assertIsHeld(m_state.lock);
-@@ -188,8 +919,37 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +931,37 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -311706,7 +311844,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +1016,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +1028,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -311726,7 +311864,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -283,6 +1051,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1063,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -311734,7 +311872,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1067,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1079,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -311748,7 +311886,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1082,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1094,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -311756,7 +311894,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1102,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1114,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -311780,7 +311918,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1131,181 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1143,181 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -311962,7 +312100,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1335,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1347,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
@@ -311982,7 +312120,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1373,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1385,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -312002,7 +312140,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,6 +1411,57 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,6 +1423,57 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -312060,7 +312198,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  
      OptionSet<CompositionReason> reasons;
      std::optional<uint64_t> renderingUpdateID;
-@@ -465,7 +1492,43 @@ void ThreadedCompositor::renderLayerTree()
+@@ -465,7 +1504,43 @@ void ThreadedCompositor::renderLayerTree()
          m_state.state = State::InProgress;
  
          ASSERT(!reasons.contains(CompositionReason::RenderingUpdate) || !m_state.isWaitingForTiles);
@@ -312104,7 +312242,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  
      std::optional<CoordinatedSceneState::RenderingUpdate> renderingUpdate;
      if (renderingUpdateID) {
-@@ -499,29 +1562,238 @@ void ThreadedCompositor::renderLayerTree()
+@@ -499,29 +1574,238 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -312346,7 +312484,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -539,13 +1811,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -539,13 +1823,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      m_state.didCompositeRenderingUpdateFunction = WTF::move(didCompositeFunction);
      if (m_sceneState->pendingTiles())
          m_state.isWaitingForTiles = true;
@@ -312379,7 +312517,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
      scheduleUpdateLocked();
  }
  
-@@ -569,6 +1860,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -569,6 +1872,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -312394,7 +312532,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -593,7 +1892,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -593,7 +1904,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -312412,7 +312550,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -616,6 +1925,112 @@ void ThreadedCompositor::frameComplete()
+@@ -616,6 +1937,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
@@ -312526,7 +312664,7 @@ index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..dd611fb5827687101b321439b4e1ca0a
  {
      return m_surface ? &m_workQueue->runLoop() : nullptr;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
-index b2890748d0cf0cf171842f19725bdcdb8096d05b..6b38ecc7cc31a307172146f1f93b10bb7ddcbd72 100644
+index b2890748d0cf0cf171842f19725bdcdb8096d05b..e877b4e849bb54b2d5384f99ff811e697b66bc3a 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 @@ -52,6 +52,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -312553,7 +312691,7 @@ index b2890748d0cf0cf171842f19725bdcdb8096d05b..6b38ecc7cc31a307172146f1f93b10bb
  
      void backgroundColorDidChange();
  #if PLATFORM(WPE) && ENABLE(WPE_PLATFORM) && (USE(GBM) || OS(ANDROID))
-@@ -91,6 +101,47 @@ public:
+@@ -91,6 +101,50 @@ public:
      void invalidate();
      void suspend();
      void resume();
@@ -312574,6 +312712,9 @@ index b2890748d0cf0cf171842f19725bdcdb8096d05b..6b38ecc7cc31a307172146f1f93b10bb
 +    // When the last frame whose scene was taken was due, and the period of
 +    // the grid frames keep to; none before the first frame (any thread).
 +    std::optional<std::pair<MonotonicTime, Seconds>> frameGridHaiku() const;
++    // Energy Saver (Summit #626): at most 30 frames a second while the page
++    // is in low power mode. Main thread.
++    void setLowPowerModeHaiku(bool);
 +    // SUMMIT_UPDATE_WAIT_TRACE=1: when the composition that took the page's
 +    // last rendering update reached each of its steps, for the page's record
 +    // of what it waited for (LayerTreeHost; main thread, once each).
@@ -312601,7 +312742,7 @@ index b2890748d0cf0cf171842f19725bdcdb8096d05b..6b38ecc7cc31a307172146f1f93b10bb
  
      bool isActive() const;
  
-@@ -109,7 +160,15 @@ public:
+@@ -109,7 +163,15 @@ public:
  
      void releaseMemory(WTF::Critical);
  
@@ -312617,7 +312758,7 @@ index b2890748d0cf0cf171842f19725bdcdb8096d05b..6b38ecc7cc31a307172146f1f93b10bb
  
  private:
      ThreadedCompositor(WebPage&, LayerTreeHost&, CoordinatedSceneState&);
-@@ -122,7 +181,15 @@ private:
+@@ -122,7 +184,15 @@ private:
      void scheduleUpdateLocked();
      void renderLayerTree();
      TargetContents paintToCurrentGLContext(const OptionSet<WebCore::CompositionReason>&);
@@ -312633,7 +312774,7 @@ index b2890748d0cf0cf171842f19725bdcdb8096d05b..6b38ecc7cc31a307172146f1f93b10bb
  
      void didCompositeRunLoopObserverFired();
  
-@@ -140,9 +207,16 @@ private:
+@@ -140,9 +210,16 @@ private:
      CheckedPtr<LayerTreeHost> m_layerTreeHost;
      RefPtr<AcceleratedSurface> m_surface;
      RefPtr<CoordinatedSceneState> m_sceneState;
@@ -312650,7 +312791,7 @@ index b2890748d0cf0cf171842f19725bdcdb8096d05b..6b38ecc7cc31a307172146f1f93b10bb
      std::atomic<unsigned> m_suspendedCount { 0 };
      WebCore::IntSize m_viewportSize;
      float m_deviceScaleFactor { 1 };
-@@ -167,6 +241,66 @@ private:
+@@ -167,6 +244,71 @@ private:
      } m_state;
  
      RunLoop::Timer m_renderTimer;
@@ -312660,6 +312801,11 @@ index b2890748d0cf0cf171842f19725bdcdb8096d05b..6b38ecc7cc31a307172146f1f93b10bb
 +#endif
 +#if PLATFORM(HAIKU)
 +    Seconds m_minimumFrameInterval;
++#if PLATFORM(HAIKU)
++    // The display's period (or SUMMIT_COMPOSITOR_MAX_FPS's), which
++    // m_minimumFrameInterval goes back to when low power mode ends.
++    Seconds m_nominalFrameIntervalHaiku;
++#endif
 +    MonotonicTime m_lastRenderTimestamp;
 +    // When the frame the render timer was last started for was due, and when
 +    // the next one is: frames keep to that grid, so the timer's wake-up delay
@@ -313462,7 +313608,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d077b94c2aa 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..be92ad3406d2327d90aea066fcfed04f9f12311c 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -313536,7 +313682,20 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      m_mainFrameOpenerURL = parameters.mainFrameOpenerURL;
  
      updateAfterDrawingAreaCreation(parameters);
-@@ -2223,8 +2241,26 @@ void WebPage::platformDidSelectAll()
+@@ -1328,6 +1346,12 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+     if (parameters.allowPostingLegacySynchronousMessages)
+         InjectedBundleScriptWorld::normalWorldSingleton().setAllowPostingLegacySynchronousMessages();
+ 
++#if USE(SUMMIT)
++    // Energy Saver (Summit #626), on before this page.
++    if (WebProcess::singleton().lowPowerModeSummit())
++        page->setLowPowerModeEnabledOverrideForTesting(true);
++#endif
++
+ #if PLATFORM(IOS_FAMILY)
+     RELEASE_ASSERT_IMPLIES(m_backgroundTextExtractionEnabled, isParentProcessAWebBrowser());
+ #endif
+@@ -2223,8 +2247,26 @@ void WebPage::platformDidSelectAll()
  #endif // !PLATFORM(IOS_FAMILY)
  
  #if !PLATFORM(COCOA)
@@ -313565,7 +313724,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      return { url, WebCore::DidFilterLinkDecoration::No };
  }
  
-@@ -2660,6 +2696,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
+@@ -2660,6 +2702,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
          completionHandler(false);
          return;
      }
@@ -313575,7 +313734,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      completionHandler(coreFrame->loader().shouldClose());
  }
  
-@@ -3190,11 +3229,78 @@ WebPage* WebPage::fromCorePage(Page& page)
+@@ -3190,11 +3235,78 @@ WebPage* WebPage::fromCorePage(Page& page)
      return client.isEmptyChromeClient() ? nullptr : downcast<WebChromeClient>(client).page();
  }
  
@@ -313654,7 +313813,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      m_viewSize = viewSize;
      RefPtr view = protect(protect(corePage())->mainFrame())->virtualView();
      if (!view) {
-@@ -3205,6 +3311,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+@@ -3205,6 +3317,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
      view->resize(viewSize);
      protect(drawingArea())->setNeedsDisplay();
  
@@ -313671,7 +313830,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
      cacheAXSize(m_viewSize);
  #endif
-@@ -3225,6 +3341,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -3225,6 +3347,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
  
      protect(m_mainFrame->coreLocalFrame()->view())->paint(graphicsContext, rect);
  
@@ -313687,7 +313846,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -3379,9 +3504,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+@@ -3379,9 +3510,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
      RefPtr frameView = localMainFrameView();
      if (!frameView)
          return;
@@ -313705,7 +313864,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  
      didScalePage(scale, adjustedOrigin);
  }
-@@ -3530,6 +3663,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+@@ -3530,6 +3669,10 @@ void WebPage::setUseFixedLayout(bool fixed)
      view->setUseFixedLayout(fixed);
      if (!fixed)
          setFixedLayoutSize(IntSize());
@@ -313716,7 +313875,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3656,7 +3793,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3656,7 +3799,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
@@ -313731,7 +313890,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -3667,9 +3811,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3667,9 +3817,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
  
  FloatSize WebPage::screenSizeForFingerprintingProtections(const LocalFrame& frame, FloatSize defaultSize) const
  {
@@ -313752,7 +313911,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  
      // The view size including scrollbars, not the zoomed unobscuredContentRectIncludingScrollbars(), since
      // letting the zoom through would leak the value we're hiding here.
-@@ -4184,9 +4339,23 @@ void WebPage::pageDidScroll()
+@@ -4184,9 +4345,23 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -313776,7 +313935,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  }
  
  void WebPage::setHasActiveAnimatedScrolls(bool hasActiveAnimatedScrolls)
-@@ -4254,6 +4423,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
+@@ -4254,6 +4429,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
      m_layerTreeFreezeReasons.remove(reason);
      WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
      updateDrawingAreaLayerTreeFreezeState();
@@ -313795,7 +313954,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  }
  
  void WebPage::updateDrawingAreaLayerTreeFreezeState()
-@@ -4682,6 +4863,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4682,6 +4869,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRef, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -313838,7 +313997,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      const auto& keyboardEvent = keyboardEventRef.get();
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5021,6 +5238,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5021,6 +5244,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -313848,7 +314007,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5331,7 +5551,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5331,7 +5557,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -313866,7 +314025,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5752,6 +5982,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5752,6 +5988,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -313884,7 +314043,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5761,7 +6002,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5761,7 +6008,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      if (originalDocumentIsolationPolicyEnabled)
          settings.setDocumentIsolationPolicyEnabled(true);
  
@@ -313895,7 +314054,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
          auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
  #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
-@@ -5790,7 +6033,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5790,7 +6039,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -313904,7 +314063,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6264,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,10 +6270,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -313920,7 +314079,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -6950,6 +7194,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -6950,6 +7200,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -313961,7 +314120,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -8277,6 +8555,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8561,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -313975,7 +314134,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8879,6 +9164,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -8879,6 +9170,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -313986,7 +314145,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -8896,6 +9185,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9191,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -314000,7 +314159,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9255,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9261,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -314016,7 +314175,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d07
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9785,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9791,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -318247,7 +318406,7 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +
 +#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6516c86d8 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..a5908d0107de89d1cf23999153cad50cfae9c540 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,14 @@
@@ -318677,10 +318836,26 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6
  
  #if ENABLE(VIDEO)
      if (!parameters.mediaCacheDirectory.isEmpty())
-@@ -1050,9 +1357,63 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
+@@ -1050,9 +1357,79 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
      WebCore::FontCascade::setDisableFontSubpixelAntialiasingForTesting(disable);
  }
  
++#if USE(SUMMIT)
++void WebProcess::setLowPowerModeSummit(bool enabled)
++{
++    // The UI process's Energy Saver (Summit #626): Page's low power mode
++    // throttles rendering updates (requestAnimationFrame) to 30 a second and
++    // widens DOM timer alignment. Off hands the pages back to the device's
++    // own state (LowPowerModeNotifier: power-profiles-daemon's power-saver
++    // on the GLib ports, never on air/OS).
++    m_lowPowerModeSummit = enabled;
++    for (Ref page : m_pageMap.values()) {
++        if (RefPtr corePage = page->corePage())
++            corePage->setLowPowerModeEnabledOverrideForTesting(enabled ? std::optional<bool> { true } : std::nullopt);
++    }
++}
++#endif
++
 +#if USE(SOUP) && USE(SUMMIT)
 +static bool isTorProcessSoup;
 +static bool isBlendInProcessSoup;
@@ -318741,7 +318916,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6
      overrideUserPreferredLanguages(languages);
  }
  
-@@ -1105,6 +1466,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -1105,6 +1482,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -318754,7 +318929,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1130,12 +1497,21 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1130,12 +1513,21 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
  #endif
  
          // Balanced by an enableTermination in removeWebPage.
@@ -318776,7 +318951,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1162,6 +1538,9 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1162,6 +1554,9 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
      pageWillLeaveWindow(pageID);
      m_pageMap.remove(pageID);
@@ -318786,7 +318961,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6
  
      enableTermination();
      updateCPULimit();
-@@ -1169,6 +1548,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1169,6 +1564,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -318799,7 +318974,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6
  #endif
  }
  
-@@ -1939,8 +2324,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1939,8 +2340,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
          updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -318818,7 +318993,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6
  }
  
  void WebProcess::releaseMemory(CompletionHandler<void()>&& completionHandler)
-@@ -2358,6 +2753,20 @@ void WebProcess::prefetchDNS(const String& hostname)
+@@ -2358,6 +2769,20 @@ void WebProcess::prefetchDNS(const String& hostname)
      m_dnsPrefetchHystereris.impulse();
  }
  
@@ -318839,7 +319014,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6
  bool WebProcess::hasVisibleWebPage() const
  {
      for (auto& page : m_pageMap.values()) {
-@@ -2822,6 +3231,8 @@ bool WebProcess::shouldUseRemoteRenderingForWebGL() const
+@@ -2822,6 +3247,8 @@ bool WebProcess::shouldUseRemoteRenderingForWebGL() const
  #if USE(COORDINATED_GRAPHICS)
  #if USE(GBM)
      return m_useGPUProcessForWebGL && WebCore::GraphicsContextGLGBM::checkRequirements();
@@ -318849,7 +319024,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6
      return false;
  #endif
 diff --git a/Source/WebKit/WebProcess/WebProcess.h b/Source/WebKit/WebProcess/WebProcess.h
-index 8a43c71db19a1116bf050ebe32d1a87c1528f520..54fc27459520d49c5d84bbb47cc32ee42c67a162 100644
+index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1e1af346a08cefd81aca7fc6d83708188bb62509 100644
 --- a/Source/WebKit/WebProcess/WebProcess.h
 +++ b/Source/WebKit/WebProcess/WebProcess.h
 @@ -251,6 +251,10 @@ public:
@@ -318863,12 +319038,18 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..54fc27459520d49c5d84bbb47cc32ee4
      NODELETE WebPage* focusedWebPage() const;
      bool hasEverHadAnyWebPages() const { return m_hasEverHadAnyWebPages; }
      bool isBroadcastChannelEnabled() const { return m_isBroadcastChannelEnabled; }
-@@ -264,6 +268,14 @@ public:
+@@ -264,6 +268,20 @@ public:
      bool fullKeyboardAccessEnabled() const { return m_fullKeyboardAccessEnabled; }
  
      void contentWorldDestroyed(ContentWorldIdentifier);
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    void setNetworkSettingsHaiku(String&& json);
++#endif
++#if USE(SUMMIT)
++    // Energy Saver (Summit #626): low power mode for every page of the
++    // process, those created later included (WebPage's constructor).
++    void setLowPowerModeSummit(bool enabled);
++    bool lowPowerModeSummit() const { return m_lowPowerModeSummit; }
 +#endif
 +#if USE(SOUP) && USE(SUMMIT)
 +    // A Tor session's process: UTC, en-US and 100 ms timers, as Tor Browser.
@@ -318878,7 +319059,7 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..54fc27459520d49c5d84bbb47cc32ee4
  #if ENABLE(OFFSCREEN_CANVAS) && ENABLE(GPU_PROCESS)
      void commitOffscreenCanvasPlaceholderFrame(WebCore::PlaceholderRenderingContextIdentifier, WebCore::ImageBufferTransferHandle&&, WebCore::PlaceholderFrameIdentifier, bool originClean, bool opaque, CompletionHandler<void(bool)>&&);
      // For a transferred buffer this process owns but has no use for; it is otherwise kept until this
-@@ -416,6 +428,9 @@ public:
+@@ -416,6 +434,9 @@ public:
  #endif
  
      void prefetchDNS(const String&);
@@ -318888,7 +319069,7 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..54fc27459520d49c5d84bbb47cc32ee4
  
      WebAutomationSessionProxy* automationSessionProxy() LIFETIME_BOUND { return m_automationSessionProxy.get(); }
  #if ENABLE(MODEL_PROCESS)
-@@ -588,6 +603,10 @@ public:
+@@ -588,6 +609,10 @@ public:
  #endif
  
  private:
@@ -318899,7 +319080,7 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..54fc27459520d49c5d84bbb47cc32ee4
      WebProcess();
      ~WebProcess();
  
-@@ -618,6 +637,10 @@ private:
+@@ -618,6 +643,10 @@ private:
      NODELETE void setHasSuspendedPageProxy(bool);
      void setIsInProcessCache(bool, CompletionHandler<void()>&&);
      void markIsNoLongerPrewarmed();
@@ -318910,21 +319091,37 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..54fc27459520d49c5d84bbb47cc32ee4
  
      void registerURLSchemeAsEmptyDocument(const String&);
      void registerURLSchemeAsSecure(const String&) const;
+@@ -836,6 +865,9 @@ private:
+     NODELETE bool isProcessBeingCachedForPerformance();
+ 
+     HashMap<WebCore::PageIdentifier, Ref<WebPage>> m_pageMap;
++#if USE(SUMMIT)
++    bool m_lowPowerModeSummit { false };
++#endif
+     HashMap<PageGroupIdentifier, Ref<WebPageGroupProxy>> m_pageGroupMap;
+     const RefPtr<InjectedBundle> m_injectedBundle;
+ 
 diff --git a/Source/WebKit/WebProcess/WebProcess.messages.in b/Source/WebKit/WebProcess/WebProcess.messages.in
-index 9ed29de2a846355ec777538462818f7cb112c003..2ddc3dcb70b009617512650959f36481a8d8ba19 100644
+index 9ed29de2a846355ec777538462818f7cb112c003..3bd8ba4b1d7fa80b3f5bdab46c8d120c0ea1779c 100644
 --- a/Source/WebKit/WebProcess/WebProcess.messages.in
 +++ b/Source/WebKit/WebProcess/WebProcess.messages.in
-@@ -133,6 +133,9 @@ messages -> WebProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -133,6 +133,15 @@ messages -> WebProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      SetHasSuspendedPageProxy(bool hasSuspendedPageProxy);
      SetIsInProcessCache(bool isInProcessCache) -> ()
      MarkIsNoLongerPrewarmed()
 +#if USE(SUMMIT) && OS(ANDROID)
 +    WarmSpareProcessSummit()
 +#endif
++#if USE(SUMMIT)
++    // Energy Saver (Summit #626): every page's low power mode, as if the
++    // device were in it (30 rendering updates a second, wider timer
++    // alignment); off gives the pages the device's own state back.
++    SetLowPowerModeSummit(bool enabled)
++#endif
      GetActivePagesOriginsForTesting() -> (Vector<String> activeOrigins)
      GetUnhandledMessagesForTesting() -> (std::optional<uint64_t> count, Vector<String> names)
  
-@@ -274,6 +277,20 @@ messages -> WebProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -274,6 +283,20 @@ messages -> WebProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
  
      ContentWorldDestroyed(WebKit::ContentWorldIdentifier identifier)
  
