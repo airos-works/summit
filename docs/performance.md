@@ -30,10 +30,19 @@ after a click all still work on the test page. Linux (GStreamer's MSE
 path): a paused MSE video in the container woke its web process 0.03 times
 a second (WebM VP9 and MP4 H.264), so nothing to change there.
 
-Still seen and not from the MSE player: a web process whose page has an
-unmuted media element, paused, wakes about 30 times a second on its
-`WebKit timers` thread (18 on its main thread), with MSE or a plain
-`<audio>` (#690).
+Still seen and not from the MSE player (#690, fixed): a web process with
+a media element, paused, woke about 30 times a second on its `WebKit
+timers` thread (18 on its main thread) once the inspector was attached to
+its page (Developer Tools, or the MCP server's `evaluate`, which tests
+use). WebKit's `InspectorMediaEventTracker` ran its 15 Hz power-efficiency
+timer for every media element it saw, playing or not; it now runs only
+while a video may play (started by `play`/`playing`, stopped once none
+does). Same page (an `<audio>` and a `<video>`), VM: without the inspector
+4.0 wake-ups a second before and after; with it, paused, 29.8 before and
+4.2 after, and 29.8 / 4.0 after the video had played and paused again.
+Linux's MCP runs scripts without the inspector; Developer Tools there take
+the same fixed code.
+
 
 ## 18 December 2026 — Covered windows stop drawing on air/OS (#619)
 
