@@ -122501,10 +122501,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..05de1fd990d225a5feeb96ad0167c3770c0ac9bd
+index 0000000000000000000000000000000000000000..d2439b1c6b8b232fd96f73206e1ec5fefb3cae0c
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,907 @@
+@@ -0,0 +1,1019 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -122520,6 +122520,8 @@ index 0000000000000000000000000000000000000000..05de1fd990d225a5feeb96ad0167c377
 +#include "RegistrableDomain.h"
 +#include "ResourceError.h"
 +#include <atomic>
++#include <cinttypes>
++#include <cstdio>
 +#include <netdb.h>
 +#include <stdlib.h>
 +#include <sys/stat.h>
@@ -123024,6 +123026,11 @@ index 0000000000000000000000000000000000000000..05de1fd990d225a5feeb96ad0167c377
 +        break;
 +    }
 +
++    // Not when the request falls back from DNS over HTTPS: those addresses
++    // came from the provider.
++    if (use == Use::Request && !withoutSecureDNS)
++        applyPrefetchedAddressesHaiku(handle, url, partition);
++
 +    if (withoutSecureDNS || !usesSecureDNS(url))
 +        return false;
 +    curl_easy_setopt(handle.handle(), CURLOPT_DOH_URL, makeUTF8CString(m_dohURL).legacyCStringPointer());
@@ -123036,6 +123043,85 @@ index 0000000000000000000000000000000000000000..05de1fd990d225a5feeb96ad0167c377
 +    // window: the exit relay looks it up, and tor answers no HTTPS records).
 +    handle.setEncryptedClientHelloHaiku(true);
 +    return true;
++}
++
++namespace {
++struct PrefetchedNameHaiku {
++    String addresses;
++    Vector<uint16_t, 2> ports;
++    MonotonicTime expires;
++    uint64_t sessionKey { 0 };
++    String partition;
++};
++}
++static Lock s_prefetchedNamesLock;
++static HashMap<String, PrefetchedNameHaiku>& prefetchedNamesHaiku() WTF_REQUIRES_LOCK(s_prefetchedNamesLock)
++{
++    static NeverDestroyed<HashMap<String, PrefetchedNameHaiku>> names;
++    return names;
++}
++
++static uint16_t portOfHaiku(const URL& url)
++{
++    return url.port().value_or(defaultPortForProtocol(url.protocol()).value_or(80));
++}
++
++// The session's provider is part of the key: what the system's resolver
++// answered never goes to a request that uses DNS over HTTPS.
++String CurlNetworkSettingsHaiku::prefetchedNameKeyHaiku(const URL& url, const String& partition) const
++{
++    return makeString(m_sessionKey, ' ', m_dohURL, ' ', partition, ' ', url.host().convertToASCIILowercase());
++}
++
++void CurlNetworkSettingsHaiku::notePrefetchedAddressesHaiku(const URL& url, const String& partition, const String& addresses) const
++{
++    if (addresses.isEmpty() || url.host().isEmpty())
++        return;
++    auto key = prefetchedNameKeyHaiku(url, partition);
++    auto now = MonotonicTime::now();
++    Locker locker { s_prefetchedNamesLock };
++    auto& names = prefetchedNamesHaiku();
++    if (names.size() >= 512)
++        names.removeIf([now](auto& entry) { return entry.value.expires <= now; });
++    if (names.size() >= 512)
++        return;
++    PrefetchedNameHaiku name { addresses.isolatedCopy(), { }, now + CurlContext::singleton().dnsCacheTimeout(), m_sessionKey, partition.isolatedCopy() };
++    name.ports.append(portOfHaiku(url));
++    names.set(key.isolatedCopy(), WTF::move(name));
++}
++
++// A partition dropped (#620): the names noted for it go with its DNS cache.
++static void forgetPrefetchedNamesHaiku(uint64_t sessionKey, const String& partition)
++{
++    Locker locker { s_prefetchedNamesLock };
++    prefetchedNamesHaiku().removeIf([&](auto& entry) {
++        return entry.value.sessionKey == sessionKey && entry.value.partition == partition;
++    });
++}
++
++void CurlNetworkSettingsHaiku::applyPrefetchedAddressesHaiku(CurlHandle& handle, const URL& url, const String& partition) const
++{
++    String entry;
++    {
++        Locker locker { s_prefetchedNamesLock };
++        auto& names = prefetchedNamesHaiku();
++        if (names.isEmpty() || url.host().isEmpty())
++            return;
++        auto found = names.find(prefetchedNameKeyHaiku(url, partition));
++        if (found == names.end())
++            return;
++        if (found->value.expires <= MonotonicTime::now()) {
++            names.remove(found);
++            return;
++        }
++        // Once per port: libcurl's cache has them from then on.
++        auto port = portOfHaiku(url);
++        if (found->value.ports.contains(port) || found->value.ports.size() >= 8)
++            return;
++        found->value.ports.append(port);
++        entry = makeString('+', url.host(), ':', port, ':', found->value.addresses);
++    }
++    handle.appendResolveHaiku(makeUTF8CString(entry));
 +}
 +
 +curl_slist* CurlNetworkSettingsHaiku::applyToPlainHandle(CURL* handle, const URL& url, curl_slist*& headers, const URL& firstParty) const
@@ -123370,6 +123456,32 @@ index 0000000000000000000000000000000000000000..05de1fd990d225a5feeb96ad0167c377
 +    return share;
 +}
 +
++void CurlPartitionShareHaiku::forgetPartition(uint64_t sessionKey, const String& partition)
++{
++    if (partition.isEmpty())
++        return;
++    auto requests = makeString(sessionKey, " r "_s, partition);
++    auto others = makeString(sessionKey, " s "_s, partition);
++    auto now = MonotonicTime::now();
++    Vector<RefPtr<CurlPartitionShareHaiku>> dropped;
++    {
++        Locker locker { s_partitionsLock };
++        partitions().removeIf([&](auto& entry) {
++            if (entry.key != requests && entry.key != others && now - entry.value.usedAt <= idlePartitionLifetime)
++                return false;
++            dropped.append(WTF::move(entry.value.share));
++            return true;
++        });
++    }
++    forgetPrefetchedNamesHaiku(sessionKey, partition);
++    // SUMMIT_SITE_SESSIONS_LOG=1, as on Linux.
++    static const bool logs = !!getenv("SUMMIT_SITE_SESSIONS_LOG");
++    if (logs)
++        fprintf(stderr, "Summit sites: session %" PRIu64 " dropped %s (%zu shares)\n", sessionKey, makeUTF8CString(partition).legacyCStringPointer(), dropped.size());
++    // The shares close here (with their connections, unless a request still
++    // holds one), outside the lock.
++}
++
 +void CurlPartitionShareHaiku::forgetSession(uint64_t sessionKey)
 +{
 +    auto prefix = makeString(sessionKey, ' ');
@@ -123414,10 +123526,10 @@ index 0000000000000000000000000000000000000000..05de1fd990d225a5feeb96ad0167c377
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6ce4ce2017b82deb2ebefcba622b71069f765a8
+index 0000000000000000000000000000000000000000..b5080aaedb63d26c9e86a551771169a6df2e0d27
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,258 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -123561,6 +123673,14 @@ index 0000000000000000000000000000000000000000..e6ce4ce2017b82deb2ebefcba622b710
 +    // the provider did not answer. Blocks: never on the main thread.
 +    WEBCORE_EXPORT String canonicalNameOverSecureDNSHaiku(const String& host) const;
 +
++    // Names looked up ahead (rel=dns-prefetch #622, held requests #615)
++    // land in libcurl's DNS cache of their partition for one port: libcurl
++    // keys names by host and port. Their addresses are noted, and apply()
++    // hands them to the session's first request to that host in that
++    // partition on another port (CURLOPT_RESOLVE, expiring as libcurl's
++    // own entries), so that it does not ask again.
++    void notePrefetchedAddressesHaiku(const URL&, const String& partition, const String& addresses) const;
++
 +    // Credentials the user gave for the proxy (407).
 +    WEBCORE_EXPORT void setProxyCredential(const String& user, const String& password);
 +
@@ -123595,6 +123715,8 @@ index 0000000000000000000000000000000000000000..e6ce4ce2017b82deb2ebefcba622b710
 +private:
 +    CurlNetworkSettingsHaiku() = default;
 +    String proxyFor(const URL&) const;
++    String prefetchedNameKeyHaiku(const URL&, const String& partition) const;
++    void applyPrefetchedAddressesHaiku(CurlHandle&, const URL&, const String& partition) const;
 +    bool bypassesProxy(const URL&) const;
 +
 +    uint64_t m_sessionKey { 0 };
@@ -123647,6 +123769,10 @@ index 0000000000000000000000000000000000000000..e6ce4ce2017b82deb2ebefcba622b710
 +    // Forgets a session's partitions (its settings changed: a new proxy
 +    // must not reuse connections made without it).
 +    static void forgetSession(uint64_t sessionKey);
++    // Forgets a session's partition for a top-level site no page is at any
++    // more (#620), and partitions unused for a while: their connections
++    // close once no request uses them.
++    static void forgetPartition(uint64_t sessionKey, const String& partition);
 +    ~CurlPartitionShareHaiku();
 +    CURLSH* handle() const { return m_share; }
 +
@@ -127415,10 +127541,10 @@ index 4aa8f5e2ad82c59e7dfa4f66e56a83bec94581f6..c3b28d745ad1eee5fca0bd85817086b2
      WEBCORE_EXPORT void send(CurlStreamID, UniqueArray<uint8_t>&&, size_t);
  
 diff --git a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp b/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
-index 0a21c097975d267a561b77b3f750872b987bd98f..dd35935dd5f818fc27b387eff784131d749018f1 100644
+index 0a21c097975d267a561b77b3f750872b987bd98f..18cdd841a8c1a19870b627a0202c74048b879911 100644
 --- a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
 +++ b/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
-@@ -31,10 +31,134 @@
+@@ -31,10 +31,214 @@
  #include "NotImplemented.h"
  #include <wtf/TZoneMallocInlines.h>
  
@@ -127426,9 +127552,14 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..dd35935dd5f818fc27b387eff784131d
 +#include "CurlContext.h"
 +#if USE(SUMMIT)
 +#include "CurlNetworkSettingsHaiku.h"
++#include "CurlRequestScheduler.h"
++#include "CurlRequestSchedulerClient.h"
++#include "RegistrableDomain.h"
++#include <wtf/ThreadSafeRefCounted.h>
 +#endif
 +#include <cstdlib>
 +#include <netdb.h>
++#include <arpa/inet.h>
 +#include <netinet/in.h>
 +#include <sys/socket.h>
 +#include <wtf/HashMap.h>
@@ -127437,6 +127568,7 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..dd35935dd5f818fc27b387eff784131d
 +#include <wtf/Threading.h>
 +#include <wtf/text/CString.h>
 +#include <wtf/text/MakeString.h>
++#include <wtf/text/StringBuilder.h>
 +#endif
 +
  namespace WebCore {
@@ -127517,13 +127649,85 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..dd35935dd5f818fc27b387eff784131d
 +    }, ThreadType::Network)->detach();
 +}
 +#if USE(SUMMIT)
-+// A request held while extensions' listeners decide (#615): its name is
-+// looked up as the request itself will look it up, with the settings of its
-+// own handle (CurlNetworkSettingsHaiku::apply: the session's proxy, DNS over
-+// HTTPS with the HTTPS record Encrypted Client Hello needs, and the DNS cache
-+// of the request's partition), so the request finds the answer there. libcurl
-+// keeps names per host and port: url is the request's. Nothing connects, as
-+// above.
++// A request held while extensions' listeners decide (#615), and a page's
++// rel=dns-prefetch (#622): the name is looked up as the request itself will
++// look it up, with the settings of its own handle
++// (CurlNetworkSettingsHaiku::apply: the session's proxy, DNS over HTTPS with
++// the HTTPS record Encrypted Client Hello needs, and the DNS cache of the
++// request's partition), so the request finds the answer there. libcurl keeps
++// names per host and port: url's port gets them in libcurl's cache, and the
++// addresses are noted for the partition's requests to other ports
++// (notePrefetchedAddressesHaiku), unless the handle goes through a proxy
++// (then they would be the proxy's). Nothing connects, as above: each address
++// libcurl would connect to is noted and refused.
++static curl_socket_t noteAndRefuseSocketHaiku(void* data, curlsocktype, struct curl_sockaddr* address)
++{
++    auto& addresses = *static_cast<StringBuilder*>(data);
++    char text[INET6_ADDRSTRLEN] { };
++    const char* written = nullptr;
++    if (address && address->family == AF_INET)
++        written = inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in*>(&address->addr)->sin_addr, text, sizeof(text));
++    else if (address && address->family == AF_INET6)
++        written = inet_ntop(AF_INET6, &reinterpret_cast<struct sockaddr_in6*>(&address->addr)->sin6_addr, text, sizeof(text));
++    if (written) {
++        bool v6 = address->family == AF_INET6;
++        auto entry = makeString(v6 ? "["_s : ""_s, String::fromLatin1(text), v6 ? "]"_s : ""_s);
++        if (!makeString(',', addresses.toString(), ',').contains(makeString(',', entry, ','))) {
++            if (!addresses.isEmpty())
++                addresses.append(',');
++            addresses.append(entry);
++        }
++    }
++    return CURL_SOCKET_BAD;
++}
++
++// The lookup is a transfer of the request scheduler, in the worker of the
++// page's site (its partition, or the name's own site when it is the
++// page's), not one of its own on a thread: with DNS over HTTPS its lookups
++// are transfers on the partition's connection to the provider, and libcurl
++// lets a transfer that finds such a connection still being made by another
++// multi handle wait (PIPEWAIT) until that multi handle has something to do,
++// which a lookup's own one never has. One thread per lookup left the others
++// and the page's requests waiting up to 30 s (#622).
++class DNSPrefetchTransferHaiku final : public ThreadSafeRefCounted<DNSPrefetchTransferHaiku>, public CurlRequestSchedulerClient {
++public:
++    DNSPrefetchTransferHaiku(std::unique_ptr<CurlHandle>&& handle, std::unique_ptr<StringBuilder>&& addresses, Ref<CurlNetworkSettingsHaiku>&& settings, const URL& url, const String& partition, CompletionHandler<void()>&& done)
++        : m_handle(WTF::move(handle))
++        , m_addresses(WTF::move(addresses))
++        , m_settings(WTF::move(settings))
++        , m_url(url.isolatedCopy())
++        , m_partition(partition.isolatedCopy())
++        , m_done(WTF::move(done))
++    {
++    }
++
++    void retain() final { ref(); }
++    void release() final { deref(); }
++    CURL* handle() final { return m_handle->handle(); }
++    CURL* setupTransfer() final { return m_handle->handle(); }
++    // On the worker's thread, the handle out of its multi handle.
++    void didCompleteTransfer(CURLcode) final { finish(); }
++    void didCancelTransfer() final { finish(); }
++
++private:
++    void finish()
++    {
++        if (!m_settings->usesProxy(m_url))
++            m_settings->notePrefetchedAddressesHaiku(m_url, m_partition, m_addresses->toString());
++        callOnMainThread([done = WTF::move(m_done)]() mutable {
++            DNSResolveQueue::singleton().decrementRequestCount();
++            done();
++        });
++    }
++
++    std::unique_ptr<CurlHandle> m_handle;
++    std::unique_ptr<StringBuilder> m_addresses;
++    Ref<CurlNetworkSettingsHaiku> m_settings;
++    URL m_url;
++    String m_partition;
++    CompletionHandler<void()> m_done;
++};
++
 +void DNSResolveQueueCurl::platformResolveSummit(const String& urlString, const String& partition, CompletionHandler<void()>&& done)
 +{
 +    URL url { urlString };
@@ -127534,31 +127738,33 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..dd35935dd5f818fc27b387eff784131d
 +        return;
 +    }
 +    auto handle = makeUnique<CurlHandle>();
++    auto addresses = makeUnique<StringBuilder>();
++    // As the request sets its URL: an https one's TLS settings (CA file,
++    // checks) are those its DNS over HTTPS lookups take.
++    handle->setURL(url, CurlHandle::LocalhostAlias::Disable);
 +    settings->apply(*handle, url, partition, CurlNetworkSettingsHaiku::Use::Request);
-+    curl_easy_setopt(handle->handle(), CURLOPT_URL, makeUTF8CString(url.string()).legacyCStringPointer());
 +    curl_easy_setopt(handle->handle(), CURLOPT_CONNECT_ONLY, 1L);
 +    curl_easy_setopt(handle->handle(), CURLOPT_CONNECTTIMEOUT, 10L);
-+    curl_easy_setopt(handle->handle(), CURLOPT_OPENSOCKETFUNCTION, refuseSocketHaiku);
-+    Thread::create("DNS prefetch"_s, [handle = WTF::move(handle), done = WTF::move(done)]() mutable {
-+        curl_easy_perform(handle->handle());
-+        handle = nullptr;
-+        callOnMainThread([done = WTF::move(done)]() mutable {
-+            DNSResolveQueue::singleton().decrementRequestCount();
-+            done();
-+        });
-+    }, ThreadType::Network)->detach();
++    curl_easy_setopt(handle->handle(), CURLOPT_OPENSOCKETDATA, addresses.get());
++    curl_easy_setopt(handle->handle(), CURLOPT_OPENSOCKETFUNCTION, noteAndRefuseSocketHaiku);
++    auto worker = partition.isEmpty() ? RegistrableDomain { url }.string() : partition;
++    if (worker.isEmpty())
++        worker = url.host().toString();
++    Ref transfer = adoptRef(*new DNSPrefetchTransferHaiku(WTF::move(handle), WTF::move(addresses), settings.releaseNonNull(), url, partition, WTF::move(done)));
++    // The scheduler holds it (retain) until the transfer ends.
++    CurlContext::singleton().scheduler().add(transfer.ptr(), worker);
 +}
 +#endif
 +#else
  void DNSResolveQueueCurl::updateIsUsingProxy()
  {
      notImplemented();
-@@ -44,7 +168,62 @@ void DNSResolveQueueCurl::platformResolve(const String& /* hostname */)
+@@ -44,7 +248,62 @@ void DNSResolveQueueCurl::platformResolve(const String& /* hostname */)
  {
      notImplemented();
  }
 +#endif
-+
+ 
 +#if PLATFORM(HAIKU)
 +// WebRTC resolves the names in ICE candidates and STUN/TURN server URLs here
 +// (NetworkRTCProvider::createResolver): the <uuid>.local names of a peer in
@@ -127605,7 +127811,7 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..dd35935dd5f818fc27b387eff784131d
 +        });
 +    }, ThreadType::Network)->detach();
 +}
- 
++
 +void DNSResolveQueueCurl::stopResolve(uint64_t identifier)
 +{
 +    ASSERT(isMainThread());
@@ -127616,7 +127822,7 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..dd35935dd5f818fc27b387eff784131d
  void DNSResolveQueueCurl::resolve(const String& /* hostname */, uint64_t /* identifier */, DNSCompletionHandler&& /* completionHandler */)
  {
      notImplemented();
-@@ -54,6 +233,7 @@ void DNSResolveQueueCurl::stopResolve(uint64_t /* identifier */)
+@@ -54,6 +313,7 @@ void DNSResolveQueueCurl::stopResolve(uint64_t /* identifier */)
  {
      notImplemented();
  }
@@ -128538,6 +128744,85 @@ index 0000000000000000000000000000000000000000..717ebdd1bc609a713af13d55a06e0bb0
 +}
 +
 +#endif
+diff --git a/Source/WebCore/platform/network/glib/DNSResolveQueueGLib.cpp b/Source/WebCore/platform/network/glib/DNSResolveQueueGLib.cpp
+index 0362783b556ff6c09149fa2f261d216e94d75340..c82313e1c083c17fc881c92b1b8e143fad197038 100644
+--- a/Source/WebCore/platform/network/glib/DNSResolveQueueGLib.cpp
++++ b/Source/WebCore/platform/network/glib/DNSResolveQueueGLib.cpp
+@@ -36,6 +36,9 @@
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/glib/GUniquePtr.h>
+ #include <wtf/text/CString.h>
++#if USE(SUMMIT)
++#include <wtf/text/StringToIntegerConversion.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -99,6 +102,50 @@ void DNSResolveQueueGLib::platformResolve(const String& hostname)
+     }, nullptr);
+ }
+ 
++#if USE(SUMMIT)
++// A request held for extensions' listeners (Summit #615) or a page's
++// rel=dns-prefetch (#622): the name is looked up as GIO looks it up for the
++// request's connection, so that the request finds the answers in the
++// network process's resolvers (WebKitCachedResolver over Summit's secure
++// DNS, SummitSecureDNSSoup.h): through the default resolver, A and AAAA
++// asked apart as GNetworkAddress's enumerator asks them, with the DNS cache
++// key of the request's SoupSession (partition) on the cancellable, where
++// that session's proxy resolver puts it ("summit-dns-partition"). Who waits
++// for it goes on with the first addresses, as GIO's connection would.
++struct DNSLookupAheadSummit {
++    WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(DNSLookupAheadSummit);
++    unsigned pending { 2 };
++    CompletionHandler<void()> done;
++};
++
++void DNSResolveQueueGLib::platformResolveSummit(const String& hostname, const String& partition, CompletionHandler<void()>&& done)
++{
++    ASSERT(isMainThread());
++
++    using Lookup = DNSLookupAheadSummit;
++    auto* lookup = new Lookup { 2, WTF::move(done) };
++    GRefPtr<GResolver> resolver = adoptGRef(g_resolver_get_default());
++    GRefPtr<GCancellable> cancellable = adoptGRef(g_cancellable_new());
++    g_object_set_data(G_OBJECT(cancellable.get()), "summit-dns-partition", GUINT_TO_POINTER(parseInteger<unsigned>(partition).value_or(0)));
++    auto name = makeUTF8CString(hostname);
++    for (auto flags : { G_RESOLVER_NAME_LOOKUP_FLAGS_IPV4_ONLY, G_RESOLVER_NAME_LOOKUP_FLAGS_IPV6_ONLY }) {
++        g_resolver_lookup_by_name_with_flags_async(resolver.get(), name.legacyCStringPointer(), flags, cancellable.get(), [](GObject* resolver, GAsyncResult* result, gpointer data) {
++            GList* addresses = g_resolver_lookup_by_name_with_flags_finish(G_RESOLVER(resolver), result, nullptr);
++            auto* lookup = static_cast<Lookup*>(data);
++            if (addresses && lookup->done)
++                lookup->done();
++            g_clear_pointer(&addresses, g_resolver_free_addresses);
++            if (--lookup->pending)
++                return;
++            std::unique_ptr<Lookup> finished(lookup);
++            DNSResolveQueue::singleton().decrementRequestCount();
++            if (finished->done)
++                finished->done();
++        }, lookup);
++    }
++}
++#endif
++
+ IGNORE_CLANG_WARNINGS_BEGIN("unsafe-buffer-usage-in-libc-call")
+ void DNSResolveQueueGLib::resolve(const String& hostname, uint64_t identifier, DNSCompletionHandler&& completionHandler)
+ {
+diff --git a/Source/WebCore/platform/network/glib/DNSResolveQueueGLib.h b/Source/WebCore/platform/network/glib/DNSResolveQueueGLib.h
+index 0365cfad3210d8f5ce435f1e211cda6a2c1500c1..e3eb166b709b451b1033c8d323bb8206e104e3ed 100644
+--- a/Source/WebCore/platform/network/glib/DNSResolveQueueGLib.h
++++ b/Source/WebCore/platform/network/glib/DNSResolveQueueGLib.h
+@@ -60,6 +60,9 @@ private:
+ 
+     void updateIsUsingProxy() final;
+     void platformResolve(const String&) final;
++#if USE(SUMMIT)
++    void platformResolveSummit(const String& hostname, const String& partition, CompletionHandler<void()>&&) final;
++#endif
+ 
+     HashMap<uint64_t, GRefPtr<GCancellable>> m_requestCancellables;
+ };
 diff --git a/Source/WebCore/platform/network/haiku/AuthenticationChallenge.h b/Source/WebCore/platform/network/haiku/AuthenticationChallenge.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..0d62ed5cbd12eac1d4ed55ee3588a73e682af0b4
@@ -144233,10 +144518,10 @@ index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc46
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a404942fe6f28 100644
+index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..8d6e292e952cc111b8c397dfc83297ac6b15ad75 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-@@ -26,9 +26,20 @@
+@@ -26,9 +26,21 @@
  #include "config.h"
  #include "NetworkConnectionToWebProcess.h"
  
@@ -144253,11 +144538,12 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
 +#endif
 +#if USE(SOUP) && USE(SUMMIT)
 +#include "NetworkSessionSoup.h"
++#include "SummitSecureDNSSoup.h"
 +#endif
  #include "NetworkBroadcastChannelRegistry.h"
  #include "NetworkBroadcastChannelRegistryMessages.h"
  #include "NetworkCache.h"
-@@ -42,6 +53,15 @@
+@@ -42,6 +54,15 @@
  #include "NetworkProcessConnectionParameters.h"
  #include "NetworkProcessMessages.h"
  #include "NetworkProcessProxyMessages.h"
@@ -144273,7 +144559,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
  #include "NetworkRTCMonitorMessages.h"
  #include "NetworkRTCProviderMessages.h"
  #include "NetworkResourceLoadParameters.h"
-@@ -75,6 +95,12 @@
+@@ -75,6 +96,12 @@
  #include "WebSharedWorkerServerConnectionMessages.h"
  #include "WebSharedWorkerServerToContextConnection.h"
  #include "WebSharedWorkerServerToContextConnectionMessages.h"
@@ -144286,7 +144572,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
  #include "WebsiteDataStoreParameters.h"
  #include <WebCore/CacheValidation.h>
  #include <WebCore/ClientOrigin.h>
-@@ -93,6 +119,11 @@
+@@ -93,6 +120,11 @@
  #include <WebCore/ResourceLoadStatistics.h>
  #include <WebCore/ResourceRequest.h>
  #include <WebCore/SameSiteInfo.h>
@@ -144298,7 +144584,17 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/SecurityPolicy.h>
  #include <WebCore/SerializedScriptValue.h>
-@@ -321,6 +352,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
+@@ -100,7 +132,9 @@
+ #include <WebCore/WebTransportHeaderValidation.h>
+ #include <optional>
+ #include <wtf/Borrow.h>
++#include <cstdlib>
+ #include <wtf/HashSet.h>
++#include <wtf/ListHashSet.h>
+ #include <wtf/LogInitialization.h>
+ 
+ #if PLATFORM(COCOA)
+@@ -321,6 +355,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
          MESSAGE_CHECK_WITH_RETURN_VALUE(AtomicObjectIdentifier<WebSocketIdentifierType>::isValidIdentifier(decoder.destinationID()), false);
          if (RefPtr channel = m_networkSocketChannels.get(AtomicObjectIdentifier<WebSocketIdentifierType>(decoder.destinationID())))
              channel->didReceiveMessage(connection, decoder);
@@ -144309,7 +144605,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
          return true;
      }
  
-@@ -489,6 +524,10 @@ void NetworkConnectionToWebProcess::closeAllEntangledMessagePorts()
+@@ -489,6 +527,10 @@ void NetworkConnectionToWebProcess::closeAllEntangledMessagePorts()
  void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
  {
      closeAllEntangledMessagePorts();
@@ -144320,7 +144616,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
  
      if (RefPtr connection = std::exchange(m_swContextConnection, nullptr))
          connection->stop();
-@@ -557,7 +596,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
+@@ -557,7 +599,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
      protect(NetworkProcess::singleton().parentProcessConnection())->sendWithAsyncReply(Messages::NetworkProcessProxy::QueryLocalNetworkAccessPermission(sessionID(), webPageProxyID, origin, addressSpace), WTF::move(completion));
  }
  
@@ -144329,7 +144625,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
  {
      auto clientOrigin = WTF::move(untrustedClientOrigin).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
-@@ -574,10 +613,138 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
+@@ -574,10 +616,138 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
      }
  
      ASSERT(!m_networkSocketChannels.contains(identifier));
@@ -144400,10 +144696,10 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
 +#if USE(SUMMIT)
 +        channel->setWorkerIdentifierSummit(workerIdentifier);
 +#endif
-+        m_networkSocketChannels.add(identifier, channel.releaseNonNull());
+         m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
-+}
-+
+ }
+ 
 +void NetworkConnectionToWebProcess::streamFilterWriteHaiku(uint64_t filterIdentifier, IPC::SharedBufferReference&& data)
 +{
 +    RefPtr loader = NetworkProcess::singleton().streamFilterLoaderHaiku(m_webProcessIdentifier, filterIdentifier);
@@ -144429,7 +144725,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
 +#if USE(SUMMIT)
 +        channel->setWorkerIdentifierSummit(workerIdentifier);
 +#endif
-         m_networkSocketChannels.add(identifier, channel.releaseNonNull());
++        m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
 +}
 +#endif
@@ -144452,8 +144748,8 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
 +        return;
 +    }
 +    completion(SummitBytecodeCache::open(m_sessionID, site, name));
- }
- 
++}
++
 +void NetworkConnectionToWebProcess::writeBytecodeCacheSummit(IPC::Untrusted<RegistrableDomain>&& untrustedSite, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&& data)
 +{
 +    // Checked right below against the sites this web process has loaded.
@@ -144469,7 +144765,17 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
  void NetworkConnectionToWebProcess::removeSocketChannel(WebSocketIdentifier identifier)
  {
      ASSERT(m_networkSocketChannels.contains(identifier));
-@@ -933,12 +1100,120 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
+@@ -638,6 +808,9 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
+         RELEASE_LOG_ERROR(Loading, "scheduleResourceLoad: dropping load from process %" PRIu64 " for pageID not in allow-list", m_webProcessIdentifier.toUInt64());
+         return;
+     }
++#if USE(SUMMIT) && (PLATFORM(HAIKU) || USE(SOUP))
++    notePageSiteSummit(loadParameters.webPageProxyID, loadParameters.request.firstPartyForCookies());
++#endif
+ 
+     CONNECTION_RELEASE_LOG(Loading, "scheduleResourceLoad: (parentPID=%d, pageProxyID=%" PRIu64 ", webPageID=%" PRIu64 ", frameID=%" PRIu64 ", resourceID=%" PRIu64 ", existingLoaderToResume=%" PRIu64 ")", loadParameters.parentPID, loadParameters.webPageProxyID.toUInt64(), loadParameters.webPageID.toUInt64(), loadParameters.webFrameID.toUInt64(), loadParameters.identifier ? loadParameters.identifier->toUInt64() : 0, existingLoaderToResume ? existingLoaderToResume->toUInt64() : 0);
+ 
+@@ -933,10 +1106,252 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
      return std::nullopt;
  }
  
@@ -144520,17 +144826,26 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
 +#if USE(SUMMIT)
 +// What DNSResolveQueue::addNowSummit() is given for a request: on Haiku its
 +// host and port, into the DNS cache the request reads, its partition's
-+// (DNSResolveQueueCurl::platformResolveSummit).
-+static std::pair<String, String> heldRequestDNSNameSummit(PAL::SessionID sessionID, const URL& url, const URL& firstPartyForCookies)
++// (DNSResolveQueueCurl::platformResolveSummit). With libsoup its host and
++// the DNS cache key of the SoupSession the request goes through
++// (DNSResolveQueueGLib::platformResolveSummit, #622); nothing when that
++// session's proxy gets the name.
++static std::optional<std::pair<String, String>> heldRequestDNSNameSummit(NetworkSession* session, const URL& url, const URL& firstPartyForCookies)
 +{
++    if (!session)
++        return std::nullopt;
 +#if PLATFORM(HAIKU)
-+    RefPtr settings = NetworkProcess::singleton().networkSettingsHaiku(sessionID);
++    RefPtr settings = NetworkProcess::singleton().networkSettingsHaiku(session->sessionID());
 +    auto port = url.port().value_or(WTF::defaultPortForProtocol(url.protocol()).value_or(80));
-+    return { makeString(url.protocol(), "://"_s, url.host(), ':', port, '/'), settings ? settings->partitionFor(url, firstPartyForCookies) : String() };
++    return std::pair { makeString(url.protocol(), "://"_s, url.host(), ':', port, '/'), settings ? settings->partitionFor(url, firstPartyForCookies) : String() };
++#elif USE(SOUP)
++    auto* soupSession = static_cast<NetworkSessionSoup&>(*session).soupSessionForSummit(url, firstPartyForCookies);
++    if (!soupSession || !SummitSecureDNS::looksUpNamesFor(soupSession, url))
++        return std::nullopt;
++    return std::pair { url.host().toString(), String::number(SummitSecureDNS::partitionOfSession(soupSession)) };
 +#else
-+    UNUSED_PARAM(sessionID);
 +    UNUSED_PARAM(firstPartyForCookies);
-+    return { url.host().toString(), String() };
++    return std::pair { url.host().toString(), String() };
 +#endif
 +}
 +
@@ -144539,23 +144854,149 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
 +    auto hostname = url.host().toString();
 +    if (hostname.isEmpty() || URL::hostIsIPAddress(hostname) || !mayPrefetchDNSSummit(hostname))
 +        return false;
-+    auto [name, scope] = heldRequestDNSNameSummit(sessionID(), url, firstPartyForCookies);
-+    return WebCore::prefetchDNSNowSummit(name, scope);
++    CheckedPtr session = networkSession();
++    auto name = heldRequestDNSNameSummit(session.get(), url, firstPartyForCookies);
++    return name && WebCore::prefetchDNSNowSummit(name->first, name->second);
 +}
 +
 +void NetworkConnectionToWebProcess::whenDNSPrefetchedForHeldRequestSummit(const URL& url, const URL& firstPartyForCookies, CompletionHandler<void()>&& completion)
 +{
-+    auto [name, scope] = heldRequestDNSNameSummit(sessionID(), url, firstPartyForCookies);
-+    WebCore::whenDNSPrefetchedSummit(name, scope, WTF::move(completion));
++    CheckedPtr session = networkSession();
++    auto name = heldRequestDNSNameSummit(session.get(), url, firstPartyForCookies);
++    if (!name)
++        return completion();
++    WebCore::whenDNSPrefetchedSummit(name->first, name->second, WTF::move(completion));
++}
++
++// A page's rel=dns-prefetch (#622) is looked up as its requests to the host
++// will look it up (as a held request's name, #615): in the DNS cache of
++// their partition, through their resolver (DNS over HTTPS when they use it),
++// for any port; only the name, nothing connects. The page's own requests
++// are those of its top-level document's site (firstPartyForCookies).
++void NetworkConnectionToWebProcess::prefetchDNSSummit(const String& hostname, const URL& firstPartyForCookies)
++{
++    URL url { makeString("https://"_s, hostname, '/') };
++    if (!url.isValid() || url.host() != StringView { hostname })
++        return;
++    prefetchDNSForHeldRequestSummit(url, firstPartyForCookies);
 +}
 +
  void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
  {
 -    if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
-+    if (mayPrefetchDNSSummit(hostname))
-         WebCore::prefetchDNS(hostname);
- }
- 
+-        WebCore::prefetchDNS(hostname);
++    prefetchDNSSummit(hostname, { });
++}
++
++#if PLATFORM(HAIKU) || USE(SOUP)
++// The network state kept for a top-level site (#620): its third parties'
++// connections (with their TLS, HTTP/2 and HTTP/3 state), DNS answers and TLS
++// sessions (CurlPartitionShareHaiku on air/OS, the site's SoupSession on
++// Linux). It goes a minute after a page that has been at that site closes,
++// if no open page has been at it by then, instead of after ten minutes
++// unused; requests still in flight keep theirs
++// until they finish. A page keeps the sites it went through (it may go back
++// to them). The site's own connections are in the session's pool, which
++// closes idle ones after about two minutes. Main thread.
++struct PageSitesSummit {
++    PAL::SessionID sessionID;
++    String host;
++    ListHashSet<String> sites;
++};
++
++static HashMap<WebPageProxyIdentifier, PageSitesSummit>& pageSitesSummit()
++{
++    ASSERT(RunLoop::isMain());
++    static NeverDestroyed<HashMap<WebPageProxyIdentifier, PageSitesSummit>> pages;
++    return pages;
++}
++
++// Pages closed lately: their loads still in flight, or sent as they went
++// (keepalive fetches, beacons), do not bring them back.
++static ListHashSet<WebPageProxyIdentifier>& closedPagesSummit()
++{
++    ASSERT(RunLoop::isMain());
++    static NeverDestroyed<ListHashSet<WebPageProxyIdentifier>> pages;
++    return pages;
++}
++
++static bool siteInUseSummit(PAL::SessionID sessionID, const String& site)
++{
++    for (auto& page : pageSitesSummit().values()) {
++        if (page.sessionID == sessionID && page.sites.contains(site))
++            return true;
++    }
++    return false;
++}
++
++static void dropSiteIfUnusedSummit(PAL::SessionID sessionID, const String& site)
++{
++    // SUMMIT_KEEP_SITE_NETWORK_STATE=1: kept until unused for ten minutes,
++    // as before (to measure what dropping it costs).
++    static const bool keeps = !!std::getenv("SUMMIT_KEEP_SITE_NETWORK_STATE");
++    if (keeps || siteInUseSummit(sessionID, site))
++        return;
++    // A minute later, if no page has gone back to the site by then: a tab
++    // closed and the site opened again soon after (a mistake, a link from
++    // elsewhere) finds its connections and DNS answers still there. Dropped
++    // at once, revisits 20 s later took 28% longer to load (6 sites).
++    RunLoop::mainSingleton().dispatchAfter(60_s, [sessionID, site = site.isolatedCopy()] {
++        if (siteInUseSummit(sessionID, site))
++            return;
++#if PLATFORM(HAIKU)
++        WebCore::CurlPartitionShareHaiku::forgetPartition(sessionID.toUInt64(), site);
++#else
++        if (CheckedPtr session = NetworkProcess::singleton().networkSession(sessionID))
++            static_cast<NetworkSessionSoup&>(*session).dropSiteSessionSummit(site);
++#endif
++    });
++}
++
++void NetworkConnectionToWebProcess::notePageSiteSummit(WebPageProxyIdentifier pageID, const URL& firstPartyForCookies)
++{
++    auto host = firstPartyForCookies.host();
++    if (!firstPartyForCookies.protocolIsInHTTPFamily() || host.isEmpty())
++        return;
++    auto& pages = pageSitesSummit();
++    auto found = pages.find(pageID);
++    if (found != pages.end() && found->value.sessionID == m_sessionID && StringView { found->value.host } == host)
++        return;
++    if (found == pages.end()) {
++        if (closedPagesSummit().contains(pageID))
++            return;
++        found = pages.add(pageID, PageSitesSummit { m_sessionID, { }, { } }).iterator;
++    }
++    auto& page = found->value;
++    if (page.sessionID != m_sessionID) {
++        auto earlier = std::exchange(page, PageSitesSummit { m_sessionID, { }, { } });
++        for (auto& site : earlier.sites)
++            dropSiteIfUnusedSummit(earlier.sessionID, site);
++    }
++    page.host = host.toString();
++    WebCore::RegistrableDomain domain { firstPartyForCookies };
++    page.sites.appendOrMoveToLast(domain.isEmpty() ? host.convertToASCIILowercase() : domain.string());
++    if (page.sites.size() > 16) {
++        auto oldest = page.sites.takeFirst();
++        dropSiteIfUnusedSummit(page.sessionID, oldest);
++    }
++}
++
++void NetworkConnectionToWebProcess::pageClosedSummit(WebPageProxyIdentifier pageID)
++{
++    auto& closed = closedPagesSummit();
++    closed.add(pageID);
++    if (closed.size() > 256)
++        closed.removeFirst();
++    auto found = pageSitesSummit().find(pageID);
++    if (found == pageSitesSummit().end())
++        return;
++    auto page = WTF::move(found->value);
++    pageSitesSummit().remove(found);
++    for (auto& site : page.sites)
++        dropSiteIfUnusedSummit(page.sessionID, site);
++}
++#endif
++
 +bool NetworkConnectionToWebProcess::mayPrefetchDNSSummit(const String& hostname)
 +#else
 +void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
@@ -144586,12 +145027,10 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
 +#endif
 +    CheckedPtr networkSession = this->networkSession();
 +    return networkSession && networkSession->canPrefetchDNS();
-+}
-+
+ }
+ 
  void NetworkConnectionToWebProcess::sendH2Ping(URL&& url, WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID, std::optional<NavigatingToAppBoundDomain> isNavigatingToAppBoundDomain, OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections, CompletionHandler<void(std::expected<Seconds, ResourceError>&&)>&& completionHandler)
- {
- #if ENABLE(SERVER_PRECONNECT)
-@@ -984,7 +1259,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
+@@ -984,7 +1399,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
      }
  #endif
  
@@ -144600,7 +145039,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
      CheckedPtr session = networkSession();
      if (session && session->allowsServerPreconnect()) {
          NetworkLoadParameters parameters;
-@@ -1248,8 +1523,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
+@@ -1248,8 +1663,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
  {
      auto access = validateCookieAccess("setRawCookie"_s, firstParty, url, nullptr, std::nullopt);
      MESSAGE_CHECK(access != CookieAccess::Terminate);
@@ -144622,7 +145061,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
      if (access != CookieAccess::Allow)
          return;
  
-@@ -1432,7 +1718,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
+@@ -1432,7 +1858,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
          path = parentPath;
          parentPath = FileSystem::parentPath(path);
      }
@@ -144637,7 +145076,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..cdf072f6948a5ac9b60d5aecdf0a4049
  
  static bool shouldCheckBlobFileAccess()
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index 57b035337a08eaa595ba148575ecda00ab518f94..a48f96da15db6897a59d3f1285b0f713c67aeb8f 100644
+index 57b035337a08eaa595ba148575ecda00ab518f94..b14ca997d04a81fe80892810fae5bf800353d569 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 @@ -46,6 +46,7 @@
@@ -144663,7 +145102,7 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..a48f96da15db6897a59d3f1285b0f713
  class NetworkOriginAccessPatterns;
  class NetworkSchemeRegistry;
  class NetworkResourceLoader;
-@@ -206,6 +210,13 @@ public:
+@@ -206,6 +210,18 @@ public:
  
      bool usesSingleWebProcess() const { return m_sharedPreferencesForWebProcess.usesSingleWebProcess; }
      bool blobFileAccessEnforcementEnabled() const { return m_sharedPreferencesForWebProcess.blobFileAccessEnforcementEnabled; }
@@ -144673,11 +145112,16 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..a48f96da15db6897a59d3f1285b0f713
 +    // compromised web process cannot read other files through this process
 +    // (summit#454).
 +    bool isFileLoadAllowed(const String& path) { return !blobFileAccessEnforcementEnabled() || isFilePathAllowed(path); }
++#if PLATFORM(HAIKU) || USE(SOUP)
++    // A page went away (#620): its top-level site's network state goes too
++    // if no other page of the session is at that site.
++    static void pageClosedSummit(WebPageProxyIdentifier);
++#endif
 +#endif
      bool compressionDictionaryEnabled();
      bool localNetworkAccessEnabled() const { return m_sharedPreferencesForWebProcess.localNetworkAccessEnabled; }
      NODELETE WebCore::CredentiallessSupport credentiallessSupport() const;
-@@ -216,6 +227,17 @@ public:
+@@ -216,6 +232,17 @@ public:
      };
      void recordLocalNetworkAccessFrame(WebCore::FrameIdentifier, LocalNetworkAccessFrameRecord&&);
      std::optional<LocalNetworkAccessFrameRecord> localNetworkAccessFrameRecord(WebCore::FrameIdentifier, std::optional<WebCore::FrameIdentifier> parentFrameID) const;
@@ -144695,11 +145139,18 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..a48f96da15db6897a59d3f1285b0f713
  
      void didCleanupResourceLoader(NetworkResourceLoader&);
      void transferKeptAliveLoad(NetworkResourceLoader&);
-@@ -349,6 +371,16 @@ private:
+@@ -349,6 +376,23 @@ private:
      void removeDeferredFetch(WebCore::DeferredFetchIdentifier);
      void sendAllDeferredFetches();
      void prefetchDNS(const String&);
 +#if USE(SUMMIT)
++    // rel=dns-prefetch (#622): looked up as the page's requests to hostname
++    // will look it up, in their partition.
++    void prefetchDNSSummit(const String& hostname, const URL& firstPartyForCookies);
++#if PLATFORM(HAIKU) || USE(SOUP)
++    // The top-level site a page's loads are for (#620).
++    void notePageSiteSummit(WebPageProxyIdentifier, const URL& firstPartyForCookies);
++#endif
 +public:
 +    // A request held for extensions' listeners (#615): its host's name,
 +    // now, if this connection's session may prefetch it (returns whether a
@@ -144712,7 +145163,7 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..a48f96da15db6897a59d3f1285b0f713
      void sendH2Ping(URL&&, WebPageProxyIdentifier, WebCore::PageIdentifier, WebCore::FrameIdentifier, std::optional<NavigatingToAppBoundDomain>, OptionSet<WebCore::AdvancedPrivacyProtections>, CompletionHandler<void(std::expected<WTF::Seconds, WebCore::ResourceError>&&)>&&);
      void preconnectTo(PreconnectRequest&&);
      void isResourceLoadFinished(WebCore::ResourceLoaderIdentifier, CompletionHandler<void(bool)>&&);
-@@ -407,7 +439,19 @@ private:
+@@ -407,7 +451,19 @@ private:
  
      void setCaptureExtraNetworkLoadMetricsEnabled(bool);
  
@@ -144733,7 +145184,7 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..a48f96da15db6897a59d3f1285b0f713
      void queryLocalNetworkAccessPermission(std::optional<WebPageProxyIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void countWebSocketChannelsForTesting(CompletionHandler<void(uint32_t)>&&);
  
-@@ -577,6 +621,10 @@ private:
+@@ -577,6 +633,10 @@ private:
      const PAL::SessionID m_sessionID;
  
      HashMap<WebCore::WebSocketIdentifier, Ref<NetworkSocketChannel>> m_networkSocketChannels;
@@ -144745,10 +145196,20 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..a48f96da15db6897a59d3f1285b0f713
      HashSet<WebCore::ResourceLoaderIdentifier> m_loadsWaitingForServiceWorkerImport;
      Vector<ResourceNetworkActivityTracker> m_networkActivityTrackers;
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
-index 4f022b1261692e9fad1f0d98a71e08241bd8edb8..737056cf9a6c889e185bfd0a222947e43fc6b7bf 100644
+index 4f022b1261692e9fad1f0d98a71e08241bd8edb8..7aac98ca7ea140cb0dae8f7eadbde8d1e39845c9 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
-@@ -90,7 +90,7 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -42,6 +42,9 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+     PageLoadCompleted(WebCore::PageIdentifier webPageID)
+     BrowsingContextRemoved(WebKit::WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID)
+     PrefetchDNS(String hostname)
++#if USE(SUMMIT)
++    PrefetchDNSSummit(String hostname, URL firstPartyForCookies)
++#endif
+     SendH2Ping(URL url, WebKit::WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID, enum:bool std::optional<WebKit::NavigatingToAppBoundDomain> isNavigatingToAppBoundDomain, OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections) -> (std::expected<Seconds, WebCore::ResourceError> result)
+     PreconnectTo(struct WebKit::PreconnectRequest request);
+     IsResourceLoadFinished(WebCore::ResourceLoaderIdentifier resourceLoadIdentifier) -> (bool isFinished)
+@@ -90,7 +93,7 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
  
      SetCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
  
@@ -144757,7 +145218,7 @@ index 4f022b1261692e9fad1f0d98a71e08241bd8edb8..737056cf9a6c889e185bfd0a222947e4
  
      CountWebSocketChannelsForTesting() -> (uint32_t count)
  
-@@ -174,6 +174,14 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -174,6 +177,14 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
      ShouldOffloadIFrameForHost(String host) -> (bool wasGranted)
  #endif
  
@@ -144772,7 +145233,7 @@ index 4f022b1261692e9fad1f0d98a71e08241bd8edb8..737056cf9a6c889e185bfd0a222947e4
  #if ENABLE(IPC_TESTING_API)
      TakeInvalidMessageStringForTesting() -> (String error) Synchronous
      AddSyntheticParkedLoaderForTesting(WebKit::NetworkResourceLoadIdentifier identifier, WebCore::ProcessIdentifier destination) -> (bool added) Synchronous
-@@ -182,4 +190,10 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -182,4 +193,10 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
      WebProcessAuditTokenForTesting() -> (Vector<uint32_t> auditTokenValues) Synchronous
  #endif
  #endif
@@ -145180,7 +145641,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..d6a4ef63491003d1c00449a52cc30608
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 61607bf0aa293c2022b790d813bb739f322ac9ec..1c074ba171ed35e1f9a991f1abe2da34311a0783 100644
+index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6d5af0879 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -27,6 +27,27 @@
@@ -145559,7 +146020,17 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..1c074ba171ed35e1f9a991f1abe2da34
  #endif
      callback(0);
  }
-@@ -3832,6 +4031,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3779,6 +3978,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
+ 
+ void NetworkProcess::removeWebPageNetworkParameters(PAL::SessionID sessionID, WebPageProxyIdentifier pageID)
+ {
++#if USE(SUMMIT) && (PLATFORM(HAIKU) || USE(SOUP))
++    NetworkConnectionToWebProcess::pageClosedSummit(pageID);
++#endif
+     if (CheckedPtr storageSession = this->storageSession(sessionID))
+         storageSession->clearPageSpecificDataForResourceLoadStatistics(pageID);
+ 
+@@ -3832,6 +4034,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -153654,7 +154125,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..e78ff36a44ced6c4bb3f778922e0e757
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..1b61ab0eeb394dea6467575f62736faa3428f357 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..72ac127ffc2c84d3158c2b8dd014d2b6cc1887ec 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,6 +26,9 @@
@@ -153800,7 +154271,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1b61ab0eeb394dea6467575f62736faa
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +224,325 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +224,340 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -154016,6 +154487,21 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1b61ab0eeb394dea6467575f62736faa
 +    }
 +}
 +
++void NetworkSessionSoup::dropSiteSessionSummit(const String& site)
++{
++    auto found = m_siteSessionsSummit.find(site);
++    if (found == m_siteSessionsSummit.end())
++        return;
++    if (queuedMessagesSummit(found->value.session->soupSession())) {
++        // Dropping aborts them: the next sweep once they are done.
++        found->value.lastUsed = MonotonicTime { };
++        return;
++    }
++    if (logsSiteSessionsSummit())
++        fprintf(stderr, "Summit sites: session %" PRIu64 " dropped %s (no page at it)\n", m_sessionID.toUInt64(), makeUTF8CString(site).legacyCStringPointer());
++    m_siteSessionsSummit.remove(found);
++}
++
 +static UTF8CString& userAcceptLanguagesSummit()
 +{
 +    static NeverDestroyed<UTF8CString> languages;
@@ -154127,7 +154613,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1b61ab0eeb394dea6467575f62736faa
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
-index a9d89e25d7196f428f5c7e46e1582644f922ad6d..dcd7d929c5602df594bd3ac460516f4c9eca9580 100644
+index a9d89e25d7196f428f5c7e46e1582644f922ad6d..10965450e0b3fb35f2063f82803763e641d1f117 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 @@ -29,11 +29,20 @@
@@ -154151,7 +154637,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..dcd7d929c5602df594bd3ac460516f4c
  class SoupNetworkSession;
  struct SoupNetworkProxySettings;
  }
-@@ -67,6 +76,69 @@ public:
+@@ -67,6 +76,72 @@ public:
      void allowSpecificHTTPSCertificateForHost(const WebCore::CertificateInfo&, const String&);
      void setProxySettings(const WebCore::SoupNetworkProxySettings&);
  
@@ -154196,6 +154682,9 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..dcd7d929c5602df594bd3ac460516f4c
 +    // (core/NetworkSettings; not in Tor sessions), or with
 +    // SUMMIT_CONNECTION_PARTITION=0 (to measure what it costs).
 +    SoupSession* soupSessionForSummit(const URL&, const URL& firstPartyForCookies);
++    // A top-level site no page is at any more (#620): its SoupSession goes
++    // now (later, unused, if it has messages queued).
++    void dropSiteSessionSummit(const String& site);
 +    // The session's network settings (NetworkProcess::setNetworkSettingsSoup).
 +    // With "blendIn" (#472) its requests say en-US only, Safari's on an
 +    // English Mac, unless it is a Tor session.
@@ -154221,7 +154710,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..dcd7d929c5602df594bd3ac460516f4c
  private:
      RefPtr<WebSocketTask> createWebSocketTask(WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, NetworkSocketChannel&, const WebCore::ResourceRequest&, const String& protocol, const WebCore::ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker) final;
      void clearCredentials(WallTime) final;
-@@ -74,6 +146,25 @@ private:
+@@ -74,6 +149,25 @@ private:
  
      const std::unique_ptr<WebCore::SoupNetworkSession> m_networkSession;
      bool m_persistentCredentialStorageEnabled { true };
@@ -154392,10 +154881,10 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
      completionHandler();
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cdf4f6481e565962e77fcb538ebda7f1a56c5401
+index 0000000000000000000000000000000000000000..fb0cbbb99e7b71b73ff59b25203d1ef5f3002d72
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
-@@ -0,0 +1,1324 @@
+@@ -0,0 +1,1340 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -155500,6 +155989,22 @@ index 0000000000000000000000000000000000000000..cdf4f6481e565962e77fcb538ebda7f1
 +    return cancellable ? GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(cancellable), partitionKey)) : 0;
 +}
 +
++unsigned partitionOfSession(SoupSession* session)
++{
++    return partitionForSession(session);
++}
++
++bool looksUpNamesFor(SoupSession* session, const URL& url)
++{
++    // The session's own settings are a GSimpleProxyResolver (no proxy, or
++    // the user's), quick to ask; the system's may run a PAC script.
++    auto* proxy = proxyForSession(session);
++    if (!proxy || !G_IS_SIMPLE_PROXY_RESOLVER(proxy))
++        return true;
++    GUniquePtr<char*> proxies(g_proxy_resolver_lookup(proxy, makeUTF8CString(url.string()).legacyCStringPointer(), nullptr, nullptr));
++    return proxies && proxies.get()[0] && !g_strcmp0(proxies.get()[0], "direct://");
++}
++
 +bool partitionSession(SoupSession* session, SoupSession* owner)
 +{
 +    auto* proxy = proxyForSession(owner ? owner : session);
@@ -155722,10 +156227,10 @@ index 0000000000000000000000000000000000000000..cdf4f6481e565962e77fcb538ebda7f1
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ee583b107852fd58db4468ff8255df6adbf2f30
+index 0000000000000000000000000000000000000000..9c6a8a0f33d7ac95953f5247d3eda529c97fd845
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,115 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -155790,6 +156295,14 @@ index 0000000000000000000000000000000000000000..3ee583b107852fd58db4468ff8255df6
 +// owner's proxy settings for this pool. Returns true when they changed.
 +bool partitionSession(SoupSession*, SoupSession* owner = nullptr);
 +unsigned partitionForLookup(GCancellable*);
++// The DNS cache key of the session's lookups: a lookup ahead (#615, #622)
++// puts it on its cancellable as the session's proxy resolver puts it on its
++// connections' (DNSResolveQueueGLib::platformResolveSummit).
++unsigned partitionOfSession(SoupSession*);
++// Whether the session's connections to url look its name up here, not
++// through a proxy of the session's own (GIO hands a proxy the name). The
++// system's proxy settings are DNSResolveQueue's to check.
++bool looksUpNamesFor(SoupSession*, const URL&);
 +
 +// CNAME uncloaking (#341 on the libsoup ports, #484), as air/OS's
 +// CurlCloakedTrackersHaiku. Some trackers hide behind a name of the site
@@ -303943,7 +304456,7 @@ index e87e0707430a4343d4fd8dd759dae284a30838f4..27da431fb4a5972b2077bf365f3e134b
  
  #if USE(UNIFIED_TEXT_CHECKING)
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
-index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..2332df21d5b24e50a3792087b6381de257e80601 100644
+index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..346e28b1e40d23151601836c0089122d03dea124 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
 @@ -123,8 +123,12 @@
@@ -304166,6 +304679,21 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..2332df21d5b24e50a3792087b6381de2
  #endif
  
      webPage->injectedBundleLoaderClient().willInjectUserScriptForFrame(*webPage, m_frame, world);
+@@ -2133,7 +2196,14 @@ void WebLocalFrameLoaderClient::contentFilterDidBlockLoad(WebCore::ContentFilter
+ 
+ void WebLocalFrameLoaderClient::prefetchDNS(const String& hostname)
+ {
++#if USE(SUMMIT)
++    // Into the DNS cache the page's own requests read (#622): that of their
++    // top-level site's partition.
++    RefPtr document = m_localFrame->document();
++    WebProcess::singleton().prefetchDNSSummit(hostname, document ? document->firstPartyForCookies() : URL { });
++#else
+     WebProcess::singleton().prefetchDNS(hostname);
++#endif
+ }
+ 
+ void WebLocalFrameLoaderClient::sendH2Ping(const URL& url, CompletionHandler<void(std::expected<Seconds, ResourceError>&&)>&& completionHandler)
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h
 index f5d73a132765020ed8793af6caf72cb1cd6bc5e1..deb445225c80664f06358b4d346d80960d58c0f5 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h
@@ -316813,7 +317341,7 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +
 +#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..6bc4dac0a4af0eb12d82280f00dd923361b395b0 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..87e5aec223a26f184c4dd0f9fbcc98c6516c86d8 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,14 @@
@@ -317384,7 +317912,28 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..6bc4dac0a4af0eb12d82280f00dd9233
  }
  
  void WebProcess::releaseMemory(CompletionHandler<void()>&& completionHandler)
-@@ -2822,6 +3217,8 @@ bool WebProcess::shouldUseRemoteRenderingForWebGL() const
+@@ -2358,6 +2753,20 @@ void WebProcess::prefetchDNS(const String& hostname)
+     m_dnsPrefetchHystereris.impulse();
+ }
+ 
++#if USE(SUMMIT)
++// A name is looked up for the partition the page's own requests to it use
++// (#622): once per top-level site.
++void WebProcess::prefetchDNSSummit(const String& hostname, const URL& firstPartyForCookies)
++{
++    if (hostname.isEmpty())
++        return;
++
++    if (m_dnsPrefetchedHosts.add(makeString(hostname, ' ', firstPartyForCookies.host())).isNewEntry)
++        protect(ensureNetworkProcessConnection())->connection().send(Messages::NetworkConnectionToWebProcess::PrefetchDNSSummit(hostname, firstPartyForCookies), 0);
++    m_dnsPrefetchHystereris.impulse();
++}
++#endif
++
+ bool WebProcess::hasVisibleWebPage() const
+ {
+     for (auto& page : m_pageMap.values()) {
+@@ -2822,6 +3231,8 @@ bool WebProcess::shouldUseRemoteRenderingForWebGL() const
  #if USE(COORDINATED_GRAPHICS)
  #if USE(GBM)
      return m_useGPUProcessForWebGL && WebCore::GraphicsContextGLGBM::checkRequirements();
@@ -317394,7 +317943,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..6bc4dac0a4af0eb12d82280f00dd9233
      return false;
  #endif
 diff --git a/Source/WebKit/WebProcess/WebProcess.h b/Source/WebKit/WebProcess/WebProcess.h
-index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1c92efc4d6216fd3ff359751f7aaaa75c7ebc604 100644
+index 8a43c71db19a1116bf050ebe32d1a87c1528f520..54fc27459520d49c5d84bbb47cc32ee42c67a162 100644
 --- a/Source/WebKit/WebProcess/WebProcess.h
 +++ b/Source/WebKit/WebProcess/WebProcess.h
 @@ -251,6 +251,10 @@ public:
@@ -317423,7 +317972,17 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1c92efc4d6216fd3ff359751f7aaaa75
  #if ENABLE(OFFSCREEN_CANVAS) && ENABLE(GPU_PROCESS)
      void commitOffscreenCanvasPlaceholderFrame(WebCore::PlaceholderRenderingContextIdentifier, WebCore::ImageBufferTransferHandle&&, WebCore::PlaceholderFrameIdentifier, bool originClean, bool opaque, CompletionHandler<void(bool)>&&);
      // For a transferred buffer this process owns but has no use for; it is otherwise kept until this
-@@ -588,6 +600,10 @@ public:
+@@ -416,6 +428,9 @@ public:
+ #endif
+ 
+     void prefetchDNS(const String&);
++#if USE(SUMMIT)
++    void prefetchDNSSummit(const String& hostname, const URL& firstPartyForCookies);
++#endif
+ 
+     WebAutomationSessionProxy* automationSessionProxy() LIFETIME_BOUND { return m_automationSessionProxy.get(); }
+ #if ENABLE(MODEL_PROCESS)
+@@ -588,6 +603,10 @@ public:
  #endif
  
  private:
@@ -317434,7 +317993,7 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..1c92efc4d6216fd3ff359751f7aaaa75
      WebProcess();
      ~WebProcess();
  
-@@ -618,6 +634,10 @@ private:
+@@ -618,6 +637,10 @@ private:
      NODELETE void setHasSuspendedPageProxy(bool);
      void setIsInProcessCache(bool, CompletionHandler<void()>&&);
      void markIsNoLongerPrewarmed();
