@@ -312028,7 +312028,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef18372324e 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..ff53b3111b4b27de30f776f5e6071d077b94c2aa 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -312318,7 +312318,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
  
      // The view size including scrollbars, not the zoomed unobscuredContentRectIncludingScrollbars(), since
      // letting the zoom through would leak the value we're hiding here.
-@@ -4184,6 +4339,12 @@ void WebPage::pageDidScroll()
+@@ -4184,9 +4339,23 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -312331,7 +312331,18 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
      // Maintain the current history item's scroll position up-to-date.
      if (RefPtr frame = m_mainFrame->coreLocalFrame())
          frame->loader().history().saveScrollPositionAndViewStateToItem(protect(frame->loader().history().currentItem()).get());
-@@ -4254,6 +4415,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
++#if USE(SUMMIT)
++    // The UI process's copy of the item, which a saved session holds, hears
++    // of the new place too (#627): setScrollPosition() tells no one.
++    if (RefPtr frame = m_mainFrame->coreLocalFrame()) {
++        if (RefPtr item = frame->loader().history().currentItem())
++            item->notifyChanged();
++    }
++#endif
+ }
+ 
+ void WebPage::setHasActiveAnimatedScrolls(bool hasActiveAnimatedScrolls)
+@@ -4254,6 +4423,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
      m_layerTreeFreezeReasons.remove(reason);
      WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
      updateDrawingAreaLayerTreeFreezeState();
@@ -312350,7 +312361,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
  }
  
  void WebPage::updateDrawingAreaLayerTreeFreezeState()
-@@ -4682,6 +4855,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4682,6 +4863,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRef, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -312393,7 +312404,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
      const auto& keyboardEvent = keyboardEventRef.get();
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5021,6 +5230,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5021,6 +5238,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -312403,7 +312414,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5331,7 +5543,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5331,7 +5551,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -312421,7 +312432,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5752,6 +5974,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5752,6 +5982,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -312439,7 +312450,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5761,7 +5994,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5761,7 +6002,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      if (originalDocumentIsolationPolicyEnabled)
          settings.setDocumentIsolationPolicyEnabled(true);
  
@@ -312450,7 +312461,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
      if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
          auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
  #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
-@@ -5790,7 +6025,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5790,7 +6033,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -312459,7 +312470,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6256,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,10 +6264,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -312475,7 +312486,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -6950,6 +7186,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -6950,6 +7194,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -312516,7 +312527,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -8277,6 +8547,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8555,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -312530,7 +312541,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8879,6 +9156,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -8879,6 +9164,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -312541,7 +312552,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -8896,6 +9177,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9185,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -312555,7 +312566,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9247,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9255,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -312571,7 +312582,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9777,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9785,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -312580,6 +312591,11 @@ index 720fa9189726c3ea79e316505000e728501b51fd..4f16514702f361741769e9bd58903ef1
 +    // UI process never heard of the page scrolling: Summit for Android hides
 +    // its toolbars as the page scrolls down, as Chrome and Firefox do.
 +    pageDidScroll();
++#elif USE(SUMMIT)
++    // Nor did the current back/forward item learn where the page was
++    // scrolled to until the user left it (#627): a session saved before
++    // (quitting, unloading the tab) put the page back at its old place.
++    m_pageScrolledHysteresis.impulse();
 +#endif
  }
  
