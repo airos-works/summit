@@ -149238,7 +149238,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..d6a4ef63491003d1c00449a52cc30608
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6d5af0879 100644
+index 61607bf0aa293c2022b790d813bb739f322ac9ec..3a9ce03a636a13a1fd426b2f7c6b7ec9ca1d8ede 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -27,6 +27,27 @@
@@ -149297,7 +149297,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  #if HAVE(WEBCONTENTRESTRICTIONS)
  #include <WebCore/MockParentalControlsURLFilter.h>
  #include <WebCore/ParentalControlsURLFilter.h>
-@@ -516,6 +545,40 @@ void NetworkProcess::initializeNetworkProcess(NetworkProcessCreationParameters&&
+@@ -516,6 +545,42 @@ void NetworkProcess::initializeNetworkProcess(NetworkProcessCreationParameters&&
      RELEASE_LOG(Process, "%p - NetworkProcess::initializeNetworkProcess: Presenting processPID=%d", this, legacyPresentingApplicationPID());
  }
  
@@ -149316,7 +149316,9 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
 +        ProcessDiagnosticsHaiku::addAction("release-free-memory", [] {
 +            auto started = MonotonicTime::now();
 +#if PLATFORM(HAIKU)
-+            WTF::releaseFastMallocFreeMemoryForThisThread();
++            // The whole release here: it also takes over the pages of
++            // threads that have ended, so that they are released too (#620).
++            WTF::releaseFastMallocFreeMemory();
 +            dispatchToRunningLoopsHaiku(WTF::releaseFastMallocFreeMemoryForThisThread);
 +            WebCore::CurlContext::singleton().scheduler().releaseFreeMemoryOnWorkersHaiku();
 +#else
@@ -149338,7 +149340,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  void NetworkProcess::initializeConnection(IPC::Connection* connection)
  {
      AuxiliaryProcess::initializeConnection(connection);
-@@ -524,6 +587,14 @@ void NetworkProcess::initializeConnection(IPC::Connection* connection)
+@@ -524,6 +589,14 @@ void NetworkProcess::initializeConnection(IPC::Connection* connection)
      // in case the main thread is unresponsive or didClose() takes too long.
      connection->setDidCloseOnConnectionWorkQueueCallback(callExitSoon);
  
@@ -149353,7 +149355,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      for (auto& supplement : m_supplements.values())
          supplement->initializeConnection(connection);
  
-@@ -945,6 +1016,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
+@@ -945,6 +1018,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
  void NetworkProcess::destroySession(PAL::SessionID sessionID, CompletionHandler<void()>&& completionHandler)
  {
      RELEASE_ASSERT(RunLoop::isMain());
@@ -149364,7 +149366,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  
      if (auto session = m_networkSessions.take(sessionID)) {
          auto dataStoreIdentifier = session->dataStoreIdentifier();
-@@ -1011,6 +1086,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
+@@ -1011,6 +1088,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
          session->notificationManager().getAllPushSubscriptionOrigins(WTF::move(completionHandler));
          return;
      }
@@ -149376,7 +149378,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  #endif
      completionHandler({ });
  }
-@@ -1981,7 +2061,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
+@@ -1981,7 +2063,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
  
      LOG_WITH_STREAM(Network, stream << "(NetworkProcess) Preconnecting to URL "_s << url.string() << " (storedCredentialsPolicy "_s << (int)storedCredentialsPolicy << ")"_s);
  
@@ -149385,7 +149387,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  #if ENABLE(LEGACY_CUSTOM_PROTOCOL_MANAGER)
      if (RefPtr { supplement<LegacyCustomProtocolManager>() }->supportsScheme(url.protocol().toString()))
          return;
-@@ -2093,7 +2173,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
+@@ -2093,7 +2175,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
          }
      }
  
@@ -149394,7 +149396,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          callbackAggregator->m_websiteData.hostNamesWithHSTSCache = hostNamesWithHSTSCache(sessionID);
  #endif
-@@ -2161,6 +2241,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
+@@ -2161,6 +2243,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
  
  void NetworkProcess::deleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, WallTime modifiedSince, const HashSet<WebCore::ProcessIdentifier>& activeWebProcesses, CompletionHandler<void()>&& completionHandler)
  {
@@ -149405,7 +149407,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      auto taskIdentifier = TaskIdentifier::generate();
      bool willWait = false;
      m_deleteWebsiteDataTasks.add(taskIdentifier, DeleteWebsiteDataTask { sessionID, websiteDataTypes, modifiedSince, WTF::move(completionHandler) });
-@@ -2215,7 +2299,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2215,7 +2301,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataImpl starts deleting data modified since %f for session %" PRIu64, modifiedSince.secondsSinceEpoch().value(), sessionID.toUInt64());
      CheckedPtr session = networkSession(sessionID);
  
@@ -149414,7 +149416,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          clearHSTSCache(sessionID, modifiedSince);
  #endif
-@@ -2223,6 +2307,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2223,6 +2309,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteAllCookiesModifiedSince(modifiedSince, [clearTasksHandler] { });
@@ -149428,7 +149430,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      }
  
      if (websiteDataTypes.contains(WebsiteDataType::Credentials)) {
-@@ -2238,6 +2329,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2238,6 +2331,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
@@ -149438,7 +149440,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  #endif
      }
  
-@@ -2327,6 +2421,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+@@ -2327,6 +2423,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
  {
@@ -149449,7 +149451,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigin finished deleting data");
-@@ -2359,6 +2457,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
+@@ -2359,6 +2459,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
  
  void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
  {
@@ -149460,7 +149462,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigins finished deleting data");
-@@ -2371,9 +2473,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2371,9 +2475,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteCookiesForHostnames(borrowedCookieHostNames->span(), [clearTasksHandler] { });
@@ -149477,7 +149479,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
  #endif
-@@ -2401,6 +2509,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2401,6 +2511,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
@@ -149487,7 +149489,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  #endif
          }
      }
-@@ -2475,6 +2586,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2475,6 +2588,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -149498,7 +149500,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2584,6 +2699,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2584,6 +2701,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -149508,7 +149510,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  #endif
                  }
              }
-@@ -3021,6 +3139,11 @@ void NetworkProcess::systemDidWake()
+@@ -3021,6 +3141,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -149520,7 +149522,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3101,6 +3224,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3101,6 +3226,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -149589,7 +149591,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3329,6 +3514,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3329,6 +3516,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -149605,7 +149607,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  #endif
      callback();
  }
-@@ -3340,6 +3534,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3340,6 +3536,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -149617,7 +149619,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
  #endif
      callback(0);
  }
-@@ -3779,6 +3978,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
+@@ -3779,6 +3980,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
  
  void NetworkProcess::removeWebPageNetworkParameters(PAL::SessionID sessionID, WebPageProxyIdentifier pageID)
  {
@@ -149627,7 +149629,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..a4708404d6efcf6756e489b10579fbf6
      if (CheckedPtr storageSession = this->storageSession(sessionID))
          storageSession->clearPageSpecificDataForResourceLoadStatistics(pageID);
  
-@@ -3832,6 +4034,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3832,6 +4036,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -154365,10 +154367,10 @@ index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..b24f8c4a6c65adc09f5ff8cfd218bcee
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
-index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..72daf57ec2ef73769bbcee3d99e141c26eec0f9e 100644
+index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..6a2ea18f624bb3312af8821f3dd2ca6776088bcd 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
-@@ -29,11 +29,169 @@
+@@ -29,11 +29,203 @@
  #include "AuxiliaryProcessMain.h"
  #include "NetworkProcess.h"
  #include "NetworkSession.h"
@@ -154390,6 +154392,15 @@ index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..72daf57ec2ef73769bbcee3d99e141c2
 +// bmalloc.cpp (libJavaScriptCore), as in WebProcessDiagnosticsHaiku.cpp.
 +extern "C" size_t summitMimallocUsageHaiku(size_t* values, size_t count);
 +extern "C" size_t summitMimallocOccupancyHaiku(size_t* values, size_t count);
++extern "C" size_t summitMimallocAbandonedHaiku(size_t* values, size_t count);
++struct SummitThreadPagesHaiku {
++    size_t held;
++    size_t inUse;
++    size_t freeInLargeBlocks;
++    int32_t thread;
++    char name[32];
++};
++extern "C" size_t summitMimallocThreadsHaiku(SummitThreadPagesHaiku*, size_t max);
 +#endif
  
  namespace WebKit {
@@ -154521,6 +154532,31 @@ index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..72daf57ec2ef73769bbcee3d99e141c2
 +                        unused->pushDouble(occupancy[12 + sizeClass] / 1048576.0);
 +                    mimalloc->setArray("unusedMiBBySize16BytesUp"_s, WTF::move(unused));
 +                }
++                // Pages of threads that ended, with free blocks, that no
++                // thread has taken over (a release takes them over).
++                size_t ended[3] { };
++                if (summitMimallocAbandonedHaiku(ended, 3) == 3) {
++                    auto abandoned = JSON::Object::create();
++                    abandoned->setDouble("pagesMiB"_s, ended[0] / 1048576.0);
++                    abandoned->setDouble("inUseMiB"_s, ended[1] / 1048576.0);
++                    abandoned->setDouble("freeInLargeBlocksMiB"_s, ended[2] / 1048576.0);
++                    mimalloc->setObject("endedThreadsFreePages"_s, WTF::move(abandoned));
++                }
++                // Each thread's pages; thread 0: no release has reached it,
++                // -1: pages of threads that ended.
++                SummitThreadPagesHaiku threads[32];
++                size_t threadCount = summitMimallocThreadsHaiku(threads, 32);
++                auto byThread = JSON::Array::create();
++                for (size_t i = 0; i < threadCount; ++i) {
++                    auto entry = JSON::Object::create();
++                    entry->setInteger("thread"_s, threads[i].thread);
++                    entry->setString("name"_s, String::fromLatin1(threads[i].name));
++                    entry->setDouble("pagesMiB"_s, threads[i].held / 1048576.0);
++                    entry->setDouble("inUseMiB"_s, threads[i].inUse / 1048576.0);
++                    entry->setDouble("freeInLargeBlocksMiB"_s, threads[i].freeInLargeBlocks / 1048576.0);
++                    byThread->pushObject(WTF::move(entry));
++                }
++                mimalloc->setArray("byThread"_s, WTF::move(byThread));
 +                report->setObject("mimalloc"_s, WTF::move(mimalloc));
 +            }
 +#endif
@@ -154538,7 +154574,7 @@ index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..72daf57ec2ef73769bbcee3d99e141c2
      void platformFinalize() override
      {
          Vector<PAL::SessionID> sessionIDs;
-@@ -47,7 +205,14 @@ public:
+@@ -47,7 +239,14 @@ public:
  
  int NetworkProcessMain(int argc, char** argv)
  {
@@ -343423,47 +343459,167 @@ index 036636ceec155bc89a6fbba9f3f22169faa01186..7e1c0c03d6e3733cf422fec239136d5a
      SYSCALL(madvise(p, vmSize, MADV_NORMAL));
  #if BOS(LINUX)
 diff --git a/Source/bmalloc/bmalloc/bmalloc.cpp b/Source/bmalloc/bmalloc/bmalloc.cpp
-index 2d10f69910d2ee36fa8f41a27bbb8b640d7dbbea..52befe193c8291794c09859c2a79969cc9946213 100644
+index 2d10f69910d2ee36fa8f41a27bbb8b640d7dbbea..72dcc18219fdf467f38197cfd180975b3901841d 100644
 --- a/Source/bmalloc/bmalloc/bmalloc.cpp
 +++ b/Source/bmalloc/bmalloc/bmalloc.cpp
-@@ -25,6 +25,8 @@
+@@ -25,6 +25,14 @@
  
  #include "bmalloc.h"
  
 +#include <cstdlib>
++#if BUSE(MIMALLOC) && defined(__HAIKU__)
++#include <OS.h>
++#include <cstdio>
++#include <cstring>
++#include <mutex>
++#endif
 +
  #include "Environment.h"
  #include "ProcessCheck.h"
  #include "SystemHeap.h"
-@@ -172,6 +174,10 @@ void freeLargeVirtual(void* object, size_t size, HeapKind kind)
+@@ -172,13 +180,128 @@ void freeLargeVirtual(void* object, size_t size, HeapKind kind)
  #endif
  }
  
 +#if BUSE(MIMALLOC) && defined(__HAIKU__)
-+extern "C" size_t _mi_summit_discard_free_blocks(void);
++} } // namespace bmalloc::api
++
++extern "C" size_t _mi_summit_release_heap(mi_heap_t*, bool discard, size_t* held);
++extern "C" size_t _mi_summit_reclaim_abandoned(mi_heap_t*);
++extern "C" size_t _mi_summit_pages_by_thread(mi_heap_t*, size_t* out, size_t max);
++extern "C" size_t _mi_summit_thread_id(void);
++
++namespace {
++// The threads a release has reached, so that the diagnostics can name what
++// each thread's pages hold (and show the threads no release reaches).
++struct ReleasedThreadHaiku {
++    size_t mimallocThread;
++    thread_id thread;
++    char name[B_OS_NAME_LENGTH];
++};
++constexpr size_t releasedThreadCountHaiku = 64;
++ReleasedThreadHaiku s_releasedThreadsHaiku[releasedThreadCountHaiku];
++size_t s_releasedThreadNextHaiku;
++std::mutex s_releasedThreadsLockHaiku;
++
++void noteReleasedThreadHaiku(const thread_info& info)
++{
++    const size_t self = _mi_summit_thread_id();
++    std::lock_guard lock(s_releasedThreadsLockHaiku);
++    ReleasedThreadHaiku* entry = nullptr;
++    for (auto& candidate : s_releasedThreadsHaiku) {
++        if (candidate.mimallocThread == self) {
++            entry = &candidate;
++            break;
++        }
++    }
++    if (!entry)
++        entry = &s_releasedThreadsHaiku[s_releasedThreadNextHaiku++ % releasedThreadCountHaiku];
++    entry->mimallocThread = self;
++    entry->thread = info.thread;
++    strlcpy(entry->name, info.name, sizeof(entry->name));
++}
++
++bool keepsFreeBlocksHaiku()
++{
++    static const bool keep = [] {
++        const char* value = getenv("SUMMIT_MALLOC_KEEP_FREE_BLOCKS");
++        return value && value[0] == '1';
++    }();
++    return keep;
++}
++}
++
++// For the diagnostics: what each thread's pages hold. Fills
++// up to max entries: the bytes the pages hold, in use, free in blocks of
++// 8 KiB and more, and the thread when a release has reached it (-1 for
++// pages of threads that ended, 0 for a thread no release has reached), with
++// its name. Returns the entries filled.
++struct SummitThreadPagesHaiku {
++    size_t held;
++    size_t inUse;
++    size_t freeInLargeBlocks;
++    int32_t thread;
++    char name[32];
++};
++
++extern "C" __attribute__((visibility("default"))) size_t summitMimallocThreadsHaiku(SummitThreadPagesHaiku* entries, size_t max)
++{
++    constexpr size_t limit = 32;
++    size_t values[4 * limit];
++    if (max > limit)
++        max = limit;
++    const size_t count = _mi_summit_pages_by_thread(nullptr, values, max);
++    std::lock_guard lock(s_releasedThreadsLockHaiku);
++    for (size_t i = 0; i < count; ++i) {
++        auto& entry = entries[i];
++        entry.held = values[4 * i + 1];
++        entry.inUse = values[4 * i + 2];
++        entry.freeInLargeBlocks = values[4 * i + 3];
++        entry.thread = values[4 * i] ? 0 : -1;
++        entry.name[0] = '\0';
++        if (!values[4 * i])
++            continue;
++        for (auto& released : s_releasedThreadsHaiku) {
++            if (released.mimallocThread == values[4 * i]) {
++                entry.thread = released.thread;
++                strlcpy(entry.name, released.name, sizeof(entry.name));
++                break;
++            }
++        }
++    }
++    return count;
++}
++
++namespace bmalloc { namespace api {
 +#endif
 +
  void scavengeThisThread()
  {
  #if BENABLE(LIBPAS)
-@@ -180,6 +186,16 @@ void scavengeThisThread()
+     pas_thread_local_cache_shrink(pas_thread_local_cache_try_get(),
+                                   pas_lock_is_not_held);
  #endif
- #if BUSE(MIMALLOC)
-     mi_theap_collect(mi_theap_get_default(), /* force */ true);
-+#if defined(__HAIKU__)
-+    // Summit (#620): and the memory inside free blocks of pages still in use
-+    // (theap.c). SUMMIT_MALLOC_KEEP_FREE_BLOCKS=1 leaves it, for comparisons.
-+    static const bool keep = [] {
-+        const char* value = getenv("SUMMIT_MALLOC_KEEP_FREE_BLOCKS");
+-#if BUSE(MIMALLOC)
++#if BUSE(MIMALLOC) && defined(__HAIKU__)
++    // Summit (#620): this thread's pages, with the memory inside their free
++    // blocks of 8 KiB and more (theap.c; SUMMIT_MALLOC_KEEP_FREE_BLOCKS=1
++    // leaves it, for comparisons). SUMMIT_MALLOC_RELEASE_LOG=1 prints what
++    // each thread's pages hold and the free memory discarded in them (memory
++    // discarded by an earlier release counts again).
++    size_t held = 0;
++    const size_t discarded = _mi_summit_release_heap(nullptr, !keepsFreeBlocksHaiku(), &held);
++    static const bool log = [] {
++        const char* value = getenv("SUMMIT_MALLOC_RELEASE_LOG");
 +        return value && value[0] == '1';
 +    }();
-+    if (!keep)
-+        _mi_summit_discard_free_blocks();
-+#endif
++    thread_info info;
++    if (get_thread_info(find_thread(nullptr), &info) != B_OK) {
++        info.thread = find_thread(nullptr);
++        info.name[0] = '\0';
++    }
++    noteReleasedThreadHaiku(info);
++    if (log) {
++        fprintf(stderr, "Summit: released on %s (%d): pages hold %zu KiB, %zu KiB discarded in free blocks\n",
++            info.name, static_cast<int>(info.thread), held / 1024, discarded / 1024);
++    }
++#elif BUSE(MIMALLOC)
+     mi_theap_collect(mi_theap_get_default(), /* force */ true);
  #endif
  }
- 
-@@ -264,3 +280,96 @@ void forceEnablePGM(uint16_t guardMallocRate)
+@@ -187,6 +310,11 @@ void scavenge()
+ {
+ #if BENABLE(LIBPAS)
+     pas_scavenger_run_synchronously_now();
++#endif
++#if BUSE(MIMALLOC) && defined(__HAIKU__)
++    // Summit (#620): pages of threads that have ended become this thread's
++    // first, so that its release reaches them too (arena.c).
++    _mi_summit_reclaim_abandoned(nullptr);
+ #endif
+     scavengeThisThread();
+ #if BUSE(MIMALLOC)
+@@ -264,3 +392,128 @@ void forceEnablePGM(uint16_t guardMallocRate)
  
  } } // namespace bmalloc::api
  
@@ -343543,6 +343699,38 @@ index 2d10f69910d2ee36fa8f41a27bbb8b640d7dbbea..52befe193c8291794c09859c2a79969c
 +    const size_t filled = count < 32 ? count : 32;
 +    for (size_t i = 0; i < filled; ++i)
 +        values[i] = occupancy.values[i];
++    return filled;
++}
++
++// Summit #620: what the pages of threads that ended hold while no thread has
++// taken them over (only pages with free blocks are listed for that). Fills
++// up to 3 values, in bytes: what they hold, in use, and free in blocks of
++// 8 KiB and more.
++namespace {
++struct MimallocAbandonedHaiku {
++    size_t values[3];
++};
++bool visitAbandonedMainHaiku(const mi_heap_t*, const mi_heap_area_t* area, void*, size_t, void* argument)
++{
++    if (!area)
++        return true;
++    auto& abandoned = *static_cast<MimallocAbandonedHaiku*>(argument);
++    const size_t used = area->used * area->full_block_size;
++    abandoned.values[0] += area->committed;
++    abandoned.values[1] += used;
++    if (area->block_size >= 8192 && area->committed > used)
++        abandoned.values[2] += area->committed - used;
++    return true;
++}
++}
++
++extern "C" __attribute__((visibility("default"))) size_t summitMimallocAbandonedHaiku(size_t* values, size_t count)
++{
++    MimallocAbandonedHaiku abandoned { };
++    mi_heap_visit_abandoned_blocks(mi_heap_main(), false, visitAbandonedMainHaiku, &abandoned);
++    const size_t filled = count < 3 ? count : 3;
++    for (size_t i = 0; i < filled; ++i)
++        values[i] = abandoned.values[i];
 +    return filled;
 +}
 +
@@ -343892,6 +344080,59 @@ index 52cb3fcc59010fe40cdafa7c456491741498d9c8..8f448d6ecf0e94b1bab74aa63118906e
  #define MI_PAGE_OSPAGE_BLOCK_ALIGN2       (4*MI_KiB)                // also aligns any multiple of this size to avoid TLB misses.
  #define MI_PAGE_MAX_OVERALLOC_ALIGN       MI_ARENA_SLICE_SIZE       // (64 KiB) limit for which we overallocate in arena pages, beyond this use OS allocation
  
+diff --git a/Source/bmalloc/mimalloc/mimalloc/src/arena.c b/Source/bmalloc/mimalloc/mimalloc/src/arena.c
+index 872ea49004d8caee9ce6aa3235e93f569c6dd80c..2083930c509531f4c470e5986e568f81f5e4fbd8 100644
+--- a/Source/bmalloc/mimalloc/mimalloc/src/arena.c
++++ b/Source/bmalloc/mimalloc/mimalloc/src/arena.c
+@@ -709,6 +709,48 @@ static mi_page_t* mi_arenas_page_try_find_abandoned(mi_theap_t* theap, size_t sl
+ }
+ 
+ 
++#if defined(__HAIKU__)
++#ifdef __cplusplus
++extern "C"
++#endif
++size_t _mi_summit_reclaim_abandoned(mi_heap_t* heap) mi_attr_noexcept;
++
++// Summit (#620): pages a thread left with blocks in use when it ended
++// ("abandoned") are taken over only when another thread allocates blocks of
++// their size, so a release reached neither their empty pages nor the inside
++// of their free blocks. This makes them the calling thread's, as an
++// allocation would (heap NULL: the main heap); its release then does both.
++// Returns the pages taken over.
++size_t _mi_summit_reclaim_abandoned(mi_heap_t* heap) mi_attr_noexcept {
++  mi_theap_t* const theap = (heap == NULL ? _mi_theap_default() : _mi_heap_theap(heap));
++  if (theap == NULL || !mi_theap_is_initialized(theap) || theap->heap == NULL || theap->tld == NULL) return 0;
++  heap = theap->heap;
++  const size_t tseq = theap->tld->thread_seq;
++  size_t count = 0;
++  for (size_t bin = 0; bin < MI_BIN_COUNT; bin++) {
++    bool found = true;
++    while (found && mi_atomic_load_relaxed(&heap->abandoned_count[bin]) > 0) {
++      found = false;
++      mi_forall_arenas(heap, NULL, tseq, arena) {
++        mi_arena_pages_t* const arena_pages = mi_heap_arena_pages(heap, arena);
++        size_t slice_index;
++        if (!found && arena_pages != NULL
++            && mi_bitmap_try_find_and_claim(arena_pages->pages_abandoned[bin], tseq, &slice_index, &mi_arena_try_claim_abandoned, arena)) {
++          mi_page_t* page = (mi_page_t*)mi_arena_slice_start(arena, slice_index);
++          mi_atomic_decrement_relaxed(&heap->abandoned_count[bin]);
++          mi_theap_stat_decrease(theap, pages_abandoned, 1);
++          _mi_theap_page_reclaim(theap, page);
++          found = true;
++          count++;
++        }
++      }
++      mi_forall_arenas_end();
++    }
++  }
++  return count;
++}
++#endif
++
+ // Allocate a fresh page
+ static mi_page_t* mi_arenas_page_alloc_fresh(mi_theap_t* theap, size_t slice_count, size_t block_size, size_t block_alignment, bool commit)
+ {
 diff --git a/Source/bmalloc/mimalloc/mimalloc/src/init.c b/Source/bmalloc/mimalloc/mimalloc/src/init.c
 index 3161450fdfdcf8229a8d3aa0eb6cd0604c5ac3e1..b1f97596bc3ef001413aa4f489bd3f6954efa46e 100644
 --- a/Source/bmalloc/mimalloc/mimalloc/src/init.c
@@ -343974,10 +344215,10 @@ index ba8dfb1f87d7e2a7b90fe9061793f703c6ccd5b3..dcb3e645b8f7c9093ab7e68c3422b9ba
    while (get_next_area_info(tid.team, &c, &mem) == B_OK) {
      pinfo->peak_rss += mem.ram_size;
 diff --git a/Source/bmalloc/mimalloc/mimalloc/src/theap.c b/Source/bmalloc/mimalloc/mimalloc/src/theap.c
-index 47961afd3945b88664a5af710b065ee2f584a4ec..03a09c14059e3d657dd5e4c0efa8af87e3d3b46c 100644
+index 47961afd3945b88664a5af710b065ee2f584a4ec..5d3e1078eb889c8d4bb6688624185447b6daf71d 100644
 --- a/Source/bmalloc/mimalloc/mimalloc/src/theap.c
 +++ b/Source/bmalloc/mimalloc/mimalloc/src/theap.c
-@@ -150,6 +150,41 @@ void mi_collect(bool force) mi_attr_noexcept {
+@@ -150,6 +150,104 @@ void mi_collect(bool force) mi_attr_noexcept {
    mi_theap_collect(_mi_theap_default(), force);
  }
  
@@ -343987,17 +344228,22 @@ index 47961afd3945b88664a5af710b065ee2f584a4ec..03a09c14059e3d657dd5e4c0efa8af87
 +// process, after its sites had been closed, mimalloc held four times what was
 +// in use. Give back the OS pages inside this thread's free blocks of that
 +// size; the first one of each block stays, as it holds the free list's link.
-+// Discarded pages read as zeros when a block is used again. Called after a
-+// forced collect, so the thread's deferred frees are in the free lists.
++// Discarded pages read as zeros when a block is used again.
++typedef struct mi_summit_release_s {
++  size_t held;        // bytes the theap's pages hold (their capacity)
++  size_t discarded;   // bytes discarded
++} mi_summit_release_t;
++
 +static bool mi_theap_page_discard_free_blocks(mi_theap_t* theap, mi_page_queue_t* pq, mi_page_t* page, void* arg1, void* arg2) {
 +  MI_UNUSED(theap); MI_UNUSED(pq); MI_UNUSED(arg2);
++  mi_summit_release_t* info = (mi_summit_release_t*)arg1;
 +  const size_t bsize = mi_page_block_size(page);
++  info->held += page->capacity * bsize;
 +  if (bsize < 2*_mi_os_page_size() || page->free == NULL) return true;
-+  size_t* discarded = (size_t*)arg1;
 +  for (mi_block_t* block = page->free; block != NULL; block = mi_block_next(page, block)) {
 +    uint8_t* start = _mi_align_up_ptr((uint8_t*)block + sizeof(mi_block_t), _mi_os_page_size());
 +    uint8_t* end = (uint8_t*)_mi_align_down((uintptr_t)block + bsize, _mi_os_page_size());
-+    if (end > start && _mi_os_reset(start, (size_t)(end - start))) { *discarded += (size_t)(end - start); }
++    if (end > start && _mi_os_reset(start, (size_t)(end - start))) { info->discarded += (size_t)(end - start); }
 +  }
 +  return true;
 +}
@@ -344005,14 +344251,72 @@ index 47961afd3945b88664a5af710b065ee2f584a4ec..03a09c14059e3d657dd5e4c0efa8af87
 +#ifdef __cplusplus
 +extern "C"
 +#endif
-+size_t _mi_summit_discard_free_blocks(void) mi_attr_noexcept;
++size_t _mi_summit_release_heap(mi_heap_t* heap, bool discard, size_t* held) mi_attr_noexcept;
 +
-+size_t _mi_summit_discard_free_blocks(void) mi_attr_noexcept {
-+  mi_theap_t* theap = _mi_theap_default();
-+  if (theap==NULL || !mi_theap_is_initialized(theap)) return 0;
-+  size_t discarded = 0;
-+  mi_theap_visit_pages(theap, &mi_theap_page_discard_free_blocks, &discarded, NULL);
-+  return discarded;
++// This thread's part of a heap (NULL: the main heap): a forced collect, then,
++// with discard, the inside of its free blocks. Does not create the thread's
++// part of a heap it has not used. Returns the bytes discarded; held: what
++// this thread's pages of the heap hold.
++size_t _mi_summit_release_heap(mi_heap_t* heap, bool discard, size_t* held) mi_attr_noexcept {
++  mi_summit_release_t info = { 0, 0 };
++  mi_theap_t* theap = (heap == NULL ? _mi_theap_default() : _mi_heap_theap_peek(heap));
++  if (theap != NULL && mi_theap_is_initialized(theap)) {
++    mi_theap_collect_ex(theap, MI_FORCE);
++    if (discard) { mi_theap_visit_pages(theap, &mi_theap_page_discard_free_blocks, &info, NULL); }
++  }
++  if (held != NULL) { *held = info.held; }
++  return info.discarded;
++}
++
++// For the diagnostics: what the pages of each thread hold, in the main heap
++// and in another heap if one is given. Fills up to max entries of 4 values: the thread's id as mimalloc knows it
++// (0: abandoned), the bytes its pages hold, those in use, and the free bytes
++// in its blocks of 8 KiB and more. Returns the entries filled.
++typedef struct mi_summit_threads_s {
++  size_t* out;
++  size_t max;
++  size_t count;
++} mi_summit_threads_t;
++
++static bool mi_summit_visit_thread(const mi_heap_t* heap, const mi_heap_area_t* area, void* block, size_t block_size, void* arg) {
++  MI_UNUSED(heap); MI_UNUSED(block); MI_UNUSED(block_size);
++  if (area == NULL || area->blocks == NULL) return true;
++  mi_summit_threads_t* threads = (mi_summit_threads_t*)arg;
++  const mi_page_t* page = _mi_ptr_page(area->blocks);
++  const size_t tid = (mi_page_is_abandoned(page) ? 0 : (size_t)mi_page_thread_id(page));
++  size_t i = 0;
++  while (i < threads->count && threads->out[4*i] != tid) { i++; }
++  if (i == threads->count) {
++    if (threads->count == threads->max) { i = threads->max - 1; }  // the last entry takes the rest
++    else { threads->out[4*i] = tid; threads->out[4*i+1] = threads->out[4*i+2] = threads->out[4*i+3] = 0; threads->count++; }
++  }
++  const size_t used = area->used * area->full_block_size;
++  threads->out[4*i+1] += area->committed;
++  threads->out[4*i+2] += used;
++  if (area->block_size >= 8192 && area->committed > used) { threads->out[4*i+3] += area->committed - used; }
++  return true;
++}
++
++#ifdef __cplusplus
++extern "C"
++#endif
++size_t _mi_summit_pages_by_thread(mi_heap_t* other, size_t* out, size_t max) mi_attr_noexcept;
++
++size_t _mi_summit_pages_by_thread(mi_heap_t* other, size_t* out, size_t max) mi_attr_noexcept {
++  if (max == 0) return 0;
++  mi_summit_threads_t threads = { out, max, 0 };
++  mi_heap_visit_blocks(mi_heap_main(), false, &mi_summit_visit_thread, &threads);
++  if (other != NULL) { mi_heap_visit_blocks(other, false, &mi_summit_visit_thread, &threads); }
++  return threads.count;
++}
++
++#ifdef __cplusplus
++extern "C"
++#endif
++size_t _mi_summit_thread_id(void) mi_attr_noexcept;
++
++size_t _mi_summit_thread_id(void) mi_attr_noexcept {
++  return (size_t)_mi_thread_id();
 +}
 +#endif
 +
