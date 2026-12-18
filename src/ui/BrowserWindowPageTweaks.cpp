@@ -1,0 +1,270 @@
+// Page Tweaks (#637, docs/page-tweaks.md): a site's own look, from the
+// paintbrush's panel (PageTweaksPanel) or View › Page Tweaks…, kept per host
+// in the profile (core/PageTweaks.h). Each host's tweaks become a style
+// sheet and a script that the engine adds only to that host's pages
+// (BWebKitView::SetSiteStyleSheet / SetSiteUserScript), so they apply from
+// the page's first paint and cost other sites nothing; the text size is the
+// tab's text zoom while it shows the host.
+#if SUMMIT_MODERN_WEBKIT
+#include "BrowserWindow.h"
+#include "Chrome.h"
+#include "PageTweaksPanel.h"
+#include "SharedProfile.h"
+#include "core/ContentBlockerService.h"
+#include "core/PageTweaks.h"
+#include "core/Profile.h"
+#include <WebKit/WebKitView.h>
+#include <StringView.h>
+#include <TextControl.h>
+#include <cmath>
+
+namespace summit {
+namespace {
+constexpr uint64 kTweakCountsQuery = (uint64(1) << 61) + 38, kEditTextQuery = (uint64(1) << 61) + 39;
+constexpr bigtime_t kPanelReopenGuard = 500000;
+const std::string kTweakKeyPrefix = "tweak:";
+}
+
+// The sheets and scripts the window's pages should have, by host. None in
+// Tor windows: a look of the user's own would tell sites (computed fonts,
+// events) something that ties a Tor visit to the usual profile.
+std::map<std::string, std::pair<std::string, std::string>> BrowserWindow::WantedPageTweaks() const
+{
+    std::map<std::string, std::pair<std::string, std::string>> wanted;
+    if (fTor) return wanted;
+    const auto tweaks = fShared->Read([](const Profile& profile) { return profile.pageTweaks; });
+    for (const auto& [host, tweak] : tweaks) {
+        auto sheet = PageTweakStyleSheet(tweak), script = PageTweakScript(tweak);
+        if (!sheet.empty() || !script.empty()) wanted[host] = { std::move(sheet), std::move(script) };
+    }
+    return wanted;
+}
+
+// Each page has its own user content. fAppliedTweaks is what every page of
+// the window has: a new page gets it, and a change goes to every page (the
+// engine skips a sheet or script it already has, so only the changed
+// site's costs anything).
+void BrowserWindow::ApplyPageTweaks(BWebKitView* only)
+{
+#ifdef B_WEBKIT_HAS_SITE_USER_CONTENT
+    auto wanted = only ? fAppliedTweaks : WantedPageTweaks();
+    auto apply = [&](BWebKitView* view) {
+        for (const auto& [host, content] : fAppliedTweaks)
+            if (!wanted.contains(host)) {
+                view->SetSiteStyleSheet((kTweakKeyPrefix + host).c_str(), "", "");
+                view->SetSiteUserScript((kTweakKeyPrefix + host).c_str(), "", "");
+            }
+        for (const auto& [host, content] : wanted) {
+            const auto patterns = PageTweakPatterns(host);
+            view->SetSiteStyleSheet((kTweakKeyPrefix + host).c_str(), content.first.c_str(), patterns.c_str());
+            view->SetSiteUserScript((kTweakKeyPrefix + host).c_str(), content.second.c_str(), patterns.c_str());
+        }
+    };
+    if (only) {
+        for (const auto& [host, content] : wanted) {
+            const auto patterns = PageTweakPatterns(host);
+            only->SetSiteStyleSheet((kTweakKeyPrefix + host).c_str(), content.first.c_str(), patterns.c_str());
+            only->SetSiteUserScript((kTweakKeyPrefix + host).c_str(), content.second.c_str(), patterns.c_str());
+        }
+        return;
+    }
+    if (wanted != fAppliedTweaks) {
+        for (auto& tab : fTabs)
+            if (tab.view && tab.extensionViewOrigin.empty()) apply(tab.view);
+        fAppliedTweaks = std::move(wanted);
+    }
+    // Text sizes: looked up again for every tab.
+    for (auto& tab : fTabs) {
+        tab.tweakTextHost = "\n";
+        ApplyTweakTextSize(tab);
+    }
+    if (fTweaksPanel.IsValid()) SendPageTweaksState();
+#else
+    (void)only;
+#endif
+}
+
+void BrowserWindow::ApplyTweakTextSize(Tab& tab)
+{
+#ifdef B_WEBKIT_HAS_TEXT_ZOOM_FACTOR
+    if (!tab.view || tab.processExited) return;
+    const std::string host = PageTweakHost(tab.url);
+    if (host == tab.tweakTextHost) return;
+    tab.tweakTextHost = host;
+    // Not in Tor windows (see ApplyPageTweaks).
+    const int size = host.empty() || fTor ? 100 : fShared->Read([&](const Profile& profile) {
+        const auto found = profile.pageTweaks.find(host);
+        return found == profile.pageTweaks.end() ? 100 : found->second.textSize;
+    });
+    const double factor = size / 100.0;
+    if (size == 100) {
+        // A site without a size leaves the tab's text zoom (View › Zoom
+        // Text Only) alone, unless the last site's size is still on it. A
+        // report of 1 can predate that size reaching the engine.
+        if (std::fabs(tab.tweakTextZoom - 1) >= 0.001
+            && (std::fabs(tab.textZoom - tab.tweakTextZoom) < 0.001 || std::fabs(tab.textZoom - 1) < 0.001)) {
+            tab.view->SetTextZoomFactor(1);
+            tab.textZoom = 1;
+        }
+        tab.tweakTextZoom = 1;
+        return;
+    }
+    if (std::fabs(factor - tab.textZoom) >= 0.001) tab.view->SetTextZoomFactor(factor);
+    tab.textZoom = tab.tweakTextZoom = factor;
+#else
+    (void)tab;
+#endif
+}
+
+void BrowserWindow::TogglePageTweaksPanel()
+{
+    if (fTweaksPanel.IsValid()) {
+        fTweaksPanel.SendMessage(B_QUIT_REQUESTED);
+        fTweaksPanel = {};
+        return;
+    }
+    if (fTweaksPanelClosedAt && system_time() - fTweaksPanelClosedAt < kPanelReopenGuard) {
+        fTweaksPanelClosedAt = 0;
+        return;
+    }
+    Tab* tab = ActiveTab();
+    if (!tab || PageTweakHost(tab->url).empty()) {
+        fStatus->SetText("Page Tweaks are for websites (http and https pages).");
+        return;
+    }
+    BRect anchor;
+    if (fTweaksButton && !fTweaksButton->IsHidden() && fTweaksButton->Window()) anchor = fTweaksButton->ConvertToScreen(fTweaksButton->Bounds());
+    else anchor = fAddress->ConvertToScreen(fAddress->Bounds());
+    fTweaksPanelTab = tab->id;
+    fTweakCounts.clear();
+    BMessage state(kPageTweaksState);
+    auto* panel = new PageTweaksPanel(this, anchor, state);
+    fTweaksPanel = BMessenger(panel);
+    SendPageTweaksState();
+    panel->Show();
+    // How many elements each of the site's hiding rules matches now.
+    const auto host = PageTweakHost(tab->url);
+    std::vector<std::string> selectors;
+    for (const auto& rule : HiddenElementRules(ContentBlockerService::Shared().MyFilters(), host)) selectors.push_back(rule.selector);
+    if (!selectors.empty() && tab->view)
+        tab->view->EvaluateJavaScriptIsolated(HiddenElementCountScript(selectors).c_str(), BMessenger(this), kTweakCountsQuery, tab->loadGeneration);
+}
+
+void BrowserWindow::SendPageTweaksState()
+{
+    Tab* tab = FindTabByID(fTweaksPanelTab);
+    if (!fTweaksPanel.IsValid() || !tab) return;
+    const std::string host = PageTweakHost(tab->url);
+    const PageTweak tweak = fShared->Read([&](const Profile& profile) {
+        const auto found = profile.pageTweaks.find(host);
+        return found == profile.pageTweaks.end() ? PageTweak { } : found->second;
+    });
+    BMessage state(kPageTweaksState);
+    state.AddString("host", host.c_str());
+    state.AddBool("dark", tweak.dark);
+    state.AddString("font", tweak.font.c_str());
+    state.AddInt32("textSize", tweak.textSize);
+    state.AddBool("hideSticky", tweak.hideSticky);
+    state.AddBool("allowCopy", tweak.allowCopy);
+    state.AddString("css", tweak.css.c_str());
+    state.AddBool("editing", tab->editingGeneration == int64(tab->loadGeneration));
+    state.AddBool("saved", !Unrecorded(*tab));
+    // Dark without the tweak: its background is.
+    const auto& color = tab->pageBackground;
+    state.AddBool("pageDark", color.alpha && 0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue < 96);
+    std::vector<std::string> counts;
+    for (size_t start = 0; !fTweakCounts.empty() && start <= fTweakCounts.size();) {
+        size_t end = fTweakCounts.find(',', start);
+        if (end == std::string::npos) end = fTweakCounts.size();
+        counts.push_back(fTweakCounts.substr(start, end - start));
+        start = end + 1;
+    }
+    size_t index = 0;
+    for (const auto& rule : HiddenElementRules(ContentBlockerService::Shared().MyFilters(), host)) {
+        const std::string count = index < counts.size() ? counts[index] : std::string();
+        ++index;
+        state.AddString("hidden", (std::to_string(rule.line) + "\t" + rule.selector + "\t" + count).c_str());
+    }
+    fTweaksPanel.SendMessage(&state);
+}
+
+void BrowserWindow::PageTweakChange(const BMessage& message)
+{
+    Tab* tab = FindTabByID(fTweaksPanelTab);
+    if (!tab) return;
+    const std::string host = PageTweakHost(tab->url);
+    const std::string field = message.GetString("field", "");
+    if (host.empty()) return;
+    // The page went to another site while the panel was open.
+    if (host != message.GetString("host", "")) {
+        SendPageTweaksState();
+        return;
+    }
+    if (field == "editText") {
+        // This page only, never kept.
+        if (tab->view)
+            tab->view->EvaluateJavaScriptIsolated(kPageTweakEditTextScript, BMessenger(this), kEditTextQuery, tab->loadGeneration);
+        return;
+    }
+    // Not from private windows or off-the-record visits: nothing of them is kept.
+    if (Unrecorded(*tab)) { SendPageTweaksState(); return; }
+    if (field == "removeHidden") {
+        const int32 line = message.GetInt32("line", 0);
+        auto& blocker = ContentBlockerService::Shared();
+        const auto filters = blocker.MyFilters();
+        bool found = false;
+        for (const auto& rule : HiddenElementRules(filters, host)) found |= rule.line == size_t(line);
+        if (found) blocker.SetMyFilters(RemoveFilterLine(filters, line));
+        fTweakCounts.clear();
+        SendPageTweaksState();
+        return;
+    }
+    fShared->Change([&](Profile& profile) -> uint32 {
+        PageTweak tweak = profile.pageTweaks.contains(host) ? profile.pageTweaks[host] : PageTweak { };
+        const PageTweak before = tweak;
+        if (field == "dark") tweak.dark = message.GetBool("value", false);
+        else if (field == "hideSticky") tweak.hideSticky = message.GetBool("value", false);
+        else if (field == "allowCopy") tweak.allowCopy = message.GetBool("value", false);
+        else if (field == "font") tweak.font = message.GetString("value", "");
+        else if (field == "textSize") tweak.textSize = message.GetInt32("value", 100);
+        else if (field == "css") tweak.css = message.GetString("value", "");
+        else if (field == "reset") tweak = { };
+        tweak = SanitizedTweak(std::move(tweak));
+        if (tweak == before) return 0;
+        if (tweak.Empty()) profile.pageTweaks.erase(host);
+        else if (profile.pageTweaks.size() < kMaximumPageTweaks || profile.pageTweaks.contains(host)) profile.pageTweaks[host] = tweak;
+        else return 0;
+        return SharedProfile::kSettingsChanged;
+    });
+}
+
+bool BrowserWindow::PageTweaksMessage(BMessage& message)
+{
+    switch (message.what) {
+    case kTogglePageTweaks: TogglePageTweaksPanel(); return true;
+    case kPageTweaksClosed: {
+        BMessenger panel;
+        if (message.FindMessenger("panel", &panel) != B_OK || panel != fTweaksPanel) return true;
+        fTweaksPanel = {};
+        if (message.GetBool("deactivated", false)) fTweaksPanelClosedAt = system_time();
+        return true;
+    }
+    case kPageTweakChange: PageTweakChange(message); return true;
+    case B_WEBKIT_JAVASCRIPT_RESULT: {
+        const uint64 identifier = message.GetUInt64("identifier", 0);
+        if (identifier != kTweakCountsQuery && identifier != kEditTextQuery) return false;
+        BMessenger view;
+        Tab* tab = message.FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr;
+        if (!tab || tab->id != fTweaksPanelTab) return true;
+        const std::string result = message.GetString("result", "");
+        if (identifier == kEditTextQuery) tab->editingGeneration = result == "on" ? int64(tab->loadGeneration) : -1;
+        else fTweakCounts = result.size() < 10000 ? result : std::string();
+        SendPageTweaksState();
+        return true;
+    }
+    }
+    return false;
+}
+
+} // namespace summit
+#endif

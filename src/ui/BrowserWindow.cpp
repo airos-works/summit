@@ -77,6 +77,7 @@
 #include <GroupView.h>
 #include <Invoker.h>
 #include <LayoutBuilder.h>
+#include "PageTweaksPanel.h"
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <MessageRunner.h>
@@ -1527,6 +1528,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fCaretBrowsingItem = new BMenuItem("Caret Browsing (F7)", new BMessage(kToggleCaretBrowsing));
     fAids = ReadAccessibilityAids(*fShared, fPrivate);
     ReadTabPreferences();
+    ReadLookPreferences();
+    fAppliedTweaks = WantedPageTweaks();
     fCaretBrowsingItem->SetMarked(fAids.caretBrowsing);
     view->AddItem(fCaretBrowsingItem);
     // Pages' prefers-reduced-motion and prefers-contrast media queries.
@@ -1539,6 +1542,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fOverrideColorsItem = new BMenuItem("Override Page Colours", new BMessage(kToggleOverrideColors));
     fOverrideColorsItem->SetMarked(fAids.overrideColors);
     view->AddItem(fOverrideColorsItem);
+    // This site's look (#637).
+    if (!fPopup) view->AddItem(new BMenuItem("Page Tweaks…", new BMessage(kTogglePageTweaks)));
     view->AddSeparatorItem();
     // Extensions' sidebars (Firefox's sidebar_action), listed when opened.
     if (!fPrivate && !fPopup) view->AddItem(new SidebarMenu(fShared, [this] { return fSidebarExtension; },
@@ -1707,6 +1712,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         return row;
     };
     fTabRow = actionRow("tab-row", fTabStrip, fTabActions);
+    // What another tab plays or its call (#646), when the sidebar's cards
+    // are not there to show it.
+    fMediaButton = new ToolButton("media", "Now playing in another tab", Icon::Media, kMediaMenu);
+    static_cast<BGroupLayout*>(fTabRow->GetLayout())->AddView(1, fMediaButton, 0);
+    fMediaButton->Hide();
     fBookmarksRow = actionRow("bookmarks-row", fBookmarksBar, fBookmarkActions);
 #else
     fTabRow = fTabStrip;
@@ -1868,6 +1878,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     // Page actions (#373) at the end of the address field, as Firefox's.
     fToolbar->GroupLayout()->AddView(fToolbar->GroupLayout()->IndexOfView(fAddress) + 1, fPageActions);
     fPageActions->Hide();
+    // Page Tweaks (#637): the paintbrush after the address field.
+    if (fWebApp.empty() && !fPopup) {
+        fTweaksButton = new ToolButton("page-tweaks", "Page Tweaks: this site's look", Icon::Tweaks, kTogglePageTweaks);
+        fToolbar->GroupLayout()->AddView(fToolbar->GroupLayout()->IndexOfView(fAddress) + 1, fTweaksButton);
+    }
     // The VPN button (#333), after the downloads button and before the
     // extensions' buttons.
     if (fWebApp.empty() && !fPopup) {
@@ -2119,6 +2134,11 @@ BrowserWindow::~BrowserWindow()
     if (fVpnButtonShown) VpnService::Default().RemoveListener(BMessenger(this));
     CloseDownloadsPanel(true);
     CloseShieldPanel(true);
+    if (fTweaksPanel.LockTarget()) {
+        BLooper* panel = nullptr;
+        fTweaksPanel.Target(&panel);
+        panel->Quit();
+    }
     fWebKitContext->SetBrowserWindowTabs(BMessenger(this), { }, nullptr, false);
     SaveSession();
     fSaveTimer.reset();
@@ -2695,6 +2715,22 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     // Local: web pages cannot link to it, and its History rows can open file:// pages.
     webView->SetURLSchemeHandler("summit-page", BMessenger(this), B_WEBKIT_SCHEME_LOCAL);
     if (!extensionPage) AddPageScripts(webView, Unrecorded(tab));
+    // Page Tweaks (#637) and website colours (#643). A new view (also one
+    // that replaces an unloaded tab's) starts at the plain text size and
+    // without the last page's media.
+    tab.tweakTextHost = "\n";
+    tab.tweakTextZoom = tab.textZoom = 1;
+    tab.editingGeneration = -1;
+    tab.mediaTitle.clear();
+    tab.mediaArtist.clear();
+    tab.mediaArtworkURL.clear();
+    tab.mediaArtwork.reset();
+    tab.mediaPosition = tab.mediaDuration = -1;
+    tab.mediaSession = tab.mediaVideo = false;
+    if (!extensionPage) ApplyPageTweaks(webView);
+#ifdef B_WEBKIT_HAS_PAGE_COLORS
+    if (fUseWebsiteColors && !fPrivate && !fTor) webView->SetPageColorSampling(true);
+#endif
     // Sites that ask for a name and password get a sign-in sheet (#87).
     if (!extensionPage) webView->SetAuthenticationRequests(true);
     // Summit's own passkeys (#111): a page's WebAuthn request that no
@@ -5281,6 +5317,13 @@ bool BrowserWindow::DirectDaemonLost() const
 #if SUMMIT_MODERN_WEBKIT
 rgb_color BrowserWindow::ExtensionColor(const char* key, rgb_color fallback) const
 {
+    // The page's colour (#643) comes first, where it is shown.
+    if (rgb_color website; WebsiteColor(key, website)) return website;
+    return ThemeColor(key, fallback);
+}
+
+rgb_color BrowserWindow::ThemeColor(const char* key, rgb_color fallback) const
+{
     uint32 rgba;
     if (fExtensionColors.FindUInt32(key, &rgba) != B_OK)
         return fallback;
@@ -5296,7 +5339,7 @@ void BrowserWindow::ApplyExtensionColors()
     const auto panel = ChromeColorsFor(fPrivate, fTor).panel;
     auto tint = [&](BView* view, const char* key) {
         if (!view) return;
-        if (fPrivate || fExtensionColors.HasUInt32(key)) {
+        if (rgb_color website; fPrivate || fExtensionColors.HasUInt32(key) || WebsiteColor(key, website)) {
             const auto color = ExtensionColor(key, panel);
             view->SetViewColor(color);
             view->SetLowColor(color);
@@ -5499,6 +5542,8 @@ void BrowserWindow::RefreshChrome()
     RefreshTilingMenu();
 #endif
     fTabStrip->SetTabs(std::move(labels), SelectedTabID(), std::move(groupLabels));
+    // Website colours (#643) and media cards (#646) follow the tabs.
+    RefreshLook();
 #if SUMMIT_MODERN_WEBKIT
     UpdateSpaceFoot();
     // The containers its tabs hold (temporary ones go without, #634).
@@ -5644,6 +5689,9 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
         // Tab preferences (#632, #633, #645): badges, the clean-up timer, link clicks.
         if (const auto before = fTabPrefs; (ReadTabPreferences(), fTabPrefs != before)) RefreshChrome();
+        // Website colours (#643) and Page Tweaks (#637).
+        ReadLookPreferences();
+        ApplyPageTweaks(nullptr);
 #endif
 #if SUMMIT_MODERN_WEBKIT
         if (const auto aids = ReadAccessibilityAids(*fShared, fPrivate); aids != fAids) {
@@ -7488,6 +7536,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
     if (ResponsiveMessage(*message)) return;
     // The shield button, its panel and the page's protections (#319).
     if (ShieldMessage(*message)) return;
+    // Website colours, Page Tweaks and media cards (#643, #637, #646).
+    if (LookMessage(*message)) return;
 #endif
     if (MobileMessage(*message)) return;
 #if SUMMIT_MODERN_WEBKIT
@@ -10534,6 +10584,13 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             " if (!m || !m.title) return ''; return m.artist ? m.title + ' — ' + m.artist : m.title; })()",
             BMessenger(this), kNowPlayingQuery, tab->loadGeneration);
     message.FindBool("audioMuted", &tab->audioMuted);
+    // The engine's text zoom first: a site's text size (#637), set below,
+    // is newer than this report.
+    double zoom;
+    if (message.FindDouble("textZoom", &zoom) == B_OK && std::isfinite(zoom)) tab->textZoom = zoom;
+    // The page's colours (#643), its media for the media card (#646) and
+    // its site's text size (#637).
+    LookStateChanged(*tab, message, wasPlaying);
     message.FindBool("softwareRendering", &tab->softwareRendering);
     if (tab->softwareRendering && !fSoftwareRenderingNoticeShown) {
         fSoftwareRenderingNoticeShown = true;
@@ -10547,8 +10604,6 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         tab->progress = static_cast<float>(std::clamp(progress, 0.0, 1.0));
     // pageZoom is the window's own: it sets every change, and the engine's
     // report can predate the latest one.
-    double zoom;
-    if (message.FindDouble("textZoom", &zoom) == B_OK && std::isfinite(zoom)) tab->textZoom = zoom;
     if (tab->loading) {
         tab->processExited = false;
         tab->processError.clear();

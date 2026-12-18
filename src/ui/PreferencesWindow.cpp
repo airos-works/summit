@@ -73,6 +73,7 @@ constexpr uint32 httpsOnlyToggled = 'phto', preloadPagesToggled = 'pprl', vpnLoc
     webrtcPolicyChosen = 'pwrt';
 constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled = 'pbar', styleChosen = 'psty',
     verticalTabsToggled = 'pvtb',
+    websiteColorsToggled = 'pwcl',
     searchChosen = 'psrc', userAgentChosen = 'puac', clearHistory = 'pchi', clearHistoryConfirmed = 'pchc', clearCache = 'pcca',
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
@@ -223,6 +224,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         message->AddString("interface_style", style);
         return message;
     };
+    // Website colours (#643): off by default, keeping the Haiku look.
+    fWebsiteColors = new BCheckBox("website-colors", "Use website colours for the toolbar and the selected tab",
+        new BMessage(websiteColorsToggled));
     fHaikuStyle = new BRadioButton("style-haiku", "Haiku: buttons and tabs like other Haiku applications", styleMessage("haiku"));
     fSafariStyle = new BRadioButton("style-safari", "Safari-like: a flat toolbar with the tabs underneath", styleMessage("safari"));
     (state.interfaceStyle == "safari" ? fSafariStyle : fHaikuStyle)->SetValue(B_CONTROL_ON);
@@ -366,6 +370,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHaikuStyle)
             .Add(fSafariStyle)
             .Add(fVerticalTabs)
+            .Add(fWebsiteColors)
 #if SUMMIT_MODERN_WEBKIT
             .AddStrut(2)
             .Add(fVpnButton)
@@ -1328,6 +1333,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&changed);
             break;
         }
+        case websiteColorsToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("website_colors", fWebsiteColors->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
         case verticalTabsToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("vertical_tabs", fVerticalTabs->Value() == B_CONTROL_ON);
@@ -1523,6 +1534,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fMcpConfiguration = running ? message->GetString("mcp_configuration", "") : "";
                 fMcpCopy->SetEnabled(running);
             }
+            if (bool website = false; message->FindBool("website_colors", &website) == B_OK)
+                fWebsiteColors->SetValue(website ? B_CONTROL_ON : B_CONTROL_OFF);
             bool vertical = false;
             if (message->FindBool("vertical_tabs", &vertical) == B_OK)
                 fVerticalTabs->SetValue(vertical ? B_CONTROL_ON : B_CONTROL_OFF);

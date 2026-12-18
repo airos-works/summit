@@ -144,12 +144,20 @@ std::string PageTweakStyleSheet(const PageTweak& tweak)
         // too while the system is dark) is left as it is. Where the page
         // gives the root no background (a user-level rule loses to the
         // page's own), the root gets white, which the filter turns dark:
-        // the window's plain background would stay white.
-        const char* filter = " { -apple-color-filter: apple-invert-lightness() !important; background-color: white; }\n}\n";
-        sheet += std::string("@media (prefers-color-scheme: dark) {\n"
-                 ":root:not(:has(meta[name=\"color-scheme\" i][content*=\"dark\" i]))") + filter
-               + "@media not (prefers-color-scheme: dark) {\n"
-                 ":root:not(:has(meta[name=\"color-scheme\" i][content*=\"dark\" i]:not([content*=\"light\" i])))" + filter;
+        // the window's plain background would stay white. Colours named
+        // by keyword (the initial CanvasText, the user agent's link
+        // colours) are painted without the filter, so the root's text and
+        // the links get plain colours too, which the page's own rules
+        // still override.
+        auto dark = [](const std::string& root) {
+            return root + " { -apple-color-filter: apple-invert-lightness() !important; background-color: white; color: black; }\n"
+                + root + " :any-link { color: #0000ee; }\n"
+                + root + " :visited { color: #551a8b; }\n}\n";
+        };
+        sheet += "@media (prefers-color-scheme: dark) {\n"
+            + dark(":root:not(:has(meta[name=\"color-scheme\" i][content*=\"dark\" i]))")
+            + "@media not (prefers-color-scheme: dark) {\n"
+            + dark(":root:not(:has(meta[name=\"color-scheme\" i][content*=\"dark\" i]:not([content*=\"light\" i])))");
     }
     if (const auto family = TweakFontFamily(tweak.font); !family.empty()) {
         // Not code, maths or icon fonts (Font Awesome, Material Symbols...).

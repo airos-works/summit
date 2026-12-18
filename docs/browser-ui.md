@@ -586,3 +586,47 @@ used on llvmpipe, so whether the revealed bars stay clean over a playing
 GPU video was not seen; the design above is why they should. A web app
 window opening in Focus Mode was not tried in the VM either (the code path
 is the window's own Focus Mode, read from the app's setting).
+
+## Website colours, Page Tweaks and media cards (#643, #637, #646)
+
+- **Website colours** (Preferences › Appearance › *Use website colours for
+  the toolbar and the selected tab*, off by default): the toolbar and the
+  selected tab take the page's `theme-color`, else the colour at the top of
+  the page, with black or white text. Private and Tor windows keep their
+  own colours. Details: [dark-mode.md](dark-mode.md#website-colours-643).
+- **Page Tweaks**: the paintbrush after the address field, or View › Page
+  Tweaks…, sets a site's own look (dark, font, text size, sticky headers,
+  copy and paste, editing, hidden elements, custom CSS). See
+  [page-tweaks.md](page-tweaks.md).
+- **Media and call cards.** With vertical tabs, the foot of the sidebar
+  shows a card for the tab that most recently started playing sound and is
+  not the selected one: its artwork (the page's Media Session artwork,
+  64-pixel, else the site icon), title and artist (else the page's title and
+  host), a progress line (not for live streams), and buttons: Close (hides
+  the card until the tab plays again), Previous and Next (pages with a
+  Media Session), Play/Pause, Mute, and Picture in Picture when the page has
+  one video. Clicking the card selects its tab. A tab on a call (camera or
+  microphone in use) that is not selected gets a call card with Mute
+  Microphone, Turn Off Camera and Show Tab. With tabs across the top, or a
+  sidebar too short for cards, a music note at the end of the tab row
+  offers the same as a menu.
+
+  A media card waits until the tab has played for a second (a notification
+  sound gets none) and hides while its tab is selected, in Picture in
+  Picture or full screen. The page is read (one script in the browser's
+  isolated world: Media Session metadata, the playing element's time) once
+  a second while its card shows it playing, and not at all otherwise; the
+  artwork is drawn once from the page's own image. Nothing runs while
+  nothing plays. `src/ui/BrowserWindowMediaCards.cpp`, drawn by `TabStrip`
+  in `src/ui/Chrome.cpp`. Picture in Picture from a card selects the tab
+  first (the video's own window needs the page on screen to start); the
+  card then hides because its tab is in Picture in Picture.
+
+  GNOME and KDE show the same cards at the foot of the vertical tab list and
+  the music button in the toolbar (`linux/common/Look.cpp`,
+  `linux/*/BrowserWindowLook.cpp`).
+
+  Measured on air/OS (QEMU, one minute each): nothing playing, the browser
+  used 5 ms of CPU and the window thread none; a tab playing with its card
+  shown, 108 ms (73 ms in the window thread, the once-a-second read and
+  redraw). GNOME and KDE, nothing playing: 40 ms a minute.

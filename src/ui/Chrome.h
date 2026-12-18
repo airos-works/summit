@@ -25,7 +25,10 @@ enum class Icon { Back, Forward, Reload, Stop, Plus, Bookmark, BookmarkFilled, D
     // permission prompts' icons (resources 221, 222).
     Screen, Camera, Microphone,
     // An off-the-record visit (#345): a mask, drawn (no vector resource).
-    OffTheRecord };
+    OffTheRecord,
+    // Drawn too: a music note (the media control of a tab row, #646) and a
+    // paintbrush (Page Tweaks, #637).
+    Media, Tweaks };
 // The look of the browser's own controls, for every window: true draws them
 // like other Haiku applications (BControlLook buttons and tabs), false keeps
 // the flat, Safari-like look.
@@ -313,6 +316,34 @@ struct SpaceLabel {
             && color.alpha == other.color.alpha;
     }
 };
+// A card at the tab sidebar's foot (#646): what a tab that is not selected
+// plays (title, artist, its artwork or site icon, play/pause, previous and
+// next where the page has a Media Session, mute, Picture in Picture for a
+// video, a progress line) or the call it is on (microphone and camera
+// pause). Buttons send kMediaCardCommand ("tab", "command": "toggle",
+// "previous", "next", "mute", "pip", "close", "microphone", "camera";
+// "show" for the rest of the card) to the window.
+constexpr uint32 kMediaCardCommand = 'mdcc';
+// The tab row's music note (shown when cards do not fit): its menu.
+constexpr uint32 kMediaMenu = 'mdcm';
+struct MediaCardLabel {
+    int64 tab = 0;
+    bool call = false;
+    std::string title, artist;
+    // The page's artwork, else its site icon.
+    std::shared_ptr<const BBitmap> artwork, icon;
+    bool playing = false, muted = false, session = false, video = false;
+    // 0-1, negative: none (unknown, or a live stream).
+    float position = -1;
+    bool camera = false, cameraMuted = false, microphone = false, microphoneMuted = false;
+    bool operator==(const MediaCardLabel& other) const
+    {
+        return tab == other.tab && call == other.call && title == other.title && artist == other.artist
+            && artwork == other.artwork && icon == other.icon && playing == other.playing && muted == other.muted && session == other.session
+            && video == other.video && position == other.position && camera == other.camera
+            && cameraMuted == other.cameraMuted && microphone == other.microphone && microphoneMuted == other.microphoneMuted;
+    }
+};
 class TabStrip : public BView {
 public:
     TabStrip();
@@ -339,6 +370,11 @@ public:
     // Spaces (#629): the marks at the sidebar's foot, which also takes the
     // active one's colour; empty: no foot (one space, private windows).
     void SetSpaces(std::vector<SpaceLabel> spaces);
+    // Media and call cards (#646) above the foot of the expanded sidebar;
+    // empty: none.
+    void SetMediaCards(std::vector<MediaCardLabel> cards);
+    // Whether they are shown (the sidebar is expanded and tall enough).
+    bool MediaCardsShown() const { return CardsRect().IsValid(); }
     void Draw(BRect update) override;
     void MouseDown(BPoint where) override;
     void MouseUp(BPoint where) override;
@@ -499,6 +535,18 @@ private:
     int32 SpaceAt(BPoint where) const;
     void DrawSpaces(rgb_color base, rgb_color text);
     rgb_color SidebarTint(rgb_color base) const;
+    // Media cards (#646): their place (above the foot), each card's, its
+    // buttons (command, rectangle) and the one under the pointer.
+    std::vector<MediaCardLabel> fCards;
+    BRect CardsRect() const;
+    BRect CardRect(size_t index) const;
+    float CardHeight(const MediaCardLabel&) const;
+    std::vector<std::pair<std::string, BRect>> CardButtons(size_t index) const;
+    void DrawMediaCards(rgb_color base, rgb_color text);
+    // The card and command under a point (-1 none; "show" off the buttons).
+    std::pair<int32, std::string> CardAt(BPoint where) const;
+    std::string fHoverCardButton;
+    int32 fHoverCard = -1;
     int32 fHoverSpace = -1;
     float fSwipe = 0;
     bigtime_t fSwipeAt = 0, fSwitchedAt = 0;

@@ -141,6 +141,12 @@ public:
     bool IsTor() const { return fTor; }
 #if SUMMIT_MODERN_WEBKIT
     rgb_color ExtensionColor(const char* key, rgb_color fallback) const;
+    // The extension theme's colour alone, without the website's (#643).
+    rgb_color ThemeColor(const char* key, rgb_color fallback) const;
+    // As a view of the window draws it (ThemeColorFor): the website's
+    // colour (#643) for the toolbar's views, and in the tab strip for the
+    // selected tab only; the theme's otherwise.
+    rgb_color ChromeColor(const BView* view, const char* key, rgb_color fallback) const;
 #endif
     // Locked (#430): hidden, its pages' media paused, its title naming nothing.
     void SetLocked(bool);
@@ -248,6 +254,27 @@ private:
         // A JavaScript dialog is shown or waits for the tab (#432).
         bool dialogWaiting = false;
         bool highlighted = false;
+        // The page's colour for the chrome (#643, BrowserWindowWebsiteColors.cpp):
+        // its theme-color, else the colour of its top or background; alpha
+        // 0 for none.
+        rgb_color pageColor = {0, 0, 0, 0};
+        // Its background (alpha 0: unknown), for Page Tweaks' dark check.
+        rgb_color pageBackground = {0, 0, 0, 0};
+        // The media card (#646, BrowserWindowMediaCards.cpp): when the page
+        // last started playing sound, and what its media are doing (read
+        // from the page once a second while the card shows it playing).
+        bigtime_t audibleSince = 0;
+        int64 audibleOrder = 0;
+        std::string mediaTitle, mediaArtist, mediaArtworkURL;
+        std::shared_ptr<BBitmap> mediaArtwork;
+        double mediaPosition = -1, mediaDuration = -1;
+        bool mediaPaused = false, mediaSession = false, mediaVideo = false;
+        // Page Tweaks (#637): the host whose text size was put on the tab
+        // and that size (1: none), and Edit Text on its page.
+        std::string tweakTextHost;
+        double tweakTextZoom = 1;
+        // The load whose document Edit Text turned editable (-1: none).
+        int64 editingGeneration = -1;
         float progress = 0;
         // For summit:history and summit:bookmarks, the page revision shown.
         uint64 pageRevision = 0;
@@ -656,6 +683,50 @@ private:
     // engine's protection events and the panel's messages (false for
     // others); RefreshShield shows the active tab's count and choices.
     bool ShieldMessage(BMessage& message);
+    // #643 website colours, #637 Page Tweaks and #646 media cards
+    // (BrowserWindowWebsiteColors.cpp, BrowserWindowPageTweaks.cpp,
+    // BrowserWindowMediaCards.cpp): their messages (false for others), what
+    // a state notification tells them, and the chrome refreshed.
+    bool LookMessage(BMessage& message);
+    bool PageTweaksMessage(BMessage& message);
+    bool MediaCardsMessage(BMessage& message);
+    void LookStateChanged(Tab& tab, const BMessage& message, bool wasPlaying);
+    void RefreshLook();
+    // Website colours: the tint shown (alpha 0: none), animated towards
+    // the selected tab's colour on a switch.
+    bool WebsiteColor(const char* key, rgb_color& color) const;
+    void PageColorsChanged(Tab& tab, const BMessage& message);
+    void UpdateWebsiteTint(bool animate);
+    void ReadLookPreferences();
+    bool fUseWebsiteColors = false;
+    rgb_color fWebsiteTint = {0, 0, 0, 0}, fTintFrom = {0, 0, 0, 0}, fTintTo = {0, 0, 0, 0};
+    bigtime_t fTintStarted = 0;
+    std::unique_ptr<BMessageRunner> fTintRunner;
+    // Page Tweaks: the panel, the style sheets and scripts put on the
+    // pages (by host), and the active tab's text size.
+    void TogglePageTweaksPanel();
+    void SendPageTweaksState();
+    void ApplyPageTweaks(BWebKitView* view);
+    void ApplyTweakTextSize(Tab& tab);
+    void PageTweakChange(const BMessage& message);
+    BMessenger fTweaksPanel;
+    BButton* fTweaksButton = nullptr;
+    int64 fTweaksPanelTab = 0;
+    bigtime_t fTweaksPanelClosedAt = 0;
+    std::map<std::string, std::pair<std::string, std::string>> fAppliedTweaks;
+    std::map<std::string, std::pair<std::string, std::string>> WantedPageTweaks() const;
+    std::string fTweakCounts;
+    uint64 fTweakCountsGeneration = 0;
+    // Media cards: the tab of the media card (0 none) and its dismissal,
+    // the card's poll and the one-second wait before a card shows.
+    void UpdateMediaCards();
+    void MediaCardCommand(const BMessage& message);
+    void PollMediaCard();
+    void MediaCardResult(const BMessage& message);
+    void ShowMediaMenu(BPoint where);
+    int64 fMediaCardTab = 0, fMediaCardDismissed = 0, fAudibleOrder = 0;
+    std::unique_ptr<BMessageRunner> fMediaPoll, fMediaWait;
+    BButton* fMediaButton = nullptr;
     void ProtectionsNewPage(Tab& tab, const std::string& left, const std::string& next);
     // The sites open in this window's tabs, for Forget when closed (#328).
     void ReportOpenSites(bool closing = false);

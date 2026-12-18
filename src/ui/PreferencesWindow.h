@@ -204,6 +204,7 @@ private:
     BCheckBox* fBookmarksBar;
     BCheckBox* fVerticalTabs;
     BCheckBox* fVpnButton = nullptr;
+    BCheckBox* fWebsiteColors = nullptr;
     BRadioButton* fHaikuStyle;
     BRadioButton* fSafariStyle;
     BStringView* fHistoryInfo;

@@ -1,0 +1,101 @@
+# Page Tweaks (#637)
+
+A site's own look, chosen by the user and kept for that site: the
+paintbrush button after the address field (air/OS; next to Shields on GNOME
+and KDE) or **View › Page Tweaks…** opens a panel for the current site.
+The ideas come from Orion's Page Tweaks and Arc's Boosts; the code is
+Summit's own.
+
+| Tweak | What it does |
+| --- | --- |
+| **Dark** | Inverts the page's lightness with WebKit's CSS `-apple-color-filter: apple-invert-lightness()` on the root element: colours keep their hue; images, video and canvas are not filtered. CSS only, no script. A root without a background of its own gets white (inverted: black) so the window behind the page turns dark too; a page whose body alone has a background loses that background's spread to the margins. A page that declares a dark `color-scheme` (`<meta name="color-scheme">`) for the system's current appearance is left alone, and the panel says when the page is already dark. |
+| **Font** | One of the system's font families for the page's text. Code (`pre`, `code`, `kbd`, `samp`) and icon fonts (elements with `icon`/`fa-`/`material` classes, `[aria-hidden]` glyphs) are left alone. |
+| **Text size** | 80 % to 200 %: text-only zoom (the page's layout boxes keep their size), separate from page zoom. |
+| **Hide sticky headers** | A small script looks at what covers the top of the window (nine points near the top, and their ancestors) and makes fixed or sticky boxes there `position: static`. It looks again 250 ms after load, scrolling and resizing, so headers that appear later go too. |
+| **Allow copy and paste** | The page can no longer cancel `copy`, `cut`, `paste`, `contextmenu`, `selectstart` and `dragstart`: its listeners still run (so its editors keep working, and so do the browser's own), but `preventDefault()`, `returnValue = false` and a handler property's `return false` do nothing for these events, and inline `oncopy="…"` attributes are removed when the page has loaded. Text is selectable again (`user-select: auto`). |
+| **Edit Text** | `document.designMode` on or off for the page that is shown, until it is loaded again. Not kept. |
+| **Hidden elements** | The site's element-hiding rules from Block Element… (My filters in the content blocker, #320), with how many elements each matches on the page now; **Show Again** removes a rule. |
+| **Custom CSS** | Any CSS for the site, after the tweaks above. For safety it cannot load anything: `url()`, `image-set()`, `image()`, `cross-fade()`, `element()`, `src()` and `expression()` become `none`, and `@import`, backslashes (escapes) and NUL characters are removed. At most 32 KB. |
+
+**Reset Site** removes all of the site's tweaks (hidden elements stay: they
+are My filters' rules).
+
+## Which pages
+
+A tweak is for one host, as typed in the address field (`www.example.com`
+and `example.com` are different hosts), on http and https pages, in all of
+its frames for the style sheet and in the main frame for the scripts. Other
+sites are not touched and pay nothing: the engine gives each host's style
+sheet and script only to pages whose address matches `*://host/*`.
+
+## Kept and synced
+
+Tweaks are kept in the profile (`pageTweaks` in profile.json, by host) and
+travel with Sync as a setting. Forget This Site removes the site's tweaks.
+Private windows and off-the-record visits apply the tweaks already kept
+but do not change them (the panel says so). Tor windows apply none: a look
+of the user's own (a font, events a page never receives) is something a
+site could notice, and it would tie a Tor visit to the usual profile. At
+most 2000 sites.
+
+## Without a flash
+
+The style sheet is a user style sheet that the engine adds to the page
+before its first style resolution, and the scripts run at document start,
+so a site with Dark on is dark from its first paint, with no flash of the
+light page (checked on air/OS with screen grabs 10 ms apart: the test
+page's first frame is already dark). The text size is set on the tab when
+the address is known (on navigation), and the engine passes it on to a
+page that is being loaded in another web process, so a site reached from
+another site gets its size too.
+
+A change in the panel shows at once in the site's open pages: the style
+sheet is replaced, and a scripted tweak (sticky headers, copy and paste)
+that is turned on runs in them straight away. One that is turned off, or
+a second one added to a page that already ran the first, waits for the
+page's next load.
+
+## How it works
+
+- Core (`src/core/PageTweaks.{h,cpp}`, tests in
+  `tests/PageTweaksTests.cpp`): the host of an address, the tweak's style
+  sheet and script, the CSS sanitiser, the site's hiding rules from My
+  filters and the script that counts their matches.
+- Engine (air/OS): `BWebKitView::SetSiteStyleSheet()` and
+  `SetSiteUserScript()` keep a style sheet and a script per key with an
+  address allowlist in the view's own user content controller;
+  `SetTextZoomFactor()` is the text-only zoom (also sent to a navigation
+  under way in another web process). The
+  `-apple-color-filter` property is on for Summit's pages (the
+  `ColorFilterEnabled` preference; `SUMMIT_PREF_COLOR_FILTER=0` turns it
+  off). Colours given by keyword (the initial `CanvasText`, the user
+  agent's link colours) are painted without the filter, so the Dark sheet
+  gives the root plain black text and links plain link colours, which the
+  page's own colours override.
+- air/OS: `src/ui/BrowserWindowPageTweaks.cpp` and `src/ui/PageTweaksPanel.cpp`.
+- GNOME and KDE (`linux/common/Look.cpp`, `linux/*/BrowserWindowLook.cpp`):
+  `WebKitUserStyleSheet` and `WebKitUserScript` with an allow list, in the
+  page's world. WPE has no text-only zoom of its own, so there the text
+  size zooms the whole page unless View › Zoom Text Only is on. A change
+  also runs the script once in the host's open pages; turning a scripted
+  tweak off takes effect at the next load.
+
+## Measured
+
+Dark against the Dark Reader extension (4.9.137) on air/OS in QEMU, three
+heavy pages, two runs each from a fresh tab: CPU-seconds of the web
+processes in the 20 s from navigation, and the page's web process memory
+after load.
+
+| Page | Plain | Page Tweaks Dark | Dark Reader |
+|---|---|---|---|
+| Wikipedia (Haiku article) | 10.2 s, 306 MiB | 11.2 s, 295 MiB | 11.2 s, 322 MiB |
+| GitHub (WebKit repository) | 9.1 s, 428 MiB | 7.9 s, 425 MiB | 45.3 s, 503 MiB |
+| The Guardian (international) | 26.1 s, 501 MiB | 23.7 s, 508 MiB | 29.9 s, 705 MiB |
+
+Dark costs nothing measurable: the filter is applied to colours while
+painting. Dark Reader rewrites the page's style sheets in script and
+watches the page for changes: five times the CPU on GitHub, and 200 MiB
+more on the Guardian, whose load took 11.8 s instead of 2.8 s. (Dark
+Reader was measured on the previous engine build, whose plain runs were
+7.0 s, 7.7 s and 26.6 s.)

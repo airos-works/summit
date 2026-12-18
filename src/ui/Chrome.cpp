@@ -105,7 +105,7 @@ rgb_color ThemeColorFor(const BView* view, const char* key, rgb_color fallback)
 {
 #if SUMMIT_MODERN_WEBKIT && !defined(SUMMIT_BOOKMARK_TESTS)
     if (auto* window = view ? dynamic_cast<BrowserWindow*>(view->Window()) : nullptr)
-        return window->ExtensionColor(key, fallback);
+        return window->ChromeColor(view, key, fallback);
 #endif
     return fallback;
 }
@@ -377,6 +377,24 @@ void ToolButton::Draw(BRect update)
             StrokePolygon(mask, 10);
             FillEllipse(c + BPoint(-4.5f, 0.5f), 2.2f, 1.4f);
             FillEllipse(c + BPoint(4.5f, 0.5f), 2.2f, 1.4f);
+            break;
+        }
+        case Icon::Media:
+            // A pair of quavers.
+            FillEllipse(BPoint(c.x - 5, c.y + 5), 3, 2.3f);
+            FillEllipse(BPoint(c.x + 5, c.y + 3), 3, 2.3f);
+            line(-2.5f, 5, -2.5f, -6); line(7.5f, 3, 7.5f, -8);
+            SetPenSize(2.4f);
+            line(-2.5f, -6, 7.5f, -8);
+            break;
+        case Icon::Tweaks: {
+            // A paintbrush: the handle, the ferrule and the bristles.
+            line(7, -8, 0, -1);
+            SetPenSize(2.6f);
+            line(1, -2, -1, 0);
+            SetPenSize(1.4f);
+            BPoint bristles[] = { c + BPoint(-1, 0), c + BPoint(-5, 2), c + BPoint(-8, 8), c + BPoint(-2, 5), c + BPoint(1, 1) };
+            FillPolygon(bristles, 5);
             break;
         }
         case Icon::Microphone:
@@ -1101,8 +1119,9 @@ TabStrip::Layout TabStrip::ComputeLayout() const
             layout.newTab = layout.list.OffsetByCopy(-cell, 0);
         }
         left = height;
-        const BRect foot = FootRect();
-        right = std::max(height, (foot.IsValid() ? foot.top - 1 : bounds.bottom) - height + 1);
+        const BRect foot = FootRect(), cards = CardsRect();
+        const float bottom = cards.IsValid() ? cards.top - 1 : foot.IsValid() ? foot.top - 1 : bounds.bottom;
+        right = std::max(height, bottom - height + 1);
         arrow = 0;
     } else if (haiku) {
         layout.list = BRect(bounds.right - 25, bounds.top + 3, bounds.right - 5, bounds.bottom - 3);
@@ -1217,8 +1236,8 @@ TabStrip::Layout TabStrip::ComputeLayout() const
         // As many whole tabs as fit, so that an arrow steps by whole tabs.
         layout.width = available / std::max(1.0f, std::floor(available / minimum));
     }
-    const BRect foot = FootRect();
-    layout.area = fVertical ? BRect(0, left, bounds.right, foot.IsValid() ? foot.top - 1 : bounds.bottom)
+    const BRect foot = FootRect(), cards = CardsRect();
+    layout.area = fVertical ? BRect(0, left, bounds.right, cards.IsValid() ? cards.top - 1 : foot.IsValid() ? foot.top - 1 : bounds.bottom)
         : BRect(left, bounds.top, left + available - 1, bounds.bottom);
     layout.contentWidth = place();
     return layout;
@@ -1822,6 +1841,202 @@ int32 TabStrip::SpaceAt(BPoint where) const
         if (SpaceRect(i).Contains(where)) return int32(i);
     return -1;
 }
+void TabStrip::SetMediaCards(std::vector<MediaCardLabel> cards)
+{
+    if (cards == fCards) return;
+    const bool layoutChanged = cards.size() != fCards.size() || cards.empty() != fCards.empty()
+        || (cards.size() && fCards.size() && cards[0].call != fCards[0].call);
+    const BRect before = CardsRect();
+    fCards = std::move(cards);
+    // The pointer stays on the same button while only the contents change
+    // (the progress line, a title).
+    if (layoutChanged) {
+        fHoverCard = -1;
+        fHoverCardButton.clear();
+        ScrollTo(fScroll);
+        Invalidate();
+    } else if (before.IsValid()) Invalidate(before);
+}
+float TabStrip::CardHeight(const MediaCardLabel& card) const
+{
+    // A call: one row. Media: the picture and text, then the buttons.
+    const float row = Height();
+    return card.call ? row + 8 : 2 * row + 10;
+}
+BRect TabStrip::CardsRect() const
+{
+    if (!fVertical || fCollapsed || fCards.empty()) return BRect();
+    const BRect bounds = Bounds();
+    const BRect foot = FootRect();
+    const float bottom = foot.IsValid() ? foot.top - 1 : bounds.bottom;
+    float height = 0;
+    for (const auto& card : fCards) height += CardHeight(card) + 4;
+    // Never more than a third of the sidebar.
+    if (height + 4 > (bottom - bounds.top) / 3) return BRect();
+    return BRect(0, bottom - height - 3, bounds.right - 4, bottom);
+}
+BRect TabStrip::CardRect(size_t index) const
+{
+    const BRect cards = CardsRect();
+    if (!cards.IsValid() || index >= fCards.size()) return BRect();
+    float top = cards.top + 4;
+    for (size_t i = 0; i < index; ++i) top += CardHeight(fCards[i]) + 4;
+    return BRect(cards.left + 6, top, cards.right - 4, top + CardHeight(fCards[index]) - 1);
+}
+std::vector<std::pair<std::string, BRect>> TabStrip::CardButtons(size_t index) const
+{
+    std::vector<std::pair<std::string, BRect>> buttons;
+    const BRect card = CardRect(index);
+    if (!card.IsValid()) return buttons;
+    const auto& shown = fCards[index];
+    const float size = std::floor(Height() - 2);
+    if (shown.call) {
+        // The microphone and camera at the end.
+        float right = card.right - 4;
+        for (const char* command : { "camera", "microphone" }) {
+            if ((!std::strcmp(command, "camera") && !shown.camera) || (!std::strcmp(command, "microphone") && !shown.microphone)) continue;
+            const BRect rect(right - size + 1, card.top + 4, right, card.top + 4 + size - 1);
+            buttons.emplace_back(command, rect);
+            right -= size + 2;
+        }
+        return buttons;
+    }
+    buttons.emplace_back("close", BRect(card.right - 16, card.top + 3, card.right - 3, card.top + 16));
+    std::vector<const char*> row;
+    if (shown.session) row.push_back("previous");
+    row.push_back("toggle");
+    if (shown.session) row.push_back("next");
+    row.push_back("mute");
+    if (shown.video) row.push_back("pip");
+    const float gap = 4, width = row.size() * size + (row.size() - 1) * gap;
+    float left = std::floor((card.left + card.right - width) / 2);
+    const float top = card.bottom - size - 3;
+    for (const char* command : row) {
+        buttons.emplace_back(command, BRect(left, top, left + size - 1, top + size - 1));
+        left += size + gap;
+    }
+    return buttons;
+}
+std::pair<int32, std::string> TabStrip::CardAt(BPoint where) const
+{
+    if (!CardsRect().Contains(where)) return {-1, ""};
+    for (size_t i = 0; i < fCards.size(); ++i) {
+        if (!CardRect(i).Contains(where)) continue;
+        for (const auto& [command, rect] : CardButtons(i))
+            if (rect.InsetByCopy(-1, -1).Contains(where)) return {int32(i), command};
+        return {int32(i), "show"};
+    }
+    return {-1, ""};
+}
+void TabStrip::DrawMediaCards(rgb_color base, rgb_color text)
+{
+    const BRect cards = CardsRect();
+    if (!cards.IsValid()) return;
+    SetHighColor(base);
+    FillRect(cards);
+    font_height metrics;
+    GetFontHeight(&metrics);
+    const float line = std::ceil(metrics.ascent + metrics.descent + metrics.leading);
+    for (size_t i = 0; i < fCards.size(); ++i) {
+        const auto& card = fCards[i];
+        const BRect rect = CardRect(i);
+        if (!rect.IsValid()) continue;
+        const bool hover = fHoverCard == int32(i);
+        SetHighColor(Mix(base, text, hover && fHoverCardButton == "show" ? 0.13f : 0.08f));
+        FillRoundRect(rect, 6, 6);
+        SetHighColor(Mix(base, text, 0.2f));
+        StrokeRoundRect(rect, 6, 6);
+        // The picture: the page's artwork, else its site icon.
+        const float picture = card.call ? 16 : std::floor(Height() - 2);
+        const BRect art(rect.left + 6, rect.top + 4, rect.left + 6 + picture - 1, rect.top + 4 + picture - 1);
+        if (card.artwork) {
+            SetDrawingMode(B_OP_ALPHA);
+            DrawBitmap(card.artwork.get(), card.artwork->Bounds(), art, B_FILTER_BITMAP_BILINEAR);
+            SetDrawingMode(B_OP_COPY);
+        } else DrawSiteIcon(this, card.icon.get(), BPoint(art.left + std::floor((picture - 16) / 2), art.top + std::floor((picture - 16) / 2)));
+        // Title and artist (or the call's site), cut to fit.
+        const auto buttons = CardButtons(i);
+        float textRight = rect.right - 6;
+        if (card.call)
+            for (const auto& [command, button] : buttons) textRight = std::min(textRight, button.left - 4);
+        else textRight = rect.right - 20;
+        const float textLeft = art.right + 6;
+        SetDrawingMode(B_OP_OVER);
+        auto drawText = [&](std::string label, float baseline, rgb_color color) {
+            BString shown(label.c_str());
+            TruncateString(&shown, B_TRUNCATE_END, std::max(10.f, textRight - textLeft));
+            SetHighColor(color);
+            DrawString(shown.String(), BPoint(textLeft, baseline));
+        };
+        if (card.call) {
+            drawText(card.title, std::floor((rect.top + rect.bottom + metrics.ascent - metrics.descent) / 2), text);
+        } else {
+            const float first = rect.top + 4 + std::floor((picture - 2 * line) / 2) + metrics.ascent;
+            drawText(card.title, card.artist.empty() ? first + std::floor(line / 2) : first, text);
+            if (!card.artist.empty()) drawText(card.artist, first + line, Mix(text, base, 0.35f));
+        }
+        SetDrawingMode(B_OP_COPY);
+        // The progress line under the picture, only while it is known.
+        if (!card.call && card.position >= 0) {
+            const float y = art.bottom + 4;
+            SetHighColor(Mix(base, text, 0.2f));
+            StrokeLine(BPoint(rect.left + 8, y), BPoint(rect.right - 8, y));
+            SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
+            SetPenSize(2);
+            StrokeLine(BPoint(rect.left + 8, y), BPoint(rect.left + 8 + std::clamp(card.position, 0.f, 1.f) * (rect.Width() - 16), y));
+            SetPenSize(1);
+        }
+        for (const auto& [command, button] : buttons) {
+            const bool hot = hover && fHoverCardButton == command;
+            if (hot) {
+                SetHighColor(Mix(base, text, 0.2f));
+                FillRoundRect(button, 4, 4);
+            }
+            const rgb_color ink = hot ? text : Mix(text, base, 0.2f);
+            SetHighColor(ink);
+            const BPoint c(std::floor((button.left + button.right) / 2) + 0.5f, std::floor((button.top + button.bottom) / 2) + 0.5f);
+            const float r = std::max(3.f, std::floor(button.Height() / 2) - 4);
+            if (command == "toggle" && card.playing) {
+                FillRect(BRect(c.x - r * 0.7f, c.y - r, c.x - r * 0.2f, c.y + r));
+                FillRect(BRect(c.x + r * 0.2f, c.y - r, c.x + r * 0.7f, c.y + r));
+            } else if (command == "toggle") {
+                FillTriangle(BPoint(c.x - r * 0.6f, c.y - r), BPoint(c.x - r * 0.6f, c.y + r), BPoint(c.x + r, c.y));
+            } else if (command == "next" || command == "previous") {
+                const float d = command == "next" ? 1 : -1;
+                FillTriangle(BPoint(c.x - d * r * 0.8f, c.y - r * 0.8f), BPoint(c.x - d * r * 0.8f, c.y + r * 0.8f), BPoint(c.x + d * r * 0.4f, c.y));
+                FillRect(BRect(std::min(c.x + d * r * 0.5f, c.x + d * r * 0.8f), c.y - r * 0.8f, std::max(c.x + d * r * 0.5f, c.x + d * r * 0.8f), c.y + r * 0.8f));
+            } else if (command == "mute") {
+                DrawAudio(button, card.muted ? TabAudio::Muted : TabAudio::Playing, ink);
+            } else if (command == "pip") {
+                StrokeRect(BRect(c.x - r, c.y - r * 0.75f, c.x + r, c.y + r * 0.75f));
+                FillRect(BRect(c.x, c.y, c.x + r - 1, c.y + r * 0.75f - 1));
+            } else if (command == "close") {
+                SetPenSize(1.3f);
+                StrokeLine(c + BPoint(-3, -3), c + BPoint(3, 3));
+                StrokeLine(c + BPoint(3, -3), c + BPoint(-3, 3));
+                SetPenSize(1);
+            } else if (command == "microphone" || command == "camera") {
+                const bool off = command == "microphone" ? card.microphoneMuted : card.cameraMuted;
+                if (!off) {
+                    SetHighColor(Mix(base, ui_color(B_FAILURE_COLOR), 0.25f));
+                    FillRoundRect(button, 4, 4);
+                    SetHighColor(ink);
+                }
+                SetPenSize(1.4f);
+                if (command == "microphone") {
+                    StrokeRoundRect(BRect(c.x - r * 0.35f, c.y - r, c.x + r * 0.35f, c.y + r * 0.3f), r * 0.35f, r * 0.35f);
+                    StrokeArc(BPoint(c.x, c.y), r * 0.65f, r * 0.65f, 180, 180);
+                    StrokeLine(BPoint(c.x, c.y + r * 0.65f), BPoint(c.x, c.y + r));
+                } else {
+                    StrokeRect(BRect(c.x - r, c.y - r * 0.6f, c.x + r * 0.3f, c.y + r * 0.6f));
+                    FillTriangle(BPoint(c.x + r * 0.3f, c.y), BPoint(c.x + r, c.y - r * 0.5f), BPoint(c.x + r, c.y + r * 0.5f));
+                }
+                if (off) StrokeLine(BPoint(c.x - r, c.y + r), BPoint(c.x + r, c.y - r));
+                SetPenSize(1);
+            }
+        }
+    }
+}
 rgb_color TabStrip::SidebarTint(rgb_color base) const
 {
     if (!fVertical) return base;
@@ -2124,6 +2339,7 @@ void TabStrip::DrawHaiku(BRect update)
     if (fVertical) {
         DrawSidebar(layout, base, text);
         DrawSpaces(base, text);
+        DrawMediaCards(base, text);
     }
     ConstrainClippingRegion(nullptr);
     if (!fVertical && layout.overflow) {
@@ -2264,6 +2480,16 @@ void TabStrip::MouseDown(BPoint point)
         return;
     }
     if (layout.toggle.Contains(point)) { Window()->PostMessage(kCollapseVerticalTabs); return; }
+    if (CardsRect().Contains(point)) {
+        // A media or call card (#646): its buttons, else its tab.
+        const auto [card, command] = CardAt(point);
+        if (card < 0 || (buttons & B_SECONDARY_MOUSE_BUTTON)) return;
+        BMessage message(kMediaCardCommand);
+        message.AddInt64("tab", fCards[card].tab);
+        message.AddString("command", command.c_str());
+        Window()->PostMessage(&message);
+        return;
+    }
     if (FootRect().Contains(point)) {
         // A space's mark selects it (its menu on the secondary button); the
         // + makes one; collapsed, the one mark lists them all.
@@ -2487,6 +2713,12 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
         hoverEdge = EdgeRect().Contains(where);
         hoverBookmark = hoverEdge ? -1 : BookmarkAt(where);
         hoverSpace = hoverEdge ? -1 : SpaceAt(where);
+        if (const auto [card, command] = hoverEdge ? std::pair<int32, std::string>(-1, "") : CardAt(where);
+            card != fHoverCard || command != fHoverCardButton) {
+            fHoverCard = card;
+            fHoverCardButton = command;
+            if (const BRect cards = CardsRect(); cards.IsValid()) Invalidate(cards);
+        }
         if (layout.overflow) hoverArrow = layout.scrollLeft.Contains(where) ? -1 : layout.scrollRight.Contains(where) ? 1 : 0;
         if (fVertical || HaikuInterfaceStyle()) {
             hoverNewTab = layout.newTab.Contains(where);
@@ -2507,6 +2739,15 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
                     if (tip.empty() && !item.separator) tip = item.url;
                 } else if (const int32 space = SpaceAt(where); space >= 0)
                     tip = size_t(space) < fSpaces.size() ? fSpaces[space].name : "New Space…";
+                else if (const auto [card, command] = CardAt(where); card >= 0) {
+                    const auto& shown = fCards[card];
+                    tip = command == "toggle" ? (shown.playing ? "Pause" : "Play") : command == "previous" ? "Previous"
+                        : command == "next" ? "Next" : command == "mute" ? (shown.muted ? "Unmute" : "Mute")
+                        : command == "pip" ? "Picture in Picture" : command == "close" ? "Close"
+                        : command == "microphone" ? (shown.microphoneMuted ? "Turn On Microphone" : "Mute Microphone")
+                        : command == "camera" ? (shown.cameraMuted ? "Turn On Camera" : "Turn Off Camera")
+                        : "Show Tab";
+                }
                 else if (hoverToggle) tip = fCollapsed ? "Expand Sidebar" : "Collapse Sidebar";
                 else if (hoverEdge) tip = fCollapsed ? "Drag to expand the sidebar" : "Drag to resize the sidebar";
                 else if (hoverNewTab) tip = "New Tab";

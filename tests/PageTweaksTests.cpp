@@ -43,7 +43,10 @@ int main()
     CHECK(PageTweakScript(dark).empty());
     // White only where the filter applies (a page dark by itself keeps its own background).
     CHECK(darkSheet.find(":root { background") == std::string::npos);
-    CHECK(darkSheet.find("apple-invert-lightness() !important; background-color: white;") != std::string::npos);
+    CHECK(darkSheet.find("apple-invert-lightness() !important; background-color: white; color: black; }") != std::string::npos);
+    // Keyword colours escape the filter: links get plain ones, in both media blocks.
+    CHECK(darkSheet.find(":any-link { color: #0000ee; }") != std::string::npos);
+    CHECK(darkSheet.rfind(":visited { color: #551a8b; }") != darkSheet.find(":visited { color: #551a8b; }"));
     // A huge paste is cut first, not scanned whole (quadratic before).
     std::string huge;
     for (int i = 0; i < 200000; ++i) huge += "a.image{src:x} ";

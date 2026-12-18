@@ -1369,6 +1369,8 @@ public:
             const bool hasVertical = message->FindBool("vertical_tabs", &vertical) == B_OK;
             bool vpnButton = true;
             const bool hasVpnButton = message->FindBool("show_vpn_button", &vpnButton) == B_OK;
+            bool websiteColors = false;
+            const bool hasWebsiteColors = message->FindBool("website_colors", &websiteColors) == B_OK;
             const bool hasRestore = message->FindBool("restore_session", &restore) == B_OK;
             const bool hasStyle = message->FindString("interface_style", &style) == B_OK && style;
             const bool hasEngine = message->FindString("search_engine", &engine) == B_OK && engine;
@@ -1491,6 +1493,7 @@ public:
                 if (hasVertical && profile.verticalTabs != vertical) { profile.verticalTabs = vertical; changed = true; }
                 if (hasBar && profile.showBookmarksBar != bar) { profile.showBookmarksBar = bar; changed = true; }
                 if (hasVpnButton && profile.showVpnButton != vpnButton) { profile.showVpnButton = vpnButton; changed = true; }
+                if (hasWebsiteColors && profile.useWebsiteColors != websiteColors) { profile.useWebsiteColors = websiteColors; changed = true; }
                 if (hasRestore && profile.restoreSession != restore) { profile.restoreSession = restore; changed = true; }
                 if (message->HasBool("recent_tab_order")) {
                     profile.recentTabOrder = message->GetBool("recent_tab_order", false);
@@ -4998,6 +5001,7 @@ private:
             state.AddBool("vertical_tabs", profile.verticalTabs);
             state.AddBool("show_bookmarks_bar", profile.showBookmarksBar);
             state.AddBool("show_vpn_button", profile.showVpnButton);
+            state.AddBool("website_colors", profile.useWebsiteColors);
             state.AddBool("restore_session", profile.restoreSession);
             state.AddBool("recent_tab_order", profile.recentTabOrder);
             state.AddBool("tabs_next_to_current", profile.tabPreferences.newTabsNextToCurrent);
