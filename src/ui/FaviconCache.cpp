@@ -2,11 +2,15 @@
 #include "core/Favicon.h"
 #include <Bitmap.h>
 #include <DataIO.h>
+#include <BitmapStream.h>
 #include <File.h>
 #include <TranslationUtils.h>
+#include <TranslatorRoster.h>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <unistd.h>
 
 namespace summit {
@@ -52,10 +56,73 @@ static std::unique_ptr<BBitmap> ToBitmap(const Image& image)
     return bitmap;
 }
 
-// Any format the Translation Kit knows.
+// The formats favicons come in, by their first bytes.
+static const char* SniffImageMime(std::string_view bytes)
+{
+    if (bytes.starts_with("\x89PNG\r\n\x1a\n")) return "image/png";
+    if (bytes.starts_with("GIF87a") || bytes.starts_with("GIF89a")) return "image/gif";
+    if (bytes.starts_with("\xff\xd8\xff")) return "image/jpeg";
+    if (bytes.size() >= 12 && bytes.starts_with("RIFF") && bytes.substr(8, 4) == "WEBP") return "image/webp";
+    if (bytes.starts_with("BM")) return "image/bmp";
+    return nullptr;
+}
+
+// The translator that reads a MIME type, with its input format.
+static bool FindTranslator(BTranslatorRoster& roster, const char* mime, translator_info& info)
+{
+    static std::mutex lock;
+    static std::map<std::string, translator_info> found;
+    std::lock_guard guard(lock);
+    if (auto it = found.find(mime); it != found.end()) {
+        info = it->second;
+        return info.translator != 0;
+    }
+    translator_info result {};
+    translator_id* translators = nullptr;
+    int32 count = 0;
+    if (roster.GetAllTranslators(&translators, &count) == B_OK) {
+        for (int32 i = 0; i < count && !result.translator; ++i) {
+            const translation_format* formats = nullptr;
+            int32 formatCount = 0;
+            if (roster.GetInputFormats(translators[i], &formats, &formatCount) != B_OK) continue;
+            for (int32 j = 0; j < formatCount; ++j) {
+                if (formats[j].group != B_TRANSLATOR_BITMAP || std::strcmp(formats[j].MIME, mime)) continue;
+                result.type = formats[j].type;
+                result.translator = translators[i];
+                result.group = formats[j].group;
+                result.quality = formats[j].quality;
+                result.capability = formats[j].capability;
+                std::strncpy(result.name, formats[j].name, sizeof(result.name) - 1);
+                std::strncpy(result.MIME, formats[j].MIME, sizeof(result.MIME) - 1);
+                break;
+            }
+        }
+        delete[] translators;
+    }
+    found[mime] = result;
+    info = result;
+    return result.translator != 0;
+}
+
+// Any format the Translation Kit knows. Left to itself the kit asks every
+// translator whether it reads the data, and some allocate a lot just to
+// answer (the RAW translator 750 KiB each time, which the browser's malloc
+// then keeps: #620), so the common formats go to their own translator.
 static Image Translate(const void* data, size_t size)
 {
     BMemoryIO stream(data, size);
+    BTranslatorRoster* roster = BTranslatorRoster::Default();
+    translator_info info;
+    if (const char* mime = SniffImageMime({static_cast<const char*>(data), size});
+        roster && mime && FindTranslator(*roster, mime, info)) {
+        BBitmapStream output;
+        BBitmap* bitmap = nullptr;
+        if (roster->Translate(&stream, &info, nullptr, &output, B_TRANSLATOR_BITMAP) == B_OK
+            && output.DetachBitmap(&bitmap) == B_OK && bitmap) {
+            std::unique_ptr<BBitmap> owned(bitmap);
+            return ToImage(*owned);
+        }
+    }
     std::unique_ptr<BBitmap> bitmap(BTranslationUtils::GetBitmap(&stream));
     return bitmap ? ToImage(*bitmap) : Image();
 }
