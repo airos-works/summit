@@ -1663,6 +1663,7 @@ std::string_view preferencesPage(std::string_view section)
     if (section == "network") return "network";
     if (section == "sync") return "sync";
     if (section == "containers") return "containers";
+    if (section == "shortcuts") return "shortcuts";
     return "general";
 }
 
@@ -1926,6 +1927,18 @@ std::string Browser::open(WPEDisplay* display)
     // Summit's own connections (#625): the user's switches, before any of
     // them can run.
     summit::SetOwnConnectionChoices(fProfile.services);
+    // First-run setup (#647): a new profile's own connections wait for it,
+    // unless this start skips it (--no-first-run, WebDriver, the MCP server
+    // on: test profiles).
+    {
+        const char* mcp = g_getenv("SUMMIT_MCP");
+        fFirstRunSkip = summit::firstrun::SkipReason(fProfile,
+            { NoFirstRunRequested(), AutomationRequested(), mcp && !strcmp(mcp, "1"), false });
+        fFirstRunPending = fFirstRunSkip.empty();
+        summit::HoldOwnConnections(fFirstRunPending);
+        if (!fProfile.setupDone && !fFirstRunPending)
+            g_message("Summit: first-run setup skipped (%s)", fFirstRunSkip.c_str());
+    }
     fFamiliarHosts = fProfile.FamiliarHosts();
     fProfileWritable = load.writable;
     fProfile.ApplySearchSettings();
@@ -2159,7 +2172,7 @@ std::string Browser::open(WPEDisplay* display)
     // Preferences › Privacy (#625); the first window says so once.
     g_timeout_add_seconds_once(3, [](gpointer) {
         const auto pending = summit::PendingOwnConnections(summit::CurrentOwnConnectionChoices());
-        if (!sShared || pending.empty())
+        if (!sShared || pending.empty() || sShared->fFirstRunPending)
             return;
         for (auto& window : sShared->fWindows)
             if (window->delegate()) {
@@ -3019,6 +3032,22 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
         startEnergyChecks();
     if (windowCreated)
         windowCreated();
+    // First-run setup (#647): over the first window, once it is built.
+    if (fFirstRunPending && !fFirstRunShown && delegate) {
+        fFirstRunShown = true;
+        g_timeout_add_once(300, [](gpointer data) {
+            const auto id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data));
+            if (!sShared || !sShared->fFirstRunPending)
+                return;
+            for (auto& window : sShared->fWindows)
+                if (window->id() == id && window->delegate()) {
+                    window->delegate()->showFirstRun(true);
+                    return;
+                }
+            // Closed already: the next window shows it.
+            sShared->fFirstRunShown = false;
+        }, reinterpret_cast<gpointer>(static_cast<uintptr_t>(fWindows.back()->id())));
+    }
     return *fWindows.back();
 }
 
@@ -3232,6 +3261,13 @@ void Browser::endTorBrowsing()
 // WPE exposes WebKit's unstable SiteIsolationEnabled preference as
 // SiteIsolation. Apply it before constructing any page, including popups,
 // automation windows and tabs with their own user agent (#455).
+// A lean tab's (#648): no images, and media waits for a click.
+static void LeanSettings(WebKitSettings* settings, bool lean)
+{
+    webkit_settings_set_auto_load_images(settings, !lean);
+    webkit_settings_set_media_playback_requires_user_gesture(settings, lean);
+}
+
 static WebKitSettings* newPageSettings()
 {
     WebKitSettings* settings = webkit_settings_new();
@@ -3623,7 +3659,9 @@ WebKitSettings* Browser::settings(bool scriptsOff, bool isPrivate)
         for (const auto& tab : window->tabs())
             if (tab->fResponsiveSettings) {
                 configureSettings(tab->fResponsiveSettings.get(), false, tab->isPrivate(), tab->fResponsiveScriptsOff);
-                webkit_settings_set_user_agent(tab->fResponsiveSettings.get(), ResponsiveUserAgent(tab->fResponsive));
+                if (const char* agent = ResponsiveUserAgent(tab->fResponsive))
+                    webkit_settings_set_user_agent(tab->fResponsiveSettings.get(), agent);
+                LeanSettings(tab->fResponsiveSettings.get(), tab->fLean);
             }
     if (isPrivate)
         return scriptsOff ? fPrivateScriptsOffSettings : fPrivateSettings;
@@ -3634,7 +3672,8 @@ WebKitSettings* Browser::pageSettings(Tab& tab, bool scriptsOff)
 {
     WebKitSettings* base = settings(scriptsOff, tab.isPrivate());
     const char* agent = tab.isTor() ? nullptr : ResponsiveUserAgent(tab.fResponsive);
-    if (!agent) {
+    // An MCP client's lean tab (#648) has settings of its own too.
+    if (!agent && !tab.fLean) {
         tab.fResponsiveSettings.reset();
         return base;
     }
@@ -3643,8 +3682,26 @@ WebKitSettings* Browser::pageSettings(Tab& tab, bool scriptsOff)
         tab.fResponsiveScriptsOff = scriptsOff;
         configureSettings(tab.fResponsiveSettings.get(), true, tab.isPrivate(), scriptsOff);
     }
-    webkit_settings_set_user_agent(tab.fResponsiveSettings.get(), agent);
+    if (agent)
+        webkit_settings_set_user_agent(tab.fResponsiveSettings.get(), agent);
+    LeanSettings(tab.fResponsiveSettings.get(), tab.fLean);
     return tab.fResponsiveSettings.get();
+}
+
+void Browser::setLean(Tab& tab, bool lean)
+{
+    if (tab.fLean == lean)
+        return;
+    tab.fLean = lean;
+    if (WebKitWebView* view = tab.fView) {
+        WebKitSettings* current = webkit_web_view_get_settings(view);
+        if (isPageSettings(current) || (tab.fResponsiveSettings && current == tab.fResponsiveSettings.get())) {
+            const bool scriptsOff = current && !webkit_settings_get_enable_javascript(current);
+            WebKitSettings* wanted = pageSettings(tab, scriptsOff);
+            if (wanted != current)
+                webkit_web_view_set_settings(view, wanted);
+        }
+    }
 }
 
 void Browser::setResponsive(Tab& tab, ResponsiveState state)

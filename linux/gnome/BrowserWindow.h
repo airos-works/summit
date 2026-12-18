@@ -109,6 +109,12 @@ public:
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
+    // MCP clients (#648, BrowserWindowAgent.cpp): approval, and who is in
+    // control of the tabs (the toolbar's badge with Stop, the tabs' dots).
+    void askMcpClient(const std::string& client, const std::string& address,
+        std::function<void(summit::mcp::Approval)> answer) override;
+    // First-run setup (#647, FirstRun.cpp).
+    void showFirstRun(bool first) override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string&)> answer) override;
     // The window of a model window's id, while it is open.
@@ -331,6 +337,11 @@ private:
     GtkWidget* fProfileLabel = nullptr;
     GMenu* fProfilesMenu = nullptr;
     GtkWidget* fRemoteControl = nullptr; // GtkLabel: the MCP server listens (#488)
+    // An MCP client in control of the selected tab (#648): Stop ends its
+    // session; the tabs it controls (their dots).
+    GtkWidget* fStopAgent = nullptr;
+    std::string fAgentSession;
+    std::map<uint64_t, std::string> fControlledTabs;
     GtkWidget* fBlockElement = nullptr; // AdwAlertDialog: Block Element's rule (#320)
     uint64_t fBlockSession = 0;
     GtkWidget* fAppTitle = nullptr; // AdwWindowTitle: a web app's window (#75)
@@ -380,5 +391,18 @@ private:
 
 // The extensions' items of a context menu, added to menu.
 void AppendExtensionMenus(GMenu* menu, const std::vector<summit::desktop::Extensions::ExtensionMenu>&);
+
+// The GTK action of a command of the registry (core/Commands.h), "" for
+// none: "win.new-tab" for "new-tab".
+std::string_view CommandAction(std::string_view id);
+// Preferences › Shortcuts (#642, Shortcuts.cpp): the profile's keys on the
+// application's accelerators (the defaults, main.cpp's, where the user
+// changed nothing), and the page.
+void ApplyShortcuts(GtkApplication*);
+void AddShortcutsPage(AdwPreferencesDialog*);
+// "Ctrl+Shift+T" for a registry shortcut ("Mod+Shift+T").
+std::string ShortcutLabel(std::string_view shortcut);
+// First-run setup (#647, FirstRun.cpp) over parent.
+void ShowFirstRun(GtkWindow* parent, summit::desktop::Window* window, bool first);
 
 } // namespace summit::gnome

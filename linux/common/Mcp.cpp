@@ -8,6 +8,8 @@
 #include "core/ContentBlockerService.h"
 #include "core/Mcp.h"
 #include "core/McpHttp.h"
+#include "core/McpAgent.h"
+#include "core/McpClients.h"
 
 #include <glib.h>
 #include <nlohmann/json.hpp>
@@ -143,9 +145,12 @@ Json OnMain(std::function<void(std::function<void(Json)> reply, std::function<vo
         Json result;
         std::string error;
         std::function<void(std::function<void(Json)>, std::function<void(std::string)>)> start;
+        // The MCP session asking (#648): ResolveTab records its activity.
+        summit::mcp::Caller caller;
     };
     auto call = std::make_shared<Call>();
     call->start = std::move(start);
+    call->caller = summit::mcp::CurrentCaller();
     g_main_context_invoke_full(nullptr, G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
         auto call = *static_cast<std::shared_ptr<Call>*>(data);
         auto reply = [call](Json value) {
@@ -166,11 +171,13 @@ Json OnMain(std::function<void(std::function<void(Json)> reply, std::function<vo
         };
         // Covered windows draw while MCP tools work (#619).
         Browser::shared().noteMcpRequest();
+        summit::mcp::SetCurrentCaller(call->caller);
         try {
             call->start(reply, fail);
         } catch (const std::exception& exception) {
             fail(exception.what());
         }
+        summit::mcp::SetCurrentCaller({});
         return G_SOURCE_REMOVE;
     }, new std::shared_ptr<Call>(call), [](gpointer data) { delete static_cast<std::shared_ptr<Call>*>(data); });
     std::unique_lock lock(call->lock);
@@ -212,13 +219,23 @@ Window* FrontWindow(Browser& browser)
 
 // "2.5" (window 2, tab 5), "5" (tab 5 in any window), "" (the front window's
 // shown tab). Main loop only.
+namespace {
+// A client acted in the tab (#648): the in-control indicator.
+Tab& Acted(Tab& tab)
+{
+    if (const auto& caller = summit::mcp::CurrentCaller(); !caller.session.empty())
+        summit::mcp::Clients::Shared().Acted(caller.session, TabId(tab.window(), tab), summit::mcp::SteadySeconds());
+    return tab;
+}
+}
+
 Tab& ResolveTab(Browser& browser, const std::string& id)
 {
     if (id.empty()) {
         Window* window = FrontWindow(browser);
         if (!window || !window->selected())
             throw ToolError("There is no window with a tab open.");
-        return *window->selected();
+        return Acted(*window->selected());
     }
     const auto dot = id.find('.');
     const std::string tabPart = dot == std::string::npos ? id : id.substr(dot + 1);
@@ -236,7 +253,7 @@ Tab& ResolveTab(Browser& browser, const std::string& id)
         if (Tab* tab = window->find(tabId)) {
             if (window->isPrivate() && !gPrivateAllowed)
                 throw ToolError("That tab is in a private window, which the tools do not reach (Preferences › Developer).");
-            return *tab;
+            return Acted(*tab);
         }
     }
     throw ToolError("No tab " + id + " (tabs lists them).");
@@ -619,6 +636,19 @@ void RunScript(Tab& tab, const std::string& body, const std::string& world, std:
         std::function<void(Json)> reply;
         std::function<void(std::string)> fail;
     };
+    // A named world lives only while something holds it (the engine keeps
+    // named worlds in a weak map): without a holder every call got a new
+    // one, and snapshot's refs (#648) were gone by the next call. A user
+    // script of that world, empty, keeps it for the views of the manager.
+    if (world == "isolated")
+        if (auto* manager = webkit_web_view_get_user_content_manager(tab.view());
+            manager && !g_object_get_data(G_OBJECT(manager), "summit-mcp-world")) {
+            g_object_set_data(G_OBJECT(manager), "summit-mcp-world", GINT_TO_POINTER(1));
+            auto* holder = webkit_user_script_new_for_world("void 0;", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+                WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, "summit-mcp", nullptr, nullptr);
+            webkit_user_content_manager_add_script(manager, holder);
+            webkit_user_script_unref(holder);
+        }
     webkit_web_view_call_async_javascript_function(tab.view(), body.c_str(), body.size(), nullptr,
         world == "isolated" ? "summit-mcp" : nullptr, nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
@@ -686,6 +716,95 @@ return {url: location.href, title: document.title, viewport: {width: innerWidth,
     elements: items};
 )JS";
 
+// Agent browsing (#648, core/McpAgent.h): McpAgent's scripts in the tab's
+// isolated world ("summit-mcp", kept for the document, so refs last until
+// it changes). ActScript answers JSON text.
+std::string RunIsolated(Browser& browser, const std::string& id, const std::string& script)
+{
+    const Json value = OnMain([&browser, id, script](auto reply, auto fail) {
+        RunScript(ResolveTab(browser, id), "return " + script + ";", "isolated", reply, fail);
+    }, 15000);
+    return value.is_string() ? value.get<std::string>() : value.dump();
+}
+
+Json Answer(const std::string& text)
+{
+    Json value = Json::parse(text, nullptr, false);
+    if (!value.is_object())
+        throw ToolError("The page's answer was not understood: " + mcp::Truncate(text, 200));
+    if (value.contains("error"))
+        throw ToolError(value["error"].get<std::string>());
+    return value;
+}
+
+// Acts on the element arguments name: in the tab on screen with real
+// pointer and key events at it (the page sees trusted input); in a
+// background tab with the element's own click() and value with input events.
+Json AgentAct(Browser& browser, const Json& arguments, const std::string& action)
+{
+    const auto id = mcp::StringArgument(arguments, "tab");
+    Json targetArguments = arguments;
+    if (action == "type")
+        targetArguments.erase("text");
+    const Json target = summit::mcp::Target(targetArguments);
+    const bool onScreen = Sync([&browser, id] {
+        Tab& tab = ResolveTab(browser, id);
+        return Json(tab.window().onScreen(tab) && tab.view());
+    }).get<bool>();
+    Json result;
+    if (onScreen && action == "click") {
+        result = Answer(RunIsolated(browser, id, summit::mcp::ActScript(target, "locate")));
+        // After scrolling into view.
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        const double x = result.value("x", 0.0), y = result.value("y", 0.0);
+        Sync([&browser, id, x, y] {
+            Tab& tab = ResolveTab(browser, id);
+            WPEView* view = ViewOf(tab);
+            const double zoom = std::max(0.1, tab.zoom());
+            const double px = x * zoom, py = y * zoom;
+            Send(view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers, px, py, 0, 0));
+            Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers, 1, px, py, 1));
+            Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers, 1, px, py, 1));
+            return Json();
+        });
+        result["method"] = "input";
+    } else if (onScreen && action == "type") {
+        result = Answer(RunIsolated(browser, id, summit::mcp::ActScript(target, "focus", { { "clear", mcp::BooleanArgument(arguments, "clear", false) } })));
+        if (!result.value("editable", false))
+            throw ToolError(result.value("role", std::string("It")) + " " + Json(result.value("name", std::string())).dump() + " takes no text");
+        std::string text = mcp::StringArgument(arguments, "text");
+        if (mcp::BooleanArgument(arguments, "submit", false))
+            text += '\n';
+        Sync([&browser, id, text] {
+            Tab& tab = ResolveTab(browser, id);
+            WPEView* view = ViewOf(tab);
+            for (const char* at = text.c_str(); *at; at = g_utf8_next_char(at)) {
+                const gunichar character = g_utf8_get_char(at);
+                PressKey(view, KeyvalFor(character), character == '\n' ? 36 : character == '\t' ? 23 : 0, kNoModifiers);
+            }
+            return Json();
+        }, 30000);
+        result["method"] = "input";
+    } else {
+        Json options = Json::object();
+        if (action == "type") {
+            options["text"] = mcp::StringArgument(arguments, "text");
+            options["clear"] = mcp::BooleanArgument(arguments, "clear", false);
+            options["submit"] = mcp::BooleanArgument(arguments, "submit", false);
+        }
+        if (action == "select")
+            options["value"] = mcp::StringArgument(arguments, "value");
+        result = Answer(RunIsolated(browser, id, summit::mcp::ActScript(target, action, options)));
+    }
+    for (const char* key : { "x", "y", "viewportWidth", "viewportHeight" })
+        result.erase(key);
+    result["tab"] = Sync([&browser, id] {
+        Tab& tab = ResolveTab(browser, id);
+        return Json(TabId(tab.window(), tab));
+    });
+    return result;
+}
+
 std::string Hex(const unsigned char* bytes, size_t size)
 {
     std::string hex;
@@ -703,6 +822,74 @@ std::string Hex(const unsigned char* bytes, size_t size)
 McpService::McpService(Browser& browser)
     : fBrowser(browser)
 {
+    // Sessions (#648, core/McpClients.h): who is in control changed, or a
+    // session ended with agent tabs (Stop, DELETE, idle). Any thread; the
+    // windows hear it on the main loop.
+    summit::mcp::Clients::Shared().SetListeners([] {
+        g_idle_add_once([](gpointer) {
+            if (auto* browser = &Browser::shared())
+                browser->mcp().controlChanged();
+        }, nullptr);
+    }, [](const std::vector<std::string>& tabs) {
+        auto* list = new std::vector<std::string>(tabs);
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<std::vector<std::string>> tabs(static_cast<std::vector<std::string>*>(data));
+            auto& browser = Browser::shared();
+            std::vector<Tab*> closing;
+            for (const auto& window : browser.windows())
+                for (const auto& tab : window->tabs())
+                    if (std::find(tabs->begin(), tabs->end(), TabId(*window, *tab)) != tabs->end())
+                        closing.push_back(tab.get());
+            for (Tab* tab : closing)
+                tab->window().close(*tab);
+        }, list);
+    });
+}
+
+void McpService::controlChanged()
+{
+    for (const auto& window : fBrowser.windows())
+        if (window->delegate())
+            window->delegate()->remoteControlChanged();
+    // Driving ends kDrivingSeconds after a client's last action: look again then.
+    if (fControlSource)
+        g_source_remove(fControlSource);
+    fControlSource = 0;
+    if (!summit::mcp::Clients::Shared().DrivenTabs(summit::mcp::SteadySeconds()).empty())
+        fControlSource = g_timeout_add_seconds_once(summit::mcp::Clients::kDrivingSeconds + 1, [](gpointer data) {
+            auto* self = static_cast<McpService*>(data);
+            self->fControlSource = 0;
+            self->controlChanged();
+        }, this);
+}
+
+std::optional<McpService::Control> McpService::control(const Window& window, const Tab& tab) const
+{
+    auto& clients = summit::mcp::Clients::Shared();
+    const std::string id = TabId(window, tab);
+    Control control;
+    if (std::string session; clients.AgentTab(id, &session, &control.lean)) {
+        control.session = session;
+        control.agentTab = true;
+        if (const auto caller = clients.Find(session))
+            control.client = caller->client;
+    }
+    for (const auto& driven : clients.DrivenTabs(summit::mcp::SteadySeconds()))
+        if (driven.tab == id) {
+            control.session = driven.session;
+            control.client = driven.client;
+        }
+    if (control.session.empty())
+        return std::nullopt;
+    if (control.client.empty())
+        control.client = "An MCP client";
+    return control;
+}
+
+void McpService::stop(const std::string& session)
+{
+    summit::mcp::Clients::Shared().End(session, true);
+    controlChanged();
 }
 
 McpService::~McpService()
@@ -797,6 +984,38 @@ void McpService::apply()
         options.address = localOnly() ? "127.0.0.1" : "0.0.0.0";
         options.port = port();
         options.token = ensureToken();
+        // Client approval (#648): Preferences › Developer's "Ask before new
+        // MCP clients act" (new profiles; not test profiles saved before
+        // it); clients from other computers are asked too, unless allowed
+        // always. The front window asks; no answer in two minutes denies.
+        summit::mcp::Clients::Shared().SetAlwaysApproved(fBrowser.profile().mcpApprovedClients);
+        options.askLocalClients = true;
+        if (fBrowser.profile().mcpAskClients)
+            options.approve = [](const summit::mcp::Caller& caller) {
+                try {
+                    const Json answer = OnMain([caller](auto reply, auto fail) {
+                        auto& browser = Browser::shared();
+                        Window* window = FrontWindow(browser);
+                        if (!window || !window->delegate()) {
+                            fail("no window to ask in");
+                            return;
+                        }
+                        window->delegate()->askMcpClient(caller.client.empty() ? "An MCP client" : caller.client, caller.address,
+                            [caller, reply](summit::mcp::Approval approval) {
+                                summit::mcp::Clients::Shared().Approve(caller.session, approval, summit::mcp::SteadySeconds());
+                                if (approval == summit::mcp::Approval::Always) {
+                                    auto& browser = Browser::shared();
+                                    browser.profile().mcpApprovedClients.insert(summit::mcp::Clients::ClientKey(caller));
+                                    browser.saveSoon();
+                                }
+                                reply(approval != summit::mcp::Approval::Denied && approval != summit::mcp::Approval::None);
+                            });
+                    }, 120000);
+                    return answer.is_boolean() && answer.get<bool>();
+                } catch (const std::exception&) {
+                    return false;
+                }
+            };
         fHttp = std::make_unique<mcp::HttpServer>(fServer, options);
         fError = fHttp->Start();
         if (!fError.empty()) {
@@ -918,16 +1137,24 @@ void McpService::registerTools()
             }));
         } });
 
-    fServer->Add({ "open_tab", "Opens an address in a new tab (of the window given, else the front one).",
+    fServer->Add({ "open_tab", "Opens an address in a new tab (of the window given, else the front one). agent: the tab is "
+                               "this MCP session's (in the background unless background is false) and closes when the session "
+                               "ends or the person stops it; lean: its pages load no images and play nothing by themselves.",
         Schema().String("url", "The address (or words to search for).", true).Integer("window", "A window id from tabs.")
             .Boolean("background", "Leave the shown tab as it is.")
-            .Integer("container", "A container's id (containers lists them), for a tab in it."),
+            .Integer("container", "A container's id (containers lists them), for a tab in it.")
+            .Boolean("agent", "The session's own tab (#648), closed with it.").Boolean("lean", "No images or autoplay in it."),
         [&browser](const Json& arguments) {
             const auto url = mcp::StringArgument(arguments, "url");
             const auto windowId = mcp::IntegerArgument(arguments, "window", 0, 0);
-            const bool background = mcp::BooleanArgument(arguments, "background", false);
+            const bool agent = mcp::BooleanArgument(arguments, "agent", false);
+            const bool lean = mcp::BooleanArgument(arguments, "lean", false);
+            const bool background = mcp::BooleanArgument(arguments, "background", agent);
             const auto container = mcp::IntegerArgument(arguments, "container", 0, 0);
-            return ToolResult::Data(Sync([&browser, url, windowId, background, container] {
+            const std::string session = summit::mcp::CurrentCaller().session;
+            if (agent && session.empty())
+                throw ToolError("Agent tabs belong to an MCP session: the client sends Mcp-Session-Id.");
+            return ToolResult::Data(Sync([&browser, url, windowId, background, container, agent, lean, session] {
                 Window* window = nullptr;
                 for (const auto& candidate : browser.windows())
                     if (windowId && candidate->id() == static_cast<uint64_t>(windowId))
@@ -941,8 +1168,15 @@ void McpService::registerTools()
                 if (container && (window->isPrivate() || !browser.findContainer(static_cast<uint32_t>(container))))
                     throw ToolError(window->isPrivate() ? "Private windows have no containers." : "There is no such container.");
                 Tab& tab = window->newTab({}, !background, nullptr, 0, static_cast<uint32_t>(container));
+                if (lean)
+                    browser.setLean(tab, true);
+                if (agent)
+                    summit::mcp::Clients::Shared().AddAgentTab(session, TabId(*window, tab), lean);
                 window->go(url, &tab);
-                return TabJson(*window, tab);
+                Json entry = TabJson(*window, tab);
+                entry["agent"] = agent;
+                entry["lean"] = lean;
+                return entry;
             }));
         }, false });
 
@@ -1229,15 +1463,48 @@ void McpService::registerTools()
             return ToolResult::Data(value);
         } });
 
+    // Agent browsing (#648, docs/mcp.md): the page's interactive elements
+    // with refs, and actions by ref.
+    fServer->Add({ "snapshot", "The page's interactive elements and headings as short lines: role, accessible name, state and a "
+                               "ref (- button \"Save\" [ref=e30]). Act on them with click, type_text and select_option by ref "
+                               "(or by role and name, text or label). Refs last for one page: after a navigation take a new "
+                               "snapshot. Much smaller than dom or a screenshot; runs in Summit's own isolated world.",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").Integer("limit", "Most elements listed (default 400)."),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const std::string text = RunIsolated(browser, id,
+                summit::mcp::SnapshotScript(static_cast<int>(mcp::IntegerArgument(arguments, "limit", 400, 1, 5000))));
+            const std::string tab = Sync([&browser, id] {
+                Tab& tab = ResolveTab(browser, id);
+                return Json(TabId(tab.window(), tab));
+            });
+            return ToolResult::Text(text + "\n(tab " + tab + ", " + std::to_string(text.size()) + " bytes)");
+        } });
+    fServer->Add({ "select_option", "Chooses an option of a list (a select element) named by ref, role and name, or label: by the "
+                                    "option's value or its text.",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("ref", "The list's ref from snapshot.")
+            .String("role", "Its role (combobox, listbox), with name.").String("name", "Its accessible name.")
+            .String("label", "Its label.").String("value", "The option's value or text.", true),
+        [&browser](const Json& arguments) {
+            if (!summit::mcp::HasTarget(arguments))
+                throw ToolError("Name the list: ref, role and name, or label.");
+            return ToolResult::Data(AgentAct(browser, arguments, "select"));
+        }, false });
+
     // Real input, as the person's: the page sees trusted events (and a user
     // gesture), at a point of the view or an element's centre.
     fServer->Add({ "click", "Clicks in a tab's page like the person would (real pointer events): at an element (a CSS selector, "
                             "scrolled into view) or a point in the view (x, y; dom outline gives both).",
         Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("selector", "A CSS selector.")
+            .String("ref", "An element's ref from snapshot (e12).").String("role", "Its role (button, link, textbox...), with name.")
+            .String("name", "Its accessible name.").String("text", "Its visible text.").String("label", "A field's label or placeholder.")
             .Number("x", "View pixels from the left.").Number("y", "View pixels from the top.")
             .Enum("button", "left (default), middle or right.", { "left", "middle", "right" }).Integer("count", "2 for a double click.")
             .String("modifiers", "Keys held during the click: Shift, Ctrl, Alt or Meta, joined with + (\"Ctrl+Shift\")."),
         [&browser](const Json& arguments) {
+            // An element by ref, role and name, text or label (#648).
+            if (summit::mcp::HasTarget(arguments))
+                return ToolResult::Data(AgentAct(browser, arguments, "click"));
             const auto id = mcp::StringArgument(arguments, "tab");
             const auto selector = mcp::StringArgument(arguments, "selector");
             double x = mcp::NumberArgument(arguments, "x", -1), y = mcp::NumberArgument(arguments, "y", -1);
@@ -1288,10 +1555,18 @@ void McpService::registerTools()
             return ToolResult::Data(target);
         }, false });
 
-    fServer->Add({ "type_text", "Types text into a tab's page with real key events (into the focused field; selector clicks a field first).",
+    fServer->Add({ "type_text", "Types text into a tab's page with real key events (into the focused field; selector clicks a field "
+                                "first). A field named by ref (from snapshot), role and name, or label is focused first (clear "
+                                "replaces its text, submit presses Enter after); in a background tab its value is set with input events.",
         Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("text", "What to type (\\n is Enter).", true)
-            .String("selector", "A field to click into first."),
+            .String("selector", "A field to click into first.").String("ref", "A field's ref from snapshot (e12).")
+            .String("role", "Its role, with name.").String("name", "Its accessible name.").String("label", "Its label or placeholder.")
+            .Boolean("clear", "Replace the field's text.").Boolean("submit", "Submit its form after (Enter)."),
         [&browser, self](const Json& arguments) {
+            Json targetArguments = arguments;
+            targetArguments.erase("text");
+            if (summit::mcp::HasTarget(targetArguments))
+                return ToolResult::Data(AgentAct(browser, arguments, "type"));
             const auto id = mcp::StringArgument(arguments, "tab");
             const auto text = mcp::StringArgument(arguments, "text");
             const auto selector = mcp::StringArgument(arguments, "selector");

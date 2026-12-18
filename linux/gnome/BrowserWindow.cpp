@@ -902,6 +902,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "Preferences", "app.preferences");
     g_menu_append(section, "Keyboard Shortcuts", "win.show-help-overlay");
     g_menu_append(section, "Check for Updates…", "win.check-updates");
+    g_menu_append(section, "Run Setup Again…", "win.run-setup");
     g_menu_append(section, "About Summit", "app.about");
     g_menu_append(section, "Close Window", "win.close-window");
     g_menu_append(section, "Quit", "app.quit");
@@ -977,6 +978,17 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_add_css_class(fRemoteControl, "caption-heading");
     gtk_widget_set_margin_start(fRemoteControl, 6);
     gtk_widget_set_margin_end(fRemoteControl, 6);
+    // An MCP client in control of the tab (#648): Stop ends its session.
+    fStopAgent = gtk_button_new_with_label("Stop");
+    gtk_widget_add_css_class(fStopAgent, "destructive-action");
+    gtk_widget_set_valign(fStopAgent, GTK_ALIGN_CENTER);
+    gtk_widget_set_visible(fStopAgent, FALSE);
+    g_signal_connect(fStopAgent, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto* self = static_cast<BrowserWindow*>(data);
+        if (!self->fAgentSession.empty())
+            browser().mcp().stop(self->fAgentSession);
+    }), this);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fStopAgent);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fRemoteControl);
     fTranslate = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fTranslate),
@@ -2480,6 +2492,7 @@ void BrowserWindow::installActions()
         }, "s" },
         { "add-to-folder", [](BrowserWindow* self, GVariant*) { self->addToFolder(); } },
         { "check-updates", [](BrowserWindow* self, GVariant*) { browser().checkForUpdates(true, self->fModel); } },
+        { "run-setup", [](BrowserWindow* self, GVariant*) { self->showFirstRun(false); } },
         { "share", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 browser().sharePage(*tab);
@@ -3610,13 +3623,6 @@ void BrowserWindow::showNewProfile()
     gtk_widget_grab_focus(entry);
 }
 
-void BrowserWindow::remoteControlChanged()
-{
-    const auto description = browser().mcp().remoteControlDescription();
-    gtk_widget_set_visible(fRemoteControl, !description.empty());
-    gtk_widget_set_tooltip_text(fRemoteControl, description.c_str());
-}
-
 void BrowserWindow::closeBlockElement(uint64_t session)
 {
     if (!fBlockElement || session != fBlockSession)
@@ -3891,7 +3897,15 @@ void BrowserWindow::updateTabPage(Tab& tab)
         adw_tab_page_set_icon(page, nullptr);
         g_object_notify(G_OBJECT(page), "icon");
     }
-    if (tab.playingAudio() || tab.muted()) {
+    if (const auto control = browser().mcp().control(*fModel, tab)) {
+        // An MCP client is in control of it (#648): an orange dot.
+        GdkTexture* dot = ContainerDot("#e66100");
+        adw_tab_page_set_indicator_icon(page, G_ICON(dot));
+        adw_tab_page_set_indicator_tooltip(page, (control->client + " is in control" + (control->agentTab ? " (its own tab)" : "")
+            + (control->lean ? ", without images" : "")).c_str());
+        adw_tab_page_set_indicator_activatable(page, FALSE);
+        g_object_unref(dot);
+    } else if (tab.playingAudio() || tab.muted()) {
         GIcon* indicator = g_themed_icon_new(tab.muted() ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic");
         adw_tab_page_set_indicator_icon(page, indicator);
         adw_tab_page_set_indicator_tooltip(page, tab.muted() ? "Unmute Tab" : "Mute Tab");
@@ -4054,8 +4068,14 @@ std::string BrowserWindow::updateSuggestions(bool complete)
 
 std::string BrowserWindow::commandAction(std::string_view id) const
 {
+    return std::string(CommandAction(id));
+}
+
+std::string_view CommandAction(std::string_view id)
+{
     // The registry's ids (core/Commands.h) and this front end's actions.
     static const std::pair<std::string_view, const char*> actions[] = {
+        {"focus-address", "win.focus-address"},
         {"new-tab", "win.new-tab"}, {"new-window", "app.new-window"}, {"new-private-window", "app.new-private-window"},
         {"new-tor-window", "app.new-tor-window"}, {"new-tor-circuit", "win.new-tor-connection"},
         {"reopen-closed-tab", "win.reopen-tab"}, {"close-tab", "win.close-tab"}, {"reload", "win.reload"},

@@ -1543,7 +1543,36 @@ void AddDeveloperPreferences(AdwPreferencesPage* page)
         Browser::shared().mcp().apply();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(mcp), privateWindows);
-    for (auto* row : { enabled, port, local, privateWindows })
+    // Client approval (#648): a new client is asked about before it acts
+    // (clients from other computers always are, unless allowed always).
+    auto* ask = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(ask), "Ask before new MCP clients act");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(ask), "Allow Once, for 30 Minutes or Always. Clients from other computers are "
+        "always asked about.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(ask), Browser::shared().profile().mcpAskClients);
+    g_signal_connect(ask, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().mcpAskClients = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+        Browser::shared().mcp().apply();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(mcp), ask);
+    auto* forget = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(forget), "Clients allowed always");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(forget), Browser::shared().profile().mcpApprovedClients.empty() ? "None"
+        : (std::to_string(Browser::shared().profile().mcpApprovedClients.size()) + " (name and address)").c_str());
+    auto* forgetButton = gtk_button_new_with_label("Forget");
+    gtk_widget_set_valign(forgetButton, GTK_ALIGN_CENTER);
+    gtk_widget_set_sensitive(forgetButton, !Browser::shared().profile().mcpApprovedClients.empty());
+    g_signal_connect(forgetButton, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer row) {
+        Browser::shared().profile().mcpApprovedClients.clear();
+        summit::mcp::Clients::Shared().SetAlwaysApproved({});
+        Browser::shared().saveSoon();
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), "None");
+        gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+    }), forget);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(forget), forgetButton);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(mcp), forget);
+    for (auto* row : { enabled, port, local, privateWindows, ask })
         gtk_widget_set_sensitive(row, !service.fromEnvironment());
     auto* status = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(status), "Status");

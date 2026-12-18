@@ -353,6 +353,8 @@ void Startup(GApplication* application, gpointer)
         const char* keys[] = { key.c_str(), control.c_str(), nullptr };
         gtk_application_set_accels_for_action(GTK_APPLICATION(application), action.c_str(), keys);
     }
+    // The keys the user gave commands (#642, Shortcuts.cpp).
+    summit::gnome::ApplyShortcuts(GTK_APPLICATION(application));
 }
 
 // The first window asked for on the command line (--new-window, --private-window):
@@ -864,6 +866,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     summit::gnome::AddContainersPage(ADW_PREFERENCES_DIALOG(dialog));
     summit::gnome::AddNetworkPage(ADW_PREFERENCES_DIALOG(dialog));
     summit::gnome::AddSyncPage(ADW_PREFERENCES_DIALOG(dialog));
+    // Keyboard shortcuts (#642).
+    summit::gnome::AddShortcutsPage(ADW_PREFERENCES_DIALOG(dialog));
     // A section the address field's settings rows name (#631).
     if (!page.empty())
         adw_preferences_dialog_set_visible_page_name(ADW_PREFERENCES_DIALOG(dialog),
@@ -889,6 +893,8 @@ int main(int argc, char** argv)
     summit::desktop::TakeAutomationArgument(argc, argv);
     // --safe-mode (#628): this start only, when it opens the windows.
     summit::desktop::TakeSafeModeArgument(argc, argv);
+    // --no-first-run (#647).
+    summit::desktop::TakeFirstRunArgument(argc, argv);
     // Pages' own scroll bars and menus look like the desktop's.
     g_set_prgname("works.airos.Summit");
     g_set_application_name("Summit");

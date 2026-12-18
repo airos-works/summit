@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace summit::mcp {
@@ -30,6 +31,8 @@ class HttpServer;
 namespace summit::desktop {
 
 class Browser;
+class Tab;
+class Window;
 
 class McpService {
 public:
@@ -58,6 +61,17 @@ public:
     std::string clientConfiguration() const;
     // For the windows' badge (#488): "" when no client can connect.
     std::string remoteControlDescription() const;
+    // A client in control of a tab (#648, core/McpClients.h): one that acted
+    // in it in the last seconds, or the session whose agent tab it is.
+    // Main loop; the interfaces show it in the tab and the toolbar.
+    struct Control {
+        std::string session, client;
+        bool agentTab = false, lean = false;
+    };
+    std::optional<Control> control(const Window&, const Tab&) const;
+    // Stop: the session's agent tabs close and its requests are refused
+    // until the client starts a new session (approved again when asked).
+    void stop(const std::string& session);
 
 private:
     void registerTools();
@@ -68,6 +82,9 @@ private:
     std::unique_ptr<summit::mcp::HttpServer> fHttp;
     std::string fError;
     std::string fListening;
+    // The in-control refresh after kDrivingSeconds (main loop).
+    unsigned fControlSource = 0;
+    void controlChanged();
 };
 
 } // namespace summit::desktop

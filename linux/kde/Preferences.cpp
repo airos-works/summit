@@ -444,7 +444,28 @@ QGroupBox* mcpGroup(QWidget* parent)
         Browser::shared().mcp().apply();
     });
     form->addRow(privateWindows);
-    for (QWidget* widget : std::initializer_list<QWidget*> { enabled, port, local, privateWindows })
+    // Client approval (#648): a new client is asked about before it acts
+    // (clients from other computers always are, unless allowed always).
+    auto* ask = new QCheckBox(QStringLiteral("Ask before new MCP clients act"), group);
+    ask->setToolTip(QStringLiteral("Allow Once, for 30 Minutes or Always. Clients from other computers are always asked about."));
+    ask->setChecked(Browser::shared().profile().mcpAskClients);
+    QObject::connect(ask, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().mcpAskClients = on;
+        Browser::shared().saveSoon();
+        Browser::shared().mcp().apply();
+    });
+    form->addRow(ask);
+    auto* forget = new QPushButton(QStringLiteral("Forget Clients Allowed Always (%1)").arg(Browser::shared().profile().mcpApprovedClients.size()), group);
+    forget->setEnabled(!Browser::shared().profile().mcpApprovedClients.empty());
+    QObject::connect(forget, &QPushButton::clicked, group, [forget] {
+        Browser::shared().profile().mcpApprovedClients.clear();
+        summit::mcp::Clients::Shared().SetAlwaysApproved({});
+        Browser::shared().saveSoon();
+        forget->setText(QStringLiteral("Forget Clients Allowed Always (0)"));
+        forget->setEnabled(false);
+    });
+    form->addRow(forget);
+    for (QWidget* widget : std::initializer_list<QWidget*> { enabled, port, local, privateWindows, ask })
         widget->setEnabled(!service.fromEnvironment());
     auto* status = new QLabel(qt(service.status()), group);
     status->setWordWrap(true);

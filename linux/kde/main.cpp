@@ -530,10 +530,12 @@ void showPreferences(QWidget* parent, const std::string& page)
     tabs->addTab(containersPage(tabs), QStringLiteral("Containers"));
     tabs->addTab(networkPage(tabs), QStringLiteral("Network"));
     tabs->addTab(syncPage(tabs), QStringLiteral("Sync"));
+    // Keyboard shortcuts (#642, Shortcuts.cpp).
+    tabs->addTab(shortcutsPage(tabs), QStringLiteral("Shortcuts"));
     // A section the address field's settings rows name (#631).
     if (!page.empty()) {
         const auto name = summit::desktop::preferencesPage(page);
-        tabs->setCurrentIndex(name == "privacy" ? 1 : name == "sites" ? 2 : name == "containers" ? 3 : name == "network" ? 4 : name == "sync" ? 5 : 0);
+        tabs->setCurrentIndex(name == "privacy" ? 1 : name == "sites" ? 2 : name == "containers" ? 3 : name == "network" ? 4 : name == "sync" ? 5 : name == "shortcuts" ? 6 : 0);
     }
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
@@ -618,6 +620,8 @@ int main(int argc, char** argv)
     summit::desktop::TakeAutomationArgument(argc, argv);
     // --safe-mode (#628): this start only, when it opens the windows.
     summit::desktop::TakeSafeModeArgument(argc, argv);
+    // --no-first-run (#647).
+    summit::desktop::TakeFirstRunArgument(argc, argv);
     // --new-window and --private-window (the desktop entry's actions).
     bool newWindowAsked = false, privateWindowAsked = false;
     // --app=ID (an installed web app's launcher, #75).

@@ -1,0 +1,197 @@
+// Summit for KDE: MCP clients in the window (#648, docs/mcp.md "Agent
+// browsing"): the toolbar's badge names the client in control of the
+// selected tab, with Stop; tabs a client controls are orange (updateTab); a
+// new client is asked about before it acts. And the keys the user gave
+// commands (#642, core/Shortcuts.h) on the window's actions.
+#include "BrowserWindow.h"
+#include "core/Commands.h"
+#include "core/Shortcuts.h"
+
+#include <QAbstractButton>
+#include <QAction>
+#include <QLabel>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTimer>
+#include <QToolBar>
+#include <QVariant>
+
+#include <algorithm>
+#include <string>
+
+using summit::desktop::Browser;
+namespace shortcuts = summit::shortcuts;
+
+namespace summit::kde {
+
+namespace {
+
+Browser& browser()
+{
+    return Browser::shared();
+}
+
+QString qt(const std::string& text)
+{
+    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+}
+
+} // namespace
+
+void BrowserWindow::remoteControlChanged()
+{
+    auto& mcp = browser().mcp();
+    const auto description = mcp.remoteControlDescription();
+    std::map<uint64_t, std::string> controlled;
+    for (const auto& tab : m_model->tabs())
+        if (const auto control = mcp.control(*m_model, *tab))
+            controlled[tab->id()] = control->session + "\n" + control->client;
+    if (controlled != m_controlledTabs) {
+        std::swap(controlled, m_controlledTabs);
+        for (const auto& tab : m_model->tabs())
+            if (controlled.contains(tab->id()) != m_controlledTabs.contains(tab->id()))
+                updateTab(*tab);
+    }
+    auto* tab = selectedTab();
+    const auto control = tab ? mcp.control(*m_model, *tab) : std::nullopt;
+    m_agentSession = control ? control->session : std::string();
+    m_stopAgent->setVisible(control.has_value());
+    if (control) {
+        const std::string tip = control->client + " is acting in this tab through Summit's MCP server. Stop ends its session"
+            + (control->agentTab ? " and closes its tabs." : ".");
+        m_remoteControl->setText(qt(control->client + " in control"));
+        m_remoteControl->setToolTip(qt(tip));
+        m_stopAgent->setToolTip(qt(tip));
+        m_remoteControlAction->setVisible(true);
+        return;
+    }
+    m_remoteControl->setText(QStringLiteral("Remote control"));
+    m_remoteControlAction->setVisible(!description.empty());
+    m_remoteControl->setToolTip(qt(description));
+}
+
+void BrowserWindow::askMcpClient(const std::string& client, const std::string& address,
+    std::function<void(summit::mcp::Approval)> answer)
+{
+    const bool local = summit::mcp::LocalAddress(address);
+    auto* box = new QMessageBox(QMessageBox::Question, qt("Allow " + client + " to Control Summit?"),
+        qt("“" + client + "” connected to Summit's MCP server " + (local ? "from this computer" : "from " + address)
+            + " and wants to read pages and act in them: open tabs, click, type and run scripts."),
+        QMessageBox::NoButton, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto* deny = box->addButton(QStringLiteral("Deny"), QMessageBox::RejectRole);
+    auto* once = box->addButton(QStringLiteral("Allow Once"), QMessageBox::AcceptRole);
+    auto* minutes = box->addButton(QStringLiteral("Allow for 30 Minutes"), QMessageBox::AcceptRole);
+    auto* always = box->addButton(QStringLiteral("Always Allow"), QMessageBox::AcceptRole);
+    box->setDefaultButton(deny);
+    box->setEscapeButton(deny);
+    auto shared = std::make_shared<std::function<void(summit::mcp::Approval)>>(std::move(answer));
+    connect(box, &QMessageBox::buttonClicked, this, [shared, once, minutes, always](QAbstractButton* button) {
+        if (!*shared)
+            return;
+        auto done = std::exchange(*shared, nullptr);
+        done(button == once ? summit::mcp::Approval::Once
+                : button == minutes ? summit::mcp::Approval::ThirtyMinutes
+                : button == always ? summit::mcp::Approval::Always
+                                   : summit::mcp::Approval::Denied);
+    });
+    connect(box, &QObject::destroyed, [shared] {
+        if (*shared)
+            std::exchange(*shared, nullptr)(summit::mcp::Approval::Denied);
+    });
+    raise();
+    activateWindow();
+    box->open();
+    // The request gives up after two minutes (Mcp.cpp): the question goes
+    // with it, so a late answer cannot allow a client that was denied.
+    QTimer::singleShot(115000, box, [deny] { deny->click(); });
+}
+
+void BrowserWindow::showFirstRun(bool first)
+{
+    raise();
+    activateWindow();
+    summit::kde::showFirstRun(this, m_model, first);
+}
+
+QAction* BrowserWindow::shortcutAction(std::string_view id) const
+{
+    // The toolbar's actions whose texts change with the page.
+    if (id == "reload")
+        return m_reload;
+    if (id == "bookmark")
+        return m_bookmark;
+    return commandAction(id);
+}
+
+void BrowserWindow::shortcutsChanged()
+{
+    applyShortcuts();
+}
+
+void BrowserWindow::applyShortcuts()
+{
+    if (m_defaultShortcuts.empty()) {
+        // The menus' keys are the defaults; the registry's where they
+        // differ (Copy Address is Ctrl+Shift+C here). Once per process.
+        static bool frontEndSet = false;
+        std::map<std::string, std::string> frontEnd;
+        for (const auto* command : shortcuts::Editable()) {
+            auto* action = shortcutAction(command->id);
+            if (!action)
+                continue;
+            const auto keys = action->shortcuts();
+            m_defaultShortcuts[std::string(command->id)] = keys;
+            std::string first;
+            // The first with Ctrl (Reload's F5 is not one the registry has).
+            for (const auto& key : keys)
+                if (first.empty())
+                    first = SequenceShortcut(key);
+            if (first != shortcuts::Normalize(command->shortcut))
+                frontEnd[std::string(command->id)] = first;
+        }
+        if (!std::exchange(frontEndSet, true)) {
+            shortcuts::SetFrontEndDefaults(std::move(frontEnd));
+            shortcuts::Sanitize(browser().profile().shortcuts);
+        }
+    }
+    const auto& settings = browser().profile().shortcuts;
+    QList<QKeySequence> taken;
+    std::vector<QAction*> customized;
+    for (const auto& [id, defaults] : m_defaultShortcuts) {
+        auto* action = shortcutAction(id);
+        if (!action)
+            continue;
+        if (!shortcuts::Customized(settings, id)) {
+            action->setShortcuts(defaults);
+            continue;
+        }
+        QList<QKeySequence> keys;
+        if (const auto sequence = ShortcutSequence(shortcuts::ShortcutFor(settings, id)); !sequence.isEmpty()) {
+            keys << sequence;
+            taken << sequence;
+        }
+        action->setShortcuts(keys);
+        customized.push_back(action);
+    }
+    // No other action keeps keys the user gave a command (and the others
+    // have theirs back when the user takes them away again).
+    for (auto* action : findChildren<QAction*>()) {
+        if (std::find(customized.begin(), customized.end(), action) != customized.end())
+            continue;
+        // Its own keys, kept on it the first time.
+        if (!action->property("summitKeys").isValid())
+            action->setProperty("summitKeys", QVariant::fromValue(action->shortcuts()));
+        auto keys = action->property("summitKeys").value<QList<QKeySequence>>();
+        for (const auto& [id, defaults] : m_defaultShortcuts)
+            if (shortcutAction(id) == action)
+                keys = action->shortcuts();
+        for (const auto& sequence : taken)
+            keys.removeAll(sequence);
+        if (keys != action->shortcuts())
+            action->setShortcuts(keys);
+    }
+}
+
+} // namespace summit::kde

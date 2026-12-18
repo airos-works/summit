@@ -322,6 +322,11 @@ used by the page, which starts the press-again notice (an answer after
 that still runs the command and takes the notice away). The editor is
 `src/ui/ShortcutsPreferences.cpp`.
 
+On Linux (GNOME and KDE, [linux.md](linux.md) "Keyboard shortcuts") the
+same page and keys, kept in the same profile entry; there Summit's command
+always has its keys (WPE does not say whether a page used a key), so the
+per-command choice and press again are not offered.
+
 ## How it works
 
 - `src/core/Profile.*` — history entries carry `visited` (seconds since the

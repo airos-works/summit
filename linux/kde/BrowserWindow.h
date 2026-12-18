@@ -77,6 +77,13 @@ QGroupBox* ownConnectionsGroup(QWidget* parent);
 // Preferences › General › Profiles: open or delete one (#157).
 QGroupBox* profilesGroup(QWidget* parent);
 void showClearDataDialog(QWidget* parent);
+// Preferences › Shortcuts (#642, Shortcuts.cpp), and the conversions
+// between the registry's keys ("Mod+Shift+T") and Qt's.
+QWidget* shortcutsPage(QWidget* parent);
+QKeySequence ShortcutSequence(std::string_view shortcut);
+std::string SequenceShortcut(const QKeySequence&);
+// First-run setup (#647, FirstRun.cpp) over parent.
+void showFirstRun(QWidget* parent, summit::desktop::Window* window, bool first);
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
     Q_OBJECT
@@ -177,6 +184,17 @@ public:
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
+    // MCP clients (#648, BrowserWindowAgent.cpp): approval, and who is in
+    // control of the tabs (the toolbar's badge with Stop, the tabs' colour).
+    void askMcpClient(const std::string& client, const std::string& address,
+        std::function<void(summit::mcp::Approval)> answer) override;
+    // First-run setup (#647, FirstRun.cpp).
+    void showFirstRun(bool first) override;
+    // Preferences › Shortcuts (#642): the profile's keys on the actions.
+    void shortcutsChanged() override;
+    // Whether a command of the registry has an action here (Preferences ›
+    // Shortcuts lists those).
+    bool hasShortcutCommand(std::string_view id) const { return shortcutAction(id); }
     void profilesChanged() override;
     void showTorSettings() override;
     // Tab tiling (#336): the tile area shows the selected tab's tiling.
@@ -431,6 +449,16 @@ private:
     QWidget* m_autoFillHost = nullptr;
     uint64_t m_autoFillSerial = 0;
     QAction* m_remoteControlAction = nullptr;
+    // Stop for an MCP client in control of the selected tab (#648); the
+    // tabs a client controls.
+    QAction* m_stopAgent = nullptr;
+    std::string m_agentSession;
+    std::map<uint64_t, std::string> m_controlledTabs;
+    // The keys main menus gave the registry's commands (#642), before the
+    // profile's, and the action of a command.
+    std::map<std::string, QList<QKeySequence>> m_defaultShortcuts;
+    QAction* shortcutAction(std::string_view id) const;
+    void applyShortcuts();
     QToolButton* m_translateButton = nullptr;
     QAction* m_translateAction = nullptr;
     QFrame* m_translationBar = nullptr;

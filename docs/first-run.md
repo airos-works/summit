@@ -65,6 +65,11 @@ Settings**.
   application (`src/main.cpp` `FirstRunDone`), which applies them, saves,
   makes Summit the default browser if asked, and opens the password
   manager's page.
+- Linux ([linux.md](linux.md) "First-run setup"): GNOME an `AdwDialog`
+  with an `AdwNavigationView`, KDE a `QWizard`, applied by
+  `Browser::finishFirstRun` (`linux/common/Setup.cpp`). Checked: on both,
+  Use Recommended Settings changes only `setupDone`; GNOME's Customise
+  pages.
 - Tests: `tests/FirstRunTests.cpp` (new and older profiles, Use Recommended
   Settings changes only `setupDone` in the saved JSON, customised choices
   land and survive a reload, the hold, the skip reasons).

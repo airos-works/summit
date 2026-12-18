@@ -873,6 +873,78 @@ they carry the run's random token and come from the page itself.
   Forward lists up to 15 pages behind or ahead, nearest first; choosing one
   goes there (`Browser::historyEntries`, `goToHistoryOffset`).
 
+## Keyboard shortcuts (#642)
+
+Added 18 December 2026. Preferences › Shortcuts, as air/OS's
+([browser-ui.md](browser-ui.md) "Keyboard shortcuts"): the registry's
+commands that the shell has with their keys, a search field (name, keys or
+synonym), and for the chosen command new keys, no keys, Reset, and Reset
+All… (asks first). GNOME records keys in a small dialog (Escape cancels,
+Backspace clears); KDE has a `QKeySequenceEdit` under the list (the last
+combination pressed counts). "Mod" is Ctrl, Option is Alt and Ctrl (air/OS's
+Control key) is Super/Meta. Protected keys (Copy, Cut, Paste, Select All,
+Undo, Redo, Quit, Ctrl+Tab, Ctrl+1 to 9) and conflicts are answered with the
+core's texts; keys another command had are taken from it. `settings:shortcuts`
+opens the page. They are kept in the profile's `shortcuts` entry, shared
+with air/OS.
+
+Checked 18 December 2026 in the test container (cage, headless): on both
+shells New Tab was moved to Ctrl+E and Focus Address to Ctrl+I in the page;
+the menus showed the new keys, Ctrl+T and Ctrl+L did nothing, Ctrl+E opened
+a tab and Ctrl+I put the typing in the address field, and all of it again
+after quitting and starting with the same profile. Ctrl+C was refused ("kept
+for Copy"), keys another command had were named ("Saving removes it from
+Downloads"), and Reset All gave Ctrl+T back (on KDE checked 19 December,
+with the saved keys empty again; Backspace then Ctrl+E in the key field
+recorded Ctrl+E). Ctrl+Shift keys could
+not be pressed in the container (wtype's Shift does not reach the shells'
+shortcuts there, the defaults' either), so they were checked only in the
+menus.
+
+GNOME sets them as the application's accelerators
+(`gtk_application_set_accels_for_action`, `gnome/Shortcuts.cpp`); KDE on
+each window's actions (`BrowserWindow::applyShortcuts`,
+`kde/BrowserWindowAgent.cpp`, editor `kde/Shortcuts.cpp`). The keys the
+menus had before are the defaults (`shortcuts::SetFrontEndDefaults`), so
+Copy Address stays Ctrl+Shift+C. A changed command has exactly the new
+keys (Open Location loses Alt+D and F6 with them); any other action that
+had those keys loses them until the change is undone.
+
+Not on Linux: what happens when a page uses the same keys. The windows
+take their shortcuts before the page, and WPE does not say whether a page
+used a key (its `doneWithKeyEvent` is empty), so Summit's command always
+wins (air/OS's "Summit's command"); the per-command choice and "press
+again" are not offered.
+
+## First-run setup (#647)
+
+Added 18 December 2026. As air/OS's ([first-run.md](first-run.md)): over
+the first window of a new profile, GNOME an `AdwDialog` with an
+`AdwNavigationView`, KDE a `QWizard`. Welcome (Use Recommended Settings,
+or Customise…), Summit's own connections, search engine, protection level,
+and importing, passwords and the default browser. The first time it cannot
+be closed; if its window goes, the next window shows it. File › Run Setup
+Again… (GNOME: the main menu) shows it again with the profile's current
+choices and Keep Current Settings. `--no-first-run`, WebDriver and the MCP
+server skip it (stderr says why). Until it is done Summit holds its own
+connections; finishing (`common/Setup.cpp`, `Browser::finishFirstRun`)
+applies `firstrun::Apply`, releases them and starts the filter list, safety
+list, link-rule and update checks that waited.
+
+Checked 18 December 2026 in the test container, new profiles without the MCP
+server: the setup came over the first window on both shells and could not be
+closed; Use Recommended Settings changed exactly one thing in
+`profile.json`, `setupDone` false to true (GNOME and KDE). Customise on
+GNOME (two connections off, Bing, Strict, Bitwarden) saved
+`services.off` ["feeds", "translation-models"], `searchEngine` bing,
+`contentBlocking` aggressive, `savePasswords` false and opened Bitwarden's
+store page. Run Setup Again showed Keep Current Settings. KDE's wizard pages
+scroll (a wizard is as tall as its tallest page, and under cage the window
+kept its first size, cutting off the buttons); Customise on KDE (19
+December: Summit updates and Feeds off, Bing, Strict, do not save passwords)
+saved `services.off` ["feeds", "updates"], `searchEngine` bing,
+`contentBlocking` aggressive and `savePasswords` false.
+
 ## Default browser
 
 As air/OS's Preferences: Preferences › General › Starting (KDE: Preferences ›
@@ -1389,6 +1461,40 @@ Turned on in the profile, both shells served on its port with its token and
 showed the badge; GNOME's Preferences group showed the status "Listening on
 http://127.0.0.1:7790/mcp · 24 tools" at the time (KDE's dialog cannot be driven in the
 test container, so its group is only built).
+
+### Agent browsing (#648)
+
+Added 18 December 2026, as air/OS's ([mcp.md](mcp.md) "Agent browsing"):
+`snapshot`, `select_option`, `click` and `type_text` by `ref`, `role` and
+`name`, visible `text` or `label` (in the selected tab with real input, as
+`click` by point; otherwise in the page), and `open_tab` with `agent` (the
+session's own tab, closed when the session ends) and `lean` (no images, no
+autoplay: `webkit_settings_set_auto_load_images` and
+`media_playback_requires_user_gesture` in the tab's own settings). The
+scripts run in the isolated world `summit-mcp`; a named world lives only
+while something holds it, so `RunScript` adds an empty user script of that
+world to the view's content manager (without it every call got a new world
+and refs were gone by the next call). A tab a client acts in, or its agent
+tab, is marked (GNOME an orange dot, KDE orange text, the tooltip names the
+client); with it selected the toolbar badge reads "<client> in control" with
+Stop, which ends the session. Preferences › Developer: "Ask before new MCP
+clients act" and forgetting the clients allowed always; the question (Deny,
+Allow Once, Allow for 30 Minutes, Always Allow) goes after 115 s, as the
+request gives up at 120 s.
+
+Checked 18 December 2026 in the test container on both shells with the login
+fixture: the question came for a new client ("Claude Code"); Allow for 30
+Minutes let it act; `snapshot` (462 bytes), `type_text` by label "Email
+address", `click` by role checkbox and name "Keep me signed in",
+`select_option` "Deutsch" by label, and the next snapshot (484 bytes) showed
+all three; the badge and Stop appeared, an `agent` `lean` tab was marked,
+Stop closed it and the session's next request got 403. A client that got no
+answer within two minutes got 403. Checked again 19 December on both shells:
+refs from a snapshot worked in later calls and sessions (`type_text` e4,
+`click` e6, `select_option` e7, then a snapshot showing all three); an
+unanswered question closed itself before two minutes, the request got 403
+and a late click where its buttons had been changed nothing. Always Allow
+kept in the profile was checked on air/OS only.
 
 ## Picture in Picture
 

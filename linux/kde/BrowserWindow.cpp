@@ -746,6 +746,15 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_remoteControl->setStyleSheet(QStringLiteral("QLabel { color: white; background: #e66100; border-radius: 4px; padding: 2px 6px; font-weight: bold; }"));
     m_remoteControlAction = m_toolbar->addWidget(m_remoteControl);
     m_remoteControlAction->setVisible(false);
+    // An MCP client in control of the tab (#648): Stop ends its session.
+    m_stopAgent = m_toolbar->addAction(QIcon::fromTheme(QStringLiteral("process-stop")), QStringLiteral("Stop"));
+    m_stopAgent->setVisible(false);
+    connect(m_stopAgent, &QAction::triggered, this, [this] {
+        if (!m_agentSession.empty())
+            browser().mcp().stop(m_agentSession);
+    });
+    if (auto* button = qobject_cast<QToolButton*>(m_toolbar->widgetForAction(m_stopAgent)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     // Translation (#334): shown for a page in another language.
     m_translateButton = new QToolButton(m_toolbar);
     m_translateButton->setAutoRaise(true);
@@ -1525,6 +1534,8 @@ void BrowserWindow::buildMenus()
     file->addSeparator();
     add(file, QStringLiteral("&Import Bookmarks and History…"), {}, [this] { browser().importBookmarksIn(*m_model); }, "document-import");
     add(file, QStringLiteral("&Export Bookmarks…"), {}, [this] { browser().exportBookmarksIn(*m_model); }, "document-export");
+    // First-run setup again (#647), as air/OS's File menu.
+    add(file, QStringLiteral("Run Set&up Again…"), {}, [this] { showFirstRun(false); }, "preferences-system");
     file->addSeparator();
     add(file, QStringLiteral("Close &Window"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W) }, [this] { close(); }, "window-close");
     add(file, QStringLiteral("&Close Tab"), { QKeySequence(Qt::CTRL | Qt::Key_W), QKeySequence(Qt::CTRL | Qt::Key_F4) }, [this] {
@@ -1958,6 +1969,8 @@ void BrowserWindow::buildMenus()
                 .arg(webkit_get_minor_version())
                 .arg(webkit_get_micro_version()));
     }, "help-about");
+    // The keys the user gave commands (#642).
+    applyShortcuts();
 }
 
 // ---------------------------------------------------------------- lookup
@@ -2251,13 +2264,6 @@ void BrowserWindow::profilesChanged()
                                       .arg(label.red)
                                       .arg(label.green)
                                       .arg(label.blue));
-}
-
-void BrowserWindow::remoteControlChanged()
-{
-    const auto description = browser().mcp().remoteControlDescription();
-    m_remoteControlAction->setVisible(!description.empty());
-    m_remoteControl->setToolTip(qt(description));
 }
 
 void BrowserWindow::closeBlockElement(uint64_t session)
@@ -2579,7 +2585,9 @@ void BrowserWindow::updateTab(Tab& tab)
     // Unloaded tabs are drawn faded (#632).
     const bool faded = tab.unloaded() && &tab != selectedTab();
     const auto unread = tab.unread();
-    m_tabBar->setTabTextColor(index, tab.highlighted() ? palette().color(QPalette::Highlight)
+    // An MCP client in control of it (#648): orange, as the badge.
+    const auto control = browser().mcp().control(*m_model, tab);
+    m_tabBar->setTabTextColor(index, control ? QColor(0xe6, 0x61, 0x00) : tab.highlighted() ? palette().color(QPalette::Highlight)
             : faded ? palette().color(QPalette::Disabled, QPalette::WindowText) : QColor());
     m_tabBar->setAccessibleTabName(index, title);
     // An indicator that stays operable when the title is hidden.
@@ -2615,6 +2623,9 @@ void BrowserWindow::updateTab(Tab& tab)
         tooltip += QStringLiteral(" (%1 unread)").arg(unread.count);
     if (group)
         tooltip += QStringLiteral("\nGroup: ") + (group->title.empty() ? QStringLiteral("Unnamed group") : qt(group->title));
+    if (control)
+        tooltip += qt("\n" + control->client + " is in control" + (control->agentTab ? " (its own tab)" : "")
+            + (control->lean ? ", without images" : ""));
     m_tabBar->setTabToolTip(index, tooltip);
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : TabIcon(tab.icon(), faded, unread.count != 0);
     if (m_tabBar->vertical() && icon.isNull())
@@ -3178,7 +3189,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
     // The registry's ids (core/Commands.h) and the texts of the menu items
     // that run them, without "&" and "…".
     static const std::pair<std::string_view, const char*> texts[] = {
-        {"new-tab", "New Tab"}, {"new-window", "New Window"}, {"new-private-window", "New Private Window"},
+        {"new-tab", "New Tab"}, {"focus-address", "Open Location"}, {"new-window", "New Window"}, {"new-private-window", "New Private Window"},
         {"new-tor-window", "New Private Window with Tor"}, {"new-tor-circuit", "New Tor Connection for This Site"},
         {"reopen-closed-tab", "Reopen Closed Tab"}, {"close-tab", "Close Tab"}, {"picture-in-picture", "Picture in Picture"},
         {"translate-page", "Translate Page"}, {"find", "Find"}, {"print", "Print"}, {"save-page", "Save Page As"},

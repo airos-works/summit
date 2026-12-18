@@ -184,6 +184,10 @@ checks sessions; `src/ui/McpAgentTools.cpp` has `snapshot`,
 `BrowserWindow::McpIsolated` runs the scripts and answers when the engine
 replies; `src/ui/McpApproval.cpp` is the question.
 
+Summit for Linux has the same tools, marks, Stop and question on GNOME and
+KDE ([linux.md](linux.md) "Agent browsing"); checked there with the login
+fixture by label, role and name.
+
 Some ways to use them:
 
 - **A tab hangs.** `tabs` (its web process), `engine_report` with that tab

@@ -100,6 +100,9 @@ public:
     void interacted(const std::string& url);
     void forgetBouncesSite(const std::string& site);
     void saveBounces();
+    // The first-run setup let Summit's own connections go (#647): the link
+    // lists that waited are fetched now if due.
+    void ownConnectionsReleased() { scheduleLinkListUpdate(5); }
 
 private:
     // The sessions made so far (normal, private, Tor).

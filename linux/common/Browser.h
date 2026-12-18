@@ -25,6 +25,8 @@
 #include "common/AutoFill.h"
 #include "core/BookmarkIcons.h"
 #include "core/BrowserProfiles.h"
+#include "core/FirstRun.h"
+#include "core/McpClients.h"
 #include "core/TabTiling.h"
 #include "core/TabHygiene.h"
 #include "common/Mcp.h"
@@ -326,6 +328,9 @@ private:
     std::shared_ptr<WebKitSettings> fResponsiveSettings;
     bool fResponsiveScriptsOff = false;
     std::string fOtrPrompt;
+    // An MCP client's lean tab (#648, Browser::setLean): no images, no
+    // autoplay, on settings of its own (fResponsiveSettings).
+    bool fLean = false;
 };
 
 // A request a page made that needs the user's answer.
@@ -528,6 +533,19 @@ public:
     // The MCP server started or stopped (#488): the "Remote control" badge
     // (Browser::mcp().remoteControlDescription(), "" for none).
     virtual void remoteControlChanged() { }
+    // An MCP client's first request (#648, McpClients.h) when Preferences ›
+    // Developer asks about new clients: Deny, Allow Once, Allow for 30
+    // Minutes or Always Allow, answered once (Denied when the window cannot
+    // ask). The front window is asked.
+    virtual void askMcpClient(const std::string& client, const std::string& address,
+        std::function<void(summit::mcp::Approval)> answer) { answer(summit::mcp::Approval::Denied); }
+    // First-run setup (#647, core/FirstRun.h): show it over this window.
+    // first: Summit's own connections wait for it (it cannot be closed
+    // without choosing); else File › Run Setup Again.
+    virtual void showFirstRun(bool first) { }
+    // Preferences › Shortcuts changed the profile's keys (#642): the
+    // window's accelerators again.
+    virtual void shortcutsChanged() { }
     // The window's tilings changed (#336): the page area shows the selected
     // tab's tiling, or the selected tab alone.
     virtual void tilingChanged() { }
@@ -867,6 +885,10 @@ bool AutomationRequested();
 // SafeModeRequested() says whether it was there (Browser::safeMode).
 void TakeSafeModeArgument(int& argc, char** argv);
 bool SafeModeRequested();
+// --no-first-run (#647): takes it from the arguments; the first-run setup
+// is not shown at this start (Browser::firstRunPending).
+void TakeFirstRunArgument(int& argc, char** argv);
+bool NoFirstRunRequested();
 // This process's profile ("default" without --profile) and its D-Bus name
 // (works.airos.Summit, works.airos.Summit.Profile_<id> for the others).
 const std::string& CurrentProfileID();
@@ -1454,6 +1476,29 @@ public:
     bool keepRunningForNotifications() const;
     // The built-in MCP server (Preferences › Developer, Mcp.h).
     McpService& mcp() { return *fMcp; }
+    // An MCP client's lean tab (#648): its pages load no images and play
+    // nothing by themselves (settings of its own, as Responsive Design
+    // Mode's), from its next load.
+    void setLean(Tab&, bool);
+
+    // First-run setup (#647, core/FirstRun.h, docs/first-run.md): pending
+    // when the profile has not done it and nothing skips it (--no-first-run,
+    // WebDriver, the MCP server on: firstRunSkipReason). While pending,
+    // Summit's own connections wait (summit::HoldOwnConnections); the first
+    // window shows it (WindowDelegate::showFirstRun). finishFirstRun puts
+    // the choices into the profile (recommended: what it has, unchanged),
+    // lets the connections go, starts those that waited, and does the
+    // rest: the default browser, a password manager's store page.
+    bool firstRunPending() const { return fFirstRunPending; }
+    const std::string& firstRunSkipReason() const { return fFirstRunSkip; }
+    // The first setup went with its window, unanswered: the next window
+    // shows it.
+    void firstRunClosed() { fFirstRunShown = false; }
+    void finishFirstRun(const summit::firstrun::Choices&, bool recommended, Window* from);
+    // The search engines the setup offers, in its order (ids and names).
+    std::vector<std::pair<std::string, std::string>> firstRunEngines() const;
+    // Preferences › Shortcuts changed the keys (#642): every window again.
+    void shortcutsChanged();
     // Websites installed as apps (#75, WebApps.h).
     WebApps& webApps() { return *fWebApps; }
     // Makes window the app's window and shows its start page; false when
@@ -1818,6 +1863,9 @@ private:
     // A service worker's clients.openWindow() (a notification's click).
     static WebKitWebView* openWindowForServiceWorker(WebKitNetworkSession*, const char* url, gpointer);
     std::unique_ptr<McpService> fMcp;
+    bool fFirstRunPending = false;
+    bool fFirstRunShown = false;
+    std::string fFirstRunSkip;
     GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;
     // Energy Saver and busy tabs (Energy.cpp).
@@ -1855,7 +1903,8 @@ std::vector<std::string> ParseSiteList(const std::string& text);
 std::string SiteListText(const std::vector<std::string>& sites);
 
 // The Linux Preferences page that has an air/OS Preferences section's
-// settings (#631): "general", "privacy", "sites", "network" or "sync".
+// settings (#631): "general", "privacy", "sites", "network", "sync",
+// "containers" or "shortcuts" (#642).
 std::string_view preferencesPage(std::string_view section);
 
 } // namespace summit::desktop
