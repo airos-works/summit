@@ -81432,10 +81432,10 @@ index 0000000000000000000000000000000000000000..5437db318814a5d368231f6dcf87d651
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398ec90d40c7
+index 0000000000000000000000000000000000000000..8cf0a5bbebb570fb162097d84e7426b6ce5e73fd
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
-@@ -0,0 +1,3776 @@
+@@ -0,0 +1,3929 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -81703,31 +81703,55 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +#endif
 +}
 +
++#if USE(SUMMIT)
++void HaikuMSEClock::changed()
++{
++    ++m_changes;
++    if (m_changeHandler)
++        m_changeHandler();
++}
++#endif
++
 +void HaikuMSEClock::start()
 +{
-+    Locker locker { m_lock };
-+    if (m_running)
-+        return;
-+    m_startedAt = system_time();
-+    m_running = true;
++    {
++        Locker locker { m_lock };
++        if (m_running)
++            return;
++        m_startedAt = system_time();
++        m_running = true;
++    }
++#if USE(SUMMIT)
++    changed();
++#endif
 +}
 +
 +void HaikuMSEClock::stop()
 +{
-+    Locker locker { m_lock };
-+    if (!m_running)
-+        return;
-+    m_base = timeAt(system_time());
-+    m_running = false;
++    {
++        Locker locker { m_lock };
++        if (!m_running)
++            return;
++        m_base = timeAt(system_time());
++        m_running = false;
++    }
++#if USE(SUMMIT)
++    changed();
++#endif
 +}
 +
 +void HaikuMSEClock::set(int64_t mediaTime)
 +{
-+    Locker locker { m_lock };
-+    m_base = mediaTime;
-+    m_startedAt = system_time();
++    {
++        Locker locker { m_lock };
++        m_base = mediaTime;
++        m_startedAt = system_time();
 +#if USE(SUMMIT)
-+    m_bufferedEnd = INT64_MAX;
++        m_bufferedEnd = INT64_MAX;
++#endif
++    }
++#if USE(SUMMIT)
++    changed();
 +#endif
 +}
 +
@@ -81746,27 +81770,35 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +{
 +    auto limit = end.isFinite() ? ceilingMicroseconds(end) : INT64_MAX;
 +
-+    Locker locker { m_lock };
-+    if (limit == m_bufferedEnd)
-+        return;
-+    if (m_running) {
-+        // New data can arrive before the next playback tick. Exclude
-+        // time spent waiting at the old edge from the new position.
-+        auto now = system_time();
-+        m_base = timeAt(now);
-+        m_startedAt = now;
++    {
++        Locker locker { m_lock };
++        if (limit == m_bufferedEnd)
++            return;
++        if (m_running) {
++            // New data can arrive before the next playback tick. Exclude
++            // time spent waiting at the old edge from the new position.
++            auto now = system_time();
++            m_base = timeAt(now);
++            m_startedAt = now;
++        }
++        m_bufferedEnd = std::max(limit, m_base);
 +    }
-+    m_bufferedEnd = std::max(limit, m_base);
++    changed();
 +}
 +#endif
 +
 +void HaikuMSEClock::setRate(double rate)
 +{
-+    Locker locker { m_lock };
-+    auto now = system_time();
-+    m_base = timeAt(now);
-+    m_startedAt = now;
-+    m_rate = rate;
++    {
++        Locker locker { m_lock };
++        auto now = system_time();
++        m_base = timeAt(now);
++        m_startedAt = now;
++        m_rate = rate;
++    }
++#if USE(SUMMIT)
++    changed();
++#endif
 +}
 +
 +// #pragma mark - Tracks
@@ -82163,6 +82195,24 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +        m_condition.waitFor(m_lock, timeout);
 +    }
 +
++#if USE(SUMMIT)
++    // Waits, without a timeout, for the clock to change from what the caller
++    // saw at clockChanges (#684): a paused player's thread does not poll.
++    // Flush and abort wake it too; clockChanged() is the clock's handler.
++    void waitForClock(const HaikuMSEClock& clock, unsigned clockChanges, unsigned generation)
++    {
++        Locker locker { m_lock };
++        if (m_aborted || m_generation != generation || clock.changes() != clockChanges)
++            return;
++        m_condition.wait(m_lock);
++    }
++    void clockChanged()
++    {
++        Locker locker { m_lock };
++        m_condition.notifyAll();
++    }
++#endif
++
 +    bool endOfStreamAndEmpty()
 +    {
 +        Locker locker { m_lock };
@@ -82298,6 +82348,10 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +    }
 +    // The picture at the current position is on screen, so the clock can run.
 +    bool hasFrameSinceFlush() const { return m_hasFrameSinceFlush; }
++#if USE(SUMMIT)
++    // Main thread: the clock started, stopped, moved or changed rate (#684).
++    void clockChanged() { m_queue.clockChanged(); }
++#endif
 +
 +#if USE(SKIA)
 +    sk_sp<SkImage> currentFrame()
@@ -82979,12 +83033,19 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +                return true;
 +            // End-of-stream can stop the clock while the decoder drains its
 +            // last pictures. Frames already due must still be presented.
++#if USE(SUMMIT)
++            unsigned clockChanges = m_clock.changes();
++#endif
 +            __int128 wait = static_cast<__int128>(pts) - m_clock.now();
 +            if (wait <= 3000)
 +                return true;
 +            auto rate = m_clock.rate();
 +            if (!m_clock.isRunning() || !rate) {
++#if USE(SUMMIT)
++                m_queue.waitForClock(m_clock, clockChanges, generation);
++#else
 +                m_queue.waitFor(10_ms, generation);
++#endif
 +                continue;
 +            }
 +            m_queue.waitFor(Seconds::fromMicroseconds(std::min(20000.0, static_cast<double>(wait - 2000) / rate)), generation);
@@ -83185,6 +83246,14 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +        m_lastPCMEnd = m_clock.now();
 +        m_pcmCondition.notifyAll();
 +    }
++#if USE(SUMMIT)
++    // Main thread: the clock started, stopped, moved or changed rate (#684).
++    void clockChanged()
++    {
++        Locker locker { m_pcmLock };
++        m_pcmCondition.notifyAll();
++    }
++#endif
 +
 +    // Main thread.
 +    void setPlaying(bool playing)
@@ -83216,6 +83285,20 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +        bool wanted = m_playing && !m_muted && m_formatKnown && rate >= 0.25 && rate <= 4;
 +        if (!wanted) {
 +            if (m_soundPlayer && m_outputStarted) {
++#if USE(SUMMIT)
++                // BSoundPlayer::Start() starts the node Latency() + 5 ms
++                // ahead, and Stop() before then is undone when the start
++                // comes: the node then sends buffers for good, 94 wake-ups
++                // a second while paused (unmuting a muted autoplaying video
++                // pauses it at once). Stop once the start has happened (#684).
++                auto settle = Seconds::fromMicroseconds(m_latency + 20000) - (MonotonicTime::now() - m_outputStartedAt);
++                if (!m_muted && settle > 0_s) {
++                    if (!m_deferredStopTimer.isActive())
++                        m_deferredStopTimer.startOneShot(settle);
++                    return;
++                }
++                m_deferredStopTimer.stop();
++#endif
 +                m_soundPlayer->Stop(false);
 +                m_outputStarted = false;
 +            }
@@ -83247,9 +83330,15 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +            m_soundPlayer->SetHasData(true);
 +            MSE_TRACE("audio output %.0f Hz %lu channels latency=%.1f ms\n", format.frame_rate, (unsigned long)format.channel_count, m_latency / 1000.0);
 +        }
++#if USE(SUMMIT)
++        m_deferredStopTimer.stop();
++#endif
 +        if (!m_outputStarted) {
 +            m_soundPlayer->Start();
 +            m_outputStarted = true;
++#if USE(SUMMIT)
++            m_outputStartedAt = MonotonicTime::now();
++#endif
 +        }
 +    }
 +
@@ -83434,8 +83523,17 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +                || m_format.channel_count != output.u.raw_audio.channel_count || m_format.format != output.u.raw_audio.format);
 +            // Existing PCM still belongs to the old SoundPlayer format. Let
 +            // it drain before changing channels, sample width, or sample rate.
++#if USE(SUMMIT)
++            for (;;) {
++                unsigned clockChanges = m_clock.changes();
++                if (!(changed && (!m_pcm.isEmpty() || m_clock.now() < m_lastPCMEnd) && !m_queue.aborted() && m_queue.generation() == generation))
++                    break;
++                waitForPCM(clockChanges);
++            }
++#else
 +            while (changed && (!m_pcm.isEmpty() || m_clock.now() < m_lastPCMEnd) && !m_queue.aborted() && m_queue.generation() == generation)
 +                m_pcmCondition.waitFor(m_pcmLock, 20_ms);
++#endif
 +            if (m_queue.aborted() || m_queue.generation() != generation)
 +                return true;
 +            m_format = output.u.raw_audio;
@@ -83478,12 +83576,19 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +            m_pcm.append(WTF::move(block));
 +            // Hold about half a second; drop what the clock has already passed.
 +            while (!m_queue.aborted() && m_queue.generation() == generation && m_pcmFrames > m_format.frame_rate / 2) {
++#if USE(SUMMIT)
++                unsigned clockChanges = m_clock.changes();
++#endif
 +                if (!m_pcm.isEmpty() && m_clock.isRunning() && blockEnd(m_pcm.first()) < m_clock.now() - 200000) {
 +                    m_pcmFrames -= (m_pcm.first().bytes.size() - m_pcm.first().offset) / m_frameSize;
 +                    m_pcm.removeFirst();
 +                    continue;
 +                }
++#if USE(SUMMIT)
++                waitForPCM(clockChanges);
++#else
 +                m_pcmCondition.waitFor(m_pcmLock, 20_ms);
++#endif
 +            }
 +        };
 +        auto pcmFramesFor = [&](const MediaTime& duration) -> uint64_t {
@@ -83606,6 +83711,24 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +            std::memset(buffer + written, 0, size - written);
 +    }
 +
++#if USE(SUMMIT)
++    // The decoder waits for room or for the old format's sound to drain
++    // (#684). The clock moving changes both, so while it runs the wait is
++    // short; stopped, nothing changes until the sound thread takes PCM, a
++    // flush, the end or the clock changes from clockChanges (read before the
++    // caller looked at the clock): no timeout, so a paused player sleeps.
++    void waitForPCM(unsigned clockChanges) WTF_REQUIRES_LOCK(m_pcmLock)
++    {
++        if (m_clock.isRunning()) {
++            m_pcmCondition.waitFor(m_pcmLock, 20_ms);
++            return;
++        }
++        if (m_clock.changes() != clockChanges)
++            return;
++        m_pcmCondition.wait(m_pcmLock);
++    }
++#endif
++
 +    WeakPtr<MediaPlayerPrivateHaikuMSE> m_weakPlayer;
 +    const HaikuMSEClock& m_clock;
 +    HaikuMSESampleQueue m_queue;
@@ -83625,6 +83748,10 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +    std::atomic<uint64_t> m_playedFrames { 0 };
 +    BSoundPlayer* m_soundPlayer { nullptr };
 +    bool m_outputStarted { false };
++#if USE(SUMMIT)
++    MonotonicTime m_outputStartedAt;
++    RunLoop::Timer m_deferredStopTimer { RunLoop::mainSingleton(), "HaikuMSEAudioRenderer::DeferredStop"_s, [this] { updateOutput(); } };
++#endif
 +    bool m_playing { false };
 +    std::atomic<bool> m_muted { false };
 +    std::atomic<float> m_volume { 1 };
@@ -83862,6 +83989,15 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +    , m_playbackTimer(RunLoop::mainSingleton(), "MediaPlayerPrivateHaikuMSE::PlaybackTimer"_s, this, &MediaPlayerPrivateHaikuMSE::playbackTimerFired)
 +    , m_hiddenVideoTimerHaiku(RunLoop::mainSingleton(), "MediaPlayerPrivateHaikuMSE::HiddenVideoTimer"_s, this, &MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku)
 +{
++#if USE(SUMMIT)
++    // The renderers' threads wait for the clock while it is stopped (#684).
++    m_clock.setChangeHandler([this] {
++        if (m_videoRenderer)
++            m_videoRenderer->clockChanged();
++        if (m_audioRenderer)
++            m_audioRenderer->clockChanged();
++    });
++#endif
 +}
 +
 +MediaPlayerPrivateHaikuMSE::~MediaPlayerPrivateHaikuMSE()
@@ -84174,11 +84310,21 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +        m_audioRenderer->setPlaying(false);
 +}
 +
++#if USE(SUMMIT)
++static bool suspendsHiddenVideoHaiku();
++#endif
++
 +void MediaPlayerPrivateHaikuMSE::play()
 +{
 +    MSE_TRACE("play at %.3f\n", currentTime().toDouble());
 +    m_paused = false;
 +    updatePlaybackState();
++#if USE(SUMMIT)
++    // A hidden player stops looking while paused (#684).
++    if (!m_pageVisibleHaiku && suspendsHiddenVideoHaiku() && !m_hiddenVideoTimerHaiku.isActive()
++        && m_videoRenderer && !m_videoRenderer->isSuspendedHaiku())
++        m_hiddenVideoTimerHaiku.startRepeating(1_s);
++#endif
 +}
 +
 +void MediaPlayerPrivateHaikuMSE::pause()
@@ -84360,6 +84506,13 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +        m_hiddenVideoTimerHaiku.stop();
 +        return;
 +    }
++#if USE(SUMMIT)
++    // Paused, it has nothing to suspend until play() looks again (#684).
++    if (m_paused) {
++        m_hiddenVideoTimerHaiku.stop();
++        return;
++    }
++#endif
 +    auto now = MonotonicTime::now();
 +    if (m_dash || !m_mediaSourcePrivate || m_paused || !hasVideo() || !hasAudio()
 +        || now - m_hiddenSinceHaiku < 5_s || now - m_lastFrameRequestHaiku < 3_s)
@@ -85214,10 +85367,10 @@ index 0000000000000000000000000000000000000000..1f938dd986c19daa1febe02a003d398e
 +#endif // ENABLE(MEDIA_SOURCE)
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d69ed8651f9851768ea88e38b73d4cd25a66391
+index 0000000000000000000000000000000000000000..f076d98bc96388154705e67d0d392947ee12ba7c
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
-@@ -0,0 +1,450 @@
+@@ -0,0 +1,462 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -85391,9 +85544,21 @@ index 0000000000000000000000000000000000000000..0d69ed8651f9851768ea88e38b73d4cd
 +#endif
 +    void setRate(double);
 +    double rate() const { return m_rate; }
++#if USE(SUMMIT)
++    // Counts the changes above (#684). A renderer thread reads it before
++    // looking at a stopped clock and then waits without a timeout until it
++    // moves: the change handler (main thread) wakes the renderers' waits.
++    unsigned changes() const { return m_changes.load(); }
++    void setChangeHandler(Function<void()>&& handler) { m_changeHandler = WTF::move(handler); }
++#endif
 +
 +private:
 +    int64_t timeAt(int64_t systemTime) const WTF_REQUIRES_LOCK(m_lock);
++#if USE(SUMMIT)
++    void changed();
++    std::atomic<unsigned> m_changes { 0 };
++    Function<void()> m_changeHandler;
++#endif
 +    mutable Lock m_lock;
 +    std::atomic<double> m_rate { 1 };
 +    int64_t m_base WTF_GUARDED_BY_LOCK(m_lock) { 0 };
