@@ -50,6 +50,13 @@ public:
     virtual std::string BuiltInText(const std::string& name) = 0;
     // The system's preferred languages ("de", "pt_BR"), first the first.
     virtual std::vector<std::string> Languages() = 0;
+    // Lists compiled ahead of the first start (Windows: Setup, #599), as a
+    // ContentBlocker folder (settings.json and Store/); a new profile starts
+    // with copies of them. Empty when there are none.
+    virtual std::filesystem::path PreparedLists() const { return { }; }
+    // Removes what an earlier compile cut short left outside the store (the
+    // service's thread, once, some time after the start).
+    virtual void RemoveLeftovers() { }
     struct Download {
         long status = 0;
         std::string body, etag, lastModified;
@@ -98,6 +105,11 @@ public:
     void Start(const std::filesystem::path& directory, contentblocker::Level);
     // Before the engine goes.
     void Stop();
+    // Whether the start's lists are in use (looked up, copied from
+    // PreparedLists() or compiled) or none are wanted; true when the service
+    // is not started. An application may hold its pages' first requests until
+    // then (Windows, #599), so that no page loads unprotected. Any thread.
+    bool ListsReady() const { return fListsReady.load(); }
     // A page's main-frame load started (any thread; no lock is taken).
     void PageLoadStarted();
     void SetLevel(contentblocker::Level);
@@ -307,6 +319,9 @@ private:
     // Looks up the lists compiled before (this or an earlier start) and
     // applies them; false when one is missing.
     bool UseCompiled(std::unique_lock<std::mutex>&);
+    // A new profile: copies the platform's PreparedLists() in; false when
+    // there are none.
+    bool UsePrepared(std::unique_lock<std::mutex>&);
     // The text of a list: the downloaded copy, else the built-in one.
     std::string ListText(const contentblocker::FilterList&) const;
     std::vector<contentblocker::FilterList> EnabledLists() const;
@@ -327,6 +342,8 @@ private:
     std::atomic<contentblocker::Level> fLevel { contentblocker::Level::Standard };
     std::atomic<bool> fPrivateSessions { false };
     std::atomic<bool> fStopping { false };
+    std::atomic<bool> fListsReady { true };
+    bool fNewProfile = false;
     // CNAME uncloaking's hosts wait for the first page load (#484).
     std::atomic<bool> fPageLoadStarted { false };
     bool fTrackerHostsPending = false;

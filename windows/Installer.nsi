@@ -106,6 +106,12 @@ Section "Summit"
     ${OrIf} $0 != 0
         Abort "Summit could not load its browser engine. Run Setup again to repair this copy."
     ${EndIf}
+    ; Compile the default filter lists once for this version: a new profile
+    ; starts with copies instead of compiling them before its first page
+    ; (#599). Without them it does that.
+    DetailPrint "Preparing the content blocker's lists..."
+    ExecWait '"$OUTDIR\Summit.exe" --prepare-blocker' $0
+    ClearErrors
     FileOpen $0 "$OUTDIR\.summit-install" w
     FileWrite $0 "Summit"
     FileClose $0

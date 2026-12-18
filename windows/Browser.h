@@ -16,6 +16,9 @@
 #include <string>
 #include <vector>
 
+// engine/windows: the navigation goes ahead with Summit's policies.
+extern "C" __declspec(dllimport) void WKSummitUsePolicy(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+
 namespace summit::win {
 namespace fs = std::filesystem;
 
@@ -37,6 +40,9 @@ std::wstring label(const PageRecord&);
 bool update(HWND, bool automatic);
 // The page-world scripts every window's pages get (#608: protected video).
 void installPageScripts(WKUserContentControllerRef);
+// Summit.exe --prepare-blocker (Setup, #599): compiles this version's default
+// filter lists for new profiles.
+bool prepareBlocker();
 
 constexpr UINT closePage = WM_APP + 1;
 constexpr UINT refreshPage = WM_APP + 2;
@@ -199,7 +205,22 @@ struct Application {
     void save();
     void check();
     void startBlocker();
+    void startBlockerService();
     void setBlocker();
+    // Navigations wait until the content blocker's lists are in use (#599).
+    struct HeldNavigation {
+        WKPageRef page;
+        WKNavigationActionRef action;
+        WKFramePolicyListenerRef listener;
+    };
+    std::vector<HeldNavigation> held;
+    UINT_PTR heldTimer = 0;
+    bool blockerStarted = false;
+    bool holdNavigation(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+    void releaseNavigations();
+    // SUMMIT_STARTUP_TRACE: the first navigation's policy, and when it went ahead.
+    void noteNavigation();
+    void noteBlockerReady();
     int run(std::wstring_view);
 };
 void startDownload(WKDownloadRef);

@@ -42,6 +42,12 @@ static Application* application;
 // emit timings on request, once the initial page has been scheduled.
 static struct StartupTimes {
     uint64_t entry {}, profile {}, context {}, services {}, window {};
+    // Within the window stage (0 when skipped): the restored page's web and
+    // network processes started. Then the first navigation: when its policy
+    // was asked for and when it went ahead, after the content blocker's lists
+    // were in use (#599).
+    uint64_t webProcess {}, networkProcess {}, navigation {}, released {};
+    fs::path directory;
 
     static uint64_t now()
     {
@@ -50,11 +56,13 @@ static struct StartupTimes {
         return uint64_t(time.dwHighDateTime) << 32 | time.dwLowDateTime;
     }
 
-    void record(const fs::path& directory)
+    void record(const fs::path& to)
     {
-        window = now();
+        if (!window) window = now();
+        directory = to;
         auto file = directory / (L"Startup-" + std::to_wstring(GetCurrentProcessId()) + L".txt");
-        std::ofstream(file) << entry << ' ' << profile << ' ' << context << ' ' << services << ' ' << window << '\n';
+        std::ofstream(file) << entry << ' ' << profile << ' ' << context << ' ' << services << ' ' << window << '\n'
+                            << webProcess << ' ' << networkProcess << ' ' << navigation << ' ' << released << '\n';
     }
 } startup;
 
@@ -267,6 +275,7 @@ Application::~Application()
     if (saveTimer) KillTimer(nullptr, saveTimer);
     if (updateTimer) KillTimer(nullptr, updateTimer);
     if (syncTimer) KillTimer(nullptr, syncTimer);
+    if (heldTimer) KillTimer(nullptr, heldTimer);
     windows.clear();
     extensions.reset();
     sync.reset();
@@ -340,13 +349,17 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
     // window. Home is native and the other tabs have no views yet.
     if (restoring && windows.empty() && !privateMode && session && session->selected < session->tabs.size()) {
         const auto& url = session->tabs[session->selected].url;
-        if (!url.empty() && url != "summit:home")
+        if (!url.empty() && url != "summit:home") {
             WKContextWarmInitialProcess(context.get());
+            if (startup.entry) startup.webProcess = startup.now();
+        }
         // Asking the configured store for its process starts it. Otherwise
         // it waits for the web process to initialize and request a connection.
         // The first navigation still owns DNS and the actual request.
-        if (url.starts_with("https://") || url.starts_with("http://"))
+        if (url.starts_with("https://") || url.starts_with("http://")) {
             WKWebsiteDataStoreGetNetworkProcessIdentifier(dataStore(false));
+            if (startup.entry) startup.networkProcess = startup.now();
+        }
     }
     auto window = std::make_unique<Window>(*this, privateMode, torMode);
     auto* result = window.get();
@@ -499,6 +512,18 @@ void Application::check()
     });
 }
 
+void Application::noteNavigation()
+{
+    if (startup.entry && !startup.navigation) startup.navigation = startup.now();
+}
+
+void Application::noteBlockerReady()
+{
+    if (!startup.entry || startup.released) return;
+    startup.released = startup.now();
+    if (!startup.directory.empty()) startup.record(startup.directory);
+}
+
 int Application::run(std::wstring_view argument)
 {
     WNDCLASSEXW type { sizeof(type) };
@@ -532,6 +557,9 @@ int Application::run(std::wstring_view argument)
     }
     if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
     if (startup.entry) startup.record(path.parent_path());
+    // The content blocker starts once the windows exist; their pages wait
+    // for its lists (holdNavigation, #599).
+    startBlockerService();
     restoring = false;
     schedule();
     updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(true) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
@@ -596,6 +624,7 @@ static int launch()
     // and a WebKit call before opening the profile, taking the instance
     // mutex or forwarding a launch to an older, still-running browser.
     if (argument == L"--check-runtime") return checkRuntime() ? 0 : 1;
+    if (argument == L"--prepare-blocker") return prepareBlocker() ? 0 : 1;
     std::unique_ptr<void, decltype(&CloseHandle)> lock(
         CreateMutexW(nullptr, FALSE, browserMutex), CloseHandle);
     if (!lock) return 1;

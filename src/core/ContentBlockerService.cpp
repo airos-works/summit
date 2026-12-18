@@ -139,9 +139,11 @@ void ContentBlockerService::Start(const std::filesystem::path& directory, Level 
     fDirectory = directory;
     fLevel = level;
     std::error_code code;
+    fNewProfile = !std::filesystem::exists(fDirectory / "settings.json", code);
     std::filesystem::create_directories(fDirectory / "Lists", code);
     std::filesystem::create_directories(fDirectory / "Store", code);
     LoadSettings();
+    fListsReady = false;
     lock.unlock();
     fThread = std::thread([this] { Run(); });
 }
@@ -152,6 +154,7 @@ void ContentBlockerService::Stop()
         std::lock_guard lock(fMutex);
         if (!fStarted) return;
         fStopping = true;
+        fListsReady = true;
     }
     fWake.notify_all();
     if (fThread.joinable()) fThread.join();
@@ -792,6 +795,26 @@ std::string ContentBlockerService::StatusJSON() const
         { "sitesOff", sites } }).dump();
 }
 
+// settings.json's "groups" (or a prepared copy's, #599) into the compiled lists.
+template<typename Groups> static void ReadGroups(const json& groups, Groups& into)
+{
+    if (!groups.is_object()) return;
+    for (const auto& [prefix, saved] : groups.items()) {
+        if (!saved.is_object()) continue;
+        typename Groups::mapped_type compiled;
+        compiled.key = saved.value("key", std::string());
+        if (const auto identifiers = saved.find("identifiers"); identifiers != saved.end() && identifiers->is_array())
+            for (const auto& identifier : *identifiers)
+                if (identifier.is_string() && identifier.get<std::string>().rfind(prefix + "-", 0) == 0)
+                    compiled.identifiers.push_back(identifier);
+        compiled.networkRules = saved.value("networkRules", size_t(0));
+        compiled.hidingRules = saved.value("hidingRules", size_t(0));
+        compiled.scriptlets = saved.value("scriptlets", size_t(0));
+        compiled.bytes = saved.value("bytes", int64_t(0));
+        into[prefix] = std::move(compiled);
+    }
+}
+
 void ContentBlockerService::LoadSettings()
 {
     std::ifstream in(fDirectory / "settings.json");
@@ -803,22 +826,8 @@ void ContentBlockerService::LoadSettings()
     fRegionalAnswered = settings.value("regionalAnswered", false);
     fConvertSeconds = settings.value("convertSeconds", 0.0);
     fCompileSeconds = settings.value("compileSeconds", 0.0);
-    if (const auto groups = settings.find("groups"); groups != settings.end() && groups->is_object()) {
-        for (const auto& [prefix, saved] : groups->items()) {
-            if (!saved.is_object()) continue;
-            Compiled compiled;
-            compiled.key = saved.value("key", std::string());
-            if (const auto identifiers = saved.find("identifiers"); identifiers != saved.end() && identifiers->is_array())
-                for (const auto& identifier : *identifiers)
-                    if (identifier.is_string() && identifier.get<std::string>().rfind(prefix + "-", 0) == 0)
-                        compiled.identifiers.push_back(identifier);
-            compiled.networkRules = saved.value("networkRules", size_t(0));
-            compiled.hidingRules = saved.value("hidingRules", size_t(0));
-            compiled.scriptlets = saved.value("scriptlets", size_t(0));
-            compiled.bytes = saved.value("bytes", int64_t(0));
-            fCompiled[prefix] = std::move(compiled);
-        }
-    }
+    if (const auto groups = settings.find("groups"); groups != settings.end())
+        ReadGroups(*groups, fCompiled);
     if (const auto choices = settings.find("choices"); choices != settings.end() && choices->is_object())
         for (const auto& [name, enabled] : choices->items())
             if (enabled.is_boolean() && contentblocker::FindList(name)) fChoices[name] = enabled;
@@ -1451,20 +1460,80 @@ bool ContentBlockerService::UseCompiled(std::unique_lock<std::mutex>& lock)
     return complete && fActive;
 }
 
+bool ContentBlockerService::UsePrepared(std::unique_lock<std::mutex>& lock)
+{
+    const auto prepared = fPlatform->PreparedLists();
+    if (prepared.empty()) return false;
+    lock.unlock();
+    const auto start = std::chrono::steady_clock::now();
+    std::string text;
+    json saved = ReadFile(prepared / "settings.json", text) ? json::parse(text, nullptr, false) : json();
+    const auto groups = saved.is_object() ? saved.find("groups") : saved.end();
+    bool copied = groups != saved.end() && groups->is_object() && !groups->empty();
+    size_t files = 0;
+    std::error_code code;
+    for (auto entry = std::filesystem::directory_iterator(prepared / "Store", code); copied && !code && entry != std::filesystem::directory_iterator();
+         entry.increment(code)) {
+        if (entry->path().filename().string().rfind("ContentRuleList-", 0) != 0) continue;
+        std::error_code copy;
+        copied = std::filesystem::copy_file(entry->path(), fDirectory / "Store" / entry->path().filename(),
+            std::filesystem::copy_options::overwrite_existing, copy);
+        files += copied;
+    }
+    lock.lock();
+    if (!copied || !files || fStopping || !fCompiled.empty()) return false;
+    // Only the compiled groups (keys and identifiers): the rest of a new
+    // profile's settings are its own. The lists are checked against this
+    // profile's as usual after the start (kStartRebuildDelay).
+    ReadGroups(*groups, fCompiled);
+    SaveSettings();
+    std::fprintf(stderr, "Summit: content blocker: %zu prepared lists copied for a new profile in %.0f ms\n", files,
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    return !fCompiled.empty();
+}
+
+static void RemoveCutShortCompiles(const std::filesystem::path& store)
+{
+    // The engine compiles into a temporary file beside the lists
+    // (ContentRuleList and a random part) and renames it when done; a quit
+    // during a compile leaves it (#599). The lists are "ContentRuleList-...".
+    std::error_code code;
+    for (auto entry = std::filesystem::directory_iterator(store, code); !code && entry != std::filesystem::directory_iterator(); entry.increment(code)) {
+        const auto name = entry->path().filename().string();
+        if (name.rfind("ContentRuleList", 0) == 0 && name.rfind("ContentRuleList-", 0) != 0) {
+            std::error_code removal;
+            std::filesystem::remove(entry->path(), removal);
+        }
+    }
+}
+
 void ContentBlockerService::Run()
 {
     std::unique_lock lock(fMutex);
     bool restorePending = true;
     int64_t rebuildAt = Now();
     bool rebuild = true;
+    // Old leftovers outside the store go later, off the start's way.
+    bool leftoversRemoved = false;
+    const int64_t leftoversAt = Now() + 2 * kStartRebuildDelay;
     int64_t next = Now() + kFirstCheckDelay;
+    // Nothing compiles yet: this service's own compiles go to this store.
+    RemoveCutShortCompiles(fDirectory / "Store");
     while (!fStopping) {
+        // A new profile starts with the lists compiled ahead (#599).
+        if (fNewProfile && ListsWanted()) {
+            fNewProfile = false;
+            UsePrepared(lock);
+            if (fStopping) break;
+        }
         // Load the saved lists into this engine on first use, including
         // when the browser started with blocking off (then when it is
         // turned on or a private or Tor session opens, #559).
         if (restorePending && ListsWanted()) {
             restorePending = false;
             if (UseCompiled(lock)) {
+                // Pages held for the lists (ListsReady) may load now.
+                fListsReady = true;
                 // Get protection and the shield index in place first.
                 // Check the very same inputs before releasing them.
                 ListTexts texts;
@@ -1496,13 +1565,25 @@ void ContentBlockerService::Run()
                 }
                 Rebuild(lock);
             }
+            // Compiled or not (a list that failed leaves the others in use).
+            fListsReady = true;
+            if (fStopping) break;
+        }
+        if (!ListsWanted()) fListsReady = true;
+        if (fListsReady && !leftoversRemoved && Now() >= leftoversAt) {
+            leftoversRemoved = true;
+            lock.unlock();
+            fPlatform->RemoveLeftovers();
+            lock.lock();
             if (fStopping) break;
         }
         if (fTrackerHostsPending && fPageLoadStarted.load() && !fListsChanged && ListsWanted()) {
             SendDeferredTrackerHosts(lock);
             if (fStopping) break;
         }
-        const int64_t wakeAt = rebuild ? std::min(next, rebuildAt) : next;
+        int64_t wakeAt = rebuild ? std::min(next, rebuildAt) : next;
+        // Not only on a later check: that can be hours away.
+        if (fListsReady && !leftoversRemoved) wakeAt = std::min(wakeAt, leftoversAt);
         // While hosts wait, PageLoadStarted() wakes this; in case it came
         // just before the wait, look again after 10 s. (Every second until
         // #621: a window left on a blank page woke this thread for good.)

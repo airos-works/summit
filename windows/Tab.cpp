@@ -13,8 +13,6 @@
 #include <WebKit/WKURLResponse.h>
 #include <curl/curl.h>
 
-extern "C" __declspec(dllimport) void WKSummitUsePolicy(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
-
 namespace summit::win {
 static Tab& from(const void* info)
 {
@@ -68,10 +66,11 @@ void Tab::create(WKPageConfigurationRef popup)
     WKPageNavigationClientV3 nav {};
     nav.base = { 3, this };
     nav.decidePolicyForNavigationAction = [](WKPageRef sender, WKNavigationActionRef action,
-        WKFramePolicyListenerRef listener, WKTypeRef, const void*) {
+        WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
         if (WKNavigationActionShouldPerformDownload(action))
             WKFramePolicyListenerDownload(listener);
-        else WKSummitUsePolicy(sender, action, listener);
+        else if (!from(info).window.app.holdNavigation(sender, action, listener))
+            WKSummitUsePolicy(sender, action, listener);
     };
     nav.decidePolicyForNavigationResponse = [](WKPageRef, WKNavigationResponseRef response,
         WKFramePolicyListenerRef listener, WKTypeRef, const void*) {

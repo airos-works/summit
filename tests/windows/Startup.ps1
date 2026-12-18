@@ -142,12 +142,27 @@ for ($i = 1; $i -le $Samples; ++$i) {
         }
         $file = Join-Path $directory ("Startup-" + $window.Id + ".txt")
         if (Test-Path $file) {
-            $last = $window.StartTime.ToFileTimeUtc()
+            $created = $window.StartTime.ToFileTimeUtc()
+            $last = $created
             $stage = 0
-            foreach ($mark in (Get-Content $file).Trim().Split(' ')) {
+            $lines = @(Get-Content $file)
+            foreach ($mark in $lines[0].Trim().Split(' ')) {
                 $name = @('LoaderCrtMs', 'ProfileMs', 'ContextGraphicsMs', 'ServicesMs', 'WindowMs')[$stage++]
                 $row[$name] = [Math]::Round(([long]$mark - $last) / 10000, 1)
                 $last = [long]$mark
+            }
+            # Since the process started (#599): the restored page's web and
+            # network processes, then the first navigation's policy and when
+            # it went ahead with the content blocker's lists.
+            if ($lines.Count -gt 1) {
+                $marks = @($lines[1].Trim().Split(' ') | ForEach-Object { [long]$_ })
+                $names = @('WebProcessStartedMs', 'NetworkProcessStartedMs', 'FirstNavigationMs', 'NavigationGoesAheadMs')
+                for ($k = 0; $k -lt [Math]::Min($marks.Count, $names.Count); ++$k) {
+                    if ($marks[$k]) { $row[$names[$k]] = [Math]::Round(($marks[$k] - $created) / 10000, 1) }
+                }
+                if ($marks.Count -ge 4 -and $marks[2] -and $marks[3]) {
+                    $row.NavigationHeldMs = [Math]::Round(($marks[3] - $marks[2]) / 10000, 1)
+                }
             }
             Remove-Item -LiteralPath $file
         }

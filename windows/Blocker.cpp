@@ -4,6 +4,10 @@
 #include "WindowsTrust.h"
 #include "core/ContentBlockerService.h"
 #include "core/NetworkSettings.h"
+#include <WebKit/WKContext.h>
+#include <WebKit/WKContextConfigurationRef.h>
+#include <chrono>
+#include <cstdio>
 #include <curl/curl.h>
 #include <fstream>
 
@@ -62,6 +66,52 @@ public:
         std::string content(static_cast<size_t>(size), '\0');
         if (!input.seekg(0).read(content.data(), size)) return {};
         return content;
+    }
+    // Setup's copy of the default lists for this version (#599).
+    fs::path PreparedLists() const override
+    {
+        std::error_code code;
+        return fs::exists(resources / L"Prepared" / L"settings.json", code) ? resources / L"Prepared" : fs::path();
+    }
+    void RemoveLeftovers() override
+    {
+        // Until #599 the engine compiled each list into %TEMP% (eight
+        // random letters and digits and ".tmp") and renamed the file when
+        // done; a quit during a compile left it there, often tens of
+        // megabytes. Its header is written last, so it is still the 64
+        // placeholder bytes 0xFF.
+        wchar_t temporary[MAX_PATH + 1];
+        DWORD length = GetTempPathW(std::size(temporary), temporary);
+        if (!length || length >= std::size(temporary)) return;
+        const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(1);
+        // Reading a header can make Defender scan the file: some each start.
+        size_t removed = 0, checked = 0;
+        uintmax_t bytes = 0;
+        std::error_code code;
+        for (auto entry = fs::directory_iterator(fs::path(std::wstring(temporary, length)), code);
+             !code && entry != fs::directory_iterator() && checked < 100; entry.increment(code)) {
+            const auto name = entry->path().filename().wstring();
+            if (name.size() != 12 || !name.ends_with(L".tmp")
+                || !std::all_of(name.begin(), name.begin() + 8, [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'z'); }))
+                continue;
+            std::error_code error;
+            const auto size = entry->file_size(error);
+            if (error || size < 4096 || !entry->is_regular_file(error) || entry->last_write_time(error) > cutoff || error)
+                continue;
+            ++checked;
+            unsigned char header[64] {};
+            {
+                std::ifstream input(entry->path(), std::ios::binary);
+                if (!input.read(reinterpret_cast<char*>(header), sizeof(header))) continue;
+            }
+            if (std::any_of(std::begin(header), std::end(header), [](unsigned char byte) { return byte != 0xFF; })) continue;
+            if (fs::remove(entry->path(), error)) {
+                ++removed;
+                bytes += size;
+            }
+        }
+        if (removed)
+            std::fprintf(stderr, "Summit: content blocker: removed %zu unfinished compiles (%ju bytes) from %%TEMP%%\n", removed, bytes);
     }
     std::vector<std::string> Languages() override
     {
@@ -159,7 +209,97 @@ void Application::startBlocker()
     setBlocker();
     for (auto& site : profile.contentBlockingOff)
         webkit_summit_content_blocker_set_site_policy("content-blocker", site.c_str(), 0);
+}
+
+void Application::startBlockerService()
+{
+    // After the first window exists (#599): looking the lists up needs this
+    // thread's message loop anyway, and a first compile (a new profile
+    // without Setup's lists) stays out of the window's way. Pages wait for
+    // the lists (holdNavigation).
+    auto& service = ContentBlockerService::Shared();
     service.Start(path.parent_path() / "ContentBlocker", service.CurrentLevel());
+    blockerStarted = true;
+}
+
+bool Application::holdNavigation(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener)
+{
+    noteNavigation();
+    if (blockerStarted && ContentBlockerService::Shared().ListsReady()) {
+        // The ones before it first, in order.
+        releaseNavigations();
+        return false;
+    }
+    // Retained until the lists are in use; then the navigation goes ahead
+    // with them (#599), as it would have. A list that never compiles
+    // (kEngineTimeout is minutes) does not keep the pages blank: after a
+    // minute they load without it.
+    held.push_back({ page, action, listener });
+    WKRetain(page);
+    WKRetain(action);
+    WKRetain(listener);
+    if (!heldTimer) {
+        static Application* holding;
+        static ULONGLONG since;
+        holding = this;
+        since = GetTickCount64();
+        heldTimer = SetTimer(nullptr, 0, 15, [](HWND, UINT, UINT_PTR, DWORD) {
+            const bool late = GetTickCount64() - since > 60000;
+            if (late) std::fprintf(stderr, "Summit: content blocker: lists not ready after 60 s; pages load without them\n");
+            if (late || (holding->blockerStarted && ContentBlockerService::Shared().ListsReady())) holding->releaseNavigations();
+        });
+    }
+    return true;
+}
+
+void Application::releaseNavigations()
+{
+    if (heldTimer) KillTimer(nullptr, heldTimer);
+    heldTimer = 0;
+    noteBlockerReady();
+    auto navigations = std::exchange(held, { });
+    for (auto& navigation : navigations) {
+        WKSummitUsePolicy(navigation.page, navigation.action, navigation.listener);
+        WKRelease(navigation.listener);
+        WKRelease(navigation.action);
+        WKRelease(navigation.page);
+    }
+}
+
+// Setup compiles this version's default lists once (Summit.exe
+// --prepare-blocker, #599). A new profile starts with copies of them; without
+// them its first start compiles them itself while its pages wait.
+bool prepareBlocker()
+{
+    wchar_t path[32768];
+    DWORD length = GetModuleFileNameW(nullptr, path, std::size(path));
+    if (!length || length >= std::size(path)) return false;
+    const auto directory = fs::path(std::wstring(path, length)).parent_path() / L"content-blocker" / L"Prepared";
+    std::error_code code;
+    fs::remove_all(directory, code);
+    fs::create_directories(directory, code);
+    if (code) return false;
+    // Initializes the engine; starts no process.
+    auto context = adopt(WKContextCreateWithConfiguration(adopt(WKContextConfigurationCreate()).get()));
+    auto& service = ContentBlockerService::Shared();
+    service.SetPlatform(std::make_unique<WindowsBlocker>());
+    service.Start(directory, contentblocker::Level::Standard);
+    // Setup waits: not for long on a slow machine (the first start can
+    // compile them instead), and not ahead of what the computer is doing.
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    static ULONGLONG deadline;
+    deadline = GetTickCount64() + 3 * 60 * 1000;
+    auto timer = SetTimer(nullptr, 0, 100, [](HWND, UINT, UINT_PTR, DWORD) {
+        if (ContentBlockerService::Shared().ListsReady() || GetTickCount64() > deadline) PostQuitMessage(0);
+    });
+    WKViewRunMessageLoop([](MSG*) { return false; });
+    KillTimer(nullptr, timer);
+    const auto status = service.CurrentStatus();
+    const bool ready = service.ListsReady() && status.active && status.error.empty();
+    service.Stop();
+    context.reset();
+    if (!ready) fs::remove_all(directory, code);
+    return ready;
 }
 
 } // namespace summit::win

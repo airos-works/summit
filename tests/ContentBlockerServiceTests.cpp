@@ -12,6 +12,10 @@
 //     then enables Aggressive.
 //   summit_content_blocker_service_tests RESOURCES STATE race
 //     change settings during a list read and a download.
+//   summit_content_blocker_service_tests RESOURCES STATE prepared
+//     a new profile beside STATE starts with copies of STATE's compiled lists
+//     (Windows Setup's, #599): nothing compiled, its pages wait until they are
+//     in use (ListsReady), and a compile cut short in its store is removed.
 // RESOURCES is resources/content-blocker; STATE a directory the test owns.
 
 #include "core/ContentBlockerService.h"
@@ -47,8 +51,8 @@ struct Record {
     std::vector<std::string> fetched;
     std::map<std::string, size_t> reads;
     std::vector<std::string> hosts;
-    size_t publications = 0;
-    bool holdCompile = false;
+    size_t publications = 0, leftoverChecks = 0;
+    bool holdCompile = false, holdLookUp = false;
     bool defer = false, stallRead = false, reading = false, downloading = false, timedOut = false;
 };
 
@@ -76,7 +80,7 @@ public:
             }
             std::error_code code;
             const auto size = fs::file_size(sourcePath, code);
-            std::ofstream(fs::path(store) / identifier) << size;
+            std::ofstream(fs::path(store) / ("ContentRuleList-" + identifier)) << size;
             ContentBlockerService::Shared().EngineAnswered(request, code ? "no source" : "", code ? 0 : int64_t(size), 0.01);
         }).detach();
     }
@@ -86,9 +90,15 @@ public:
         {
             std::lock_guard lock(fRecord.lock);
             fRecord.lookedUp.push_back(identifier);
+            fRecord.changed.notify_all();
         }
-        std::thread([=] {
-            const bool found = fs::exists(fs::path(store) / identifier);
+        std::thread([=, &record = fRecord] {
+            {
+                std::unique_lock lock(record.lock);
+                if (!record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return !record.holdLookUp; }))
+                    record.timedOut = true;
+            }
+            const bool found = fs::exists(fs::path(store) / ("ContentRuleList-" + identifier));
             ContentBlockerService::Shared().EngineAnswered(request, found ? "" : "not found", 0, 0);
         }).detach();
     }
@@ -96,7 +106,7 @@ public:
     void Remove(const std::string& store, const std::string& identifier) override
     {
         std::error_code code;
-        fs::remove(fs::path(store) / identifier, code);
+        fs::remove(fs::path(store) / ("ContentRuleList-" + identifier), code);
         std::lock_guard lock(fRecord.lock);
         fRecord.removed.push_back(identifier);
     }
@@ -142,6 +152,13 @@ public:
     }
 
     std::vector<std::string> Languages() override { return { "en" }; }
+    fs::path PreparedLists() const override { return fPrepared; }
+    void RemoveLeftovers() override
+    {
+        std::lock_guard lock(fRecord.lock);
+        ++fRecord.leftoverChecks;
+    }
+    fs::path fPrepared;
 
     Download Fetch(const std::string& url, const std::string&, const std::string&, bool, const std::atomic<bool>&, std::string& error) override
     {
@@ -275,12 +292,67 @@ void CheckRace(Record& record, const fs::path& state)
     Expect(service.MyFilters() == "||mine.example^\n@@||except.example^$document\n", "both edits preserved");
     service.Stop();
 }
+// A new profile with the lists compiled ahead (Windows Setup, #599).
+void CheckPrepared(Record& record, FakePlatform& platform, const fs::path& state)
+{
+    auto& service = ContentBlockerService::Shared();
+    const auto profile = fs::path(state.string() + "-prepared");
+    std::error_code code;
+    fs::remove_all(profile, code);
+    fs::create_directories(profile / "Store");
+    // A compile a quit cut short: the engine's temporary file in the store.
+    const auto cutShort = profile / "Store" / "ContentRuleListab12cd34.tmp";
+    std::ofstream(cutShort) << std::string(64, '\xff');
+    platform.fPrepared = state;
+    Expect(service.ListsReady(), "prepared: ready before the start (nothing to wait for)");
+    record.holdLookUp = true;
+    const auto started = std::chrono::steady_clock::now();
+    service.Start(profile, contentblocker::Level::Standard);
+    Expect(!service.ListsReady(), "prepared: pages wait from the start");
+    {
+        std::unique_lock lock(record.lock);
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return !record.lookedUp.empty(); }), "prepared: looked up");
+        Expect(!service.ListsReady(), "prepared: pages wait while the lists are looked up");
+        record.holdLookUp = false;
+        record.changed.notify_all();
+    }
+    const auto until = started + std::chrono::seconds(30);
+    while (!service.ListsReady() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    Expect(service.ListsReady(), "prepared: lists ready");
+    std::vector<std::string> lists;
+    {
+        std::lock_guard lock(record.lock);
+        Expect(!record.active.empty() && Complete(record.active.back()), "prepared: every group in use when ready");
+        if (!record.active.empty()) lists = record.active.back();
+        Expect(record.compiled.empty(), "prepared: nothing compiled");
+        for (const auto& list : lists)
+            Expect(std::find(record.lookedUp.begin(), record.lookedUp.end(), list) != record.lookedUp.end(), "prepared: " + list + " looked up");
+    }
+    std::printf("prepared: %zu lists in use after %.3f s\n", lists.size(), seconds);
+    Expect(!fs::exists(cutShort), "prepared: the cut-short compile removed");
+    for (const auto& list : lists)
+        Expect(fs::exists(profile / "Store" / ("ContentRuleList-" + list)), "prepared: " + list + " copied");
+    std::string settings;
+    {
+        std::ifstream in(profile / "settings.json");
+        std::stringstream text;
+        text << in.rdbuf();
+        settings = text.str();
+    }
+    Expect(settings.find("\"groups\"") != std::string::npos && settings.find("\"summit-embeds\": true") == std::string::npos
+            && settings.find("\"summit-embeds\":true") == std::string::npos,
+        "prepared: the groups saved, not the prepared profile's choices");
+    Expect(!record.timedOut, "prepared: no wait timed out");
+    service.Stop();
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 4) {
-        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off|race\n";
+        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off|race|prepared\n";
         return 2;
     }
     const fs::path resources = argv[1], state = argv[2];
@@ -296,7 +368,13 @@ int main(int argc, char** argv)
 
     Record record;
     auto& service = ContentBlockerService::Shared();
-    service.SetPlatform(std::make_unique<FakePlatform>(resources, record));
+    auto platform = std::make_unique<FakePlatform>(resources, record);
+    auto& fake = *platform;
+    service.SetPlatform(std::move(platform));
+    if (phase == "prepared") {
+        CheckPrepared(record, fake, state);
+        return failures ? 1 : 0;
+    }
     if (phase == "race") {
         auto copy = fs::path(state.string() + "-race");
         fs::remove_all(copy);
