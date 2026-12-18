@@ -41991,6 +41991,84 @@ index 76758c580cda6589d402439ee1b453173641b6c6..9ab8c14c8d7f35936f30de8f8fe63737
      RefPtr<Node> m_mousedOverNode;
      RefPtr<Node> m_inspectedNode;
      std::unique_ptr<InspectorOverlay::Highlight::Config> m_inspectModeHighlightConfig;
+diff --git a/Source/WebCore/inspector/agents/InspectorMediaEventTracker.cpp b/Source/WebCore/inspector/agents/InspectorMediaEventTracker.cpp
+index 3cb5ab5dea35ac7590595da920f95e22edde363b..bfd6869c430cfd1ee552b01ca28c31a301b26211 100644
+--- a/Source/WebCore/inspector/agents/InspectorMediaEventTracker.cpp
++++ b/Source/WebCore/inspector/agents/InspectorMediaEventTracker.cpp
+@@ -128,12 +128,29 @@ void InspectorMediaEventTracker::addEventListenersToNode(Node& node)
+         node->addEventListener(eventName, eventFiredCallback.copyRef());
+     });
+ 
++#if USE(SUMMIT)
++    // The metrics follow playing videos only: run the timer while one may
++    // play, not for every media element a page has (#690). A paused one
++    // cost its process 30 wake-ups a second while the inspector (Developer
++    // Tools, MCP) was attached.
++    if (RefPtr video = dynamicDowncast<HTMLVideoElement>(node); video && !video->paused())
++        startMediaMetricsTimer();
++#else
+     if (is<HTMLMediaElement>(node)) {
+         if (!m_mediaMetricsTimer.isActive())
+             m_mediaMetricsTimer.start(0_s, 1_s / 15.);
+     }
++#endif
+ }
+ 
++#if USE(SUMMIT)
++void InspectorMediaEventTracker::startMediaMetricsTimer()
++{
++    if (!m_mediaMetricsTimer.isActive())
++        m_mediaMetricsTimer.start(0_s, 1_s / 15.);
++}
++#endif
++
+ void InspectorMediaEventTracker::reset(RemoveEventListeners removeEventListeners)
+ {
+     RefPtr eventFiredCallback = std::exchange(m_eventFiredCallback, nullptr);
+@@ -167,6 +184,11 @@ void InspectorMediaEventTracker::handleEvent(Event& event)
+     if (!node || m_dispatchedEvents.contains(&event))
+         return;
+ 
++#if USE(SUMMIT)
++    if (is<HTMLVideoElement>(*node) && (event.type() == eventNames().playEvent || event.type() == eventNames().playingEvent))
++        startMediaMetricsTimer();
++#endif
++
+     auto nodeId = m_client->pushNodePathForMediaEvent(*node);
+     if (!nodeId)
+         return;
+@@ -197,6 +219,17 @@ void InspectorMediaEventTracker::mediaMetricsTimerFired()
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    // Started again by a play or playing event.
++    bool mayPlay = false;
++    for (auto& mediaElement : mediaElements)
++        mayPlay |= is<HTMLVideoElement>(mediaElement.get()) && !mediaElement->paused();
++    if (!mayPlay) {
++        m_mediaMetricsTimer.stop();
++        return;
++    }
++#endif
++
+     for (auto& mediaElement : borrow(mediaElements).get()) {
+         if (!is<HTMLVideoElement>(mediaElement) || !mediaElement->isPlaying())
+             continue;
+diff --git a/Source/WebCore/inspector/agents/InspectorMediaEventTracker.h b/Source/WebCore/inspector/agents/InspectorMediaEventTracker.h
+index e62f5db7ff07d919e0396fb36518b4d5d3cd4d36..cbe6c584d19c3f629893885e9d1d3603f3a4e6b4 100644
+--- a/Source/WebCore/inspector/agents/InspectorMediaEventTracker.h
++++ b/Source/WebCore/inspector/agents/InspectorMediaEventTracker.h
+@@ -75,6 +75,9 @@ private:
+     friend class EventFiredCallback;
+     void handleEvent(Event&);
+     void mediaMetricsTimerFired();
++#if USE(SUMMIT)
++    void startMediaMetricsTimer();
++#endif
+ 
+     const CheckedRef<Client> m_client;
+     RefPtr<EventListener> m_eventFiredCallback;
 diff --git a/Source/WebCore/inspector/agents/InspectorPageAgent.cpp b/Source/WebCore/inspector/agents/InspectorPageAgent.cpp
 index b2119f7a846881ade3407b19a24a1dce49ed0a77..84eb5d789668cbd14ba0366c447c21257e47026a 100644
 --- a/Source/WebCore/inspector/agents/InspectorPageAgent.cpp
