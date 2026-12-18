@@ -47,9 +47,9 @@ page is allowed every file, as Safari's universal read for such processes
 (`maybeInitializeSandboxExtensionHandle` now tells the network process "/";
 before, it passed a path where a URL was expected and nothing was allowed), and
 a grant for a process that is still starting is kept until it connects.
-On air/OS a compromised web process can still read files that every account
-may read (it runs as an unprivileged account, below, with no sandbox yet); on
-Linux this closes the way round bubblewrap.
+On air/OS a compromised web process runs as an unprivileged account (below)
+and, with `restrict_team()` (below), can no longer read the user's files
+itself; on Linux this closes the way round bubblewrap.
 
 ## Haiku IPC from web processes (#476)
 
@@ -145,14 +145,15 @@ and Summit built without `SUMMIT_WEB_USER` keep the browser's user.
   downloads, the content blocker's rules (given as shared memory), spelling,
   extensions' files and printing.
 
-What it does not do: air/OS's devfs does not check device nodes' modes, and
-ports have no access control, so a compromised web process can still open
-devices and message every server and application. The account keeps a web
-process out of the profile and the key store as far as file permissions go;
-the kernel restriction call (#523, which has to cover devfs) and brokered
-device access (#524) close the rest. A web process can still read the rest of
-the home folder that every account may read. Capture still runs in the web
-process (#525).
+What it does not do on its own: ports have no access control, so without
+`restrict_team()` a compromised web process could message every server and
+application. The account keeps a web process out of the profile and the key
+store as far as file permissions go. air/OS's devfs now checks device nodes'
+modes (airos-works/haiku#349): disks, memory, input, sound and other raw
+devices are root's. The kernel restriction call (#523, below) limits files,
+devices, servers and programs further, and brokered device access (#524)
+closes the rest. Capture still runs in the web process (#525), so
+media_server stays reachable.
 
 ## Compiled-script cache (#461)
 
@@ -173,7 +174,84 @@ for cookies) and names of the cache's own form, so a compromised web process
 can no longer plant bytecode for another site through the browser. Android's
 network process gets the cache directory too. On air/OS a web process runs
 as an account that cannot enter the profile (#522); the rest of the web
-process sandbox (#453) does not depend on the cache.
+process sandbox (#453) does not depend on the cache. With `restrict_team()`
+(below) it can no longer reach the files itself.
+
+## Team restrictions on air/OS (#523)
+
+air/OS has a system call with which a team gives things up for the rest of
+its life, in the spirit of OpenBSD's `pledge()` and `unveil()`:
+`restrict_team()` (airos-works/haiku#348, the OS tree's
+`docs/airos/TEAM-RESTRICTIONS.md`). Restrictions only narrow, only the team
+itself sets them, and teams it creates inherit them. Summit's web and network
+processes call it as they start (`TeamRestrictionsHaiku.cpp`, from
+`WebProcessMainHaiku.cpp` once the process is initialized and from
+`NetworkProcessMainCurl.cpp`), after their libraries are loaded and their
+server connections made, before the browser gives them any page. Stock Haiku
+and older air/OS have no such call (it is looked up with `dlsym()`): there
+the processes run as before.
+
+What each process keeps:
+
+| | web process | network process |
+| --- | --- | --- |
+| files, read | libraries, add-ons and packaged data of every installation location (certificates, ICU, catalogs, Vulkan and EGL manifests, the MIME database), the engine folder, the user's MIME types and language settings, fonts with Fontconfig's configuration and cache files (and the profile's `Fonts` folder), the user's Mesa shader cache | the same program files, `settings/network` (DNS, hosts), the system's documentation |
+| files, read and write | `/tmp`, shared memory (`/var/shared_memory`), the web account's own Mesa shader cache (#522), the GPU and video decoder devices (`/dev/graphics`, `/dev/dri`, `/dev/nvidia*`, the Cedar, Pi HEVC and VCHIQ decoders) | `/tmp`, shared memory, the profile folder, the downloads folder, the home folder's folders other than `config` and hidden ones, the other writable volumes |
+| servers | app_server, media_server and media_addon_server | mdns_server (WebRTC's `.local` names) |
+| sockets | only `socketpair()` | yes |
+
+Both also keep the browser (their parent). Neither may start programs
+(`load_image()`, `exec()`, `fork()`), debug or signal other teams, or clone
+the areas of teams that are not listed. The registrar is not listed: it keeps
+the clipboard and the MIME database and relays messages to every application
+(`BRoster::Broadcast()`). Neither is the launch daemon (it starts and stops
+services). So the web process connects to the media servers and loads
+Fontconfig before it restricts itself (the Media Kit asks the registrar for
+the servers on first use; Fontconfig writes the caches of new font folders),
+and the network process finds mdns_server then and keeps that messenger.
+Guessing a file's type by its extension is a registrar request: when it is
+refused, WebCore reads the extensions of the MIME types from the database's
+folders once (`MIMETypeRegistryHaiku.cpp`). A `file:` page's files are read by the
+network process, as on other platforms; WebCore's check that a `file:` page
+only shows files of its own volume needs to look at the page's file, so a web
+process that cannot leaves it out, as WebKit does under bubblewrap
+(`SecurityOrigin.cpp`). A local media file a web process may not open (a
+`file:` page's video) is read through the network process, as blob: and
+data: media are (`MediaPlayerPrivateHaiku.cpp`). A web process
+that runs under the summitweb account (#522) keeps writing its own Mesa
+shader cache, which only web processes load. The user's cache is only read:
+a web process could otherwise leave code there for other programs' drivers
+(llvmpipe keeps machine code in it), so without the account the shaders a
+page compiles are not kept.
+
+The network process learns its folders from `SUMMIT_NETWORK_PROCESS_FOLDERS`,
+which the engine sets in the browser for the profile and the downloads folder
+(only for the browser's own children: the first line is the browser's team).
+Save Link As and Save Page As already download into the downloads folder, or
+are written by the browser, and move the file where the user asked.
+
+`SUMMIT_TEAM_RESTRICTIONS=0` turns this off; `=log` prints each process's
+lists and has the kernel log each refusal to the system log (`team_restrictions:
+team N (WebProcess), thread N: refused read of PATH`); `=test` also checks, in
+each process after it restricted itself, that it cannot open a profile file
+(web), list the settings folder, write the registrar's port, `load_image()` or
+make a socket (web), and prints the result.
+
+Limits: ports have no owner-level access control on Haiku, so a listed server
+is reachable on all its ports (a compromised web process can still ask
+app_server for anything a client can, such as a screenshot, and media_server,
+which sound output needs, for a microphone until capture moves to the browser
+in #525); a server that
+restarts gets a new team and is out of reach until the process is started
+again (sound after a media_server restart, `.local` names after mdns_server's).
+The network process reads only what its list names: a file to upload or a
+`file:` page in the home folder itself, in `config`, or on a volume mounted
+after it started cannot be read until Summit is started again. `ioctl()` on
+devices the process opened, `/tmp` (other programs' temporary files) and the
+network process's read access to the saved wireless network keys in
+`settings/network` remain. Device nodes outside the lists stay closed to
+both processes; under the summitweb account the kernel also checks device
+nodes' modes (the OS tree's `docs/airos/DEVICE-PERMISSIONS.md`).
 
 ## Hardened mode (#456)
 

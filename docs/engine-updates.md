@@ -3,8 +3,10 @@
 Summit's engine is upstream WebKit at one pinned commit plus the port patch
 (`engine/sources.lock.json`, `engine/patches/0001-haiku-port.patch`). Fixes
 WebKit publishes reach Summit only when the pin moves or a fix is back-ported,
-and on air/OS web content has no sandbox behind it (#453), so a public WebKit
-bug stays exploitable in Summit until then. This page is the policy (#459).
+and on air/OS a web process is confined only by the kernel's team
+restrictions (`hardening.md`, #523): it still reaches app_server, the media
+servers and the files it lists, so a public WebKit bug stays exploitable in
+Summit until then. This page is the policy (#459).
 
 | Pin | Upstream date | Moved |
 |---|---|---|
