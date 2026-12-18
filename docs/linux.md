@@ -195,6 +195,14 @@ hardware where the machine can:
   Arm's Panfrost and V3D, Qualcomm's Freedreno) and NVIDIA's own driver
   (with GBM, 495 and later) work. Without a GPU, pages render on the CPU into
   shared memory.
+- **Painting with NVIDIA's driver**: pages are painted on the CPU and
+  composited on the GPU. On the Tesla P4, MotionMark scored higher with CPU
+  painting in 8 of 9 paired runs (medians 1729 against 1429), and scrolling
+  was the same. `WEBKIT_SKIA_ENABLE_CPU_RENDERING=0` paints on the GPU.
+  NVIDIA's 580 driver leaks a file descriptor each time one context waits
+  again on the same EGL fence. GPU painting waited on an image atlas once for
+  each tile drawn from it, so after 1024 descriptors the web process hung
+  (MotionMark Images, #687). The engine now waits once per context.
 - **Video**: GStreamer, with the system's hardware decoders: VA-API (`va`
   elements: Intel, AMD), NVDEC (`nvcodec`, with NVIDIA's driver), V4L2 (ARM
   boards' stateful and stateless decoders). Decoded frames reach the

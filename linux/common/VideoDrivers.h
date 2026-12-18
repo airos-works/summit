@@ -1,8 +1,15 @@
-// Summit for Linux: video settings for the GPU the interface draws with.
+// Summit for Linux: video and painting settings for the GPU the interface
+// draws with.
 //
 // Pages' video goes through GStreamer in the web process, which takes these
 // settings from the environment it inherits: they are set before the first
 // web process starts.
+//
+// With NVIDIA's own driver, pages are painted on the CPU: on a Tesla P4,
+// MotionMark scored higher painting on the CPU in 8 of 9 paired runs (medians
+// 1729 against 1429; Suits about 2.5 times, Multiply 1.3 times) and scrolling
+// was the same (#687). Compositing stays on the GPU. Mesa's drivers keep GPU
+// painting.
 #pragma once
 
 #include <wpe/wpe-platform.h>

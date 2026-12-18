@@ -88,7 +88,17 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
     const char* node = wpe_drm_device_get_render_node(device);
     if (!node)
         node = wpe_drm_device_get_primary_node(device);
-    if (KernelDriver(node) != "nouveau")
+    const std::string driver = KernelDriver(node);
+    if (driver == "nvidia") {
+        // NVIDIA's driver: pages are painted on the CPU (VideoDrivers.h).
+        // WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paints them on the GPU.
+        if (!g_getenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING")) {
+            g_setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", FALSE);
+            g_message("Summit: %s is driven by NVIDIA's driver: pages are painted on the CPU (WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paints them on the GPU)", node);
+        }
+        return;
+    }
+    if (driver != "nouveau")
         return;
 
     // Frames reach the engine in GL memory (glupload) instead of DMA-BUFs.
