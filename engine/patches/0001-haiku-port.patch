@@ -38046,7 +38046,7 @@ index 88a9772011d5b18c27ef2e962a3df63619af0ed1..f9fd3a5efe138f5b0de1a54b3473a9e7
  onpopstate
  onprogress
 diff --git a/Source/WebCore/html/HTMLCanvasElement.cpp b/Source/WebCore/html/HTMLCanvasElement.cpp
-index 22d57cc30e32f240f107ca80a3cdef935f8bc78f..8fe6384ae408e790cde4362e2c87680e01a012eb 100644
+index 22d57cc30e32f240f107ca80a3cdef935f8bc78f..ef78be60f1cff373d0032088c7bdd63ee242a63f 100644
 --- a/Source/WebCore/html/HTMLCanvasElement.cpp
 +++ b/Source/WebCore/html/HTMLCanvasElement.cpp
 @@ -104,6 +104,10 @@
@@ -38083,7 +38083,38 @@ index 22d57cc30e32f240f107ca80a3cdef935f8bc78f..8fe6384ae408e790cde4362e2c87680e
  CanvasRenderingContext2D* HTMLCanvasElement::getContext2d(const String& type, CanvasRenderingContext2DSettings&& settings)
  {
      ASSERT_UNUSED(HTMLCanvasElement::is2dType(type), type);
-@@ -989,7 +1009,7 @@ RefPtr<ImageData> HTMLCanvasElement::getImageData()
+@@ -842,6 +862,20 @@ void HTMLCanvasElement::paint(GraphicsContext& context, const LayoutRect& r)
+                 if (!skipTransparentBlackDraw)
+                     context.fillRect(snappedIntRect(r), Color::transparentBlack);
+             } else {
++#if USE(SUMMIT) && OS(ANDROID)
++                // Pages painted without layers (Android's isolated renderers,
++                // #477) draw a WebGL frame straight from the image the GPU
++                // process shared. Copying it into a canvas-sized buffer first
++                // cost a full copy and allocation each frame.
++                bool paintedSummit = false;
++                if (renderingContext->isWebGL() && !protect(document())->printing() && !m_isSnapshotting) {
++                    if (RefPtr image = renderingContext->surfaceBufferToNativeImage(CanvasRenderingContext::SurfaceBuffer::DisplayBuffer)) {
++                        context.drawNativeImage(*image, snappedIntRect(r), FloatRect { { }, image->size() }, { context.compositeOperation() });
++                        paintedSummit = true;
++                    }
++                }
++                if (!paintedSummit) {
++#endif
+                 RefPtr buffer = renderingContext->surfaceBufferToImageBuffer(CanvasRenderingContext::SurfaceBuffer::DisplayBuffer);
+                 if (buffer) {
+ #if ENABLE(PIXEL_FORMAT_RGBA16F)
+@@ -851,6 +885,9 @@ void HTMLCanvasElement::paint(GraphicsContext& context, const LayoutRect& r)
+ #endif
+                     context.drawImageBuffer(*buffer, snappedIntRect(r), options);
+                 }
++#if USE(SUMMIT) && OS(ANDROID)
++                }
++#endif
+             }
+         }
+     }
+@@ -989,7 +1026,7 @@ RefPtr<ImageData> HTMLCanvasElement::getImageData()
  
  RefPtr<VideoFrame> HTMLCanvasElement::toVideoFrame()
  {
@@ -60108,13 +60139,16 @@ index 67957174fa6d93679d94f7ea8cc7bc48eef853b0..0ecbee097545797eb226e5242295ba39
      // Keep the worker pool as last member to ensure it's destroyed first.
      const Ref<WorkerPool> m_paintingWorkerPool;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..02c5bf22caa69f350a99cd4dec2685862124fa99 100644
+index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..01c5a5cca12f4d9867e930916fcad1c993cd5981 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-@@ -32,6 +32,12 @@
+@@ -32,6 +32,15 @@
  #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
  #include "PixelBuffer.h"
  #include "PlatformDisplay.h"
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++#include "ShareableBitmap.h"
++#endif
 +#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
 +#include <android/hardware_buffer.h>
 +#endif
@@ -60124,7 +60158,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..02c5bf22caa69f350a99cd4dec268586
  
  #if USE(TEXTURE_MAPPER)
  #include "CoordinatedPlatformLayerBufferRGB.h"
-@@ -61,6 +67,9 @@ GraphicsContextGLCoordinated::~GraphicsContextGLCoordinated()
+@@ -61,6 +70,9 @@ GraphicsContextGLCoordinated::~GraphicsContextGLCoordinated()
      if (!makeContextCurrent())
          return;
  
@@ -60134,7 +60168,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..02c5bf22caa69f350a99cd4dec268586
      while (!m_obsoleteDrawingBuffers.isEmpty()) {
          auto buffer = m_obsoleteDrawingBuffers.takeLast();
          destroyDrawingBuffer(buffer);
-@@ -151,6 +160,9 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
+@@ -151,6 +163,9 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
  void GraphicsContextGLCoordinated::freeDrawingBuffers()
  {
      freeObsoleteDrawingBuffers();
@@ -60144,7 +60178,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..02c5bf22caa69f350a99cd4dec268586
  
      for (auto& buffer : m_drawingBuffers) {
          if (buffer.isInUse())
-@@ -217,6 +229,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -217,6 +232,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
  
      attachDrawingBufferTexture();
  
@@ -60159,7 +60193,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..02c5bf22caa69f350a99cd4dec268586
      auto& displayBuffer = this->displayBuffer();
      if (!displayBuffer)
          return;
-@@ -236,6 +256,84 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -236,6 +259,139 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
      m_layerContentsDisplayDelegate->setDisplayBuffer(WTF::move(buffer));
  }
  
@@ -60239,16 +60273,71 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..02c5bf22caa69f350a99cd4dec268586
 +        GL_Finish();
 +    return true;
 +}
++
++// The frame an isolated renderer paints (#477): read straight into the shared
++// bitmap it maps, then turn it upright and into BGRA in one pass, instead of
++// reading into a pixel buffer, flipping it and drawing it into a new bitmap
++// (two more passes over every pixel and an allocation: a third of this
++// thread's time on a 1024 x 1024 canvas). The bitmap is premultiplied N32,
++// BGRA in this build. GL_PACK_REVERSE_ROW_ORDER_ANGLE is ignored by the
++// Mali driver of the POCO C95 Pro, so the rows are swapped here.
++RefPtr<ShareableBitmap> GraphicsContextGLCoordinated::displayBufferToBitmapAndroid()
++{
++    auto size = getInternalFramebufferSize();
++    if (size.isEmpty() || !displayBuffer() || !makeContextCurrent())
++        return nullptr;
++    // The converting path handles straight alpha and RGB-only buffers.
++    if (!contextAttributes().alpha || !contextAttributes().premultipliedAlpha)
++        return nullptr;
++    RefPtr bitmap = ShareableBitmap::create({ size });
++    if (!bitmap)
++        return nullptr;
++    auto pixels = bitmap->mutableSpan();
++    const size_t rowBytes = static_cast<size_t>(size.width()) * 4;
++    const size_t height = size.height();
++    if (bitmap->bytesPerRow() != rowBytes || pixels.size() < rowBytes * height)
++        return nullptr;
++
++    ScopedScratchReadFramebufferBinding read(m_isForWebGL2, m_state.boundReadFBO, displayBuffer().texture());
++    ScopedBufferBinding scopedPixelPackBufferReset(GL_PIXEL_PACK_BUFFER, 0, m_isForWebGL2);
++    setPackParameters(1, 0, false);
++    updateErrors();
++    GL_ReadPixelsRobustANGLE(0, 0, size.width(), size.height(), GL_RGBA, GL_UNSIGNED_BYTE, pixels.size(), nullptr, nullptr, nullptr, pixels.data());
++    if (updateErrors())
++        return nullptr;
++
++    static_assert(SK_R32_SHIFT == 16, "the shared bitmap is BGRA");
++    // Rows come bottom first. Swap row y with row height - 1 - y, and R with B, word by word.
++    auto words = spanReinterpretCast<uint32_t>(pixels.first(rowBytes * height));
++    const size_t width = size.width();
++    auto toBGRA = [](uint32_t rgba) {
++        // Little endian: R is the low byte, B the third.
++        return (rgba & 0xff00ff00u) | ((rgba & 0xffu) << 16) | ((rgba >> 16) & 0xffu);
++    };
++    for (size_t top = 0, bottom = height - 1; top <= bottom && bottom < height; ++top, --bottom) {
++        auto topRow = words.subspan(top * width, width);
++        auto bottomRow = words.subspan(bottom * width, width);
++        for (size_t x = 0; x < width; ++x) {
++            uint32_t upper = topRow[x];
++            topRow[x] = toBGRA(bottomRow[x]);
++            if (top != bottom)
++                bottomRow[x] = toBGRA(upper);
++        }
++        if (!bottom)
++            break;
++    }
++    return bitmap;
++}
 +#endif
 +
  RefPtr<PixelBuffer> GraphicsContextGLCoordinated::readCompositedResults()
  {
      auto& displayBuffer = this->displayBuffer();
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
-index 3e5df642e31d76e2440cdda84a7b04dafabf1674..c166d473403a936bdb319762022fa95bd31b8cd7 100644
+index 3e5df642e31d76e2440cdda84a7b04dafabf1674..918ae7fa494c16301bf0b161368dd0c3dc6ad3e8 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
-@@ -28,6 +28,11 @@
+@@ -28,10 +28,18 @@
  #if ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS)
  #include <WebCore/GraphicsContextGLEGL.h>
  #include <wtf/ThreadSafeRefCounted.h>
@@ -60260,18 +60349,26 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..c166d473403a936bdb319762022fa95b
  
  namespace WebCore {
  
-@@ -39,6 +44,10 @@ public:
+ class CoordinatedWebGLTextureWrapper;
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++class ShareableBitmap;
++#endif
+ 
+ class GraphicsContextGLCoordinated : public GraphicsContextGLEGL {
+ public:
+@@ -39,6 +47,11 @@ public:
      virtual ~GraphicsContextGLCoordinated();
  
      void prepareForDisplay() override;
 +#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
 +    static constexpr uint8_t androidBufferCount = 3;
 +    WEBCORE_EXPORT bool copyDisplayBufferAndroid(uint8_t, std::optional<RefPtr<AHardwareBuffer>>&, UnixFileDescriptor&);
++    WEBCORE_EXPORT RefPtr<ShareableBitmap> displayBufferToBitmapAndroid();
 +#endif
  
  protected:
      explicit GraphicsContextGLCoordinated(GraphicsContextGLAttributes&&);
-@@ -84,6 +93,14 @@ private:
+@@ -84,6 +97,14 @@ private:
      std::array<DrawingBuffer, maxReusedDrawingBuffers> m_drawingBuffers;
      size_t m_currentDrawingBufferIndex { 0 };
      Vector<DrawingBuffer> m_obsoleteDrawingBuffers;
@@ -60286,7 +60383,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..c166d473403a936bdb319762022fa95b
  };
  
  class CoordinatedWebGLTextureWrapper final : public ThreadSafeRefCounted<CoordinatedWebGLTextureWrapper> {
-@@ -96,6 +113,17 @@ public:
+@@ -96,6 +117,17 @@ public:
      ~CoordinatedWebGLTextureWrapper() = default;
  
      GCGLuint id() const { return m_textureID; }
@@ -60304,7 +60401,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..c166d473403a936bdb319762022fa95b
  
  private:
      explicit CoordinatedWebGLTextureWrapper(GCGLuint textureID)
-@@ -104,6 +132,11 @@ private:
+@@ -104,6 +136,11 @@ private:
      }
  
      GCGLuint m_textureID { 0 };
@@ -138620,7 +138717,7 @@ index 09e7190452d33246291407be2cd5749fd829beb7..7c25efa4c329d4755f8f7c1326db3764
              if (clampedScrollOffset != scrollOffset)
                  scrollToOffset(clampedScrollOffset);
 diff --git a/Source/WebCore/rendering/RenderObject.cpp b/Source/WebCore/rendering/RenderObject.cpp
-index ef6e29307eca85b090d379e3a301c0b3b7427bb5..3f158c60b291366db53261131973fe2d17385f3b 100644
+index ef6e29307eca85b090d379e3a301c0b3b7427bb5..6aa9baefa4a462f03c829cb2cfb718b57ac7f217 100644
 --- a/Source/WebCore/rendering/RenderObject.cpp
 +++ b/Source/WebCore/rendering/RenderObject.cpp
 @@ -34,6 +34,7 @@
@@ -138736,7 +138833,38 @@ index ef6e29307eca85b090d379e3a301c0b3b7427bb5..3f158c60b291366db53261131973fe2d
          } else if (simplifiedNormalFlowLayout) {
              if (ancestor->needsSimplifiedNormalFlowLayout())
                  return { };
-@@ -1122,6 +1175,29 @@ void RenderObject::repaintSlowRepaintObject() const
+@@ -1051,6 +1104,9 @@ NODELETE static inline bool fullRepaintIsScheduled(const RenderObject& renderer)
+ void RenderObject::issueRepaint(std::optional<LayoutRect> partialRepaintRect, ClipRepaintToLayer clipRepaintToLayer, ForceRepaint forceRepaint, std::optional<LayoutBoxExtent> additionalRepaintOutsets) const
+ {
+     auto repaintContainer = containerForRepaint();
++#if USE(SUMMIT) && OS(ANDROID)
++    bool mapThroughViewTransformSummit = !repaintContainer.renderer;
++#endif
+     if (!repaintContainer.renderer)
+         repaintContainer = { fullRepaintIsScheduled(*this), &view() };
+ 
+@@ -1068,6 +1124,20 @@ void RenderObject::issueRepaint(std::optional<LayoutRect> partialRepaintRect, Cl
+     } else
+         repaintRect = clippedOverflowRectForRepaint(repaintContainer.renderer.get());
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    // Without compositing (Android's isolated renderers, #477) the page scale
++    // is the view's own transform. The rect is in the view's coordinates when
++    // the view stands in for a missing repaint container, and only a
++    // composited view applies the transform in repaintUsingContainer(): on a
++    // page shown zoomed out, repaints landed at the unscaled place and the
++    // changed part of the page stayed as it was.
++    if (mapThroughViewTransformSummit) {
++        CheckedRef view = this->view();
++        if (!view->isComposited() && view->hasLayer() && view->layer()->transform())
++            repaintRect = LayoutRect(view->layer()->transform()->mapRect(snapRectToDevicePixels(repaintRect, document().deviceScaleFactor())));
++    }
++#endif
++
+     repaintUsingContainer(repaintContainer.renderer.get(), repaintRect, clipRepaintToLayer, partialRepaintRect ? RepaintRectIsPartial::Yes : RepaintRectIsPartial::No);
+ }
+ 
+@@ -1122,6 +1192,29 @@ void RenderObject::repaintSlowRepaintObject() const
      } else
          repaintRect = snappedIntRect(clippedOverflowRectForRepaint(repaintContainer.get()));
  
@@ -138811,10 +138939,26 @@ index 54284949b9afeb5aa19727590fd4968cf135f39a..576ef2ee74eb03dd7dc2e5f359c98f29
          if (offset < start)
              return false;
 diff --git a/Source/WebCore/rendering/RenderView.cpp b/Source/WebCore/rendering/RenderView.cpp
-index 89048ac788b181b4ebf383e0b57c12fa2fbee2f3..31058337dbe072702169da8a7565490eb44dc00c 100644
+index 89048ac788b181b4ebf383e0b57c12fa2fbee2f3..4f6a6cd6d2a87388d9c0b649d2e106aa4eb60230 100644
 --- a/Source/WebCore/rendering/RenderView.cpp
 +++ b/Source/WebCore/rendering/RenderView.cpp
-@@ -372,8 +372,24 @@ bool RenderView::shouldRepaint(const LayoutRect& rect) const
+@@ -208,7 +208,15 @@ void RenderView::layout()
+     if (!needsLayout())
+         return;
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    // The paint offset cache leaves out the view's own transform (the page
++    // scale when nothing is composited, #477), as SubtreeLayoutStateMaintainer
++    // knows for layouts of a subtree: repaints during layout went to the
++    // unscaled place.
++    LayoutStateMaintainer statePusher(*this, { }, isTransformed() && !usesCompositing(), valueOrDefault(m_pageLogicalSize).height(), m_pageLogicalHeightChanged);
++#else
+     LayoutStateMaintainer statePusher(*this, { }, false, valueOrDefault(m_pageLogicalSize).height(), m_pageLogicalHeightChanged);
++#endif
+ 
+     m_pageLogicalHeightChanged = false;
+ 
+@@ -372,8 +380,24 @@ bool RenderView::shouldRepaint(const LayoutRect& rect) const
      return !printing() && !rect.isEmpty();
  }
  
@@ -144235,7 +144379,7 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
-index c5a475cb244291f5344ac5538621962a9069b1d5..75050cfb93c8504d322761ca7984854dae7e576c 100644
+index c5a475cb244291f5344ac5538621962a9069b1d5..94a1fa883f2adcbc46f6cac3e066e77cc5462352 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 @@ -39,6 +39,10 @@
@@ -144276,7 +144420,7 @@ index c5a475cb244291f5344ac5538621962a9069b1d5..75050cfb93c8504d322761ca7984854d
      m_connection->open(*this, m_workQueue);
      if (RefPtr context = m_context) {
          context->setClient(this);
-@@ -244,7 +257,42 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
+@@ -244,7 +257,46 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
          forceContextLost();
  }
  
@@ -144310,6 +144454,10 @@ index c5a475cb244291f5344ac5538621962a9069b1d5..75050cfb93c8504d322761ca7984854d
 +    if (present)
 +#endif
 +        context->prepareForDisplay();
++#if OS(ANDROID)
++    if (RefPtr bitmap = context->displayBufferToBitmapAndroid())
++        return completionHandler(bitmap->createReadOnlyHandle());
++#endif
 +    if (RefPtr image = context->copyNativeImage(GraphicsContextGL::SurfaceBuffer::DisplayBuffer)) {
 +        if (RefPtr bitmap = ShareableBitmap::createFromImageDraw(*image, image->colorSpace()))
 +            return completionHandler(bitmap->createReadOnlyHandle());
@@ -306614,7 +306762,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..444846c7b2a422f25e485f97728b79dc
      if (frame.editor().insertText(platformEvent.text(), &event))
          event.setDefaultHandled();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
-index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d4479896ed1 100644
+index f2cad013bc742143a5fd80da8eb72c796dd846cd..635ac6ce011cf161f5ac87d063e609da89efb292 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 @@ -26,6 +26,31 @@
@@ -307689,7 +307837,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
 +}
 +
 +bool AcceleratedSurface::deferDirectFrameHaiku(RendererBufferIdentifier targetID, uint64_t sequence)
-+{
+ {
 +    if (!m_directPresenter || m_directPresenter->copyCompleted(sequence))
 +        return false;
 +    // Frames go to the UI process in order.
@@ -307697,8 +307845,8 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
 +    m_deferredDirectFrameHaiku = targetID;
 +    m_deferredDirectSequenceHaiku = sequence;
 +    return true;
-+}
-+
+ }
+ 
 +void AcceleratedSurface::directCopyCompletedHaiku()
 +{
 +    if (m_deferredDirectFrameHaiku && (!m_directPresenter || m_directPresenter->copyCompleted(m_deferredDirectSequenceHaiku)))
@@ -307706,13 +307854,13 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
 +}
 +
 +void AcceleratedSurface::sendDeferredDirectFrameHaiku()
- {
++{
 +    if (!m_deferredDirectFrameHaiku)
 +        return;
 +    WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DirectFrame(*std::exchange(m_deferredDirectFrameHaiku, std::nullopt)), surfaceID());
 +    m_deferredDirectSequenceHaiku = 0;
- }
- 
++}
++
 +void AcceleratedSurface::redisplayDirect()
 +{
 +    if (m_redisplayHandlerHaiku)
@@ -308664,7 +308812,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
  
  #if ENABLE(WPE_PLATFORM)
          if (m_freeTargets.size() != targetsToCreate)
-@@ -818,7 +2620,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
+@@ -818,8 +2620,28 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
          m_freeTargets.insert(0, WTF::move(m_lockedTargets[index]));
          m_lockedTargets.removeAt(index);
      }
@@ -308674,8 +308822,8 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
 +            static_cast<unsigned long long>(m_surface->surfaceID()), static_cast<unsigned long long>(targetID.toUInt64()),
 +            index != notFound ? "found" : "unknown", m_lockedTargets.size(), m_freeTargets.size());
 +#endif
-+}
-+
+ }
+ 
 +#if USE(SUMMIT)
 +void AcceleratedSurface::SwapChain::returnUnpresentedTargetSummit(RenderTarget& target)
 +{
@@ -308687,11 +308835,12 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
 +    // Last: nextTarget() takes the last free one, so this target, which has the newest frame, is used next.
 +    m_freeTargets.append(WTF::move(m_lockedTargets[index]));
 +    m_lockedTargets.removeAt(index);
- }
++}
 +#endif
- 
++
  void AcceleratedSurface::SwapChain::reset()
  {
+ #if ENABLE(WPE_PLATFORM)
 @@ -836,6 +2658,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
  #if USE(WPE_RENDERER)
      ASSERT(m_type != Type::WPEBackend);
@@ -308865,7 +309014,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
  void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
  {
  #if PLATFORM(GTK) || PLATFORM(WPE)
-@@ -1096,18 +2996,170 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
+@@ -1096,18 +2996,176 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
      if (!m_target)
          return;
  
@@ -309013,6 +309162,12 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
 +#if USE(SUMMIT)
 +    m_target->setWasPresentedSummit();
 +#endif
++#if USE(SUMMIT) && OS(ANDROID)
++    if (targetContents == TargetContents::Valid)
++        m_lastFrameTargetSummit = m_target->id();
++    else
++        m_lastFrameTargetSummit = std::nullopt;
++#endif
      m_pendingFrameNotifyTargets.insert(0, { m_target, WTF::move(damageRects) });
      m_target = nullptr;
  }
@@ -309036,7 +309191,77 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
  void AcceleratedSurface::sendFrame()
  {
      if (m_pendingFrameNotifyTargets.isEmpty())
-@@ -1123,13 +3175,17 @@ const std::optional<Damage>& AcceleratedSurface::renderTargetDamage()
+@@ -1117,19 +3175,87 @@ void AcceleratedSurface::sendFrame()
+     target->sendFrame(WTF::move(damageRects));
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++bool AcceleratedSurface::moveLastFramePixelsSummit(const IntRect& scrollRect, const IntSize& delta)
++{
++    if (!m_target || !m_lastFrameTargetSummit)
++        return false;
++    RenderTarget* last = nullptr;
++    m_swapChain.forEachTarget([&](RenderTarget& target) {
++        if (target.id() == *m_lastFrameTargetSummit)
++            last = &target;
++    });
++    SkPixmap source;
++    SkPixmap destination;
++    if (!last || !last->skiaSurface() || !m_target->skiaSurface() || !last->skiaSurface()->peekPixels(&source)
++        || !m_target->skiaSurface()->peekPixels(&destination))
++        return false;
++    if (source.width() != destination.width() || source.height() != destination.height()
++        || source.info().bytesPerPixel() != 4 || destination.info().bytesPerPixel() != 4)
++        return false;
++    auto rect = intersection(scrollRect, IntRect(0, 0, destination.width(), destination.height()));
++    if (rect.isEmpty())
++        return false;
++
++    // Rows go in the order that never reads a row already written when the
++    // target is the last frame's own buffer.
++    const bool inPlace = source.addr() == destination.addr();
++    const int height = destination.height();
++    const size_t rowBytes = static_cast<size_t>(destination.width()) * 4;
++    const int firstColumn = std::max(rect.x(), rect.x() + delta.width());
++    const int endColumn = std::min(rect.maxX(), rect.maxX() + delta.width());
++    for (int i = 0; i < height; ++i) {
++        int y = delta.height() > 0 ? height - 1 - i : i;
++        auto* to = static_cast<uint8_t*>(destination.writable_addr(0, y));
++        auto* from = static_cast<const uint8_t*>(source.addr(0, y));
++        if (y < rect.y() || y >= rect.maxY()) {
++            if (!inPlace)
++                memcpy(to, from, rowBytes);
++            continue;
++        }
++        if (!inPlace) {
++            memcpy(to, from, static_cast<size_t>(rect.x()) * 4);
++            memcpy(to + rect.maxX() * 4, from + rect.maxX() * 4, rowBytes - static_cast<size_t>(rect.maxX()) * 4);
++        }
++        int sourceRow = y - delta.height();
++        // What the scroll exposed is painted afterwards.
++        if (sourceRow < rect.y() || sourceRow >= rect.maxY() || endColumn <= firstColumn)
++            continue;
++        memmove(to + firstColumn * 4, static_cast<const uint8_t*>(source.addr(0, sourceRow)) + (firstColumn - delta.width()) * 4,
++            static_cast<size_t>(endColumn - firstColumn) * 4);
++    }
++    return true;
++}
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++void AcceleratedSurface::setFrameDamageAfterMoveSummit(Damage&& damage, const IntRect& scrollRect)
++{
++    Damage others = damage;
++    others.add(scrollRect);
++    m_damageTracker.recordFrameDamage(WTF::move(others), SwapChainDamageTracker::AccumulateIntoSwapChain::Yes);
++    if (m_target)
++        m_damageTracker.setTargetDamageSummit(*m_target, damage);
++}
++#endif
++
+ const std::optional<Damage>& AcceleratedSurface::renderTargetDamage()
+ {
+     static std::optional<Damage> nulloptDamage;
      return m_target ? m_damageTracker.damageSinceTargetWasLastCurrent(*m_target) : nulloptDamage;
  }
  
@@ -309056,7 +309281,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..dfced41922885019d157b39135ee6d44
  #endif
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
-index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5cb2314af 100644
+index a7306373ada22d62a1308c2cc339ca5eb77ef78b..f7217b792820d57bd2a3201da92d8603088854f8 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 @@ -27,11 +27,16 @@
@@ -309140,10 +309365,20 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
  
      std::optional<SkColor> skiaClearColor(const OptionSet<WebCore::CompositionReason>&);
  
-@@ -142,6 +163,12 @@ public:
+@@ -142,6 +163,22 @@ public:
      void setFrameDamageRectangleThreshold(unsigned threshold) { m_damageTracker.setRectangleThreshold(threshold); }
      const std::optional<WebCore::Damage>& frameDamage() const LIFETIME_BOUND { return m_damageTracker.frameDamage(); }
      const std::optional<WebCore::Damage>& renderTargetDamage();
++#if USE(SUMMIT) && OS(ANDROID)
++    // Copies the last frame into the current target with the contents of
++    // scrollRect moved by delta (device pixels), so that a page painted on
++    // the CPU repaints only what a scroll exposed (#477). False when there is
++    // no last frame of this size to copy.
++    bool moveLastFramePixelsSummit(const WebCore::IntRect& scrollRect, const WebCore::IntSize& delta);
++    // The frame's damage after moveLastFramePixelsSummit(): the current target
++    // lacks only that, every other target the whole scrolled rect as well.
++    void setFrameDamageAfterMoveSummit(WebCore::Damage&&, const WebCore::IntRect& scrollRect);
++#endif
 +#if PLATFORM(HAIKU)
 +    // Whether the frame being drawn collected its damage: then a frame without
 +    // any changed nothing, rather than had nothing recorded.
@@ -309153,7 +309388,7 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
  
      void didCreateCompositingRunLoop(WTF::RunLoop&);
      void willDestroyCompositingRunLoop();
-@@ -153,21 +180,49 @@ public:
+@@ -153,21 +190,49 @@ public:
      void visibilityDidChange(bool);
      void backgroundColorDidChange();
  
@@ -309205,7 +309440,7 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
  #endif
      void frameDone();
      void releaseUnusedBuffersTimerFired();
-@@ -191,6 +246,23 @@ private:
+@@ -191,6 +256,23 @@ private:
  
          virtual void sync(bool) { }
          virtual void setReleaseFenceFD(UnixFileDescriptor&&) { }
@@ -309229,7 +309464,7 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
  
          SkSurface* skiaSurface() const { return m_skiaSurface.get(); }
  
-@@ -218,9 +290,21 @@ private:
+@@ -218,9 +300,21 @@ private:
          const CheckedRef<AcceleratedSurface> m_surface;
          WebCore::IntSize m_size;
          sk_sp<SkSurface> m_skiaSurface;
@@ -309252,7 +309487,7 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
      class RenderTargetShareableBuffer : public RenderTarget {
          WTF_MAKE_TZONE_ALLOCATED(RenderTargetShareableBuffer);
      public:
-@@ -311,15 +395,52 @@ private:
+@@ -311,15 +405,52 @@ private:
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
          RenderTargetSHMImage(AcceleratedSurface&, const WebCore::IntSize&, Ref<WebCore::ShareableBitmap>&&, WebCore::ShareableBitmapHandle&&);
@@ -309306,7 +309541,7 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
      class RenderTargetTexture final : public RenderTargetShareableBuffer {
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
-@@ -331,7 +452,8 @@ private:
+@@ -331,7 +462,8 @@ private:
  
          const Ref<WebCore::BitmapTexture> m_texture;
      };
@@ -309316,7 +309551,7 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
  
  #if USE(WPE_RENDERER)
      class RenderTargetWPEBackend final : public RenderTarget {
-@@ -358,7 +480,7 @@ private:
+@@ -358,7 +490,7 @@ private:
  
          enum class Type {
              Invalid,
@@ -309325,7 +309560,7 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
  #if USE(GBM) || OS(ANDROID)
              EGLImage,
  #endif
-@@ -377,6 +499,14 @@ private:
+@@ -377,6 +509,14 @@ private:
          bool isEmpty() const { return m_freeTargets.isEmpty() && m_lockedTargets.isEmpty(); }
          RenderTarget* nextTarget();
          void releaseTarget(RendererBufferIdentifier, UnixFileDescriptor&& releaseFence);
@@ -309340,7 +309575,7 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
          void reset();
          void releaseUnusedBuffers();
  
-@@ -388,7 +518,7 @@ private:
+@@ -388,7 +528,7 @@ private:
                  functor(*target);
          }
  
@@ -309349,7 +309584,7 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
          void setupBufferFormat();
  #endif
  
-@@ -409,7 +539,7 @@ private:
+@@ -409,7 +549,7 @@ private:
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_freeTargets;
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_lockedTargets;
          bool m_initialTargetsCreated { false };
@@ -309358,7 +309593,18 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
          mutable Lock m_bufferFormatLock;
          BufferFormat m_bufferFormat WTF_GUARDED_BY_LOCK(m_bufferFormatLock);
          bool m_bufferFormatChanged WTF_GUARDED_BY_LOCK(m_bufferFormatLock) { false };
-@@ -469,9 +599,36 @@ private:
+@@ -442,6 +582,10 @@ private:
+ 
+         void didPresent(RenderTarget&, TargetContents);
+         const std::optional<WebCore::Damage>& damageSinceTargetWasLastCurrent(RenderTarget& target LIFETIME_BOUND) { return target.damage(); }
++#if USE(SUMMIT) && OS(ANDROID)
++        // The target holds the last frame moved by a scroll: it lacks only this frame's damage.
++        void setTargetDamageSummit(RenderTarget& target, const WebCore::Damage& damage) { target.setDamage(damage); }
++#endif
+ 
+         // Discards the pending frame damage and every target's record, e.g. when the swap chain is
+         // resized, which leaves the targets holding contents no record can describe.
+@@ -469,15 +613,47 @@ private:
  
      const WeakRef<WebPage> m_webPage;
      Function<void()> m_frameCompleteHandler;
@@ -309396,6 +309642,17 @@ index a7306373ada22d62a1308c2cc339ca5eb77ef78b..26dac31216e8af0fa671db8e0690cce5
      bool m_hardwareAccelerationEnabled { true };
  #endif
      mutable Lock m_backgroundColorLock;
+     std::optional<WebCore::Color> m_backgroundColor WTF_GUARDED_BY_LOCK(m_backgroundColorLock);
+     SwapChain m_swapChain;
+     RenderTarget* m_target { nullptr };
++#if USE(SUMMIT) && OS(ANDROID)
++    // The target that holds the last frame drawn, found by its identifier
++    // among the live targets (a resize or trim destroys targets).
++    std::optional<RendererBufferIdentifier> m_lastFrameTargetSummit;
++#endif
+     Vector<std::pair<RenderTarget*, Vector<WebCore::IntRect, 1>>, 1> m_pendingFrameNotifyTargets;
+     bool m_isVisible { false };
+     bool m_useExplicitSync { false };
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.messages.in b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.messages.in
 index 7b9a5355f8f1bb29c40e08a3e7c98782733fcd17..85e5081a20304ce4e6f8c4f276ac22df1df7b859 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.messages.in
@@ -309892,7 +310149,7 @@ index fff337cb2657c87acbfa68cbe921ad339d221124..bb8d2ad81ac3934c6da17c1d8ab19fd5
  #include "UpdateInfo.h"
  #include "WebDisplayRefreshMonitor.h"
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
-index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..6a70e7591214e8695dda8a7f3208362773365288 100644
+index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..15753365b22431ab1b1b28c283d4d11af764677c 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 @@ -51,10 +51,58 @@
@@ -309954,7 +310211,26 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..6a70e7591214e8695dda8a7f32083627
  DrawingAreaCoordinatedGraphics::DrawingAreaCoordinatedGraphics(WebPage& webPage, const WebPageCreationParameters& parameters)
      : DrawingArea(parameters.drawingAreaIdentifier, webPage)
      , m_isPaintingSuspended(!(parameters.activityState & ActivityState::IsVisible))
-@@ -116,6 +164,14 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -79,8 +127,17 @@ void DrawingAreaCoordinatedGraphics::setNeedsDisplayInRect(const IntRect& rect)
+     m_renderer->setNeedsDisplayInRect(rect);
+ }
+ 
+-void DrawingAreaCoordinatedGraphics::scroll(const IntRect&, const IntSize&)
++void DrawingAreaCoordinatedGraphics::scroll(const IntRect& scrollRect, const IntSize& scrollDelta)
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    if (m_renderer) {
++        m_renderer->scrollSummit(scrollRect, scrollDelta);
++        return;
++    }
++#else
++    UNUSED_PARAM(scrollRect);
++    UNUSED_PARAM(scrollDelta);
++#endif
+     setNeedsDisplay();
+ }
+ 
+@@ -116,6 +173,14 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
  {
      Ref page = *m_webPage->corePage();
      Settings& settings = page->settings();
@@ -309969,7 +310245,7 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..6a70e7591214e8695dda8a7f32083627
  #if PLATFORM(GTK) || ENABLE(WPE_PLATFORM)
      if (settings.hardwareAccelerationEnabled()) {
          WebProcess::singleton().initializePlatformDisplayIfNeeded();
-@@ -123,6 +179,39 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -123,6 +188,39 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
      }
  #endif
      settings.setForceCompositingMode(store.getBoolValueForKey(WebPreferencesKey::forceCompositingModeKey()));
@@ -310009,7 +310285,7 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..6a70e7591214e8695dda8a7f32083627
      // Fixed position elements need to be composited and create stacking contexts
      // in order to be scrolled by the ScrollingCoordinator.
      settings.setAcceleratedCompositingForFixedPositionEnabled(settings.acceleratedCompositingEnabled());
-@@ -135,6 +224,17 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -135,6 +233,17 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
              m_supportsAsyncScrolling = false;
      }
  #endif
@@ -310027,7 +310303,7 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..6a70e7591214e8695dda8a7f32083627
  
      // If async scrolling is disabled, we have to force-disable async frame and overflow scrolling
      // to keep the non-async scrolling on those elements working.
-@@ -147,10 +247,22 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -147,10 +256,22 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
  bool DrawingAreaCoordinatedGraphics::enterAcceleratedCompositingModeIfNeeded()
  {
      Ref webPage = m_webPage;
@@ -310051,7 +310327,7 @@ index 47bcf318ea517cecc4f9146f6179aa64f12c7c9b..6a70e7591214e8695dda8a7f32083627
  
      if (m_renderer) {
          if (m_layerTreeStateIsFrozen)
-@@ -270,10 +382,30 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
+@@ -270,10 +391,30 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
      m_renderer->scheduleRenderingUpdate();
  }
  
@@ -310187,10 +310463,10 @@ index 832cf9654eda96a582713c2bc24b76914546f982..73a7dc2957947d274efffba7eb065811
      if (canUpdateRendering())
          updateRendering();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
-index 00c4231598a4fea297208e68b53a36a7355cdb3f..d4996f37e0320f87a68d159a87e996a9a34e69cb 100644
+index 00c4231598a4fea297208e68b53a36a7355cdb3f..4c30ec3da7f4379b31a81e8d2f7afb5e3debdd5c 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
-@@ -27,6 +27,9 @@
+@@ -27,12 +27,16 @@
  
  #if USE(COORDINATED_GRAPHICS)
  #include <wtf/CompletionHandler.h>
@@ -310200,7 +310476,26 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..d4996f37e0320f87a68d159a87e996a9
  
  namespace WebCore {
  class FloatPoint;
-@@ -80,6 +83,14 @@ public:
+ class GraphicsLayer;
+ class GraphicsLayerFactory;
+ class IntRect;
++class IntSize;
+ class Region;
+ class RunLoopObserver;
+ }
+@@ -51,6 +55,11 @@ public:
+     virtual uint64_t surfaceID() const = 0;
+     virtual void setNeedsDisplay() { }
+     virtual void setNeedsDisplayInRect(const WebCore::IntRect&) { }
++#if USE(SUMMIT) && OS(ANDROID)
++    // The contents of the rect (root view pixels) moved by the delta. A
++    // renderer that keeps its last frame moves those pixels (#477).
++    virtual void scrollSummit(const WebCore::IntRect&, const WebCore::IntSize&) { setNeedsDisplay(); }
++#endif
+     virtual void updateRenderingWithForcedRepaint() = 0;
+     virtual void scheduleRenderingUpdate() = 0;
+     virtual void suspend();
+@@ -80,6 +89,14 @@ public:
  
      virtual void releaseMemory(WTF::Critical) = 0;
  
@@ -310215,7 +310510,7 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..d4996f37e0320f87a68d159a87e996a9
      void setLayerTreeStateIsFrozen(bool);
      void updateRenderingWithForcedRepaintAsync(CompletionHandler<void()>&&);
  
-@@ -88,6 +99,11 @@ protected:
+@@ -88,6 +105,11 @@ protected:
  
      virtual bool canUpdateRendering() const = 0;
      virtual void updateRendering() = 0;
@@ -310227,7 +310522,7 @@ index 00c4231598a4fea297208e68b53a36a7355cdb3f..d4996f37e0320f87a68d159a87e996a9
  
      virtual void scheduleRenderingUpdateRunLoopObserver();
      void invalidateRenderingUpdateRunLoopObserver();
-@@ -97,6 +113,11 @@ protected:
+@@ -97,6 +119,11 @@ protected:
      bool m_layerTreeStateIsFrozen { false };
      bool m_isSuspended { false };
      bool m_isUpdatingRendering { false };
@@ -311196,10 +311491,25 @@ index dcbc79c5a984271e0946d30a5420412df4891ae5..9cb20d71e7f58a348cd2d0a91ed726d0
      bool m_compositionRequired { false };
  #if ENABLE(SCROLLING_THREAD)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
-index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..d452df1d4bcb2b47efa8b2a2a2eb607a5909c2bb 100644
+index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..e5ff62dbc8a282ad2eb17f696fdc76f797b45482 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
-@@ -85,6 +85,43 @@ NonCompositedFrameRenderer::~NonCompositedFrameRenderer()
+@@ -41,6 +41,14 @@
+ #include <wtf/SetForScope.h>
+ #include <wtf/SystemTracing.h>
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++#include <WebCore/PageInspectorController.h>
++#include <WebCore/Region.h>
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++#endif
++
+ namespace WebKit {
+ using namespace WebCore;
+ 
+@@ -85,6 +93,43 @@ NonCompositedFrameRenderer::~NonCompositedFrameRenderer()
      m_surface->willDestroyCompositingRunLoop();
  }
  
@@ -311243,7 +311553,116 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..d452df1d4bcb2b47efa8b2a2a2eb607a
  void NonCompositedFrameRenderer::addDirtyRect(const IntRect& rect)
  {
      if (!m_frameDamage)
-@@ -244,7 +281,11 @@ void NonCompositedFrameRenderer::updateRendering()
+@@ -116,6 +161,73 @@ void NonCompositedFrameRenderer::setNeedsDisplayInRect(const IntRect& rect)
+     scheduleRenderingUpdate();
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++// An isolated renderer (#477) paints on the CPU without layers, and every
++// scroll repainted the whole view: about 16 ms a frame for a page of cards with
++// shadows on a POCO C95 Pro, 50 frames a second instead of 60. WebCore says
++// what moved (ScrollView::scrollContents() with the fixed elements repainted
++// separately), so the last frame's pixels move and only the exposed strip is
++// painted, as WebKit's ports did before they composited every page. Needs
++// whole device pixels; SUMMIT_SCROLL_BLIT=0 repaints instead.
++static bool scrollBlitEnabledSummit()
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_SCROLL_BLIT");
++        return !value || std::strcmp(value, "0");
++    }();
++    return enabled;
++}
++
++void NonCompositedFrameRenderer::scrollSummit(const IntRect& scrollRect, const IntSize& scrollDelta)
++{
++    const float scale = m_webPage->deviceScaleFactor();
++    FloatRect deviceRect = scrollRect;
++    deviceRect.scale(scale);
++    FloatSize deviceDelta = scrollDelta;
++    deviceDelta.scale(scale);
++    auto whole = [](float value) {
++        return std::abs(value - std::round(value)) < 0.001f;
++    };
++    auto rect = roundedIntRect(deviceRect);
++    auto delta = roundedIntSize(deviceDelta);
++    Ref page = *m_webPage->corePage();
++    bool canMove = scrollBlitEnabledSummit() && !m_context && m_frameDamage && !rect.isEmpty() && !delta.isZero()
++        && whole(deviceRect.x()) && whole(deviceRect.y()) && whole(deviceRect.maxX()) && whole(deviceRect.maxY())
++        && whole(deviceDelta.width()) && whole(deviceDelta.height())
++        && !(page->inspectorController().enabled() && page->inspectorController().shouldShowOverlay())
++        && (!m_pendingScrollSummit || m_pendingScrollSummit->rect == rect);
++    if (!canMove) {
++        m_pendingScrollSummit = std::nullopt;
++        setNeedsDisplay();
++        return;
++    }
++
++    // Damage recorded before the scroll moves with the contents; the strip
++    // the scroll exposed is painted too.
++    Damage moved = *m_frameDamage;
++    for (const auto& damaged : *m_frameDamage) {
++        auto target = damaged;
++        target.move(delta);
++        target.intersect(rect);
++        if (!target.isEmpty())
++            moved.add(target);
++    }
++    auto kept = rect;
++    kept.move(delta);
++    kept.intersect(rect);
++    Region exposed(rect);
++    exposed.subtract(kept);
++    for (const auto& strip : exposed.rects())
++        moved.add(strip);
++    m_frameDamage = WTF::move(moved);
++    if (m_pendingScrollSummit)
++        m_pendingScrollSummit->delta += delta;
++    else
++        m_pendingScrollSummit = PendingScrollSummit { rect, delta };
++    scheduleRenderingUpdate();
++}
++#endif
++
+ void NonCompositedFrameRenderer::resetFrameDamage()
+ {
+     auto scaledRect = m_webPage->bounds();
+@@ -140,6 +252,9 @@ void NonCompositedFrameRenderer::resetFrameDamage()
+ 
+ void NonCompositedFrameRenderer::sizeDidChange()
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    m_pendingScrollSummit = std::nullopt;
++#endif
+     resetFrameDamage();
+     addDirtyRect(m_webPage->bounds());
+ 
+@@ -219,10 +334,24 @@ void NonCompositedFrameRenderer::updateRendering()
+             canvas->concat(matrix);
+         }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++        std::optional<IntRect> movedRect;
++        if (auto scroll = std::exchange(m_pendingScrollSummit, std::nullopt); scroll && m_frameDamage) {
++            if (m_surface->moveLastFramePixelsSummit(scroll->rect, scroll->delta))
++                movedRect = scroll->rect;
++            else
++                m_frameDamage->add(scroll->rect);
++        }
++#endif
+         if (m_frameDamage) {
+ #if ENABLE(DAMAGE_TESTING)
+             if (m_frameDamageHistoryForTesting)
+                 m_frameDamageHistoryForTesting->append(m_frameDamage->regionForTesting());
++#endif
++#if USE(SUMMIT) && OS(ANDROID)
++            if (movedRect)
++                m_surface->setFrameDamageAfterMoveSummit(WTF::move(*m_frameDamage), *movedRect);
++            else
+ #endif
+             m_surface->setFrameDamage(WTF::move(*m_frameDamage));
+             resetFrameDamage();
+@@ -244,7 +373,11 @@ void NonCompositedFrameRenderer::updateRendering()
                  clearPaint.setBlendMode(SkBlendMode::kSrc);
              }
  
@@ -311256,10 +311675,20 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..d452df1d4bcb2b47efa8b2a2a2eb607a
                  scaledRect.scale(1 / webPage->deviceScaleFactor());
                  if (clearColor)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
-index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..293515db1b7113a70ac980e8b8e570ad37f07b56 100644
+index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbb4c753c0080763573522e7660a0c19efcc8035 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
-@@ -77,6 +77,15 @@ private:
+@@ -56,6 +56,9 @@ private:
+     uint64_t surfaceID() const override { return m_surface->surfaceID(); }
+     void setNeedsDisplay() override;
+     void setNeedsDisplayInRect(const WebCore::IntRect&) override;
++#if USE(SUMMIT) && OS(ANDROID)
++    void scrollSummit(const WebCore::IntRect&, const WebCore::IntSize&) override;
++#endif
+     void updateRenderingWithForcedRepaint() override;
+     void scheduleRenderingUpdate() override;
+     bool canUpdateRendering() const override;
+@@ -77,6 +80,15 @@ private:
  
      void releaseMemory(WTF::Critical) override;
  
@@ -311275,6 +311704,22 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..293515db1b7113a70ac980e8b8e570ad
      const WeakRef<WebPage> m_webPage;
      const Ref<AcceleratedSurface> m_surface;
      std::unique_ptr<WebCore::GLContext> m_context;
+@@ -84,6 +96,15 @@ private:
+     bool m_isWaitingForFrameComplete { false };
+     bool m_shouldRenderFollowupFrame { false };
+     std::optional<WebCore::Damage> m_frameDamage;
++#if USE(SUMMIT) && OS(ANDROID)
++    // The scroll since the last frame, in device pixels: the rect and how far
++    // its contents moved.
++    struct PendingScrollSummit {
++        WebCore::IntRect rect;
++        WebCore::IntSize delta;
++    };
++    std::optional<PendingScrollSummit> m_pendingScrollSummit;
++#endif
+ #if ENABLE(DAMAGE_TESTING)
+     std::optional<Vector<WebCore::Region>> m_frameDamageHistoryForTesting;
+ #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 index b8be36c8d36df73f2630b5fce97a0ea95cb6d806..abda267d4bd19119b9f4e7112056eb6046ed1ce7 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
