@@ -121040,10 +121040,10 @@ index 0000000000000000000000000000000000000000..7a1d820f1a84102416bb34b277faa299
 +#endif
 diff --git a/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5ff15d5bf26a4e322dbd10174c3bf82af0cefd9
+index 0000000000000000000000000000000000000000..c45e1787b10ba8ee4b2bc27e472631a255c93d59
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,293 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -121055,13 +121055,13 @@ index 0000000000000000000000000000000000000000..b5ff15d5bf26a4e322dbd10174c3bf82
 +#include "CurlNetworkSettingsHaiku.h"
 +#include "PublicSuffixStore.h"
 +#include "ResourceError.h"
++#include <algorithm>
 +#include <netdb.h>
 +#include <stdlib.h>
 +#include <sys/socket.h>
 +#include <wtf/Condition.h>
 +#include <wtf/Deque.h>
 +#include <wtf/HashMap.h>
-+#include <wtf/HashSet.h>
 +#include <wtf/Lock.h>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
@@ -121091,7 +121091,10 @@ index 0000000000000000000000000000000000000000..b5ff15d5bf26a4e322dbd10174c3bf82
 +struct Cache {
 +    Lock lock;
 +    Condition answered;
-+    HashSet<String> hosts WTF_GUARDED_BY_LOCK(lock);
++    // The listed hosts as sorted 64-bit hashes of their names (hostHash): a
++    // set of the names themselves took 5.6 MiB of the network process for
++    // the blocker's tens of thousands of hosts (#620).
++    Vector<uint64_t> hosts WTF_GUARDED_BY_LOCK(lock);
 +    HashMap<String, Entry> entries WTF_GUARDED_BY_LOCK(lock);
 +    // Hosts to look up, and the session whose DNS over HTTPS provider is
 +    // asked (null: the system's resolver).
@@ -121105,11 +121108,22 @@ index 0000000000000000000000000000000000000000..b5ff15d5bf26a4e322dbd10174c3bf82
 +    return cache;
 +}
 +
++// FNV-1a over the name's ASCII-lowercased characters.
++uint64_t hostHash(StringView name)
++{
++    uint64_t value = 0xcbf29ce484222325ull;
++    for (auto character : name.codeUnits()) {
++        value ^= static_cast<uint64_t>(toASCIILower(character));
++        value *= 0x100000001b3ull;
++    }
++    return value;
++}
++
 +// name, or a domain it is in, is one of hosts.
-+bool listed(const HashSet<String>& hosts, StringView name)
++bool listed(const Vector<uint64_t>& hosts, StringView name)
 +{
 +    while (!name.isEmpty()) {
-+        if (hosts.contains<StringViewHashTranslator>(name))
++        if (std::binary_search(hosts.begin(), hosts.end(), hostHash(name)))
 +            return true;
 +        size_t dot = name.find('.');
 +        if (dot == notFound)
@@ -121234,11 +121248,16 @@ index 0000000000000000000000000000000000000000..b5ff15d5bf26a4e322dbd10174c3bf82
 +
 +void CloakedTrackersHaiku::setHosts(Vector<String>&& hosts)
 +{
++    auto hashes = WTF::map(hosts, [](auto& host) {
++        return hostHash(host);
++    });
++    hosts.clear();
++    std::sort(hashes.begin(), hashes.end());
++    hashes.shrink(std::unique(hashes.begin(), hashes.end()) - hashes.begin());
++    hashes.shrinkToFit();
 +    auto& cache = WebCore::cache();
 +    Locker locker { cache.lock };
-+    cache.hosts.clear();
-+    for (auto& host : hosts)
-+        cache.hosts.add(host.convertToASCIILowercase().isolatedCopy());
++    cache.hosts = WTF::move(hashes);
 +    // The verdicts were against the old hosts.
 +    cache.entries.removeIf([](auto& entry) { return entry.value.done; });
 +}
@@ -121383,7 +121402,7 @@ index 0000000000000000000000000000000000000000..90da2ec9320e827bcf0740c7125e0d6e
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
-index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c81218b12cd3 100644
+index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..09b10701ce22d2d681060d9281370f7166255ca0 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
 @@ -27,6 +27,24 @@
@@ -121411,7 +121430,23 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
  #if USE(CURL)
  #include "CertificateInfo.h"
  #include "CurlRequestScheduler.h"
-@@ -289,6 +307,140 @@ CURLMsg* CurlMultiHandle::readInfo(int& messagesInQueue)
+@@ -274,6 +292,15 @@ CURLMcode CurlMultiHandle::poll(const Vector<curl_waitfd>& extraFds, int timeout
+     return curl_multi_poll(m_multiHandle, const_cast<curl_waitfd*>(extraFds.span().data()), extraFds.size(), timeoutMS, &numFds);
+ }
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++void CurlMultiHandle::closeIdleConnectionsHaiku()
++{
++    // As after a network change: libcurl closes the pool's idle connections
++    // (and would not reuse one in use, of which there is none when called).
++    curl_multi_setopt(m_multiHandle, CURLMOPT_NETWORK_CHANGED, CURLMNWC_CLEAR_CONNS);
++}
++#endif
++
+ CURLMcode CurlMultiHandle::wakeUp()
+ {
+     return curl_multi_wakeup(m_multiHandle);
+@@ -289,6 +316,140 @@ CURLMsg* CurlMultiHandle::readInfo(int& messagesInQueue)
      return curl_multi_info_read(m_multiHandle, &messagesInQueue);
  }
  
@@ -121552,7 +121587,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
  // CurlHandle -------------------------------------------------
  
  CurlHandle::CurlHandle()
-@@ -297,6 +449,10 @@ CurlHandle::CurlHandle()
+@@ -297,6 +458,10 @@ CurlHandle::CurlHandle()
      curl_easy_setopt(m_handle, CURLOPT_ERRORBUFFER, m_errorBuffer);
      curl_easy_setopt(m_handle, CURLOPT_NOSIGNAL, 1L);
      curl_easy_setopt(m_handle, CURLOPT_COOKIEFILE, nullptr);
@@ -121563,7 +121598,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
  
      enableShareHandle();
      enableAcceptEncoding();
-@@ -359,11 +515,44 @@ void CurlHandle::disableServerTrustEvaluation()
+@@ -359,11 +524,44 @@ void CurlHandle::disableServerTrustEvaluation()
      setSslVerifyHost(CurlHandle::VerifyHost::LooseNameCheck);
  }
  
@@ -121608,7 +121643,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
      if (!m_sslVerifier)
          lazyInitialize(m_sslVerifier, makeUnique<CurlSSLVerifier>(sslCtx));
  
-@@ -457,6 +646,24 @@ void CurlHandle::removeRequestHeader(const String& name)
+@@ -457,6 +655,24 @@ void CurlHandle::removeRequestHeader(const String& name)
      appendRequestHeader(WTF::move(header));
  }
  
@@ -121633,7 +121668,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
  void CurlHandle::appendRequestHeader(const String& header)
  {
      if (startsWithLettersIgnoringASCIICase(header, "proxy-"_s)) {
-@@ -494,16 +701,120 @@ void CurlHandle::enableProxyRequestHeaders()
+@@ -494,16 +710,120 @@ void CurlHandle::enableProxyRequestHeaders()
      const struct curl_slist* headers = m_proxyRequestHeaders.head();
      curl_easy_setopt(m_handle, CURLOPT_PROXYHEADER, headers);
  }
@@ -121754,7 +121789,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
  #if LIBCURL_VERSION_NUM <= 0x075500
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_ALPN, 1L);
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_NPN, 0L);
-@@ -563,6 +874,25 @@ void CurlHandle::enableAltSvc()
+@@ -563,6 +883,25 @@ void CurlHandle::enableAltSvc()
      if (CurlContext::singleton().alternativeServicesStorageFile().isEmpty())
          return;
  
@@ -121780,15 +121815,24 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
      long altSvcCtrl = CURLALTSVC_H1;
      altSvcCtrl |= CurlContext::singleton().isHttp2Enabled() ? CURLALTSVC_H2 : 0;
      altSvcCtrl |= CurlContext::singleton().isHttp3Enabled() ? CURLALTSVC_H3 : 0;
-@@ -648,6 +978,53 @@ static CURLoption safeTimeValue(double time)
+@@ -648,6 +987,62 @@ static CURLoption safeTimeValue(double time)
      return static_cast<CURLoption>(value);
  }
  
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
-+void CurlHandle::setPartitionShareHaiku(Ref<CurlPartitionShareHaiku>&& share)
++static char s_sharedConnectionsMarkerHaiku;
++
++void CurlHandle::setPartitionShareHaiku(Ref<CurlPartitionShareHaiku>&& share, bool sharesConnections)
 +{
 +    curl_easy_setopt(m_handle, CURLOPT_SHARE, share->handle());
++    curl_easy_setopt(m_handle, CURLOPT_PRIVATE, sharesConnections ? &s_sharedConnectionsMarkerHaiku : nullptr);
 +    m_partitionShareHaiku = WTF::move(share);
++}
++
++bool CurlHandle::sharesConnectionsHaiku(CURL* handle)
++{
++    char* marker = nullptr;
++    return handle && curl_easy_getinfo(handle, CURLINFO_PRIVATE, &marker) == CURLE_OK && marker == &s_sharedConnectionsMarkerHaiku;
 +}
 +
 +void CurlHandle::setProxyHaiku(const String& proxyURL, const String& user, const String& password)
@@ -121834,7 +121878,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
  void CurlHandle::setDnsCacheTimeout(Seconds timeout)
  {
      curl_easy_setopt(m_handle, CURLOPT_DNS_CACHE_TIMEOUT, safeTimeValue(timeout.seconds()));
-@@ -688,6 +1065,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
+@@ -688,6 +1083,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
      curl_easy_setopt(m_handle, CURLOPT_READDATA, userData);
  }
  
@@ -121847,7 +121891,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
  void CurlHandle::setSslCtxCallbackFunction(curl_ssl_ctx_callback callbackFunc, void* userData)
  {
      curl_easy_setopt(m_handle, CURLOPT_SSL_CTX_DATA, userData);
-@@ -709,6 +1092,10 @@ void CurlHandle::enableConnectionOnly()
+@@ -709,6 +1110,10 @@ void CurlHandle::enableConnectionOnly()
  
  std::optional<String> CurlHandle::getProxyUrl()
  {
@@ -121859,7 +121903,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..75bb8518b39ac60ba75112bdf5e1c812
      if (proxy.mode() == CurlProxySettings::Mode::Default)
          return std::nullopt;
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore/platform/network/curl/CurlContext.h
-index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c92703a7db 100644
+index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..f54c931e2ea5141754b1eefe62a224d016a2a47a 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.h
 +++ b/Source/WebCore/platform/network/curl/CurlContext.h
 @@ -30,9 +30,11 @@
@@ -121927,7 +121971,19 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c9
  
      Seconds m_dnsCacheTimeout { Seconds::fromMinutes(5) };
      Seconds m_connectTimeout { 30.0 };
-@@ -216,6 +248,9 @@ private:
+@@ -181,6 +213,11 @@ public:
+ 
+     CURLMcode poll(const Vector<curl_waitfd>&, int);
+     CURLMcode wakeUp();
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // Closes the connections in the multi handle's own pool that no transfer
++    // uses (a share's pool is not touched).
++    void closeIdleConnectionsHaiku();
++#endif
+     CURLMcode perform(int&);
+     CURLMsg* readInfo(int&);
+ 
+@@ -216,6 +253,9 @@ private:
  // CurlHandle -------------------------------------------------
  
  class CertificateInfo;
@@ -121937,7 +121993,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c9
  class CurlSSLVerifier;
  class HTTPHeaderMap;
  class NetworkLoadMetrics;
-@@ -260,6 +295,9 @@ public:
+@@ -260,6 +300,9 @@ public:
      void appendRequestHeader(const String& name, const String& value);
      void appendRequestHeader(const String& name);
      void removeRequestHeader(const String& name);
@@ -121947,7 +122003,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c9
  
      void enableHttp();
      void enableHttpGetRequest();
-@@ -277,6 +315,15 @@ public:
+@@ -277,6 +320,15 @@ public:
      void setHttpAuthUserPass(const String&, const String&, long authType = CURLAUTH_ANY);
  
      void disableServerTrustEvaluation();
@@ -121963,7 +122019,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c9
      void setCACertPath(UTF8CStringView);
      void setCACertBlob(void*, size_t);
      void setSslVerifyPeer(VerifyPeer);
-@@ -285,6 +332,21 @@ public:
+@@ -285,6 +337,24 @@ public:
      void setSslECCurves(const char*);
  
      void enableProxyIfExists();
@@ -121972,7 +122028,10 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c9
 +    // caches a partition shares (third-party requests per top-level site,
 +    // each non-default session its own), its proxy, and more names libcurl
 +    // resolves to given addresses (CURLOPT_RESOLVE).
-+    void setPartitionShareHaiku(Ref<CurlPartitionShareHaiku>&&);
++    void setPartitionShareHaiku(Ref<CurlPartitionShareHaiku>&&, bool sharesConnections);
++    // Whether a handle's connections are in its share's pool, not the request
++    // scheduler's multi handle's (#620).
++    static bool sharesConnectionsHaiku(CURL*);
 +    void setPartitionHaiku(const String& partition) { m_partitionHaiku = partition; }
 +    // The session and partition whose HTTP/3 memory the handle uses (#414).
 +    void setHttp3ScopeHaiku(const String& scope) { m_http3ScopeHaiku = scope; }
@@ -121985,7 +122044,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c9
  
      void setDnsCacheTimeout(Seconds);
      void setConnectTimeout(Seconds);
-@@ -294,6 +356,7 @@ public:
+@@ -294,6 +364,7 @@ public:
      void setHeaderCallbackFunction(curl_write_callback, void*);
      void setWriteCallbackFunction(curl_write_callback, void*);
      void setReadCallbackFunction(curl_read_callback, void*);
@@ -121993,7 +122052,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c9
      void setSslCtxCallbackFunction(curl_ssl_ctx_callback, void*);
      void setDebugCallbackFunction(curl_debug_callback, void*);
  
-@@ -327,8 +390,10 @@ private:
+@@ -327,8 +398,10 @@ private:
          String cipher;
      };
  
@@ -122004,7 +122063,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..61023783da4432b6e6e89355f49126c9
  
      static CURLcode willSetupSslCtxCallback(CURL*, void* sslCtx, void* userData);
      CURLcode willSetupSslCtx(void* sslCtx);
-@@ -344,8 +409,21 @@ private:
+@@ -344,8 +417,21 @@ private:
      CurlSList m_proxyRequestHeaders;
  
      const std::unique_ptr<CurlSSLVerifier> m_sslVerifier;
@@ -122826,7 +122885,7 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d2439b1c6b8b232fd96f73206e1ec5fefb3cae0c
+index 0000000000000000000000000000000000000000..422a50587f59f6edbcc3f96742145a0ad7957f8a
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 @@ -0,0 +1,1019 @@
@@ -123301,7 +123360,7 @@ index 0000000000000000000000000000000000000000..d2439b1c6b8b232fd96f73206e1ec5fe
 +    // Caches: a third party's per top-level site, every non-default
 +    // session's apart from the profile's.
 +    if (!partition.isEmpty() || !m_isDefaultSession)
-+        handle.setPartitionShareHaiku(CurlPartitionShareHaiku::get(m_sessionKey, partition, use == Use::Request));
++        handle.setPartitionShareHaiku(CurlPartitionShareHaiku::get(m_sessionKey, partition, use == Use::Request), use == Use::Request);
 +    handle.setPartitionHaiku(partition);
 +    handle.setHttp3ScopeHaiku(http3ScopeHaiku(partition));
 +    if (!partition.isEmpty() && CurlContext::singleton().isAltSvcEnabled()) {
@@ -126337,14 +126396,15 @@ index 64dbc254d60ad4fb87da4d1c829e1d5ae7146544..9e5b8a12357ab534c66e33e17116db5d
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
-index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d76f61e6c8 100644
+index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..119729a2feb2162aac4e3537bbcd6780573d497a 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
-@@ -27,8 +27,13 @@
+@@ -27,8 +27,14 @@
  
  #include "config.h"
  #include "CurlRequestScheduler.h"
 +
++#include <cmath>
 +#include <cstdlib>
 +#include <cstring>
  #include <wtf/TZoneMallocInlines.h>
@@ -126354,7 +126414,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  
  #if USE(CURL)
  
-@@ -38,28 +43,100 @@ namespace WebCore {
+@@ -38,28 +44,152 @@ namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(CurlRequestScheduler);
  
@@ -126393,9 +126453,8 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
 +    for (auto& worker : m_workers)
 +        states.append(worker->stateHaiku());
 +    return states;
- }
- 
--bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client)
++}
++
 +void CurlRequestScheduler::wakeUpHaiku()
 +{
 +    for (auto& worker : m_workers)
@@ -126427,6 +126486,58 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
 +}
 +#endif
 +
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++// Summit #620: libcurl closes a pooled connection idle past its reuse limit
++// (CURLOPT_MAXAGE_CONN, 118 s) only when a new transfer looks in the same
++// pool. A worker's own pool (the profile's requests to the sites the pages
++// are at; a third party's connections are in its site's share, #327, which
++// goes a minute after the site's last tab) was looked in only by the next
++// such request on that worker, so after the tabs closed it kept their
++// connections, with their TLS buffers, HTTP/2 state and certificates, for
++// as long as none came: most of what the network process still held. Two
++// minutes after the last transfer through the pool ended, every connection
++// in it is past the reuse limit, so the worker closes them then: nothing it
++// could have reused goes. TLS sessions and DNS answers are in the shares
++// and stay. SUMMIT_KEEP_IDLE_CONNECTIONS=1 keeps them open.
++static constexpr Seconds idleConnectionLifetimeHaiku = 120_s;
++
++void CurlRequestScheduler::Worker::transferAddedHaiku(CURL* handle)
++{
++    if (CurlHandle::sharesConnectionsHaiku(handle))
++        return;
++    m_ownPoolTransfersHaiku.add(handle);
++    m_ownPoolUsedHaiku = true;
++}
++
++void CurlRequestScheduler::Worker::transferRemovedHaiku(CURL* handle)
++{
++    if (m_ownPoolTransfersHaiku.remove(handle))
++        m_ownPoolUsedAtHaiku = MonotonicTime::now();
++}
++
++// The poll's timeout: until the pool's idle connections are due to close.
++int CurlRequestScheduler::Worker::closeIdleConnectionsHaiku()
++{
++    if (!m_ownPoolUsedHaiku || !m_ownPoolTransfersHaiku.isEmpty())
++        return INT_MAX;
++    auto remaining = m_ownPoolUsedAtHaiku + idleConnectionLifetimeHaiku - MonotonicTime::now();
++    if (remaining > 0_s)
++        return static_cast<int>(std::ceil(remaining.milliseconds())) + 1;
++    m_ownPoolUsedHaiku = false;
++    static const bool keeps = [] {
++        const char* value = getenv("SUMMIT_KEEP_IDLE_CONNECTIONS");
++        return value && value[0] == '1';
++    }();
++    if (!keeps) {
++        m_curlMultiHandle->closeIdleConnectionsHaiku();
++        // What they held was freed on this thread: its heap gives it back
++        // now (an idle thread's heap would keep it until the next release).
++        WTF::releaseFastMallocFreeMemoryForThisThread();
++    }
++    return INT_MAX;
++}
++#endif
++
 +CurlRequestScheduler::Worker& CurlRequestScheduler::workerForHost(const String& host)
 +{
 +    return *m_workers[host.hash() % m_workers.size()];
@@ -126442,8 +126553,9 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
 +{
 +    Locker locker { m_assignmentLock };
 +    m_assignments.remove(client);
-+}
-+
+ }
+ 
+-bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client)
 +bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client, const String& host)
  {
      ASSERT(isMainThread());
@@ -126463,7 +126575,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
      return true;
  }
  
-@@ -70,10 +147,47 @@ void CurlRequestScheduler::cancel(CurlRequestSchedulerClient* client)
+@@ -70,10 +200,47 @@ void CurlRequestScheduler::cancel(CurlRequestSchedulerClient* client)
      if (!client)
          return;
  
@@ -126512,7 +126624,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  {
      {
          Locker locker { m_mutex };
-@@ -83,7 +197,7 @@ void CurlRequestScheduler::callOnWorkerThread(Function<void()>&& task)
+@@ -83,7 +250,7 @@ void CurlRequestScheduler::callOnWorkerThread(Function<void()>&& task)
      startOrWakeUpThread();
  }
  
@@ -126521,7 +126633,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  {
      ASSERT(isMainThread());
  
-@@ -108,7 +222,7 @@ void CurlRequestScheduler::startOrWakeUpThread()
+@@ -108,7 +275,7 @@ void CurlRequestScheduler::startOrWakeUpThread()
      }, ThreadType::Network);
  }
  
@@ -126530,7 +126642,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  {
      Locker locker { m_multiHandleMutex };
      if (!m_curlMultiHandle)
-@@ -117,7 +231,7 @@ void CurlRequestScheduler::wakeUpThreadIfPossible()
+@@ -117,7 +284,7 @@ void CurlRequestScheduler::wakeUpThreadIfPossible()
      m_curlMultiHandle->wakeUp();
  }
  
@@ -126539,7 +126651,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  {
      ASSERT(!isMainThread());
  
-@@ -128,7 +242,7 @@ void CurlRequestScheduler::stopThreadIfNoMoreJobRunning()
+@@ -128,7 +295,7 @@ void CurlRequestScheduler::stopThreadIfNoMoreJobRunning()
      m_runThread = false;
  }
  
@@ -126548,7 +126660,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  {
      {
          Locker locker { m_mutex };
-@@ -142,7 +256,7 @@ void CurlRequestScheduler::stopThread()
+@@ -142,7 +309,7 @@ void CurlRequestScheduler::stopThread()
      }
  }
  
@@ -126557,7 +126669,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  {
      ASSERT(!isMainThread());
  
-@@ -157,7 +271,7 @@ void CurlRequestScheduler::executeTasks()
+@@ -157,7 +324,7 @@ void CurlRequestScheduler::executeTasks()
          task();
  }
  
@@ -126566,7 +126678,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  {
      ASSERT(!isMainThread());
  
-@@ -169,6 +283,13 @@ void CurlRequestScheduler::workerThread()
+@@ -169,6 +336,13 @@ void CurlRequestScheduler::workerThread()
          m_curlMultiHandle->setMaxHostConnections(m_maxHostConnections);
      }
  
@@ -126580,7 +126692,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
      while (true) {
          {
              Locker locker { m_mutex };
-@@ -176,16 +297,26 @@ void CurlRequestScheduler::workerThread()
+@@ -176,16 +350,31 @@ void CurlRequestScheduler::workerThread()
                  break;
          }
  
@@ -126593,7 +126705,12 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
          executeTasks();
 +        auto tasksDone = MonotonicTime::now();
  
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        // Wakes when the pool's idle connections are due to close.
++        const int selectTimeoutMS = closeIdleConnectionsHaiku();
++#else
          const int selectTimeoutMS = INT_MAX;
++#endif
          m_curlMultiHandle->poll({ }, selectTimeoutMS);
 +        auto pollDone = MonotonicTime::now();
  
@@ -126607,7 +126724,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
          while (true) {
              int messagesInQueue = 0;
              CURLMsg* msg = m_curlMultiHandle->readInfo(messagesInQueue);
-@@ -193,10 +324,21 @@ void CurlRequestScheduler::workerThread()
+@@ -193,10 +382,21 @@ void CurlRequestScheduler::workerThread()
                  break;
  
              ASSERT(msg->msg == CURLMSG_DONE);
@@ -126629,7 +126746,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  //        stopThreadIfNoMoreJobRunning();
      }
  
-@@ -206,7 +348,7 @@ void CurlRequestScheduler::workerThread()
+@@ -206,7 +406,7 @@ void CurlRequestScheduler::workerThread()
      }
  }
  
@@ -126638,7 +126755,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  {
      client->retain();
  
-@@ -214,6 +356,9 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
+@@ -214,10 +414,16 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
          CURL* handle = client->setupTransfer();
          if (!handle) {
              completeTransfer(client, CURLE_FAILED_INIT);
@@ -126648,7 +126765,14 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
              return;
          }
  
-@@ -228,44 +373,48 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
+         m_curlMultiHandle->addHandle(handle);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        transferAddedHaiku(handle);
++#endif
+ 
+         ASSERT(!m_clientMaps.contains(handle));
+         m_clientMaps.set(handle, client);
+@@ -228,44 +434,51 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
      m_taskQueue.append(WTF::move(task));
  }
  
@@ -126694,6 +126818,9 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
 +                ASSERT(m_clientMaps.contains(client->handle()));
 +                m_clientMaps.remove(client->handle());
 +                m_curlMultiHandle->removeHandle(client->handle());
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++                transferRemovedHaiku(client->handle());
++#endif
 +            }
  
 -        completionHandler();
@@ -126717,15 +126844,16 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..ec7e5fd2cc387747e2a57e33322937d7
  
  }
 diff --git a/Source/WebCore/platform/network/curl/CurlRequestScheduler.h b/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
-index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..48ba643cb274c92e5f7150dbce675ee561a64e3d 100644
+index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..0e61f60513da6ea2a328903a43e05be25a175df7 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
-@@ -29,10 +29,13 @@
+@@ -29,10 +29,14 @@
  
  #include "CurlContext.h"
  #include <wtf/HashMap.h>
 +#include <wtf/HashSet.h>
  #include <wtf/Lock.h>
++#include <wtf/MonotonicTime.h>
  #include <wtf/Noncopyable.h>
  #include <wtf/RefPtr.h>
  #include <wtf/TZoneMalloc.h>
@@ -126734,7 +126862,7 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..48ba643cb274c92e5f7150dbce675ee5
  
  namespace WTF {
  class Thread;
-@@ -42,6 +45,12 @@ namespace WebCore {
+@@ -42,6 +46,12 @@ namespace WebCore {
  
  class CurlRequestSchedulerClient;
  
@@ -126747,7 +126875,7 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..48ba643cb274c92e5f7150dbce675ee5
  class CurlRequestScheduler {
      WTF_MAKE_TZONE_ALLOCATED(CurlRequestScheduler);
      WTF_MAKE_NONCOPYABLE(CurlRequestScheduler);
-@@ -50,40 +59,85 @@ public:
+@@ -50,40 +60,96 @@ public:
      CurlRequestScheduler(long maxConnects, long maxTotalConnections, long maxHostConnections);
      ~CurlRequestScheduler();
  
@@ -126851,6 +126979,17 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..48ba643cb274c92e5f7150dbce675ee5
 +        long m_maxConnects;
 +        long m_maxTotalConnections;
 +        long m_maxHostConnections;
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        int closeIdleConnectionsHaiku();
++        void transferAddedHaiku(CURL*);
++        void transferRemovedHaiku(CURL*);
++        // Worker thread only: the transfers whose connections are in the
++        // multi handle's own pool, when the last of them ended, and whether
++        // the pool may still have connections.
++        HashSet<CURL*> m_ownPoolTransfersHaiku;
++        MonotonicTime m_ownPoolUsedAtHaiku;
++        bool m_ownPoolUsedHaiku { false };
++#endif
 +    };
 +
 +    Worker& workerForHost(const String& host);
@@ -127163,7 +127302,7 @@ index 0b3c6dc95533467d41d4314ef777c4cc7ea8608f..dbd87beeac10f5ff1362f1cefd2e8b37
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp b/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
-index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..45f1abcb60f47922e8275b003c8ddc8cd40769c1 100644
+index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..5e7f998a1ed8966ea1c38dc278754e65597cbccc 100644
 --- a/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
 @@ -31,6 +31,16 @@
@@ -127197,7 +127336,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..45f1abcb60f47922e8275b003c8ddc8c
      auto* ctx = static_cast<SSL_CTX*>(sslCtx);
  
      SSL_CTX_set_app_data(ctx, this);
-@@ -50,6 +67,212 @@ CurlSSLVerifier::CurlSSLVerifier(void* sslCtx)
+@@ -50,6 +67,221 @@ CurlSSLVerifier::CurlSSLVerifier(void* sslCtx)
  #endif
  }
  
@@ -127355,6 +127494,15 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..45f1abcb60f47922e8275b003c8ddc8c
 +    if (!ctx)
 +        return;
 +    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
++    // A connection's read and write buffers (about 17 KiB each) go when they
++    // are empty, as BoringSSL always does (#620): idle connections kept them
++    // (6.2 MiB for 84 connections 3 minutes after 12 of 14 tabs closed).
++    static const bool keepsBuffers = [] {
++        const char* value = getenv("SUMMIT_TLS_KEEP_BUFFERS");
++        return value && value[0] == '1';
++    }();
++    if (!keepsBuffers)
++        SSL_CTX_set_mode(ctx, SSL_MODE_RELEASE_BUFFERS);
 +    if (SSL_CTX_get_security_callback(ctx) != securityCallbackHaiku) {
 +        SSL_CTX_set_ex_data(ctx, securityDefaultIndexHaiku(), reinterpret_cast<void*>(SSL_CTX_get_security_callback(ctx)));
 +        SSL_CTX_set_security_callback(ctx, securityCallbackHaiku);
@@ -127410,7 +127558,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..45f1abcb60f47922e8275b003c8ddc8c
  std::unique_ptr<WebCore::CertificateInfo> CurlSSLVerifier::createCertificateInfo(std::optional<long>&& verifyResult)
  {
      if (!verifyResult)
-@@ -76,6 +299,19 @@ int CurlSSLVerifier::verifyCallback(int preverified, X509_STORE_CTX* ctx)
+@@ -76,6 +308,19 @@ int CurlSSLVerifier::verifyCallback(int preverified, X509_STORE_CTX* ctx)
      auto verifier = static_cast<CurlSSLVerifier*>(SSL_CTX_get_app_data(sslCtx));
  
      verifier->collectInfo(ctx);
@@ -154458,7 +154606,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..e78ff36a44ced6c4bb3f778922e0e757
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..72ac127ffc2c84d3158c2b8dd014d2b6cc1887ec 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..b86e927d5a7ef246c3e3c3e04f8822a8ae9b4dfb 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,6 +26,9 @@
@@ -154604,7 +154752,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..72ac127ffc2c84d3158c2b8dd014d2b6
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +224,340 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +224,344 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -154822,6 +154970,10 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..72ac127ffc2c84d3158c2b8dd014d2b6
 +
 +void NetworkSessionSoup::dropSiteSessionSummit(const String& site)
 +{
++    // The site's own servers' TLS sessions, kept by the session's own
++    // SoupSession: each holds a whole connection (#620). A revisit makes a
++    // full handshake, as it would after ten minutes.
++    SummitTLSSessions::forgetSite(soupSession(), site);
 +    auto found = m_siteSessionsSummit.find(site);
 +    if (found == m_siteSessionsSummit.end())
 +        return;
@@ -156681,10 +156833,10 @@ index 0000000000000000000000000000000000000000..9c6a8a0f33d7ac95953f5247d3eda529
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c40942f5f07d7c880728e32e7c231d630fe737b1
+index 0000000000000000000000000000000000000000..7b6129639fe866d636920dd959ac26d477ed4a79
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.cpp
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,200 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -156863,20 +157015,41 @@ index 0000000000000000000000000000000000000000..c40942f5f07d7c880728e32e7c231d63
 +        cache->entries.clear();
 +}
 +
++void forgetSite(SoupSession* session, const String& site)
++{
++    auto* cache = session ? cacheOf(session) : nullptr;
++    if (!cache || site.isEmpty())
++        return;
++    auto now = MonotonicTime::now();
++    auto infix = makeString("://"_s, site, ' ');
++    unsigned before = cache->entries.size();
++    cache->entries.removeIf([&](auto& entry) {
++        if (now - entry.value.handshakeAt > entryLifetime)
++            return true;
++        size_t found = entry.key.find(infix);
++        // After the scheme, which has no spaces: the key's site part.
++        return found != notFound && entry.key.find(' ') == found + infix.length() - 1;
++    });
++    if (logs())
++        g_message("Summit TLS sessions: forgot %u under %s (%u left)", before - cache->entries.size(), makeUTF8CString(site).legacyCStringPointer(), cache->entries.size());
++}
++
 +} // namespace WebKit::SummitTLSSessions
 +
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.h b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6b20e4330bbce91b9d75893e80932aa783e8e1a
+index 0000000000000000000000000000000000000000..055998b2f88ab30742ff09d468cb3a6ee3839d47
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitTLSSessionsSoup.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,52 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#if USE(SOUP) && USE(SUMMIT)
++
++#include <wtf/Forward.h>
 +
 +typedef struct _SoupSession SoupSession;
 +
@@ -156914,6 +157087,10 @@ index 0000000000000000000000000000000000000000..e6b20e4330bbce91b9d75893e80932aa
 +void detach(SoupSession*);
 +// Forgets what session kept (its cookies were cleared).
 +void clear(SoupSession*);
++// Forgets what session kept under the top-level site (no page is at it any
++// more, #620), and anything past its lifetime. Each entry holds a whole
++// connection's TLS state with the server's certificate chain (about 50 KiB).
++void forgetSite(SoupSession*, const String& site);
 +
 +} // namespace WebKit::SummitTLSSessions
 +
