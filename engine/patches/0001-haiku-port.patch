@@ -47569,7 +47569,7 @@ index 71311baec0902f678c2e9889de8c7665a2bb11be..9506bfefa450fedf9b9d9ca25a40af7f
  #endif
  
 diff --git a/Source/WebCore/page/SecurityOrigin.cpp b/Source/WebCore/page/SecurityOrigin.cpp
-index ed45f09dd970491855af26a8c6a233e8ee820fa1..9cd4d7e395f6d31abc16bc86e2a675ff36e179a0 100644
+index ed45f09dd970491855af26a8c6a233e8ee820fa1..078a9b18dca33dd68ca434c2ff2bb0411cc0ebb2 100644
 --- a/Source/WebCore/page/SecurityOrigin.cpp
 +++ b/Source/WebCore/page/SecurityOrigin.cpp
 @@ -101,6 +101,14 @@ static bool shouldTreatAsPotentiallyTrustworthy(StringView protocol, StringView
@@ -47586,6 +47586,22 @@ index ed45f09dd970491855af26a8c6a233e8ee820fa1..9cd4d7e395f6d31abc16bc86e2a675ff
 +
      return false;
  }
+ 
+@@ -386,7 +394,14 @@ bool SecurityOrigin::canDisplay(const URL& url, const OriginAccessPatterns& patt
+         return true;
+ 
+ #if !PLATFORM(IOS_FAMILY) && !ENABLE(BUBBLEWRAP_SANDBOX)
+-    if (m_data.protocol() == "file"_s && url.protocolIsFile() && !FileSystem::filesHaveSameVolume(m_filePath, url.fileSystemPath()))
++    if (m_data.protocol() == "file"_s && url.protocolIsFile() && !FileSystem::filesHaveSameVolume(m_filePath, url.fileSystemPath())
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        // A web process restricted to its own files on air/OS (restrict_team(),
++        // summit#523) cannot look at the page's files: as with bubblewrap, the
++        // network process reads them.
++        && FileSystem::fileExists(m_filePath)
++#endif
++        )
+         return false;
+ #endif
  
 diff --git a/Source/WebCore/page/SecurityPolicy.cpp b/Source/WebCore/page/SecurityPolicy.cpp
 index 7f615a344f9d16f36337d4c742f98ce90bf0b2ba..76beb1802978cacd2e3a9154823f0e1eb33c00da 100644
@@ -77414,10 +77430,10 @@ index 0000000000000000000000000000000000000000..ff582f23094174fff0cf70369a24713f
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c22f98503b5436d9cdf07c717d62ecd59920db44
+index 0000000000000000000000000000000000000000..1c835fbd937d99d014c22b3c2c40523cee7afa32
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
-@@ -0,0 +1,2336 @@
+@@ -0,0 +1,2359 @@
 +/*
 + * Copyright (C) 2014-2016 Haiku, Inc.
 + *
@@ -77481,6 +77497,8 @@ index 0000000000000000000000000000000000000000..c22f98503b5436d9cdf07c717d62ecd5
 +#include "wtf/NeverDestroyed.h"
 +
 +#include <support/Autolock.h>
++#include <errno.h>
++#include <fcntl.h>
 +#include <sys/stat.h>
 +#include <unistd.h>
 +#include <support/Locker.h>
@@ -77733,6 +77751,23 @@ index 0000000000000000000000000000000000000000..c22f98503b5436d9cdf07c717d62ecd5
 +    Function<void(std::unique_ptr<BPositionIO>&&)> m_completion;
 +};
 +
++#if USE(SUMMIT)
++// A file: URL the web process may not read itself: on air/OS it restricts
++// itself to the files it needs (restrict_team(), summit#523), so the network
++// process reads the user's media files, as it reads the page's own.
++static bool isUnreadableMediaFileHaiku(const URL& url)
++{
++    if (!url.protocolIsFile())
++        return false;
++    int file = open(makeUTF8CString(url.fileSystemPath()).legacyCStringPointer(), O_RDONLY | O_CLOEXEC);
++    if (file >= 0) {
++        close(file);
++        return false;
++    }
++    return errno == EACCES || errno == EPERM;
++}
++#endif
++
 +// Page thread, holding m_mediaLock.
 +bool MediaPlayerPrivate::startPrefetchHaiku(const URL& url)
 +{
@@ -77792,7 +77827,11 @@ index 0000000000000000000000000000000000000000..c22f98503b5436d9cdf07c717d62ecd5
 +    m_requestContext = std::make_unique<MediaRequestContext>(m_player.mediaResourceLoader());
 +
 +    URL parsedURL { url };
-+    if (!((parsedURL.protocolIsBlob() || parsedURL.protocolIsData()) && startPrefetchHaiku(parsedURL))) {
++    bool fetchThroughWebCore = parsedURL.protocolIsBlob() || parsedURL.protocolIsData();
++#if USE(SUMMIT)
++    fetchThroughWebCore = fetchThroughWebCore || isUnreadableMediaFileHaiku(parsedURL);
++#endif
++    if (!(fetchThroughWebCore && startPrefetchHaiku(parsedURL))) {
 +        m_loadingThread = spawn_thread(loadingThread, "media loader", B_NORMAL_PRIORITY, this);
 +        if (m_loadingThread >= 0)
 +            resume_thread(m_loadingThread);
@@ -79400,7 +79439,7 @@ index 0000000000000000000000000000000000000000..c22f98503b5436d9cdf07c717d62ecd5
 +    // Fetched by WebCore already (startPrefetchHaiku()).
 +    if (m_prefetchedHaiku && m_prefetched && !m_downloadFile)
 +        m_downloadFile = m_prefetched.release();
-+    if (mediaURL.Protocol() == "file" && (mediaURL.Host().IsEmpty() || mediaURL.Host() == "localhost")) {
++    if (!m_downloadFile && mediaURL.Protocol() == "file" && (mediaURL.Host().IsEmpty() || mediaURL.Host() == "localhost")) {
 +        BString path = BUrl::UrlDecode(mediaURL.Path());
 +        hasLocalFile = get_ref_for_path(path.String(), &ref) == B_OK;
 +    }
@@ -79756,10 +79795,10 @@ index 0000000000000000000000000000000000000000..c22f98503b5436d9cdf07c717d62ecd5
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..30bc42a2d2fc452afc7b901dd4d62a6b892e69c6
+index 0000000000000000000000000000000000000000..5437db318814a5d368231f6dcf87d651ba58b1a8
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,341 @@
 +/*
 + * Copyright (C) 2014 Haiku, Inc.
 + *
@@ -80085,7 +80124,8 @@ index 0000000000000000000000000000000000000000..30bc42a2d2fc452afc7b901dd4d62a6b
 +        // in a temporary file whose name is removed at once (#428).
 +        bool m_keepMediaInMemory { false };
 +
-+        // A blob: or data: URL, fetched whole through WebCore into
++        // A blob: or data: URL (or a file: URL the process may not read),
++        // fetched whole through WebCore into
 +        // m_prefetched before the loading thread starts (load()).
 +        bool startPrefetchHaiku(const URL&);
 +        void didFinishPrefetchHaiku(std::unique_ptr<BPositionIO>&&);
@@ -101276,10 +101316,10 @@ index 0000000000000000000000000000000000000000..12f46a7fe47902618d9b7dcb76104adc
 +#endif // !LOG_DISABLED
 diff --git a/Source/WebCore/platform/haiku/MIMETypeRegistryHaiku.cpp b/Source/WebCore/platform/haiku/MIMETypeRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a0f1add1609500671875a9a3c696495ae8e46b14
+index 0000000000000000000000000000000000000000..cb2aee323e12461664e9515b737ba83242b711ce
 --- /dev/null
 +++ b/Source/WebCore/platform/haiku/MIMETypeRegistryHaiku.cpp
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,234 @@
 +/*
 + * Copyright (C) 2006 Zack Rusin <zack@kde.org>
 + * Copyright (C) 2006 Apple Computer, Inc.  All rights reserved.
@@ -101318,7 +101358,100 @@ index 0000000000000000000000000000000000000000..a0f1add1609500671875a9a3c696495a
 +#include <wtf/MainThread.h>
 +#include <wtf/text/CString.h>
 +
++#if USE(SUMMIT)
++#include <Directory.h>
++#include <Entry.h>
++#include <FindDirectory.h>
++#include <Message.h>
++#include <Node.h>
++#include <Path.h>
++#include <TypeConstants.h>
++#include <atomic>
++#include <fs_attr.h>
++#include <mutex>
++#include <wtf/HashMap.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/text/StringHash.h>
++#endif
++
 +namespace WebCore {
++
++#if USE(SUMMIT)
++// A web process that restricted itself on air/OS (restrict_team(),
++// summit#523) may not ask the registrar to guess a type: it reads the
++// extensions of the MIME database's types from its folders instead, once,
++// the first time it is refused. (BMimeType reads a type's own attributes
++// from the folders itself.)
++struct MIMEDatabaseFilesHaiku {
++    HashMap<String, String> typeForExtension;
++};
++
++static std::atomic<bool> s_registrarRefusedHaiku;
++
++static bool isRefusedHaiku(status_t status)
++{
++    if (status != B_NOT_ALLOWED && status != B_PERMISSION_DENIED)
++        return false;
++    s_registrarRefusedHaiku = true;
++    return true;
++}
++
++static void readMIMEDatabaseFolderHaiku(const char* path, MIMEDatabaseFilesHaiku& database)
++{
++    BDirectory folder(path);
++    BEntry superEntry;
++    while (folder.InitCheck() == B_OK && folder.GetNextEntry(&superEntry) == B_OK) {
++        BDirectory superFolder(&superEntry);
++        BEntry typeEntry;
++        while (superFolder.InitCheck() == B_OK && superFolder.GetNextEntry(&typeEntry) == B_OK) {
++            BNode node(&typeEntry);
++            attr_info info;
++            if (node.InitCheck() != B_OK || node.GetAttrInfo("META:EXTENS", &info) != B_OK
++                || info.size <= 0 || info.size > 65536)
++                continue;
++            Vector<char> buffer(info.size);
++            BMessage extensions;
++            char type[B_MIME_TYPE_LENGTH];
++            ssize_t typeLength = node.ReadAttr("META:TYPE", B_STRING_TYPE, 0, type, sizeof(type) - 1);
++            if (typeLength <= 0 || node.ReadAttr("META:EXTENS", info.type, 0, buffer.mutableSpan().data(), info.size) != info.size
++                || extensions.Unflatten(buffer.span().data()) != B_OK)
++                continue;
++            type[typeLength] = '\0';
++            String typeString = String::fromUTF8(type).convertToASCIILowercase();
++            const char* extension = nullptr;
++            for (int32 i = 0; extensions.FindString("extensions", i, &extension) == B_OK; i++) {
++                String extensionString = String::fromUTF8(extension).convertToASCIILowercase();
++                if (extensionString.startsWith('.'))
++                    extensionString = extensionString.substring(1);
++                if (extensionString.isEmpty())
++                    continue;
++                database.typeForExtension.add(extensionString, typeString);
++            }
++        }
++    }
++}
++
++static const MIMEDatabaseFilesHaiku& mimeDatabaseFilesHaiku()
++{
++    static NeverDestroyed<MIMEDatabaseFilesHaiku> database;
++    static std::once_flag once;
++    std::call_once(once, [] {
++        // The user's types first: they override the system's.
++        BPath path;
++        if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) == B_OK && path.Append("mime_db") == B_OK)
++            readMIMEDatabaseFolderHaiku(path.Path(), database.get());
++        char** paths = nullptr;
++        size_t count = 0;
++        if (find_paths(B_FIND_PATH_DATA_DIRECTORY, "mime_db", &paths, &count) == B_OK) {
++            for (size_t i = 0; i < count; i++)
++                readMIMEDatabaseFolderHaiku(paths[i], database.get());
++            free(paths);
++        }
++    });
++    return database.get();
++}
++#endif
++
 +struct ExtensionMap {
 +    const char* extension;
 +    const char* mimeType;
@@ -101375,13 +101508,23 @@ index 0000000000000000000000000000000000000000..a0f1add1609500671875a9a3c696495a
 +        ++extMap;
 +    }
 +
++#if USE(SUMMIT)
++    if (s_registrarRefusedHaiku)
++        return mimeDatabaseFilesHaiku().typeForExtension.get(str);
++#endif
++
 +    // Try system mime database.
 +    BString fakeFileName("filename.");
 +    fakeFileName.Append(str);
 +
 +    BMimeType type;
-+    if (BMimeType::GuessMimeType(fakeFileName.String(), &type) == B_OK)
++    status_t status = BMimeType::GuessMimeType(fakeFileName.String(), &type);
++    if (status == B_OK)
 +        return String::fromUTF8(type.Type());
++#if USE(SUMMIT)
++    if (isRefusedHaiku(status))
++        return mimeDatabaseFilesHaiku().typeForExtension.get(str);
++#endif
 +
 +    // unknown
 +    return String();
@@ -150798,15 +150941,18 @@ index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..b24f8c4a6c65adc09f5ff8cfd218bcee
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
-index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..818964ef231a6c71775ab5ba7d248cdc412def08 100644
+index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..9dc74cb9e782d21209090956732b38c9e3f25b71 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
-@@ -29,11 +29,117 @@
+@@ -29,11 +29,125 @@
  #include "AuxiliaryProcessMain.h"
  #include "NetworkProcess.h"
  #include "NetworkSession.h"
 +#if PLATFORM(HAIKU)
 +#include "ProcessDiagnosticsHaiku.h"
++#if USE(SUMMIT)
++#include "TeamRestrictionsHaiku.h"
++#endif
 +#include <WebCore/CurlContext.h>
 +#include <WebCore/CurlRequestScheduler.h>
 +#include <cstring>
@@ -150913,13 +151059,18 @@ index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..818964ef231a6c71775ab5ba7d248cdc
 +            return report;
 +        });
 +        ProcessDiagnosticsHaiku::start("network");
++#if USE(SUMMIT)
++        // Before the browser's connection is read: the network process keeps
++        // its profile, the downloads folders and mdns_server (summit#523).
++        restrictNetworkProcessHaiku();
++#endif
 +        return true;
 +    }
 +#endif
      void platformFinalize() override
      {
          Vector<PAL::SessionID> sessionIDs;
-@@ -47,7 +153,14 @@ public:
+@@ -47,7 +161,14 @@ public:
  
  int NetworkProcessMain(int argc, char** argv)
  {
@@ -157637,10 +157788,10 @@ index 0000000000000000000000000000000000000000..4aa2934a71c2730e955d5e2bd68b3ad9
 +
 +#endif
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
-index 7325f3dd77c121101b67298196b80550d53d5a17..32471155f2eaf9764ebc900c0c6cde1dc40758de 100644
+index 7325f3dd77c121101b67298196b80550d53d5a17..be06f8a94e9f3523af0f70abaf506da7f006cef5 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
-@@ -37,6 +37,20 @@
+@@ -37,6 +37,23 @@
  #include <wtf/darwin/DispatchExtras.h>
  #endif
  
@@ -157650,6 +157801,9 @@ index 7325f3dd77c121101b67298196b80550d53d5a17..32471155f2eaf9764ebc900c0c6cde1d
 +
 +#if PLATFORM(HAIKU)
 +#include "MDNSResponderHaiku.h"
++#if USE(SUMMIT)
++#include "TeamRestrictionsHaiku.h"
++#endif
 +#include <Message.h>
 +#include <arpa/inet.h>
 +#include <wtf/MainThread.h>
@@ -157661,7 +157815,7 @@ index 7325f3dd77c121101b67298196b80550d53d5a17..32471155f2eaf9764ebc900c0c6cde1d
  namespace WebKit {
  
  #define MDNS_RELEASE_LOG(fmt, ...) RELEASE_LOG(Network, "%p - NetworkMDNSRegister::" fmt, this, ##__VA_ARGS__)
-@@ -58,9 +72,54 @@ NetworkMDNSRegister::NetworkMDNSRegister(NetworkConnectionToWebProcess& connecti
+@@ -58,9 +75,59 @@ NetworkMDNSRegister::NetworkMDNSRegister(NetworkConnectionToWebProcess& connecti
  }
  #endif
  
@@ -157678,7 +157832,12 @@ index 7325f3dd77c121101b67298196b80550d53d5a17..32471155f2eaf9764ebc900c0c6cde1d
 +
 +static status_t sendToMDNSServer(uint32 what, const UTF8CString& name, const UTF8CString& address)
 +{
++#if USE(SUMMIT)
++    // Found before the process restricted itself (summit#523).
++    BMessenger server = mdnsServerMessengerHaiku();
++#else
 +    BMessenger server(mdnsServerSignature);
++#endif
 +    if (!server.IsValid())
 +        return B_NAME_NOT_FOUND;
 +    BMessage request(what);
@@ -157716,7 +157875,7 @@ index 7325f3dd77c121101b67298196b80550d53d5a17..32471155f2eaf9764ebc900c0c6cde1d
  
  void NetworkMDNSRegister::ref() const
  {
-@@ -187,11 +246,50 @@ void NetworkMDNSRegister::registerMDNSName(WebCore::ScriptExecutionContextIdenti
+@@ -187,11 +254,50 @@ void NetworkMDNSRegister::registerMDNSName(WebCore::ScriptExecutionContextIdenti
  
  void NetworkMDNSRegister::unregisterMDNSNames(WebCore::ScriptExecutionContextIdentifier documentIdentifier)
  {
@@ -165867,10 +166026,10 @@ index 0000000000000000000000000000000000000000..36d23b0de3f0b8dbc7e6bf295f652f8a
 +} // namespace WebKit
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..52dafaf230b9a832b37e7f8937bb760f63e07377
+index 0000000000000000000000000000000000000000..16b793f834e583ba125f65a624b049fe7ac4e740
 --- /dev/null
 +++ b/Source/WebKit/PlatformHaiku.cmake
-@@ -0,0 +1,508 @@
+@@ -0,0 +1,509 @@
 +include(Headers.cmake)
 +include(Platform/Curl.cmake)
 +
@@ -165926,6 +166085,7 @@ index 0000000000000000000000000000000000000000..52dafaf230b9a832b37e7f8937bb760f
 +    Shared/haiku/NativeWebEventsHaiku.cpp
 +    Shared/haiku/WebMemorySamplerHaiku.cpp
 +    Shared/haiku/ProcessDiagnosticsHaiku.cpp
++    Shared/haiku/TeamRestrictionsHaiku.cpp
 +
 +    UIProcess/DefaultUndoController.cpp
 +    UIProcess/API/haiku/WebKitContext.cpp
@@ -175049,6 +175209,707 @@ index 0000000000000000000000000000000000000000..e5b76e31655a3a7a3f07c4ba7cd992ad
 +} while (0)
 +
 +#endif // PLATFORM(HAIKU)
+diff --git a/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b24d6c65ae0096afc6535727c993305540c8c45c
+--- /dev/null
++++ b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
+@@ -0,0 +1,654 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "TeamRestrictionsHaiku.h"
++
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++
++#include "MDNSResponderHaiku.h"
++#include <FindDirectory.h>
++#include <MediaDefs.h>
++#include <MediaRoster.h>
++#include <OS.h>
++#include <cerrno>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <dirent.h>
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <fontconfig/fontconfig.h>
++#include <fs_info.h>
++#include <image.h>
++#include <string>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <vector>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/text/StringView.h>
++
++#if __has_include(<team_restrictions.h>)
++#include <team_restrictions.h>
++#endif
++
++extern char** environ;
++
++namespace WebKit {
++
++namespace {
++
++// <team_restrictions.h> of air/OS. The SDKs Summit builds with do not have
++// it yet, so the call is looked up when the process starts.
++constexpr uint32 restrictFiles = 0x001;
++constexpr uint32 restrictLoadImage = 0x002;
++constexpr uint32 restrictExec = 0x004;
++constexpr uint32 restrictFork = 0x008;
++constexpr uint32 restrictSockets = 0x010;
++constexpr uint32 restrictPorts = 0x020;
++constexpr uint32 restrictAreas = 0x040;
++constexpr uint32 restrictDebug = 0x080;
++constexpr uint32 restrictSignals = 0x100;
++constexpr uint32 restrictLogDenials = 0x80000000U;
++constexpr uint32 pathRead = 0x01;
++constexpr uint32 pathWrite = 0x02;
++
++struct RestrictedPath {
++    const char* path;
++    uint32 access;
++};
++
++struct Restrictions {
++    uint32 flags;
++    const RestrictedPath* paths;
++    uint32 pathCount;
++    const team_id* teams;
++    uint32 teamCount;
++};
++
++#if __has_include(<team_restrictions.h>)
++static_assert(sizeof(Restrictions) == sizeof(team_restrictions));
++static_assert(sizeof(RestrictedPath) == sizeof(team_restricted_path));
++static_assert(restrictSignals == B_TEAM_RESTRICT_SIGNALS && pathWrite == B_TEAM_RESTRICT_PATH_WRITE);
++#endif
++
++using RestrictTeamFunction = status_t (*)(const Restrictions*);
++
++enum class Mode { Off, On, Log, Test };
++
++Mode restrictionMode()
++{
++    const char* setting = std::getenv("SUMMIT_TEAM_RESTRICTIONS");
++    if (!setting || !*setting)
++        return Mode::On;
++    if (!std::strcmp(setting, "0"))
++        return Mode::Off;
++    if (!std::strcmp(setting, "log"))
++        return Mode::Log;
++    if (!std::strcmp(setting, "test"))
++        return Mode::Test;
++    return Mode::On;
++}
++
++// Stock Haiku and air/OS before restrict_team(): none (=log and =test say so).
++RestrictTeamFunction restrictTeamFunction(const char* process, Mode mode)
++{
++    auto function = reinterpret_cast<RestrictTeamFunction>(dlsym(RTLD_DEFAULT, "restrict_team"));
++    if (!function && (mode == Mode::Log || mode == Mode::Test))
++        std::fprintf(stderr, "Summit team restrictions: %s %ld: this system has no restrict_team(), the process is not restricted\n", process, static_cast<long>(getpid()));
++    return function;
++}
++
++std::string directoryPath(directory_which which, const char* leaf = nullptr)
++{
++    char path[B_PATH_NAME_LENGTH];
++    if (find_directory(which, -1, false, path, sizeof(path)) != B_OK)
++        return { };
++    std::string result = path;
++    if (leaf) {
++        result += '/';
++        result += leaf;
++    }
++    return result;
++}
++
++std::string parentPath(const std::string& path)
++{
++    auto slash = path.rfind('/');
++    if (slash == std::string::npos)
++        return { };
++    return slash ? path.substr(0, slash) : std::string { "/" };
++}
++
++// A folder that would open much more than it should: the system, the home
++// and config folders hold settings, launch scripts and keys.
++bool tooBroad(const std::string& path)
++{
++    if (path == "/" || path == "/boot")
++        return true;
++    for (auto which : { B_SYSTEM_DIRECTORY, B_SYSTEM_NONPACKAGED_DIRECTORY, B_USER_DIRECTORY, B_USER_CONFIG_DIRECTORY, B_USER_NONPACKAGED_DIRECTORY, B_USER_SETTINGS_DIRECTORY, B_SYSTEM_SETTINGS_DIRECTORY }) {
++        if (path == directoryPath(which))
++            return true;
++    }
++    // The root of a volume (a program started from a USB stick's top).
++    struct stat info;
++    struct stat parent;
++    if (!stat(path.c_str(), &info) && !stat((path + "/..").c_str(), &parent) && info.st_dev != parent.st_dev)
++        return true;
++    return false;
++}
++
++class Policy {
++public:
++    void addPath(const std::string& path, uint32 access)
++    {
++        // The kernel skips what does not exist; leaving it out keeps the
++        // list short.
++        struct stat info;
++        if (path.empty() || path[0] != '/' || stat(path.c_str(), &info))
++            return;
++        for (auto& entry : m_paths) {
++            if (entry.path == path) {
++                entry.access |= access;
++                return;
++            }
++        }
++        m_paths.push_back({ path, access });
++    }
++
++    void addDirectory(directory_which which, const char* leaf, uint32 access)
++    {
++        addPath(directoryPath(which, leaf), access);
++    }
++
++    // The folder in every installation location (system, user, packaged
++    // and not).
++    void addFoundPaths(path_base_directory which, uint32 access)
++    {
++        char** paths = nullptr;
++        size_t count = 0;
++        if (find_paths(which, nullptr, &paths, &count) != B_OK)
++            return;
++        for (size_t i = 0; i < count; i++)
++            addPath(paths[i], access);
++        free(paths);
++    }
++
++    // The files of a folder whose names end in suffix (Fontconfig's
++    // caches), the folder itself not: at most 128 of them, which keeps the
++    // list under the kernel's 256 paths (past it, Fontconfig reads those
++    // fonts again in memory).
++    void addFilesEndingWith(const std::string& folder, const char* suffix, uint32 access)
++    {
++        DIR* directory = opendir(folder.c_str());
++        if (!directory)
++            return;
++        size_t suffixLength = std::strlen(suffix);
++        while (auto* entry = readdir(directory)) {
++            if (m_listedFiles >= 128)
++                break;
++            size_t length = std::strlen(entry->d_name);
++            if (length > suffixLength && !std::strcmp(entry->d_name + length - suffixLength, suffix)) {
++                addPath(folder + '/' + entry->d_name, access);
++                m_listedFiles++;
++            }
++        }
++        closedir(directory);
++    }
++
++    void addTeam(team_id team, const char* name)
++    {
++        if (team < 0 || team == getpid())
++            return;
++        for (auto& listed : m_teams) {
++            if (listed == team)
++                return;
++        }
++        m_teams.push_back(team);
++        m_teamNames.push_back(name);
++    }
++
++    status_t apply(RestrictTeamFunction restrictTeam, uint32 flags) const
++    {
++        std::vector<RestrictedPath> paths;
++        for (auto& entry : m_paths)
++            paths.push_back({ entry.path.c_str(), entry.access });
++        Restrictions restrictions { flags, paths.data(), static_cast<uint32>(paths.size()), m_teams.data(), static_cast<uint32>(m_teams.size()) };
++        return restrictTeam(&restrictions);
++    }
++
++    void print(const char* process) const
++    {
++        std::fprintf(stderr, "Summit team restrictions: %s %ld lists %zu paths:", process, static_cast<long>(getpid()), m_paths.size());
++        for (auto& entry : m_paths)
++            std::fprintf(stderr, " %s%s", entry.path.c_str(), entry.access & pathWrite ? " (rw)" : "");
++        std::fprintf(stderr, "\nSummit team restrictions: %s %ld lists %zu teams:", process, static_cast<long>(getpid()), m_teams.size());
++        for (size_t i = 0; i < m_teams.size(); i++)
++            std::fprintf(stderr, " %s %ld", m_teamNames[i], static_cast<long>(m_teams[i]));
++        std::fputc('\n', stderr);
++    }
++
++private:
++    struct Entry {
++        std::string path;
++        uint32 access;
++    };
++    std::vector<Entry> m_paths;
++    size_t m_listedFiles { 0 };
++    std::vector<team_id> m_teams;
++    std::vector<const char*> m_teamNames;
++};
++
++// What every engine process reads later: the libraries and add-ons it loads
++// on demand (Mesa, Media Kit decoders, translators, OpenSSL's providers), the
++// installed packages' data (certificates, ICU, catalogs, Vulkan and EGL
++// manifests, the MIME types), the engine folder, temporary files and shared
++// memory.
++void addProgramFiles(Policy& policy)
++{
++    policy.addFoundPaths(B_FIND_PATH_LIB_DIRECTORY, pathRead);
++    policy.addFoundPaths(B_FIND_PATH_ADD_ONS_DIRECTORY, pathRead);
++    policy.addFoundPaths(B_FIND_PATH_DATA_DIRECTORY, pathRead);
++
++    // The folders of this process's executable and libraries: the engine
++    // folder (the WebProcess executable, its lib, mesa and etc folders) of an
++    // installed Summit or of a bundle.
++    std::string applicationFolder;
++    image_info image;
++    int32 cookie = 0;
++    while (get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK) {
++        std::string folder = parentPath(image.name);
++        if (image.type == B_APP_IMAGE)
++            applicationFolder = folder;
++        if (!folder.empty() && !tooBroad(folder))
++            policy.addPath(folder, pathRead);
++    }
++    // The search paths of the runtime loader (LIBRARY_PATH names the
++    // engine's Mesa when it has its own).
++    for (const char* variable : { "LIBRARY_PATH", "ADDON_PATH" }) {
++        const char* value = std::getenv(variable);
++        if (!value)
++            continue;
++        std::string list = value;
++        size_t start = 0;
++        while (start <= list.size()) {
++            size_t end = list.find(':', start);
++            if (end == std::string::npos)
++                end = list.size();
++            std::string folder = list.substr(start, end - start);
++            if (!folder.compare(0, 2, "%A"))
++                folder = applicationFolder + folder.substr(2);
++            if (!folder.empty() && !tooBroad(folder))
++                policy.addPath(folder, pathRead);
++            start = end + 1;
++        }
++    }
++
++    // The user's language and formats (BLocaleRoster reads them again when
++    // they change), and the MIME database's user part: types of file
++    // extensions, which WebCore reads from its folders when the registrar
++    // is out of reach (MIMETypeRegistryHaiku.cpp).
++    policy.addDirectory(B_USER_SETTINGS_DIRECTORY, "Locale settings", pathRead);
++    policy.addDirectory(B_USER_SETTINGS_DIRECTORY, "mime_db", pathRead);
++    policy.addPath("/dev/null", pathRead | pathWrite);
++    policy.addPath("/dev/zero", pathRead);
++    policy.addPath("/dev/random", pathRead);
++    policy.addPath("/dev/urandom", pathRead);
++    // Media downloads and blobs; shm_open() (WebKit's shared memory).
++    policy.addDirectory(B_SYSTEM_TEMP_DIRECTORY, nullptr, pathRead | pathWrite);
++    policy.addDirectory(B_SYSTEM_VAR_DIRECTORY, "shared_memory", pathRead | pathWrite);
++}
++
++constexpr const char* foldersVariable = "SUMMIT_NETWORK_PROCESS_FOLDERS";
++
++// The folders the browser that started this process noted for its network
++// process ("<its team>\n<folder>\n..."). Another program it started (a
++// browser of another profile) inherits the variable but is not that team.
++std::vector<std::string> networkProcessFolders()
++{
++    std::vector<std::string> folders;
++    const char* value = std::getenv(foldersVariable);
++    if (!value)
++        return folders;
++    std::string list = value;
++    size_t end = list.find('\n');
++    if (end == std::string::npos || std::to_string(getppid()) != list.substr(0, end))
++        return folders;
++    size_t start = end + 1;
++    while (start < list.size()) {
++        end = list.find('\n', start);
++        if (end == std::string::npos)
++            end = list.size();
++        if (end > start)
++            folders.push_back(list.substr(start, end - start));
++        start = end + 1;
++    }
++    return folders;
++}
++
++team_id serverTeam(const char* signature)
++{
++    BMessenger server(signature);
++    return server.IsValid() ? server.Team() : -1;
++}
++
++BMessenger& mdnsServerMessenger()
++{
++    static NeverDestroyed<BMessenger> messenger;
++    return messenger.get();
++}
++
++// What the =test setting checks after restricting: things a compromised
++// process must no longer do.
++struct SelfTest {
++    std::string profileFile;
++    std::string settingsFolder;
++    port_id registrarPort { -1 };
++    std::string program;
++
++    // A file in folder or in its subfolders, depth levels down.
++    static std::string findFile(const std::string& folder, int depth)
++    {
++        std::string found;
++        std::vector<std::string> subfolders;
++        DIR* directory = opendir(folder.c_str());
++        if (!directory)
++            return found;
++        while (auto* entry = readdir(directory)) {
++            if (!std::strcmp(entry->d_name, ".") || !std::strcmp(entry->d_name, ".."))
++                continue;
++            std::string path = folder + '/' + entry->d_name;
++            struct stat info;
++            if (lstat(path.c_str(), &info))
++                continue;
++            if (S_ISREG(info.st_mode)) {
++                found = path;
++                break;
++            }
++            if (S_ISDIR(info.st_mode))
++                subfolders.push_back(path);
++        }
++        closedir(directory);
++        for (size_t i = 0; found.empty() && depth > 0 && i < subfolders.size(); i++)
++            found = findFile(subfolders[i], depth - 1);
++        return found;
++    }
++
++    void prepare()
++    {
++        for (auto& folder : networkProcessFolders()) {
++            profileFile = findFile(folder, 2);
++            if (!profileFile.empty())
++                break;
++        }
++        settingsFolder = directoryPath(B_USER_SETTINGS_DIRECTORY);
++        // The launch daemon names a server's ports after its job.
++        registrarPort = find_port("x-vnd.haiku-registrar");
++        if (registrarPort < 0)
++            registrarPort = find_port("system:roster");
++        // A program it may read, so that only the load_image() check can
++        // refuse it.
++        image_info image;
++        int32 cookie = 0;
++        while (get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK) {
++            if (image.type == B_APP_IMAGE)
++                program = image.name;
++        }
++    }
++
++    void run(const char* process, bool profileAllowed) const
++    {
++        unsigned failures = 0;
++        unsigned checks = 0;
++        auto check = [&](bool passed, const char* what, long detail) {
++            checks++;
++            if (!passed)
++                failures++;
++            std::fprintf(stderr, "Summit team restrictions: %s %ld: %s: %s (%ld)\n", process, static_cast<long>(getpid()), passed ? "ok" : "FAILED", what, detail);
++        };
++        if (!profileFile.empty()) {
++            int file = open(profileFile.c_str(), O_RDONLY | O_CLOEXEC);
++            int error = file < 0 ? errno : 0;
++            if (file >= 0)
++                close(file);
++            if (profileAllowed)
++                check(file >= 0, "reads its profile", error);
++            else
++                check(file < 0 && error == EACCES, "cannot open a profile file", error);
++        }
++        if (!settingsFolder.empty()) {
++            DIR* directory = opendir(settingsFolder.c_str());
++            int error = directory ? 0 : errno;
++            if (directory)
++                closedir(directory);
++            check(!directory && error == EACCES, "cannot list the settings folder", error);
++        }
++        if (registrarPort >= 0) {
++            // A code no receiver knows, should the write go through.
++            status_t status = write_port_etc(registrarPort, 'srtt', nullptr, 0, B_RELATIVE_TIMEOUT, 0);
++            check(status == B_NOT_ALLOWED, "cannot write the registrar's port", status);
++        }
++        if (!program.empty()) {
++            const char* arguments[] = { program.c_str(), "--version", nullptr };
++            thread_id thread = load_image(2, arguments, const_cast<const char**>(environ));
++            if (thread >= 0)
++                kill_thread(thread);
++            check(thread == B_NOT_ALLOWED, "cannot load_image()", thread);
++        }
++        if (!profileAllowed) {
++            int socketDescriptor = socket(AF_INET, SOCK_STREAM, 0);
++            int error = socketDescriptor < 0 ? errno : 0;
++            if (socketDescriptor >= 0)
++                close(socketDescriptor);
++            check(socketDescriptor < 0, "cannot make a socket", error);
++        }
++        std::fprintf(stderr, "Summit team restrictions: %s %ld: %s (%u checks, %u failed)\n", process, static_cast<long>(getpid()), failures ? "FAILED" : "passed", checks, failures);
++    }
++};
++
++void restrictProcess(const char* process, Policy& policy, uint32 flags, RestrictTeamFunction restrictTeam, Mode mode, bool profileAllowed)
++{
++    SelfTest selfTest;
++    if (mode == Mode::Test)
++        selfTest.prepare();
++    if (mode != Mode::On) {
++        flags |= restrictLogDenials;
++        policy.print(process);
++    }
++    status_t status = policy.apply(restrictTeam, flags);
++    if (status != B_OK) {
++        std::fprintf(stderr, "Summit: the %s could not restrict itself: %s\n", process, std::strerror(status));
++        return;
++    }
++    if (mode == Mode::Test)
++        selfTest.run(process, profileAllowed);
++}
++
++} // namespace
++
++void restrictWebProcessHaiku()
++{
++    Mode mode = restrictionMode();
++    if (mode == Mode::Off)
++        return;
++    auto restrictTeam = restrictTeamFunction("web process", mode);
++    if (!restrictTeam)
++        return;
++
++    Policy policy;
++    addProgramFiles(policy);
++
++    // Fonts: Fontconfig's configuration and caches, the font folders, and
++    // the configuration Summit writes into the profile's Fonts folder (with
++    // its own fonts beside it). Fontconfig is loaded now rather than at the
++    // first text, so that it writes the caches of new font folders while it
++    // still may; then only its cache files are listed, not the folders they
++    // are in (~/config/cache is shared with other programs).
++    if (FcConfig* configuration = FcConfigReference(nullptr)) {
++        if (FcStrList* folders = FcConfigGetCacheDirs(configuration)) {
++            while (FcChar8* folder = FcStrListNext(folders))
++                policy.addFilesEndingWith(reinterpret_cast<const char*>(folder), FC_CACHE_SUFFIX, pathRead);
++            FcStrListDone(folders);
++        }
++        FcConfigDestroy(configuration);
++    }
++    policy.addDirectory(B_SYSTEM_SETTINGS_DIRECTORY, "fonts", pathRead);
++    policy.addFoundPaths(B_FIND_PATH_FONTS_DIRECTORY, pathRead);
++    for (const char* variable : { "FONTCONFIG_FILE", "SUMMIT_BASE_FONTCONFIG_FILE" }) {
++        const char* file = std::getenv(variable);
++        if (!file || *file != '/')
++            continue;
++        policy.addPath(file, pathRead);
++        std::string folder = parentPath(file);
++        if (folder.size() > 6 && !folder.compare(folder.size() - 6, 6, "/Fonts"))
++            policy.addPath(folder, pathRead);
++    }
++    // Mesa's shader cache. A web process that runs under its own account
++    // (summit#522) has a cache of its own, which only web processes load:
++    // it keeps writing there. The user's cache, which other programs' drivers
++    // load, is read, not written: a web process could otherwise leave code
++    // there for them (llvmpipe keeps machine code in it).
++    if (const char* own = std::getenv("MESA_SHADER_CACHE_DIR"); own && *own == '/' && std::getenv("SUMMIT_WEB_CACHE") && !tooBroad(own))
++        policy.addPath(own, pathRead | pathWrite);
++    else {
++        std::string cache;
++        if (const char* base = std::getenv("XDG_CACHE_HOME"); base && *base == '/')
++            cache = base;
++        else if (const char* home = std::getenv("HOME"); home && *home == '/')
++            cache = std::string(home) + "/.cache";
++        if (!cache.empty()) {
++            policy.addPath(cache + "/mesa_shader_cache", pathRead);
++            policy.addPath(cache + "/mesa_shader_cache_db", pathRead);
++        }
++    }
++    // The GPU and the video decoders: WebGL, GPU painting and hardware video
++    // open them when a page first needs them (with Mesa's drirc).
++    policy.addDirectory(B_SYSTEM_SETTINGS_DIRECTORY, "drirc", pathRead);
++    policy.addPath("/dev/graphics", pathRead | pathWrite);
++    policy.addPath("/dev/dri", pathRead | pathWrite);
++    if (DIR* devices = opendir("/dev")) {
++        while (auto* entry = readdir(devices)) {
++            if (!std::strncmp(entry->d_name, "nvidia", 6))
++                policy.addPath(std::string("/dev/") + entry->d_name, pathRead | pathWrite);
++        }
++        closedir(devices);
++    }
++    for (const char* decoder : { "/dev/misc/sunxi_ve", "/dev/misc/rpi_hevc", "/dev/misc/vchiq" })
++        policy.addPath(decoder, pathRead | pathWrite);
++
++    // The servers it still talks to: app_server (drawing, bitmaps), and the
++    // media servers (sound, video, camera and microphone). The registrar is
++    // not among them: it holds the clipboard and the MIME database and
++    // relays messages to every application. The Media Kit asks it for the
++    // media servers when a page first plays something, so it connects now.
++    policy.addTeam(serverTeam("application/x-vnd.Haiku-app_server"), "app_server");
++    team_id mediaServer = serverTeam(B_MEDIA_SERVER_SIGNATURE);
++    team_id mediaAddOnServer = serverTeam("application/x-vnd.Be.addon-host");
++    status_t mediaStatus = B_ERROR;
++    if (mediaServer >= 0 && mediaAddOnServer >= 0)
++        BMediaRoster::Roster(&mediaStatus);
++    if (mediaStatus == B_OK) {
++        policy.addTeam(mediaServer, "media_server");
++        policy.addTeam(mediaAddOnServer, "media_addon_server");
++    }
++
++    restrictProcess("web process", policy, restrictFiles | restrictLoadImage | restrictExec | restrictFork | restrictSockets
++        | restrictPorts | restrictAreas | restrictDebug | restrictSignals, restrictTeam, mode, false);
++}
++
++void restrictNetworkProcessHaiku()
++{
++    Mode mode = restrictionMode();
++    if (mode == Mode::Off)
++        return;
++    auto restrictTeam = restrictTeamFunction("network process", mode);
++    if (!restrictTeam)
++        return;
++
++    Policy policy;
++    addProgramFiles(policy);
++    // DNS and the hosts file. net_server replaces resolv.conf, so this is
++    // the folder (it also keeps the keys of saved wireless networks).
++    policy.addDirectory(B_SYSTEM_SETTINGS_DIRECTORY, "network", pathRead);
++    // The system's documentation (the user guide and welcome pages open in
++    // the browser as file: pages, which this process reads).
++    policy.addFoundPaths(B_FIND_PATH_DOCUMENTATION_DIRECTORY, pathRead);
++    // Website data, caches, containers and the downloads folder.
++    for (auto& folder : networkProcessFolders())
++        policy.addPath(folder, pathRead | pathWrite);
++    // Downloads and file uploads: the folders of the home folder, except
++    // config (settings, launch scripts, keys) and hidden ones, and the
++    // other writable volumes.
++    std::string home = directoryPath(B_USER_DIRECTORY);
++    if (DIR* directory = opendir(home.c_str())) {
++        while (auto* entry = readdir(directory)) {
++            if (entry->d_name[0] == '.' || !std::strcmp(entry->d_name, "config"))
++                continue;
++            std::string path = home + '/' + entry->d_name;
++            struct stat info;
++            if (!lstat(path.c_str(), &info) && S_ISDIR(info.st_mode))
++                policy.addPath(path, pathRead | pathWrite);
++        }
++        closedir(directory);
++    }
++    struct stat boot;
++    if (DIR* root = opendir("/"); root && !stat("/boot", &boot)) {
++        while (auto* entry = readdir(root)) {
++            if (entry->d_name[0] == '.' || !std::strcmp(entry->d_name, "dev"))
++                continue;
++            std::string path = std::string("/") + entry->d_name;
++            struct stat info;
++            fs_info volume;
++            if (lstat(path.c_str(), &info) || !S_ISDIR(info.st_mode) || info.st_dev == boot.st_dev
++                || fs_stat_dev(info.st_dev, &volume) || !(volume.flags & B_FS_IS_PERSISTENT) || (volume.flags & B_FS_IS_READONLY))
++                continue;
++            policy.addPath(path, pathRead | pathWrite);
++        }
++        closedir(root);
++    } else if (root)
++        closedir(root);
++
++    // WebRTC's .local names: mdns_server, which the launch daemon starts
++    // when it is first asked for. The registrar and the launch daemon are
++    // not listed, so the messenger is found now and kept.
++    if (isMDNSResponderAvailable()) {
++        BMessenger server(mdnsServerSignature);
++        if (server.IsValid() && server.Team() >= 0) {
++            mdnsServerMessenger() = server;
++            policy.addTeam(server.Team(), "mdns_server");
++        }
++    }
++
++    restrictProcess("network process", policy, restrictFiles | restrictLoadImage | restrictExec | restrictFork
++        | restrictPorts | restrictAreas | restrictDebug | restrictSignals, restrictTeam, mode, true);
++}
++
++void noteNetworkProcessFolderHaiku(const String& directory)
++{
++    if (directory.isEmpty())
++        return;
++    std::string team = std::to_string(getpid());
++    std::string value;
++    if (const char* current = std::getenv(foldersVariable))
++        value = current;
++    if (value.compare(0, team.size() + 1, team + '\n') && value != team)
++        value = team;
++    std::string folder = makeUTF8CString(directory).legacyCStringPointer();
++    if (folder.find('\n') != std::string::npos || (value + '\n').find('\n' + folder + '\n') != std::string::npos)
++        return;
++    value += '\n';
++    value += folder;
++    setenv(foldersVariable, value.c_str(), 1);
++}
++
++BMessenger mdnsServerMessengerHaiku()
++{
++    BMessenger& kept = mdnsServerMessenger();
++    if (kept.IsValid())
++        return kept;
++    return BMessenger(mdnsServerSignature);
++}
++
++} // namespace WebKit
++
++#endif // PLATFORM(HAIKU) && USE(SUMMIT)
+diff --git a/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.h b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0878f9eb5b4da53f98b446e6e8afbacfb8fced09
+--- /dev/null
++++ b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.h
+@@ -0,0 +1,35 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++
++#include <Messenger.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebKit {
++
++// summit#523: on air/OS the web and network processes give up, for the rest
++// of their lives, what they do not need with restrict_team() (airos-works/
++// haiku#348, docs/airos/TEAM-RESTRICTIONS.md in the OS tree): files outside
++// a list, starting programs, debugging and signalling other teams, and
++// writing the ports or cloning the areas of teams other than the browser and
++// the servers they still use. Systems without the call (stock Haiku, older
++// air/OS) run them as before. SUMMIT_TEAM_RESTRICTIONS=0 turns it off, =log
++// has the kernel log each refusal to the syslog, =test also checks a few
++// refusals in each process and prints the result (docs/hardening.md).
++void restrictWebProcessHaiku();
++void restrictNetworkProcessHaiku();
++
++// A folder the network process may write: a profile folder (website data,
++// caches, containers) or the downloads folder. Called in the UI process
++// before the network process starts.
++void noteNetworkProcessFolderHaiku(const String&);
++
++// mdns_server as the network process found it before restricting itself:
++// it can no longer ask the registrar or the launch daemon.
++BMessenger mdnsServerMessengerHaiku();
++
++} // namespace WebKit
++
++#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebKit/Shared/haiku/WebCoreArgumentCodersHaiku.cpp b/Source/WebKit/Shared/haiku/WebCoreArgumentCodersHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..92e6a5ad332ada635bf11487a9bf91669fe153dc
@@ -178651,10 +179512,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7a17c5d8f7560957e58610cd4c99a3dea7e1da22
+index 0000000000000000000000000000000000000000..0e4d9575cb0df55d3a2be7d244493ce8ffe8f3e3
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2145 @@
+@@ -0,0 +1,2153 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -178695,6 +179556,9 @@ index 0000000000000000000000000000000000000000..7a17c5d8f7560957e58610cd4c99a3de
 +#include <wtf/HexNumber.h>
 +#include <wtf/text/MakeString.h>
 +#include "WebViewContextHaiku.h"
++#if USE(SUMMIT)
++#include "TeamRestrictionsHaiku.h"
++#endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
 +#include "WebExtensionController.h"
 +#include "WebExtensionControllerConfiguration.h"
@@ -179611,6 +180475,11 @@ index 0000000000000000000000000000000000000000..7a17c5d8f7560957e58610cd4c99a3de
 +        return m_status;
 +    if (!be_app || be_app->Thread() != find_thread(nullptr))
 +        return B_BAD_THREAD_ID;
++#if USE(SUMMIT)
++    // The restricted network process writes downloads here (summit#523).
++    if (directory)
++        WebKit::noteNetworkProcessFolderHaiku(String::fromUTF8(directory));
++#endif
 +    return m_context->downloads()->setDirectory(directory);
 +}
 +
@@ -265312,10 +266181,10 @@ index 0000000000000000000000000000000000000000..1d2502d32764c2034ae85ea9d4eca824
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3a936a911e9971fce9143cea72e522bd85292984
+index 0000000000000000000000000000000000000000..efc89b24737bc60f27687325e0e27e1a1b0d1631
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,812 @@
+@@ -0,0 +1,819 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -265343,6 +266212,9 @@ index 0000000000000000000000000000000000000000..3a936a911e9971fce9143cea72e522bd
 +#include "SitePermissionsHaiku.h"
 +#include "APIProcessPoolConfiguration.h"
 +#include "StoragePathsHaiku.h"
++#if USE(SUMMIT)
++#include "TeamRestrictionsHaiku.h"
++#endif
 +#include "WebKitContext.h"
 +#include "WebPageProxy.h"
 +#include "WebProcessMessages.h"
@@ -266020,6 +266892,10 @@ index 0000000000000000000000000000000000000000..3a936a911e9971fce9143cea72e522bd
 +        status = B_IO_ERROR;
 +        return nullptr;
 +    }
++#if USE(SUMMIT)
++    // The restricted network process may write here (summit#523).
++    noteNetworkProcessFolderHaiku(profile);
++#endif
 +    RefPtr store = createPersistentDataStoreHaiku(profile, PAL::SessionID::generatePersistentSessionID(), status);
 +    if (!store)
 +        return nullptr;
@@ -318932,10 +319808,10 @@ index 0000000000000000000000000000000000000000..b66956bc22c0a65b839bae34604f58c6
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1bd29a40ada5abd264b4290f3ef1cfe50c22f493
+index 0000000000000000000000000000000000000000..9448b11896844065b095c52870c1699d004b5f7d
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,235 @@
 +/*
 + * Copyright 2014,2019 Haiku, Inc.
 + *
@@ -318967,6 +319843,9 @@ index 0000000000000000000000000000000000000000..1bd29a40ada5abd264b4290f3ef1cfe5
 +#include "AuxiliaryProcessMain.h"
 +#include "PerformanceCoresHaiku.h"
 +#include "StartupTraceHaiku.h"
++#if USE(SUMMIT)
++#include "TeamRestrictionsHaiku.h"
++#endif
 +#include "WebProcess.h"
 +#include <wtf/WTFProcess.h>
 +
@@ -319129,6 +320008,18 @@ index 0000000000000000000000000000000000000000..1bd29a40ada5abd264b4290f3ef1cfe5
 +        // for native fonts, images and offscreen drawing.
 +        m_application->Run();
 +    }
++
++#if USE(SUMMIT)
++    void initializeAuxiliaryProcess(AuxiliaryProcessInitializationParameters&& parameters) override
++    {
++        AuxiliaryProcessMainBase::initializeAuxiliaryProcess(WTF::move(parameters));
++        // The libraries are loaded, the application is connected to its
++        // servers and the browser's connection is open; no page has been
++        // asked for yet. From here on the process keeps only what it needs
++        // (summit#523, TeamRestrictionsHaiku.h).
++        restrictWebProcessHaiku();
++    }
++#endif
 +
 +private:
 +    std::unique_ptr<BApplication> m_application;
