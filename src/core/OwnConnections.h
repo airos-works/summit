@@ -132,7 +132,7 @@ constexpr int OwnConnectionsSchema(std::span<const OwnConnection> table)
 inline constexpr int kOwnConnectionsSchema = OwnConnectionsSchema(kOwnConnections);
 
 // The profile's answers ("services" in profile.json). A new profile has seen
-// every connection there is (the first-run setup, #647, will ask instead);
+// every connection there is (the first-run setup, #647, asks about them);
 // a profile written before #625 accepted schema 1.
 struct OwnConnectionChoices {
     // The master switch.
@@ -240,9 +240,33 @@ inline OwnConnectionChoices CurrentOwnConnectionChoices()
     return detail::CurrentOwnConnectionChoices();
 }
 
+// The first-run setup (#647) holds every switchable connection until it
+// completes: a new profile makes none before the user has chosen.
+namespace detail {
+inline bool& OwnConnectionsHeld()
+{
+    static bool held = false;
+    return held;
+}
+} // namespace detail
+
+inline void HoldOwnConnections(bool held)
+{
+    std::lock_guard lock(detail::OwnConnectionMutex());
+    detail::OwnConnectionsHeld() = held;
+}
+
+inline bool OwnConnectionsHeld()
+{
+    std::lock_guard lock(detail::OwnConnectionMutex());
+    return detail::OwnConnectionsHeld();
+}
+
 inline bool OwnConnectionAllowed(std::string_view id)
 {
     std::lock_guard lock(detail::OwnConnectionMutex());
+    if (detail::OwnConnectionsHeld())
+        if (const auto* connection = FindOwnConnection(id); !connection || connection->switchable) return false;
     return OwnConnectionAllowed(detail::CurrentOwnConnectionChoices(), id);
 }
 
@@ -252,6 +276,7 @@ inline std::string OwnConnectionOffText(std::string_view id)
     const auto* connection = FindOwnConnection(id);
     const std::string name = connection ? connection->name : std::string(id);
     const auto choices = CurrentOwnConnectionChoices();
+    if (OwnConnectionsHeld()) return name + " waits until Summit's first-run setup is finished.";
     if (!choices.enabled)
         return "Summit's own connections are off (Preferences › Privacy › Summit's own connections).";
     if (connection && OwnConnectionPending(choices, *connection))

@@ -17,6 +17,7 @@ const std::vector<Command> kCommands {
     {"close-tab", "Close Tab", "", "Mod+W", 0},
     {"duplicate-tab", "Duplicate Tab", "clone tab, copy tab", "", kPage},
     {"reload", "Reload", "refresh", "Mod+R", kPage},
+    {"focus-address", "Focus Address", "address bar, location bar, url field, open location", "Mod+L", 0},
     {"reader", "Reader View", "reader mode, reading view, article view", "", kPage},
     {"picture-in-picture", "Picture in Picture", "pip, floating video, pop out video", "Mod+Shift+P", kPage},
     {"translate-page", "Translate Page", "translation, translate, language", "", kPage},
@@ -62,6 +63,7 @@ const std::vector<Command> kCommands {
         "autoplay, spell check, spelling, passwords, sign-ins, accounts, fonts, accessibility, reduce motion, contrast", "", 0},
     {"settings:autofill", "AutoFill Settings", "addresses, credit cards, payment cards, forms", "", 0},
     {"settings:languages", "Language Settings", "languages, translation settings", "", 0},
+    {"settings:shortcuts", "Shortcut Settings", "keyboard shortcuts, keys, hotkeys, key bindings, press again", "", 0},
     {"settings:compatibility", "Compatibility Settings", "user agent, website compatibility, browser identity", "", 0},
     {"settings:privacy", "Privacy Settings",
         "adblock, ad block, ads, trackers, content blocking, shields, fingerprinting, cookies, tor bridges, https only, "

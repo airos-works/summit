@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,9 @@ struct McpSettings {
     std::string token;
     // Private and Tor windows are left out unless this is on (#488).
     bool privateWindows = false;
+    // Client approval (#648): ask about new clients on this computer too
+    // (those allowed always are given to mcp::Clients by the application).
+    bool askClients = false;
     bool operator==(const McpSettings&) const = default;
 };
 
@@ -109,6 +113,19 @@ void RegisterMcpBrowserTools(mcp::Server&, const std::shared_ptr<McpContext>&);
 void RegisterMcpSystemTools(mcp::Server&, const std::shared_ptr<McpContext>&);
 void RegisterMcpPageTools(mcp::Server&, const std::shared_ptr<McpContext>&);
 void RegisterMcpEngineTools(mcp::Server&, const std::shared_ptr<McpContext>&);
+// Agent browsing (#648, core/McpAgent.h): snapshot, select_option, and the
+// element targets (ref, role and name, text, label) of click and type_text.
+void RegisterMcpAgentTools(mcp::Server&, const std::shared_ptr<McpContext>&);
+Json McpAgentAct(const Json& arguments, const std::string& action);
+// Runs one of McpAgent's scripts in the tab's isolated world (kept for the
+// document); the script's result text.
+std::string McpRunIsolated(const struct McpTabRef& ref, const std::string& script, bigtime_t timeout = 10000000);
+// Agent tabs and the in-control indicator: to every window when clients'
+// sessions change (kAgentTabsChanged), and a session's own tabs to close.
+constexpr uint32 kAgentTabsChanged = 'mcag';
+constexpr uint32 kCloseAgentTabs = 'mcct';
+// Stop from the indicator: "session".
+constexpr uint32 kStopMcpClient = 'mcst';
 
 // Helpers shared by the tool files.
 // A tab named by the client ("2.5": window key 2, tab 5; "5" in the front
@@ -119,7 +136,9 @@ struct McpTabRef {
     int64 tab = 0;
     std::string id;
 };
-McpTabRef McpResolveTab(const Json& arguments);
+// acting: a tool acts in the tab, which then shows the client in control
+// (#648); false for window-only uses (open_tab's window).
+McpTabRef McpResolveTab(const Json& arguments, bool acting = true);
 // The team ids of this Summit and of every engine process it started.
 std::vector<team_id> McpSummitTeams();
 std::string McpTeamRole(team_id);

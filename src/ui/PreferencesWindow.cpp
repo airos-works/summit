@@ -20,6 +20,7 @@
 #include "TorService.h"
 #include "LinkPrivacyPreferences.h"
 #include "SinceLastVisitPreferencesView.h"
+#include "ShortcutsPreferences.h"
 #include "NetworkPreferences.h"
 #include "ContainerPreferences.h"
 #include "ForgettingPreferences.h"
@@ -73,7 +74,7 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
     bangsToggled = 'pbng', bangsAIToggled = 'pbai', privateSearchChosen = 'ppsx',
-    tabPreferenceChanged = 'ptab', recentTabOrderToggled = 'prto', restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
+    tabPreferenceChanged = 'ptab', recentTabOrderToggled = 'prto', restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', mcpAskToggled = 'pmca', mcpForgetClients = 'pmcf', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
     mcpCopy = 'pmcc', mcpNewToken = 'pmnt', mcpNewTokenConfirmed = 'pmnc', checkForUpdatesToggled = 'pupd',
     siteBlock = 'pssb', siteRemove = 'pssr', siteDurationChosen = 'pssd', protocolSelected = 'ppse', protocolRemove = 'pprm',
     preventTrackingToggled = 'pptr', httpsFirstToggled = 'phtf', cookieSiteSelected = 'pcss', cookieSiteAdd = 'pcsa', cookieSiteRemove = 'pcsr',
@@ -461,6 +462,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fMcpLocalOnly->SetValue(state.mcpLocalOnly ? B_CONTROL_ON : B_CONTROL_OFF);
     fMcpPrivateWindows = new BCheckBox("mcp-private", "Also in private and Tor windows", new BMessage(mcpPrivateToggled));
     fMcpPrivateWindows->SetValue(state.mcpPrivateWindows ? B_CONTROL_ON : B_CONTROL_OFF);
+    // Client approval (#648).
+    fMcpAskClients = new BCheckBox("mcp-ask", "Ask before a new client acts (clients from other computers are always asked)",
+        new BMessage(mcpAskToggled));
+    fMcpAskClients->SetValue(state.mcpAskClients ? B_CONTROL_ON : B_CONTROL_OFF);
+    fMcpForgetClients = new BButton("mcp-forget", "Forget Allowed Clients", new BMessage(mcpForgetClients));
+    fMcpForgetClients->SetEnabled(state.mcpApprovedClients > 0);
     fAutomationAllowed = new BCheckBox("automation-allowed", "Allow remote automation (WebDriver) of this profile",
         new BMessage(automationToggled));
     fAutomationAllowed->SetValue(state.automationAllowed ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -491,6 +498,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .Add(fMcpLocalOnly)
                 .Add(fMcpPrivateWindows)
                 .AddGlue()
+            .End()
+            .AddGroup(B_HORIZONTAL, 12)
+                .Add(fMcpAskClients)
+                .AddGlue()
+                .Add(fMcpForgetClients)
             .End()
             .AddStrut(4)
             .Add(fMcpStatus)
@@ -528,6 +540,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     AddSection("languages", new LanguagePreferences(state.profile));
     // Since Last Visit (docs/since-last-visit.md).
     AddSection("since-last-visit", new SinceLastVisitPreferencesView(state.profile));
+    // Keyboard shortcuts (#642).
+    AddSection("shortcuts", fShortcuts = new ShortcutsPreferences(fOwner, state.profile));
     auto* compatibility = new BGroupView("Compatibility", B_VERTICAL, 10);
     auto* agents = new BPopUpMenu("user-agents");
     for (const auto& preset : UserAgentPresets()) {
@@ -1197,6 +1211,19 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&changed);
             break;
         }
+        case mcpAskToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("mcp_ask_clients", fMcpAskClients->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
+        case mcpForgetClients: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("mcp_forget_clients", true);
+            fOwner.SendMessage(&changed);
+            fMcpForgetClients->SetEnabled(false);
+            break;
+        }
         case automationToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("automation_allowed", fAutomationAllowed->Value() == B_CONTROL_ON);
@@ -1426,6 +1453,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             }
             if (message->FindBool("mcp_local_only", &mcp) == B_OK) fMcpLocalOnly->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
             if (message->FindBool("mcp_private_windows", &mcp) == B_OK) fMcpPrivateWindows->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (message->FindBool("mcp_ask_clients", &mcp) == B_OK) fMcpAskClients->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (int32 approved = 0; message->FindInt32("mcp_approved_clients", &approved) == B_OK) fMcpForgetClients->SetEnabled(approved > 0);
             if (message->FindBool("automation_allowed", &mcp) == B_OK) fAutomationAllowed->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
             if (message->FindBool("extension_developer_mode", &mcp) == B_OK)
                 fExtensionDeveloperMode->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -1627,6 +1656,19 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         }
         default: BWindow::MessageReceived(message); break;
     }
+}
+
+void PreferencesWindow::DispatchMessage(BMessage* message, BHandler* handler)
+{
+#if SUMMIT_MODERN_WEBKIT
+    // Recording a shortcut (#642): every key press is a candidate, Command+W too.
+    if (fShortcuts && fShortcuts->Capturing() && message
+        && (message->what == B_KEY_DOWN || message->what == B_UNMAPPED_KEY_DOWN)) {
+        if (message->what == B_KEY_DOWN) fShortcuts->Capture(*message);
+        return;
+    }
+#endif
+    BWindow::DispatchMessage(message, handler);
 }
 
 bool PreferencesWindow::QuitRequested()

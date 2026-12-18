@@ -119,13 +119,25 @@ private:
 // "Remote control" in orange (Safari's colour for automation) at the end of
 // every window's toolbar while the MCP server listens or WebDriver's
 // automation socket is open (#488); its tooltip says which.
+// While an MCP client drives the selected tab (#648): "<client> in
+// control" and a Stop part, which sends stop (with the session) to target.
 class RemoteControlBadge : public BView {
 public:
     RemoteControlBadge();
     void Draw(BRect update) override;
+    void MouseDown(BPoint where) override;
     BSize MinSize() override;
     BSize MaxSize() override;
     BSize PreferredSize() override;
+    // Empty client: plain "Remote control".
+    void SetClient(const std::string& client, const BMessage& stop, BMessenger target);
+    BRect StopRect() const;
+
+private:
+    std::string Label() const;
+    std::string fClient;
+    BMessage fStop;
+    BMessenger fTarget;
 };
 // "Private" with a mask, at the end of a private window's toolbar; "Tor"
 // with an onion in a Tor window's.
@@ -226,9 +238,12 @@ struct TabLabel {
     // a badge on its icon; summit::kUnreadDot a dot, 0 none.
     bool unloaded = false;
     int unread = 0;
+    // An MCP client drives the tab or opened it as its own (#648): an
+    // orange dot on the icon's upper left.
+    bool agent = false;
     bool operator==(const TabLabel& other) const
     {
-        return id == other.id && title == other.title && loading == other.loading && icon == other.icon
+        return id == other.id && title == other.title && loading == other.loading && icon == other.icon && agent == other.agent
             && unloaded == other.unloaded && unread == other.unread
             && tiling == other.tiling && tileShown == other.tileShown && highlighted == other.highlighted
             && cellLeft == other.cellLeft && cellRight == other.cellRight && cellTop == other.cellTop

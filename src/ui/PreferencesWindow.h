@@ -72,6 +72,8 @@ struct PreferencesState {
     // Preferences › Developer (#488): the MCP server in private and Tor
     // windows; WebDriver may drive this profile.
     bool mcpPrivateWindows = false;
+    bool mcpAskClients = false;
+    int32 mcpApprovedClients = 0;
     bool automationAllowed = false;
     // Install extension packages no store signed (#443).
     bool extensionDeveloperMode = false;
@@ -82,8 +84,10 @@ class PreferencesWindow final : public BWindow {
 public:
     PreferencesWindow(BMessenger owner, const PreferencesState& state);
     void MessageReceived(BMessage*) override;
+    void DispatchMessage(BMessage*, BHandler*) override;
     bool QuitRequested() override;
 private:
+    class ShortcutsPreferences* fShortcuts = nullptr;
     void ShowHomeHint();
     void ShowHistoryCount(size_t count);
     void ShowTrustedCertificates(size_t count);
@@ -135,6 +139,8 @@ private:
     BCheckBox* fMcpEnabled;
     BCheckBox* fMcpLocalOnly;
     BCheckBox* fMcpPrivateWindows;
+    BCheckBox* fMcpAskClients = nullptr;
+    BButton* fMcpForgetClients = nullptr;
     BCheckBox* fAutomationAllowed;
     BCheckBox* fExtensionDeveloperMode;
     BTextControl* fMcpPort;

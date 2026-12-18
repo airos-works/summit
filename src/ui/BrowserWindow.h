@@ -4,6 +4,7 @@
 #include "core/FeedPages.h"
 #include "core/TabTiling.h"
 #include "core/Suggest.h"
+#include "core/Shortcuts.h"
 #include "core/TabSelection.h"
 #include "core/LinkPreview.h"
 #include "core/TabHygiene.h"
@@ -930,6 +931,24 @@ private:
     bool RunCommand(const std::string& id, const std::string& typed);
     BMenuItem* CommandMenuItem(std::string_view id) const;
     std::string CommandShortcut(std::string_view id) const;
+    // Preferences › Shortcuts (#642, core/Shortcuts.h): the profile's keys
+    // on the menu items, the registry command a key press would run, and
+    // "press again" after the page used a command's keys.
+    void ApplyShortcutSettings();
+    std::string CommandForKey(const BMessage& keyDown) const;
+    bool ShortcutReserved(const BMessage& keyDown, const std::string& command);
+    // An "ask" command's keys went to the page: the page used them unless
+    // B_WEBKIT_KEY_NOT_HANDLED brings them back within kPageKeyAnswerMs.
+    void GaveKeyToPage(const BMessage& keyDown, const std::string& command);
+    void PageKeyReturned(const BMessage& keyDown);
+    void PageKeyTimedOut(const BMessage& message);
+    struct { std::string command, keys; int32 serial = 0; } fAskPending;
+    int32 fAskSerial = 0;
+    std::unique_ptr<BMessageRunner> fAskTimer;
+    Profile::ShortcutSettings fShortcutSettings;
+    bool fShortcutsApplied = false;
+    std::map<std::string, std::pair<char, uint32>, std::less<>> fMenuShortcutDefaults;
+    shortcuts::PressAgain fPressAgain;
     // Edit › Copy Address, Copy as Markdown and Copy Link with Highlight
     // (#644, BrowserWindowCopyLinks.cpp): the address to share (clean when
     // links lose their tracking parameters, or when clean is set).
@@ -1397,6 +1416,19 @@ private:
     // While Summit is under remote control (#488, McpService.h).
     class RemoteControlBadge* fRemoteControlBadge = nullptr;
     void ShowRemoteControl();
+    // Agent browsing (#648, BrowserWindowMcp.cpp): McpAgent's scripts in a
+    // tab's isolated world, answered when the engine replies; the tabs an
+    // MCP client drives or owns (a dot in the strip) and the client in
+    // control of the selected tab (the toolbar badge, with Stop).
+    bool McpIsolated(BMessage* request);
+    bool McpIsolatedResult(const BMessage& result);
+    void AgentTabsChanged();
+    void CloseAgentTabs(const BMessage& message);
+    std::map<uint64, std::unique_ptr<BMessage>> fMcpIsolated;
+    uint64 fMcpIsolatedNext = 0;
+    std::set<int64> fAgentTabs;
+    std::string fAgentSession, fAgentClient;
+    std::unique_ptr<class BMessageRunner> fAgentRunner;
     // " (Work)" after "— Summit" in the title; empty with one profile.
     std::string fProfileTitle;
     // Off-the-record visits (#345, BrowserWindowOffTheRecord.cpp): the

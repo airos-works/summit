@@ -274,6 +274,54 @@ actions (keys from the application's accelerators), KDE to its menu actions.
 `tests/CommandsTests.cpp` covers the evaluator, the scorer, the five commands
 above, settings search, quick create and learning.
 
+## Keyboard shortcuts (#642)
+
+**Preferences › Shortcuts** lists Summit's commands (the registry of the
+command palette, #631) with their keys, on air/OS (after
+Helium's custom shortcuts and Zen's shortcut editor; ideas only):
+
+- **Search** filters by name or synonym ("location" finds Focus Address).
+- **Record Keys…** then a key with Command, optionally with
+  Shift, Option/Alt or Control: Escape cancels, Backspace clears the
+  command's keys. The keys are saved at once, and taken from the command
+  that had them (which has none until reset); the line under the list says
+  so: "Saved: ⌘N for New Tab. Removed from New Window." An
+  extension that had the keys is named too.
+- **Protected keys** are refused with the reason: Copy, Cut, Paste, Select
+  All, Undo, Redo, Quit, and the tab switching keys (Command+Tab,
+  Command+1 to 9).
+- **Clear**, **Reset** (the default keys, taken back from another command
+  that has them since) and **Reset All…** (asks first).
+- **When a page uses them**, per command: *Summit's command* (the page
+  never gets the keys: New Tab, New Window, private and Tor windows, Close
+  Tab, Reopen Closed Tab), *The page's* (a page that handles the keys keeps
+  them; Summit's command runs only when the page leaves them alone: Find,
+  Reload, zoom, Save, Print), or *The page's; press again for Summit's*
+  (the default for the rest, Focus Address included): the page gets the
+  first press, and if it used it the window says "Press ⌘L again to Focus
+  Address"; a second press within 3 seconds runs Summit's command and the
+  page does not see it (Zen's "use both" idea).
+- **Extension Shortcuts…** opens the extensions' shortcuts editor; their
+  keys are listed read-only. Summit's keys win over an extension's.
+
+Changes apply at once to every window's menus and keys and are kept in
+`profile.json` (`"shortcuts": {"keys": {id: "Mod+Shift+K"}, "policies":
+{id: "browser"|"page"|"ask"}}`, only what differs from the defaults;
+unknown commands, invalid or protected keys are dropped on load).
+
+How it works: `src/core/Shortcuts.{h,cpp}` has the rules (format "Mod+Shift+
+Option+Ctrl+K", parsing, defaults, conflicts, protected keys, policies, the
+press-again timer), tested in `tests/ShortcutsTests.cpp`. air/OS:
+`BrowserWindow::ApplyShortcutSettings` (`src/ui/BrowserWindowCommands.cpp`)
+sets the menu items' shortcuts from the profile (in two passes: BWindow
+keeps one shortcut per key, so keys are cleared before any are given);
+`DispatchMessage` keeps a Browser-policy key (and a press-again hit) from
+the page. The page answers a Command key it did not use with
+`B_WEBKIT_KEY_NOT_HANDLED`; an "ask" key with no answer within 400 ms was
+used by the page, which starts the press-again notice (an answer after
+that still runs the command and takes the notice away). The editor is
+`src/ui/ShortcutsPreferences.cpp`.
+
 ## How it works
 
 - `src/core/Profile.*` — history entries carry `visited` (seconds since the

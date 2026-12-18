@@ -186,12 +186,52 @@ std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRe
     }
     if (request.method == "GET")
         return Response(405, "text/plain", "Summit: no event stream; POST requests\n", keepAlive, "Allow: POST, DELETE\r\n");
-    if (request.method == "DELETE") return Response(200, { }, { }, keepAlive);
+    // Sessions (#648): each initialize starts one; a client names it in
+    // Mcp-Session-Id, and DELETE ends it (its agent tabs close).
+    auto& clients = Clients::Shared();
+    const int64_t now = SteadySeconds();
+    clients.Expire(now);
+    std::string session;
+    if (auto field = request.headers.find("mcp-session-id"); field != request.headers.end()) session = Trim(field->second);
+    if (request.method == "DELETE") {
+        if (!session.empty()) clients.End(session);
+        return Response(200, { }, { }, keepAlive);
+    }
     if (request.method != "POST") return Response(405, "text/plain", "Summit: use POST\n", keepAlive, "Allow: POST\r\n");
+    Caller caller { {}, {}, request.peer };
+    const Json body = Json::parse(request.body, nullptr, false);
+    if (body.is_object() && body.value("method", "") == "initialize") {
+        std::string name;
+        if (auto params = body.find("params"); params != body.end() && params->is_object())
+            if (auto info = params->find("clientInfo"); info != params->end() && info->is_object())
+                if (auto field = info->find("name"); field != info->end() && field->is_string()) name = *field;
+        session = clients.Begin(name, request.peer, now);
+        caller = *clients.Find(session);
+    } else if (!session.empty()) {
+        // An unknown session (Summit restarted, or it ended): the client
+        // initializes again, as the protocol says.
+        auto found = clients.Find(session);
+        if (!found) return Response(404, "application/json", "{\"error\":\"unknown session: initialize again\"}\n", keepAlive);
+        caller = *found;
+        clients.Touch(session, now);
+    }
+    // A session the user stopped is refused; approval is asked at initialize.
+    if (!caller.session.empty() && clients.Denied(caller.session))
+        return Response(403, "application/json", "{\"error\":\"the user stopped this client (Summit)\"}\n", keepAlive);
+    if (options.approve && !caller.session.empty() && clients.NeedsApproval(caller.session, options.askLocalClients, now)) {
+        if (!options.approve(caller))
+            return Response(403, "application/json", "{\"error\":\"the user did not allow this client (Summit)\"}\n", keepAlive);
+    }
+    // Requests without a session (older clients): only from this computer
+    // when clients are asked about.
+    if (options.approve && caller.session.empty() && !LocalAddress(request.peer))
+        return Response(403, "application/json", "{\"error\":\"initialize a session first\"}\n", keepAlive);
+    SetCurrentCaller(caller);
     const std::string answer = server.Handle(request.body);
-    const std::string session = "Mcp-Session-Id: summit\r\n";
-    if (answer.empty()) return Response(202, { }, { }, keepAlive, session);
-    return Response(200, "application/json", answer, keepAlive, session);
+    SetCurrentCaller({});
+    const std::string header = "Mcp-Session-Id: " + (caller.session.empty() ? std::string("summit") : caller.session) + "\r\n";
+    if (answer.empty()) return Response(202, { }, { }, keepAlive, header);
+    return Response(200, "application/json", answer, keepAlive, header);
 }
 
 struct HttpServer::State {
@@ -278,7 +318,8 @@ std::string HttpServer::Start()
             char name[INET_ADDRSTRLEN] = "?";
             inet_ntop(AF_INET, &peer.sin_addr, name, sizeof(name));
             const std::string peerName = std::string(name) + ":" + std::to_string(ntohs(peer.sin_port));
-            std::thread([state, server, options, connection, peerName] {
+            const std::string peerAddress = name;
+            std::thread([state, server, options, connection, peerName, peerAddress] {
                 std::string buffer;
                 bool keepAlive = true;
                 while (keepAlive && state->running) {
@@ -306,6 +347,7 @@ std::string HttpServer::Start()
                         std::lock_guard lock(state->lock);
                         state->lastPeer = peerName;
                     }
+                    request.peer = peerAddress;
                     ++state->requests;
                     const std::string answer = options.handler ? options.handler(request, keepAlive)
                         : RespondHttp(*server, options, request, keepAlive);

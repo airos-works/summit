@@ -9,10 +9,10 @@ file(STRINGS ${CMAKE_SOURCE_DIR}/vendor/cld2/sources.list SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
 add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/core/SyncVault.cpp src/core/SyncRecords.cpp src/core/SyncTransport.cpp src/core/SyncPanel.cpp src/core/CloudSync.cpp
-    src/core/Address.cpp src/core/Bangs.cpp src/core/Calculator.cpp src/core/Commands.cpp src/core/PageLinks.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
+    src/core/Address.cpp src/core/Bangs.cpp src/core/Calculator.cpp src/core/Commands.cpp src/core/Shortcuts.cpp src/core/FirstRun.cpp src/core/PageLinks.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionUpdateCheck.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
-    src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/Spaces.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
+    src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpClients.cpp src/core/McpAgent.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/Spaces.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
     src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
     src/core/PageProtections.cpp src/core/Tor.cpp src/core/PrivacyTest.cpp src/core/RequestOtr.cpp src/core/SinceLastVisit.cpp src/core/SinceLastVisitScript.cpp
     src/core/CertificateRevocations.cpp src/core/ContainerRules.cpp)
@@ -186,6 +186,15 @@ add_test(NAME summit_bangs COMMAND summit_bangs_tests ${CMAKE_SOURCE_DIR}/resour
 add_executable(summit_commands_tests tests/CommandsTests.cpp)
 target_link_libraries(summit_commands_tests PRIVATE summit_core)
 add_test(NAME summit_commands COMMAND summit_commands_tests)
+add_executable(summit_shortcuts_tests tests/ShortcutsTests.cpp)
+target_link_libraries(summit_shortcuts_tests PRIVATE summit_core)
+add_test(NAME summit_shortcuts COMMAND summit_shortcuts_tests)
+add_executable(summit_first_run_tests tests/FirstRunTests.cpp)
+target_link_libraries(summit_first_run_tests PRIVATE summit_core)
+add_test(NAME summit_first_run COMMAND summit_first_run_tests)
+add_executable(summit_mcp_clients_tests tests/McpClientsTests.cpp)
+target_link_libraries(summit_mcp_clients_tests PRIVATE summit_core)
+add_test(NAME summit_mcp_clients COMMAND summit_mcp_clients_tests)
 add_executable(summit_tab_hygiene_tests tests/TabHygieneTests.cpp)
 target_link_libraries(summit_tab_hygiene_tests PRIVATE summit_core)
 add_test(NAME summit_tab_hygiene COMMAND summit_tab_hygiene_tests)
@@ -287,7 +296,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
         src/ui/ProtocolHandlers.cpp src/ui/FaviconCache.cpp src/ui/PreferencesWindow.cpp src/ui/DefaultBrowser.cpp src/ui/SharedProfile.cpp src/ui/Containers.cpp src/ui/DirectWindowRescue.cpp
         src/ui/AddressSuggestions.cpp src/ui/SitePermissions.cpp src/ui/Location.cpp
         src/ui/SourceView.cpp src/ui/DevToolsWindow.cpp src/ui/DevToolsNetwork.cpp src/ui/DevToolsConsole.cpp src/ui/DevToolsStorage.cpp src/ui/DevToolsElements.cpp src/ui/DevToolsSources.cpp src/ui/DevToolsPerformance.cpp src/ui/PageSourceWindow.cpp
-        src/ui/BrowserWindowMcp.cpp src/ui/McpService.cpp src/ui/McpLog.cpp src/ui/McpBrowserTools.cpp src/ui/McpSystemTools.cpp
+        src/ui/BrowserWindowMcp.cpp src/ui/McpService.cpp src/ui/McpLog.cpp src/ui/McpBrowserTools.cpp src/ui/McpAgentTools.cpp src/ui/McpApproval.cpp src/ui/McpSystemTools.cpp
         src/ui/McpPageTools.cpp src/ui/McpEngineTools.cpp src/ui/McpDebugHelper.cpp src/ui/UpdateChecker.cpp src/ui/CrashReporter.cpp
         src/ui/SafeBrowsingService.cpp src/ui/BrowserWindowSafeBrowsing.cpp
         src/ui/ResponsiveDesign.cpp src/ui/BrowserWindowResponsive.cpp src/ui/BrowserWindowMobile.cpp
@@ -298,7 +307,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
         src/ui/ForgettingPreferences.cpp src/ui/PrivateWindowLock.cpp src/ui/SecretVault.cpp
         src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/ProtectionEvents.cpp
         src/ui/TorService.cpp src/ui/BrowserWindowTor.cpp src/ui/TorPreferences.cpp src/ui/BrowserWindowOffTheRecord.cpp
-        src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp src/ui/BrowserWindowSpaces.cpp src/ui/BrowserWindowCompact.cpp src/ui/BrowserWindowExtensionTabs.cpp src/ui/BrowserWindowExtensionUI.cpp src/ui/BrowserWindowCommands.cpp src/ui/BrowserWindowCopyLinks.cpp
+        src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp src/ui/BrowserWindowSpaces.cpp src/ui/BrowserWindowCompact.cpp src/ui/BrowserWindowExtensionTabs.cpp src/ui/BrowserWindowExtensionUI.cpp src/ui/BrowserWindowCommands.cpp src/ui/ShortcutsPreferences.cpp src/ui/FirstRunWindow.cpp src/ui/BrowserWindowCopyLinks.cpp
         src/ui/ContentBlockerPreferences.cpp src/ui/BlockElementWindow.cpp src/ui/BrowserWindowElementPicker.cpp)
     target_include_directories(Summit PRIVATE ${SUMMIT_WEBKIT_INCLUDE_DIR} /boot/system/develop/headers/private/netservices)
     target_compile_options(Summit PRIVATE -Wno-multichar)

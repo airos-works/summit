@@ -1,0 +1,166 @@
+// Preferences › Shortcuts (#642): keys, conflicts, protected keys, policies,
+// "press again" and what a profile keeps.
+#include "core/Profile.h"
+#include "core/Shortcuts.h"
+#include <filesystem>
+#include <nlohmann/json.hpp>
+#include <fstream>
+#include <iostream>
+#include <unistd.h>
+
+using namespace summit;
+namespace sc = summit::shortcuts;
+
+namespace {
+int failures = 0;
+
+void Expect(bool condition, const std::string& what)
+{
+    if (condition) return;
+    std::cerr << "FAIL: " << what << "\n";
+    ++failures;
+}
+
+void Equal(const std::string& actual, const std::string& expected, const std::string& what)
+{
+    Expect(actual == expected, what + ": \"" + actual + "\", expected \"" + expected + "\"");
+}
+}
+
+int main()
+{
+    // Parsing and the one spelling.
+    Equal(sc::Normalize("Mod+L"), "Mod+L", "plain");
+    Equal(sc::Normalize("mod+shift+l"), "Mod+Shift+L", "case");
+    Equal(sc::Normalize("Mod+Option+Shift+N"), "Mod+Shift+Option+N", "order");
+    Equal(sc::Normalize("Mod+Alt+Control+k"), "Mod+Option+Ctrl+K", "other names");
+    Equal(sc::Normalize("Mod++"), "Mod++", "plus key");
+    Equal(sc::Normalize("Mod+-"), "Mod+-", "minus key");
+    Equal(sc::Normalize("Mod+,"), "Mod+,", "comma key");
+    Equal(sc::Normalize("Mod+pageup"), "Mod+PageUp", "named key");
+    Equal(sc::Normalize("Shift+L"), "", "Mod is required");
+    Equal(sc::Normalize("Mod+Hyper+L"), "", "unknown modifier");
+    Equal(sc::Normalize("Mod+Banana"), "", "unknown key");
+    Equal(sc::Normalize(""), "", "empty");
+
+    Profile::ShortcutSettings settings;
+    // Defaults come from the registry, and a front end's own.
+    Equal(sc::ShortcutFor(settings, "new-tab"), "Mod+T", "New Tab default");
+    Equal(sc::ShortcutFor(settings, "focus-address"), "Mod+L", "Focus Address default");
+    Equal(sc::ShortcutFor(settings, "duplicate-tab"), "", "no default");
+    Equal(sc::CommandWith(settings, "Mod+L"), "focus-address", "who has Mod+L");
+    Expect(sc::IsEditable("new-tab") && !sc::IsEditable("settings:privacy") && !sc::IsEditable("nope"), "editable");
+    Expect(sc::Editable().size() > 30, "editable list");
+
+    // Rebinding New Tab to a free key.
+    auto result = sc::Assign(settings, "new-tab", "Mod+Shift+K");
+    Expect(result.ok && result.takenFrom.empty(), "assign a free key");
+    Equal(sc::ShortcutFor(settings, "new-tab"), "Mod+Shift+K", "New Tab rebound");
+    Expect(sc::Customized(settings, "new-tab"), "customized");
+    Equal(sc::CommandWith(settings, "Mod+T"), "", "Mod+T is free now");
+
+    // A conflict takes the keys from the other command.
+    Equal(sc::ConflictText(settings, "new-tab", "Mod+L"), "Saving removes it from Focus Address.", "conflict text");
+    Equal(sc::ConflictText(settings, "new-tab", "Mod+Shift+K"), "", "own keys are no conflict");
+    result = sc::Assign(settings, "new-tab", "Mod+L");
+    Expect(result.ok, "assign taken keys");
+    Equal(result.takenFrom, "focus-address", "taken from");
+    Equal(sc::ShortcutFor(settings, "focus-address"), "", "Focus Address lost its keys");
+    Equal(sc::ShortcutFor(settings, "new-tab"), "Mod+L", "New Tab has Mod+L");
+
+    // Protected keys are refused.
+    for (const char* kept : { "Mod+C", "Mod+X", "Mod+V", "Mod+Q", "Mod+A", "Mod+Z", "Mod+3", "Mod+Tab" }) {
+        result = sc::Assign(settings, "focus-address", kept);
+        Expect(!result.ok && !result.error.empty(), std::string("protected ") + kept);
+    }
+    Equal(std::string(sc::Protected("mod+c")), "Copy", "Copy protected");
+    Equal(std::string(sc::Protected("Mod+Shift+C")), "", "Mod+Shift+C is not");
+    Expect(!sc::Assign(settings, "focus-address", "Shift+Q").ok, "invalid keys refused");
+    Expect(!sc::Assign(settings, "settings:privacy", "Mod+K").ok, "sections have no keys");
+
+    // Clearing, resetting one (its keys come back, taken from the other).
+    Expect(sc::Assign(settings, "reload", "").ok, "clear");
+    Equal(sc::ShortcutFor(settings, "reload"), "", "cleared");
+    sc::Reset(settings, "focus-address");
+    Equal(sc::ShortcutFor(settings, "focus-address"), "Mod+L", "reset brings Mod+L back");
+    Equal(sc::ShortcutFor(settings, "new-tab"), "", "New Tab lost Mod+L");
+    // Back to its default: nothing kept for it.
+    Expect(sc::Assign(settings, "new-tab", "Mod+T").ok && !sc::Customized(settings, "new-tab"), "default not stored");
+
+    // Policies: Zen's defaults as far as Summit had them.
+    Expect(sc::PolicyFor(settings, "new-tab") == sc::Policy::Browser, "New Tab is Summit's");
+    Expect(sc::PolicyFor(settings, "find") == sc::Policy::Page, "Find is the page's");
+    Expect(sc::PolicyFor(settings, "focus-address") == sc::Policy::Ask, "Focus Address asks");
+    sc::SetPolicy(settings, "focus-address", sc::Policy::Browser);
+    Expect(sc::PolicyFor(settings, "focus-address") == sc::Policy::Browser, "policy set");
+    sc::SetPolicy(settings, "focus-address", sc::Policy::Ask);
+    Expect(!settings.policies.contains("focus-address"), "default policy not stored");
+
+    // A front end's own default.
+    sc::SetFrontEndDefaults({ { "copy-address", "Mod+Option+C" } });
+    Equal(sc::ShortcutFor(settings, "copy-address"), "Mod+Option+C", "front-end default");
+    sc::SetFrontEndDefaults({});
+
+    sc::ResetAll(settings);
+    Expect(settings.keys.empty() && settings.policies.empty(), "reset all");
+
+    // Press again: the same keys within 3 s run Summit's command, once.
+    sc::PressAgain again;
+    Equal(again.Take("Mod+L", 0), "", "nothing armed");
+    again.PageUsed("focus-address", "Mod+L", 1000);
+    Equal(again.Take("Mod+K", 1500), "", "other keys");
+    Equal(again.Take("Mod+L", 3900), "focus-address", "second press within 3 s");
+    Equal(again.Take("Mod+L", 4000), "", "used up");
+    again.PageUsed("focus-address", "Mod+L", 1000);
+    Equal(again.Take("Mod+L", 4001), "", "too late");
+    Equal(sc::PressAgainText("Command+L", "Focus Address"), "Press Command+L again to Focus Address", "notice text");
+
+    // The profile keeps them, and drops what makes no sense.
+    const auto dir = std::filesystem::temp_directory_path() / ("summit-shortcuts-" + std::to_string(getpid()));
+    std::filesystem::create_directories(dir);
+    const auto path = dir / "profile.json";
+    {
+        Profile profile;
+        sc::Assign(profile.shortcuts, "new-tab", "Mod+Shift+K");
+        sc::Assign(profile.shortcuts, "focus-address", "Mod+K");
+        sc::SetPolicy(profile.shortcuts, "copy-address", sc::Policy::Page);
+        std::string error;
+        Expect(profile.Save(path, error), "save: " + error);
+    }
+    {
+        std::string error;
+        const Profile loaded = Profile::Load(path, error);
+        Equal(sc::ShortcutFor(loaded.shortcuts, "new-tab"), "Mod+Shift+K", "kept keys");
+        Equal(sc::ShortcutFor(loaded.shortcuts, "focus-address"), "Mod+K", "kept keys 2");
+        Expect(sc::PolicyFor(loaded.shortcuts, "copy-address") == sc::Policy::Page, "kept policy");
+    }
+    {
+        // The saved profile with hand-made shortcuts.
+        nlohmann::json j;
+        std::ifstream(path) >> j;
+        j["shortcuts"] = nlohmann::json::parse(R"({"keys":{"new-tab":"Mod+C","bogus":"Mod+K","reload":"nonsense",)"
+                                               R"("find":"Mod+L"},"policies":{"find":"sometimes","reload":"browser"}})");
+        std::ofstream(path) << j.dump();
+    }
+    {
+        std::string error;
+        const Profile loaded = Profile::Load(path, error);
+        Equal(error, "", "hand-edited profile loads");
+        Equal(sc::ShortcutFor(loaded.shortcuts, "new-tab"), "Mod+T", "protected keys dropped");
+        Expect(!loaded.shortcuts.keys.contains("bogus") && !loaded.shortcuts.keys.contains("reload"), "unknown and invalid dropped");
+        Expect(!loaded.shortcuts.policies.contains("find") && sc::PolicyFor(loaded.shortcuts, "reload") == sc::Policy::Browser,
+            "policies");
+        // Find took Mod+L: Find comes first in the registry? Either way one command has it.
+        int holders = 0;
+        for (const auto* command : sc::Editable()) holders += sc::ShortcutFor(loaded.shortcuts, command->id) == "Mod+L";
+        Expect(holders == 1, "one command has Mod+L");
+    }
+    std::filesystem::remove_all(dir);
+
+    if (failures) {
+        std::cerr << failures << " failures\n";
+        return 1;
+    }
+    std::cout << "shortcuts: all passed\n";
+    return 0;
+}

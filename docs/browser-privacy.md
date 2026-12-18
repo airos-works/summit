@@ -525,8 +525,10 @@ version adds stays off until the user has answered for it (Helium's
   newest `since` (1: every connection existing before #625).
 - The profile keeps `"services": {"enabled", "acceptedSchema", "off"}`
   (`Profile::services`, an `OwnConnectionChoices`). A profile written before
-  #625 accepted schema 1; a new profile accepts the current schema (the
-  first-run setup, #647, will ask instead).
+  #625 accepted schema 1; a new profile accepts the current schema, and
+  the first-run setup (#647, docs/first-run.md) asks first: until it is
+  finished `HoldOwnConnections(true)` keeps every switchable connection off
+  ("X waits until Summit's first-run setup is finished.").
 - The front end gives the profile's choices to `SetOwnConnectionChoices()`
   when it reads the profile, before any sender starts, and after every
   change. Senders ask `OwnConnectionAllowed(id)` before each request:

@@ -201,7 +201,7 @@ void McpUnregisterWindow(uint64 key)
     std::erase_if(sWindows, [&](const McpWindowEntry& entry) { return entry.key == key; });
 }
 
-McpTabRef McpResolveTab(const Json& arguments)
+McpTabRef McpResolveTab(const Json& arguments, bool acting)
 {
     const std::string id = mcp::StringArgument(arguments, "tab");
     const auto windows = McpWindows();
@@ -257,8 +257,19 @@ McpTabRef McpResolveTab(const Json& arguments)
     }
     ref.window = candidates.front()->messenger;
     ref.windowKey = candidates.front()->key;
+    // No tab: the window's selected one, named (the in-control indicator
+    // and the answers say which tab it was, #648).
+    if (!tab && acting) {
+        try {
+            tab = McpAsk(ref.window, {{"action", "summary"}}, 2000000, "The window").value("selected", int64(0));
+        } catch (const mcp::ToolError&) {
+        }
+    }
     ref.tab = tab;
     ref.id = std::to_string(ref.windowKey) + "." + std::to_string(tab);
+    // The session acting in the tab (#648): the in-control indicator.
+    if (const auto& caller = mcp::CurrentCaller(); acting && tab && !caller.session.empty())
+        mcp::Clients::Shared().Acted(caller.session, ref.id, mcp::SteadySeconds());
     return ref;
 }
 
@@ -306,6 +317,15 @@ McpService::McpService(BMessenger app, std::filesystem::path profile)
     RegisterMcpSystemTools(*fServer, fContext);
     RegisterMcpPageTools(*fServer, fContext);
     RegisterMcpEngineTools(*fServer, fContext);
+    RegisterMcpAgentTools(*fServer, fContext);
+    // Who drives which tab, and agent tabs to close, to every window (#648).
+    mcp::Clients::Shared().SetListeners([] {
+        for (const auto& window : McpWindows()) window.messenger.SendMessage(kAgentTabsChanged);
+    }, [](const std::vector<std::string>& tabs) {
+        BMessage close(kCloseAgentTabs);
+        for (const auto& tab : tabs) close.AddString("tab", tab.c_str());
+        for (const auto& window : McpWindows()) window.messenger.SendMessage(&close);
+    });
 }
 
 McpService::~McpService()
@@ -357,6 +377,18 @@ void McpService::Apply(const McpSettings& requested)
     options.address = settings.localOnly ? "127.0.0.1" : "0.0.0.0";
     options.port = settings.port;
     options.token = settings.token;
+    // Client approval (#648): the application asks the user (McpApproval).
+    // Off (profiles saved before #648, test profiles): nobody is asked.
+    options.askLocalClients = true;
+    if (settings.askClients) options.approve = [app = fContext->app](const mcp::Caller& caller) {
+        try {
+            const Json answer = McpAsk(app, {{"action", "approve_client"}, {"session", caller.session}, {"client", caller.client},
+                {"address", caller.address}}, 120000000, "The application thread (WebKit's main loop)");
+            return answer.value("allowed", false);
+        } catch (const mcp::ToolError&) {
+            return false;
+        }
+    };
     auto http = std::make_unique<mcp::HttpServer>(fServer, options);
     const std::string error = http->Start();
     if (!error.empty()) {

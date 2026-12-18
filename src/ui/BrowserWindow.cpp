@@ -6,6 +6,7 @@
 
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionShortcuts.h"
+#include "FirstRunWindow.h"
 #include "core/Protocol.h"
 #include "core/TestingSwitches.h"
 #include "core/TabSelection.h"
@@ -1448,6 +1449,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(file, "About Summit", B_ABOUT_REQUESTED);
 #if SUMMIT_MODERN_WEBKIT
     AddItem(file, "Check for Updates…", kCheckForUpdates);
+    // First-run setup again (#647).
+    AddItem(file, "Run Setup Again…", kShowFirstRun);
 #endif
     AddItem(file, "Quit", B_QUIT_REQUESTED, 'Q');
     // Quit ends the application, with every window.
@@ -1918,15 +1921,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddShortcut(B_TAB, B_CONTROL_KEY, new BMessage(kNextTab));
     AddShortcut(B_TAB, B_CONTROL_KEY | B_SHIFT_KEY, new BMessage(kPreviousTab));
 #if SUMMIT_MODERN_WEBKIT
+    // The keys chosen in Preferences › Shortcuts (#642) on the menus; then
     // Summit's own shortcuts win over extensions' (the Keyboard Shortcuts
     // window says so); a full browser window has them all.
-    if (fWebApp.empty() && !fPopup) {
-        std::vector<std::pair<ExtensionShortcutKeys, std::string>> shortcuts;
-        CollectMenuShortcuts(menu, shortcuts);
-        for (unsigned number = '1'; number <= '9'; ++number)
-            shortcuts.emplace_back(ExtensionShortcutKeys { number, ExtensionShortcutKeys::Command }, "Select Tab " + std::string(1, char(number)));
-        ExtensionShortcuts::Default().SetBrowserShortcuts(std::move(shortcuts));
-    }
+    ApplyShortcutSettings();
 #endif
     // Pop-ups as small as pages make them (sign-in and share dialogs), web
     // apps as their pages need (#95); the rest room for the whole toolbar.
@@ -3099,6 +3097,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
     if (fPreviewPage && id != fPreview.page && FindTabByID(id))
         FinishLinkPreview(fPreview.page, false, false);
     if (fFullScreenTab && fFullScreenTab != id) ExitPageFullScreen();
+    // The badge names the client driving the selected tab (#648).
+    if (!fAgentTabs.empty() || !fAgentClient.empty()) PostMessage(kAgentTabsChanged);
 #endif
 #if !SUMMIT_MODERN_WEBKIT
     (void)forClose;
@@ -4301,7 +4301,12 @@ void BrowserWindow::ShowRemoteControl()
         if (!fRemoteControlBadge->IsHidden()) fRemoteControlBadge->Hide();
         return;
     }
-    fRemoteControlBadge->SetToolTip(("Summit is under remote control: " + description
+    BMessage stop(kStopMcpClient);
+    stop.AddString("session", fAgentSession.c_str());
+    fRemoteControlBadge->SetClient(fAgentClient, stop, BMessenger(this));
+    fRemoteControlBadge->SetToolTip(((fAgentClient.empty() ? std::string() : "“" + fAgentClient
+        + "” acts in this tab through Summit's debugging server; Stop ends its session and closes the tabs it opened. ")
+        + "Summit is under remote control: " + description
         + ". Programs with access can read pages and act in them. Preferences › Developer").c_str());
     if (fRemoteControlBadge->IsHidden()) fRemoteControlBadge->Show();
 }
@@ -4780,8 +4785,14 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
         auto* tab = ActiveTab();
         const char* bytes = message->GetString("bytes", "");
         const unsigned char key = static_cast<unsigned char>(bytes[0]);
-        const bool reserved = !key || std::strchr("nNtTwWqQ", key) || (key >= '1' && key <= '9') || key == B_TAB;
+        // A command's keys follow its policy in Preferences › Shortcuts
+        // (#642); other keys Summit keeps as before.
+        const std::string command = CommandForKey(*message);
+        const bool reserved = command.empty()
+            ? !key || std::strchr("nNtTwWqQ", key) || (key >= '1' && key <= '9') || key == B_TAB
+            : ShortcutReserved(*message, command);
         if (tab && tab->view && handler == tab->view && !reserved && !fFullScreenTab) {
+            GaveKeyToPage(*message, command);
             tab->view->KeyDown(bytes, static_cast<int32>(std::strlen(bytes)));
             return;
         }
@@ -5337,6 +5348,9 @@ void BrowserWindow::RefreshChrome()
 #endif
         labels.back().url = tab.url;
         labels.back().highlighted = tab.highlighted;
+#if SUMMIT_MODERN_WEBKIT
+        labels.back().agent = fAgentTabs.contains(tab.id);
+#endif
         labels.back().dialog = tab.dialogWaiting && tab.id != fSelected;
 #if SUMMIT_MODERN_WEBKIT
         labels.back().pinned = tab.pinned;
@@ -5512,6 +5526,9 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
     }
     if (changes & SharedProfile::kSettingsChanged) {
         ShowSearchEngine();
+#if SUMMIT_MODERN_WEBKIT
+        ApplyShortcutSettings();
+#endif
 #if SUMMIT_MODERN_WEBKIT
         // Tab preferences (#632, #633, #645): badges, the clean-up timer, link clicks.
         if (const auto before = fTabPrefs; (ReadTabPreferences(), fTabPrefs != before)) RefreshChrome();
@@ -7655,11 +7672,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 || key.what != B_KEY_DOWN || key.GetBool("summit:page-passed", false) || !FindTab(view))
                 break;
             key.AddBool("summit:page-passed", true);
+            PageKeyReturned(key);
             // To the preferred handler, as typed: BWindow runs shortcuts only
             // for focus messages (PostMessage(&key) would target the window).
             PostMessage(&key, nullptr);
             break;
         }
+        // "Press again" (#642): the page kept an "ask" command's keys.
+        case 'skto': PageKeyTimedOut(*message); break;
 #endif
 #ifdef B_WEBKIT_HAS_DIALOG_WAITING
         case B_WEBKIT_DIALOG_WAITING: {
@@ -7913,6 +7933,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             ElementPickerCommand(*message);
             break;
         case B_WEBKIT_JAVASCRIPT_RESULT:
+#if SUMMIT_MODERN_WEBKIT
+            if (McpIsolatedResult(*message)) break;
+#endif
             if (message->GetUInt64("identifier", 0) == kBookmarkletQuery) {
                 BMessenger view;
                 if (tab && message->FindMessenger("view", &view) == B_OK && view == BMessenger(tab->view)
@@ -8578,6 +8601,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kImportBookmarks: ShowBookmarkImportWindow(fShared, Frame()); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kShowFirstRun: {
+            // The first-run setup (#647) as a sheet over this window.
+            const auto profile = fShared->Read([](const Profile& profile) { return profile; });
+            (new FirstRunWindow(this, be_app_messenger, BMessenger(this), profile, message->GetBool("first", false)))->Show();
+            break;
+        }
+#endif
         case kExportBookmarks: ExportBookmarks(); break;
         case kExportBookmarksChosen: ExportBookmarksTo(*message); break;
         case kClearHistory: {
@@ -9165,8 +9196,17 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
 #if SUMMIT_MODERN_WEBKIT
         case kRemoteControlChanged: ShowRemoteControl(); break;
+        case kAgentTabsChanged: AgentTabsChanged(); break;
+        case kCloseAgentTabs: CloseAgentTabs(*message); break;
+        case kStopMcpClient:
+            // Stop in the badge (#648): the clients driving the selected tab
+            // lose their sessions and the tabs they opened.
+            if (!mcp::Clients::Shared().StopTab(std::to_string(fKey) + "." + std::to_string(fSelected), mcp::SteadySeconds()))
+                mcp::Clients::Shared().End(message->GetString("session", ""), true);
+            break;
         case kMcpRequest: {
             if (!McpRequestFromSummit(*message)) break;
+            if (McpIsolated(message)) break;
             BMessage reply(B_REPLY);
             reply.AddString("reply", McpRequest(message->GetString("request", "{}")).c_str());
             message->SendReply(&reply);

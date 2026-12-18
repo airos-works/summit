@@ -67,6 +67,23 @@ and requests that carry a browser `Origin` header are refused too, so a web
 page cannot reach the server through DNS rebinding. The token is not echoed
 back by `summit_info` or `environment`.
 
+**Clients and approval (#648).** Each `initialize` starts a session: the
+answer's `Mcp-Session-Id` header names it, the client sends it back with
+every request, and `DELETE /mcp` with it ends the session. A request naming
+an unknown session (Summit restarted, or the session ended) gets 404, and
+the client initializes again, as the protocol says. Sessions without a
+request for 15 minutes end. Preferences › Developer › **Ask before a new
+client acts** (on in new profiles; off in profiles saved before #648, so
+test profiles and existing setups keep working) shows, at a new client's
+`initialize`, "“Claude Code” wants to control Summit" with **Deny**,
+**Allow Once** (this session), **Allow for 30 Minutes** (this client name
+from this address, new sessions included) and **Always Allow** (kept in the
+profile as `mcp.approvedClients`, "name@address"; **Forget Allowed Clients**
+empties it). Clients from another computer are asked whatever the setting
+(unless always allowed). Denied or unanswered (2 minutes): 403. Requests
+without a session are still answered from this computer, for older
+clients; from another computer they must initialize first when asking is on.
+
 Only the server inside Summit can ask Summit's windows and application thread
 its questions (#427): the `kMcpRequest` messages, and the input-synthesis
 flag the server sets, are ignored when another program sends them, so no local
@@ -81,10 +98,91 @@ a tool works on the front window's selected tab.
 | Group | Tools |
 |---|---|
 | Browser | `summit_info` (versions and packages, processes and roles, display and accelerant, environment, log state), `tabs` (every window and tab: address, load state and errors, web process, frames in the last second), `page_protections` (what the shield panel shows for a page: requests blocked, served a stand-in or stopped as cloaked trackers, cross-site cookies withheld, HTTPS upgrades and hidden cookie notices, by site with the filter list, and the site's own protection choices; `reads`: what scripts read that tells machines apart, #471), `privacy_test` (Summit's privacy self-test, #473: each protection's verdict and the failures), `open_tab`, `navigate`, `tab_control` (reload, stop, back, forward, select, close, zoom, devtools), `preferences` (`show` opens the window on a tab), `containers` (containers, temporary ones, website rules, the container new tabs open in and which containers windows hold; creates, changes and removes them as Preferences › Containers does, opens a tab in a new temporary container, and sets a site choice such as Compatibility mode as the shield panel does, #628/#634/#635), `updates` (the build that runs, the last update check, the update window; `do` checks or presses its buttons), `clear_data` (clears history, site data and/or cache as Preferences › History and Data does; `pending` counts removals still running), `bookmarks` (the tree with ids; `import` or `export` a path as the File menu does), `downloads` (the downloads panel's list with ids and states; `do` starts, pauses, resumes, cancels, retries or removes one as the panel's buttons do, or clears the list), `extensions`, `extension_control` |
-| Views and input | `screenshot` (screen, window or page as on screen), `page_frame` (the last frame the engine presented to the view, device pixels), `page_render` (the page as WebCore paints it), `frame_stats` (frames per second and gaps; `scroll=true` measures a wheel burst), `click` (also an extension's toolbar button: `extension` with kind `move` pre-loads its popup, `click` opens it), `type_text`, `press_key`, `scroll` |
+| Views and input | `screenshot` (screen, window or page as on screen), `page_frame` (the last frame the engine presented to the view, device pixels), `page_render` (the page as WebCore paints it), `frame_stats` (frames per second and gaps; `scroll=true` measures a wheel burst), `snapshot` (interactive elements with refs, below), `click` (an element by ref, role and name, text or label, or coordinates; also an extension's toolbar button: `extension` with kind `move` pre-loads its popup, `click` opens it), `type_text`, `select_option`, `press_key`, `scroll` |
 | Pages (Web Inspector) | `evaluate`, `console`, `network` (with `request=SERIAL` for headers and body), `dom`, `page_metrics` (navigation timing, FCP/LCP, resources, DOM size, animation frame rate), `page_media`, `timeline` (main-thread time by kind, rendering frames, longest tasks), `resource_usage` (CPU and memory samples, including worker CPU), `layers` (compositing layers, memory, paint counts, reasons), `heap` (objects and bytes per class; gc), `inspector` (any protocol command), `page_detach` |
 | Engine | `engine_report` (a web or network process's pages, memory, media, graphics/compositor, network topics; or this browser's view of its processes), `media` (players, decoders, frames presented and dropped), `graphics` (view presentation, compositor and GL renderer, frames delivered, screen mode), `memory_action` (gc, release-memory; release-free-memory for the network process, #620) |
 | Processes | `processes` (CPU and memory of every Summit process), `threads` (states, waits, CPU per thread), `memory` (areas by kind), `cpu` (the whole machine), `stacks`, `profile`, `logs`, `syslog`, `crash_reports`, `environment`, `set_environment`, `restart_process` |
+
+## Agent browsing (#648)
+
+For an agent that uses sites rather than debugs them (after Ardia's
+`ardia browse`; the idea only, none of its code):
+
+- **`snapshot`**: the page's interactive elements and headings as short
+  lines with role, accessible name, state and a ref:
+
+  ```
+  # Example Login
+  url: http://10.0.2.2:18590/login.html
+  - heading "Sign in to Example" [level=1]
+  - textbox "Email address" [required] [ref=e4]
+  - textbox "Password" [required] value="•••" [ref=e5]
+  - checkbox "Keep me signed in" [unchecked] [ref=e6]
+  - combobox "Language" value="English" [ref=e7]
+  - button "Sign in" [ref=e8]
+  - status "Welcome, Ada"
+  ```
+
+  Links carry their address (`-> /wiki/Main_Page`), fields their value
+  (passwords as dots), lists the option chosen; status and alert text is
+  listed without a ref, so the answer to a form shows. `limit` (default
+  400) caps the lines; the rest are counted.
+- **`click`, `type_text`, `select_option`** take an element instead of
+  coordinates: `ref` from the last snapshot, or `role` and `name`, or
+  `name` alone, visible `text`, or a field's `label` (or placeholder). Two
+  equally good matches are refused ("use a ref"). In the selected tab the
+  element is scrolled into view and clicked or typed into with real input
+  messages (the page sees trusted events and a user gesture); in a
+  background tab the element's own `click()`, or its value set with `input`
+  and `change` events. `type_text` takes `clear` (replace the text) and
+  `submit` (Enter, or the form's submission in a background tab).
+- **Refs** are kept in Summit's isolated world of the tab
+  (`BWebKitView::EvaluateJavaScriptIsolated` with `keepWorld`): the page
+  cannot see the script, its refs or the built-ins it uses. They last for
+  one document: after a navigation a ref answers "stale or unknown: take a
+  new snapshot".
+- **`open_tab` with `agent`**: the session's own tab, opened in the
+  background (unless `select`), closed when the session ends (`DELETE`, 15
+  idle minutes, or Stop). **`lean`**: the tab's pages load no images and
+  preload no media (`leanLoading`, a page setting of the engine).
+- **Who is in control.** A tab an MCP client acted in during the last 20
+  seconds, or one of its agent tabs, has an orange dot on its icon in the
+  tab strip; while the selected tab is one, the toolbar's orange badge reads
+  "Claude Code in control" (the client's name from `initialize`) with
+  **Stop**. Stop ends the session at once: its agent tabs close, and its
+  next request gets 403 (the client must initialize and, with asking on, be
+  allowed again).
+
+On three sites an MCP client finished a task with `snapshot` and element
+actions only (18 December 2026, air/OS VM, 100 %): Wikipedia's search form
+(`type_text` into the searchbox by ref with `submit`: the article opened), a
+login form fixture (email by label, password by ref, a checkbox by role and
+name, a language list with `select_option`, Sign in: "Welcome, Ada" in the
+next snapshot), and DuckDuckGo's settings page (Safe Search to Strict,
+Instant Answers off, Save and Exit; both kept after reloading). Sizes of the
+answers, against `dom` of `html` (the whole document, as before #648);
+tokens about bytes / 4:
+
+| Page | `dom` html | `snapshot` | Smaller by |
+|---|---|---|---|
+| Wikipedia, Main Page | 441,381 B (~110,000 tokens) | 19,383 B (~4,800) | 96 % |
+| Wikipedia, an article | 775,230 B (~194,000) | 25,401 B (~6,400; first 400 elements) | 97 % |
+| DuckDuckGo settings | 63,283 B (~15,800) | 4,004 B (~1,000) | 94 % |
+| Login form fixture | 2,189 B (~550) | 483 B (~120) | 78 % |
+
+A field without a usable name (a settings row's switch labelled "On", a
+list with no label) is named by the text beside it in its row ("Instant
+Answers: On", "Region"), and a click on an input hidden behind its label (a
+switch) clicks the label.
+
+How it works: `src/core/McpAgent.{h,cpp}` makes the scripts (they run in an isolated script
+world);
+`src/core/McpClients.{h,cpp}` keeps sessions, approvals, driven tabs and
+agent tabs (`tests/McpClientsTests.cpp`); `src/core/McpHttp.cpp` starts and
+checks sessions; `src/ui/McpAgentTools.cpp` has `snapshot`,
+`select_option` and the element path of `click` and `type_text`;
+`BrowserWindow::McpIsolated` runs the scripts and answers when the engine
+replies; `src/ui/McpApproval.cpp` is the question.
 
 Some ways to use them:
 
@@ -219,7 +317,10 @@ report](resource-usage-2026-10-22.md).
 ## Testing
 
 Host: `tests/McpTests.cpp` (protocol, HTTP parsing and responses, a real
-socket round trip, the inspector channel, timeline and heap summaries).
+socket round trip, the inspector channel, timeline and heap summaries) and
+`tests/McpClientsTests.cpp` (sessions, approval kinds and their expiry, Stop,
+idle sessions closing their agent tabs, the transport's 404 and 403, the
+profile fields).
 
 On 21 October 2026, the registration fix was checked against the native engine
 on air/OS: Excalidraw page evaluation timed out before the fix, then succeeded

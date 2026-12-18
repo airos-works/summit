@@ -10,6 +10,7 @@
 #include "core/Address.h"
 #include <WebKit/WebKitView.h>
 #include <InterfaceDefs.h>
+#include <MessageRunner.h>
 #include <WindowScreen.h>
 #include <Screen.h>
 #include <StringView.h>
@@ -241,7 +242,11 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         const std::string url = request.value("url", "");
         CreateTab(url.empty() ? NewTabAddress() : url, request.value("select", true), nullptr, -1, 0, 0, 0,
             request.value("container", uint32(0)));
-        return json{{"opened", std::to_string(fKey) + "." + std::to_string(fNextID - 1)}}.dump();
+        json opened = {{"opened", std::to_string(fKey) + "." + std::to_string(fNextID - 1)}};
+        // Lean loading (#648) needs an engine setting the air/OS engine does
+        // not have yet (Linux has it): the tab loads as any other.
+        if (request.value("lean", false)) opened["lean"] = false;
+        return opened.dump();
     }
     if (!tab) return fail(tabID ? "This window has no tab " + std::to_string(tabID) : "This window has no tab");
     if (action == "frames") return json{{"tab", tabName(*tab)}, {"frames", FrameReport(tab->frames,
@@ -635,6 +640,121 @@ bool BrowserWindow::McpWithView(int64 id, const std::function<void(BWebKitView&)
     if (!tab || !tab->view) return false;
     function(*tab->view);
     return true;
+}
+
+// Agent browsing (#648) -------------------------------------------------
+
+namespace {
+// Identifiers of McpAgent scripts' results, apart from the window's others.
+constexpr uint64 kMcpIsolatedBase = 0x6d63700000000000ULL;
+constexpr size_t kMcpIsolatedMost = 32;
+bool AgentPage(const std::string& url)
+{
+    return url.starts_with("https://") || url.starts_with("http://") || url.starts_with("file://");
+}
+}
+
+bool BrowserWindow::McpIsolated(BMessage* message)
+{
+    const json request = json::parse(message->GetString("request", "{}"), nullptr, false);
+    if (!request.is_object() || request.value("action", "") != "isolated") return false;
+    auto fail = [message](const std::string& error) { McpReply(message, json{{"error", error}}); return true; };
+    if (fPrivate && !McpPrivateWindowsAllowed())
+        return fail("private and Tor windows are not open to MCP clients (Preferences › Developer)");
+    const int64 tabID = request.value("tab", int64(0));
+    Tab* tab = tabID ? FindTabByID(tabID) : ActiveTab();
+    if (!tab) return fail("This window has no tab " + std::to_string(tabID));
+    if (tab->offTheRecord && !McpPrivateWindowsAllowed())
+        return fail("off-the-record tabs are not open to MCP clients (Preferences › Developer)");
+    if (!tab->view || tab->errorView || tab->safetyView || !AgentPage(tab->url))
+        return fail("The tab shows no web page (an error, a Summit page or an unloaded tab): open or reload one");
+    if (fMcpIsolated.size() >= kMcpIsolatedMost) return fail("Too many page scripts are waiting in this window");
+    const uint64 identifier = kMcpIsolatedBase + ++fMcpIsolatedNext;
+    fMcpIsolated[identifier].reset(DetachCurrentMessage());
+    tab->view->EvaluateJavaScriptIsolated(request.value("script", "").c_str(), BMessenger(this), identifier, tab->loadGeneration, true);
+    return true;
+}
+
+bool BrowserWindow::McpIsolatedResult(const BMessage& result)
+{
+    const uint64 identifier = result.GetUInt64("identifier", 0);
+    auto pending = fMcpIsolated.find(identifier);
+    if (pending == fMcpIsolated.end()) return identifier > kMcpIsolatedBase && identifier <= kMcpIsolatedBase + fMcpIsolatedNext;
+    std::unique_ptr<BMessage> request = std::move(pending->second);
+    fMcpIsolated.erase(pending);
+    if (const char* error = nullptr; result.FindString("error", &error) == B_OK) {
+        McpReply(request.get(), json{{"error", std::string(error) == "The document changed"
+            ? std::string("The page changed or is still loading: wait for it, then take a new snapshot") : std::string(error)}});
+        return true;
+    }
+    McpReply(request.get(), json{{"result", result.GetString("result", "")}});
+    return true;
+}
+
+void BrowserWindow::AgentTabsChanged()
+{
+    auto& clients = mcp::Clients::Shared();
+    const int64_t now = mcp::SteadySeconds();
+    const std::string prefix = std::to_string(fKey) + ".";
+    auto idOf = [&prefix](const std::string& name) -> int64 {
+        if (!name.starts_with(prefix)) return 0;
+        return std::strtoll(name.c_str() + prefix.size(), nullptr, 10);
+    };
+    std::set<int64> agentTabs;
+    std::string session, client;
+    bool driven = false;
+    int64_t newest = 0;
+    for (const auto& item : clients.DrivenTabs(now)) {
+        const int64 id = idOf(item.tab);
+        if (!id || !FindTabByID(id)) continue;
+        agentTabs.insert(id);
+        driven = true;
+        if (id == fSelected && item.when >= newest) {
+            // The client that acted last names the badge.
+            newest = item.when;
+            session = item.session;
+            client = item.client.empty() ? "An MCP client" : item.client;
+        }
+    }
+    for (const auto& tab : fTabs) {
+        std::string owner;
+        if (!clients.AgentTab(prefix + std::to_string(tab.id), &owner)) continue;
+        agentTabs.insert(tab.id);
+        if (tab.id == fSelected && session.empty()) {
+            const auto caller = clients.Find(owner);
+            session = owner;
+            client = caller && !caller->client.empty() ? caller->client : "An MCP client";
+        }
+    }
+    // Driving lapses kDrivingSeconds after a client's last action: look again then.
+    fAgentRunner.reset();
+    if (driven) {
+        BMessage again(kAgentTabsChanged);
+        fAgentRunner = std::make_unique<BMessageRunner>(BMessenger(this), &again,
+            bigtime_t(mcp::Clients::kDrivingSeconds + 1) * 1000000, 1);
+    }
+    const bool changed = agentTabs != fAgentTabs;
+    fAgentTabs = std::move(agentTabs);
+    if (session != fAgentSession || client != fAgentClient) {
+        fAgentSession = session;
+        fAgentClient = client;
+        ShowRemoteControl();
+    }
+    if (changed) RefreshChrome();
+}
+
+void BrowserWindow::CloseAgentTabs(const BMessage& message)
+{
+    // A session ended (DELETE, idle, Stop): the tabs it opened close.
+    const std::string prefix = std::to_string(fKey) + ".";
+    std::vector<int64> ids;
+    const char* name = nullptr;
+    for (int32 i = 0; message.FindString("tab", i, &name) == B_OK; ++i)
+        if (std::string_view(name).starts_with(prefix))
+            if (const int64 id = std::strtoll(name + prefix.size(), nullptr, 10); id && FindTabByID(id)) ids.push_back(id);
+    for (const int64 id : ids)
+        if (FindTabByID(id)) CloseTab(id);
+    AgentTabsChanged();
 }
 }
 #endif

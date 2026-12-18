@@ -37,6 +37,7 @@
 #include "ui/DownloadList.h"
 #include "ui/DownloadListener.h"
 #include "ui/McpService.h"
+#include "ui/McpApproval.h"
 #include "ui/SitePermissions.h"
 #include "ui/BookmarkImport.h"
 #include "ui/UpdateChecker.h"
@@ -53,6 +54,7 @@
 #include "ui/TorService.h"
 #include "core/Tor.h"
 #include "core/Bangs.h"
+#include "core/FirstRun.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/LinkPrivacy.h"
 #include "core/ExtensionPackage.h"
@@ -309,6 +311,11 @@ public:
                 if (fWindows.empty()) fRestoreAfterUpdate = true;
                 continue;
             }
+            // No first-run setup (#647), for scripts and test profiles.
+            if (argument == "--no-first-run") {
+                fNoFirstRun = true;
+                continue;
+            }
             // Safe Mode (#628): only for the start that opens the windows.
             if (argument == kSafeModeArgument) {
                 if (fWindows.empty()) fSafeMode = true;
@@ -476,6 +483,18 @@ public:
         // Summit's own connections (#625): the user's switches, before any
         // of them can run.
         summit::SetOwnConnectionChoices(fShared->Read([](const summit::Profile& profile) { return profile.services; }));
+#if SUMMIT_MODERN_WEBKIT
+        // A new profile's first-run setup (#647) comes first: until it is
+        // done, none of them is made.
+        {
+            const char* mcp = std::getenv("SUMMIT_MCP");
+            const summit::firstrun::Start start { fNoFirstRun, !fAutomation.empty(), mcp && !std::strcmp(mcp, "1"), false };
+            const auto reason = fShared->Read([&](const summit::Profile& profile) { return summit::firstrun::SkipReason(profile, start); });
+            fFirstRunPending = reason.empty();
+            summit::HoldOwnConnections(fFirstRunPending);
+            if (reason != "done" && !reason.empty()) std::fprintf(stderr, "Summit: first-run setup skipped (%s)\n", reason.c_str());
+        }
+#endif
 #if SUMMIT_MODERN_WEBKIT
         // The debugging server (Preferences › Developer) starts before the
         // engine, so that its log has the engine processes' output.
@@ -1301,6 +1320,12 @@ public:
             }).detach();
             return;
         }
+#if SUMMIT_MODERN_WEBKIT
+        if (message->what == summit::kFirstRunDone) {
+            FirstRunDone(*message);
+            return;
+        }
+#endif
         if ((message->what == summit::kPreferencesChanged && (message->HasBool("own_connections_enabled")
                 || message->HasString("own_connection") || message->HasBool("own_connections_answer")))
             || message->what == summit::kOwnConnectionsAnswer) {
@@ -1351,6 +1376,9 @@ public:
             const bool hasMcpLocal = message->FindBool("mcp_local_only", &mcpLocal) == B_OK;
             bool mcpPrivate = false, automationAllowed = false;
             const bool hasMcpPrivate = message->FindBool("mcp_private_windows", &mcpPrivate) == B_OK;
+            bool mcpAsk = false;
+            const bool hasMcpAsk = message->FindBool("mcp_ask_clients", &mcpAsk) == B_OK;
+            const bool forgetMcpClients = message->GetBool("mcp_forget_clients", false);
             const bool hasAutomationAllowed = message->FindBool("automation_allowed", &automationAllowed) == B_OK;
             bool extensionDeveloperMode = false;
             const bool hasExtensionDeveloperMode = message->FindBool("extension_developer_mode", &extensionDeveloperMode) == B_OK;
@@ -1436,6 +1464,8 @@ public:
                 if (hasMcpEnabled && profile.mcpEnabled != mcpEnabled) { profile.mcpEnabled = mcpEnabled; changed = true; }
                 if (hasMcpLocal && profile.mcpLocalOnly != mcpLocal) { profile.mcpLocalOnly = mcpLocal; changed = true; }
                 if (hasMcpPrivate && profile.mcpPrivateWindows != mcpPrivate) { profile.mcpPrivateWindows = mcpPrivate; changed = true; }
+                if (hasMcpAsk && profile.mcpAskClients != mcpAsk) { profile.mcpAskClients = mcpAsk; changed = true; }
+                if (forgetMcpClients && !profile.mcpApprovedClients.empty()) { profile.mcpApprovedClients.clear(); changed = true; }
                 if (hasAutomationAllowed && profile.automationAllowed != automationAllowed) {
                     profile.automationAllowed = automationAllowed;
                     changed = true;
@@ -2009,6 +2039,16 @@ public:
             if (summit::McpRequestFromSummit(*message)) McpRequest(message);
             return;
         }
+        if (message->what == summit::kMcpApprovalAnswer) {
+            McpApprovalAnswer(*message);
+            return;
+        }
+        if (message->what == kMcpExpireSessions) {
+            // Idle MCP sessions end without another request too (#648):
+            // their agent tabs close.
+            summit::mcp::Clients::Shared().Expire(summit::mcp::SteadySeconds());
+            return;
+        }
         if (message->what == summit::kMcpStatus) {
             // The Preferences window's refresh: only the server's status, so
             // what is being typed in other fields is left alone.
@@ -2425,6 +2465,15 @@ private:
             else if (auto front = FrontWindow(); front.IsValid()) front.SendMessage(&show);
         }
 #if SUMMIT_MODERN_WEBKIT
+        // First-run setup (#647): over the first window; it asks about
+        // Summit's own connections, so the offers below wait for the next
+        // start.
+        if (fFirstRunPending) {
+            BMessage show(summit::kShowFirstRun);
+            show.AddBool("first", true);
+            if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&show);
+            return;
+        }
         // Trackers and ads (#320): the regional list for the system's
         // language is offered in the first window until the user answers
         // (not over a damaged profile's notice: at the next start).
@@ -2451,6 +2500,62 @@ private:
             if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&notice);
         }
     }
+
+#if SUMMIT_MODERN_WEBKIT
+    // The first-run setup's choices (#647, FirstRunWindow): Summit's own
+    // connections here, the rest as Preferences sends them (their effects
+    // are the same), then the connections held until now may start.
+    void FirstRunDone(const BMessage& message)
+    {
+        const bool recommended = message.GetBool("recommended", true);
+        summit::firstrun::Choices choices;
+        std::string storeURL;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            choices = summit::firstrun::Recommended(profile);
+            if (!recommended) {
+                choices.ownConnections = message.GetBool("own_connections", true);
+                choices.ownConnectionsOff.clear();
+                const char* id = nullptr;
+                for (int32 i = 0; message.FindString("own_connection_off", i, &id) == B_OK; ++i) choices.ownConnectionsOff.insert(id);
+            }
+            // Only the connections and "done" here (the rest below).
+            auto only = summit::firstrun::Recommended(profile);
+            only.ownConnections = choices.ownConnections;
+            only.ownConnectionsOff = choices.ownConnectionsOff;
+            return summit::firstrun::Apply(profile, only) ? summit::SharedProfile::kSettingsChanged : 0;
+        });
+        summit::SetOwnConnectionChoices(fShared->Read([](const summit::Profile& profile) { return profile.services; }));
+        const bool wasHeld = std::exchange(fFirstRunPending, false);
+        summit::HoldOwnConnections(false);
+        if (!recommended) {
+            BMessage change(summit::kPreferencesChanged);
+            if (const char* engine = message.GetString("search_engine", nullptr); engine && *engine)
+                change.AddString("search_engine", engine);
+            if (const char* level = message.GetString("content_blocking", nullptr); level && *level)
+                change.AddString("content_blocking", level);
+            change.AddBool("fingerprinting_protection", message.GetBool("fingerprinting", true));
+            const std::string passwords = message.GetString("passwords", "summit");
+            change.AddBool("save_passwords", passwords == "summit");
+            PostMessage(&change);
+            for (const auto& manager : summit::firstrun::PasswordManagers())
+                if (passwords == manager.id) storeURL = manager.storeURL;
+            if (message.GetBool("make_default", false)) {
+                std::string error;
+                if (summit::MakeDefaultBrowser(error) != B_OK)
+                    std::fprintf(stderr, "Summit: could not become the default browser: %s\n", error.c_str());
+            }
+        }
+        SendPreferencesState();
+        // The lists a new profile needs, now rather than at their next turn.
+        if (wasHeld) {
+            summit::ContentBlockerService::Shared().UpdateNow();
+            summit::SafeBrowsingService::Shared().UpdateNow();
+            summit::LinkPrivacyService::Shared().UpdateNow();
+        }
+        if (!storeURL.empty()) OpenInNormalWindow(storeURL);
+        std::fprintf(stderr, "Summit: first-run setup done (%s)\n", recommended ? "recommended" : "customised");
+    }
+#endif
 
     struct WindowRecord {
         BMessenger messenger;
@@ -4730,6 +4835,9 @@ private:
         std::tie(state.mcpPrivateWindows, state.automationAllowed) = fShared->Read([](const summit::Profile& profile) {
             return std::make_pair(profile.mcpPrivateWindows, profile.automationAllowed);
         });
+        std::tie(state.mcpAskClients, state.mcpApprovedClients) = fShared->Read([](const summit::Profile& profile) {
+            return std::make_pair(profile.mcpAskClients, int32(profile.mcpApprovedClients.size()));
+        });
         state.extensionDeveloperMode = fShared->Read([](const summit::Profile& profile) { return profile.extensionDeveloperMode; });
         state.profile = fShared;
         state.userAgent = fShared->Read([](const summit::Profile& profile) { return profile.userAgent; });
@@ -4828,6 +4936,8 @@ private:
             state.AddInt32("mcp_port", profile.mcpPort);
             state.AddBool("mcp_local_only", profile.mcpLocalOnly);
             state.AddBool("mcp_private_windows", profile.mcpPrivateWindows);
+            state.AddBool("mcp_ask_clients", profile.mcpAskClients);
+            state.AddInt32("mcp_approved_clients", int32(profile.mcpApprovedClients.size()));
             state.AddBool("automation_allowed", profile.automationAllowed);
             state.AddBool("extension_developer_mode", profile.extensionDeveloperMode);
             state.AddBool("check_for_updates", profile.checkForUpdates);
@@ -4988,7 +5098,7 @@ private:
         if (!fShared) return;
         auto settings = fShared->Read([](const summit::Profile& profile) {
             return summit::McpSettings { profile.mcpEnabled, static_cast<uint16>(profile.mcpPort), profile.mcpLocalOnly, profile.mcpToken,
-                profile.mcpPrivateWindows };
+                profile.mcpPrivateWindows, profile.mcpAskClients };
         });
         const char* forced = std::getenv("SUMMIT_MCP");
         const bool wanted = forced && *forced ? !std::strcmp(forced, "1") : settings.enabled;
@@ -5001,15 +5111,60 @@ private:
             });
         }
         if (!fMcp && !wanted) return;
-        if (!fMcp) fMcp = std::make_unique<summit::McpService>(BMessenger(this), fProfile);
+        if (!fMcp) {
+            fMcp = std::make_unique<summit::McpService>(BMessenger(this), fProfile);
+            BMessage expire(kMcpExpireSessions);
+            fMcpExpiry = std::make_unique<BMessageRunner>(BMessenger(this), &expire, bigtime_t(60) * 1000000);
+        }
+        // Clients allowed always (#648).
+        summit::mcp::Clients::Shared().SetAlwaysApproved(fShared->Read([](const summit::Profile& profile) {
+            return profile.mcpApprovedClients;
+        }));
         fMcp->Apply(settings);
     }
+    // The user's answer about an MCP client (#648, McpApproval.h).
+    void McpApprovalAnswer(const BMessage& message)
+    {
+        const std::string session = message.GetString("session", "");
+        const auto approval = static_cast<summit::mcp::Approval>(message.GetInt32("approval", 0));
+        auto& clients = summit::mcp::Clients::Shared();
+        const bool allowed = approval == summit::mcp::Approval::Once || approval == summit::mcp::Approval::ThirtyMinutes
+            || approval == summit::mcp::Approval::Always;
+        if (approval != summit::mcp::Approval::None) clients.Approve(session, approval, summit::mcp::SteadySeconds());
+        if (approval == summit::mcp::Approval::Always && fShared)
+            if (const auto caller = clients.Find(session)) {
+                const std::string key = summit::mcp::Clients::ClientKey(*caller);
+                fShared->Change([&](summit::Profile& profile) -> uint32 {
+                    if (!profile.mcpApprovedClients.insert(key).second) return 0;
+                    return summit::SharedProfile::kSettingsChanged;
+                });
+            }
+        if (auto pending = fMcpApprovals.find(session); pending != fMcpApprovals.end()) {
+            summit::McpReply(pending->second.get(), {{"allowed", allowed}});
+            fMcpApprovals.erase(pending);
+        }
+    }
+    std::map<std::string, std::unique_ptr<BMessage>> fMcpApprovals;
+    static constexpr uint32 kMcpExpireSessions = 'mcex';
+    std::unique_ptr<BMessageRunner> fMcpExpiry;
     // The MCP server's questions for the application thread (McpService.h).
     void McpRequest(BMessage* message)
     {
         using nlohmann::json;
         const json request = json::parse(message->GetString("request", "{}"), nullptr, false);
         const std::string action = request.is_object() ? request.value("action", "") : "";
+        if (action == "approve_client") {
+            // A new MCP client (#648): asked in a window; the answer comes as
+            // kMcpApprovalAnswer and replies to this request.
+            const std::string session = request.value("session", "");
+            if (session.empty() || fMcpApprovals.size() >= 8) {
+                summit::McpReply(message, {{"allowed", false}});
+                return;
+            }
+            fMcpApprovals[session].reset(DetachCurrentMessage());
+            (new summit::McpApprovalWindow(session, request.value("client", ""), request.value("address", ""), BMessenger(this)))->Show();
+            return;
+        }
         if (action == "state") {
             json state = {{"quitting", fQuitting}, {"windows", fWindows.size()}, {"privateSession", bool(fPrivateContext)},
                 {"downloads", fDownloads.size()}, {"profile", fProfile.string()},
@@ -5623,6 +5778,11 @@ private:
     // From the Extensions and Keyboard Shortcuts windows.
     void ExtensionSettingsMessage(const BMessage& message)
     {
+        // Preferences › Shortcuts lists extensions' keys too (#642).
+        if (fExtensions && message.what == summit::kShowExtensionShortcuts && message.GetBool("from_preferences", false)) {
+            ShowExtensionShortcuts();
+            return;
+        }
         BMessenger sender;
         if (!fExtensions || message.FindMessenger("window", &sender) != B_OK
             || (sender != fExtensionWindow && sender != fShortcutsWindow)) return;
@@ -6179,6 +6339,10 @@ private:
     // Safe Mode (#628): started with --safe-mode or Shift held. One new
     // window, the last session kept for later, no extensions until asked.
     bool fSafeMode = false;
+    // First-run setup (#647): --no-first-run, and whether this start shows
+    // it (Summit's own connections are held until it completes).
+    bool fNoFirstRun = false;
+    bool fFirstRunPending = false;
     bool fSafeModeExtensionsOff = false;
 #if SUMMIT_MODERN_WEBKIT
     // Temporary containers (#634): when each was made (one that no tab

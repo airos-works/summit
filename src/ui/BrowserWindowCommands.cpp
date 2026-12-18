@@ -12,10 +12,16 @@
 #include "PageTranslation.h"
 #include "ResponsiveDesign.h"
 #include "SharedProfile.h"
+#include "ShortcutKeys.h"
 #include "SourceView.h"
 #include "core/Commands.h"
+#include "core/Shortcuts.h"
+#include <OS.h>
+#include <cctype>
+#include <tuple>
 #include <Application.h>
 #include <MenuBar.h>
+#include <MessageRunner.h>
 #include <MenuItem.h>
 #include <StringView.h>
 #include <TextControl.h>
@@ -35,7 +41,7 @@ struct Binding {
 constexpr Binding kBindings[] = {
     {"new-tab", kNewTab}, {"new-window", kNewWindow}, {"new-private-window", kNewPrivateWindow},
     {"new-tor-window", kNewTorWindow}, {"new-tor-circuit", kNewTorCircuit}, {"reopen-closed-tab", kReopenTab},
-    {"close-tab", kCloseTab}, {"duplicate-tab", kDuplicateTab, false}, {"reload", kReload},
+    {"close-tab", kCloseTab}, {"duplicate-tab", kDuplicateTab, false}, {"reload", kReload}, {"focus-address", kFocusAddress},
     {"reader", kToggleReader, false}, {"picture-in-picture", kPictureInPicture}, {"translate-page", kTranslatePage},
     {"find", kFind}, {"print", kPrint}, {"save-page", kSavePage}, {"save-pdf", kSaveAsPDF},
     {"view-source", kViewPageSource}, {"developer-tools", kShowDeveloperTools}, {"responsive-design", kResponsiveDesign},
@@ -75,6 +81,220 @@ std::string KeyText(char key)
     if (key >= 'a' && key <= 'z') return std::string(1, static_cast<char>(key - 'a' + 'A'));
     return std::string(1, key);
 }
+
+// Keys menus can show (BMenuItem shortcuts are characters): the registry's
+// names and the characters for them.
+constexpr struct {
+    const char* name;
+    char key;
+} kNamedKeys[] = {
+    {"Tab", B_TAB}, {"Space", B_SPACE}, {"Up", B_UP_ARROW}, {"Down", B_DOWN_ARROW}, {"Left", B_LEFT_ARROW},
+    {"Right", B_RIGHT_ARROW}, {"Home", B_HOME}, {"End", B_END}, {"PageUp", B_PAGE_UP}, {"PageDown", B_PAGE_DOWN},
+    {"Delete", B_DELETE},
+};
+constexpr uint32 kShortcutModifiers = B_SHIFT_KEY | B_OPTION_KEY | B_CONTROL_KEY;
+
+// "Mod+Shift+L" -> 'L' and B_SHIFT_KEY; false for keys a menu cannot have.
+bool MenuKeys(const std::string& text, char& key, uint32& modifiers)
+{
+    const auto keys = shortcuts::Parse(text);
+    if (!keys) return false;
+    modifiers = (keys->shift ? B_SHIFT_KEY : 0) | (keys->option ? B_OPTION_KEY : 0) | (keys->control ? B_CONTROL_KEY : 0);
+    if (keys->key.size() == 1) {
+        key = keys->key[0];
+        return true;
+    }
+    for (const auto& named : kNamedKeys)
+        if (keys->key == named.name) {
+            key = named.key;
+            return true;
+        }
+    return false;
+}
+
+std::string RegistryKeys(char key, uint32 modifiers)
+{
+    if (!key) return {};
+    shortcuts::Keys keys;
+    keys.shift = modifiers & B_SHIFT_KEY;
+    keys.option = modifiers & B_OPTION_KEY;
+    keys.control = modifiers & B_CONTROL_KEY;
+    for (const auto& named : kNamedKeys)
+        if (key == named.key) keys.key = named.name;
+    if (keys.key.empty()) keys.key = KeyText(key);
+    return shortcuts::Format(keys);
+}
+
+int64 NowMs()
+{
+    return system_time() / 1000;
+}
+}
+
+std::string ShortcutKeysOf(const BMessage& keyDown)
+{
+    const uint32 modifiers = keyDown.GetInt32("modifiers", 0);
+    if (!(modifiers & B_COMMAND_KEY)) return {};
+    int32 raw = keyDown.GetInt32("raw_char", 0);
+    if (!raw) raw = static_cast<unsigned char>(keyDown.GetString("bytes", "")[0]);
+    if (raw <= 0 || raw > 0x7e) return {};
+    return RegistryKeys(static_cast<char>(std::tolower(raw)), modifiers & kShortcutModifiers);
+}
+
+// What the shortcut editor shows for registry keys, in this keyboard's
+// names (as the menus show them): "Shift+Alt+L".
+std::string ShortcutKeysLabel(const std::string& text)
+{
+    const auto keys = shortcuts::Parse(text);
+    if (!keys) return text;
+    std::string label;
+    if (keys->shift) label += "Shift+";
+    if (keys->control) label += ExtensionShortcuts::ControlKeyName() + "+";
+    if (keys->option) label += ExtensionShortcuts::OptionKeyName() + "+";
+    return label + ExtensionShortcuts::CommandKeyName() + "+" + keys->key;
+}
+
+bool ShortcutKeysForMenu(const std::string& text)
+{
+    char key = 0;
+    uint32 modifiers = 0;
+    return text.empty() || MenuKeys(text, key, modifiers);
+}
+
+void BrowserWindow::ApplyShortcutSettings()
+{
+    auto settings = fShared->Read([](const Profile& profile) { return profile.shortcuts; });
+    if (fShortcutsApplied && settings == fShortcutSettings) return;
+    BMenuBar* bar = KeyMenuBar();
+    if (!bar) return;
+    // The menus' own keys, once: the defaults, and the registry's for this
+    // front end where they differ (air/OS's Copy Address).
+    static bool defaultsSet = false;
+    std::map<std::string, std::string> frontEndDefaults;
+    // Items whose keys change get them in a second pass: BWindow keeps one
+    // shortcut per key, and an item giving up its keys removes that key's
+    // shortcut, which may already be the item that took the keys.
+    std::vector<std::tuple<BMenuItem*, char, uint32>> changes;
+    for (const auto& binding : kBindings) {
+        if (!binding.menu) continue;
+        auto* item = FindItem(bar, binding.what);
+        if (!item) continue;
+        auto [entry, added] = fMenuShortcutDefaults.try_emplace(std::string(binding.id));
+        if (added) {
+            uint32 modifiers = 0;
+            const char key = item->Shortcut(&modifiers);
+            entry->second = { key, modifiers & kShortcutModifiers };
+        }
+        const std::string menuDefault = RegistryKeys(entry->second.first, entry->second.second);
+        if (const auto* command = commands::Find(binding.id); command && menuDefault != shortcuts::Normalize(command->shortcut))
+            frontEndDefaults[std::string(binding.id)] = menuDefault;
+        char key = entry->second.first;
+        uint32 modifiers = entry->second.second;
+        if (auto custom = settings.keys.find(std::string(binding.id)); custom != settings.keys.end()
+            && !MenuKeys(custom->second, key, modifiers))
+            key = 0, modifiers = 0;
+        uint32 current = 0;
+        const char now = item->Shortcut(&current);
+        if (now != key || (current & kShortcutModifiers) != modifiers) {
+            item->SetShortcut(0, 0);
+            changes.emplace_back(item, key, modifiers);
+        }
+    }
+    for (const auto& [item, key, modifiers] : changes)
+        if (key) item->SetShortcut(key, modifiers | B_COMMAND_KEY);
+    if (!defaultsSet && fWebApp.empty() && !fPopup) {
+        defaultsSet = true;
+        shortcuts::SetFrontEndDefaults(std::move(frontEndDefaults));
+    }
+    fShortcutSettings = std::move(settings);
+    fShortcutsApplied = true;
+    fPressAgain.Clear();
+    // Extensions' keys give way to Summit's (ExtensionShortcuts), now these.
+    if (fWebApp.empty() && !fPopup) {
+        std::vector<std::pair<ExtensionShortcutKeys, std::string>> shortcuts;
+        CollectMenuShortcuts(bar, shortcuts);
+        for (unsigned number = '1'; number <= '9'; ++number)
+            shortcuts.emplace_back(ExtensionShortcutKeys { number, ExtensionShortcutKeys::Command }, "Select Tab " + std::string(1, char(number)));
+        ExtensionShortcuts::Default().SetBrowserShortcuts(std::move(shortcuts));
+    }
+}
+
+std::string BrowserWindow::CommandForKey(const BMessage& keyDown) const
+{
+    const std::string keys = ShortcutKeysOf(keyDown);
+    if (keys.empty()) return {};
+    BMenuBar* bar = const_cast<BrowserWindow*>(this)->KeyMenuBar();
+    for (const auto& binding : kBindings) {
+        if (!binding.menu) continue;
+        auto* item = FindItem(bar, binding.what);
+        uint32 modifiers = 0;
+        const char key = item ? item->Shortcut(&modifiers) : 0;
+        if (key && RegistryKeys(static_cast<char>(std::tolower(static_cast<unsigned char>(key))), modifiers & kShortcutModifiers)
+            == keys)
+            return std::string(binding.id);
+    }
+    return {};
+}
+
+// Whether a Command key press stays Summit's rather than going to the page
+// first (#465): the command's policy (#642), or a press within 3 s of the
+// page having used the keys of an "ask" command.
+bool BrowserWindow::ShortcutReserved(const BMessage& keyDown, const std::string& command)
+{
+    if (command.empty()) return false;
+    if (shortcuts::PolicyFor(fShortcutSettings, command) == shortcuts::Policy::Browser) return true;
+    if (fPressAgain.Take(ShortcutKeysOf(keyDown), NowMs()) == command) {
+        if (!fFullScreenNotice->IsHidden(fFullScreenNotice)) fFullScreenNotice->Hide();
+        return true;
+    }
+    return false;
+}
+
+// The page answers every Command key it is given: B_WEBKIT_KEY_NOT_HANDLED
+// when it did not use it (Summit's shortcut then runs), nothing when it did.
+// Within this time the answer has come for a page that is not hung.
+constexpr bigtime_t kPageKeyAnswerMs = 400;
+constexpr uint32 kPageKeyTimedOut = 'skto';
+
+void BrowserWindow::GaveKeyToPage(const BMessage& keyDown, const std::string& command)
+{
+    if (command.empty() || keyDown.GetInt32("be:key_repeat", 0) > 0 || fFullScreenTab
+        || shortcuts::PolicyFor(fShortcutSettings, command) != shortcuts::Policy::Ask)
+        return;
+    fAskPending = {command, ShortcutKeysOf(keyDown), ++fAskSerial};
+    BMessage timedOut(kPageKeyTimedOut);
+    timedOut.AddInt32("serial", fAskSerial);
+    fAskTimer = std::make_unique<BMessageRunner>(BMessenger(this), &timedOut, kPageKeyAnswerMs * 1000, 1);
+}
+
+void BrowserWindow::PageKeyReturned(const BMessage& keyDown)
+{
+    // The page did not use it: Summit's command runs (the caller), and a
+    // notice shown for a slow answer goes.
+    if (fAskPending.serial && fAskPending.keys == ShortcutKeysOf(keyDown)) {
+        fAskPending = {};
+        fAskTimer.reset();
+    }
+    if (fPressAgain.Take(ShortcutKeysOf(keyDown), NowMs()).size() && !fFullScreenNotice->IsHidden(fFullScreenNotice))
+        fFullScreenNotice->Hide();
+}
+
+// The page used an "ask" command's keys: "Press Alt+L again to Focus
+// Address", for 3 s.
+void BrowserWindow::PageKeyTimedOut(const BMessage& message)
+{
+    if (!fAskPending.serial || message.GetInt32("serial", 0) != fAskPending.serial) return;
+    const auto pending = fAskPending;
+    fAskPending = {};
+    fAskTimer.reset();
+    const auto* entry = commands::Find(pending.command);
+    if (!entry || fFullScreenTab) return;
+    fPressAgain.PageUsed(pending.command, pending.keys, NowMs());
+    fFullScreenNotice->SetText(shortcuts::PressAgainText(CommandShortcut(pending.command), entry->label).c_str());
+    if (fFullScreenNotice->IsHidden(fFullScreenNotice)) fFullScreenNotice->Show();
+    BMessage hide('fsnh');
+    hide.AddInt32("serial", ++fFullScreenNoticeSerial);
+    fFullScreenNoticeTimer = std::make_unique<BMessageRunner>(BMessenger(this), &hide, shortcuts::kPressAgainMs * 1000, 1);
 }
 
 BMenuItem* BrowserWindow::CommandMenuItem(std::string_view id) const

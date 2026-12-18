@@ -402,4 +402,9 @@ constexpr uint32 kUnlockWindow = 'ulwn';
 // "undo-expired" ("generation"), "restore-cleaned" ("index", -1: all),
 // "split-preview" ("page").
 constexpr uint32 kTabHygiene = 'thyg';
+// First-run setup (#647, FirstRunWindow.h): a window shows the sheet
+// (kShowFirstRun, "first": a new profile's), whose choices go to the
+// application (kFirstRunDone: "recommended", or the choices; "window").
+constexpr uint32 kShowFirstRun = 'frsh';
+constexpr uint32 kFirstRunDone = 'frdn';
 }

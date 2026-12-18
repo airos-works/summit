@@ -8,6 +8,7 @@
 #include "PrivacyStats.h"
 #include "LinkPrivacy.h"
 #include "Favicon.h"
+#include "Shortcuts.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
@@ -802,6 +803,16 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     profile.commandPicks[command][prefix] = {pick[0].get<double>(), pick[1].get<int64_t>()};
                 }
             }
+        if (auto keyed = j.find("shortcuts"); keyed != j.end() && keyed->is_object()) {
+            for (const char* part : { "keys", "policies" }) {
+                auto values = keyed->find(part);
+                if (values == keyed->end() || !values->is_object() || values->size() > 256) continue;
+                auto& into = std::string_view(part) == "keys" ? profile.shortcuts.keys : profile.shortcuts.policies;
+                for (const auto& [id, value] : values->items())
+                    if (value.is_string() && id.size() <= 64) into[id] = value.get<std::string>();
+            }
+            shortcuts::Sanitize(profile.shortcuts);
+        }
         if (auto zoom = j.find("siteZoom"); zoom != j.end()) {
             if (!zoom->is_object() || zoom->size() > 5000) throw std::runtime_error("Invalid site zoom list");
             for (const auto& [site, value] : zoom->items()) {
@@ -853,7 +864,12 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 profile.automationAllowed = *automation;
             if (auto token = mcp->find("token"); token != mcp->end() && token->is_string() && token->get<std::string>().size() <= 256)
                 profile.mcpToken = *token;
-        }
+            auto ask = mcp->find("askClients");
+            profile.mcpAskClients = ask != mcp->end() && ask->is_boolean() && ask->get<bool>();
+            if (auto approved = mcp->find("approvedClients"); approved != mcp->end() && approved->is_array() && approved->size() <= 64)
+                for (const auto& client : *approved)
+                    if (client.is_string() && client.get<std::string>().size() <= 200) profile.mcpApprovedClients.insert(client.get<std::string>());
+        } else profile.mcpAskClients = false;
         if (auto extensions = j.find("extensions"); extensions != j.end() && extensions->is_object())
             if (auto developer = extensions->find("developerMode"); developer != extensions->end() && developer->is_boolean())
                 profile.extensionDeveloperMode = *developer;
@@ -863,6 +879,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 profile.lastUpdateCheck = *last;
         }
         profile.services.acceptedSchema = 1;
+        if (auto done = j.find("setupDone"); done != j.end() && done->is_boolean()) profile.setupDone = *done;
+        else profile.setupDone = true;
         if (auto services = j.find("services"); services != j.end() && services->is_object()) {
             if (auto enabled = services->find("enabled"); enabled != services->end() && enabled->is_boolean())
                 profile.services.enabled = *enabled;
@@ -1714,6 +1732,7 @@ std::string Profile::Serialize() const
                     for (const auto& [prefix, pick] : prefixes) picks[command][prefix] = json::array({pick.count, pick.last});
                 return picks;
             }()},
+            {"shortcuts", {{"keys", shortcuts.keys}, {"policies", shortcuts.policies}}},
             {"siteZoom", siteZoom}, {"unpinnedExtensions", unpinnedExtensions}, {"extensionActionAreas", extensionActionAreas},
             {"trustedCertificates", trusted}, {"sitePermissions", [&] {
                 json sites = json::object();
@@ -1728,10 +1747,12 @@ std::string Profile::Serialize() const
             {"protocolHandlers", handlers}, {"declinedProtocolHandlers", declinedProtocolHandlers},
             {"externalApplications", externalApplications},
             {"mcp", {{"enabled", mcpEnabled}, {"port", mcpPort}, {"network", !mcpLocalOnly}, {"privateWindows", mcpPrivateWindows},
-                {"automation", automationAllowed}, {"token", mcpToken}}},
+                {"automation", automationAllowed}, {"token", mcpToken}, {"askClients", mcpAskClients},
+                {"approvedClients", mcpApprovedClients}}},
             {"extensions", {{"developerMode", extensionDeveloperMode}}},
             // Without indentation: a third smaller (history is most of it),
             // written in full on every save (#218).
+            {"setupDone", setupDone},
             {"services", {{"enabled", services.enabled}, {"acceptedSchema", services.acceptedSchema}, {"off", services.off}}},
             {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump();
     }

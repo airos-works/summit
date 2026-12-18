@@ -411,6 +411,15 @@ struct Profile {
         int64_t last = 0;
     };
     std::map<std::string, std::map<std::string, CommandPick>> commandPicks;
+    // Preferences › Shortcuts (#642, Shortcuts.h): the keys the user gave
+    // commands, by registry id ("" = none; absent = the default), and each
+    // command's choice when a page uses its keys ("browser", "page", "ask").
+    struct ShortcutSettings {
+        std::map<std::string, std::string> keys;
+        std::map<std::string, std::string> policies;
+        bool operator==(const ShortcutSettings&) const = default;
+    };
+    ShortcutSettings shortcuts;
     bool ChooseSearchEngine(const std::string& id);
     bool ForgetExtensionSearchEngine(const std::string& identifier);
     // Preferences › Compatibility: a UserAgentPresets() identifier.
@@ -609,6 +618,12 @@ struct Profile {
     bool mcpLocalOnly = true;
     bool mcpPrivateWindows = false;
     std::string mcpToken;
+    // Client approval (#648, McpClients.h): ask before a client on this
+    // computer that is not known yet may act (clients from other computers
+    // are always asked); new profiles ask, profiles saved before #648 do
+    // not. The clients allowed always ("name@address").
+    bool mcpAskClients = true;
+    std::set<std::string> mcpApprovedClients;
     // WebDriver (summitdriver) may drive this profile, the everyday one
     // included (#488): only Summit's own folder needs it, as Chrome refuses
     // remote debugging of its default profile and Safari has "Allow Remote
@@ -648,6 +663,10 @@ struct Profile {
     // profile.json as "services": {"enabled", "acceptedSchema", "off"}. A
     // profile without it accepted schema 1 (the connections before #625).
     OwnConnectionChoices services;
+    // The first-run setup (#647, FirstRun.h) was completed: false only for
+    // a profile made by this version or later until it is; profiles saved
+    // before it are done.
+    bool setupDone = false;
     bool SetProtocolHandler(const std::string& scheme, const ProtocolHandler&);
     bool RemoveProtocolHandler(const std::string& scheme);
     // In-memory variants use the same validation and size limits as disk

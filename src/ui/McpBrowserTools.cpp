@@ -7,6 +7,7 @@
 #include "Messages.h"
 #include <Application.h>
 #include "core/BuildTarget.h"
+#include "core/McpAgent.h"
 #include "core/PrivacyTest.h"
 #include <WebKit/WebKitInfo.h>
 #include <WebKit/WebKitView.h>
@@ -303,19 +304,36 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         }, false});
 
     server.Add({"open_tab",
-        "Opens a tab (in the front window, or the given window) with an address or search text.",
+        "Opens a tab (in the front window, or the given window) with an address or search text. agent: the tab "
+        "is this session's own, opened in the background unless select is given, and closes when the session "
+        "ends (or the user presses Stop); lean (Linux; not yet on air/OS): its pages load no images.",
         Schema().String("url", "Address (or text to search for); omitted: the new tab page", false)
             .Integer("window", "Window key (from tabs); omitted: the front window")
-            .Boolean("select", "Select the new tab (default true)")
-            .Integer("container", "Open the tab in this container (Firefox's firefox-container-N); omitted: none"),
+            .Boolean("select", "Select the new tab (default true; false for agent tabs)")
+            .Integer("container", "Open the tab in this container (Firefox's firefox-container-N); omitted: none")
+            .Boolean("agent", "The session's own tab, closed with the session")
+            .Boolean("lean", "No images in this tab (Linux; answered lean=false on air/OS)"),
         [](const Json& arguments) {
             Json windowArgument = Json::object();
             if (mcp::HasArgument(arguments, "window"))
                 windowArgument["tab"] = std::to_string(mcp::IntegerArgument(arguments, "window", 0)) + ".0";
-            McpTabRef ref = McpResolveTab(windowArgument);
-            return ToolResult::Data(McpAsk(ref.window, {{"action", "open"}, {"url", mcp::StringArgument(arguments, "url")},
-                {"select", mcp::BooleanArgument(arguments, "select", true)},
-                {"container", mcp::IntegerArgument(arguments, "container", 0)}}, 3000000, "The window"));
+            McpTabRef ref = McpResolveTab(windowArgument, false);
+            const bool agent = mcp::BooleanArgument(arguments, "agent", false);
+            const bool lean = mcp::BooleanArgument(arguments, "lean", false);
+            Json answer = McpAsk(ref.window, {{"action", "open"}, {"url", mcp::StringArgument(arguments, "url")},
+                {"select", mcp::BooleanArgument(arguments, "select", !agent)}, {"lean", lean},
+                {"container", mcp::IntegerArgument(arguments, "container", 0)}}, 3000000, "The window");
+            const std::string opened = answer.value("opened", std::string());
+            if (agent && !opened.empty()) {
+                const std::string& session = mcp::CurrentCaller().session;
+                if (session.empty()) answer["agent"] = "not kept: the client has no session (initialize gives one)";
+                else {
+                    mcp::Clients::Shared().AddAgentTab(session, opened, lean);
+                    mcp::Clients::Shared().Acted(session, opened, mcp::SteadySeconds());
+                    answer["agent"] = true;
+                }
+            }
+            return ToolResult::Data(answer);
         }, false});
 
     server.Add({"open_window",
@@ -472,16 +490,20 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         return ToolResult::Data(answer);
     };
     server.Add({"click",
-        "Clicks in a tab's page at view coordinates (pixels from the page view's top left; default the middle), "
-        "with synthesized mouse messages (the pointer does not move). The tab must be selected (activate=true "
-        "selects it and raises the window).",
+        "Clicks in a tab's page: an element by ref (from snapshot), role and name, visible text or label (scrolled "
+        "into view and clicked in its middle; in a background tab with the element's own click), or at view "
+        "coordinates (pixels from the page view's top left; default the middle), with synthesized mouse messages "
+        "(the pointer does not move). Coordinates need the tab selected (activate=true selects it and raises the window).",
         Schema().String("tab", kTabArgument).Number("x", "X in the page view").Number("y", "Y in the page view")
+            .String("ref", "An element's ref from snapshot (e12)").String("role", "Its role, with name")
+            .String("name", "Its accessible name").String("text", "Its visible text").String("label", "A field's label")
             .Enum("button", "left (default), right or middle", {"left", "right", "middle"}).Integer("clicks", "1-3")
             .Enum("kind", "click (default), down, up or move", {"click", "down", "up", "move"})
             .StringArray("modifiers", "shift, control, command, option").Boolean("activate", "Select the tab and raise the window first")
             .String("extension", "Instead of the page: this extension's toolbar button (identifier from extensions); "
                 "kind move is the pointer reaching it (pre-loads its popup), click opens it"),
         [input](const Json& arguments) {
+            if (mcp::HasTarget(arguments)) return ToolResult::Data(McpAgentAct(arguments, "click"));
             Json request = {{"action", "input"}, {"kind", mcp::StringArgument(arguments, "kind", "click")},
                 {"button", mcp::StringArgument(arguments, "button", "left")}, {"clicks", mcp::IntegerArgument(arguments, "clicks", 1, 1, 3)}};
             if (mcp::HasArgument(arguments, "extension")) request["extension"] = mcp::StringArgument(arguments, "extension");
@@ -490,9 +512,16 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
             return input(arguments, request);
         }, false});
     server.Add({"type_text",
-        "Types text into the focused element of a tab's page (key messages per character; click a field first).",
-        Schema().String("text", "What to type", true).String("tab", kTabArgument).Boolean("activate", "Select the tab and raise the window first"),
+        "Types text into a tab's page: into a field named by ref (from snapshot), role and name, or label (focused "
+        "first; clear replaces its text, submit submits its form after), or else into the focused element. Key "
+        "messages per character in the tab on screen; in a background tab the field's value is set with input events.",
+        Schema().String("text", "What to type", true).String("tab", kTabArgument).Boolean("activate", "Select the tab and raise the window first")
+            .String("ref", "A field's ref from snapshot (e12)").String("role", "Its role, with name").String("name", "Its accessible name")
+            .String("label", "Its label or placeholder").Boolean("clear", "Replace the field's text").Boolean("submit", "Submit its form after (Enter)"),
         [input](const Json& arguments) {
+            Json targetArguments = arguments;
+            targetArguments.erase("text");
+            if (mcp::HasTarget(targetArguments)) return ToolResult::Data(McpAgentAct(arguments, "type"));
             return input(arguments, {{"action", "input"}, {"kind", "text"}, {"text", mcp::StringArgument(arguments, "text")}});
         }, false});
     server.Add({"press_key",
@@ -704,9 +733,9 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         "Summit's settings as the profile keeps them (home page, search engine, session restore, appearance, "
         "site permissions, cross-site tracking prevention and its exceptions, link handlers, trusted certificates; "
         "the MCP server's port). show=true also opens the Preferences window (tab: general, browsing, privacy, data, "
-        "sites, links, developer, autofill or security).",
+        "sites, links, developer, autofill, security or shortcuts).",
         Schema().Boolean("show", "Open the Preferences window").Enum("tab", "Which tab to show",
-            {"general", "browsing", "privacy", "data", "sites", "links", "developer", "autofill", "security"}),
+            {"general", "browsing", "privacy", "data", "sites", "links", "developer", "autofill", "security", "shortcuts"}),
         [context](const Json& arguments) {
             if (mcp::BooleanArgument(arguments, "show", false)) {
                 BMessage show('pref');

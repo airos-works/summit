@@ -1,5 +1,6 @@
 #pragma once
 #include "Mcp.h"
+#include "McpClients.h"
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -24,6 +25,13 @@ struct HttpOptions {
     // Another server on the same plumbing (the privacy self-test, #473):
     // answers every request instead of the MCP transport, without a token.
     std::function<std::string(const HttpRequest&, bool& keepAlive)> handler;
+    // Client approval (#648, McpClients.h): whether new clients on this
+    // computer are asked too (other computers' always are), and the
+    // question to the user, which returns whether the session may go on
+    // (having recorded the answer with Clients::Approve). Without approve
+    // nobody is asked.
+    bool askLocalClients = false;
+    std::function<bool(const Caller&)> approve;
 };
 
 struct HttpRequest {
@@ -33,6 +41,8 @@ struct HttpRequest {
     // Lower-case names.
     std::map<std::string, std::string> headers;
     bool keepAlive = true;
+    // The client's address (the transport's, empty in tests).
+    std::string peer;
 };
 
 // Parses one request from the front of buffer (which then holds what came

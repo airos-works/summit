@@ -528,10 +528,38 @@ RemoteControlBadge::RemoteControlBadge() : BView("remote-control-badge", B_WILL_
 {
     SetViewColor(B_TRANSPARENT_COLOR);
 }
+std::string RemoteControlBadge::Label() const
+{
+    return fClient.empty() ? std::string("Remote control") : fClient + " in control";
+}
+void RemoteControlBadge::SetClient(const std::string& client, const BMessage& stop, BMessenger target)
+{
+    // Long client names are cut (they come from the client).
+    std::string shown = client.size() > 32 ? client.substr(0, 31) + "…" : client;
+    if (shown == fClient) return;
+    fClient = shown;
+    fStop = stop;
+    fTarget = target;
+    InvalidateLayout();
+    Invalidate();
+}
+BRect RemoteControlBadge::StopRect() const
+{
+    if (fClient.empty()) return BRect();
+    BFont font(be_bold_font);
+    BRect pill = Bounds().InsetByCopy(1, 3);
+    pill.left = pill.right - std::ceil(font.StringWidth("Stop")) - 18;
+    return pill;
+}
+void RemoteControlBadge::MouseDown(BPoint where)
+{
+    if (!fClient.empty() && StopRect().Contains(where) && fTarget.IsValid()) fTarget.SendMessage(&fStop);
+}
 BSize RemoteControlBadge::MinSize()
 {
     BFont font(be_bold_font);
-    return BSize(std::ceil(font.StringWidth("Remote control")) + 20, ToolButtonSize().Height());
+    const float stop = fClient.empty() ? 0 : std::ceil(font.StringWidth("Stop")) + 22;
+    return BSize(std::ceil(font.StringWidth(Label().c_str())) + 20 + stop, ToolButtonSize().Height());
 }
 BSize RemoteControlBadge::MaxSize() { return MinSize(); }
 BSize RemoteControlBadge::PreferredSize() { return MinSize(); }
@@ -549,7 +577,16 @@ void RemoteControlBadge::Draw(BRect)
     const float cy = std::floor((pill.top + pill.bottom) / 2) + 0.5f;
     SetHighColor(30, 30, 30);
     SetDrawingMode(B_OP_OVER);
-    DrawString("Remote control", BPoint(pill.left + 9, std::floor(cy + (metrics.ascent - metrics.descent) / 2)));
+    const float baseline = std::floor(cy + (metrics.ascent - metrics.descent) / 2);
+    DrawString(Label().c_str(), BPoint(pill.left + 9, baseline));
+    if (!fClient.empty()) {
+        // Stop: a dark button at the pill's end.
+        const BRect stop = StopRect().InsetByCopy(3, 2);
+        SetHighColor(40, 40, 40);
+        FillRoundRect(stop, stop.Height() / 2, stop.Height() / 2);
+        SetHighColor(255, 255, 255);
+        DrawString("Stop", BPoint(stop.left + 6, baseline));
+    }
     SetDrawingMode(B_OP_COPY);
 }
 
@@ -2045,6 +2082,11 @@ void TabStrip::DrawHaiku(BRect update)
             SetHighColor(214, 40, 40);
             FillEllipse(icon + BPoint(15, 1), 3, 3);
         }
+        if (fTabs[i].agent) {
+            // An MCP client drives it (#648): orange, as the toolbar's badge.
+            SetHighColor(255, 159, 10);
+            FillEllipse(icon + BPoint(1, 1), 3, 3);
+        }
         if (fTabs[i].dialog) {
             // The page waits with a dialog: an amber dot on the lower left.
             SetHighColor(232, 150, 20);
@@ -2167,6 +2209,12 @@ void TabStrip::DrawSafari(BRect)
             // Camera, microphone or screen in use: a red dot on the other corner.
             SetHighColor(214, 40, 40);
             FillEllipse(icon + BPoint(15, 1), 3, 3);
+            SetHighColor(selected ? selectedText : otherText);
+        }
+        if (fTabs[i].agent) {
+            // An MCP client drives it (#648): orange, as the toolbar's badge.
+            SetHighColor(255, 159, 10);
+            FillEllipse(icon + BPoint(1, 1), 3, 3);
             SetHighColor(selected ? selectedText : otherText);
         }
         if (fTabs[i].dialog) {
