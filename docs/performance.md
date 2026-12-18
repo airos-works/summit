@@ -82,6 +82,144 @@ scheduler's worker multi handles. The same wait between those workers is
 older than this change: the A build showed it as about 1.1 s more for the
 page's last image in 4 of 10 DNS over HTTPS loads.
 
+## 18 December 2026 — What the network process kept after the tabs closed (#620)
+
+**What it was.** A sampling heap profile of the air/OS network process
+(every allocation through the engine's allocator, which curl and OpenSSL
+use since 17 December, sampled about once per 64 KiB with its call stack)
+named what it held at the start, with the 14 sites open, 3 min after
+closing 12 of them and after closing all. Sampled live MiB:
+
+| holder | start | 14 open | 3 min | all closed |
+| --- | --- | --- | --- | --- |
+| TLS read buffers of open connections | 0 | 9.9 | 4.8 | 2.1 |
+| curl's HTTP/2 buffers and streams | 0 | 8.8 | 4.8 | 2.0 |
+| TLS handshake state (peer certificates, sessions) | 0 | 7.0 | 3.6 | 1.9 |
+| an OpenSSL context per connection, with its CA store | 0 | 4.9 | 3.4 | 2.3 |
+| TLS write buffers | 0 | 2.6 | 1.4 | 0.7 |
+| other OpenSSL and curl | 0.7 | 3.2 | 2.2 | 1.9 |
+| the cloaked-tracker host list | 5.6 | 5.6 | 5.6 | 5.6 |
+| all sampled | 6.5 | 42.8 | 26.2 | 16.9 |
+
+The engine's own network state (memory cache, cookies, HSTS, the public
+suffix list, storage and service-worker managers, DNS answers) was under
+0.1 MiB each there (SQLite's databases are in libroot's malloc, below). What grew was the state of connections that were still open:
+84 TCP connections 3 min after the closes, 34 more than 5 min after every
+tab had closed. The browser's connections to the sites its pages are at
+are in the request scheduler's own pool (a third party's are in its
+site's share, which goes a minute after the site's last tab), and libcurl
+closes a pooled connection idle past its reuse limit (118 s) only when a
+later request looks in the same pool. Each of the four curl workers sleeps
+without a timeout while it has no transfer, so a worker that got no such
+request kept its idle connections, with their buffers, for as long as
+Summit ran.
+
+On Linux (the `latest-linux` packages of 17 December, heaptrack, glibc's
+allocator for the engine) the same 3 min held 24 MiB live against 4.7 at
+the start: peer certificate chains 10.4 MiB and 229 GnuTLS sessions,
+kept by Summit's per-site TLS session cache (#515), which keeps the last
+connection of each site and server whole for ten minutes and lets them
+expire only when the same key is used again. With glib-networking's own
+cache instead (`SUMMIT_TLS_RESUMPTION=1`) the same run held 10.9 MiB.
+
+**What changed.**
+- air/OS: a curl worker closes the idle connections of its own pool two
+  minutes after the last transfer through that pool ended
+  (`CurlRequestScheduler::Worker::closeIdleConnectionsHaiku`, libcurl's
+  `CURLMNWC_CLEAR_CONNS`), waking for it with a poll timeout. Every
+  connection it closes has been idle longer than libcurl would reuse it,
+  so nothing that could have been reused goes; TLS sessions and DNS
+  answers are in the share handles and stay. Third parties' transfers
+  (marked on the handle, `CurlHandle::sharesConnectionsHaiku`) do not keep
+  the pool alive. The worker then gives the memory they held back
+  (`releaseFastMallocFreeMemoryForThisThread`): 60.9 MiB at 3 min in one
+  run against 62.0-63.4 without it, before any release from the browser.
+  `SUMMIT_KEEP_IDLE_CONNECTIONS=1` keeps them open.
+- air/OS: TLS connections give their read and write buffers (about 17 KiB
+  each) back while they are empty (`SSL_MODE_RELEASE_BUFFERS`, as BoringSSL
+  always does); `SUMMIT_TLS_KEEP_BUFFERS=1` keeps them.
+- air/OS: the cloaked-tracker list (#341) keeps sorted 64-bit hashes of the
+  blocker's host names instead of a set of the names: 6.2 MiB less from
+  the start.
+- Linux: when a site is dropped a minute after its last tab
+  (`dropSiteSessionSummit`), the session's own SoupSession forgets the TLS
+  sessions it kept under that site, with anything past its ten minutes
+  (`SummitTLSSessions::forgetSite`). A revisit after that makes a full
+  handshake: under TLS 1.3 the same round trips and one certificate check
+  more (129 against 126 ms per connection with 40 ms round trips, see
+  link-and-network-privacy.md), under TLS 1.2 one round trip more.
+
+**Memory.** air/OS VM, 14 sites, 12 closed, network process resident MiB
+with its TCP connections (established in brackets); "released" is after
+the `release-free-memory` action. One build, with and without the first
+two changes (`SUMMIT_KEEP_IDLE_CONNECTIONS=1 SUMMIT_TLS_KEEP_BUFFERS=1`),
+in the order fix, keep, keep, fix; before = the build of the morning
+(without any of the three):
+
+| | start, released | 14 open | 1 min | 3 min | 3 min, released | all closed 3 min, released |
+| --- | --- | --- | --- | --- | --- | --- |
+| before, run 1 | 24.3 | 105.3 / 143 (121) | 95.4 | 91.1 | 75.9 / 70 (36) | 64.9 / 30 (3) |
+| before, run 2 | 24.4 | 89.6 / 115 (93) | 80.9 | 79.0 | 68.0 / 62 (36) | 60.9 / 24 (4) |
+| kept open, run 1 | 18.1 | 84.4 / 122 (101) | 77.0 | 73.2 | 62.1 / 54 (30) | 54.3 / 22 (3) |
+| kept open, run 2 | 18.1 | 82.2 / 116 (100) | 72.8 | 71.0 | 64.3 / 57 (32) | 53.8 / 22 (3) |
+| closed, run 1 | 18.1 | 75.9 / 114 (96) | 68.8 | 63.4 | 52.9 / 20 (9) | 45.3 / 0 |
+| closed, run 2 | 18.1 | 79.9 / 116 (98) | 70.9 | 62.0 | 54.2 / 21 (10) | 47.3 / 0 |
+| closed and given back (landed) | 17.9 | 82.0 / 118 (98) | 69.0 | 60.9 | 52.8 / 21 (11) | 45.5 / 0 |
+
+The landed build, which also gives the closed connections' memory back
+on the worker, was at 52.0 MiB 5 min after the closes without a release.
+
+3 min after the closes the network process holds 35 MiB more than at the
+start against 50 kept open and 44-52 before; with every tab closed it has
+no connection left. The 20-21 connections at 3 min are the two open
+tabs' and their sites' third parties.
+
+**Revisits.** A site opened, closed and opened again after a gap, the
+second load timed (navigation timing, ms), in the order closed, kept,
+kept, closed. With a 20 s gap (its connections still reusable in both)
+the sums of the medians over 6 sites (Wikipedia, MDN, BBC, The Verge,
+GitHub, CNN) were 7329 and 8151 to load closed against 7640 and 7008 kept.
+With a 150 s gap (past libcurl's reuse limit, so new connections in both;
+the closed build had closed them at 120 s): 10570 and 10807 closed against
+10941 and 10601 kept. BBC and CNN, which looked slower closed there, again
+over three rounds per run and more runs (13 and 8 revisits each way):
+time to the response 72 against 75 ms (BBC) and 288 against 301 (CNN),
+load 961 against 894 and 5292 against 5141, within the spread of the runs
+(permutation test p = 0.24 and 0.72; for DOMContentLoaded 0.42 and 0.13).
+The site's TLS sessions and DNS answers are not touched: what closes is
+only what libcurl would not have reused.
+
+**What stays.** A profile of the same run on the new build (the engine's
+allocator as above, and libroot's malloc through a preloaded sampler), live
+MiB at the start, with 14 open, 3 min after closing 12 and with all closed:
+the engine's allocator 2.0, 18.8, 7.6 and 4.8; libroot's 0.8, 6.0, 2.2 and
+1.8. What is left after all closed is fixed: the CA store libcurl parses
+for its connections (1.8 MiB), OpenSSL's own state (1.4), the Certificate
+Transparency log list (0.3) and the cloaked-tracker hashes (0.8); in
+libroot, SQLite's open databases (cookies and the like; IndexedDB and local
+storage of the open sites reached 4.9 MiB with 14 open and closed with
+them). So the network process's 35 MiB above its start at 3 min is mostly
+free memory its allocators keep, not memory in use: libroot's malloc is
+14.8 MiB resident for 2.2 live (over a run SQLite allocates and frees about
+60 MB there, `getaddrinfo` 55, the IPC messages 30 and the Brotli decoder
+24, and libroot's allocator keeps freed pages and partly used ones; it has
+no call that gives them back), and the engine's areas are 26.4 MiB
+resident for 7.6 sampled live (objects of classes with their own heaps,
+`WTF_MAKE_TZONE_ALLOCATED`, are not sampled; the rest is free memory in
+partly used pages). On Linux the CA trust list is a fixed 2.5 MiB, held
+twice (glib-networking's database and its GnuTLS credentials).
+
+The browser process was not profiled in this round: 39 MiB at the start,
+51-52 at 3 min and 49 with every tab closed in the same runs, with or
+without these changes.
+
+Not done: SQLite on the engine's allocator in the network process (as curl
+and OpenSSL since 17 December), which would let the release give its
+freed memory back; libroot's allocator returning freed memory is air/OS's
+own (libroot can be built with mimalloc, `HAIKU_LIBROOT_MALLOC`). The
+Linux change has been compiled for WPE but not yet measured: the next
+`latest-linux` packages have it.
+
 ## 18 December 2026 — A site's connections closed after its last tab (#620)
 
 **What changed.** The network process notes, from each page's loads, the
@@ -94,8 +232,9 @@ later if no open page of the same session has been at it by then: on air/OS the 
 connections with their TLS and HTTP/2 state, DNS answers and TLS sessions,
 and the addresses DNS prefetch noted for it), on Linux its SoupSession.
 Before, they stayed until unused for ten minutes. The site's own
-connections are in the session's pool and still close when libcurl
-prunes idle ones (about two minutes). `SUMMIT_KEEP_SITE_NETWORK_STATE=1`
+connections are in the session's pool; libcurl closed idle ones only when a
+later request looked in it (the section above has them closed two minutes
+after the pool's last transfer). `SUMMIT_KEEP_SITE_NETWORK_STATE=1`
 keeps the old behaviour, `SUMMIT_SITE_SESSIONS_LOG=1` prints each drop.
 
 **Memory and connections.** The same 14 sites as above, 12 closed, air/OS
