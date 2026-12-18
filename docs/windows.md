@@ -1169,6 +1169,50 @@ are only an indication.
 Between five and ten seconds after playback, Summit and its helpers used
 0 to 0.06 seconds of CPU time in all of these runs.
 
+##### More decoder threads and skipping the loop filter (18 December, evening)
+
+An experiment gave 4K H.264 and HEVC two software decoder threads per vCPU,
+up to eight, and skipped H.264's and HEVC's loop filter on non-key pictures
+while the video output ran more than 30 ms late. It was built as 0.1.9401.1
+and compared with the same build set back to the shipped behaviour
+(`SUMMIT_VIDEO_THREADS=4`, `SUMMIT_SKIP_LOOP_FILTER=0`) in ABBA order with the
+uhd test, two runs per setting. Drops are summed over the two runs:
+
+| Guest, decoder, load | H.264 drops, experiment | H.264 drops, shipped | Largest H.264 gaps (ms), experiment / shipped |
+| --- | ---: | ---: | --- |
+| Windows 11, software, idle | 28 | 33 | 98–120 / 95–132 |
+| Windows 11, software, five busy threads | 61 | 26 | 275–302 / 97–106 |
+| Windows 11, NVDEC, idle | 19, one run late to start | 32 | 107–137 / 88–101 |
+| Windows 11, automatic, idle | 42 | 38 | 79–155 / 59–191 |
+| Windows 10, software, idle | 855, one stall | 610 | 301–854 / 128–333 |
+| Windows 10, software, two busy threads | 1,140 | both stalled | 1,153–1,531 / – |
+
+HEVC Main 10 dropped at most 10 frames per pair on Windows 11 with either
+setting. The NVDEC "stall" was the first NVDEC playback since the guest
+booted: it took 5.4 seconds to start, then played smoothly (video frame
+intervals p95 19 ms, largest 90 ms), and the page's time limit ran out at
+11.6 of the clip's 12 seconds. The decoder threads do not apply to NVDEC.
+
+The experiment did not help on Windows 11 and made playback under load
+worse; on Windows 10 the results were within the run-to-run spread. It was
+not merged.
+
+Windows 10 with four vCPUs cannot decode 4K H.264 at 60 fps in software in
+real time. DecoderBench, which decodes the 12-second clip (720 pictures) as
+fast as it can and reads each picture back, managed 45 to 102 fps with four
+threads and 62 to 87 fps with eight in alternating runs. It used 24 seconds
+of CPU time for the 720 pictures, 33 ms a picture, and the readback and
+conversion took 7 to 12 ms a picture more. Playback also needs its own
+conversion, painting and the page, so there is no headroom left at 60 fps.
+The guest runs on a shared host, so these numbers vary widely.
+
+The Windows 10 clip suite (seven clips, software decoding, no added load) ran
+three times on the same build with the experiment turned off for these
+clips. The third run passed. In the first, the first clip dropped 79 of 360
+frames; in the second, `hls` had a gap over 500 ms and `dash` dropped 37 of
+179 frames. Windows servicing kept the guest disk 150 to 200% busy during
+these runs.
+
 #### First launch after an update or restart
 
 For a restored page or an external link, Summit starts the first web
@@ -1398,6 +1442,35 @@ the guest's disk 190 to 300% busy; the guest later stopped to install
 updates. The window stage took 5 to 38 seconds with
 the content blocker on and 5 to 31 seconds with it off. The time went to
 starting the web and network processes, not to anything in Summit.
+
+A second Windows 10 round on the evening of 18 December (0.1.9401.1, which
+has the prepared lists and the `%TEMP%` clean-up) booted the guest with the
+same CPU and memory limits as before, signed in and started after the update
+installation the guest insisted on. Three runs of six launches each, eight
+restored tabs, fresh test profiles:
+
+| Windows 10, 8 tabs | Second frame, first launch | Window stage | Web process call returns | Network process call returns |
+| --- | ---: | ---: | ---: | ---: |
+| First run after boot | 13,468 | 493, then 7,352–8,688 | 3,992–6,078 | 6,207–8,791 |
+| Second run | 9,266 | 7,135–7,912 | 3,601–4,524 | 7,219–8,291 |
+| Content blocker off | 8,484 | 7,295–19,848 | 3,806–5,149 | 7,426–20,018 |
+
+The first launch after the boot spent 5.8 seconds loading DLLs and waited
+4.0 seconds for the lists; every later launch had its lists at once
+(`NavigationHeldMs` 0). The remaining delay is the same with the content
+blocker off: on this guest, `WKContextWarmInitialProcess` and asking the data
+store for its network process each return 3.5 to 4 seconds after Windows
+created the process. Sampling the browser's main thread every 25 ms showed it
+in a kernel (`Executive`) wait for those seconds. Windows was not slow to
+create processes in general at the same time: a small test program that calls
+`CreateProcess` as WebKit's launcher does (same executables, inherited
+handles, a new command line each time) took 13 to 20 ms, and PowerShell
+took 2 to 210 ms. Windows servicing and Defender kept the guest disk 430 to
+520% busy throughout (`MsMpEng` had used six minutes of CPU since the boot).
+We have not found what the wait is, so this is still open. On Windows 11 the
+same stage takes 1.1 to 2.0 seconds. The `%TEMP%` clean-up found no unfinished
+compiles left on either guest (119 and 69 files of the name pattern, none
+with the placeholder header).
 
 #### Display scaling
 
