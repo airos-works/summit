@@ -57,6 +57,8 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(increaseContrast);
     FIELD(minimumFontSize);
     FIELD(overrideColors);
+    FIELD(useWebsiteColors);
+    FIELD(pageTweaks);
     FIELD(spellingLanguage);
     FIELD(restoreSession);
     FIELD(recentTabOrder);
@@ -103,7 +105,7 @@ enum class Setting { Single, Sites, Values };
 Setting SettingKind(std::string_view field)
 {
     // Spaces (#629): one record per space, by its id.
-    if (field == "siteShields" || field == "siteZoom" || field == "spaces") return Setting::Values;
+    if (field == "siteShields" || field == "siteZoom" || field == "spaces" || field == "pageTweaks") return Setting::Values;
     if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
         || field == "fingerprintingOff" || field == "translationSites") return Setting::Sites;
     return Setting::Single;

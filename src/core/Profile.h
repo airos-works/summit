@@ -4,6 +4,7 @@
 #include "Bookmarks.h"
 #include "ContainerRules.h"
 #include "PageRecord.h"
+#include "PageTweaks.h"
 #include "Protocol.h"
 #include "ReadingList.h"
 #include "Spaces.h"
@@ -344,6 +345,12 @@ struct Profile {
     // View › Override Page Colours: pages drawn in high-contrast colours of
     // the browser's choosing, whatever their style sheets say.
     bool overrideColors = false;
+    // Appearance › Use website colours (#643): the toolbar and the selected
+    // tab take the page's theme colour (private windows never do).
+    bool useWebsiteColors = false;
+    // Page Tweaks (#637, PageTweaks.h), by host; hosts without any are not
+    // listed. Synced.
+    std::map<std::string, PageTweak> pageTweaks;
     // Preferences › Browsing: unload long-unseen background tabs when memory
     // is low (#116).
     bool unloadWhenMemoryIsLow = true;

@@ -1,0 +1,112 @@
+// Page Tweaks (#637, docs/page-tweaks.md): hosts, sanitising, the style
+// sheet and script made from a tweak, the profile round trip, sync and the
+// element hiding rules a site lists.
+#include "core/PageTweaks.h"
+#include "core/Profile.h"
+#include <nlohmann/json.hpp>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <unistd.h>
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
+
+int main()
+{
+    using namespace summit;
+    // Hosts.
+    CHECK(PageTweakHost("https://WWW.Example.com:8443/a?b#c") == "www.example.com");
+    CHECK(PageTweakHost("http://user:pw@news.example.org/") == "news.example.org");
+    CHECK(PageTweakHost("https://example.com.") == "example.com.");
+    CHECK(PageTweakHost("file:///tmp/a.html").empty() && PageTweakHost("summit:home").empty() && PageTweakHost("about:blank").empty());
+    CHECK(PageTweakHost("https://[::1]/").empty() && PageTweakHost("https://exa mple.com/").empty());
+    CHECK(PageTweakPatterns("example.com") == "*://example.com/*" && PageTweakPatterns("").empty());
+
+    // Sanitising.
+    CHECK(SanitizeTweakCSS("a { background: url(https://t.example/x.png) red }") == "a { background: none red }");
+    CHECK(SanitizeTweakCSS("a { background: URL ( \"x)\" ) }") == "a { background: none }");
+    CHECK(SanitizeTweakCSS("@import 'https://t.example/a.css';\nb { color: red }") == "\nb { color: red }");
+    CHECK(SanitizeTweakCSS("a { b: \\75rl(x) }") == "a { b: 75rl(x) }");
+    CHECK(SanitizeTweakCSS("a { b: -webkit-image-set(x 1x) ; c: image(x); d: cross-fade(a, b) }") == "a { b: -webkit-none ; c: none; d: none }");
+    CHECK(SanitizeTweakCSS("p { color: red }") == "p { color: red }");
+    CHECK(SanitizeTweakCSS(std::string(kMaximumTweakCSS + 100, 'a')).size() == kMaximumTweakCSS);
+    CHECK(TweakFontFamily("  Noto Sans; } body { x ") == "Noto Sans  body  x" && TweakFontFamily(" ;{} ").empty());
+    CHECK(TweakTextSize(120) == 120 && TweakTextSize(10) == 100 && TweakTextSize(400) == 100);
+
+    // Style sheets and scripts.
+    PageTweak none;
+    CHECK(none.Empty() && PageTweakStyleSheet(none).empty() && PageTweakScript(none).empty());
+    PageTweak dark;
+    dark.dark = true;
+    const auto darkSheet = PageTweakStyleSheet(dark);
+    CHECK(darkSheet.find("apple-invert-lightness()") != std::string::npos && darkSheet.find("color-scheme") != std::string::npos);
+    CHECK(PageTweakScript(dark).empty());
+    // White only where the filter applies (a page dark by itself keeps its own background).
+    CHECK(darkSheet.find(":root { background") == std::string::npos);
+    CHECK(darkSheet.find("apple-invert-lightness() !important; background-color: white;") != std::string::npos);
+    // A huge paste is cut first, not scanned whole (quadratic before).
+    std::string huge;
+    for (int i = 0; i < 200000; ++i) huge += "a.image{src:x} ";
+    const auto cut = SanitizeTweakCSS(huge);
+    CHECK(cut.size() <= kMaximumTweakCSS && cut.find("src(") == std::string::npos);
+    PageTweak font;
+    font.font = "Georgia";
+    CHECK(PageTweakStyleSheet(font).find("font-family: \"Georgia\" !important") != std::string::npos);
+    PageTweak copy;
+    copy.allowCopy = true;
+    CHECK(PageTweakStyleSheet(copy).find("user-select: auto !important") != std::string::npos);
+    CHECK(PageTweakScript(copy).find("Event.prototype.preventDefault") != std::string::npos);
+    CHECK(PageTweakScript(copy).find("stopImmediatePropagation") == std::string::npos);
+    CHECK(PageTweakScript(copy).find("unstick") == std::string::npos);
+    PageTweak sticky;
+    sticky.hideSticky = true;
+    CHECK(PageTweakScript(sticky).find("unstick") != std::string::npos && PageTweakStyleSheet(sticky).empty());
+    PageTweak custom;
+    custom.css = "h1 { color: url(x) }";
+    CHECK(PageTweakStyleSheet(custom).find("url(") == std::string::npos);
+    PageTweak size;
+    size.textSize = 130;
+    CHECK(!size.Empty() && PageTweakStyleSheet(size).empty() && PageTweakScript(size).empty());
+
+    // JSON.
+    PageTweak all { true, "Inter", 125, true, true, "p { margin: 0 }" };
+    CHECK(PageTweakFromJson(PageTweakJson(all)) == all);
+    CHECK(PageTweakJson(PageTweak { }).empty());
+    const auto odd = PageTweakFromJson(nlohmann::json::parse(R"({"dark": 1, "textSize": 9999, "font": "A;B", "css": "a{b:url(x)}", "x": true})"));
+    CHECK(odd && !odd->dark && odd->textSize == 100 && odd->font == "AB" && odd->css == "a{b:none}");
+    CHECK(!PageTweakFromJson(nlohmann::json::array()));
+
+    // The profile keeps them, drops unusable hosts and forgets a site's.
+    {
+        const auto directory = std::filesystem::temp_directory_path() / ("summit-tweaks-test-" + std::to_string(getpid()));
+        std::filesystem::create_directories(directory);
+        const auto path = directory / "profile.json";
+        Profile profile;
+        profile.useWebsiteColors = true;
+        profile.pageTweaks["news.example.com"] = all;
+        profile.pageTweaks["other.org"] = dark;
+        std::string error;
+        CHECK(profile.Save(path, error, 1700000000));
+        Profile loaded = Profile::Load(path, error);
+        CHECK(error.empty());
+        CHECK(loaded.useWebsiteColors && loaded.pageTweaks == profile.pageTweaks);
+        CHECK(loaded.ForgetSite("example.com") && loaded.pageTweaks.size() == 1 && loaded.pageTweaks.count("other.org"));
+        std::filesystem::remove_all(directory);
+    }
+
+    // Element hiding rules of My filters for a host.
+    const std::string filters = "! comment\nexample.com##.ad\nnews.example.com##.banner\nother.org##.x\n"
+                                "a.net,example.com##div[id=\"top\"]\n~example.com##.not\nexample.com#@#.exception\n||ads.example^\n";
+    const auto rules = HiddenElementRules(filters, "news.example.com");
+    CHECK(rules.size() == 3);
+    CHECK(rules.size() == 3 && rules[0].line == 2 && rules[0].selector == ".ad" && rules[1].selector == ".banner"
+        && rules[2].selector == "div[id=\"top\"]" && rules[2].line == 5);
+    CHECK(HiddenElementRules(filters, "example.org").empty() && HiddenElementRules(filters, "").empty());
+    CHECK(RemoveFilterLine("a\nb\nc", 2) == "a\nc" && RemoveFilterLine("a\nb\nc", 3) == "a\nb\n" && RemoveFilterLine("a", 1).empty());
+    const auto countScript = HiddenElementCountScript({ ".ad", "div[id=\"top\"]</script>" });
+    CHECK(countScript.find("\".ad\"") != std::string::npos && countScript.find("</script>") == std::string::npos);
+
+    if (failures) std::fprintf(stderr, "%d failures\n", failures);
+    else std::puts("page tweaks: all checks passed");
+    return failures ? 1 : 0;
+}

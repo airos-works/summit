@@ -597,10 +597,19 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 std::pair { "increaseContrast", &profile.increaseContrast }, std::pair { "unloadWhenMemoryIsLow", &profile.unloadWhenMemoryIsLow },
                 std::pair { "freezeHiddenTabs", &profile.freezeHiddenTabs },
                 std::pair { "overrideColors", &profile.overrideColors },
+                std::pair { "useWebsiteColors", &profile.useWebsiteColors },
                 std::pair { "recordDownloadOrigin", &profile.recordDownloadOrigin },
                 std::pair { "shiftContextMenu", &profile.shiftContextMenu },
                 std::pair { "backgroundNotifications", &profile.backgroundNotifications } })
             if (auto value = j.find(name); value != j.end() && value->is_boolean()) *field = value->get<bool>();
+        // Page Tweaks (#637): unusable hosts and values are left out.
+        if (auto tweaks = j.find("pageTweaks"); tweaks != j.end() && tweaks->is_object())
+            for (const auto& [name, item] : tweaks->items()) {
+                if (profile.pageTweaks.size() >= kMaximumPageTweaks) break;
+                const auto host = PageTweakHost("https://" + name + "/");
+                if (host.empty() || host != name) continue;
+                if (auto tweak = PageTweakFromJson(item); tweak && !tweak->Empty()) profile.pageTweaks[host] = std::move(*tweak);
+            }
         if (auto size = j.find("minimumFontSize"); size != j.end() && size->is_number_integer())
             profile.minimumFontSize = std::clamp(size->get<int>(), 0, 72);
         if (auto language = j.find("spellingLanguage"); language != j.end() && language->is_string() && language->get<std::string>().size() < 64)
@@ -1647,7 +1656,12 @@ std::string Profile::Serialize() const
             {"energySaver", {{"mode", energySaver}, {"unloadAfterMinutes", unloadUnusedMinutes}, {"keepAwake", keepAwakeSites}, {"busyTabWarnings", busyTabWarnings}}},
             {"translation", TranslationToJSON(translation)}, {"sinceLastVisit", SinceLastVisitToJSON(sinceLastVisit)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
-            {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"freezeHiddenTabs", freezeHiddenTabs}, {"recordDownloadOrigin", recordDownloadOrigin}, {"shiftContextMenu", shiftContextMenu}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
+            {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"freezeHiddenTabs", freezeHiddenTabs}, {"recordDownloadOrigin", recordDownloadOrigin}, {"shiftContextMenu", shiftContextMenu}, {"overrideColors", overrideColors},
+            {"useWebsiteColors", useWebsiteColors}, {"pageTweaks", [&] {
+                json hosts = json::object();
+                for (const auto& [host, tweak] : pageTweaks) if (!tweak.Empty()) hosts[host] = PageTweakJson(tweak);
+                return hosts;
+            }()}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"recentTabOrder", recentTabOrder},
             {"tabPreferences", {{"pinnedClose", tabPreferences.pinnedClose}, {"unreadBadges", tabPreferences.unreadBadges},
                 {"unreadBadgesOff", tabPreferences.unreadBadgesOff}, {"closeUnusedHours", tabPreferences.closeUnusedHours},
@@ -2079,6 +2093,7 @@ bool Profile::ForgetSite(const std::string& site)
         changed |= std::erase_if(origins, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
     changed |= std::erase_if(sitePermissions, [](const auto& entry) { return entry.second.empty(); }) > 0;
     changed |= std::erase_if(siteZoom, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
+    changed |= std::erase_if(pageTweaks, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
     changed |= std::erase_if(passwordNever, ofSite) > 0;
     changed |= std::erase_if(translation.neverSites, ofSite) > 0;
     // Energy Saver's keep-awake list (#626).
