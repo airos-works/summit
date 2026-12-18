@@ -4513,7 +4513,7 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..21ad8a1c293e4328b1d216cd6cce0aaa
          while (h --> 0) {
              Sk4px::MapDstAlpha(w, dst, mask, fn);
 diff --git a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
-index 82284689701b0a6fe7664539e00d5bbf7991e8f7..9cd152c9494c182645a0a1607d2fef10366aaa5c 100644
+index 82284689701b0a6fe7664539e00d5bbf7991e8f7..916f5bdbd1ad39ce76aba0d11406314f6fe3feab 100644
 --- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 +++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 @@ -545,6 +545,9 @@ AsyncClipboardAPIEnabled:
@@ -4882,7 +4882,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..9cd152c9494c182645a0a1607d2fef10
    condition: ENABLE(WEB_CODECS)
    defaultValue:
 -    "USE(GSTREAMER)": true
-+    "USE(GSTREAMER) || PLATFORM(HAIKU)": true
++    "USE(GSTREAMER) || PLATFORM(HAIKU) || PLATFORM(WIN)": true
      default: false
      WebKitLegacy: false
    disableInLockdownMode: true
@@ -4891,7 +4891,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..9cd152c9494c182645a0a1607d2fef10
    defaultValue:
      "USE(GSTREAMER)": true
 -    "PLATFORM(COCOA)": true
-+    "PLATFORM(COCOA) || PLATFORM(HAIKU)": true
++    "PLATFORM(COCOA) || PLATFORM(HAIKU) || PLATFORM(WIN)": true
      default: false
      WebKitLegacy: false
  
@@ -4899,13 +4899,13 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..9cd152c9494c182645a0a1607d2fef10
    defaultValue:
      "USE(LIBWEBRTC) && PLATFORM(COCOA)": WebKit::defaultPeerConnectionEnabledAvailable()
      "USE(GSTREAMER)": true
-+    "PLATFORM(HAIKU)": true
++    "PLATFORM(HAIKU) || PLATFORM(WIN)": true
      default: false
      WebKitLegacy: false
      WebCore:
        "PLATFORM(COCOA)": true
        "USE(GSTREAMER)": true
-+      "PLATFORM(HAIKU)": true
++      "PLATFORM(HAIKU) || PLATFORM(WIN)": true
        default: false
    disableInLockdownMode: true
    sharedPreferenceForWebProcess: true
@@ -49169,7 +49169,7 @@ index 96357fc07b5a521d3d8446a5c787dd2ed976f0f0..a7984d882aee268c6d49816ecdec153b
      delegate().updateVisibleLengths();
  }
 diff --git a/Source/WebCore/platform/AudioDecoder.cpp b/Source/WebCore/platform/AudioDecoder.cpp
-index a853fc0af04964b41d462d630f918b8b5ea74e66..1b2c73f103a7250aaea1031fbcde4666447669b2 100644
+index a853fc0af04964b41d462d630f918b8b5ea74e66..09873a3f55fc54d9ac48d8622c69c10a46f627bf 100644
 --- a/Source/WebCore/platform/AudioDecoder.cpp
 +++ b/Source/WebCore/platform/AudioDecoder.cpp
 @@ -39,6 +39,10 @@
@@ -49177,7 +49177,7 @@ index a853fc0af04964b41d462d630f918b8b5ea74e66..1b2c73f103a7250aaea1031fbcde4666
  #include "SharedBuffer.h"
  #include "TrackInfo.h"
 +
-+#if PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#if (PLATFORM(HAIKU) && USE(LIBWEBRTC)) || (PLATFORM(WIN) && ENABLE(WEB_CODECS))
 +#include "WebCodecsAudioHaiku.h"
 +#endif
  #include <wtf/UniqueRef.h>
@@ -49187,7 +49187,7 @@ index a853fc0af04964b41d462d630f918b8b5ea74e66..1b2c73f103a7250aaea1031fbcde4666
      result = scanner.isCodecSupported(GStreamerRegistryScanner::Configuration::Decoding, codec.toString());
  #elif USE(AVFOUNDATION)
      result = !!AudioDecoderCocoa::isCodecSupported(codec);
-+#elif PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#elif (PLATFORM(HAIKU) && USE(LIBWEBRTC)) || (PLATFORM(WIN) && ENABLE(WEB_CODECS))
 +    result = isWebCodecsAudioCodecSupportedHaiku(codec);
  #endif
  
@@ -49196,20 +49196,20 @@ index a853fc0af04964b41d462d630f918b8b5ea74e66..1b2c73f103a7250aaea1031fbcde4666
      return promise;
  #elif USE(AVFOUNDATION)
      return AudioDecoderCocoa::create(codecName, config, WTF::move(outputCallback));
-+#elif PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#elif (PLATFORM(HAIKU) && USE(LIBWEBRTC)) || (PLATFORM(WIN) && ENABLE(WEB_CODECS))
 +    return createWebCodecsAudioDecoderHaiku(codecName, config, WTF::move(outputCallback));
  #else
      UNUSED_PARAM(codecName);
      UNUSED_PARAM(config);
 diff --git a/Source/WebCore/platform/AudioEncoder.cpp b/Source/WebCore/platform/AudioEncoder.cpp
-index d53a42e0d8d043a03b0e15942d4aeee69bd403a0..8cecc47f3f00d42c1f727f265b4ec1d4018e8947 100644
+index d53a42e0d8d043a03b0e15942d4aeee69bd403a0..6928d28889b57a7e859a9c13860b778c451c2e60 100644
 --- a/Source/WebCore/platform/AudioEncoder.cpp
 +++ b/Source/WebCore/platform/AudioEncoder.cpp
 @@ -35,6 +35,8 @@
  #include "AudioEncoderGStreamer.h"
  #elif USE(AVFOUNDATION)
  #include "AudioEncoderCocoa.h"
-+#elif PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#elif (PLATFORM(HAIKU) && USE(LIBWEBRTC)) || (PLATFORM(WIN) && ENABLE(WEB_CODECS))
 +#include "WebCodecsAudioHaiku.h"
  #endif
  
@@ -49218,7 +49218,7 @@ index d53a42e0d8d043a03b0e15942d4aeee69bd403a0..8cecc47f3f00d42c1f727f265b4ec1d4
      return GStreamerAudioEncoder::create(codecName, config, WTF::move(descriptionCallback), WTF::move(outputCallback));
  #elif USE(AVFOUNDATION)
      return AudioEncoderCocoa::create(codecName, config, WTF::move(descriptionCallback), WTF::move(outputCallback));
-+#elif PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#elif (PLATFORM(HAIKU) && USE(LIBWEBRTC)) || (PLATFORM(WIN) && ENABLE(WEB_CODECS))
 +    return createWebCodecsAudioEncoderHaiku(codecName, config, WTF::move(descriptionCallback), WTF::move(outputCallback));
  #else
      UNUSED_PARAM(codecName);
@@ -50903,10 +50903,10 @@ index 08ef6a3e6069a8b6e04415fb6aff9c0ac913edad..6a8c253bb948c09de8cc32dd21748dde
  
      updateSharedTimer();
 diff --git a/Source/WebCore/platform/VideoDecoder.cpp b/Source/WebCore/platform/VideoDecoder.cpp
-index 03b38ea871f2527d2cfd27227846013e44d481ef..4b7299d739ba3673b481f917dff19fbbca255989 100644
+index 03b38ea871f2527d2cfd27227846013e44d481ef..462a18af163b69896c26c07ee2975ed37843cd8f 100644
 --- a/Source/WebCore/platform/VideoDecoder.cpp
 +++ b/Source/WebCore/platform/VideoDecoder.cpp
-@@ -35,6 +35,10 @@
+@@ -35,6 +35,14 @@
  #include "VideoDecoderGStreamer.h"
  #endif
  
@@ -50914,24 +50914,31 @@ index 03b38ea871f2527d2cfd27227846013e44d481ef..4b7299d739ba3673b481f917dff19fbb
 +#include "WebCodecsHaiku.h"
 +#endif
 +
++#if ENABLE(WEB_CODECS) && PLATFORM(WIN) && USE(SUMMIT)
++#include "WebCodecsVideoWin.h"
++#endif
++
  #include <wtf/UniqueRef.h>
  #include <wtf/text/WTFString.h>
  
-@@ -114,6 +118,9 @@ void VideoDecoder::createLocalDecoder(const String& codecName, const Config& con
+@@ -114,6 +122,12 @@ void VideoDecoder::createLocalDecoder(const String& codecName, const Config& con
  #elif USE(GSTREAMER)
      GStreamerVideoDecoder::create(codecName, config, WTF::move(callback), WTF::move(outputCallback));
      return;
 +#elif ENABLE(WEB_CODECS) && USE(LIBWEBRTC) && PLATFORM(HAIKU)
 +    createLibWebRTCVideoDecoderHaiku(codecName, config, WTF::move(callback), WTF::move(outputCallback));
 +    return;
++#elif ENABLE(WEB_CODECS) && PLATFORM(WIN) && USE(SUMMIT)
++    createWebCodecsVideoDecoderWin(codecName, config, WTF::move(callback), WTF::move(outputCallback));
++    return;
  #else
      UNUSED_PARAM(codecName);
      UNUSED_PARAM(config);
 diff --git a/Source/WebCore/platform/VideoEncoder.cpp b/Source/WebCore/platform/VideoEncoder.cpp
-index 6ca2f1bf4a6f0fe4aef7d19796e4f6e26465468b..b00f244fe9cec1ab1de5da5409339c86e8446d25 100644
+index 6ca2f1bf4a6f0fe4aef7d19796e4f6e26465468b..b012ab90d2090e18d1ad82d170a224ba5746dc2b 100644
 --- a/Source/WebCore/platform/VideoEncoder.cpp
 +++ b/Source/WebCore/platform/VideoEncoder.cpp
-@@ -40,6 +40,10 @@
+@@ -40,6 +40,14 @@
  #include "VideoEncoderGStreamer.h"
  #endif
  
@@ -50939,21 +50946,28 @@ index 6ca2f1bf4a6f0fe4aef7d19796e4f6e26465468b..b00f244fe9cec1ab1de5da5409339c86
 +#include "WebCodecsHaiku.h"
 +#endif
 +
++#if ENABLE(WEB_CODECS) && PLATFORM(WIN) && USE(SUMMIT)
++#include "WebCodecsVideoWin.h"
++#endif
++
  namespace WebCore {
  
  VideoEncoder::CreatorFunction VideoEncoder::s_customCreator = nullptr;
-@@ -108,6 +112,9 @@ void VideoEncoder::createLocalEncoder(const String& codecName, const Config& con
+@@ -108,6 +116,12 @@ void VideoEncoder::createLocalEncoder(const String& codecName, const Config& con
  #elif USE(GSTREAMER)
      GStreamerVideoEncoder::create(codecName, config, WTF::move(callback), WTF::move(descriptionCallback), WTF::move(outputCallback));
      return;
 +#elif ENABLE(WEB_CODECS) && USE(LIBWEBRTC) && PLATFORM(HAIKU)
 +    createLibWebRTCVideoEncoderHaiku(codecName, config, WTF::move(callback), WTF::move(descriptionCallback), WTF::move(outputCallback));
 +    return;
++#elif ENABLE(WEB_CODECS) && PLATFORM(WIN) && USE(SUMMIT)
++    createWebCodecsVideoEncoderWin(codecName, config, WTF::move(callback), WTF::move(descriptionCallback), WTF::move(outputCallback));
++    return;
  #else
      UNUSED_PARAM(codecName);
      UNUSED_PARAM(config);
 diff --git a/Source/WebCore/platform/VideoFrame.cpp b/Source/WebCore/platform/VideoFrame.cpp
-index abb5771650c896145b4b45b58c43b4c13dc2e7af..63bf2d7699e39837a74977bb72af9413a68cccc0 100644
+index abb5771650c896145b4b45b58c43b4c13dc2e7af..729564dc52f5004763abf8558470f891c0bdef4b 100644
 --- a/Source/WebCore/platform/VideoFrame.cpp
 +++ b/Source/WebCore/platform/VideoFrame.cpp
 @@ -26,6 +26,8 @@
@@ -50970,7 +50984,7 @@ index abb5771650c896145b4b45b58c43b4c13dc2e7af..63bf2d7699e39837a74977bb72af9413
  #endif
  
 -#if !PLATFORM(COCOA) && !USE(GSTREAMER)
-+#if !PLATFORM(COCOA) && !USE(GSTREAMER) && !PLATFORM(HAIKU)
++#if !PLATFORM(COCOA) && !USE(GSTREAMER) && !PLATFORM(HAIKU) && !PLATFORM(WIN)
  #include "ImageOrientation.h"
  #endif
  
@@ -50980,7 +50994,7 @@ index abb5771650c896145b4b45b58c43b4c13dc2e7af..63bf2d7699e39837a74977bb72af9413
  
 -#if !PLATFORM(COCOA) && !USE(GSTREAMER)
 +// Haiku: VideoFrameHaiku.cpp.
-+#if !PLATFORM(COCOA) && !USE(GSTREAMER) && !PLATFORM(HAIKU)
++#if !PLATFORM(COCOA) && !USE(GSTREAMER) && !PLATFORM(HAIKU) && !PLATFORM(WIN)
  RefPtr<VideoFrame> VideoFrame::fromNativeImage(NativeImage&)
  {
      // FIXME: Add support.
@@ -50989,19 +51003,19 @@ index abb5771650c896145b4b45b58c43b4c13dc2e7af..63bf2d7699e39837a74977bb72af9413
  }
  
 -#endif // !PLATFORM(COCOA) && !USE(GSTREAMER)
-+#endif // !PLATFORM(COCOA) && !USE(GSTREAMER) && !PLATFORM(HAIKU)
++#endif // !PLATFORM(COCOA) && !USE(GSTREAMER) && !PLATFORM(HAIKU) && !PLATFORM(WIN)
  
  }
  
 diff --git a/Source/WebCore/platform/VideoPixelFormat.cpp b/Source/WebCore/platform/VideoPixelFormat.cpp
-index 35c56dfc4321498de996ddb91ebf67fbe8556557..870639738f1a7d6857a730927ba42d0f9ca9d7e5 100644
+index 35c56dfc4321498de996ddb91ebf67fbe8556557..269b6501efae88cbcb8aee5ae7906404ab759cd3 100644
 --- a/Source/WebCore/platform/VideoPixelFormat.cpp
 +++ b/Source/WebCore/platform/VideoPixelFormat.cpp
 @@ -124,6 +124,24 @@ std::optional<VideoPixelFormat> convertVideoFramePixelFormat(uint32_t format, bo
      default:
          break;
      }
-+#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || PLATFORM(WIN)
 +    // VideoFrameHaiku answers FourCCs.
 +    switch (format) {
 +    case 'I420':
@@ -51470,7 +51484,7 @@ index 1835cf7389565b0209dce5e50358e9216276d959..39ad60cde7672d8283b5c88588ac565f
  
      virtual Kind kind() const { return Kind::None; }
 diff --git a/Source/WebCore/platform/audio/PlatformRawAudioData.cpp b/Source/WebCore/platform/audio/PlatformRawAudioData.cpp
-index 08a4f6c8141b5c4c9376eb37ed48dea73992d0a5..a47c014c15935e96d436552fc855a79eb70d1030 100644
+index 08a4f6c8141b5c4c9376eb37ed48dea73992d0a5..4be3ec7f3af23cb2d3ff0a63ddadc7605a8b4328 100644
 --- a/Source/WebCore/platform/audio/PlatformRawAudioData.cpp
 +++ b/Source/WebCore/platform/audio/PlatformRawAudioData.cpp
 @@ -26,7 +26,8 @@
@@ -51479,7 +51493,7 @@ index 08a4f6c8141b5c4c9376eb37ed48dea73992d0a5..a47c014c15935e96d436552fc855a79e
  
 -#if !USE(GSTREAMER) && !USE(AVFOUNDATION)
 +// Haiku: platform/audio/haiku/WebCodecsAudioHaiku.cpp.
-+#if !USE(GSTREAMER) && !USE(AVFOUNDATION) && !(PLATFORM(HAIKU) && USE(LIBWEBRTC))
++#if !USE(GSTREAMER) && !USE(AVFOUNDATION) && !(PLATFORM(HAIKU) && USE(LIBWEBRTC)) && !(PLATFORM(WIN) && ENABLE(WEB_CODECS))
  RefPtr<PlatformRawAudioData> PlatformRawAudioData::create(Ref<SharedBuffer>&&, AudioSampleFormat, float, int64_t, size_t, size_t)
  {
      notImplemented();
@@ -52461,10 +52475,10 @@ index 0000000000000000000000000000000000000000..f51db563b6ab1c1ce8ec98e8a3f6e689
 +#endif // PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.cpp b/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf449ddf61
+index 0000000000000000000000000000000000000000..56fbe5fb5c1297a80a57eac6f88b7c7fe69f5dbb
 --- /dev/null
 +++ b/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.cpp
-@@ -0,0 +1,1424 @@
+@@ -0,0 +1,1525 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -52485,16 +52499,31 @@ index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf
 +#include "config.h"
 +#include "WebCodecsAudioHaiku.h"
 +
-+#if ENABLE(WEB_CODECS) && PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#if ENABLE(WEB_CODECS) && ((PLATFORM(HAIKU) && USE(LIBWEBRTC)) || PLATFORM(WIN))
 +
 +#include "WebCodecsAudioDataAlgorithms.h"
-+#include <dlfcn.h>
 +#include <opus.h>
 +#include <wtf/Deque.h>
 +
++#if PLATFORM(WIN)
++// Windows (#607): the FFmpeg the media player links, found through its
++// DLLs, with the structure offsets of its own headers; swresample brings
++// 44.1 kHz audio to Opus's 48 kHz.
++#include <windows.h>
++extern "C" {
++#include <libavcodec/avcodec.h>
++#include <libswresample/swresample.h>
++}
++#define RTLD_NOW 0
++#define RTLD_LOCAL 0
++static void* dlopen(const char* name, int) { return LoadLibraryA(name); }
++static void* dlsym(void* library, const char* name) { return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name)); }
++#else
++#include <dlfcn.h>
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
 +#include <webrtc/common_audio/resampler/include/push_resampler.h>
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++#endif
 +#include <wtf/StdLibExtras.h>
 +#include <wtf/WorkQueue.h>
 +#include <wtf/text/MakeString.h>
@@ -52666,12 +52695,20 @@ index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf
 +    {
 +        static const FFmpegAudio* loaded = [] () -> const FFmpegAudio* {
 +            void* avcodec = nullptr;
++#if PLATFORM(WIN)
++            for (const char* name : { "avcodec-" AV_STRINGIFY(LIBAVCODEC_VERSION_MAJOR) ".dll" }) {
++#else
 +            for (const char* name : { "libavcodec.so.62", "libavcodec.so.61", "libavcodec.so.60", "libavcodec.so.59", "libavcodec.so.58" }) {
++#endif
 +                if ((avcodec = dlopen(name, RTLD_NOW | RTLD_LOCAL)))
 +                    break;
 +            }
 +            void* avutil = nullptr;
++#if PLATFORM(WIN)
++            for (const char* name : { "avutil-" AV_STRINGIFY(LIBAVUTIL_VERSION_MAJOR) ".dll" }) {
++#else
 +            for (const char* name : { "libavutil.so.60", "libavutil.so.59", "libavutil.so.58", "libavutil.so.57", "libavutil.so.56" }) {
++#endif
 +                if ((avutil = dlopen(name, RTLD_NOW | RTLD_LOCAL)))
 +                    break;
 +            }
@@ -52703,6 +52740,14 @@ index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf
 +            auto* avutilVersion = reinterpret_cast<unsigned (*)()>(dlsym(avutil, "avutil_version"));
 +            unsigned avcodecMajor = avcodecVersion ? avcodecVersion() >> 16 : 0;
 +            unsigned avutilMajor = avutilVersion ? avutilVersion() >> 16 : 0;
++#if PLATFORM(WIN)
++            if (avcodecMajor == LIBAVCODEC_VERSION_MAJOR && avutilMajor == LIBAVUTIL_VERSION_MAJOR) {
++                ffmpeg->frameChannelLayoutOffset = offsetof(AVFrame, ch_layout);
++                ffmpeg->frameSampleRateOffset = offsetof(AVFrame, sample_rate);
++                ffmpeg->contextSampleFormatOffset = offsetof(AVCodecContext, sample_fmt);
++                ffmpeg->contextExtradataOffset = offsetof(AVCodecContext, extradata);
++            }
++#else
 +            if (avcodecMajor == 60 && avutilMajor == 58) {
 +                ffmpeg->frameChannelLayoutOffset = 448;
 +                ffmpeg->frameSampleRateOffset = 208;
@@ -52714,6 +52759,7 @@ index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf
 +                ffmpeg->contextSampleFormatOffset = 348;
 +                ffmpeg->contextExtradataOffset = 72;
 +            }
++#endif
 +            if (ffmpeg->frameChannelLayoutOffset) {
 +                ffmpeg->mallocz = reinterpret_cast<void* (*)(size_t)>(dlsym(avutil, "av_mallocz"));
 +                if (!ffmpeg->mallocz)
@@ -52751,8 +52797,14 @@ index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf
 +{
 +    if (isAACCodec(codec))
 +        return "aac";
-+    if (codec == "mp3"_s)
++    if (codec == "mp3"_s) {
++#if PLATFORM(WIN)
++        // Summit's FFmpeg for Windows has the fixed-point decoder (16-bit planes).
++        return "mp3";
++#else
 +        return "mp3float";
++#endif
++    }
 +    if (codec == "flac"_s)
 +        return "flac";
 +    if (codec == "vorbis"_s)
@@ -53232,6 +53284,54 @@ index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf
 +    std::atomic<bool> m_isClosed { false };
 +};
 +
++#if PLATFORM(WIN)
++// Interleaved float pieces of a fixed length from one rate to another, as
++// libwebrtc's PushResampler gives them: the resampler's delay comes first,
++// as silence.
++class ResamplerWin {
++public:
++    static std::unique_ptr<ResamplerWin> create(unsigned inputRate, unsigned outputRate, unsigned channels)
++    {
++        AVChannelLayout layout;
++        av_channel_layout_default(&layout, channels);
++        SwrContext* context = nullptr;
++        int result = swr_alloc_set_opts2(&context, &layout, AV_SAMPLE_FMT_FLT, outputRate, &layout, AV_SAMPLE_FMT_FLT, inputRate, 0, nullptr);
++        av_channel_layout_uninit(&layout);
++        if (result < 0 || !context || swr_init(context) < 0) {
++            swr_free(&context);
++            return nullptr;
++        }
++        return std::unique_ptr<ResamplerWin>(new ResamplerWin(context, channels));
++    }
++
++    ~ResamplerWin() { swr_free(&m_context); }
++
++    void resample(std::span<const float> input, std::span<float> output)
++    {
++        size_t outputFrames = output.size() / m_channels;
++        const uint8_t* in[] = { reinterpret_cast<const uint8_t*>(input.data()) };
++        uint8_t* out[] = { reinterpret_cast<uint8_t*>(output.data()) };
++        int produced = swr_convert(m_context, out, outputFrames, in, input.size() / m_channels);
++        size_t frames = produced > 0 ? produced : 0;
++        if (frames < outputFrames) {
++            // Still filling the filter: what came out goes last.
++            memmoveSpan(output.subspan((outputFrames - frames) * m_channels), output.first(frames * m_channels));
++            zeroSpan(output.first((outputFrames - frames) * m_channels));
++        }
++    }
++
++private:
++    ResamplerWin(SwrContext* context, unsigned channels)
++        : m_context(context)
++        , m_channels(channels)
++    {
++    }
++
++    SwrContext* m_context;
++    const unsigned m_channels;
++};
++#endif
++
 +class OpusAudioEncoderHaiku final : public AudioEncoder {
 +public:
 +    static RefPtr<OpusAudioEncoderHaiku> create(const AudioEncoder::Config& config, DescriptionCallback&& descriptionCallback, OutputCallback&& outputCallback)
@@ -53320,14 +53420,25 @@ index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf
 +        size_t outputPiece = m_codecRate / 100;
 +        if (finishing && m_input.size() % (inputPiece * channels))
 +            m_input.grow(m_input.size() + inputPiece * channels - m_input.size() % (inputPiece * channels));
-+        if (!m_resampler)
++        if (!m_resampler) {
++#if PLATFORM(WIN)
++            m_resampler = ResamplerWin::create(m_config.sampleRate, m_codecRate, channels);
++            if (!m_resampler)
++                return;
++#else
 +            m_resampler = std::make_unique<webrtc::PushResampler<float>>(inputPiece, outputPiece, channels);
++#endif
++        }
 +        size_t consumed = 0;
 +        while (m_input.size() - consumed >= inputPiece * channels) {
 +            size_t start = m_pending.size();
 +            m_pending.grow(start + outputPiece * channels);
++#if PLATFORM(WIN)
++            m_resampler->resample(m_input.span().subspan(consumed, inputPiece * channels), m_pending.mutableSpan().subspan(start, outputPiece * channels));
++#else
 +            m_resampler->Resample(webrtc::InterleavedView<const float>(m_input.span().subspan(consumed).data(), inputPiece, channels),
 +                webrtc::InterleavedView<float>(m_pending.mutableSpan().subspan(start).data(), outputPiece, channels));
++#endif
 +            consumed += inputPiece * channels;
 +        }
 +        if (consumed)
@@ -53401,7 +53512,11 @@ index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf
 +    const Ref<WorkQueue> m_queue;
 +    Vector<float> m_pending;
 +    Vector<float> m_input;
++#if PLATFORM(WIN)
++    std::unique_ptr<ResamplerWin> m_resampler;
++#else
 +    std::unique_ptr<webrtc::PushResampler<float>> m_resampler;
++#endif
 +    int64_t m_pendingTimestamp { 0 };
 +    bool m_hasDescribed { false };
 +    std::atomic<bool> m_isClosed { false };
@@ -53888,10 +54003,10 @@ index 0000000000000000000000000000000000000000..212fd4d52a906cf7c1cd457c94c31baf
 +
 +} // namespace WebCore
 +
-+#endif // ENABLE(WEB_CODECS) && PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#endif // ENABLE(WEB_CODECS) && ((PLATFORM(HAIKU) && USE(LIBWEBRTC)) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.h b/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec048fe3ce1a7b3284cf33995aa3bd21d03e3dc2
+index 0000000000000000000000000000000000000000..288eb75b724bd1a51deec45305f10e2f9a7d2277
 --- /dev/null
 +++ b/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.h
 @@ -0,0 +1,87 @@
@@ -53914,7 +54029,7 @@ index 0000000000000000000000000000000000000000..ec048fe3ce1a7b3284cf33995aa3bd21
 +
 +#pragma once
 +
-+#if ENABLE(WEB_CODECS) && PLATFORM(HAIKU)
++#if ENABLE(WEB_CODECS) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "AudioDecoder.h"
 +#include "AudioEncoder.h"
@@ -53981,7 +54096,7 @@ index 0000000000000000000000000000000000000000..ec048fe3ce1a7b3284cf33995aa3bd21
 +static bool isType(const WebCore::PlatformRawAudioData& data) { return data.platformType() == WebCore::MediaPlatformType::Haiku; }
 +SPECIALIZE_TYPE_TRAITS_END()
 +
-+#endif // ENABLE(WEB_CODECS) && PLATFORM(HAIKU)
++#endif // ENABLE(WEB_CODECS) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/bluetooth/haiku/BluetoothATTClientHaiku.cpp b/Source/WebCore/platform/bluetooth/haiku/BluetoothATTClientHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..62efe2bc95db02703e878b09c8d94a35c6f7d5cc
@@ -60598,6 +60713,30 @@ index 39e2f12dfd68be59b54b4fd2cdf3585ed61e66a4..4e8df2f72959e0b6846496720fa6bf55
      bool m_hasDescendantsWithPendingTilesCreation { false };
  #endif
      bool m_hasDescendantsWithRunningTransformAnimations { false };
+diff --git a/Source/WebCore/platform/graphics/displaylists/DisplayListRecorderImpl.cpp b/Source/WebCore/platform/graphics/displaylists/DisplayListRecorderImpl.cpp
+index 4c258a073cb9bf2ab1dee9ca309e2d5df2e75e7e..02df8c7942ffa0f685cd78d3d492f32adc742833 100644
+--- a/Source/WebCore/platform/graphics/displaylists/DisplayListRecorderImpl.cpp
++++ b/Source/WebCore/platform/graphics/displaylists/DisplayListRecorderImpl.cpp
+@@ -409,11 +409,19 @@ void RecorderImpl::fillEllipse(const FloatRect& rect)
+ }
+ 
+ #if ENABLE(VIDEO)
++#if USE(SUMMIT)
++void RecorderImpl::drawVideoFrame(const VideoFrame& frame, const FloatRect& destination, ShouldDiscardAlpha shouldDiscardAlpha, RasterDrawingOptions options)
++{
++    // Recorded as the frame's image, so the frame is not lost from the list.
++    GraphicsContext::drawVideoFrame(frame, destination, shouldDiscardAlpha, options);
++}
++#else
+ void RecorderImpl::drawVideoFrame(const VideoFrame&, const FloatRect&, ShouldDiscardAlpha, RasterDrawingOptions)
+ {
+     appendStateChangeItemIfNecessary();
+     // FIXME: TODO
+ }
++#endif
+ #endif // ENABLE(VIDEO)
+ 
+ void RecorderImpl::strokeRect(const FloatRect& rect, float width)
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
 index 0753897d5cd137f0fb8079594c8f60217a055fd7..e07c85d46fea03eea6cd9d0e4f163b3717a8f56c 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
@@ -87810,7 +87949,7 @@ index 0000000000000000000000000000000000000000..b9d57cf61d427690be62af340c906205
 +
 diff --git a/Source/WebCore/platform/graphics/haiku/VideoFrameHaiku.cpp b/Source/WebCore/platform/graphics/haiku/VideoFrameHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff61491911863a47d54fed95f1f01ab81e06e804
+index 0000000000000000000000000000000000000000..0969035fad769ff0521c91d93e542eb5e869f902
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/VideoFrameHaiku.cpp
 @@ -0,0 +1,634 @@
@@ -87834,7 +87973,7 @@ index 0000000000000000000000000000000000000000..ff61491911863a47d54fed95f1f01ab8
 +#include "config.h"
 +#include "VideoFrameHaiku.h"
 +
-+#if ENABLE(VIDEO) && PLATFORM(HAIKU)
++#if ENABLE(VIDEO) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "NativeImage.h"
 +#include "PixelBuffer.h"
@@ -87850,7 +87989,7 @@ index 0000000000000000000000000000000000000000..ff61491911863a47d54fed95f1f01ab8
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
 +#endif
 +
-+#if USE(LIBWEBRTC)
++#if USE(LIBWEBRTC) || PLATFORM(WIN)
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
 +#include <libyuv.h>
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -87886,7 +88025,7 @@ index 0000000000000000000000000000000000000000..ff61491911863a47d54fed95f1f01ab8
 +    return format == VideoFrameHaiku::Format::I420 || format == VideoFrameHaiku::Format::NV12;
 +}
 +
-+#if USE(LIBWEBRTC)
++#if USE(LIBWEBRTC) || PLATFORM(WIN)
 +// The YUV to RGB matrix for a frame's color space; streams that say nothing
 +// are BT.601 below 720 lines and BT.709 from there on, as decoders assume.
 +const libyuv::YuvConstants* yuvConstants(const PlatformVideoColorSpace& colorSpace, IntSize size, bool forRGBA)
@@ -88020,7 +88159,7 @@ index 0000000000000000000000000000000000000000..ff61491911863a47d54fed95f1f01ab8
 +    if (format == m_format)
 +        return create(m_format, m_size, m_planes, m_pixels.copyRef(), presentationTime(), isMirrored(), rotation(), PlatformVideoColorSpace { colorSpace() });
 +
-+#if USE(LIBWEBRTC)
++#if USE(LIBWEBRTC) || PLATFORM(WIN)
 +    int width = m_size.width();
 +    int height = m_size.height();
 +    if (width <= 0 || height <= 0)
@@ -88119,7 +88258,7 @@ index 0000000000000000000000000000000000000000..ff61491911863a47d54fed95f1f01ab8
 +    if (size.isEmpty() || m_size.isEmpty())
 +        return nullptr;
 +
-+#if USE(LIBWEBRTC)
++#if USE(LIBWEBRTC) || PLATFORM(WIN)
 +    // NV12 is scaled as I420.
 +    RefPtr<const VideoFrameHaiku> source = this;
 +    RefPtr<VideoFrameHaiku> converted;
@@ -88153,7 +88292,7 @@ index 0000000000000000000000000000000000000000..ff61491911863a47d54fed95f1f01ab8
 +
 +RefPtr<VideoFrameHaiku> VideoFrameHaiku::uprightCopy() const
 +{
-+#if USE(LIBWEBRTC)
++#if USE(LIBWEBRTC) || PLATFORM(WIN)
 +    RefPtr<const VideoFrameHaiku> source = this;
 +    RefPtr<VideoFrameHaiku> converted;
 +    if (m_format == Format::NV12) {
@@ -88447,10 +88586,10 @@ index 0000000000000000000000000000000000000000..ff61491911863a47d54fed95f1f01ab8
 +
 +} // namespace WebCore
 +
-+#endif // ENABLE(VIDEO) && PLATFORM(HAIKU)
++#endif // ENABLE(VIDEO) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/graphics/haiku/VideoFrameHaiku.h b/Source/WebCore/platform/graphics/haiku/VideoFrameHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..41999de77e252470c0a8f56b0eda479befd48412
+index 0000000000000000000000000000000000000000..acc345ee67191416d6582fb7473eec149033af72
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/VideoFrameHaiku.h
 @@ -0,0 +1,103 @@
@@ -88473,7 +88612,7 @@ index 0000000000000000000000000000000000000000..41999de77e252470c0a8f56b0eda479b
 +
 +#pragma once
 +
-+#if ENABLE(VIDEO) && PLATFORM(HAIKU)
++#if ENABLE(VIDEO) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "IntSize.h"
 +#include "VideoFrame.h"
@@ -88556,7 +88695,7 @@ index 0000000000000000000000000000000000000000..41999de77e252470c0a8f56b0eda479b
 +    static bool isType(const WebCore::VideoFrame&) { return true; }
 +SPECIALIZE_TYPE_TRAITS_END()
 +
-+#endif // ENABLE(VIDEO) && PLATFORM(HAIKU)
++#endif // ENABLE(VIDEO) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/graphics/haiku/VideoPresentationTimelineHaiku.h b/Source/WebCore/platform/graphics/haiku/VideoPresentationTimelineHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..28344fa87031dce227821c00dfacb08e4d310276
@@ -303685,7 +303824,7 @@ index a73da9e1915cd40cf84ce4c410e96af45a1b6c6f..d61752fb6cec8be5125442d95a0e6ed8
  using ImageBufferShareableBitmapBackendBase = WebCore::ImageBufferSkiaBackend;
  #endif
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 59afb64c6c5bdec958d95a6412f74f8db7c69092..b64261ade701a4e4a83ef2b467acf1975e9c5a5c 100644
+index 59afb64c6c5bdec958d95a6412f74f8db7c69092..c82f7342ba1502b8706fd3d81496debea819e23e 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 @@ -40,8 +40,27 @@
@@ -303937,8 +304076,8 @@ index 59afb64c6c5bdec958d95a6412f74f8db7c69092..b64261ade701a4e4a83ef2b467acf197
 +    if (!pixels)
 +        return nullptr;
 +    return VideoFrame::createFromPixelBuffer(pixels.releaseNonNull(), { });
-+#elif USE(SUMMIT) && PLATFORM(HAIKU)
-+    // VideoFrameHaiku consumes the immutable displayed image locally.
++#elif USE(SUMMIT) && (PLATFORM(HAIKU) || PLATFORM(WIN))
++    // VideoFrameHaiku (air/OS, Windows) consumes the immutable displayed image locally.
 +    if (RefPtr image = copyNativeImage(buffer))
 +        return VideoFrame::fromNativeImage(*image);
 +    return nullptr;
@@ -303971,6 +304110,21 @@ index 1bc17af361ce4d7fb3b053bcfc02f0a680218e68..1e0eeefafeb43343e2afe58b89f1ddbf
  
  private:
      static Ref<RemoteGraphicsContextGLProxy> platformCreate(const WebCore::GraphicsContextGLAttributes&, RemoteRenderingBackendProxy&);
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
+index 20790ae6d801a27b4241bf74114a79dcf9bfb106..cbdffcc7b4875cd02d366894b63edf31d0521d72 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
+@@ -659,6 +659,10 @@ void RemoteGraphicsContextProxy::drawVideoFrame(const VideoFrame& frame, const F
+     if (!sharedVideoFrame)
+         return;
+     send(Messages::RemoteGraphicsContext::DrawVideoFrame(WTF::move(*sharedVideoFrame), destination, shouldDiscardAlpha, options));
++#elif USE(SUMMIT)
++    // No shared video frames here: draw the frame's image, which goes to the
++    // GPU process as any other native image does (WebCodecs frames on a canvas).
++    GraphicsContext::drawVideoFrame(frame, destination, shouldDiscardAlpha, options);
+ #endif
+ }
+ #endif
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
 index dc812f183f76b0590b36d750e2f47c6ad43d5538..21003812aba70e81d1199370bb4507de517e0a8f 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
