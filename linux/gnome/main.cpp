@@ -741,6 +741,17 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().setBookmarksBarShown(adw_switch_row_get_active(row));
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), barRow);
+    // Website colours (#643), as air/OS's Preferences › Appearance: off by default.
+    auto* websiteColors = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(websiteColors), "Use website colours for the toolbar and the selected tab");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(websiteColors), "The page's theme colour, else its background. Not in private windows.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(websiteColors), profile.useWebsiteColors);
+    g_signal_connect(websiteColors, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().useWebsiteColors = adw_switch_row_get_active(row);
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), websiteColors);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(appearance));
 
     // Accessibility (as air/OS's Preferences › Browsing; also the menu's

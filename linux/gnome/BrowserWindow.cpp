@@ -802,6 +802,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(viewMenu, "Vertical Tabs", "win.vertical-tabs");
     g_menu_append(viewMenu, "Collapse Sidebar", "win.collapse-tabs");
     g_menu_append(viewMenu, "Bookmarks Bar", "win.bookmarks-bar");
+    g_menu_append(viewMenu, "Page Tweaks…", "win.page-tweaks");
     g_menu_append_submenu(section, "View", G_MENU_MODEL(viewMenu));
     g_object_unref(viewMenu);
     g_menu_append_submenu(section, "Accessibility", G_MENU_MODEL(aids));
@@ -928,6 +929,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fBookmark);
     // The shield (#483), left of the star.
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildShieldButton());
+    // Page Tweaks (#637), next to the shield, and what other tabs play (#646).
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildTweaksButton());
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildMediaButton());
     // The VPN button (#333), left of the shield.
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildVpnButton());
     // Reader view, shown for pages with an article.
@@ -1470,6 +1474,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_add_css_class(fTabColumn, "summit-tab-sidebar");
     gtk_box_append(GTK_BOX(fTabColumn), fTabHeader);
     gtk_box_append(GTK_BOX(fTabColumn), fTabSections);
+    // The media and call cards (#646) at the sidebar's foot.
+    fMediaCards = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_visible(fMediaCards, FALSE);
+    gtk_box_append(GTK_BOX(fTabColumn), fMediaCards);
     // The paned's start child may be narrower than what it holds while its
     // edge is dragged (to collapse it), so it holds them in a scroller with
     // no horizontal minimum.
@@ -1893,8 +1901,12 @@ static void disconnectHandlers(GtkWidget* widget, gpointer data)
         disconnectHandlers(child, data);
 }
 
-void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& theme)
+void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& given)
 {
+    // With the selected tab's website colour (#643), when Preferences use them.
+    if (&given != &fExtensionTheme)
+        fExtensionTheme = given;
+    const auto theme = fModel ? desktop::Look::withWebsiteColor(fExtensionTheme, browser().look().websiteColor(*fModel)) : fExtensionTheme;
     GdkDisplay* display = gtk_widget_get_display(fWindow);
     if (fThemeProvider) {
         gtk_style_context_remove_provider_for_display(display, GTK_STYLE_PROVIDER(fThemeProvider));
@@ -1913,7 +1925,8 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& theme)
         + rule(" headerbar entry:focus-within", "toolbar_field_focus", "toolbar_field_text_focus")
         + rule(" tabbar", "frame", "tab_background_text")
         + rule(":backdrop tabbar", "frame_inactive", nullptr)
-        + rule(" tabbar tab:checked", "tab_selected", "tab_text");
+        + rule(" tabbar tab:selected", "tab_selected", "tab_text")
+        + rule(" .summit-tab-sidebar row:selected", "tab_selected", "tab_text");
     if (!theme.frameImage.empty()) {
         auto* bytes = g_bytes_new_static(theme.frameImage.data(), theme.frameImage.size());
         auto* texture = gdk_texture_new_from_bytes(bytes, nullptr);
@@ -4271,6 +4284,10 @@ void BrowserWindow::tabSelected(Tab& tab)
     gtk_widget_set_visible(fStatus, FALSE);
     if (gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(fFindBar)))
         gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(fFindBar), FALSE);
+    // The new tab's website colour (#643) and the cards of the others (#646).
+    if (browser().profile().useWebsiteColors)
+        websiteColorChanged();
+    mediaCardsChanged();
     // The page takes the keyboard, unless the address field should.
     if (tab.view() && !tab.url().empty() && tab.url() != "about:blank") {
         if (auto* widget = webWidget(tab))
@@ -4599,6 +4616,8 @@ void BrowserWindow::updateTabLayout()
             return G_SOURCE_REMOVE;
         }, this, nullptr);
     }
+    // Cards in the expanded sidebar, else the toolbar's button (#646).
+    mediaCardsChanged();
 }
 
 void BrowserWindow::windowChromeChanged()

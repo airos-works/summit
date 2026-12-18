@@ -39,6 +39,7 @@
 #include "common/Responsive.h"
 #include "common/SafeBrowsing.h"
 #include "common/SinceLastVisit.h"
+#include "common/Look.h"
 #include "common/Translation.h"
 #include "common/TorService.h"
 #include "core/EnergySaver.h"
@@ -559,6 +560,13 @@ public:
     // Preferences › Privacy › Tor (the Tor page's Tor Settings…, #556).
     virtual void showTorSettings() { }
     virtual void showBlockElement(const ElementPicker::Request&) { }
+    // Look.h: the selected tab's website colour (#643) or the preference
+    // changed (the window themes itself again with Look::websiteColor), the
+    // Page Tweaks of a page or their state changed (#637: an open panel
+    // shows them again), and the media and call cards (#646, Look::mediaCards).
+    virtual void websiteColorChanged() { }
+    virtual void pageTweaksChanged() { }
+    virtual void mediaCardsChanged() { }
     virtual void closeBlockElement(uint64_t session) { }
     // File › Print… and the page's window.print() (frame: the frame that asked,
     // 0 for the page): the shell's print dialog, then Browser::printToPDF.
@@ -1255,6 +1263,9 @@ public:
     void setSiteHardened(Tab&, bool on);
     // Zoom of a tab's page (and remembered for its site in normal windows).
     void setZoom(Tab&, double zoom);
+    // The tab's zoom given to its page: times its site's Page Tweaks text
+    // size (#637).
+    void applyZoom(Tab&);
     void zoom(Tab&, int direction); // +1 in, -1 out, 0 back to 100 %
     void setMuted(Tab&, bool muted);
     // Freezing tabs hidden for a while (#617, core TabFreezing.h): asks the
@@ -1461,6 +1472,8 @@ public:
     Translation& translation() { return *fTranslation; }
     // Since Last Visit (docs/since-last-visit.md).
     SinceLastVisit& sinceLastVisit() { return *fSinceLastVisit; }
+    // Website colours, Page Tweaks, media and call cards (Look.h).
+    Look& look() { return *fLook; }
     // Block Element… (#320, ElementPicker.h).
     ElementPicker& elementPicker() { return *fElementPicker; }
     // Picture in Picture (PictureInPicture.h).
@@ -1852,6 +1865,7 @@ private:
     std::unique_ptr<Feeds> fFeeds;
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<SinceLastVisit> fSinceLastVisit;
+    std::unique_ptr<Look> fLook;
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
     // Notification permissions: what the engine's processes know, and this

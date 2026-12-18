@@ -128,6 +128,8 @@ void PictureInPicture::start(Tab& tab, const std::string& token)
         return;
     fTab = tab.id();
     fWebView = tab.view();
+    // Its media card goes while the window shows the video (#646).
+    Browser::shared().look().pictureInPictureChanged();
     webkit_summit_web_view_set_picture_in_picture_handler(fWebView, &PictureInPicture::frameArrived, this);
     int width = 0, height = 0;
     fView->pictureSize(width, height);
@@ -236,8 +238,12 @@ void PictureInPicture::end(bool tellPage)
             webkit_summit_web_view_exit_picture_in_picture(fWebView);
     }
     fWebView = nullptr;
+    const bool shown = fTab != 0;
     fTab = 0;
     view.reset();
+    // The tab's media card comes back (#646).
+    if (shown)
+        Browser::shared().look().pictureInPictureChanged();
 }
 
 void PictureInPicture::tabRemoved(Tab& tab)

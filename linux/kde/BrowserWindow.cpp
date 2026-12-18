@@ -795,6 +795,9 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_vpnAction = m_toolbar->addWidget(m_vpnButton);
     vpnChanged(browser().vpn().state());
     buildShieldButton();
+    // Page Tweaks (#637), next to the shield, and what other tabs play (#646).
+    buildTweaksButton();
+    buildMediaButton();
     m_toolbar->addAction(m_bookmark);
     m_downloadsButton = new QToolButton(m_toolbar);
     m_downloadsButton->setIcon(QIcon::fromTheme(QStringLiteral("download")));
@@ -939,6 +942,13 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         m_tabSections->addStretch(1);
         m_tabScroll->setWidget(sections);
         sidebarLayout->addWidget(m_tabScroll, 1);
+        // The media and call cards (#646) at its foot.
+        m_mediaCards = new QWidget(m_tabSidebar);
+        auto* cardsLayout = new QVBoxLayout(m_mediaCards);
+        cardsLayout->setContentsMargins(6, 4, 6, 6);
+        cardsLayout->setSpacing(6);
+        m_mediaCards->hide();
+        sidebarLayout->addWidget(m_mediaCards);
     }
     m_tabEdge = new SidebarEdge(this, m_tabSidebar, central);
     m_tabEdge->hide();
@@ -1265,12 +1275,18 @@ void BrowserWindow::showTorSettings()
     showPreferences(this);
 }
 
-void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& theme)
+void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& given)
 {
+    // With the selected tab's website colour (#643), when Preferences use them.
+    if (&given != &m_extensionTheme)
+        m_extensionTheme = given;
+    const auto theme = m_model ? desktop::Look::withWebsiteColor(m_extensionTheme, browser().look().websiteColor(*m_model)) : m_extensionTheme;
     auto rule = [&](const char* selector, const char* background, const char* foreground) {
         return qt(theme.rule(desktop::ExtensionTheme::Syntax::Qt, selector, background, foreground));
     };
-    m_toolbar->setStyleSheet(rule("QToolBar", "toolbar", "toolbar_text"));
+    // A colour set on the bar is not its buttons' (style sheets do not pass
+    // it down).
+    m_toolbar->setStyleSheet(rule("QToolBar", "toolbar", "toolbar_text") + rule("QToolBar QToolButton", nullptr, "toolbar_text"));
     m_address->setStyleSheet(rule("QLineEdit", "toolbar_field", "toolbar_field_text")
         + rule("QLineEdit:focus", "toolbar_field_focus", "toolbar_field_text_focus"));
     m_tabBar->setFrameImage(theme.frameImage);
@@ -1593,6 +1609,8 @@ void BrowserWindow::buildMenus()
         if (auto* tab = selectedTab())
             browser().pictureInPicture().startLargest(*tab);
     }, "view-restore");
+    // This site's look (#637), as the toolbar's paintbrush.
+    add(view, QStringLiteral("Page &Tweaks…"), {}, [this] { showTweaksPanel(); }, "draw-brush");
     view->addSeparator();
     // View › Sidebar, as air/OS's: the extensions' sidebars (#389).
     {
@@ -3368,6 +3386,10 @@ void BrowserWindow::tabSelected(Tab& tab)
     m_status->setVisible(false);
     if (m_findBar->isVisible())
         showFindBar(false);
+    // The new tab's website colour (#643) and the cards of the others (#646).
+    if (browser().profile().useWebsiteColors)
+        websiteColorChanged();
+    mediaCardsChanged();
     if (!tab.url().empty() && tab.url() != "about:blank") {
         if (auto* page = pageWidget(tab))
             page->setFocus();
@@ -3927,6 +3949,8 @@ void BrowserWindow::updateTabLayout()
     updatePinnedTiles();
     fillSidebarBookmarks();
     revealSelectedTab();
+    // Cards in the expanded sidebar, else the toolbar's button (#646).
+    mediaCardsChanged();
 }
 
 void BrowserWindow::setTabSidebarWidth(int width)

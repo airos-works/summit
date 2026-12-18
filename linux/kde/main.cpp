@@ -450,6 +450,16 @@ void showPreferences(QWidget* parent, const std::string& page)
     bar->setChecked(Browser::shared().bookmarksBarShown());
     QObject::connect(bar, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setBookmarksBarShown(on); });
     appearanceForm->addRow(bar);
+    // Website colours (#643), as air/OS's Preferences › Appearance: off by default.
+    auto* websiteColors = new QCheckBox(QStringLiteral("Use website colours for the toolbar and the selected tab"), appearance);
+    websiteColors->setToolTip(QStringLiteral("The page's theme colour, else its background. Not in private windows."));
+    websiteColors->setChecked(profile.useWebsiteColors);
+    QObject::connect(websiteColors, &QCheckBox::toggled, dialog, [](bool on) {
+        Browser::shared().profile().useWebsiteColors = on;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    appearanceForm->addRow(websiteColors);
     layout->addWidget(appearance);
     // Accessibility (as air/OS's Preferences › Browsing; also View › Accessibility).
     using Aid = summit::desktop::Browser::Aid;

@@ -25,6 +25,7 @@ class QMessageBox;
 class QPlainTextEdit;
 class QMimeData;
 class QProgressBar;
+class QPushButton;
 class QStackedWidget;
 class QSplitter;
 
@@ -195,6 +196,10 @@ public:
     // Whether a command of the registry has an action here (Preferences ›
     // Shortcuts lists those).
     bool hasShortcutCommand(std::string_view id) const { return shortcutAction(id); }
+    // Website colours, Page Tweaks, media and call cards (BrowserWindowLook.cpp).
+    void websiteColorChanged() override;
+    void pageTweaksChanged() override;
+    void mediaCardsChanged() override;
     void profilesChanged() override;
     void showTorSettings() override;
     // Tab tiling (#336): the tile area shows the selected tab's tiling.
@@ -354,6 +359,24 @@ private:
     // Downloads (BrowserWindowDownloads.cpp).
     void showDownloads();
     void fillDownloads();
+    // BrowserWindowLook.cpp: the paintbrush (#637) and its panel, the
+    // toolbar's media button and the sidebar's cards (#646).
+    void buildTweaksButton();
+    void showTweaksPanel();
+    void refreshTweaksPanel();
+    void buildMediaButton();
+    QWidget* newMediaCard(const summit::desktop::MediaCard&);
+    void updateMediaCard(QWidget*, const summit::desktop::MediaCard&);
+    QToolButton* m_tweaksButton = nullptr;
+    uint64_t m_tweaksTab = 0;
+    QPointer<QFrame> m_tweaksPanel;
+    QPointer<QListWidget> m_tweaksHidden;
+    QPointer<QPushButton> m_tweaksEdit;
+    QToolButton* m_mediaButton = nullptr;
+    QAction* m_mediaAction = nullptr;
+    QWidget* m_mediaCards = nullptr; // at the sidebar's foot
+    // The extension's theme, which website colours (#643) are put into.
+    desktop::ExtensionTheme m_extensionTheme;
 
     summit::desktop::Window* m_model = nullptr;
     QToolBar* m_toolbar = nullptr;

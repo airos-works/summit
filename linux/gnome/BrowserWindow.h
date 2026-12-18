@@ -115,6 +115,10 @@ public:
         std::function<void(summit::mcp::Approval)> answer) override;
     // First-run setup (#647, FirstRun.cpp).
     void showFirstRun(bool first) override;
+    // Website colours, Page Tweaks, media and call cards (BrowserWindowLook.cpp).
+    void websiteColorChanged() override;
+    void pageTweaksChanged() override;
+    void mediaCardsChanged() override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string&)> answer) override;
     // The window of a model window's id, while it is open.
@@ -230,6 +234,19 @@ private:
     void fillDownloads();
     void showDownloads();
 
+    // BrowserWindowLook.cpp: the paintbrush (#637) and its panel, the
+    // toolbar's media button and the sidebar's cards (#646).
+    void installLookActions();
+    GtkWidget* buildTweaksButton();
+    GtkWidget* buildTweaksPanel();
+    void refreshTweaksPanel();
+    GtkWidget* buildMediaButton();
+    GtkWidget* fTweaks = nullptr; // GtkMenuButton
+    uint64_t fTweaksTab = 0;
+    GtkWidget* fMediaButton = nullptr; // GtkMenuButton
+    GtkWidget* fMediaCards = nullptr; // GtkBox at the sidebar's foot
+    // The extension's theme, which website colours (#643) are put into.
+    desktop::ExtensionTheme fExtensionTheme;
     GtkCssProvider* fThemeProvider = nullptr;
     GtkWidget* fWindow = nullptr; // AdwApplicationWindow
     summit::desktop::Window* fModel = nullptr;

@@ -2034,6 +2034,7 @@ std::string Browser::open(WPEDisplay* display)
     vpnSettingsChanged();
     fAutoFill = std::make_unique<AutoFill>(*this);
     fSinceLastVisit = std::make_unique<SinceLastVisit>(*this);
+    fLook = std::make_unique<Look>(*this);
     if (fProfileWritable && !fAutomation && load.error.empty()) {
         std::error_code error;
         auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
@@ -3757,6 +3758,9 @@ void Browser::applySettings()
         fProtections->apply();
     if (fExtensions)
         fExtensions->reapplyProxy();
+    // Website colours and Page Tweaks (#643, #637).
+    if (fLook)
+        fLook->settingsChanged();
     // Pages share fSettings (or fScriptsOffSettings), so they have the rest
     // already; the autoplay, GPC and HTTPS policies (a navigation's website
     // policies) and hardened mode apply from each page's next load.
@@ -4031,8 +4035,8 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
     if (!tab.fPrivate) {
         auto zoom = fProfile.siteZoom.find(summit::ZoomKey(tab.fUrl));
         tab.fZoom = zoom != fProfile.siteZoom.end() ? zoom->second : 1;
-        webkit_web_view_set_zoom_level(view, tab.fZoom);
     }
+    applyZoom(tab);
     if (related)
         return;
     if (tab.fState) {
@@ -4455,6 +4459,8 @@ void Browser::changed(Tab& tab, unsigned changes)
     // A capture draws a covered window again (#619).
     if ((changes & CaptureChanged) && tab.window().fCovered)
         updateCoverage(tab.window());
+    if (fLook)
+        fLook->tabChanged(tab, changes);
     if (auto* delegate = tab.window().delegate())
         delegate->tabChanged(tab, changes);
 }
@@ -4580,12 +4586,21 @@ void Browser::goToHistoryOffset(Tab& tab, int offset)
         webkit_web_view_go_to_back_forward_list_item(tab.fView, item);
 }
 
+void Browser::applyZoom(Tab& tab)
+{
+    if (!tab.fView)
+        return;
+    const char* uri = webkit_web_view_get_uri(tab.fView);
+    const double level = std::clamp(tab.fZoom * (fLook ? fLook->textFactor(uri ? uri : tab.fUrl) : 1.0), summit::kMinimumZoom, summit::kMaximumZoom);
+    if (std::fabs(webkit_web_view_get_zoom_level(tab.fView) - level) > 0.0001)
+        webkit_web_view_set_zoom_level(tab.fView, level);
+}
+
 void Browser::setZoom(Tab& tab, double zoom)
 {
     zoom = std::clamp(zoom, summit::kMinimumZoom, summit::kMaximumZoom);
     tab.fZoom = zoom;
-    if (tab.fView)
-        webkit_web_view_set_zoom_level(tab.fView, zoom);
+    applyZoom(tab);
     if (!tab.unrecorded()) {
         std::string key = summit::ZoomKey(tab.fUrl);
         if (!key.empty()) {
@@ -6353,6 +6368,7 @@ void Browser::configurePage(Tab& tab)
     fPasskeys->pageCreated(tab);
     fAutoFill->pageCreated(view);
     fSinceLastVisit->pageCreated(tab);
+    fLook->pageCreated(tab);
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
     fPictureInPicture->pageCreated(view);
@@ -6421,10 +6437,11 @@ void Browser::configurePage(Tab& tab)
                 double level = zoom != browser.fProfile.siteZoom.end() ? zoom->second : 1;
                 if (level != tab->fZoom) {
                     tab->fZoom = level;
-                    webkit_web_view_set_zoom_level(view, level);
                     changes |= ZoomChanged;
                 }
             }
+            // With the new page's Page Tweaks text size (#637).
+            browser.applyZoom(*tab);
             break;
         }
         case WEBKIT_LOAD_FINISHED: {
@@ -6587,11 +6604,13 @@ void Browser::configurePage(Tab& tab)
         tab->window().select(*tab);
     }));
     connect("enter-fullscreen", G_CALLBACK(+[](WebKitWebView*, Tab* tab) -> gboolean {
+        Browser::shared().look().fullscreenChanged(*tab, true);
         if (auto* delegate = tab->window().delegate())
             delegate->fullscreenChanged(*tab, true);
         return FALSE;
     }));
     connect("leave-fullscreen", G_CALLBACK(+[](WebKitWebView*, Tab* tab) -> gboolean {
+        Browser::shared().look().fullscreenChanged(*tab, false);
         if (auto* delegate = tab->window().delegate())
             delegate->fullscreenChanged(*tab, false);
         return FALSE;
