@@ -154,8 +154,14 @@ private:
     BButton* fProtocolRemove;
     std::vector<std::pair<std::string, std::string>> fProtocolEntries;
     void AddSection(const char* id, BView* content);
+    // Sizes the window to show the section without scrolling, as far as the
+    // screen allows.
+    void FitSection(int32 index);
     BPopUpMenu* fSections;
     BCardLayout* fPages;
+    // Each section's settings, by index, and the window around them.
+    std::vector<BView*> fSectionContents;
+    BSize fSectionChrome;
     BColumnListView* fSites;
     // Preferences › History and Data › Site data: sites and their sizes.
     BColumnListView* fSiteData;

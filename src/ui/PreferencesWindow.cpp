@@ -48,12 +48,15 @@
 #include <MenuItem.h>
 #include <PopUpMenu.h>
 #include <RadioButton.h>
+#include <Screen.h>
+#include <ScrollView.h>
 #include <StringView.h>
 #include <TextControl.h>
 #include <TextView.h>
 #include <Clipboard.h>
 #include <MessageRunner.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cctype>
@@ -801,6 +804,14 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .AddGlue()
         .End()
         .Add(pages);
+    // What the window adds around a section: the section menu, the insets
+    // and the scroll bars.
+    Layout(true);
+    if (auto* scroll = dynamic_cast<BScrollView*>(fPages->VisibleItem()->View())) {
+        const BRect visible = scroll->Target()->Bounds();
+        fSectionChrome = BSize(Bounds().Width() - visible.Width(), Bounds().Height() - visible.Height());
+    }
+    FitSection(0);
     ShowTrustedCertificates(state.trustedCertificates);
     ShowHomeHint();
     MeasureCache();
@@ -845,6 +856,47 @@ void PreferencesWindow::AddSection(const char* id, BView* content)
     show->AddString("tab", id);
     fSections->AddItem(new BMenuItem(content->Name(), show));
     fPages->AddView(MakeScrollingPanel(content));
+    fSectionContents.push_back(content);
+}
+
+void PreferencesWindow::FitSection(int32 index)
+{
+    if (index < 0 || static_cast<size_t>(index) >= fSectionContents.size()) return;
+    BView* content = fSectionContents[index];
+    // The window keeps a width the person gave it; the height follows the
+    // section, so a short one does not leave a large empty window.
+    const BRect frame = Frame();
+    const BSize minimum = content->MinSize(), preferred = content->PreferredSize();
+    float width = std::max({frame.Width() - fSectionChrome.width, minimum.width, preferred.width});
+    float height = std::max(minimum.height, preferred.height);
+    if (content->HasHeightForWidth()) {
+        float minHeight = 0, preferredHeight = 0;
+        content->GetHeightForWidth(width, &minHeight, nullptr, &preferredHeight);
+        height = std::max(minHeight, preferredHeight);
+    }
+    // Within the screen, frame and tab included; the section scrolls there.
+    const BRect screen = BScreen(this).Frame();
+    const BRect decorated = DecoratorFrame();
+    const float left = frame.left - decorated.left, top = frame.top - decorated.top;
+    const float right = decorated.right - frame.right, bottom = decorated.bottom - frame.bottom;
+    const float margin = std::round(be_plain_font->Size());
+    const float maxWidth = screen.Width() - left - right - 2 * margin;
+    const float maxHeight = screen.Height() - top - bottom - 2 * margin;
+    float minWidth = 0, minHeight = 0, maxLimitWidth = 0, maxLimitHeight = 0;
+    GetSizeLimits(&minWidth, &maxLimitWidth, &minHeight, &maxLimitHeight);
+    width = std::clamp(std::ceil(width + fSectionChrome.width), minWidth, std::max(minWidth, maxWidth));
+    // Not shorter than about twenty lines, so that switching between short
+    // and long sections does not make the window jump much.
+    const float shortest = std::min(maxHeight, std::ceil(20 * (be_plain_font->Size() * 1.6f)));
+    height = std::clamp(std::ceil(height + fSectionChrome.height), std::max(minHeight, shortest),
+        std::max(minHeight, maxHeight));
+    if (width == frame.Width() && height == frame.Height()) return;
+    // Grow about the middle and down, then keep the window on the screen.
+    BPoint where(std::round(frame.left - (width - frame.Width()) / 2), frame.top);
+    where.x = std::clamp(where.x, screen.left + left, std::max(screen.left + left, screen.right - right - width));
+    where.y = std::clamp(where.y, screen.top + top, std::max(screen.top + top, screen.bottom - bottom - height));
+    ResizeTo(width, height);
+    MoveTo(where);
 }
 
 void PreferencesWindow::SendMcpPort()
@@ -1602,6 +1654,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 }
                 fSections->ItemAt(index)->SetMarked(true);
                 fPages->SetVisibleItem(index);
+                FitSection(index);
 #if SUMMIT_MODERN_WEBKIT
                 // All sections attach before Preferences is shown. An early
                 // keyring prompt can end up behind the new window and block
