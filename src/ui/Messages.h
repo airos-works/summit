@@ -259,6 +259,10 @@ constexpr uint32 kBrowserState = 'stat';
 // kRequestWindowClose ("quitting": bool) and the window reports
 // kWindowReadyToClose or kWindowCloseCancelled.
 constexpr uint32 kNewWindow = 'nwin';
+// Deskbar's "New window" for an application with the B_SUPPORTS_NEW_WINDOW
+// app flag (Summit.rdef): air/OS's B_NEW_WINDOW_REQUESTED (AppDefs.h),
+// spelled out so Summit still builds against an SDK without it.
+constexpr uint32 kSystemNewWindow = 'ANWN';
 // A private window (kNewWindow with "private" true). Its pages use a separate,
 // in-memory website data store and leave no history.
 constexpr uint32 kNewPrivateWindow = 'npwn';

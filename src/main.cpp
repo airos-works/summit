@@ -1211,6 +1211,26 @@ public:
             if (record != fWindows.end()) std::rotate(fWindows.begin(), record, record + 1);
             return;
         }
+        // Deskbar's "New window" (Summit.rdef's B_SUPPORTS_NEW_WINDOW flag).
+        if (message->what == summit::kSystemNewWindow) {
+            // As a start during the quit: Summit comes back once it is gone.
+            if (fQuitting) {
+                fRelaunch = true;
+                return;
+            }
+#if SUMMIT_MODERN_WEBKIT
+            // Running on without windows (#148): as a start with --new-window.
+            if (fBackground) {
+                fNewWindowRequested = true;
+                LeaveBackground();
+                return;
+            }
+#endif
+            summit::BrowserWindowOptions options;
+            if (!fWindows.empty()) options.frame = CascadedFrame();
+            OpenWindow(options);
+            return;
+        }
         if (message->what == summit::kNewWindow) {
             summit::BrowserWindowOptions options;
             const char* url = nullptr;

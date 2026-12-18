@@ -3,7 +3,10 @@ resource app_signature "application/x-vnd.Kunanyi-Summit";
 // executable runs several times. One Summit per profile folder is kept by
 // the folder's lock, which hands a second start to the first (main.cpp).
 resource(1, "Mobile Kit") #'MOBV' $"01";
-resource app_flags B_MULTIPLE_LAUNCH;
+// 0x10: B_SUPPORTS_NEW_WINDOW (air/OS Roster.h; a number, for older rc):
+// Deskbar's menu for Summit offers "New window", even with no windows open
+// (main.cpp, kSystemNewWindow).
+resource app_flags B_MULTIPLE_LAUNCH | 0x10;
 resource app_version {
     major = 0,
     middle = 1,
