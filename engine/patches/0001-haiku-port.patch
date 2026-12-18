@@ -7656,6 +7656,137 @@ index dd7e7a0b813f5c3d26f5b12d8a938a1ab1aaadc4..518fae3419cff271a8f74de860fce613
  }
  
  std::optional<MemoryPressureHandler::ReliefLogger::MemoryUsage> MemoryPressureHandler::ReliefLogger::platformMemoryUsage()
+diff --git a/Source/WTF/wtf/win/FileSystemWin.cpp b/Source/WTF/wtf/win/FileSystemWin.cpp
+index c7cd4f2d886e5b024da60253b6e33806ade4a19e..295c5e44b063fa165953d2cdae643e53e510bafa 100644
+--- a/Source/WTF/wtf/win/FileSystemWin.cpp
++++ b/Source/WTF/wtf/win/FileSystemWin.cpp
+@@ -41,6 +41,7 @@
+ #include <wtf/MappedFileData.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/text/CString.h>
++#include <wtf/text/MakeString.h>
+ #include <wtf/text/StringBuilder.h>
+ #include <wtf/text/win/WCharStringExtras.h>
+ #include <wtf/win/PathWalker.h>
+@@ -157,19 +158,49 @@ static String generateTemporaryPath(NOESCAPE const Function<bool(const String&)>
+     return proposedPath;
+ }
+ 
+-std::pair<String, FileHandle> openTemporaryFile(StringView, StringView suffix, const String&)
++#if USE(SUMMIT)
++// In the directory asked for, as on POSIX: the prefix, eight random
++// characters and ".tmp". The content rule list store compiles into its own
++// folder this way, so a compile cut short by a quit leaves its file there for
++// Summit to remove, not in %TEMP% (summit#599).
++static String generateTemporaryPathIn(const String& directory, StringView prefix, NOESCAPE const Function<bool(const String&)>& action)
++{
++    String proposedPath;
++    for (unsigned attempt = 0; attempt < 100; ++attempt) {
++        uint8_t random[8];
++        cryptographicallyRandomValues(std::span { random });
++        const char validChars[] = "0123456789abcdefghijklmnopqrstuvwxyz";
++        char part[std::size(random) + 1] { };
++        for (size_t i = 0; i < std::size(random); ++i)
++            part[i] = validChars[random[i] % (sizeof(validChars) - 1)];
++        proposedPath = pathByAppendingComponent(directory, makeString(prefix, String::fromLatin1(part), ".tmp"_s));
++        if (proposedPath.isEmpty() || action(proposedPath))
++            return proposedPath;
++    }
++    return String();
++}
++#endif
++
++std::pair<String, FileHandle> openTemporaryFile(StringView prefix, StringView suffix, const String& temporaryDirectory)
+ {
+     // FIXME: Suffix is not supported, but OK for now since the code using it is macOS-port-only.
+     ASSERT_UNUSED(suffix, suffix.isEmpty());
+ 
+     FileHandle handle;
+ 
+-    String proposedPath = generateTemporaryPath([&handle](const String& proposedPath) {
++    Function<bool(const String&)> create = [&handle](const String& proposedPath) {
+         // use CREATE_NEW to avoid overwriting an existing file with the same name
+         handle = FileHandle::adopt(::CreateFileW(proposedPath.wideCharacters().span().data(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+ 
+         return handle || GetLastError() == ERROR_ALREADY_EXISTS;
+-    });
++    };
++#if USE(SUMMIT)
++    String proposedPath = temporaryDirectory.isEmpty() ? generateTemporaryPath(create) : generateTemporaryPathIn(temporaryDirectory, prefix, create);
++#else
++    UNUSED_PARAM(prefix);
++    UNUSED_PARAM(temporaryDirectory);
++    String proposedPath = generateTemporaryPath(create);
++#endif
+ 
+     if (!handle)
+         return { String(), FileHandle() };
+diff --git a/Source/WTF/wtf/win/ThreadingWin.cpp b/Source/WTF/wtf/win/ThreadingWin.cpp
+index 42a08f454800d74ae105fa80b756742858002199..50f93b2e5b8a18ce00b3af0eac14ce25ff9f83ea 100644
+--- a/Source/WTF/wtf/win/ThreadingWin.cpp
++++ b/Source/WTF/wtf/win/ThreadingWin.cpp
+@@ -90,6 +90,8 @@
+ #include <bmalloc/BPlatform.h>
+ #include <errno.h>
+ #include <process.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <windows.h>
+ #include <wtf/HashMap.h>
+ #include <wtf/Lock.h>
+@@ -171,7 +173,37 @@ static unsigned __stdcall wtfThreadEntryPoint(void* data)
+     return 0;
+ }
+ 
+-bool Thread::establishHandle(NewThreadContext& data, StackAllocationSpecification stackSpec, QOS, SchedulingPolicy)
++#if USE(SUMMIT)
++// Windows has no QOS classes: the priorities Chromium gives display-critical
++// and realtime audio threads stand in for them (summit#600). Playback's
++// decoder, compositor, scrolling and IPC threads (UserInteractive) then keep
++// up with busy programs of normal priority. Lower classes stay at normal
++// priority: one holding a lock must not wait behind busy programs.
++// SUMMIT_THREAD_QOS=0 leaves every thread at normal priority.
++static int threadPriorityFor(Thread::QOS qos, Thread::SchedulingPolicy schedulingPolicy)
++{
++    static const bool enabled = [] {
++        const char* value = getenv("SUMMIT_THREAD_QOS");
++        return !value || strcmp(value, "0");
++    }();
++    if (!enabled)
++        return THREAD_PRIORITY_NORMAL;
++    if (schedulingPolicy == Thread::SchedulingPolicy::Realtime)
++        return THREAD_PRIORITY_HIGHEST;
++    switch (qos) {
++    case Thread::QOS::UserInteractive:
++        return THREAD_PRIORITY_ABOVE_NORMAL;
++    case Thread::QOS::UserInitiated:
++    case Thread::QOS::Default:
++    case Thread::QOS::Utility:
++    case Thread::QOS::Background:
++        break;
++    }
++    return THREAD_PRIORITY_NORMAL;
++}
++#endif
++
++bool Thread::establishHandle(NewThreadContext& data, StackAllocationSpecification stackSpec, QOS qos, SchedulingPolicy schedulingPolicy)
+ {
+     RELEASE_ASSERT(stackSpec.kind() != StackAllocationSpecification::Kind::SizeAndLocation && "Custom stacks not supported on windows");
+     unsigned threadIdentifier = 0;
+@@ -184,6 +216,13 @@ bool Thread::establishHandle(NewThreadContext& data, StackAllocationSpecificatio
+         LOG_ERROR("Failed to create thread at entry point %p with data %p: %d", wtfThreadEntryPoint, &data, errno);
+         return false;
+     }
++#if USE(SUMMIT)
++    if (int priority = threadPriorityFor(qos, schedulingPolicy); priority != THREAD_PRIORITY_NORMAL)
++        SetThreadPriority(threadHandle, priority);
++#else
++    UNUSED_PARAM(qos);
++    UNUSED_PARAM(schedulingPolicy);
++#endif
+     establishPlatformSpecificHandle(threadHandle, threadIdentifier);
+     return true;
+ }
 diff --git a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
 index af458103109f135b58daec5e9a8299f8844a3651..fc0997d114d46ba8904dfc760418bd0f3b992574 100644
 --- a/Source/WebCore/CMakeLists.txt
@@ -118477,7 +118608,7 @@ index 1373e6e9b7b3e517f8570d11022f02a40ce42c27..97f95743448a1c0b9baa0c092916ac81
  }
  
 diff --git a/Source/WebCore/platform/network/curl/CookieJarDB.cpp b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
-index b33372272d9364f8671ebef1dddb15f7ced9bc11..cf4b33dddc55f70e4165fb6461c7659e26b23043 100644
+index b33372272d9364f8671ebef1dddb15f7ced9bc11..9171c0288235aae1b484bced1adb874eb1c7c021 100644
 --- a/Source/WebCore/platform/network/curl/CookieJarDB.cpp
 +++ b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
 @@ -33,10 +33,12 @@
@@ -118899,8 +119030,21 @@ index b33372272d9364f8671ebef1dddb15f7ced9bc11..cf4b33dddc55f70e4165fb6461c7659e
  
      return statement.step() == SQLITE_ROW;
  }
-@@ -548,7 +721,7 @@ bool CookieJarDB::canAcceptCookie(const Cookie& cookie, const URL& firstParty, c
+@@ -544,11 +717,20 @@ static bool checkSecureCookie(const Cookie& cookie)
+ 
+ bool CookieJarDB::canAcceptCookie(const Cookie& cookie, const URL& firstParty, const URL& url, CookieJarDB::Source source)
+ {
++#if USE(SUMMIT)
++    // A domain cookie (leading dot) for a public suffix never applies. A
++    // host-only cookie may: its host can itself be a public suffix, as
++    // github.io, httpbin.org and postman-echo.com are (RFC 6265bis 5.7, #667).
++    if (cookie.domain.startsWith('.') ? PublicSuffixStore::singleton().isPublicSuffix(StringView(cookie.domain).substring(1))
++        : cookie.domain != url.host().convertToASCIILowercase() && PublicSuffixStore::singleton().isPublicSuffix(cookie.domain))
++        return false;
++#else
+     if (PublicSuffixStore::singleton().isPublicSuffix(cookie.domain))
          return false;
++#endif
  
      bool fromJavaScript = source == CookieJarDB::Source::Script;
 -    if (fromJavaScript && (cookie.httpOnly || hasHttpOnlyCookie(cookie.name, cookie.domain, cookie.path)))
@@ -118908,7 +119052,7 @@ index b33372272d9364f8671ebef1dddb15f7ced9bc11..cf4b33dddc55f70e4165fb6461c7659e
          return false;
  
      if (!CookieUtil::domainMatch(cookie.domain, url.host().convertToASCIILowercase()))
-@@ -560,29 +733,226 @@ bool CookieJarDB::canAcceptCookie(const Cookie& cookie, const URL& firstParty, c
+@@ -560,29 +742,226 @@ bool CookieJarDB::canAcceptCookie(const Cookie& cookie, const URL& firstParty, c
      return true;
  }
  
@@ -119152,7 +119296,7 @@ index b33372272d9364f8671ebef1dddb15f7ced9bc11..cf4b33dddc55f70e4165fb6461c7659e
  }
  
  bool CookieJarDB::setCookie(const URL& firstParty, const URL& url, const String& body, CookieJarDB::Source source, std::optional<Seconds> cappedLifetime)
-@@ -593,13 +963,28 @@ bool CookieJarDB::setCookie(const URL& firstParty, const URL& url, const String&
+@@ -593,15 +972,41 @@ bool CookieJarDB::setCookie(const URL& firstParty, const URL& url, const String&
      if (url.isEmpty() || body.isEmpty())
          return false;
  
@@ -119181,8 +119325,21 @@ index b33372272d9364f8671ebef1dddb15f7ced9bc11..cf4b33dddc55f70e4165fb6461c7659e
 +
      if (cookie->domain.isEmpty())
          cookie->domain = url.host().convertToASCIILowercase();
++#if USE(SUMMIT)
++    else if (auto named = StringView(cookie->domain).substring(cookie->domain.startsWith('.') ? 1 : 0);
++        PublicSuffixStore::singleton().isPublicSuffix(named)) {
++        // Domain= a public suffix (RFC 6265bis 5.7, step 9; #667): from that
++        // very host the cookie is host-only, from any other host it is ignored.
++        auto host = url.host().convertToASCIILowercase();
++        if (named != host)
++            return false;
++        cookie->domain = WTF::move(host);
++    }
++#endif
  
-@@ -633,6 +1018,16 @@ HashSet<String> CookieJarDB::allDomains()
+     if (cookie->path.isEmpty())
+         cookie->path = CookieUtil::defaultPathForURL(url);
+@@ -633,6 +1038,16 @@ HashSet<String> CookieJarDB::allDomains()
      return domains;
  }
  
@@ -119199,7 +119356,7 @@ index b33372272d9364f8671ebef1dddb15f7ced9bc11..cf4b33dddc55f70e4165fb6461c7659e
  bool CookieJarDB::deleteCookie(const String& url, const String& name)
  {
      if (!isEnabled() || !m_database.isOpen())
-@@ -654,12 +1049,55 @@ bool CookieJarDB::deleteCookie(const String& url, const String& name)
+@@ -654,12 +1069,55 @@ bool CookieJarDB::deleteCookie(const String& url, const String& name)
  
  bool CookieJarDB::deleteCookieInternal(const String& name, const String& domain, const String& path)
  {
@@ -119261,7 +119418,7 @@ index b33372272d9364f8671ebef1dddb15f7ced9bc11..cf4b33dddc55f70e4165fb6461c7659e
  }
  
  bool CookieJarDB::deleteCookies(const String&)
-@@ -671,20 +1109,40 @@ bool CookieJarDB::deleteCookies(const String&)
+@@ -671,20 +1129,40 @@ bool CookieJarDB::deleteCookies(const String&)
  
  bool CookieJarDB::deleteCookiesForHostname(const String& hostname, IncludeHttpOnlyCookies includeHttpOnlyCookies)
  {
