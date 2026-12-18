@@ -134266,6 +134266,62 @@ index 368841a7cf92af747d499d7786260dbac6c48ce2..384a2d51f397a727f83ce196864cec01
 +    iface->read_nonblocking = webkitFormDataInputStreamReadNonblocking;
 +#endif
  }
+diff --git a/Source/WebCore/platform/sql/SQLiteDatabase.cpp b/Source/WebCore/platform/sql/SQLiteDatabase.cpp
+index fef210b620d5d0bbd2628e840426534ca66129d7..86694ee8606479a2d7e68484029008d68f1258f9 100644
+--- a/Source/WebCore/platform/sql/SQLiteDatabase.cpp
++++ b/Source/WebCore/platform/sql/SQLiteDatabase.cpp
+@@ -37,6 +37,7 @@
+ #include <bmalloc/BPlatform.h>
+ #include <mutex>
+ #include <sqlite3.h>
++#include <cstdlib>
+ #include <thread>
+ #include <wtf/FileSystem.h>
+ #include <wtf/Lock.h>
+@@ -116,6 +117,43 @@ void SQLiteDatabase::useFastMalloc()
+ 
+     returnCode = sqlite3_config(SQLITE_CONFIG_MALLOC, &fastMallocMethods);
+     RELEASE_LOG_ERROR_IF(returnCode != SQLITE_OK, SQLDatabase, "Unable to replace SQLite malloc: %d", returnCode);
++#elif PLATFORM(HAIKU) && USE(SUMMIT)
++    // Summit #620: SQLite allocates from the engine's allocator, which gives
++    // free memory back (libroot's kept what the network process's databases
++    // had freed). With no malloc_size here, each block starts with its size,
++    // as in SQLite's own allocator. SUMMIT_NETWORK_SYSTEM_MALLOC=1 keeps
++    // SQLite's default.
++    const char* systemMalloc = getenv("SUMMIT_NETWORK_SYSTEM_MALLOC");
++    if (systemMalloc && systemMalloc[0] == '1')
++        return;
++    static sqlite3_mem_methods fastMallocMethods = {
++        [](int size) -> void* {
++            void* block = nullptr;
++            if (size <= 0 || !WTF::tryFastMalloc(static_cast<size_t>(size) + sizeof(sqlite3_int64)).getValue(block))
++                return nullptr;
++            *static_cast<sqlite3_int64*>(block) = size;
++            return static_cast<sqlite3_int64*>(block) + 1;
++        },
++        [](void* pointer) {
++            if (pointer)
++                fastFree(static_cast<sqlite3_int64*>(pointer) - 1);
++        },
++        [](void* pointer, int size) -> void* {
++            void* block = nullptr;
++            if (size <= 0 || !WTF::tryFastRealloc(pointer ? static_cast<sqlite3_int64*>(pointer) - 1 : nullptr, static_cast<size_t>(size) + sizeof(sqlite3_int64)).getValue(block))
++                return nullptr;
++            *static_cast<sqlite3_int64*>(block) = size;
++            return static_cast<sqlite3_int64*>(block) + 1;
++        },
++        [](void* pointer) { return pointer ? static_cast<int>(static_cast<sqlite3_int64*>(pointer)[-1]) : 0; },
++        [](int size) { return (size + 7) & ~7; },
++        [](void*) { return SQLITE_OK; },
++        [](void*) { },
++        nullptr
++    };
++    int returnCode = sqlite3_config(SQLITE_CONFIG_MALLOC, &fastMallocMethods);
++    if (returnCode != SQLITE_OK)
++        WTFLogAlways("Summit: SQLite keeps its allocator (%d)", returnCode);
+ #endif
+ }
+ 
 diff --git a/Source/WebCore/platform/text/LocaleICU.cpp b/Source/WebCore/platform/text/LocaleICU.cpp
 index 8787b261b8d62567b2ec09af5ec94dd212e19acf..a649202a6c54f43d8cc90df5ba1ec4e079609b45 100644
 --- a/Source/WebCore/platform/text/LocaleICU.cpp
@@ -152478,10 +152534,10 @@ index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..b24f8c4a6c65adc09f5ff8cfd218bcee
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
-index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..9dc74cb9e782d21209090956732b38c9e3f25b71 100644
+index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..72daf57ec2ef73769bbcee3d99e141c26eec0f9e 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
-@@ -29,11 +29,125 @@
+@@ -29,11 +29,169 @@
  #include "AuxiliaryProcessMain.h"
  #include "NetworkProcess.h"
  #include "NetworkSession.h"
@@ -152497,6 +152553,12 @@ index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..9dc74cb9e782d21209090956732b38c9
 +#include <openssl/crypto.h>
 +#include <wtf/FastMalloc.h>
 +#include <wtf/WTFProcess.h>
++#endif
++
++#if PLATFORM(HAIKU) && USE(MIMALLOC)
++// bmalloc.cpp (libJavaScriptCore), as in WebProcessDiagnosticsHaiku.cpp.
++extern "C" size_t summitMimallocUsageHaiku(size_t* values, size_t count);
++extern "C" size_t summitMimallocOccupancyHaiku(size_t* values, size_t count);
 +#endif
  
  namespace WebKit {
@@ -152593,6 +152655,44 @@ index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..9dc74cb9e782d21209090956732b38c9
 +            report->setInteger("activeTransfers"_s, active);
 +            report->setInteger("queuedTasks"_s, queued);
 +            report->setArray("workers"_s, WTF::move(workers));
++#if USE(MIMALLOC)
++            // The engine's allocator (#620): what is in use against what its
++            // pages hold, in all and by block size.
++            size_t values[14] { };
++            if (summitMimallocUsageHaiku(values, 14) == 14) {
++                auto mimalloc = JSON::Object::create();
++                mimalloc->setDouble("inUseMiB"_s, values[1] / 1048576.0);
++                mimalloc->setDouble("pagesMiB"_s, values[2] / 1048576.0);
++                mimalloc->setInteger("pages"_s, static_cast<int>(values[3]));
++                mimalloc->setInteger("abandonedPages"_s, static_cast<int>(values[4]));
++                mimalloc->setDouble("abandonedInUseMiB"_s, values[5] / 1048576.0);
++                static constexpr ASCIILiteral bucketNames[] = { "upTo1KiB"_s, "upTo16KiB"_s, "upTo512KiB"_s, "larger"_s };
++                for (unsigned bucket = 0; bucket < 4; ++bucket) {
++                    auto sizes = JSON::Object::create();
++                    sizes->setDouble("inUseMiB"_s, values[6 + bucket * 2] / 1048576.0);
++                    sizes->setDouble("pagesMiB"_s, values[7 + bucket * 2] / 1048576.0);
++                    mimalloc->setObject(bucketNames[bucket], WTF::move(sizes));
++                }
++                size_t occupancy[32] { };
++                if (summitMimallocOccupancyHaiku(occupancy, 32) == 32) {
++                    static constexpr ASCIILiteral fullnessNames[] = { "under10Percent"_s, "under25Percent"_s, "under50Percent"_s, "atLeast50Percent"_s };
++                    auto byFullness = JSON::Object::create();
++                    for (unsigned bucket = 0; bucket < 4; ++bucket) {
++                        auto pages = JSON::Object::create();
++                        pages->setInteger("pages"_s, static_cast<int>(occupancy[bucket * 3]));
++                        pages->setDouble("pagesMiB"_s, occupancy[bucket * 3 + 1] / 1048576.0);
++                        pages->setDouble("inUseMiB"_s, occupancy[bucket * 3 + 2] / 1048576.0);
++                        byFullness->setObject(fullnessNames[bucket], WTF::move(pages));
++                    }
++                    mimalloc->setObject("byFullness"_s, WTF::move(byFullness));
++                    auto unused = JSON::Array::create();
++                    for (unsigned sizeClass = 0; sizeClass < 20; ++sizeClass)
++                        unused->pushDouble(occupancy[12 + sizeClass] / 1048576.0);
++                    mimalloc->setArray("unusedMiBBySize16BytesUp"_s, WTF::move(unused));
++                }
++                report->setObject("mimalloc"_s, WTF::move(mimalloc));
++            }
++#endif
 +            return report;
 +        });
 +        ProcessDiagnosticsHaiku::start("network");
@@ -152607,7 +152707,7 @@ index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..9dc74cb9e782d21209090956732b38c9
      void platformFinalize() override
      {
          Vector<PAL::SessionID> sessionIDs;
-@@ -47,7 +161,14 @@ public:
+@@ -47,7 +205,14 @@ public:
  
  int NetworkProcessMain(int argc, char** argv)
  {
@@ -338779,10 +338879,47 @@ index 036636ceec155bc89a6fbba9f3f22169faa01186..7e1c0c03d6e3733cf422fec239136d5a
      SYSCALL(madvise(p, vmSize, MADV_NORMAL));
  #if BOS(LINUX)
 diff --git a/Source/bmalloc/bmalloc/bmalloc.cpp b/Source/bmalloc/bmalloc/bmalloc.cpp
-index 2d10f69910d2ee36fa8f41a27bbb8b640d7dbbea..4b0e071d9c84c4120d6650b895979dcb007ffcd1 100644
+index 2d10f69910d2ee36fa8f41a27bbb8b640d7dbbea..52befe193c8291794c09859c2a79969cc9946213 100644
 --- a/Source/bmalloc/bmalloc/bmalloc.cpp
 +++ b/Source/bmalloc/bmalloc/bmalloc.cpp
-@@ -264,3 +264,58 @@ void forceEnablePGM(uint16_t guardMallocRate)
+@@ -25,6 +25,8 @@
+ 
+ #include "bmalloc.h"
+ 
++#include <cstdlib>
++
+ #include "Environment.h"
+ #include "ProcessCheck.h"
+ #include "SystemHeap.h"
+@@ -172,6 +174,10 @@ void freeLargeVirtual(void* object, size_t size, HeapKind kind)
+ #endif
+ }
+ 
++#if BUSE(MIMALLOC) && defined(__HAIKU__)
++extern "C" size_t _mi_summit_discard_free_blocks(void);
++#endif
++
+ void scavengeThisThread()
+ {
+ #if BENABLE(LIBPAS)
+@@ -180,6 +186,16 @@ void scavengeThisThread()
+ #endif
+ #if BUSE(MIMALLOC)
+     mi_theap_collect(mi_theap_get_default(), /* force */ true);
++#if defined(__HAIKU__)
++    // Summit (#620): and the memory inside free blocks of pages still in use
++    // (theap.c). SUMMIT_MALLOC_KEEP_FREE_BLOCKS=1 leaves it, for comparisons.
++    static const bool keep = [] {
++        const char* value = getenv("SUMMIT_MALLOC_KEEP_FREE_BLOCKS");
++        return value && value[0] == '1';
++    }();
++    if (!keep)
++        _mi_summit_discard_free_blocks();
++#endif
+ #endif
+ }
+ 
+@@ -264,3 +280,96 @@ void forceEnablePGM(uint16_t guardMallocRate)
  
  } } // namespace bmalloc::api
  
@@ -338825,6 +338962,44 @@ index 2d10f69910d2ee36fa8f41a27bbb8b640d7dbbea..4b0e071d9c84c4120d6650b895979dcb
 +    usage.values[5] += area->used * area->full_block_size;
 +    return true;
 +}
++}
++
++// Summit #620: how full mimalloc's pages are. Fills up to 32 values: for
++// pages under 10 %, 25 %, 50 % and 100 % in use, the pages, the bytes they hold
++// and the bytes in use (0-11), then the bytes held but not in use by block
++// size, as powers of two from 16 bytes (12: up to 16, 13: up to 32, ...,
++// 31: larger than 4 MiB).
++namespace {
++struct MimallocOccupancyHaiku {
++    size_t values[32];
++};
++bool visitMimallocOccupancyHaiku(const mi_heap_t*, const mi_heap_area_t* area, void*, size_t, void* argument)
++{
++    if (!area || !area->committed)
++        return true;
++    auto& occupancy = *static_cast<MimallocOccupancyHaiku*>(argument);
++    const size_t used = area->used * area->full_block_size;
++    const size_t percent = used * 100 / area->committed;
++    const unsigned bucket = percent < 10 ? 0 : percent < 25 ? 1 : percent < 50 ? 2 : 3;
++    occupancy.values[bucket * 3] += 1;
++    occupancy.values[bucket * 3 + 1] += area->committed;
++    occupancy.values[bucket * 3 + 2] += used;
++    unsigned sizeClass = 0;
++    for (size_t size = 16; size < area->block_size && sizeClass < 19; size <<= 1)
++        ++sizeClass;
++    occupancy.values[12 + sizeClass] += area->committed > used ? area->committed - used : 0;
++    return true;
++}
++}
++
++extern "C" __attribute__((visibility("default"))) size_t summitMimallocOccupancyHaiku(size_t* values, size_t count)
++{
++    MimallocOccupancyHaiku occupancy { };
++    mi_heap_visit_blocks(mi_heap_main(), false, visitMimallocOccupancyHaiku, &occupancy);
++    const size_t filled = count < 32 ? count : 32;
++    for (size_t i = 0; i < filled; ++i)
++        values[i] = occupancy.values[i];
++    return filled;
 +}
 +
 +extern "C" __attribute__((visibility("default"))) size_t summitMimallocUsageHaiku(size_t* values, size_t count)
@@ -339254,6 +339429,52 @@ index ba8dfb1f87d7e2a7b90fe9061793f703c6ccd5b3..dcb3e645b8f7c9093ab7e68c3422b9ba
    get_thread_info(find_thread(0), &tid);
    while (get_next_area_info(tid.team, &c, &mem) == B_OK) {
      pinfo->peak_rss += mem.ram_size;
+diff --git a/Source/bmalloc/mimalloc/mimalloc/src/theap.c b/Source/bmalloc/mimalloc/mimalloc/src/theap.c
+index 47961afd3945b88664a5af710b065ee2f584a4ec..03a09c14059e3d657dd5e4c0efa8af87e3d3b46c 100644
+--- a/Source/bmalloc/mimalloc/mimalloc/src/theap.c
++++ b/Source/bmalloc/mimalloc/mimalloc/src/theap.c
+@@ -150,6 +150,41 @@ void mi_collect(bool force) mi_attr_noexcept {
+   mi_theap_collect(_mi_theap_default(), force);
+ }
+ 
++#if defined(__HAIKU__)
++// Summit (#620): a page with one block still in use keeps all of its memory,
++// and pages of blocks from 8 KiB up are 512 KiB or more: in the network
++// process, after its sites had been closed, mimalloc held four times what was
++// in use. Give back the OS pages inside this thread's free blocks of that
++// size; the first one of each block stays, as it holds the free list's link.
++// Discarded pages read as zeros when a block is used again. Called after a
++// forced collect, so the thread's deferred frees are in the free lists.
++static bool mi_theap_page_discard_free_blocks(mi_theap_t* theap, mi_page_queue_t* pq, mi_page_t* page, void* arg1, void* arg2) {
++  MI_UNUSED(theap); MI_UNUSED(pq); MI_UNUSED(arg2);
++  const size_t bsize = mi_page_block_size(page);
++  if (bsize < 2*_mi_os_page_size() || page->free == NULL) return true;
++  size_t* discarded = (size_t*)arg1;
++  for (mi_block_t* block = page->free; block != NULL; block = mi_block_next(page, block)) {
++    uint8_t* start = _mi_align_up_ptr((uint8_t*)block + sizeof(mi_block_t), _mi_os_page_size());
++    uint8_t* end = (uint8_t*)_mi_align_down((uintptr_t)block + bsize, _mi_os_page_size());
++    if (end > start && _mi_os_reset(start, (size_t)(end - start))) { *discarded += (size_t)(end - start); }
++  }
++  return true;
++}
++
++#ifdef __cplusplus
++extern "C"
++#endif
++size_t _mi_summit_discard_free_blocks(void) mi_attr_noexcept;
++
++size_t _mi_summit_discard_free_blocks(void) mi_attr_noexcept {
++  mi_theap_t* theap = _mi_theap_default();
++  if (theap==NULL || !mi_theap_is_initialized(theap)) return 0;
++  size_t discarded = 0;
++  mi_theap_visit_pages(theap, &mi_theap_page_discard_free_blocks, &discarded, NULL);
++  return discarded;
++}
++#endif
++
+ void mi_heap_collect(mi_heap_t* heap, bool force) {
+   // cannot really collect a heap, just a theap..
+   mi_theap_collect(mi_heap_theap(heap), force);
 diff --git a/Source/cmake/OptionsCommon.cmake b/Source/cmake/OptionsCommon.cmake
 index 3c50ce91c297eed9f6001c1098e08598156e582e..1b1723eedec01d9c7a72d05042c4f0e35bb1d273 100644
 --- a/Source/cmake/OptionsCommon.cmake
