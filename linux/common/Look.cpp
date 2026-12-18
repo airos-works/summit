@@ -127,10 +127,19 @@ void Release(Given::mapped_type& content)
 Look::Look(Browser& browser)
     : fBrowser(browser)
 {
+    // A world named only in webkit_web_view_evaluate_javascript() is gone
+    // again once that call is done, with everything its scripts left on
+    // window (the card's artwork, read a poll after its image loads). An
+    // unused user script for each world keeps both worlds alive.
+    for (const char* world : { kLookWorld, kTweaksWorld })
+        fWorlds.push_back(webkit_user_script_new_for_world("", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, world, nullptr, nullptr));
 }
 
 Look::~Look()
 {
+    for (auto* world : fWorlds)
+        webkit_user_script_unref(world);
     *fAlive = false;
     for (auto& [id, window] : fWindows) {
         if (window.wait)

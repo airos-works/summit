@@ -147,6 +147,7 @@ private:
     bool fHostsBuilt = false;
     bool fUsedWebsiteColors = false;
     std::shared_ptr<bool> fAlive = std::make_shared<bool>(true);
+    std::vector<WebKitUserScript*> fWorlds;
 };
 
 } // namespace summit::desktop
