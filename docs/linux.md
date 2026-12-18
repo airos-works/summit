@@ -1590,9 +1590,8 @@ test `kit/ui/steps/wd.txt` (`wd.py`).
 
 On Linux, `SUMMIT_SITE_ISOLATION=1` and `--testing` request WebKit's
 unstable `SiteIsolationEnabled` feature when creating the page settings.
-Leave this off for browsing. A subframe can receive a click even though
-the user cannot see it. The default retains process swaps on top-level
-site changes. This switch is separate from those swaps and does not
+Leave this off for browsing (see the thresholds below). The default
+retains process swaps on top-level site changes. This switch is separate from those swaps and does not
 enable remote frames on air/OS or Android.
 
 For a quick comparison, run each configuration in a fresh test container
@@ -1677,6 +1676,84 @@ pixels. The other cases covered simple, full-size, double, nested,
 bordered and transformed frames and navigation. Compare with references
 rendered with isolation off, since some references use cross-site
 iframes too. These are display checks with Summit, outside WebKitTestRunner.
+
+#### Remote frames on WPE (18 December 2026)
+
+Since 18 December the engine composites cross-site frames on WPE, as
+WinCairo does, using the same buffers a page uses:
+
+- **Child process.** A page whose main frame is remote renders its root
+  frame into the page's own surface (`AcceleratedSurface`), sized to the
+  frame (`LayerTreeHost`). It tells the UI process the frame and surface
+  (`DidCreateRemoteFrameSurfaceHaiku`) instead of entering compositing
+  mode in the view. A process that holds several root frames of one page
+  shows none of them. One surface cannot show several frames.
+- **UI process** (`RemoteFrameSurfaceRelayHaiku.cpp`). It takes the
+  child surface's buffer and frame messages and passes them to the
+  parent frame's process. It acknowledges each frame to the child, and
+  passes buffer releases from the parent back to it.
+- **Parent process** (`WebPageRemoteFramesHaiku.cpp`).
+  `GraphicsLayerCoordinated::setContentsToPlatformLayerHost()` gives the
+  iframe's layer a buffer proxy, as video uses. Shared-memory frames are
+  copied and returned at once. DMA-BUF frames are shown as they are and
+  released when the compositor replaces them. Clipping, transforms,
+  scrolling and opacity come from the parent's layer tree.
+- **Input** needs no separate routing: the frame that receives a click
+  is now the one the user sees.
+- **Accessibility (AT-SPI).** The child page's root is not bound to the
+  view. The UI process passes it to the parent process, and the parent's
+  `AXRemoteFrame` (role unknown) gives it as its one child. A screen
+  reader walking down the parent's tree reaches the frame's content in
+  the other process.
+
+With the switch off none of this runs: the child-only paths need a page
+whose main frame is remote.
+
+Measured on 18 December under Xvfb/Weston (software rendering, so
+shared-memory frames): `site-isolation.py` passed with the switch on and
+off on GNOME and KDE. The cross-site frame is painted where the parent
+places it after translation and scrolling, and receives the click. On
+the Tesla P4 machine, the same frame appeared on both desktops with
+headless Weston. The front ends found no DRM device there, so frames were
+shared memory too. The DMA-BUF path is built but has not yet run.
+
+With the switch on, on both GNOME and KDE, the parent page's AT-SPI root
+reaches the iframe's button in the other process. This was checked by
+walking the accessibility bus with `GetChildren`. With the switch off,
+the page has one root, which reaches both buttons. The frame root's
+`Parent` is still unset when the web processes are sandboxed. The parent
+process's `Socket.Embedded` call is refused by the sandbox's D-Bus proxy,
+which lets a web process call only the AT-SPI registry. That call has to
+go through the UI process instead.
+
+Memory is unchanged by this work. With `--memory cross` and the switch on,
+GNOME used 1, 4, 5, 7 and 11 web processes for 0, 1, 2, 4 and 8 frames,
+and 841–853 MiB PSS at eight frames: one process per frame, plus the
+main page's and two spares. The two spares are WebKit's prewarmed
+processes. Upstream keeps two once site isolation has been used. They cost 15–20 MiB PSS each.
+Each frame process costs about 82 MiB PSS (68 MiB anonymous) for a tiny
+document. That is the cost of a loaded web process, and it is what keeps
+eight frames above the 450 MiB target. `MIMALLOC_PURGE_DELAY=0` and
+`MIMALLOC_ARENA_EAGER_COMMIT=0` made no difference.
+
+Thresholds for turning the switch on by default on Linux:
+
+- WPT `html/browsers`: at least the 612 full passes of the default, with
+  no new timeouts or crashes. It was 537 on 16 December. 70 of the 82 new
+  timeouts are under `html/browsers/origin/` (origin-keyed agent clusters
+  and window properties), which composition does not touch. Not rerun.
+- `LayoutTests/http/tests/site-isolation` renderings matching their
+  references: the subset of 16 December has not been rerun.
+- At most about 40 MiB PSS per added frame process: not met (about 82).
+- No idle spares counted per frame: two spares of 15–20 MiB remain.
+- Busy-site tab memory at most 1.5× the default: not measured.
+
+The switch therefore stays off by default.
+
+The GNOME front end does not embed the page's AT-SPI tree in the
+window's: the web view widget is an empty group. A screen reader that
+walks the window's tree reaches no web content, even with the switch
+off. The page's tree is on the accessibility bus under `/org/a11y/webkit/accessible`.
 
 Track the [WebKit frame architecture](https://github.com/WebKit/Documentation/blob/main/docs/Deep%20Dive/SiteIsolation.md),
 [WPE process swaps](https://bugs.webkit.org/show_bug.cgi?id=320671),
