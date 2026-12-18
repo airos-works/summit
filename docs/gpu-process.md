@@ -264,5 +264,101 @@ WebGL, WebGPU when on, capture, and recovery after the GPU process exits.
    (DMA-BUF targets, memfd tiles).
 7. GPU tile painting in the GPU process where it measures faster (NVK).
 
-Status, 18 December 2026: the measurements and this design. No compositing
-code has moved yet.
+Status, 18 December 2026: steps 1 and 2 are in, behind the switch. Steps 3
+to 7 are to do.
+
+## Steps 1 and 2: what is in
+
+**The switch.** `SUMMIT_GPU_PROCESS_COMPOSITING`, read once per web process:
+
+| Value | Frames |
+| --- | --- |
+| unset or `0` | composited in the web process as before |
+| `in-process` | step 1: each frame's layer changes are encoded, decoded and applied in the web process, then composited there |
+| `1` | step 2: composited in the GPU process; `in-process` when the web process gets no GPU process |
+
+`SUMMIT_GPU_PROCESS_COMPOSITING_TRACE=1` prints once a second what the
+encoding and the frames cost.
+
+**The commit.** `CoordinatedPlatformLayer::takeCommitHaiku()` takes what a
+layer changed since its last commit (`CoordinatedLayerCommitHaiku.h`):
+values (geometry, transforms, opacity, filters, masks, clips, children,
+animations with their keyframes, damage, scrolling positions) and handles
+(backing store, tile buffers, the contents buffer).
+`CoordinatedLayerCommitCoderHaiku` encodes the values with WebKit's IPC
+encoder; handles become indexes into a table that travels beside them.
+`CoordinatedPlatformLayer::applyCommitHaiku()` applies a decoded commit to a
+`TextureMapperLayer`, which is all the compositor reads. Filters have no IPC
+coder with coordinated graphics, so the coder writes the kinds the
+compositor draws (color matrix, component transfer, blur, drop shadow) and
+refuses the others.
+
+**The GPU process (step 2).** `RemoteCompositorHaiku` (one per page, on a
+thread of its own, `GPUProcess/graphics/`) keeps the page's layer tree,
+backing stores and contents, and draws each frame with TextureMapper into
+a framebuffer that it reads into an area. The web process
+(`RemoteCompositorProxyHaiku`) talks to it over a stream connection, from
+the compositing thread:
+
+- `CreateTarget` makes the area for each target of the swap chain. The web
+  process clones it and names the clone to the UI process as a shared
+  target, since the UI process takes only areas of the web process's own
+  team (#476).
+- `Composite` (synchronous) carries the frame: the layers removed, the
+  encoded commits, a table of their handles, and one piece of shared memory
+  with the pixels of the tiles painted since the last frame and of contents
+  that changed. The GPU process answers when the frame is in the area, and
+  the web process tells the UI process as before.
+
+When the GPU process exits, the compositor recovers as it does from a lost
+GL context: every layer is repainted and sent in full to a compositor in a
+new GPU process (after three failures in a row, the page gets a new web
+process).
+
+With `=1` the web process paints its tiles on the CPU. Pictures and WebGL
+frames (shared bitmaps from the GPU process) are copied as they are. Video
+frames and accelerated 2D canvases are still drawn and read back in the
+web process, so it still opens the GPU device.
+
+**Not yet (step 2):**
+
+- Damage: the GPU process draws, and the UI process copies, whole frames.
+- Direct present and frame pacing from the GPU process (step 3).
+- Tiles that follow an animation (`CoordinatedAnimatedBackingStoreClient`)
+  are not asked for by the GPU process.
+
+**Measured** in the air/OS VM (llvmpipe, a 1121x538 frame at 100 %), 19
+December 2026:
+
+- Pixels, compared with the switch off (`page_frame`, at load and after
+  scrolling the window by 300 px and an overflow scroller by 200 px), on
+  `composite.html` (3D, opacity, filter, mask, blend, clip-path,
+  reflection, rounded clip, backdrop filter, overflow scroller, SVG, 2D
+  canvas, fixed element) and `composited-filters.html`: `in-process`
+  differs by at most 1 pixel by 1 level; `1` is identical at load and
+  differs in 466 pixels (0.08 %) by 1 level after the scroll.
+- Encoding (step 1, `composite.html`, 20 layer commits a frame, 2.2 KB and
+  40 handles): per frame 98 us to take, 50 us to encode, 60 us to decode,
+  11 us to apply (at most 0.35 ms together); the first frame of a page
+  0.5 to 0.6 ms.
+- The hop (step 2): the round trip of `Composite` less the time the GPU
+  process takes for it is 0.9 ms a frame (0.9 to 1.3 ms on WebGL, 2D canvas
+  and video pages), and the web process spends 0.2 to 0.4 ms encoding a
+  frame and copying its new pixels into shared memory. A whole frame, from
+  flush to sent, has a median of 15.5 ms against 15.0 ms with the switch
+  off (90th percentile 17.2 against 17.3 ms); llvmpipe's drawing is most of
+  both.
+- A WebGL `requestAnimationFrame` loop and a 2D canvas loop draw 60 frames
+  a second and update; an MP4 video plays; a page left idle for 30 s stays
+  up.
+- `kill -9` of the GPU process: the next frame reports the loss, the scene
+  is rebuilt and sent to the new GPU process, and the page keeps drawing
+  (frames update again within 0.25 s). A WebGL context is lost with the
+  GPU process as before (the same with the switch off).
+
+Found on the way: a frame with no layer changes (a composition only to
+draw again) carried no commit encoder, and the GPU process refused it,
+which ended the web process a few seconds after a page went idle. The GPU
+process now draws such frames, and logs which check refused a frame
+(`Summit GPU compositor: refused a frame ...`), since release logging is
+off on air/OS.
