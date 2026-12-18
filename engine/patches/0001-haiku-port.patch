@@ -117534,10 +117534,18 @@ index 4f2fccad9528b7e513175faa2c16ebb1b7f14ecd..afa7af083b71489fdd5fec5c994b4de2
  {
      RELEASE_ASSERT(isMainThread());
 diff --git a/Source/WebCore/platform/network/DNS.h b/Source/WebCore/platform/network/DNS.h
-index 51d1663a32d870aab3d3552fc840d83188f57b85..cdde9232d01e76e5adff9de7cec7f55835969537 100644
+index 51d1663a32d870aab3d3552fc840d83188f57b85..a39ed593bbe54bd61632fce911cf3aeae9f21de2 100644
 --- a/Source/WebCore/platform/network/DNS.h
 +++ b/Source/WebCore/platform/network/DNS.h
-@@ -93,6 +93,16 @@ using DNSAddressesOrError = std::expected<Vector<IPAddress>, DNSError>;
+@@ -29,6 +29,7 @@
+ #include <wtf/Forward.h>
+ #include <wtf/HashTraits.h>
+ #include <wtf/StdLibExtras.h>
++#include <wtf/text/WTFString.h>
+ 
+ #if OS(WINDOWS)
+ #include <winsock2.h>
+@@ -93,6 +94,16 @@ using DNSAddressesOrError = std::expected<Vector<IPAddress>, DNSError>;
  using DNSCompletionHandler = CompletionHandler<void(DNSAddressesOrError&&)>;
  
  WEBCORE_EXPORT void prefetchDNS(const String& hostname);
