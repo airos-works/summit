@@ -25,7 +25,10 @@ the fonts in the profile. All 12 files and their source package are pinned
 in the same manifest as the emoji fonts.
 
 The unmodified fonts and their licenses are embedded in `Summit.rdef`, so both
-native packages and standalone builds carry them. Before initializing WebKit,
+native packages and standalone builds carry them. The air/OS package is the
+exception: it installs them in `data/Summit/Fonts`, where its web processes
+(which run as their own account, #522) can read them, and its executable does
+not carry them again (11 MB less). Elsewhere, before initializing WebKit,
 Summit checks the executable stamp and the file sizes in the profile's
 `Fonts` directory. A changed executable or a missing or resized file triggers
 a full comparison and atomic replacement of mismatched files. It writes a local
