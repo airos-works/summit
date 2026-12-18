@@ -76,7 +76,8 @@ frame transfer cost measured below. Compare the two with
 (command thread). Use `--testing` for this switch on installed copies.
 Hardened pages disable WebGL either way. Even when the GPU process
 executes page-supplied GL commands, TextureMapper and the page compositor
-still use the driver from the web process. See [Linux](linux.md#webgl-in-the-gpu-process-475)
+still use the driver from the web process ([GPU process](gpu-process.md)
+has the plan for moving them out). See [Linux](linux.md#webgl-in-the-gpu-process-475)
 for the GBM path and [Android](android.md) for its hardware-buffer
 and command-thread paths.
 

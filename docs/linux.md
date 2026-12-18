@@ -1751,7 +1751,8 @@ it gets graphics nodes, the restricted system files and the web process
 seccomp rules, with its own network and IPC namespaces. It has no session
 bus, user profile, audio endpoints, camera, framebuffer or CUDA unified
 memory device. Web processes still use the GPU for compositing, painting
-and video. Moving WebGL alone cannot remove their device access.
+and video. Moving WebGL alone cannot remove their device access
+([GPU process](gpu-process.md) has the plan).
 
 On a Tesla P4 with the NVIDIA driver under headless Weston, both GNOME
 and KDE passed eight runs each of the 38 checks in

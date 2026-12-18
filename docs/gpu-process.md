@@ -1,0 +1,268 @@
+# The GPU process (#475, #524)
+
+What runs where on the GPU, what the GPU process does today, and the design
+for taking compositing out of the web process. Measured on 18 December 2026
+unless a line says otherwise. The aim is a web process that needs no GPU
+device: then driver bugs cannot be reached from a page, and the kernel
+restriction call (#523, air/OS) and bubblewrap (#486, Linux) can close the
+GPU device nodes to web processes.
+
+## Where the GPU is used today
+
+| Work | air/OS x86-64 | air/OS ARM64 | Linux |
+| --- | --- | --- | --- |
+| WebGL commands | GPU process (default) | web process, command thread (#405); GPU process opt-in | GPU process on GBM displays |
+| WebGPU (opt-in, #456) | GPU process | GPU process | not built |
+| Tile painting | web process: Skia on the GPU on NVK, on the CPU elsewhere (#198) | web process, CPU | web process, Skia on the GPU |
+| 2D canvas | web process, Skia on the GPU | web process, Skia on the GPU | web process, Skia on the GPU |
+| Compositing (TextureMapper, threaded compositor) | web process | web process | web process |
+| Presenting | web process: direct present into app_server's frame buffer, a shared target, or a read-back bitmap | same | web process: DMA-BUF the interface imports |
+| Video decoding | web process (FFmpeg, VA-API, NVDEC, Cedar) | web process | web process (GStreamer, VA-API, NVDEC, V4L2) |
+
+Android has its own GPU service (opt-in, `android.md`), left to the Android
+work. On every platform the web process still opens the GPU driver: for
+compositing, presenting, GPU tile painting, accelerated 2D canvases and
+hardware video decoding. Moving WebGL alone does not let a sandbox close the
+device.
+
+## WebGL and WebGPU in the GPU process by default
+
+On air/OS x86-64 both already default to the GPU process when the engine is
+built with `ENABLE_GPU_PROCESS` (CI builds are): WebGL unless
+`SUMMIT_GPU_PROCESS_WEBGL=0` (`SummitWebPagePreferences.cpp`), WebGPU unless
+`SUMMIT_GPU_PROCESS_WEBGPU=0` (`Navigator.cpp`). Both switches need
+`--testing` in an installed Summit. WebGPU itself stays opt-in
+(`SUMMIT_WEBGPU=1`, the owner's decision in #456). ARM64 keeps the command
+thread: on the ROCK 5 the bitmap round trip halves Aquarium at 5,000 fish
+(19 against 38 fps, [WebGL](webgl.md)). Android is decided separately.
+
+Re-checked in a QEMU VM (llvmpipe, 6 cores, CI 20261217.0529): a
+`GPUProcess` team starts with the first WebGL page, and
+`webgl-process.html` (53 checks), `webgl-packing.html` (45) and
+`webgl-recovery.html` pass. After the GPU process was killed, the recovery page
+logged `lost` and then `restored` in the same web process and document, and a
+new GPU process started. The X399 was not available for a new measurement:
+it runs an older air/OS (hrev 2966) that cannot run current builds. Its
+16 December numbers are in [WebGL](webgl.md): both paths reached the
+display's 60 fps.
+
+The 400-cube scene of `tools/bench/pages/webgl.html` in that VM, four runs
+of each in ABBA order (VM numbers, software GL):
+
+| WebGL commands | Runs (fps) | Median |
+| --- | --- | ---: |
+| GPU process | 21.5, 22.0, 22.3, 23.4 | 22.2 fps |
+| Command thread in the web process | 30.9, 32.7, 36.2, 39.3 | 34.4 fps |
+
+With llvmpipe the GPU process's read-back into a shared bitmap and the
+compositor's upload are CPU copies that compete with drawing. This is the
+same frame transfer that costs the ROCK 5, and the compositing design below
+removes it: the compositor would use the WebGL texture where it was drawn.
+The default stays as it is: the GPU process on x86-64, the command thread on
+ARM64.
+
+## Measurements for the compositing design
+
+Two costs decide where compositing and painting should go: painting tiles on
+the CPU instead of the GPU, and what crosses between processes each frame.
+
+**GPU against CPU tile painting.**
+
+- X399, GTX 1070 through NVK, MotionMark 1.3.1: 444 with GPU tiles against
+  397 with CPU tiles when they were first measured
+  ([performance](performance.md)). After the GL fence fixes of 10 November
+  2026 (70a32df and two Mesa changes), the scores were 619 against 457. That
+  is why GPU tiles are on for NVK alone. The ROCK 5's Panfrost gained
+  nothing, so every other air/OS GPU already paints on the CPU.
+- Tesla P4 on NVIDIA's 580 driver, Linux: Summit GNOME in an Ubuntu 26.04
+  container with 8 cores, under headless weston drawing on the GPU at about
+  40 Hz. Painting on the CPU (`WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`, which
+  moves both tiles and 2D canvases) was not slower than painting on the GPU:
+
+  | Painting | MotionMark runs | Median | Scroll page, median |
+  | --- | --- | ---: | ---: |
+  | GPU (default) | 951, 1002, 1041, 1590, 1704 | 1041 | 37.8 fps |
+  | CPU | 1122, 1445, 1871, 1985, 2123 | 1871 | 39.2 fps |
+
+  The CPU run scored higher in each of the five GPU/CPU pairs, which were run
+  one after the other. The test medians were:
+
+  | Test | GPU | CPU |
+  | --- | ---: | ---: |
+  | Multiply | 258 | 558 |
+  | Canvas Arcs | 3791 | 4141 |
+  | Leaves | 819 | 798 |
+  | Paths | 5860 | 9149 |
+  | Canvas Lines | 12354 | 24824 |
+  | Design | 151 | 181 |
+  | Suits | 333 | 1174 |
+
+  The build server was busy with other builds (load 16 to 39 on 56 threads),
+  so single runs vary a lot. MotionMark is WebKit/MotionMark main, served
+  locally. The test interval was 15 s, and the target was fixed at 30 fps
+  because the frame-rate detection switched between 30 and 45 at 40 Hz.
+  Images was left out in both modes: with GPU painting it hangs the web
+  process's main thread in NVIDIA's driver, waiting on GPU work (#687). With
+  CPU painting it completes. Each run also scrolled
+  `tools/bench/pages/scroll.html` 600 frames, 40 px a frame (the idle rate
+  was about 40 fps).
+
+**What a composited frame carries.** The compositor timing trace
+(`SUMMIT_COMPOSITOR_TIMING_TRACE=1`) in the VM, per composition:
+
+| Page | Tiles uploaded | Tile megapixels | Draws | Read-back to the UI process |
+| --- | --- | --- | --- | --- |
+| `scroll.html`, 400 frames, 60 fps | median 3, 95th percentile 8 | 0.08, 0.36 | 19, 24 | 5.9 ms, 7.6 ms |
+| MotionMark, 9,641 frames | median 12, 95th percentile 123 | 0.51, 0.89 | 12, 173 | 4.2 ms, 8.5 ms |
+
+The layer properties that change in a frame are small next to the tiles. If
+the tiles are painted into shared memory, a compositor in another process
+reads the same pixels that today's compositor thread uploads. Moving them
+needs no extra copy. The read-back, or the direct present that replaces it
+on real GPUs, moves with the compositor.
+
+## Options
+
+**A. The GPU process paints.** The web process records display lists and
+the GPU process plays them (`RemoteRenderingBackend`, Cocoa's
+`UseGPUProcessForDOMRendering`). In the pinned engine (d36e87a2) this exists
+for Skia only as CPU painting: `allocateImageBufferInternal` in
+`RemoteRenderingBackend.cpp` makes `ImageBufferShareableBitmapBackend`
+buffers except where IOSurface exists. `DrawingArea::supportsGPUProcessRendering()`
+is false for coordinated graphics. Only the Windows port uses it
+(`USE(GRAPHICS_LAYER_WC)`, DOM rendering in the GPU process by default).
+On air/OS and Linux it would add a serialization of every painting command
+to CPU painting that the web process already does. It gains speed only with a
+Skia GPU (Ganesh) backend for remote image buffers, which does not exist.
+
+**B. The web process paints on the CPU; the GPU process composites.** Tiles
+go into shared memory, and the layer tree's changes go to the GPU process
+each frame. The GPU process composites and presents. Upstream, the Windows
+port works this way: `RemoteWCLayerTreeHost` and `WCScene` in
+`GPUProcess/graphics/wc` keep a `TextureMapperLayer` tree in the GPU
+process, and tiles arrive as `ShareableBitmap`s.
+
+**C. The compositor stays in the web process, and its GL calls go to the
+GPU process** (Chrome's command buffer before its display compositor moved to
+the GPU process). Rejected: TextureMapper calls GL directly (about 150 calls in
+`texmap/`). Every call would need rewriting in upstream code that changes with
+each engine update. Fences and read-backs become round trips. Tile textures,
+GPU tiles and video frames would still need a way across, so it solves less
+than B.
+
+## Decision: B, on Summit's coordinated graphics
+
+B, keeping the coordinated-graphics layer model rather than switching to the
+Windows port's `GraphicsLayerWC`. The Haiku and WPE ports depend on the
+threaded compositor for scrolling, compositor animations and damage. Summit's
+occlusion, filter and backdrop caches, and direct present, live in
+`TextureMapperLayer` and `AcceleratedSurface`. All of that moves with the
+compositor unchanged. Upstream already commits layer changes at one point
+that can be serialized: `CoordinatedPlatformLayer::commitPendingRenderingUpdateProperties()`
+on the main thread, applied on the compositor thread by
+`CoordinatedSceneState::flushCompositingState()` (layers added and
+removed, per-layer `RenderingUpdateProperties`, scrolling positions, tile
+updates).
+
+What B costs and gains, from the numbers above:
+
+- GPU tile painting is lost where it is on. On NVK on air/OS that costs
+  MotionMark 619 to 457 on the X399. Every other air/OS GPU already paints on
+  the CPU and loses nothing. On Linux on the Tesla P4, CPU painting scored
+  higher than GPU painting (the runs above). A later step
+  can paint tiles on the GPU in the GPU process (tile display lists played
+  into Ganesh, Chrome's out-of-process rasterization), where that measures
+  faster.
+- WebGL, WebGPU and, later, video frames are composited where they are
+  drawn, without the bitmap round trip (22 to about 34 fps in the VM, 19 to
+  38 on the ROCK 5 at 5,000 fish).
+- Each frame sends one message with the changed layers and tile handles,
+  which adds one hop between the web process and the screen. Its latency is
+  not measured yet: step 2 below measures it.
+
+## Design
+
+**Web process.** Layout, style and painting as now. `SkiaPaintingEngine`
+paints tiles on the CPU into shared-memory buffers (areas on air/OS,
+memfds on Linux), with no GL context. The scrolling thread moves layers as
+now. In place of `ThreadedCompositor` rendering with TextureMapper, a
+compositor proxy encodes each composition into one stream message:
+
+- layers added and removed;
+- changed layer properties;
+- scrolling positions;
+- tile updates, with buffer handles and dirty rectangles;
+- contents changes: image buffers, video frames, WebGL and WebGPU display
+  buffers by identifier, scrollbar buffers.
+
+The proxy keeps every tile buffer and the layer state. After a GPU process
+exit it sends the whole scene again.
+
+**GPU process.** One remote compositor per drawing area, built from the code
+that runs in the web process today:
+
+- the `TextureMapperLayer` tree and `CoordinatedBackingStore`;
+- animations (`TextureMapperAnimation`);
+- occlusion and the filter and backdrop caches;
+- damage;
+- the render targets of `AcceleratedSurface`, including direct present
+  (`DirectPresentHaiku.h`) and shared targets on air/OS, and the DMA-BUF
+  swap chain on Linux.
+
+The remote compositor tells the web process when a frame is done (frame
+pacing) and hands the frame to the UI process. The UI process's
+`AcceleratedBackingStore` messages then come from the GPU process.
+WebGL and WebGPU frames are textures in the same process. The compositor
+samples them directly instead of reading them back.
+
+**2D canvas.** Accelerated canvases leave with the GL context. The two
+candidates are WebKit's remote canvas (`UseGPUProcessForCanvasRendering`,
+available on Haiku, CPU-backed upstream) and CPU canvases in the web process.
+On the P4, CPU canvases were not slower: Canvas Arcs 4141 against 3791,
+Canvas Lines 24824 against 12354. Measure on air/OS's GPUs too before
+choosing.
+
+**Video (#524).** First, decoded frames go to the GPU process in shared
+memory, as tiles do. Then decoding moves to the GPU process
+(`RemoteMediaPlayerProxy`, as on Cocoa), which takes VA-API, NVDEC and Cedar
+out of the web process. On Linux upstream `UseGPUProcessForMediaEnabled`
+is not offered with GStreamer. That part is new work for both ports.
+
+**Fonts (#524).** Not affected by compositing: layout needs fonts in the web
+process. Open them read-only before the restriction (#523) or have the UI
+process hand them over.
+
+**Switch.** `SUMMIT_GPU_PROCESS_COMPOSITING=1`, a testing switch, until it
+is the default where it is not slower. Then `=0` keeps the web-process
+compositor for comparisons.
+
+**What web processes no longer need**, once compositing, canvas and video
+have moved:
+
+- air/OS: the GPU and video devices leave the per-team allow-list of the
+  restriction call (#523). The devfs GPU nodes kept at 666 for web processes
+  can be tightened.
+- Linux: the DRM render nodes and `/dev/nvidia*` leave the web process's
+  bubblewrap binds. `/dev/nvidia-uvm` leaves when decoding does.
+
+## Steps
+
+Each step lands on its own, behind the switch, tested with scrolling, video,
+WebGL, WebGPU when on, capture, and recovery after the GPU process exits.
+
+1. Serialize the commit inside the web process (the encoder and the applier
+   run back to back in one process), with the same pixels. This shows that
+   the boundary is complete and measures the encoding cost.
+2. A remote compositor in the air/OS GPU process that renders the scene and
+   presents through a shared target. The web process paints CPU tiles into
+   areas. Measure the latency that the extra hop adds.
+3. Direct present from the GPU process, and frame pacing.
+4. WebGL and WebGPU display buffers composited by identifier, without the
+   bitmap transfer.
+5. 2D canvas, then video frames, then decoding in the GPU process (#524).
+6. Default on air/OS where it is not slower; then the same on Linux
+   (DMA-BUF targets, memfd tiles).
+7. GPU tile painting in the GPU process where it measures faster (NVK).
+
+Status, 18 December 2026: the measurements and this design. No compositing
+code has moved yet.

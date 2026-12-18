@@ -203,7 +203,8 @@ outside hardened mode. The air/OS GPU process handles opt-in Dawn
 commands and, on x86-64 by default, WebGL commands (#475). On ARM64
 [WebGL](webgl.md) still uses the web process by default because of
 the frame transfer cost. Compositing still needs graphics access
-in the web process. The Linux GPU path requires GBM and buffer import.
+in the web process ([GPU process](gpu-process.md) has the design for
+moving it out). The Linux GPU path requires GBM and buffer import.
 
 Android passes the mode through its web service launcher (#519, `android.md`).
 
