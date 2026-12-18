@@ -68,9 +68,15 @@ add-on), whose own libvpx and libopus calls must not bind to these copies.
 
 ### Capture (`WebCore/platform/mediastream/haiku`)
 
-Capture runs in the web process, as on GTK and WPE; the UI process asks it for
-devices and to check a request's constraints (`UserMediaCaptureManager`,
-the GLib files, which are portable).
+Capture runs in the browser (the UI process, #525): it lists the devices,
+checks a request's constraints and records the devices a page was granted
+(`UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp`); the web process's sources
+(`WebProcess/haiku/RemoteCaptureHaiku.cpp`) get the samples as messages and
+the pictures through shared buffers ([hardening.md](hardening.md)). With
+`SUMMIT_CAPTURE_IN_WEB_PROCESS=1` it runs in the web process, as on GTK and
+WPE, and the UI process asks the web process for devices and to check a
+request's constraints (`UserMediaCaptureManager`, the GLib files, which are
+portable).
 
 - `HaikuCaptureNode.{h,cpp}`: device lists from the Media Kit (live nodes that
   are physical inputs producing raw video or raw audio; the default one
@@ -82,7 +88,7 @@ the GLib files, which are portable).
   1920x1080 at up to 30 per second. A camera's node serves one consumer at a
   time: a camera in use in another process fails with "The device is in use
   by another program."
-- Within a web process, every source of a device shares one connection
+- In the process that records, every source of a device shares one connection
   (`HaikuSharedCamera`, `HaikuSharedMicrophone`), so a page can open the same
   camera or microphone many times at once, as Teams does (20 October 2026,
   [teams-camera.md](teams-camera.md)). The camera runs at the largest size
@@ -97,10 +103,17 @@ the GLib files, which are portable).
 - The media services do not break the connections of a program that ended,
   and Summit ends its web processes at once (`_exit`, or SIGKILL): a device
   would stay in use for every program until the services restart. The web
-  process disconnects its devices when its connection to Summit closes
-  (`HaikuCaptureConnection::disconnectAllBeforeExit`, at most half a
-  second), and connecting to an input whose output still points at a port
-  that is gone takes it back.
+  process disconnects its devices when its connection to Summit closes,
+  and the browser as it exits (`HaikuCaptureConnection::disconnectAllBeforeExit`,
+  at most half a second), and connecting to an input whose output still
+  points at a port that is gone takes it back. The browser does it, and
+  releases its capture nodes and the clock it holds (below), before its
+  `BApplication` quits the Media Kit's roster (a looper registered ahead
+  of the roster's, `HaikuCaptureQuitLooper`): the roster then releases the
+  time source proxies still in use while walking their map, which a
+  proxy's deletion changes, and takes no buffer back, while a consumer
+  still connected may have one to return. The browser crashed either way
+  on quitting after capture before this (18 December 2026).
 - Screen (`HaikuDisplayCaptureSource`): `BScreen::ReadBitmap` on a thread of
   its own at the frame rate asked for (15 by default), converted to I420 and
   scaled to the size asked for. Reading the screen holds app_server's drawing
@@ -172,7 +185,7 @@ the GLib files, which are portable).
   listened for `devicechange` (webcam.org's test page opens and closes the
   camera and microphone in its handler, 16 October 2026).
 - The capture consumer keeps the system clock as its time source, and the
-  process holds that clock's proxy object for good. The Media Kit keeps one
+  process holds that clock's proxy object until it exits. The Media Kit keeps one
   proxy object per time source in a process and counts references to it;
   when the last one goes, the object is deleted on the roster's thread, and
   a thread asking for the same time source meanwhile is handed the object

@@ -95,8 +95,8 @@ Web processes no longer open the system clipboard: the UI process reads and
 writes it for them and gives a web process the clipboard's contents only
 shortly after the user acted in one of its pages, to extension pages with
 `clipboardRead`, or back to the process that wrote them
-(`clipboard-and-drag.md`). Camera and microphone capture still run in the web
-process; the plan for moving them is on #453.
+(`clipboard-and-drag.md`). Camera, microphone and screen capture run in the
+browser as well (#525, below).
 
 ## Renderer account on air/OS (#522)
 
@@ -152,8 +152,55 @@ store as far as file permissions go. air/OS's devfs now checks device nodes'
 modes (airos-works/haiku#349): disks, memory, input, sound and other raw
 devices are root's. The kernel restriction call (#523, below) limits files,
 devices, servers and programs further, and brokered device access (#524)
-closes the rest. Capture still runs in the web process (#525), so
-media_server stays reachable.
+closes the rest. Capture runs in the browser (#525, below), but sound output
+keeps media_server reachable.
+
+## Capture in the browser (#525)
+
+Cameras, microphones, screens, windows and the computer's sound are recorded
+by the browser (the UI process), not by the web process whose page asked for
+them, as Cocoa's GPU process does for Safari.
+
+- The browser lists the devices and checks a request's constraints itself
+  (`UserMediaPermissionRequestManagerProxyGLib.cpp`); it no longer asks the
+  web process, whose answer a compromised process could make up.
+- When a page is granted a kind of capture (`WebPageProxy::willStartCapture`),
+  the browser lets that page's web process have sources of that kind:
+  microphones; cameras; screens, windows and the computer's sound
+  (`UserMediaCaptureProxyHaiku`). Any other request is refused, and a
+  malformed one (constraints that are not valid, a source that exists, a
+  buffer that is not one) ends the web process. The grant lasts as long as
+  the process, as with the GPU process on Cocoa. When the process ends, its
+  sources stop.
+- The web process's sources (`RemoteCaptureHaiku`) start, stop, end and apply
+  constraints through the browser and get its settings, mute and
+  interruption changes. Samples come as messages (interleaved float, as the
+  devices give them); pictures through three shared buffers per source,
+  read-only in the web process, which copies a picture and hands its buffer
+  back; a picture that finds no free buffer is dropped. Both arrive on a
+  queue of their own, not the web process's main thread.
+- Voice processing (echo cancellation, noise suppression, gain control) runs
+  in the browser with the microphone. The web process still plays the
+  page's sound, so it mixes what it plays into the echo reference (48 kHz
+  mono) as before and sends it to the browser 10 ms at a time while the
+  browser processes a microphone; the browser mixes the references of all
+  web processes on its timeline (`HaikuVoiceProcessing`).
+- In the web process the port's capture factories hand out only these
+  sources and list no devices of their own (`setHaikuRemoteCapture`), so it
+  never opens a camera, a microphone or the screen. Mock devices (WebDriver,
+  tests) stay in the web process.
+- Each device has one connection in the browser for every page that uses
+  it, so tabs in different web processes can share a camera or microphone.
+  The browser lets go of its devices as it exits.
+- `SUMMIT_CAPTURE_IN_WEB_PROCESS=1` in the browser's environment records in
+  the web process as before.
+
+What it does not do: the media services do not check who asks, and a web
+process keeps media_server and media_addon_server for sound output (#523,
+below), so a compromised web process could still ask them for a microphone
+or a camera itself. A web process that was granted one kind of capture
+keeps it while it lives, also for a later page of another site that lands
+in it.
 
 ## Compiled-script cache (#461)
 
@@ -234,14 +281,15 @@ are written by the browser, and move the file where the user asked.
 lists and has the kernel log each refusal to the system log (`team_restrictions:
 team N (WebProcess), thread N: refused read of PATH`); `=test` also checks, in
 each process after it restricted itself, that it cannot open a profile file
-(web), list the settings folder, write the registrar's port, `load_image()` or
-make a socket (web), and prints the result.
+(web; under the summitweb account, list the profile folder), list the user's
+settings folder, write the registrar's port, `load_image()` or make a socket
+(web), and prints the result.
 
 Limits: ports have no owner-level access control on Haiku, so a listed server
 is reachable on all its ports (a compromised web process can still ask
 app_server for anything a client can, such as a screenshot, and media_server,
-which sound output needs, for a microphone until capture moves to the browser
-in #525); a server that
+which sound output needs, for a microphone: Summit's own capture runs in the
+browser (#525), but the media services do not check who asks); a server that
 restarts gets a new team and is out of reach until the process is started
 again (sound after a media_server restart, `.local` names after mdns_server's).
 The network process reads only what its list names: a file to upload or a

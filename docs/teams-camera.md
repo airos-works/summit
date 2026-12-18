@@ -257,8 +257,8 @@ socket).
 - Only the laptop's built-in camera was attached on 20 October; the C920 was
   not plugged in. The sharing is per device, so two cameras are two shared
   connections.
-- Sharing across processes (two tabs in different web processes, or Summit
-  and another program) would need capture in one process for all pages, as
-  Cocoa's GPU process does. Going straight from a page that has the
+- Sharing across processes: since #525 the browser records for every web
+  process, as Cocoa's GPU process does, so two tabs in different web
+  processes share the device; Summit and another program still do not. Going straight from a page that has the
   microphone (webcam.org) to a page of another site that asks for it can
   find it still in use for a moment, while the old page's process lets go.
