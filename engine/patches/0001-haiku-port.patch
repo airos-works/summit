@@ -344557,10 +344557,10 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 5f2f817317ff2a0e0e9840e41605cea767217890..e1cbbc2ddbdec4ae2d3d3c2449d5c0c398841dba 100644
+index 5f2f817317ff2a0e0e9840e41605cea767217890..98d5b9a6d3847f2333be1e10f3a4a8b252f881d0 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
-@@ -29,6 +29,53 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
+@@ -29,6 +29,54 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
      add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
  endif ()
  
@@ -344575,12 +344575,13 @@ index 5f2f817317ff2a0e0e9840e41605cea767217890..e1cbbc2ddbdec4ae2d3d3c2449d5c0c3
 +    set(SUMMIT_WPE OFF)
 +endif ()
 +
-+# Summit for Android: profile-guided optimization with Clang (as air/OS's
-+# engine has with GCC, SUMMIT_PROFILE_USE in OptionsHaiku.cmake).
++# Summit for Android and Linux: profile-guided optimization with Clang (as
++# air/OS's engine has with GCC, SUMMIT_PROFILE_USE in OptionsHaiku.cmake).
 +# SUMMIT_ANDROID_PGO_GENERATE builds an instrumented engine whose processes
 +# write their counters every 10 seconds (WTF::initialize); SUMMIT_ANDROID_PGO_USE
-+# is the .profdata `llvm-profdata merge` made of them.
-+if (ANDROID)
++# is the .profdata `llvm-profdata merge` made of them. The names are Android's
++# first; tools/linux/build-engine.sh sets them for Linux (SUMMIT_LINUX_PGO).
++if (SUMMIT_WPE)
 +    option(SUMMIT_ANDROID_PGO_GENERATE "Instrument the engine for profile-guided optimization" OFF)
 +    set(SUMMIT_ANDROID_PGO_USE "" CACHE FILEPATH "Optimize with this .profdata")
 +    if (SUMMIT_ANDROID_PGO_GENERATE)
@@ -344614,7 +344615,7 @@ index 5f2f817317ff2a0e0e9840e41605cea767217890..e1cbbc2ddbdec4ae2d3d3c2449d5c0c3
  if (ANDROID)
      find_package(Android REQUIRED COMPONENTS Android Log)
      find_package(Intl REQUIRED)
-@@ -186,7 +233,10 @@ endif ()
+@@ -186,7 +234,10 @@ endif ()
  
  WEBKIT_OPTION_DEFAULT_PORT_VALUE(USE_SKIA PRIVATE ON)
  
@@ -344626,7 +344627,7 @@ index 5f2f817317ff2a0e0e9840e41605cea767217890..e1cbbc2ddbdec4ae2d3d3c2449d5c0c3
  WEBKIT_OPTION_DEPEND(ENABLE_WPE_PLATFORM_DRM USE_GBM)
  WEBKIT_OPTION_DEPEND(USE_GBM USE_LIBDRM)
  WEBKIT_OPTION_DEPEND(USE_EXTERNAL_HOLEPUNCH ENABLE_VIDEO)
-@@ -194,8 +244,49 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
+@@ -194,8 +245,49 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
  include(GStreamerDependencies)
  
@@ -344676,7 +344677,7 @@ index 5f2f817317ff2a0e0e9840e41605cea767217890..e1cbbc2ddbdec4ae2d3d3c2449d5c0c3
  find_package(GI)
  if (ENABLE_INTROSPECTION AND NOT GI_FOUND)
      message(FATAL_ERROR "GObjectIntrospection is needed for ENABLE_INTROSPECTION.")
-@@ -240,7 +331,13 @@ if (USE_ATK)
+@@ -240,7 +332,13 @@ if (USE_ATK)
  endif ()
  
  if (ENABLE_SPEECH_SYNTHESIS)
