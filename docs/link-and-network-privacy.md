@@ -240,16 +240,22 @@ processes launched later). The network process applies it per request
   text anyway), nor through a proxy that resolves names: in a Tor window the
   exit relay looks the name up and tor answers no HTTPS records, so there is
   no ECHConfig to use, and a GREASE extension would only set Summit's Tor
-  traffic apart. Plain handles (web push, WebAuthn, DNS prefetch) do not use
-  it. ECH needs OpenSSL 4: Summit carries its own (libssl.so.4 and
+  traffic apart. Plain handles (web push, WebAuthn) do not use it; a
+  `<link rel=dns-prefetch>` lookup is made with a request handle's settings,
+  so it asks for the HTTPS record too (#622). ECH needs OpenSSL 4: Summit carries its own (libssl.so.4 and
   libcrypto.so.4, next to the system's OpenSSL 3, which nothing else stops
   using) and its own curl, nghttp3 and ngtcp2 built against it
   (`--enable-ech --enable-httpsrr`; airos-ci `summit/build-deps.sh`).
 - **Partitioning**: a request to another site than its top-level page's
   (`firstPartyForCookies`) gets its own libcurl share for (session, top-level
   site): connections, TLS session tickets and DNS cache are not shared with
-  other sites' pages (`CurlPartitionShareHaiku`, at most 48 shares, idle ones
-  dropped after 10 minutes). Alt-Svc (HTTP/3 upgrades) is kept per session
+  other sites' pages (`CurlPartitionShareHaiku`, at most 48 shares). A
+  site's shares are dropped, closing their idle connections, a minute after
+  a tab that has been at that site closes, if no open page has been at it
+  by then (the network process notes each page's top-level sites
+  from its loads; a tab keeps the ones it went through, as it may go back,
+  #620); others after 10 minutes unused. Linux does the same with its
+  per-site SoupSessions. Alt-Svc (HTTP/3 upgrades) is kept per session
   and partition, in memory only, and forgotten with the session's site data
   and when the session ends (#414). The HTTP cache is keyed by the top-level site
   (`ResourceRequestBase::cachePartition`). First-party requests of the
@@ -351,7 +357,10 @@ process (the page's session's; never in a Tor session), and the names
 WebRTC and WebTransport look up themselves (`resolveHaiku`: over DNS over
 HTTPS when the session uses it; none that the session's proxy resolves; none
 in a Tor session). DNS prefetch runs for the profile's own session only
-(#413). A private or Tor session that has no settings loads nothing. They
+(#413), and with a request handle's settings rather than these (#622): the
+page's partition, its proxy (none through one that resolves names) and its
+resolver, so in Automatic mode it uses DNS over HTTPS when the requests do.
+A private or Tor session that has no settings loads nothing. They
 cannot retry a failed lookup, so in Automatic mode they use the system's
 resolver (the same provider); a chosen provider is always used. Summit's own
 requests use the same proxy and secure DNS (`summit::network::ApplyToCurl`,

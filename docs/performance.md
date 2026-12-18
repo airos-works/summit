@@ -1,5 +1,151 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 18 December 2026 — DNS prefetch into the cache the page's requests read (#622)
+
+**What was wrong.** `<link rel=dns-prefetch>` looked a name up for port
+443 into libcurl's global DNS cache, through the system's resolver unless
+the session had a chosen DNS over HTTPS provider (and with that provider
+its lookups failed on a test CA the requests trusted). A page's requests to
+a third party read their own partition's cache (#327), libcurl keys names
+by host and port, and in Automatic mode the requests use DNS over HTTPS:
+the later request found nothing and asked again, often of another
+resolver. The page's same-site names were looked up for port 443 even on
+an http page. On Linux the prefetch went to the resolver's default
+partition as one combined lookup, while the requests' connections ask A
+and AAAA apart under their SoupSession's partition: neither was read.
+
+**What changed.** The web process sends the name with the page's
+top-level site (`PrefetchDNSSummit`), and the network process looks it up
+as the page's request to it will be looked up: on air/OS a connect-only
+transfer with a request handle's settings (`CurlNetworkSettingsHaiku::apply`:
+the partition's share and DNS cache, the session's proxy, DNS over HTTPS
+with the HTTPS record), for the page's own scheme and port, run by the
+request scheduler's worker for the page's site; the addresses are also
+handed to the partition's first request to the name on another port
+(`CURLOPT_RESOLVE`). On Linux the lookup carries the DNS cache key of the
+request's SoupSession and asks A and AAAA apart. Nothing is looked up
+through a proxy that resolves names, in a Tor window, or for a private
+or other non-default session (as before, #413), and nothing connects.
+
+**How it was measured.** A test page on its own site names 23 hosts
+(10 third-party names it prefetches and then loads an image from 1.5 s
+later, 10 same-site names the same way, 3 it only prefetches) with fresh
+names per load; a DNS server and a DNS over HTTPS server (HTTP/2 behind
+nginx) on the host answer after 50 ms and log every query; the DNS time is
+the requests' resource timing (`domainLookupEnd - domainLookupStart`).
+air/OS VM, the CI build of 17 December (A) against the same with these
+changes (B), interleaved A B B A, 6 loads per block with the system's
+resolver, 5 with DNS over HTTPS (custom provider, page over https):
+
+| Profile | DNS time, third-party requests (median, range) | same-site | queries per load |
+| --- | --- | --- | --- |
+| system resolver, A | 57.5 ms (54-62) | 66 ms (62-73) | 86 |
+| system resolver, B | 0 (0-0) | 0 (0-0) | 46 |
+| DNS over HTTPS, A | 60.5 ms (58-70) | 70.5 ms (67-83) | 60, none from the prefetch |
+| DNS over HTTPS, B | 0 (0-0) | 0 (0-0) | 69, all from the prefetch |
+
+With the system's resolver A asked for each of the 20 loaded names twice,
+by the prefetch and again by the request, and for the 3 prefetch-only
+names once (86 = A and AAAA for 43 lookups); B's requests asked nothing
+(46 = A and AAAA for the 23 names). With DNS over HTTPS A's prefetch failed and the requests asked
+(20 names, A, AAAA and the HTTPS record), and B's prefetch asked for all 23
+and the requests for none. A second run of 4 loads per block with the
+system's resolver gave the same (58.5 ms against 0, 86 against 46
+queries).
+
+No prefetched name was ever connected to (the test server logs every
+connection and TLS name). The page's last image finished 106 ms after
+the start in B's median DNS over HTTPS load (at most 120 ms) against
+194 ms in A's (1,176 ms at most; 3 of 10 over a second, see below).
+Checked with B: through a SOCKS proxy that resolves names (3 loads) no
+query reached the local resolvers, the prefetch made none and every name
+went to the proxy; with Preferences › Privacy › Preload pages off and in a
+private window (3 loads each) there was no prefetch and the requests made
+their own 40 queries, as before. Tor windows take neither path (their
+session is not the profile's, and their proxy resolves names).
+
+On Linux the same test with CI build 20261217.0529 in a Debian 13
+container, system resolver, 8 loads: third-party DNS time 57.5 ms
+median (54-83), same-site 104 ms (101-128), 86 queries per load. The
+Linux side of the change has not been measured: no Linux build had it
+when this was written.
+
+A first version ran each lookup on a thread of its own with
+`curl_easy_perform`, as the old prefetch did. With DNS over HTTPS that
+stalled loads for 30 s in 6 of 10 (and a request failed): the lookups'
+DNS over HTTPS transfers use the partition's connection to the provider,
+and libcurl lets a transfer that finds that connection still being made
+by another multi handle wait for it (`CURLOPT_PIPEWAIT`, set on its DoH
+transfers), waking it only when its own multi handle has something to do,
+which a lookup's own never had. The lookups now run in the request
+scheduler's worker multi handles. The same wait between those workers is
+older than this change: the A build showed it as about 1.1 s more for the
+page's last image in 4 of 10 DNS over HTTPS loads.
+
+## 18 December 2026 — A site's connections closed after its last tab (#620)
+
+**What changed.** The network process notes, from each page's loads, the
+top-level sites the page has been at (a tab keeps the ones it went
+through, as it may go back; at most 16). When the network process is told
+a page has closed (`RemoveWebPageNetworkParameters`, which the browser
+sends for every page that goes), each of its sites is dropped a minute
+later if no open page of the same session has been at it by then: on air/OS the site's libcurl shares
+(`CurlPartitionShareHaiku::forgetPartition`: the third parties'
+connections with their TLS and HTTP/2 state, DNS answers and TLS sessions,
+and the addresses DNS prefetch noted for it), on Linux its SoupSession.
+Before, they stayed until unused for ten minutes. The site's own
+connections are in the session's pool and still close when libcurl
+prunes idle ones (about two minutes). `SUMMIT_KEEP_SITE_NETWORK_STATE=1`
+keeps the old behaviour, `SUMMIT_SITE_SESSIONS_LOG=1` prints each drop.
+
+**Memory and connections.** The same 14 sites as above, 12 closed, air/OS
+VM, one build with and without the drop (`SUMMIT_KEEP_SITE_NETWORK_STATE=1`),
+interleaved drop, keep, keep, drop. Network process resident MiB, and its
+TCP connections with the established ones in brackets:
+
+| | 14 open | 3 s after closing | 1 min | 3 min |
+| --- | --- | --- | --- | --- |
+| kept, run 1 | 93.8 / 116 (95) | 86.9 / 108 (87) | 69.8 / 106 (78) | 69.2 / 104 (56) |
+| kept, run 2 | 88.5 / 116 (95) | 78.6 / 106 (87) | 70.5 / 104 (75) | 69.7 / 102 (56) |
+| dropped after a minute, run 1 | 104.0 / 131 (111) | 95.4 / 125 (102) | 77.2 / 111 (48) | 76.0 / 65 (31) |
+| dropped after a minute, run 2 | 95.0 / 113 (93) | 86.2 / 105 (85) | 73.1 / 98 (44) | 70.8 / 60 (32) |
+
+11 sites were dropped in each run with the drop, none in the others.
+About half the connections go: 31-32 established and 60-65 in all 3 min
+after the closes, against 56 and 102-104. The memory does not: the
+network process is 69-76 MiB at 3 min either way (32 at the start), of
+which 43-50 MiB is in the engine's allocator (17 at the start) and
+13-17 in libroot's malloc. The browser is 52-55 MiB either way (40-42 at
+the start). A run with the drop at once gave the same at 3 min (75.1 and
+69.0 MiB, 29 and 30 established against 56 and 54 kept).
+
+**What it costs a revisit.** Six sites (Wikipedia, MDN, BBC News, The
+Verge, GitHub, CNN), each opened, closed, and opened again 20 s later, two
+rounds per run, interleaved as above. With the drop at once the sum of the
+sites' median load times was 11,251 ms against 8,773 kept
+(DOMContentLoaded 7,836 against 6,015; responseEnd 1,254 against 979): the
+third parties' connections and DNS answers had to be made again (CNN, with
+the most third parties, 5.9 s against 4.2 s). Hence the minute before
+the drop: with it (one round per run, same interleaving) the sums were
+8,746 ms against 7,966 kept (DOMContentLoaded 6,679 against 6,172;
+responseEnd 1,018 against 980), within what live sites vary between runs
+(The Verge was faster with the drop, CNN slower): each revisit came
+20 s after the close, before its site's drop (9 sites dropped per run). A site is
+checked a minute after each tab of it closes: one closed, opened again
+and closed within that minute is dropped a minute after the first close.
+
+**Not reached.** The network process does not return close to its
+starting size within 3 minutes on either system: what it still holds is
+memory in use (a release 10 minutes later frees almost nothing), not
+connections. Linux, the `latest-linux` packages of 17 December (CI build
+20261217.1312, engine with the release action, not yet with this change), same 14
+sites in a private window (that build's `summit-gnome` crashed on every
+page in a normal window: the Since Last Visit reply fixed by f02072e5), `WPENetworkProcess`
+RSS (anonymous) MiB: 55.9 (14.8) at the start, 121.4 (52.9) with 14 open,
+114.8 (46.2) 1 min after closing 12 and 114.7 (46.2) at 3 min: the release
+now gives back what `malloc_trim(0)` by hand did on 17 December (about
+7 MiB anonymous), and about 31 MiB above the start remains.
+
 ## 17 December 2026 — Free memory given back after tabs close (#620)
 
 **What was measured.** The browser's and the network process's resident
@@ -7074,8 +7220,13 @@ preconnected again. The `NetworkProcess` code is enabled with
 `ENABLE(SERVER_PRECONNECT) || PLATFORM(HAIKU)` in the five places that
 need it, rather than the feature flag that would rebuild all of WebKit,
 and the two link preferences are set in `WebView.cpp`. DNS prefetch
-resolves into libcurl's shared DNS cache with a connect-only transfer
-whose socket callback refuses the socket. The address bar has the
+resolves with a connect-only transfer whose socket callback refuses the
+socket; since #622 it is made with the settings the page's own request to
+that host will have (its top-level site's partition and DNS cache, the
+session's proxy and resolver), runs in the request scheduler's workers,
+and the addresses it finds are handed to the partition's first request to
+the name on another port (`CURLOPT_RESOLVE`), as libcurl keeps names per
+host and port. The address bar has the
 network connect to where Enter would go (a page completed from history,
 the search engine, a suggestion chosen with the arrow keys; not in
 private windows), through a new `BWebKitView::Preconnect()`.

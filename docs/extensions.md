@@ -292,7 +292,9 @@ record says more):
     the request's session, partition and Secure DNS settings, and the request
     reads that answer when the listeners let it go. It is a lookup only and
     never a connection: the listeners may still block the request. On Linux
-    the lookup goes to the system's resolver, as `rel=dns-prefetch` does.
+    the lookup carries the DNS cache key of the request's own SoupSession
+    and asks A and AAAA apart, as its connection will, so the request reads
+    the answer there too (#622); `rel=dns-prefetch` does the same.
   - That lookup is skipped in Tor, private and (on air/OS) container sessions, through a
     proxy that resolves names, when an extension's `proxy.onRequest` may still
     choose a proxy, with Preferences › Privacy › Preload pages off, and for
