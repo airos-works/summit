@@ -247,10 +247,37 @@ times and woke three, its timer running 2-3 ticks in each 5 s wake, with
 `freeze` and `resume` events; a page busy with a timer and a worker stopped
 between wakes.
 
-**Linux** (container, CI 0529 `summit-gnome` under headless cage, 20 sites,
-600 s): the web processes used about 14.3 s of CPU (2.4 % of a core) and
-26.5 wake-ups a second before. After: not measured; the WPE engine with
-this change is built by CI after it lands.
+**Linux** (container, `summit-gnome` under headless cage, the 20 sites, 600
+s; before: CI 0529; after: CI build of 2f56dba3, freezing after 60 s, runs
+in the order off, on, on, off, 21 tabs and 22 web processes in each). WPE
+already throttles hidden pages hard, so little is left to freeze:
+
+| 600 s, 20 background tabs | Before | Freezing off | Freezing on |
+| --- | --- | --- | --- |
+| The 15 tabs that froze, CPU s | 2.2 | 1.1, 1.5 | 0.7, 0.9 |
+| The 15 tabs that froze, wake-ups/s | 8.2 | 3.7, 6.5 | 4.8, 7.6 |
+| Web processes without the sports page, % of a core | 0.56 | 0.72, 0.73 | 2.80, 0.57 |
+| Web processes without the sports page, wake-ups/s | 12.8 | 20.4, 23.6 | 151.8, 23.5 |
+| The sports page alone, CPU s | 10.9 | 55.1, 92.8 | 29.6, 121.1 |
+
+Freezing cut the frozen tabs' CPU by about 40 %, a fifth of a per cent of a
+core to an eighth; their wake-ups are mostly the web processes' own threads
+and did not drop measurably. What remains is pages that stay awake by the
+rules: a sports page on a WebSocket ("awake: websocket", 11-121 s, varying
+with its live content), a news page playing a video with sound (about 15 wake-ups
+a second), a page holding a lock or an IndexedDB transaction. In the first
+run with freezing, a shopping page stopped responding while it still loaded,
+before it answered the request to freeze (its compositor and the browser
+then drew at 60 frames a second, the 2.80 % and 151.8 above); it froze
+normally in the second run and did not hang in the others, so the cause is
+open. Switching back (ms, four switches each after 70 s in the background;
+the third tab's first switch is slow either way):
+
+| Tab | Freezing off | Freezing on |
+| --- | --- | --- |
+| Fourth tab | 52, 73, 59, 49 / 44, 51, 42, 50 | 72, 39, 35, 40 / 47, 92, 54, 58 |
+| Eighth tab | 52, 42, 32, 46 / 46, 45, 49, 48 | 33, 46, 53, 36 / 43, 45, 46, 50 |
+| Eleventh tab | 340, 66, 59, 55 / 307, 52, 32, 51 | 343, 48, 39, 53 / 229, 41, 51, 41 |
 
 ## Fixture
 
