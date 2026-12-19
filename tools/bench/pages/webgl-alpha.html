@@ -1,0 +1,41 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>WebGL alpha</title>
+<!--
+  WebGL canvases composited over the page (#693). Each row is a WebGL canvas
+  (left) and a CSS reference box (right) that must look the same: the top
+  half is red at 50 % over the green page, the bottom-left quarter opaque
+  blue, the rest transparent. Row 1 uses premultipliedAlpha: true, row 2
+  premultipliedAlpha: false (straight alpha), row 3 alpha: false (the
+  transparent parts are black). Screenshot and compare the two boxes of a
+  row, e.g. (128, 85, 0) in the red half on a #0a0 page.
+-->
+<style>
+  body { margin: 0; background: #0a0; font: 12px sans-serif; }
+  .row { display: flex; gap: 10px; margin: 6px; }
+  canvas, .ref { width: 150px; height: 100px; display: block; }
+  .ref { position: relative; }
+  .ref .top { position: absolute; left: 0; top: 0; width: 150px; height: 50px; background: rgba(255, 0, 0, 0.5); }
+  .ref .blue { position: absolute; left: 0; top: 50px; width: 75px; height: 50px; background: #00f; }
+  .ref .black { position: absolute; left: 75px; top: 50px; width: 75px; height: 50px; background: #000; }
+  .ref.opaque .top { background: #800000; }
+</style>
+<div class="row"><canvas id="pm" width="150" height="100"></canvas><div class="ref"><div class="top"></div><div class="blue"></div></div></div>
+<div class="row"><canvas id="straight" width="150" height="100"></canvas><div class="ref"><div class="top"></div><div class="blue"></div></div></div>
+<div class="row"><canvas id="opaque" width="150" height="100"></canvas><div class="ref opaque"><div class="top"></div><div class="blue"></div><div class="black"></div></div></div>
+<script>
+const draw = (id, attributes, red) => {
+  const gl = document.getElementById(id).getContext('webgl', attributes);
+  const frame = () => {
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, 0, 150, 100); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.scissor(0, 50, 150, 50); gl.clearColor(...red); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.scissor(0, 0, 75, 50); gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    requestAnimationFrame(frame);
+  };
+  frame();
+};
+draw('pm', { premultipliedAlpha: true }, [0.5, 0, 0, 0.5]);
+draw('straight', { premultipliedAlpha: false }, [1, 0, 0, 0.5]);
+draw('opaque', { alpha: false }, [0.5, 0, 0, 0.5]);
+</script>
