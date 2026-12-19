@@ -168021,10 +168021,10 @@ index 0000000000000000000000000000000000000000..9d80ad20274f13f8e315dba78444ea98
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/haiku/ReadWriteLockHaiku.cpp b/Source/WebKit/Platform/haiku/ReadWriteLockHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bbb7bcdedf9a8e0e8887eeffd36462679b305f03
+index 0000000000000000000000000000000000000000..e7552a71925d403e5bc9b124c24905c2a06314d6
 --- /dev/null
 +++ b/Source/WebKit/Platform/haiku/ReadWriteLockHaiku.cpp
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,210 @@
 +/*
 + * Copyright 2009, Michael Lotz, mmlr@mlotz.ch.
 + * Copyright 2026 KunanyiOS contributors.
@@ -168038,8 +168038,10 @@ index 0000000000000000000000000000000000000000..bbb7bcdedf9a8e0e8887eeffd3646267
 +#include <locks.h>
 +
 +#include <OS.h>
++#include <image.h>
 +
 +#include <cstddef>
++#include <cstring>
 +
 +#include <user_thread.h>
 +
@@ -168053,12 +168055,89 @@ index 0000000000000000000000000000000000000000..bbb7bcdedf9a8e0e8887eeffd3646267
 +// and helpers: placing them only in its JavaScriptCore dependency lets libroot
 +// win native symbol lookup first. Initialization, release and recursion remain
 +// native, and no lock state is duplicated between libraries.
-+// These private headers must match the target Haiku development environment.
++//
++// The replacements know the rw_lock layout and algorithm of the libroot they
++// were built against, but run against whatever libroot the system has, and
++// release always goes to libroot. Haiku hrev60649 (17 December 2026) gave
++// libroot the kernel's algorithm on a new layout: acquiring with these and
++// releasing with libroot then stopped every Summit process at its first
++// looper with "rw_lock not write locked". So the first acquisition checks what
++// libroot's own write lock leaves in a fresh lock; on anything other than the
++// layout below, both functions hand every call to libroot.
++#ifndef rw_lock_write_trylock // A header that declares it has the new layout.
 +typedef struct rw_lock_waiter {
 +	rw_lock_waiter *	next;
 +	thread_id			thread;
 +	bool				writer;
 +} rw_lock_waiter;
++
++typedef status_t (*NativeLockFunction)(rw_lock*);
++
++enum : int32 { kLocksUnchecked, kLocksCompatible, kLocksNative };
++static int32 sLockMode = kLocksUnchecked;
++static NativeLockFunction sNativeReadLock;
++static NativeLockFunction sNativeWriteLock;
++
++
++// libroot's own definitions: the global symbols are these replacements.
++static bool
++find_native_locks(NativeLockFunction& readLock, NativeLockFunction& writeLock)
++{
++	image_info info;
++	int32 cookie = 0;
++	while (get_next_image_info(B_CURRENT_TEAM, &cookie, &info) == B_OK) {
++		const char* leaf = std::strrchr(info.name, '/');
++		if (std::strcmp(leaf ? leaf + 1 : info.name, "libroot.so"))
++			continue;
++		void* read = nullptr;
++		void* write = nullptr;
++		if (get_image_symbol(info.id, "__rw_lock_read_lock", B_SYMBOL_TYPE_TEXT, &read) != B_OK
++			|| get_image_symbol(info.id, "__rw_lock_write_lock", B_SYMBOL_TYPE_TEXT, &write) != B_OK)
++			return false;
++		readLock = reinterpret_cast<NativeLockFunction>(read);
++		writeLock = reinterpret_cast<NativeLockFunction>(write);
++		return true;
++	}
++	return false;
++}
++
++
++static int32
++lock_mode()
++{
++	int32 mode = atomic_get(&sLockMode);
++	if (mode != kLocksUnchecked)
++		return mode;
++
++	NativeLockFunction readLock = nullptr;
++	NativeLockFunction writeLock = nullptr;
++	// Without libroot's functions there is nothing else to call.
++	mode = kLocksCompatible;
++	if (find_native_locks(readLock, writeLock)) {
++		// libroot's write lock on a fresh lock leaves the words after holder
++		// as reader_count 0, writer_count 1, owner_count 1 in this layout
++		// (hrev60649's leaves count 0x10000 and owner_count 0x10000).
++		rw_lock probe;
++		rw_lock_init(&probe, "Summit rw_lock layout probe");
++		if (writeLock(&probe) == B_OK) {
++			int32 words[3];
++			std::memcpy(words, reinterpret_cast<const char*>(&probe)
++				+ offsetof(rw_lock, holder) + sizeof(thread_id), sizeof(words));
++			bool compatible = probe.holder == find_thread(nullptr)
++				&& words[0] == 0 && words[1] == 1 && words[2] == 1;
++			rw_lock_write_unlock(&probe);
++			if (!compatible) {
++				sNativeReadLock = readLock;
++				sNativeWriteLock = writeLock;
++				mode = kLocksNative;
++			}
++		}
++		rw_lock_destroy(&probe);
++	}
++	// Threads that race here reach the same answer.
++	atomic_set(&sLockMode, mode);
++	return mode;
++}
 +
 +
 +static status_t
@@ -168102,6 +168181,9 @@ index 0000000000000000000000000000000000000000..bbb7bcdedf9a8e0e8887eeffd3646267
 +WK_EXPORT status_t
 +__rw_lock_read_lock(rw_lock *lock)
 +{
++	if (lock_mode() == kLocksNative)
++		return sNativeReadLock(lock);
++
 +	MutexLocker locker(lock->lock);
 +
 +	if (lock->writer_count == 0) {
@@ -168121,6 +168203,9 @@ index 0000000000000000000000000000000000000000..bbb7bcdedf9a8e0e8887eeffd3646267
 +WK_EXPORT status_t
 +__rw_lock_write_lock(rw_lock *lock)
 +{
++	if (lock_mode() == kLocksNative)
++		return sNativeWriteLock(lock);
++
 +	MutexLocker locker(lock->lock);
 +
 +	if (lock->reader_count == 0 && lock->writer_count == 0) {
@@ -168149,7 +168234,7 @@ index 0000000000000000000000000000000000000000..bbb7bcdedf9a8e0e8887eeffd3646267
 +	lock->owner_count = 1;
 +	return B_OK;
 +}
-+
++#endif // !rw_lock_write_trylock
 diff --git a/Source/WebKit/Platform/haiku/StoragePathsHaiku.cpp b/Source/WebKit/Platform/haiku/StoragePathsHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..5808553a1f8298d5e614bac2579cad5d06fe465a
