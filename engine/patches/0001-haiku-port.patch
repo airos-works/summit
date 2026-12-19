@@ -61547,7 +61547,7 @@ index 67957174fa6d93679d94f7ea8cc7bc48eef853b0..0ecbee097545797eb226e5242295ba39
      // Keep the worker pool as last member to ensure it's destroyed first.
      const Ref<WorkerPool> m_paintingWorkerPool;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..01c5a5cca12f4d9867e930916fcad1c993cd5981 100644
+index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..dbe87ae569484bffd19118ed96d287f63d61bf71 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 @@ -32,6 +32,15 @@
@@ -61601,7 +61601,17 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..01c5a5cca12f4d9867e930916fcad1c9
      auto& displayBuffer = this->displayBuffer();
      if (!displayBuffer)
          return;
-@@ -236,6 +259,139 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -231,11 +254,149 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+     buffer = CoordinatedPlatformLayerBufferRGB::create(displayBuffer.textureWrapper()->id(), fboSize, flags, WTF::move(fence));
+ #else
+     auto alphaMode = contextAttributes().alpha ? CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied : CoordinatedPlatformLayerBuffer::AlphaMode::Opaque;
++#if USE(SUMMIT)
++    // premultipliedAlpha: false leaves straight alpha in the buffer (#693).
++    if (contextAttributes().alpha && !contextAttributes().premultipliedAlpha)
++        alphaMode = CoordinatedPlatformLayerBuffer::AlphaMode::Unpremultiplied;
++#endif
+     buffer = CoordinatedPlatformLayerBufferSkiaImage::create(Ref { *displayBuffer.textureWrapper() }, fboSize, alphaMode, WTF::move(fence), m_layerContentsDisplayDelegate->threadSafeGrContext());
+ #endif
      m_layerContentsDisplayDelegate->setDisplayBuffer(WTF::move(buffer));
  }
  
