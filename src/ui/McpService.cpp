@@ -355,6 +355,11 @@ void McpService::Apply(const McpSettings& requested)
     if (const char* value = std::getenv("SUMMIT_MCP_TOKEN"); value && *value) settings.token = value;
     if (const char* value = std::getenv("SUMMIT_MCP_LOCAL"); value && *value) settings.localOnly = !std::strcmp(value, "1");
     if (const char* value = std::getenv("SUMMIT_MCP_PRIVATE"); value && *value) settings.privateWindows = !std::strcmp(value, "1");
+    // A copy started by a script with its own token is driven by that script,
+    // and nobody is there to answer the approval question (#648): it is not
+    // asked. SUMMIT_MCP_ASK=1 asks anyway (testing the question), =0 never.
+    if (const char* value = std::getenv("SUMMIT_MCP_TOKEN"); value && *value) settings.askClients = false;
+    if (const char* value = std::getenv("SUMMIT_MCP_ASK"); value && *value) settings.askClients = !std::strcmp(value, "1");
     sPrivateWindows = settings.enabled && settings.privateWindows;
     std::lock_guard lock(fLock);
     if (fHttp && fHttp->IsRunning() && settings == fEffective) return;

@@ -900,7 +900,7 @@ McpService::~McpService()
 
 bool McpService::fromEnvironment() const
 {
-    for (const char* name : { "SUMMIT_MCP", "SUMMIT_MCP_PORT", "SUMMIT_MCP_TOKEN", "SUMMIT_MCP_LOCAL", "SUMMIT_MCP_PRIVATE" })
+    for (const char* name : { "SUMMIT_MCP", "SUMMIT_MCP_PORT", "SUMMIT_MCP_TOKEN", "SUMMIT_MCP_LOCAL", "SUMMIT_MCP_PRIVATE", "SUMMIT_MCP_ASK" })
         if (g_getenv(name))
             return true;
     return false;
@@ -990,7 +990,13 @@ void McpService::apply()
         // always. The front window asks; no answer in two minutes denies.
         summit::mcp::Clients::Shared().SetAlwaysApproved(fBrowser.profile().mcpApprovedClients);
         options.askLocalClients = true;
-        if (fBrowser.profile().mcpAskClients)
+        // A copy started by a script with its own token is driven by that
+        // script, and nobody is there to answer: it is not asked.
+        // SUMMIT_MCP_ASK=1 asks anyway (testing the question), =0 never.
+        bool ask = fBrowser.profile().mcpAskClients;
+        if (const char* value = g_getenv("SUMMIT_MCP_TOKEN"); value && *value) ask = false;
+        if (const char* value = g_getenv("SUMMIT_MCP_ASK"); value && *value) ask = strcmp(value, "0") != 0;
+        if (ask)
             options.approve = [](const summit::mcp::Caller& caller) {
                 try {
                     const Json answer = OnMain([caller](auto reply, auto fail) {

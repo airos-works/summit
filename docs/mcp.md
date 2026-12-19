@@ -83,6 +83,10 @@ empties it). Clients from another computer are asked whatever the setting
 (unless always allowed). Denied or unanswered (2 minutes): 403. Requests
 without a session are still answered from this computer, for older
 clients; from another computer they must initialize first when asking is on.
+A copy started with its token in `SUMMIT_MCP_TOKEN` (a test script drives
+it, and nobody is there to answer) is not asked; `SUMMIT_MCP_ASK=1` asks
+anyway and `=0` never asks. Like the other `SUMMIT_MCP` switches, these work
+in a release install only when it is started with `--testing`.
 
 Only the server inside Summit can ask Summit's windows and application thread
 its questions (#427): the `kMcpRequest` messages, and the input-synthesis
