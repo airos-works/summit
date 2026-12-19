@@ -53392,7 +53392,7 @@ index 0000000000000000000000000000000000000000..b2fd38fd1ac3d793d93aeecfe1adf17d
 +#endif // (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.cpp b/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..56fbe5fb5c1297a80a57eac6f88b7c7fe69f5dbb
+index 0000000000000000000000000000000000000000..3218e1b382c39e095d10483f643d748365387809
 --- /dev/null
 +++ b/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.cpp
 @@ -0,0 +1,1525 @@
@@ -53965,7 +53965,7 @@ index 0000000000000000000000000000000000000000..56fbe5fb5c1297a80a57eac6f88b7c7f
 +
 +    Ref<DecodePromise> decode(AudioEncodedData&& chunk) final
 +    {
-+        return invokeAsync(m_queue.get(), [protectedThis = Ref { *this }, chunk = WTF::move(chunk).isolatedCopy()] mutable {
++        return invokeAsync(m_queue.get(), [protectedThis = Ref { *this }, chunk = WTF::move(chunk)] mutable {
 +            return protectedThis->decodeOnQueue(WTF::move(chunk));
 +        });
 +    }
@@ -54075,7 +54075,7 @@ index 0000000000000000000000000000000000000000..56fbe5fb5c1297a80a57eac6f88b7c7f
 +
 +    Ref<DecodePromise> decode(AudioEncodedData&& chunk) final
 +    {
-+        return invokeAsync(m_queue.get(), [protectedThis = Ref { *this }, chunk = WTF::move(chunk).isolatedCopy()] mutable {
++        return invokeAsync(m_queue.get(), [protectedThis = Ref { *this }, chunk = WTF::move(chunk)] mutable {
 +            return protectedThis->decodeOnQueue(WTF::move(chunk));
 +        });
 +    }
@@ -54462,7 +54462,7 @@ index 0000000000000000000000000000000000000000..56fbe5fb5c1297a80a57eac6f88b7c7f
 +
 +    Ref<DecodePromise> decode(AudioEncodedData&& chunk) final
 +    {
-+        return invokeAsync(m_queue.get(), [protectedThis = Ref { *this }, chunk = WTF::move(chunk).isolatedCopy()] mutable {
++        return invokeAsync(m_queue.get(), [protectedThis = Ref { *this }, chunk = WTF::move(chunk)] mutable {
 +            return protectedThis->decodeOnQueue(WTF::move(chunk));
 +        });
 +    }
@@ -118562,7 +118562,7 @@ index 0000000000000000000000000000000000000000..17f7ae54c2ba7d76bf8f2f74a3169b22
 +#endif // USE(LIBWEBRTC) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/haiku/WebCodecsHaiku.cpp b/Source/WebCore/platform/mediastream/libwebrtc/haiku/WebCodecsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f8d5c86a2f64f12004c267bb03062bbf4a6e414e
+index 0000000000000000000000000000000000000000..350c14283840938dee5c0eb42b88b75fab51de33
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/haiku/WebCodecsHaiku.cpp
 @@ -0,0 +1,1021 @@
@@ -118908,7 +118908,7 @@ index 0000000000000000000000000000000000000000..f8d5c86a2f64f12004c267bb03062bbf
 +
 +    Ref<DecodePromise> decode(VideoEncodedData&& frame) final
 +    {
-+        return invokeAsync(m_decoder->queue(), [frame = WTF::move(frame).isolatedCopy(), decoder = m_decoder] mutable {
++        return invokeAsync(m_decoder->queue(), [frame = WTF::move(frame), decoder = m_decoder] mutable {
 +            return decoder->decode(WTF::move(frame));
 +        });
 +    }
@@ -119298,7 +119298,7 @@ index 0000000000000000000000000000000000000000..f8d5c86a2f64f12004c267bb03062bbf
 +    {
 +    }
 +
-+    Ref<DecodePromise> decode(VideoEncodedData&& frame) final { return m_decoder->decode(WTF::move(frame).isolatedCopy()); }
++    Ref<DecodePromise> decode(VideoEncodedData&& frame) final { return m_decoder->decode(WTF::move(frame)); }
 +    Ref<GenericPromise> flush() final { return m_decoder->flush(); }
 +    void reset() final { m_decoder->close(); }
 +    void close() final { m_decoder->close(); }
@@ -140998,7 +140998,7 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..0d947e775869ea6886652d038136e497
      if (m_ignoresWillChangeOverBudget)
          return false;
 diff --git a/Source/WebCore/rendering/RenderLayerScrollableArea.cpp b/Source/WebCore/rendering/RenderLayerScrollableArea.cpp
-index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..c29403f51ca8b5f50f3f4dd827edf39c149d991b 100644
+index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..734dadb01bfc7617e0aa58247a0ba169199a4da2 100644
 --- a/Source/WebCore/rendering/RenderLayerScrollableArea.cpp
 +++ b/Source/WebCore/rendering/RenderLayerScrollableArea.cpp
 @@ -267,9 +267,20 @@ void RenderLayerScrollableArea::setScrollPosition(const ScrollPosition& position
@@ -141019,7 +141019,7 @@ index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..c29403f51ca8b5f50f3f4dd827edf39c
  {
 -    return scrollOffset.constrainedBetween(minimumScrollOffset(), maximumScrollOffset());
 +    auto offset = scrollOffset.constrainedBetween(minimumScrollOffset(), maximumScrollOffset());
-+    return offsetForScrollableAxes(offset, scrollOrigin(), m_layer.renderer().style());
++    return offsetForScrollableAxes(offset, scrollOrigin(), m_layer->renderer().style());
  }
  
  bool RenderLayerScrollableArea::requestScrollToPosition(const ScrollPosition& position, const ScrollPositionChangeOptions& options)
@@ -141027,7 +141027,7 @@ index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..c29403f51ca8b5f50f3f4dd827edf39c
  {
      ScrollOffset clampedScrollOffset = options.clamping == ScrollClamping::Clamped ? clampScrollOffset(scrollOffset) : scrollOffset;
      ScrollOffset snappedOffset = ceiledIntPoint(scrollAnimator().scrollOffsetAdjustedForSnapping(clampedScrollOffset, options.snapPointSelectionMethod));
-+    snappedOffset = offsetForScrollableAxes(snappedOffset, scrollOrigin(), m_layer.renderer().style());
++    snappedOffset = offsetForScrollableAxes(snappedOffset, scrollOrigin(), m_layer->renderer().style());
      auto snappedPosition = scrollPositionFromOffset(snappedOffset);
  
      // The scrolling tree applies originalScrollDelta without snapping, so send the snapped position instead.
@@ -141057,7 +141057,7 @@ index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..c29403f51ca8b5f50f3f4dd827edf39c
  void RenderLayerScrollableArea::setScrollOffset(const ScrollOffset& offset)
  {
 -    scrollTo(scrollPositionFromOffset(offset));
-+    scrollTo(scrollPositionFromOffset(offsetForScrollableAxes(offset, scrollOrigin(), m_layer.renderer().style())));
++    scrollTo(scrollPositionFromOffset(offsetForScrollableAxes(offset, scrollOrigin(), m_layer->renderer().style())));
  }
  
  std::optional<ScrollingNodeID> RenderLayerScrollableArea::scrollingNodeID() const
