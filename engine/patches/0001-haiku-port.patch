@@ -1639,10 +1639,10 @@ index 3b568beffe81fa68fabec9f82f1c8764b40abace..071320a5d118211d691bd89e50a50fe7
                                  functions->hasGLESExtension("GL_EXT_texture_norm16"));
  
 diff --git a/Source/ThirdParty/libwebrtc/CMakeLists.txt b/Source/ThirdParty/libwebrtc/CMakeLists.txt
-index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80f9ba7ae7 100644
+index 840a48425d462583f6d70097a31b0e61dd2c191c..43ef4dbe44323d48c3b33d6e751ac07cb5fe3455 100644
 --- a/Source/ThirdParty/libwebrtc/CMakeLists.txt
 +++ b/Source/ThirdParty/libwebrtc/CMakeLists.txt
-@@ -48,7 +48,15 @@ macro(LIBWEBRTC_UNIFY_SOURCES _target)
+@@ -48,7 +48,21 @@ macro(LIBWEBRTC_UNIFY_SOURCES _target)
      endif ()
  endmacro()
  
@@ -1652,6 +1652,12 @@ index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80
 +if (HAIKU OR ANDROID OR SUMMIT_LINUX)
 +    set(SUMMIT_WEBRTC_POSIX ON)
 +endif ()
++# Summit for Windows (clang-cl): the same bundled libraries and choices, with
++# WEBRTC_WIN in place of WEBRTC_POSIX (see SUMMIT_WEBRTC_WIN below).
++if (WIN32 AND PORT STREQUAL "Win")
++    set(SUMMIT_WEBRTC_POSIX ON)
++    set(SUMMIT_WEBRTC_WIN ON)
++endif ()
 +
 +# Haiku and Android: no ALSA (WebKit's LibWebRTCAudioModule drives audio), no
 +# libevent (the stdlib task queue is used), and the bundled Opus is built below.
@@ -1659,7 +1665,39 @@ index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80
      find_package(LibEvent)
      if (NOT LIBEVENT_FOUND)
          message(FATAL_ERROR "libevent is needed for USE_LIBWEBRTC.")
-@@ -2524,22 +2532,26 @@ else ()
+@@ -2260,8 +2274,29 @@ if (APPLE AND WTF_CPU_ARM64)
+ endif ()
+ 
+ # TODO: _NASM support for platforms that require it.
+-list(APPEND webrtc_SOURCES ${BCM_SOURCES_ASM})
+-list(APPEND webrtc_SOURCES ${CRYPTO_SOURCES_ASM})
++# Windows: BoringSSL is built without assembly (OPENSSL_NO_ASM below); the
++# .S files are for ELF and Mach-O, and DTLS and SRTP need little of it.
++if (SUMMIT_WEBRTC_WIN)
++    # The WIN32 list above fills an unused variable; getifaddrs is POSIX only,
++    # and WebKit does not use libwebrtc's capture options (whose Status::ERROR
++    # collides with wingdi.h's ERROR).
++    list(APPEND webrtc_SOURCES
++        Source/third_party/abseil-cpp/absl/synchronization/internal/win32_waiter.cc
++        Source/third_party/abseil-cpp/absl/time/internal/cctz/src/time_zone_name_win.cc
++        Source/webrtc/rtc_base/task_queue_win.cc
++        Source/webrtc/rtc_base/win32.cc
++        Source/webrtc/rtc_base/win/windows_version.cc
++        ${SUMMIT_WINDOWS_PORT}/VpxFloatControlWin.c
++    )
++    list(REMOVE_ITEM webrtc_SOURCES
++        Source/webrtc/modules/video_capture/video_capture_options.cc
++        Source/webrtc/rtc_base/ifaddrs_android.cc
++        Source/webrtc/rtc_base/ifaddrs_converter.cc
++    )
++else ()
++    list(APPEND webrtc_SOURCES ${BCM_SOURCES_ASM})
++    list(APPEND webrtc_SOURCES ${CRYPTO_SOURCES_ASM})
++endif ()
+ 
+ if (WTF_CPU_ARM OR WTF_CPU_ARM64)
+     list(APPEND webrtc_neon_SOURCES
+@@ -2524,22 +2559,26 @@ else ()
          Source/third_party/libyuv/source/scale.cc
          Source/third_party/libyuv/source/scale_neon.cc
          Source/third_party/libyuv/source/scale_neon64.cc
@@ -1698,7 +1736,7 @@ index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80
      endif ()
  endif ()
  
-@@ -2550,8 +2562,58 @@ set_source_files_properties(
+@@ -2550,8 +2589,58 @@ set_source_files_properties(
      Source/third_party/boringssl/src/crypto/bio/socket.cc
      PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
  
@@ -1758,10 +1796,73 @@ index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80
      set(webrtc_NO_UNIFY_SOURCES
          Source/third_party/abseil-cpp/absl/debugging/internal/utf8_for_code_point.cc
          Source/third_party/abseil-cpp/absl/time/internal/cctz/src/time_zone_posix.cc
-@@ -2710,6 +2772,44 @@ if (APPLE)
+@@ -2637,7 +2726,6 @@ target_compile_definitions(webrtc PRIVATE
+   HAVE_CONFIG_H
+   HAVE_LRINT
+   HAVE_LRINTF
+-  HAVE_NETINET_IN_H
+   HAVE_SCTP
+   HAVE_STDINT_H
+   HAVE_STDLIB_H
+@@ -2645,7 +2733,6 @@ target_compile_definitions(webrtc PRIVATE
+   HAVE_WEBRTC_VIDEO
+   HAVE_WEBRTC_VOICE
+   JSON_USE_EXCEPTION=0
+-  NON_WINDOWS_DEFINE
+   NO_MAIN_THREAD_WRAPPING
+   OPENSSL_ASM
+   $<$<STREQUAL:${PORT},Cocoa>:OPENSSL_SMALL>
+@@ -2667,17 +2754,34 @@ target_compile_definitions(webrtc PRIVATE
+   WEBRTC_OPUS_SUPPORT_120MS_PTIME=0
+   WEBRTC_OPUS_VARIABLE_COMPLEXITY=0
+   WEBRTC_USE_BUILTIN_OPUS=1
+-  WEBRTC_POSIX
+   WEBRTC_USE_BUILTIN_ISAC_FIX=1
+   WEBRTC_USE_BUILTIN_ISAC_FLOAT=0
+   WEBRTC_USE_H265=1
+   WEBRTC_WITHOUT_RUST
+   RTC_ENABLE_H265
+   WTF_USE_DYNAMIC_ANNOTATIONS=1
+-  _GNU_SOURCE
+-  HWAES
+ )
+ 
++if (SUMMIT_WEBRTC_WIN)
++    target_compile_definitions(webrtc PRIVATE
++        NOMINMAX
++        OPENSSL_NO_ASM
++        WEBRTC_WIN
++        WIN32_LEAN_AND_MEAN
++        _CRT_SECURE_NO_WARNINGS
++        _USE_MATH_DEFINES
++        _WINSOCK_DEPRECATED_NO_WARNINGS
++    )
++else ()
++    target_compile_definitions(webrtc PRIVATE
++        HAVE_NETINET_IN_H
++        HWAES
++        NON_WINDOWS_DEFINE
++        WEBRTC_POSIX
++        _GNU_SOURCE
++    )
++endif ()
++
+ if (ENABLE_AV1)
+     target_compile_definitions(webrtc PRIVATE
+         RTC_USE_LIBAOM_AV1_ENCODER
+@@ -2710,6 +2814,53 @@ if (APPLE)
      else ()
          target_compile_definitions(webrtc PRIVATE WEBRTC_IOS)
      endif ()
++elseif (SUMMIT_WEBRTC_WIN)
++    # WEBRTC_WIN (above) with the bundled libvpx and libwebm, as on Linux.
++    target_compile_definitions(webrtc PRIVATE
++        WEBRTC_ARCH_LITTLE_ENDIAN
++    )
++    target_include_directories(webrtc PRIVATE
++        Source/third_party/libvpx/source/libvpx
++        Source/third_party/libwebm
++    )
 +elseif (ANDROID OR SUMMIT_LINUX)
 +    # As on Haiku (below): POSIX without WEBRTC_LINUX or WEBRTC_ANDROID (whose
 +    # audio and video capture are Java's; WebKit's own drive them here).
@@ -1803,7 +1904,7 @@ index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80
  else ()
      target_compile_definitions(webrtc PRIVATE
          SCTP_PROCESS_LEVEL_LOCKS
-@@ -2787,6 +2887,12 @@ if (APPLE)
+@@ -2787,6 +2938,14 @@ if (APPLE)
      if (ENABLE_AV1)
          target_link_libraries(webrtc aom dav1d)
      endif ()
@@ -1813,10 +1914,43 @@ index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80
 +    target_link_libraries(webrtc opus log)
 +elseif (SUMMIT_LINUX)
 +    target_link_libraries(webrtc opus)
++elseif (SUMMIT_WEBRTC_WIN)
++    target_link_libraries(webrtc opus bcrypt crypt32 iphlpapi secur32 winmm ws2_32)
  else ()
      target_link_libraries(webrtc ${LIBEVENT_LIBRARY})
      target_link_libraries(webrtc ${LIBOPUS_LIBRARY})
-@@ -2909,7 +3015,8 @@ target_include_directories(sframe PRIVATE
+@@ -2850,13 +3009,11 @@ add_library(libsrtp OBJECT ${libsrtp_SOURCES})
+ 
+ target_compile_definitions(libsrtp PRIVATE
+     GCM
+-    HAVE_ARPA_INET_H
+     HAVE_CONFIG_H
+     HAVE_INT16_T
+     HAVE_INT32_T
+     HAVE_INT8_T
+     HAVE_INTTYPES_H
+-    HAVE_NETINET_IN_H
+     HAVE_STDINT_H
+     HAVE_STDLIB_H
+     HAVE_STRING_H
+@@ -2865,11 +3022,15 @@ target_compile_definitions(libsrtp PRIVATE
+     HAVE_UINT32_T
+     HAVE_UINT64_T
+     HAVE_UINT8_T
+-    HAVE_UNISTD_H
+     OPENSSL
+     PACKAGE_STRING="libsrtp2 2.1.0-pre"
+     PACKAGE_VERSION="2.1.0-pre"
+ )
++if (SUMMIT_WEBRTC_WIN)
++    target_compile_definitions(libsrtp PRIVATE HAVE_WINSOCK2_H)
++else ()
++    target_compile_definitions(libsrtp PRIVATE HAVE_ARPA_INET_H HAVE_NETINET_IN_H HAVE_UNISTD_H)
++endif ()
+ 
+ if (BORINGSSL_PREFIX)
+     target_compile_definitions(libsrtp PRIVATE BORINGSSL_PREFIX=${BORINGSSL_PREFIX})
+@@ -2909,7 +3070,8 @@ target_include_directories(sframe PRIVATE
      Source/third_party/sframe/src/include
  )
  
@@ -1826,7 +1960,7 @@ index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80
      set(opus_SOURCES
          Source/third_party/opus/src/celt/kiss_fft.c
          Source/third_party/opus/src/celt/rate.c
-@@ -3136,7 +3243,19 @@ if (APPLE)
+@@ -3136,7 +3298,19 @@ if (APPLE)
              OPUS_ARM_PRESUME_NEON_INTR
          )
      endif ()
@@ -1846,7 +1980,28 @@ index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80
      add_library(yuv STATIC
          Source/third_party/libvpx/source/libvpx/third_party/libyuv/source/scale.cc
          Source/third_party/libvpx/source/libvpx/third_party/libyuv/source/compare.cc
-@@ -3830,7 +3949,35 @@ if (APPLE)
+@@ -3714,7 +3888,19 @@ if (APPLE)
+         )
+     endif ()
+ else ()
+-    if (WTF_CPU_X86_64)
++    if (WTF_CPU_X86_64 AND SUMMIT_WEBRTC_WIN)
++        # Linux's x64 configuration with Windows threads: libvpx implements
++        # its pthread calls on Win32 when HAVE_PTHREAD_H is 0.
++        set(_vpx_win_config "${CMAKE_CURRENT_BINARY_DIR}/vpx-config-win-x64")
++        file(MAKE_DIRECTORY "${_vpx_win_config}")
++        foreach (_vpx_config_file vpx_config.h vpx_config.asm vpx_config.c vpx_dsp_rtcd.h vp8_rtcd.h vp9_rtcd.h vpx_scale_rtcd.h)
++            file(READ "Source/third_party/libvpx/source/config/linux/x64/${_vpx_config_file}" _vpx_config)
++            string(REPLACE "HAVE_PTHREAD_H 1" "HAVE_PTHREAD_H 0" _vpx_config "${_vpx_config}")
++            file(CONFIGURE OUTPUT "${_vpx_win_config}/${_vpx_config_file}" CONTENT "${_vpx_config}" @ONLY)
++        endforeach ()
++        list(APPEND vpx_INCLUDE_DIRECTORIES "${_vpx_win_config}")
++        list(APPEND vpx_SOURCES "${_vpx_win_config}/vpx_config.c")
++    elseif (WTF_CPU_X86_64)
+         list(APPEND vpx_INCLUDE_DIRECTORIES
+             Source/third_party/libvpx/source/config/linux/x64
+         )
+@@ -3830,7 +4016,35 @@ if (APPLE)
      endif ()
  endif ()
  
@@ -1883,7 +2038,7 @@ index 840a48425d462583f6d70097a31b0e61dd2c191c..86d7b24d7b70086185d98e5d2bdf7d80
      if (APPLE)
          # Assemble the .asm sources with the in-tree yasm, matching the Xcode
          # build. Other ports assemble them as ASM_NASM sources of the vpx
-@@ -3876,6 +4023,16 @@ elseif (WTF_CPU_ARM64)
+@@ -3876,6 +4090,16 @@ elseif (WTF_CPU_ARM64)
  endif ()
  
  target_include_directories(vpx PRIVATE ${vpx_INCLUDE_DIRECTORIES})
@@ -4182,7 +4337,7 @@ index 9c5818a1e82f1609424b2700d6e9581639607b12..46ea3105daa72fb469eabddb865495c1
                         << ip.ToSensitiveString();
        continue;
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.cc
-index 7986af4ea5ebee1cd9f3b6910a0b6abe3cb2ecb6..ea264b371514a07495410b3648d6304cb847dbad 100644
+index 7986af4ea5ebee1cd9f3b6910a0b6abe3cb2ecb6..06ceae54d6847291b0b31b4db7a026b87fb9b434 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.cc
 @@ -83,6 +83,36 @@ typedef void* SockOptArg;
@@ -4251,12 +4406,15 @@ index 7986af4ea5ebee1cd9f3b6910a0b6abe3cb2ecb6..ea264b371514a07495410b3648d6304c
  #elif defined(WEBRTC_POSIX)
        *slevel = IPPROTO_IP;
        *sopt = IP_MTU_DISCOVER;
-@@ -893,7 +927,7 @@ SocketDispatcher::~SocketDispatcher() {
+@@ -893,7 +927,10 @@ SocketDispatcher::~SocketDispatcher() {
  
  bool SocketDispatcher::Initialize() {
    RTC_DCHECK(s_ != INVALID_SOCKET);
 -#if defined(WEBRTC_WEBKIT_BUILD)
-+#if defined(WEBRTC_WEBKIT_BUILD) && !defined(WEBRTC_USE_POLL)
++  // Summit for Windows (#606): a Windows SOCKET is a handle, not a small
++  // descriptor, and the socket server waits with WSAEventSelect rather than
++  // select(), so FD_SETSIZE does not limit it.
++#if defined(WEBRTC_WEBKIT_BUILD) && !defined(WEBRTC_USE_POLL) && !defined(WEBRTC_WIN)
    if (s_ < 0 || s_ >= FD_SETSIZE) {
      RTC_LOG_ERR(LS_ERROR) << "SocketDispatcher::Initialize, file descriptor is invalid";
      return false;
@@ -5403,6 +5561,22 @@ index 9f5aece395b035c89725a0e5ef21823f11a04427..88c2e6d3dc0c65ed4c8e5e48980253dd
  #define USE_CONCATENATED_IMPULSE_RESPONSES 1
  #endif
  
+diff --git a/Source/WTF/wtf/PlatformWin.cmake b/Source/WTF/wtf/PlatformWin.cmake
+index bc9cd6453468244f148584d9edd48c5d65693d64..ca183f21cfbcd33f408e29324b3e58f881093c46 100644
+--- a/Source/WTF/wtf/PlatformWin.cmake
++++ b/Source/WTF/wtf/PlatformWin.cmake
+@@ -36,6 +36,11 @@ list(APPEND WTF_PUBLIC_HEADERS
+     win/Win32Handle.h
+ )
+ 
++# Summit (#606): WebRTC's network code shares the sockaddr helpers.
++if (USE_LIBWEBRTC)
++    list(APPEND WTF_PUBLIC_HEADERS posix/SocketPOSIX.h)
++endif ()
++
+ list(APPEND WTF_LIBRARIES
+     DbgHelp
+     shlwapi
 diff --git a/Source/WTF/wtf/RunLoop.cpp b/Source/WTF/wtf/RunLoop.cpp
 index 3098707af8048d8c2976e63fb86c6e5c1135ec12..076fceb244b5186bac738edeb2b8f32fc6fbf1b5 100644
 --- a/Source/WTF/wtf/RunLoop.cpp
@@ -7384,6 +7558,25 @@ index 581c21b35e31c8af0f8ecb698586bf6f023bb132..0ab9b3d335549f2646bea23957ad5812
      while (madvise(address, bytes, MADV_DONTNEED) == -1 && errno == EAGAIN) { }
  #else
      UNUSED_PARAM(address);
+diff --git a/Source/WTF/wtf/posix/SocketPOSIX.h b/Source/WTF/wtf/posix/SocketPOSIX.h
+index bebb1a24afb19c2fe3888cf36a3caedd115c4d84..92530a67e69d623b819e9e3bd6ddf9ce0f391083 100644
+--- a/Source/WTF/wtf/posix/SocketPOSIX.h
++++ b/Source/WTF/wtf/posix/SocketPOSIX.h
+@@ -25,7 +25,14 @@
+ 
+ #pragma once
+ 
++#include <wtf/Platform.h>
++#if OS(WINDOWS) && USE(SUMMIT)
++// Summit's Windows WebRTC (#606) shares these sockaddr helpers.
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#else
+ #include <sys/socket.h>
++#endif
+ #include <wtf/Compiler.h>
+ #include <wtf/Function.h>
+ #include <wtf/TypeCasts.h>
 diff --git a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
 index cc783ad74ec66b12e29a25fe75e85eaa6d389222..1d917615467d5ea23fa6046aad9dc4e9feee1ed3 100644
 --- a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
@@ -47018,7 +47211,7 @@ index 0000000000000000000000000000000000000000..029cc6d2189f48e938cedd6235ae43a4
 +    [SecureContext] undefined unregisterProtocolHandler(DOMString scheme, USVString url);
 +};
 diff --git a/Source/WebCore/page/Page.cpp b/Source/WebCore/page/Page.cpp
-index e8c6f5c3158e93849066b801ee20bb253d6ca508..b9a6e9ff9506ddd427a4e05708a7a851086cf93d 100644
+index e8c6f5c3158e93849066b801ee20bb253d6ca508..f6b434a82f7827cb49d017ad7404090be9446b37 100644
 --- a/Source/WebCore/page/Page.cpp
 +++ b/Source/WebCore/page/Page.cpp
 @@ -93,6 +93,10 @@
@@ -47420,7 +47613,20 @@ index e8c6f5c3158e93849066b801ee20bb253d6ca508..b9a6e9ff9506ddd427a4e05708a7a851
      // FIXME: The visibility state should be stored on the top-level document.
      // https://bugs.webkit.org/show_bug.cgi?id=116769
  
-@@ -5360,6 +5561,20 @@ OptionSet<FilterRenderingMode> Page::preferredFilterRenderingModes(const Graphic
+@@ -5286,7 +5487,11 @@ void Page::configureLoggingChannel(const String& channelName, WTFLogChannelState
+ 
+ #if USE(LIBWEBRTC)
+         RefPtr localMainFrame = dynamicDowncast<LocalFrame>(m_mainFrame.get());
+-        if (channel == &LogWebRTC && localMainFrame && localMainFrame->document() && isAlwaysOnLoggingAllowed() && (m_settings->webCodecsVideoEnabled() || m_settings->peerConnectionEnabled()))
++        bool usesWebRTCLogging = m_settings->peerConnectionEnabled();
++#if ENABLE(WEB_CODECS)
++        usesWebRTCLogging = usesWebRTCLogging || m_settings->webCodecsVideoEnabled();
++#endif
++        if (channel == &LogWebRTC && localMainFrame && localMainFrame->document() && isAlwaysOnLoggingAllowed() && usesWebRTCLogging)
+             webRTCProvider().setLoggingLevel(LogWebRTC.level);
+ #endif
+     }
+@@ -5360,6 +5565,20 @@ OptionSet<FilterRenderingMode> Page::preferredFilterRenderingModes(const Graphic
          modes.add(FilterRenderingMode::Accelerated);
  #endif
  
@@ -47441,7 +47647,7 @@ index e8c6f5c3158e93849066b801ee20bb253d6ca508..b9a6e9ff9506ddd427a4e05708a7a851
      UNUSED_PARAM(context);
  
  #if USE(GRAPHICS_CONTEXT_FILTERS)
-@@ -6348,8 +6563,15 @@ bool Page::requiresScriptTrackingPrivacyProtections(const URL& scriptURL) const
+@@ -6348,8 +6567,15 @@ bool Page::requiresScriptTrackingPrivacyProtections(const URL& scriptURL) const
          if (document->quirks().needsConsistentQueryParameterFilteringQuirkForScript(scriptURL))
              return true;
      }
@@ -47457,7 +47663,7 @@ index e8c6f5c3158e93849066b801ee20bb253d6ca508..b9a6e9ff9506ddd427a4e05708a7a851
  
      return chrome().client().requiresScriptTrackingPrivacyProtections(scriptURL, protect(mainFrameOrigin()));
  }
-@@ -6368,6 +6590,12 @@ void Page::applyWindowFeatures(const WindowFeatures& features)
+@@ -6368,6 +6594,12 @@ void Page::applyWindowFeatures(const WindowFeatures& features)
  
      // FIXME: We should reconcile the initialization of viewport arguments between iOS and non-IOS.
  #if !PLATFORM(IOS_FAMILY)
@@ -53361,7 +53567,7 @@ index 0000000000000000000000000000000000000000..f90752ae05a1247bdd08fb35db4297e7
 +#endif // ENABLE(WEB_AUDIO) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/audio/haiku/HaikuAudioData.h b/Source/WebCore/platform/audio/haiku/HaikuAudioData.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f51db563b6ab1c1ce8ec98e8a3f6e68985fec3c2
+index 0000000000000000000000000000000000000000..b2fd38fd1ac3d793d93aeecfe1adf17dbd8f4781
 --- /dev/null
 +++ b/Source/WebCore/platform/audio/haiku/HaikuAudioData.h
 @@ -0,0 +1,94 @@
@@ -53384,7 +53590,7 @@ index 0000000000000000000000000000000000000000..f51db563b6ab1c1ce8ec98e8a3f6e689
 +
 +#pragma once
 +
-+#if PLATFORM(HAIKU)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "AudioStreamDescription.h"
 +#include "PlatformAudioData.h"
@@ -53458,7 +53664,7 @@ index 0000000000000000000000000000000000000000..f51db563b6ab1c1ce8ec98e8a3f6e689
 +static bool isType(const WebCore::PlatformAudioData& data) { return data.kind() == WebCore::PlatformAudioData::Kind::HaikuAudioData; }
 +SPECIALIZE_TYPE_TRAITS_END()
 +
-+#endif // PLATFORM(HAIKU)
++#endif // (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.cpp b/Source/WebCore/platform/audio/haiku/WebCodecsAudioHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..56fbe5fb5c1297a80a57eac6f88b7c7fe69f5dbb
@@ -57923,20 +58129,23 @@ index 417368990b9e0e77844a3a8514e0683009a654c1..9a685b1cf5955570cf755384479bf217
      Ref<JSON::Object> toJSONObject() const;
  
 diff --git a/Source/WebCore/platform/graphics/MediaPlayer.cpp b/Source/WebCore/platform/graphics/MediaPlayer.cpp
-index fee563c2d3bdd4a362cb59f921243ed04e0672c8..2047b93f5ce6b1f9feb0f324126fe264aac8323f 100644
+index fee563c2d3bdd4a362cb59f921243ed04e0672c8..91902de622dc3b33dd8d508b0c47e5c13bbed361 100644
 --- a/Source/WebCore/platform/graphics/MediaPlayer.cpp
 +++ b/Source/WebCore/platform/graphics/MediaPlayer.cpp
-@@ -25,6 +25,9 @@
+@@ -25,6 +25,12 @@
  
  #include "config.h"
  #include "MediaPlayer.h"
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
 +#include "TabAudioOutput.h"
++#if PLATFORM(WIN)
++#include "MediaPlayerPrivateMediaStreamHaiku.h"
++#endif
 +#endif
  
  #include <wtf/text/TextStream.h>
  
-@@ -112,6 +115,20 @@
+@@ -112,6 +118,20 @@
  
  #endif // PLATFORM(COCOA)
  
@@ -57957,7 +58166,7 @@ index fee563c2d3bdd4a362cb59f921243ed04e0672c8..2047b93f5ce6b1f9feb0f324126fe264
  #if USE(EXTERNAL_HOLEPUNCH)
  #include "MediaPlayerPrivateHolePunch.h"
  #endif
-@@ -122,6 +139,19 @@
+@@ -122,6 +142,19 @@
  
  namespace WebCore {
  
@@ -57977,7 +58186,7 @@ index fee563c2d3bdd4a362cb59f921243ed04e0672c8..2047b93f5ce6b1f9feb0f324126fe264
  WTF_MAKE_TZONE_ALLOCATED_IMPL(MediaPlayer);
  WTF_MAKE_TZONE_ALLOCATED_IMPL(MediaPlayerFactory);
  
-@@ -351,6 +381,16 @@ static void buildMediaEnginesVector() WTF_REQUIRES_LOCK(mediaEngineVectorLock)
+@@ -351,6 +384,21 @@ static void buildMediaEnginesVector() WTF_REQUIRES_LOCK(mediaEngineVectorLock)
      }
  #endif
  
@@ -57991,10 +58200,15 @@ index fee563c2d3bdd4a362cb59f921243ed04e0672c8..2047b93f5ce6b1f9feb0f324126fe264
 +#endif
 +#endif
 +
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM) && PLATFORM(WIN)
++    // Summit for Windows plays MediaStreams as air/OS does.
++    MediaPlayerPrivateMediaStreamHaiku::registerMediaEngine(addMediaEngine);
++#endif
++
  #if USE(MEDIA_FOUNDATION)
      MediaPlayerPrivateMediaFoundation::registerMediaEngine(addMediaEngine);
  #endif
-@@ -1836,8 +1876,9 @@ bool MediaPlayer::isGStreamerHolePunchingEnabled()
+@@ -1836,8 +1884,9 @@ bool MediaPlayer::isGStreamerHolePunchingEnabled()
  {
      return protect(client())->isGStreamerHolePunchingEnabled();
  }
@@ -58005,7 +58219,7 @@ index fee563c2d3bdd4a362cb59f921243ed04e0672c8..2047b93f5ce6b1f9feb0f324126fe264
  void MediaPlayer::setPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayerBufferProxy>&& proxy)
  {
      if (m_private)
-@@ -1849,7 +1890,6 @@ RefPtr<CoordinatedPlatformLayerBufferProxy> MediaPlayer::platformLayerBufferProx
+@@ -1849,7 +1898,6 @@ RefPtr<CoordinatedPlatformLayerBufferProxy> MediaPlayer::platformLayerBufferProx
      return m_private ? protect(m_private)->platformLayerBufferProxy() : nullptr;
  }
  #endif
@@ -86113,7 +86327,7 @@ index 0000000000000000000000000000000000000000..f076d98bc96388154705e67d0d392947
 +#endif // ENABLE(MEDIA_SOURCE)
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6566f23e4acebb75cb722fed361acaba708cb86
+index 0000000000000000000000000000000000000000..db8fd76bdc737283613f206d63b123ca8d1db700
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp
 @@ -0,0 +1,539 @@
@@ -86137,7 +86351,7 @@ index 0000000000000000000000000000000000000000..b6566f23e4acebb75cb722fed361acab
 +#include "config.h"
 +#include "MediaPlayerPrivateMediaStreamHaiku.h"
 +
-+#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#if ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "AudioTrackPrivateMediaStream.h"
 +#if USE(SUMMIT)
@@ -86655,10 +86869,10 @@ index 0000000000000000000000000000000000000000..b6566f23e4acebb75cb722fed361acab
 +
 +} // namespace WebCore
 +
-+#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#endif // ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7c73d4c841ba7cfa514de2386995d9b412514b87
+index 0000000000000000000000000000000000000000..b99c4955baff783f470c2023faf11f1245450586
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.h
 @@ -0,0 +1,154 @@
@@ -86681,7 +86895,7 @@ index 0000000000000000000000000000000000000000..7c73d4c841ba7cfa514de2386995d9b4
 +
 +#pragma once
 +
-+#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#if ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "MediaPlayerPrivate.h"
 +#include "MediaStreamPrivate.h"
@@ -86815,7 +87029,7 @@ index 0000000000000000000000000000000000000000..7c73d4c841ba7cfa514de2386995d9b4
 +
 +} // namespace WebCore
 +
-+#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#endif // ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaResourceTransferHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaResourceTransferHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..72051d20d126320971a44949c868b6760856b8ee
@@ -89196,14 +89410,18 @@ index 0000000000000000000000000000000000000000..d0b15296afd35faee483192d1e27495d
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/TabAudioPCMHaiku.h b/Source/WebCore/platform/graphics/haiku/TabAudioPCMHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d1bf2d7501736edb6afad88cc0312bd4cc4ba09
+index 0000000000000000000000000000000000000000..0cc5ea4d7660f412fd1b0bc2b33f5969432f7923
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/TabAudioPCMHaiku.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,81 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
-+#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM) && !PLATFORM(HAIKU)
++#include "TabAudioOutput.h"
++#endif
++
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 +#include "TabAudioOutput.h"
 +#include <MediaDefs.h>
 +#include <algorithm>
@@ -111200,10 +111418,10 @@ index 0000000000000000000000000000000000000000..2e5d583bddfb55cd642b9d34d375bd3d
 +
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/AudioMediaStreamTrackRenderer.cpp b/Source/WebCore/platform/mediastream/AudioMediaStreamTrackRenderer.cpp
-index d46ed02fb889c9a4fd0e63fa6415b21ffd5ec169..d8ff0e0895e327d7ac166f791696207b41f45b55 100644
+index d46ed02fb889c9a4fd0e63fa6415b21ffd5ec169..25533c0a2f835842c7f1e769366a83f59588705f 100644
 --- a/Source/WebCore/platform/mediastream/AudioMediaStreamTrackRenderer.cpp
 +++ b/Source/WebCore/platform/mediastream/AudioMediaStreamTrackRenderer.cpp
-@@ -35,6 +35,10 @@
+@@ -35,6 +35,14 @@
  #include "AudioMediaStreamTrackRendererCocoa.h"
  #endif
  
@@ -111211,15 +111429,21 @@ index d46ed02fb889c9a4fd0e63fa6415b21ffd5ec169..d8ff0e0895e327d7ac166f791696207b
 +#include "AudioMediaStreamTrackRendererHaiku.h"
 +#endif
 +
++#if PLATFORM(WIN) && USE(SUMMIT)
++#include "AudioMediaStreamTrackRendererWin.h"
++#endif
++
  #if USE(LIBWEBRTC)
  #include "LibWebRTCAudioModule.h"
  #endif
-@@ -51,6 +55,8 @@ RefPtr<AudioMediaStreamTrackRenderer> AudioMediaStreamTrackRenderer::create(Init
+@@ -51,6 +59,10 @@ RefPtr<AudioMediaStreamTrackRenderer> AudioMediaStreamTrackRenderer::create(Init
  {
  #if PLATFORM(COCOA)
      return AudioMediaStreamTrackRendererCocoa::create(WTF::move(init));
 +#elif PLATFORM(HAIKU)
 +    return AudioMediaStreamTrackRendererHaiku::create(WTF::move(init));
++#elif PLATFORM(WIN) && USE(SUMMIT)
++    return AudioMediaStreamTrackRendererWin::create(WTF::move(init));
  #else
      UNUSED_PARAM(init);
      return nullptr;
@@ -111387,14 +111611,14 @@ index e5a0b0cb65dec6c5817695942a0717b24abe1abe..89d6bf8273ca510db189a4d818d2c368
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/mediastream/MediaStreamTrackPrivate.cpp b/Source/WebCore/platform/mediastream/MediaStreamTrackPrivate.cpp
-index 871b0b670650562cb42adbad38e81f23d63f5b54..f671c353c291a9d3dd44e0d9b2809c2a3081d016 100644
+index 871b0b670650562cb42adbad38e81f23d63f5b54..c84e59153f3ccbc82cfbc1f2ddf4307085b3b61e 100644
 --- a/Source/WebCore/platform/mediastream/MediaStreamTrackPrivate.cpp
 +++ b/Source/WebCore/platform/mediastream/MediaStreamTrackPrivate.cpp
 @@ -45,6 +45,8 @@
  #include "MediaStreamTrackAudioSourceProviderCocoa.h"
  #elif ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && USE(GSTREAMER)
  #include "AudioSourceProviderGStreamer.h"
-+#elif ENABLE(WEB_AUDIO) && PLATFORM(HAIKU)
++#elif ENABLE(WEB_AUDIO) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +#include "MediaStreamTrackAudioSourceProviderHaiku.h"
  #else
  #include "WebAudioSourceProvider.h"
@@ -111403,7 +111627,7 @@ index 871b0b670650562cb42adbad38e81f23d63f5b54..f671c353c291a9d3dd44e0d9b2809c2a
      return MediaStreamTrackAudioSourceProviderCocoa::create(*this);
  #elif USE(GSTREAMER)
      return AudioSourceProviderGStreamer::create(*this);
-+#elif PLATFORM(HAIKU)
++#elif (PLATFORM(HAIKU) || PLATFORM(WIN))
 +    return MediaStreamTrackAudioSourceProviderHaiku::create(*this);
  #else
      return nullptr;
@@ -111497,14 +111721,14 @@ index 0000000000000000000000000000000000000000..140f0de336ccb53f52af17c0ed95576b
 +
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp b/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp
-index 770b04832e6737bba65c48a9c9d671be16e0e99a..d6febc538b507d545ac8908eb0fd17061c313522 100644
+index 770b04832e6737bba65c48a9c9d671be16e0e99a..f9612b67b596802969594147fe953587c8f0b9ea 100644
 --- a/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp
 +++ b/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp
 @@ -55,6 +55,10 @@
  #include "VideoFrameCV.h"
  #endif
  
-+#if PLATFORM(HAIKU)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN))
 +#include "VideoFrameHaiku.h"
 +#endif
 +
@@ -111535,14 +111759,14 @@ index 770b04832e6737bba65c48a9c9d671be16e0e99a..d6febc538b507d545ac8908eb0fd1706
  #elif USE(GSTREAMER)
      UNUSED_PARAM(adaptor);
      return reinterpret_cast<VideoFrameGStreamer&>(videoFrame).resizeTo(desiredSize);
-+#elif PLATFORM(HAIKU)
++#elif (PLATFORM(HAIKU) || PLATFORM(WIN))
 +    UNUSED_PARAM(adaptor);
 +    return downcast<VideoFrameHaiku>(videoFrame).resizedTo(desiredSize);
  #else
      UNUSED_PARAM(adaptor);
      UNUSED_PARAM(videoFrame);
 diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSource.h b/Source/WebCore/platform/mediastream/RealtimeMediaSource.h
-index ec5beef7ba5d7f8591300c213e9711c5414713f2..f088e5b82b0dd10f46fd127771c5095c5e3d509f 100644
+index ec5beef7ba5d7f8591300c213e9711c5414713f2..3b8df3f785d022438b48187640dc6d5b08cc13e1 100644
 --- a/Source/WebCore/platform/mediastream/RealtimeMediaSource.h
 +++ b/Source/WebCore/platform/mediastream/RealtimeMediaSource.h
 @@ -59,6 +59,9 @@
@@ -111555,7 +111779,23 @@ index ec5beef7ba5d7f8591300c213e9711c5414713f2..f088e5b82b0dd10f46fd127771c5095c
  #include <wtf/WeakHashSet.h>
  #include <wtf/text/WTFString.h>
  
-@@ -160,6 +163,10 @@ public:
+@@ -115,7 +118,14 @@ public:
+     virtual void hasStartedProducingData() { }
+ };
+ 
+-class WEBCORE_EXPORT RealtimeMediaSource : public AbstractThreadSafeRefCountedAndCanMakeWeakPtr
++// clang-cl refuses exported members in an exported class. WebCore is linked
++// into WebKit2.dll on Windows, so the members' own exports are enough there.
++#if PLATFORM(WIN) && USE(SUMMIT)
++class RealtimeMediaSource
++#else
++class WEBCORE_EXPORT RealtimeMediaSource
++#endif
++    : public AbstractThreadSafeRefCountedAndCanMakeWeakPtr
+ #if !RELEASE_LOG_DISABLED
+     , public LoggerHelper
+ #endif
+@@ -160,6 +170,10 @@ public:
      void endImmediatly() { end(nullptr); }
      virtual void requestToEnd(RealtimeMediaSourceObserver& callingObserver);
      bool isEnded() const { return m_isEnded; }
@@ -111566,7 +111806,7 @@ index ec5beef7ba5d7f8591300c213e9711c5414713f2..f088e5b82b0dd10f46fd127771c5095c
  
      bool muted() const { return m_muted; }
      virtual void setMuted(bool);
-@@ -358,6 +365,9 @@ protected:
+@@ -358,6 +372,9 @@ protected:
      OwnerCallback m_registerOwnerCallback;
  
  private:
@@ -111668,6 +111908,26 @@ index 8b02aa17c88aab2cfdd3f859df040f8958236fb4..73bc733bf3c57f0073bba70eea5a185e
 +#endif
          WTFLogAlways("Audio capture was requested but no device was found amongst %zu devices", audioCaptureFactory().audioCaptureDeviceManager().captureDevices().size());
          request.audioConstraints.mandatoryConstraints.forEach([](auto constraintType, auto& constraint) { constraint.log(constraintType); });
+ 
+diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.h b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.h
+index 2139681aa70a1550c060dbc3011dfc8cd6017d28..c49d422934ef48b3d15cf9e2085831b3d068c8df 100644
+--- a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.h
++++ b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.h
+@@ -65,7 +65,14 @@ public:
+     virtual void deviceWillBeRemoved(const String& persistentId) = 0;
+ };
+ 
+-class WEBCORE_EXPORT RealtimeMediaSourceCenter : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<RealtimeMediaSourceCenter, WTF::DestructionThread::MainRunLoop> {
++// clang-cl refuses exported members in an exported class. WebCore is linked
++// into WebKit2.dll on Windows, so the members' own exports are enough there.
++#if PLATFORM(WIN) && USE(SUMMIT)
++class RealtimeMediaSourceCenter
++#else
++class WEBCORE_EXPORT RealtimeMediaSourceCenter
++#endif
++    : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<RealtimeMediaSourceCenter, WTF::DestructionThread::MainRunLoop> {
+ public:
+     ~RealtimeMediaSourceCenter();
  
 diff --git a/Source/WebCore/platform/mediastream/RealtimeOutgoingAudioSource.cpp b/Source/WebCore/platform/mediastream/RealtimeOutgoingAudioSource.cpp
 index 0d4d0a0000cee5b0d7700554945e0752237f98cf..2053f910315aa73982d5a52f0f3eefc775fce35a 100644
@@ -116411,7 +116671,7 @@ index 0000000000000000000000000000000000000000..8976192572e705b7c0ee640ace92fd34
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.cpp b/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ce5cd3fae7ecdb423308f06a18fc3ef4de23f88
+index 0000000000000000000000000000000000000000..0c7231454cec8927493996979baf3f4e89d8875c
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.cpp
 @@ -0,0 +1,349 @@
@@ -116435,7 +116695,7 @@ index 0000000000000000000000000000000000000000..7ce5cd3fae7ecdb423308f06a18fc3ef
 +#include "config.h"
 +#include "HaikuVoiceProcessing.h"
 +
-+#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#if ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(LIBWEBRTC)
 +
 +#include "LibWebRTCMacros.h"
 +#include <cmath>
@@ -116766,7 +117026,7 @@ index 0000000000000000000000000000000000000000..7ce5cd3fae7ecdb423308f06a18fc3ef
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.h b/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec575a345073b09cdf42bfdd9132ddf956e0ecd6
+index 0000000000000000000000000000000000000000..a14a3e11c399c077ecd986b8e7e540056bcff16f
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuVoiceProcessing.h
 @@ -0,0 +1,119 @@
@@ -116789,7 +117049,7 @@ index 0000000000000000000000000000000000000000..ec575a345073b09cdf42bfdd9132ddf9
 +
 +#pragma once
 +
-+#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#if ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(LIBWEBRTC)
 +
 +#include <memory>
 +#include <span>
@@ -116928,7 +117188,7 @@ index 0000000000000000000000000000000000000000..ec0e2f76b4b248174893ec2ae78f69dd
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/MediaStreamTrackAudioSourceProviderHaiku.cpp b/Source/WebCore/platform/mediastream/haiku/MediaStreamTrackAudioSourceProviderHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..17b6d857867ab75d0f6a5df3e0a890d9eab3fd85
+index 0000000000000000000000000000000000000000..a65230095de372f00c1b0b52c41a49d630055f3e
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/MediaStreamTrackAudioSourceProviderHaiku.cpp
 @@ -0,0 +1,175 @@
@@ -116952,7 +117212,7 @@ index 0000000000000000000000000000000000000000..17b6d857867ab75d0f6a5df3e0a890d9
 +#include "config.h"
 +#include "MediaStreamTrackAudioSourceProviderHaiku.h"
 +
-+#if ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#if ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "AudioBus.h"
 +#include "AudioChannel.h"
@@ -117109,7 +117369,7 @@ index 0000000000000000000000000000000000000000..17b6d857867ab75d0f6a5df3e0a890d9
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/haiku/MediaStreamTrackAudioSourceProviderHaiku.h b/Source/WebCore/platform/mediastream/haiku/MediaStreamTrackAudioSourceProviderHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b391a82343d60fbca362c2f1705b0a2130b317ab
+index 0000000000000000000000000000000000000000..a182531d3fd6b1a3b8f8b022e330d36b8064cd7b
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/MediaStreamTrackAudioSourceProviderHaiku.h
 @@ -0,0 +1,95 @@
@@ -117132,7 +117392,7 @@ index 0000000000000000000000000000000000000000..b391a82343d60fbca362c2f1705b0a21
 +
 +#pragma once
 +
-+#if ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#if ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "MediaStreamTrackPrivate.h"
 +#include "RealtimeMediaSource.h"
@@ -117210,7 +117470,7 @@ index 0000000000000000000000000000000000000000..b391a82343d60fbca362c2f1705b0a21
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/haiku/MockRealtimeSourcesHaiku.cpp b/Source/WebCore/platform/mediastream/haiku/MockRealtimeSourcesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..133e890bfacd7fd96ff541140587f7e6a736b824
+index 0000000000000000000000000000000000000000..fe08946f60a2f15579d334df6d0798ea30578758
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/MockRealtimeSourcesHaiku.cpp
 @@ -0,0 +1,187 @@
@@ -117224,7 +117484,7 @@ index 0000000000000000000000000000000000000000..133e890bfacd7fd96ff541140587f7e6
 +
 +#include "config.h"
 +
-+#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#if ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "HaikuAudioData.h"
 +#include "ImageBuffer.h"
@@ -117400,12 +117660,51 @@ index 0000000000000000000000000000000000000000..133e890bfacd7fd96ff541140587f7e6
 +
 +} // namespace WebCore
 +
-+#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++#endif // ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
+diff --git a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCMacros.h b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCMacros.h
+index 7a5d2da713378ee52f93ef924514c0c62d6f1ab8..d86a1f60c126884eb8beef2a3f3d3c158e6fccd3 100644
+--- a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCMacros.h
++++ b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCMacros.h
+@@ -41,7 +41,11 @@
+ #endif
+ 
+ #define WEBRTC_WEBKIT_BUILD 1
++#if OS(WINDOWS)
++#define WEBRTC_WIN 1
++#else
+ #define WEBRTC_POSIX 1
++#endif
+ #define _COMMON_INCLUDED_
+ 
+ #define WEBRTC_NON_STATIC_TRACE_EVENT_HANDLERS 0
+@@ -56,4 +60,12 @@
+ #undef Read8
+ #undef RoundUp
+ 
++#if OS(WINDOWS) && USE(SUMMIT)
++// shlwapi.h, which WebKit's Windows code includes, maps StrCat to StrCatW
++// and breaks absl::StrCat. Include it now so that it is not read again.
++#include <windows.h>
++#include <shlwapi.h>
++#undef StrCat
++#endif
++
+ #endif // USE(LIBWEBRTC)
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp
-index 14f595f2a59fe5766d3f2fe6ca2876973fba6f16..4a6ea594ac45e96a6dd7c3367a54fbbb81315b5f 100644
+index 14f595f2a59fe5766d3f2fe6ca2876973fba6f16..f2bf9f2c333972b4a763aa7c27c82fc1e9f8a202 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp
-@@ -240,6 +240,11 @@ void LibWebRTCProvider::callOnWebRTCSignalingThread(Function<void()>&& callback)
+@@ -38,7 +38,9 @@
+ #include "PlatformMediaDecodingConfiguration.h"
+ #include "PlatformMediaEncodingConfiguration.h"
+ #include "ProcessQualified.h"
++#if !(OS(WINDOWS) && USE(SUMMIT))
+ #include <dlfcn.h>
++#endif
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+@@ -240,6 +242,11 @@ void LibWebRTCProvider::callOnWebRTCSignalingThread(Function<void()>&& callback)
      threads.signalingThread->PostTask(WTF::move(callback));
  }
  
@@ -117417,7 +117716,7 @@ index 14f595f2a59fe5766d3f2fe6ca2876973fba6f16..4a6ea594ac45e96a6dd7c3367a54fbbb
  webrtc::Thread& LibWebRTCProvider::signalingThread()
  {
      PeerConnectionFactoryAndThreads& threads = staticFactoryAndThreads();
-@@ -438,6 +443,19 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
+@@ -438,6 +445,19 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
          auto basicPortAllocator = makeUniqueWithoutFastMallocCheck<webrtc::BasicPortAllocator>(webrtc::CreateEnvironment(), &networkManager, &packetSocketFactory);
  
          basicPortAllocator->set_allow_tcp_listen(false);
@@ -117437,7 +117736,7 @@ index 14f595f2a59fe5766d3f2fe6ca2876973fba6f16..4a6ea594ac45e96a6dd7c3367a54fbbb
          portAllocator = WTF::move(basicPortAllocator);
      });
  
-@@ -494,9 +512,7 @@ static inline RTCRtpCapabilities toRTCRtpCapabilities(const webrtc::RtpCapabilit
+@@ -494,9 +514,7 @@ static inline RTCRtpCapabilities toRTCRtpCapabilities(const webrtc::RtpCapabilit
  
      });
  
@@ -117449,10 +117748,26 @@ index 14f595f2a59fe5766d3f2fe6ca2876973fba6f16..4a6ea594ac45e96a6dd7c3367a54fbbb
      return capabilities;
  }
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.h b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.h
-index 545f3a94edb43b896ccf03d3d9e786ba14fa312d..e8f4da0d87b0ca8b777105071186d6f2ae65cd18 100644
+index 545f3a94edb43b896ccf03d3d9e786ba14fa312d..c18fd4636d28c3b64d7ad14d0305d4bdc273fc5a 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.h
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.h
-@@ -97,6 +97,7 @@ public:
+@@ -67,7 +67,14 @@ class LibWebRTCAudioModule;
+ class RegistrableDomain;
+ struct PeerConnectionFactoryAndThreads;
+ 
+-class WEBCORE_EXPORT LibWebRTCProvider : public WebRTCProvider {
++// clang-cl refuses exported members in an exported class. WebCore is linked
++// into WebKit2.dll on Windows, so the members' own exports are enough there.
++#if PLATFORM(WIN) && USE(SUMMIT)
++class LibWebRTCProvider
++#else
++class WEBCORE_EXPORT LibWebRTCProvider
++#endif
++    : public WebRTCProvider {
+     WTF_MAKE_TZONE_ALLOCATED_EXPORT(LibWebRTCProvider, WEBCORE_EXPORT);
+ public:
+     static UniqueRef<LibWebRTCProvider> create();
+@@ -97,6 +104,7 @@ public:
      static void callOnWebRTCNetworkThread(Function<void()>&&);
      static void callOnWebRTCSignalingThread(Function<void()>&&);
      NODELETE static bool hasWebRTCThreads();
@@ -118058,7 +118373,7 @@ index 0000000000000000000000000000000000000000..d437b70841446770f6e9c8a35fc339b0
 +#endif // USE(LIBWEBRTC) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCH264DecoderHaiku.h b/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCH264DecoderHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..aa2483d4fdf6e079dbc196ed44a9eaab9ba8fcc4
+index 0000000000000000000000000000000000000000..7947347f5fceb64c6a592178629442538c0475b2
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCH264DecoderHaiku.h
 @@ -0,0 +1,39 @@
@@ -118081,7 +118396,7 @@ index 0000000000000000000000000000000000000000..aa2483d4fdf6e079dbc196ed44a9eaab
 +
 +#pragma once
 +
-+#if USE(LIBWEBRTC) && PLATFORM(HAIKU)
++#if USE(LIBWEBRTC) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include <memory>
 +
@@ -118100,10 +118415,10 @@ index 0000000000000000000000000000000000000000..aa2483d4fdf6e079dbc196ed44a9eaab
 +
 +} // namespace WebCore
 +
-+#endif // USE(LIBWEBRTC) && PLATFORM(HAIKU)
++#endif // USE(LIBWEBRTC) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCHaiku.cpp b/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb30d12d7b30f251116c3f20fd44ddaf396468b8
+index 0000000000000000000000000000000000000000..a667a5ccf92851fb2dd854d02c636b3cc0b99fba
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCHaiku.cpp
 @@ -0,0 +1,331 @@
@@ -118127,7 +118442,7 @@ index 0000000000000000000000000000000000000000..fb30d12d7b30f251116c3f20fd44ddaf
 +#include "config.h"
 +#include "LibWebRTCHaiku.h"
 +
-+#if USE(LIBWEBRTC) && PLATFORM(HAIKU)
++#if USE(LIBWEBRTC) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "HaikuAudioData.h"
 +#include "LibWebRTCH264DecoderHaiku.h"
@@ -118437,10 +118752,10 @@ index 0000000000000000000000000000000000000000..fb30d12d7b30f251116c3f20fd44ddaf
 +
 +} // namespace WebCore
 +
-+#endif // USE(LIBWEBRTC) && PLATFORM(HAIKU)
++#endif // USE(LIBWEBRTC) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCHaiku.h b/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..eee2af32952b914fe3ec238d8d0f990604e8e8a9
+index 0000000000000000000000000000000000000000..b141549bd273dd6ecf95e0d120064cff6141e55c
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCHaiku.h
 @@ -0,0 +1,127 @@
@@ -118463,7 +118778,7 @@ index 0000000000000000000000000000000000000000..eee2af32952b914fe3ec238d8d0f9906
 +
 +#pragma once
 +
-+#if USE(LIBWEBRTC) && PLATFORM(HAIKU)
++#if USE(LIBWEBRTC) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include "LibWebRTCProviderHaiku.h"
 +#include "RealtimeIncomingAudioSource.h"
@@ -118570,10 +118885,10 @@ index 0000000000000000000000000000000000000000..eee2af32952b914fe3ec238d8d0f9906
 +
 +} // namespace WebCore
 +
-+#endif // USE(LIBWEBRTC) && PLATFORM(HAIKU)
++#endif // USE(LIBWEBRTC) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCProviderHaiku.h b/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCProviderHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..05c75290c9156bc056bd72c22f91991af601eb33
+index 0000000000000000000000000000000000000000..17f7ae54c2ba7d76bf8f2f74a3169b2294c84d00
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCProviderHaiku.h
 @@ -0,0 +1,38 @@
@@ -118596,7 +118911,7 @@ index 0000000000000000000000000000000000000000..05c75290c9156bc056bd72c22f91991a
 +
 +#pragma once
 +
-+#if USE(LIBWEBRTC) && PLATFORM(HAIKU)
++#if USE(LIBWEBRTC) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +
 +#include <WebCore/LibWebRTCProvider.h>
 +
@@ -118614,7 +118929,7 @@ index 0000000000000000000000000000000000000000..05c75290c9156bc056bd72c22f91991a
 +
 +} // namespace WebCore
 +
-+#endif // USE(LIBWEBRTC) && PLATFORM(HAIKU)
++#endif // USE(LIBWEBRTC) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/haiku/WebCodecsHaiku.cpp b/Source/WebCore/platform/mediastream/libwebrtc/haiku/WebCodecsHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..f8d5c86a2f64f12004c267bb03062bbf4a6e414e
@@ -119686,7 +120001,7 @@ index 0000000000000000000000000000000000000000..9fb270264e381a79396b53a577bdfa1f
 +
 +#endif // ENABLE(WEB_CODECS) && USE(LIBWEBRTC) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mock/MockRealtimeAudioSource.cpp b/Source/WebCore/platform/mock/MockRealtimeAudioSource.cpp
-index af6ddc80a01952039d692b7bc87e8cd12efbac96..d3ed1367f7e433068a63f60d210c680e52240ad7 100644
+index af6ddc80a01952039d692b7bc87e8cd12efbac96..06c10bd25da13c4e499eb168779b8564f2cd0c1f 100644
 --- a/Source/WebCore/platform/mock/MockRealtimeAudioSource.cpp
 +++ b/Source/WebCore/platform/mock/MockRealtimeAudioSource.cpp
 @@ -47,7 +47,7 @@
@@ -119694,7 +120009,7 @@ index af6ddc80a01952039d692b7bc87e8cd12efbac96..d3ed1367f7e433068a63f60d210c680e
  namespace WebCore {
  
 -#if !PLATFORM(MAC) && !PLATFORM(IOS_FAMILY) && !USE(GSTREAMER)
-+#if !PLATFORM(MAC) && !PLATFORM(IOS_FAMILY) && !USE(GSTREAMER) && !PLATFORM(HAIKU)
++#if !PLATFORM(MAC) && !PLATFORM(IOS_FAMILY) && !USE(GSTREAMER) && !PLATFORM(HAIKU) && !(USE(SUMMIT) && PLATFORM(WIN))
  CaptureSourceOrError MockRealtimeAudioSource::create(String&& deviceID, String&& name, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier>)
  {
  #ifndef NDEBUG
@@ -119713,7 +120028,7 @@ index bf7b211469b5e1c2a85fe2cb192c2d08044b4dd5..85d67a6382818b84f4af34432ed9cc7c
          case CaptureDevice::DeviceType::Unknown:
              ASSERT_NOT_REACHED();
 diff --git a/Source/WebCore/platform/mock/MockRealtimeVideoSource.cpp b/Source/WebCore/platform/mock/MockRealtimeVideoSource.cpp
-index 82d293a1972b81062b1f8c3f82a253a37d3ded1e..c0d8f7233268862cdd565175c27f82b8474b2321 100644
+index 82d293a1972b81062b1f8c3f82a253a37d3ded1e..9b8035195f72f775f63bbe96264693b541e6ddb9 100644
 --- a/Source/WebCore/platform/mock/MockRealtimeVideoSource.cpp
 +++ b/Source/WebCore/platform/mock/MockRealtimeVideoSource.cpp
 @@ -55,7 +55,7 @@
@@ -119721,7 +120036,7 @@ index 82d293a1972b81062b1f8c3f82a253a37d3ded1e..c0d8f7233268862cdd565175c27f82b8
  namespace WebCore {
  
 -#if !PLATFORM(MAC) && !PLATFORM(IOS_FAMILY) && !USE(GSTREAMER)
-+#if !PLATFORM(MAC) && !PLATFORM(IOS_FAMILY) && !USE(GSTREAMER) && !PLATFORM(HAIKU)
++#if !PLATFORM(MAC) && !PLATFORM(IOS_FAMILY) && !USE(GSTREAMER) && !PLATFORM(HAIKU) && !(USE(SUMMIT) && PLATFORM(WIN))
  CaptureSourceOrError MockRealtimeVideoSource::create(String&& deviceID, AtomString&& name, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
  {
  #ifndef NDEBUG
@@ -135719,6 +136034,27 @@ index 1b73ef6a8820075de4d31096d3cca13128e9d43d..e5433b35802ade54df4f9d3f99651da2
  
  #include <errno.h>
  #include <fcntl.h>
+diff --git a/Source/WebCore/platform/win/LoggingWin.cpp b/Source/WebCore/platform/win/LoggingWin.cpp
+index d769d3f0dbb34129c60a4f56bd86155398e1f186..3c673905c32267fda8ce206e60c11430ab48b816 100644
+--- a/Source/WebCore/platform/win/LoggingWin.cpp
++++ b/Source/WebCore/platform/win/LoggingWin.cpp
+@@ -49,6 +49,16 @@ String logLevelString()
+         return emptyString();
+ 
+     return String::fromLatin1(buffer.span().data());
++#elif USE(SUMMIT)
++    // Release builds: the channels named in WEBKIT_DEBUG, as on air/OS, so
++    // a child process's release logs can be read (#606).
++    DWORD length = GetEnvironmentVariableA("WEBKIT_DEBUG", 0, 0);
++    if (!length)
++        return String();
++    Vector<char> buffer(length);
++    if (!GetEnvironmentVariableA("WEBKIT_DEBUG", buffer.mutableSpan().data(), length))
++        return String();
++    return String::fromLatin1(buffer.span().data());
+ #else
+     return String();
+ #endif
 diff --git a/Source/WebCore/platform/wpe/PlatformSpeechSynthesizerSummitWPE.cpp b/Source/WebCore/platform/wpe/PlatformSpeechSynthesizerSummitWPE.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..b8726f3e7a6f122a7de7a310bbbd57845c23246a
@@ -161972,10 +162308,96 @@ index 7325f3dd77c121101b67298196b80550d53d5a17..be06f8a94e9f3523af0f70abaf506da7
  {
      auto name = makeString(WTF::UUID::createVersion4(), ".local"_s);
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCMonitor.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCMonitor.cpp
-index 5857430d3a2431e7f88187c0ce81a0f8c244bcbd..ecd1a78a2b1e35d9f71c9dfd6790689ceb878b55 100644
+index 5857430d3a2431e7f88187c0ce81a0f8c244bcbd..4795d2a515c470c2372600337d1fe8c40e6ef595 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCMonitor.cpp
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCMonitor.cpp
-@@ -81,8 +81,14 @@ HashMap<String, RTCNetwork> NetworkRTCMonitor::gatherNetworkMap()
+@@ -34,8 +34,12 @@
+ #include "NetworkRTCSharedMonitor.h"
+ #include "WebRTCMonitorMessages.h"
+ #include <WebCore/Timer.h>
++#if OS(WINDOWS) && USE(SUMMIT)
++#include <iphlpapi.h>
++#else
+ #include <ifaddrs.h>
+ #include <net/if.h>
++#endif
+ #include <ranges>
+ #include <wtf/Borrow.h>
+ #include <wtf/Function.h>
+@@ -57,6 +61,72 @@ namespace WebKit {
+ 
+ #define RTC_RELEASE_LOG(fmt, ...) RELEASE_LOG(Network, "%p - NetworkRTCMonitor::" fmt, this, ##__VA_ARGS__)
+ 
++#if OS(WINDOWS) && USE(SUMMIT)
++using PlatformRTCSocket = SOCKET;
++static constexpr PlatformRTCSocket invalidRTCSocket = INVALID_SOCKET;
++
++static webrtc::AdapterType adapterType(const IP_ADAPTER_ADDRESSES& adapter)
++{
++    switch (adapter.IfType) {
++    case IF_TYPE_SOFTWARE_LOOPBACK:
++        return webrtc::ADAPTER_TYPE_LOOPBACK;
++    case IF_TYPE_ETHERNET_CSMACD:
++        return webrtc::ADAPTER_TYPE_ETHERNET;
++    case IF_TYPE_IEEE80211:
++        return webrtc::ADAPTER_TYPE_WIFI;
++    case IF_TYPE_PPP:
++    case IF_TYPE_TUNNEL:
++        return webrtc::ADAPTER_TYPE_VPN;
++    case IF_TYPE_WWANPP:
++    case IF_TYPE_WWANPP2:
++        return webrtc::ADAPTER_TYPE_CELLULAR;
++    default:
++        return webrtc::ADAPTER_TYPE_UNKNOWN;
++    }
++}
++
++// Windows has no getifaddrs(): the same list from the IP Helper API (#606).
++HashMap<String, RTCNetwork> NetworkRTCMonitor::gatherNetworkMap()
++{
++    ULONG size = 16 * 1024;
++    Vector<uint8_t> buffer;
++    ULONG result = ERROR_BUFFER_OVERFLOW;
++    for (int attempt = 0; attempt < 3 && result == ERROR_BUFFER_OVERFLOW; ++attempt) {
++        buffer.resize(size);
++        result = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
++            nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.mutableSpan().data()), &size);
++    }
++    if (result != NO_ERROR)
++        return { };
++
++    HashMap<String, RTCNetwork> networkMap;
++    for (auto* adapter = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.mutableSpan().data()); adapter; adapter = adapter->Next) {
++        if (adapter->OperStatus != IfOperStatusUp)
++            continue;
++        auto name = String::fromLatin1(adapter->AdapterName);
++        for (auto* unicast = adapter->FirstUnicastAddress; unicast; unicast = unicast->Next) {
++            auto* socketAddress = unicast->Address.lpSockaddr;
++            if (!socketAddress || (socketAddress->sa_family != AF_INET && socketAddress->sa_family != AF_INET6))
++                continue;
++            RTCNetwork::IPAddress address { *socketAddress };
++            int prefixLength = unicast->OnLinkPrefixLength;
++            RTCNetwork::IPAddress prefix { webrtc::TruncateIP(address.rtcAddress(), prefixLength) };
++            int scopeID = 0;
++            if (auto* address6 = dynamicCastToIPV6SocketAddress(*socketAddress))
++                scopeID = address6->sin6_scope_id;
++            auto prefixString = prefix.rtcAddress().ToString();
++            auto networkKey = makeString(name, "-"_s, prefixLength, "-"_s, std::span { prefixString });
++            networkMap.ensure(networkKey, [&] {
++                return RTCNetwork { String { name }, String { networkKey }, prefix, prefixLength, adapterType(*adapter), 0, 0, true, false, scopeID, { } };
++            }).iterator->value.ips.append(RTCNetwork::InterfaceAddress { address, webrtc::IPV6_ADDRESS_FLAG_NONE });
++        }
++    }
++    return networkMap;
++}
++#else
++using PlatformRTCSocket = int;
++static constexpr PlatformRTCSocket invalidRTCSocket = -1;
++
+ static std::optional<std::pair<RTCNetwork::InterfaceAddress, RTCNetwork::IPAddress>> addressFromInterface(const struct ifaddrs& interface)
+ {
+     RTCNetwork::IPAddress address { *interface.ifa_addr };
+@@ -81,8 +151,14 @@ HashMap<String, RTCNetwork> NetworkRTCMonitor::gatherNetworkMap()
          if (iterator->ifa_addr->sa_family != AF_INET && iterator->ifa_addr->sa_family != AF_INET6)
              continue;
  
@@ -161990,6 +162412,37 @@ index 5857430d3a2431e7f88187c0ce81a0f8c244bcbd..ecd1a78a2b1e35d9f71c9dfd6790689c
  
          auto address = addressFromInterface(*iterator);
          if (!address)
+@@ -106,8 +182,9 @@ HashMap<String, RTCNetwork> NetworkRTCMonitor::gatherNetworkMap()
+ 
+     return networkMap;
+ }
++#endif
+ 
+-static bool connectToRemoteAddress(int socket, bool useIPv4)
++static bool connectToRemoteAddress(PlatformRTCSocket socket, bool useIPv4)
+ {
+     // DNS server values taken from libwebrtc.
+     const char* publicHost = useIPv4 ? "8.8.8.8" : "2001:4860:4860::8888";
+@@ -146,7 +223,7 @@ static bool connectToRemoteAddress(int socket, bool useIPv4)
+     return true;
+ }
+ 
+-static std::optional<RTCNetwork::IPAddress> getSocketLocalAddress(int socket, bool useIPv4)
++static std::optional<RTCNetwork::IPAddress> getSocketLocalAddress(PlatformRTCSocket socket, bool useIPv4)
+ {
+     sockaddr_storage localAddressStorage;
+     zeroBytes(localAddressStorage);
+@@ -171,8 +248,8 @@ static std::optional<RTCNetwork::IPAddress> getSocketLocalAddress(int socket, bo
+ std::optional<RTCNetwork::IPAddress> NetworkRTCMonitor::getDefaultIPAddress(bool useIPv4)
+ {
+     // FIXME: Use nw API for Cocoa platforms.
+-    int socket = ::socket(useIPv4 ? AF_INET : AF_INET6, SOCK_DGRAM, 0);
+-    if (socket == -1) {
++    PlatformRTCSocket socket = ::socket(useIPv4 ? AF_INET : AF_INET6, SOCK_DGRAM, 0);
++    if (socket == invalidRTCSocket) {
+         RELEASE_LOG_ERROR(WebRTC, "getDefaultIPAddress socket creation failed, useIPv4=%d", useIPv4);
+         return { };
+     }
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
 index d2b0c92f157f060b814cb614386771179c9311fa..856e5d10ff92e08c59752c920d7ee97ef3d1ebaa 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
@@ -162479,6 +162932,22 @@ index d2b0c92f157f060b814cb614386771179c9311fa..856e5d10ff92e08c59752c920d7ee97e
              webrtc::PacketSocketTcpOptions tcpOptions;
              tcpOptions.opts = options;
              std::unique_ptr<webrtc::AsyncPacketSocket> socket(m_packetSocketFactory->CreateClientTcpSocket(webrtc::CreateEnvironment(), localAddress, remoteAddress, tcpOptions));
+diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCSharedMonitor.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCSharedMonitor.cpp
+index 4150f01306053f7dbbd68b445ec2b9177417b49c..80266ccbd11e27a3dc6dd45fdb78f629ff6e3738 100644
+--- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCSharedMonitor.cpp
++++ b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCSharedMonitor.cpp
+@@ -166,6 +166,11 @@ void NetworkRTCSharedMonitor::onGatheredNetworks(RTCNetwork::IPAddress&& ipv4, R
+     int preference = std::max(127zu, networkList.size());
+     for (auto& network : networkList)
+         network.preference = preference--;
++#if USE(SUMMIT)
++    // The sorted list is what listeners get: without this they were sent an
++    // empty one, so pages had no ICE candidates at all (#606).
++    m_networkList = WTF::move(networkList);
++#endif
+ 
+     m_observers.forEach([this](auto& observer) {
+         Ref { observer }->onNetworksChanged(m_networkList, m_ipv4, m_ipv6);
 diff --git a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
 index 7561cff6b58a8ca4bd2bfab302b5c66617b4f216..26c861c9e8a26de3954099c2d5161de820eccd86 100644
 --- a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
@@ -170067,6 +170536,27 @@ index 0000000000000000000000000000000000000000..36d23b0de3f0b8dbc7e6bf295f652f8a
 +bool summitPreferenceOff(const char* name);
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/Platform/win/LoggingWin.cpp b/Source/WebKit/Platform/win/LoggingWin.cpp
+index 537fcb910f2abea5220ca9150d0997503e85c4e3..e5a85d11eaf9b26f5ddad8569319c6af3f4ea511 100644
+--- a/Source/WebKit/Platform/win/LoggingWin.cpp
++++ b/Source/WebKit/Platform/win/LoggingWin.cpp
+@@ -49,6 +49,16 @@ String logLevelString()
+         return emptyString();
+ 
+     return String::fromLatin1(buffer.span().data());
++#elif USE(SUMMIT)
++    // Release builds: the channels named in WEBKIT_DEBUG, as on air/OS, so
++    // a child process's release logs can be read (#606).
++    DWORD length = GetEnvironmentVariableA("WEBKIT_DEBUG", 0, 0);
++    if (!length)
++        return String();
++    Vector<char> buffer(length);
++    if (!GetEnvironmentVariableA("WEBKIT_DEBUG", buffer.mutableSpan().data(), length))
++        return String();
++    return String::fromLatin1(buffer.span().data());
+ #else
+     return String();
+ #endif
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
 index 0000000000000000000000000000000000000000..0b857da1197cf2cc1ba8da185d8c817842c3aace
@@ -245415,7 +245905,7 @@ index aeff773399eb6ed56fe909abb800dcb7b1d8bb4f..635c3cf18daf6b8ab495dc82c2e98c9f
      static bool spellingUIIsShowing();
      static void toggleSpellingUIIsShowing();
 diff --git a/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp b/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp
-index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..4d1a4d057f90ed6253ebeda874fb47823cdff6b4 100644
+index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..f079b71f062e3cd1a49675cb7fd4d84f3ba8bd82 100644
 --- a/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp
 +++ b/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp
 @@ -19,6 +19,10 @@
@@ -245606,7 +246096,7 @@ index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..4d1a4d057f90ed6253ebeda874fb4782
  }
  
 -#if !USE(GLIB)
-+#if !USE(GLIB) && !PLATFORM(HAIKU)
++#if !USE(GLIB) && !PLATFORM(HAIKU) && !PLATFORM(WIN)
  void UserMediaPermissionRequestManagerProxy::validateUserMediaRequestConstraints(WebCore::RealtimeMediaSourceCenter::ValidateHandler&& validateHandler, MediaDeviceHashSalts&& deviceIDHashSalts)
  {
      RealtimeMediaSourceCenter::singleton().validateRequestConstraints(WTF::move(validateHandler), m_currentUserMediaRequest->userRequest(), WTF::move(deviceIDHashSalts));
@@ -245614,7 +246104,7 @@ index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..4d1a4d057f90ed6253ebeda874fb4782
      ALWAYS_LOG(LOGIDENTIFIER, m_currentUserMediaRequest->userMediaID() ? m_currentUserMediaRequest->userMediaID()->toUInt64() : 0);
      bool filterConstraint = !m_currentUserMediaRequest->hasPersistentAccess() && !wasGrantedVideoOrAudioAccess(m_currentUserMediaRequest->frameID());
  
-+#if PLATFORM(HAIKU)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN))
 +    // No constraint failed: there is no device of the kind asked for, which is
 +    // a NotFoundError (getUserMedia, "no sources"), not an OverconstrainedError
 +    // naming no constraint (getUserMedia({video: true}) on a computer without
@@ -245676,7 +246166,7 @@ index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..4d1a4d057f90ed6253ebeda874fb4782
          return;
      }
  
-+#if PLATFORM(HAIKU)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN))
 +    // A WebDriver-controlled page captures without a prompt
 +    // (markPageAutomatedHaiku), as getUserMedia() does there; nobody could
 +    // answer one. Speech recognition is no different (Summit #159).
@@ -245694,7 +246184,7 @@ index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..4d1a4d057f90ed6253ebeda874fb4782
  }
  
 -#if !USE(GLIB)
-+#if !USE(GLIB) && !PLATFORM(HAIKU)
++#if !USE(GLIB) && !PLATFORM(HAIKU) && !PLATFORM(WIN)
  void UserMediaPermissionRequestManagerProxy::platformGetMediaStreamDevices(bool revealIdsAndLabels, CompletionHandler<void(Vector<CaptureDeviceWithCapabilities>&&)>&& completionHandler)
  {
      RealtimeMediaSourceCenter::singleton().getMediaStreamDevices([revealIdsAndLabels, completionHandler = WTF::move(completionHandler)](auto&& devices) mutable {
@@ -310246,14 +310736,14 @@ index 5fa15714d895aab7e1ef77a66e2535b3d06b6206..95da97c5686b8901b64ff33a5ad27913
      return WebCore::LibWebRTCProvider::createPeerConnection(observer, *networkManager, *socketFactory, WTF::move(configuration), makeUnique<LibWebRTCDnsResolverFactory>(identifier));
  }
 diff --git a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h
-index 063e6a1b0f47203ce11412d537ad0f39a276109e..2ae7ee4b92d808161e008bdffe703d9fab8740c9 100644
+index 063e6a1b0f47203ce11412d537ad0f39a276109e..7c946063bed22b65f9ab16ed24449217e79bdcf0 100644
 --- a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h
 +++ b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h
 @@ -36,6 +36,8 @@
  #include <WebCore/LibWebRTCProviderCocoa.h>
  #elif USE(GSTREAMER)
  #include <WebCore/LibWebRTCProviderGStreamer.h>
-+#elif PLATFORM(HAIKU)
++#elif (PLATFORM(HAIKU) || PLATFORM(WIN))
 +#include <WebCore/LibWebRTCProviderHaiku.h>
  #endif
  #else // !USE(LIBWEBRTC)
@@ -310262,7 +310752,7 @@ index 063e6a1b0f47203ce11412d537ad0f39a276109e..2ae7ee4b92d808161e008bdffe703d9f
  using LibWebRTCProviderBase = WebCore::LibWebRTCProviderCocoa;
  #elif USE(GSTREAMER)
  using LibWebRTCProviderBase = WebCore::LibWebRTCProviderGStreamer;
-+#elif PLATFORM(HAIKU)
++#elif (PLATFORM(HAIKU) || PLATFORM(WIN))
 +using LibWebRTCProviderBase = WebCore::LibWebRTCProviderHaiku;
  #else
  using LibWebRTCProviderBase = WebCore::LibWebRTCProvider;
@@ -326075,7 +326565,7 @@ index 0000000000000000000000000000000000000000..fea639834ab6304c867bcbe1fec28926
 +
 +#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..a5908d0107de89d1cf23999153cad50cfae9c540 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..7b8877f0c0222a5090b2f8b6fa195ec4547312f7 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,14 @@
@@ -326321,7 +326811,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..a5908d0107de89d1cf23999153cad50c
  #endif
  
 -#if PLATFORM(COCOA) && ENABLE(MEDIA_STREAM)
-+#if (PLATFORM(COCOA) || PLATFORM(HAIKU)) && ENABLE(MEDIA_STREAM)
++#if (PLATFORM(COCOA) || PLATFORM(HAIKU) || PLATFORM(WIN)) && ENABLE(MEDIA_STREAM)
      addSupplementWithoutRefCountedCheck<UserMediaCaptureManager>();
  #endif
  
@@ -326812,7 +327302,7 @@ index 9ed29de2a846355ec777538462818f7cb112c003..3bd8ba4b1d7fa80b3f5bdab46c8d120c
      CommitOffscreenCanvasPlaceholderFrame(WebCore::PlaceholderRenderingContextIdentifier identifier, struct WebCore::ImageBufferTransferHandle transferHandle, WebCore::PlaceholderFrameIdentifier frame, bool originClean, bool opaque) -> (bool handled)
  #endif
 diff --git a/Source/WebKit/WebProcess/glib/UserMediaCaptureManager.cpp b/Source/WebKit/WebProcess/glib/UserMediaCaptureManager.cpp
-index 93230db6ad621ab9defdcd95e31b66ff1e3a9771..9eb847537007b0654b0f36968aae4d4ccb6f6e57 100644
+index 93230db6ad621ab9defdcd95e31b66ff1e3a9771..2beeebc9f93127cc349fa21c3feb8840e2cb8193 100644
 --- a/Source/WebKit/WebProcess/glib/UserMediaCaptureManager.cpp
 +++ b/Source/WebKit/WebProcess/glib/UserMediaCaptureManager.cpp
 @@ -26,7 +26,7 @@
@@ -326820,12 +327310,12 @@ index 93230db6ad621ab9defdcd95e31b66ff1e3a9771..9eb847537007b0654b0f36968aae4d4c
  #include "UserMediaCaptureManager.h"
  
 -#if USE(GLIB) && ENABLE(MEDIA_STREAM)
-+#if (USE(GLIB) || PLATFORM(HAIKU)) && ENABLE(MEDIA_STREAM)
++#if (USE(GLIB) || PLATFORM(HAIKU) || PLATFORM(WIN)) && ENABLE(MEDIA_STREAM)
  
  #include "UserMediaCaptureManagerMessages.h"
  #include "WebProcess.h"
 diff --git a/Source/WebKit/WebProcess/glib/UserMediaCaptureManager.h b/Source/WebKit/WebProcess/glib/UserMediaCaptureManager.h
-index c7e53bf36faaf4121df38c2229109d29d3a49f47..063ab844eacc3e069a283aae65f2ebf6dfb04879 100644
+index c7e53bf36faaf4121df38c2229109d29d3a49f47..121cd989c3e82b7d11ded4867a76de6f7e816d87 100644
 --- a/Source/WebKit/WebProcess/glib/UserMediaCaptureManager.h
 +++ b/Source/WebKit/WebProcess/glib/UserMediaCaptureManager.h
 @@ -25,7 +25,7 @@
@@ -326833,7 +327323,7 @@ index c7e53bf36faaf4121df38c2229109d29d3a49f47..063ab844eacc3e069a283aae65f2ebf6
  #pragma once
  
 -#if USE(GLIB) && ENABLE(MEDIA_STREAM)
-+#if (USE(GLIB) || PLATFORM(HAIKU)) && ENABLE(MEDIA_STREAM)
++#if (USE(GLIB) || PLATFORM(HAIKU) || PLATFORM(WIN)) && ENABLE(MEDIA_STREAM)
  
  #include "MessageReceiver.h"
  #include "WebProcessSupplement.h"
