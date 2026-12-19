@@ -13,6 +13,7 @@ Summit until then. This page is the policy (#459).
 | `00991b6c` | 13 September 2026 | first modern pin |
 | `fb054d09` | 7 October 2026 | 7 October |
 | `d36e87a2` | 4 December 2026 | 6 December ([how](engine-upstream-2026-12-05.md)) |
+| `0a0eae46` | 18 December 2026 | 20 December ([how](engine-upstream-2026-12-19.md)) |
 
 ## Policy
 
@@ -50,8 +51,9 @@ PY
 ```
 
 The command uses the three files of [WebKit 31b710a896](https://github.com/WebKit/WebKit/commit/31b710a896c2af288dc6dc41538346bc9e282ebd)
-as an example. Summit carries that Web Audio change for CVE-2026-112695
-on `d36e87a2` (#598). The decoder takes its own copy of the input.
+as an example. Summit carried that Web Audio change for CVE-2026-112695
+on `d36e87a2` (#598) until the pin moved to `0a0eae46`, which contains it.
+The decoder takes its own copy of the input.
 `tests/fixtures/audio-decode.html` checks simultaneous PCM decodes, input
 reuse, samples, callbacks and error handling.
 
