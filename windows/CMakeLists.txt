@@ -13,7 +13,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTransport SyncVault SavedDetails
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     Address Bangs BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
     Favicon HistoryVisits InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
-    ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
+    PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands ContainerRules Shortcuts Spaces)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")
