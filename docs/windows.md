@@ -1634,10 +1634,75 @@ thread, while the browser went on to open its window, the new process's
 first thread waited 3 to 3.3 seconds to run. Created in parallel, the network process ran at once and the web
 process still waited. With the Defender exclusion both builds started their
 processes at once and navigated in about 0.4 seconds, so this wait is
-Defender's as well. A kernel trace with stacks could not be decoded with the
-Windows Performance Toolkit on the Windows 11 guest, so where exactly it
-waits remains open. Windows 10 gained 3 to 5 seconds and Windows 11 lost 4,
+Defender's as well. Windows 10 gained 3 to 5 seconds and Windows 11 lost 4,
 so both changes were left out. The patches are kept with the #599 notes.
+Where the time goes was traced afterwards (next section).
+
+##### Where the first launch waits, traced (19 December)
+
+The Windows Performance Toolkit of the October 2026 ADK (10.1.28000.3481,
+from Microsoft's ADK download page) decodes the Windows 11 26H2 guest's
+kernel events, which the 26100 toolkit could not. `xperf` recorded process,
+thread, loader, context switch, ready-thread and file events, with stacks
+for context switches, ready threads, file creation and process creation,
+over launches of 0.1.9404.1 (the off-main-thread build) with eight restored
+tabs and a new profile. Two things held up the first navigation:
+
+- **Defender's process-creation check.** `CreateProcess` for the web
+  process waited 778 ms inside the kernel, after Windows had created the
+  process and before it returned: `NtCreateUserProcess` →
+  `PspCallProcessNotifyRoutines` → `WdFilter.sys` → `FltSendMessage`,
+  until `MsMpEng.exe` answered (`FltpFilterReply`). Meanwhile Defender read
+  `Summit.exe` 21 times and ran AMSI memory scans. Until it answers, the new
+  process stays "Initialized", not yet resumed: the state the sampler saw
+  for 3 s in the off-main-thread builds. On the main thread the same check
+  holds up the browser instead. Nothing Summit does between its calls
+  changes it; with Summit excluded from Defender it is gone.
+- **Creating the cookie database.** On a new profile the network process's
+  main thread spent 1.4 s (1.9 s in another run) in SQLite
+  `FlushFileBuffers` on `Cookies.sqlite`, its WAL and its journal, while the
+  web process and the browser waited for it. `CookieJarDB` sets
+  `synchronous=NORMAL` only after creating its tables, indexes and schema
+  version, so each of those statements commits with a flush. This happens
+  once per profile.
+
+A run with the test server stopped also waited 2.2 s for a refused TCP
+connection (Windows retries a refused connect before failing it); that was
+the test's fault and those runs were not used.
+
+Setting `synchronous=NORMAL` right after opening the cookie database cuts
+a new database's flushes from 11 to 6 (strace on Linux, same statements;
+the rest come from creating the WAL file and the auto-vacuum `VACUUM`), and
+an existing one no longer flushes when it removes the last session's
+cookies. It was tried as 0.1.9405.1 (main plus that change, built locally)
+against main's CI build 0.1.154.1 (dd8d7fc2). Startup.ps1 ran with eight
+restored tabs, six launches each, the first with a new profile. The two
+builds alternated in one guest session without restarts (A/B/A or B/A/B,
+three runs each, leaving out the first run after each install).
+Milliseconds to the first navigation's policy request:
+
+| Guest | Defender | New profile, 0.1.154.1 | New profile, with the change | Warm, both (typical) |
+| --- | --- | --- | --- | --- |
+| Windows 10 | Summit excluded | 713–730 | 505–599 | 0.35–0.65 s |
+| Windows 11 | Summit excluded | 712–886 | 678–802 | 0.4–0.8 s |
+| Windows 10 | on | 5,776–9,368 | 5,769–7,097 | 7.1–8.1 s |
+| Windows 11 | on | 1,412–7,593 | 1,859–2,150 | 1.0–2.0 s |
+
+Only Windows 10 with Summit excluded was clearly faster, by about 170 ms on
+a new profile. On Windows 11 the difference was within the noise, and with
+Defender on, both guests varied by seconds between launches and drifted
+during a session (Windows 11's warm launches went from 1.7 to 1.1 s in one
+run of the comparison). The 1.4 to 1.9 s of flushing in the traces did not
+show up as a difference of that size. As the change did not make both
+versions measurably faster, it was not merged. The patch is kept with the
+#599 notes.
+
+What remains is Defender's: with Summit excluded the warm launches navigate
+in about half a second on both guests. Defender trusts signed programs
+from reputable publishers; Authenticode signing of Summit's executables
+and DLLs is the usual way to make its checks cheaper, and whether it
+removes the process-creation wait can only be measured with a certificate
+(#602).
 
 #### Display scaling
 
