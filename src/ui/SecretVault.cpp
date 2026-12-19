@@ -53,6 +53,7 @@ State gState = State::Unknown;
 std::array<uint8_t, kKeySize> gKey {};
 BMessage gRecord;
 bigtime_t gConfirmed = 0;
+std::function<void()> gUnlocked;
 
 using Key = std::array<uint8_t, kKeySize>;
 
@@ -348,7 +349,13 @@ bool Unlock(const std::string& password)
     }
     OPENSSL_cleanse(key.data(), key.size());
     if (wasLocked) std::thread(SealLegacy).detach();
+    if (wasLocked && gUnlocked) gUnlocked();
     return true;
+}
+
+void OnUnlock(std::function<void()> unlocked)
+{
+    gUnlocked = std::move(unlocked);
 }
 
 std::string SetPrimaryPassword(const std::string& password)

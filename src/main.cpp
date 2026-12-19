@@ -527,6 +527,16 @@ public:
             auto helper = std::filesystem::path(executable.Path()).parent_path() / "summit-rclone";
             if (!std::filesystem::exists(helper, error)) helper = resources / "summit-rclone";
             fShared->StartSync(helper, std::move(stores));
+            // An earlier unlock is kept (Stores::protect): sync goes on
+            // without asking for the sync password again, and once the
+            // primary password is given when the vault had to wait for it.
+            if (fShared->Sync()) {
+                fShared->Sync()->Resume();
+                summit::vault::OnUnlock([target = BMessenger(this)] {
+                    BMessage resume(kResumeSync);
+                    target.SendMessage(&resume, static_cast<BHandler*>(nullptr), 0);
+                });
+            }
             ScheduleSync();
         }
         // Install the route before any subscription worker can run. No
@@ -1934,6 +1944,10 @@ public:
             ScheduleForgetting();
             return;
         }
+        if (message->what == kResumeSync) {
+            if (!fQuitting && fShared && fShared->Sync()) fShared->Sync()->Resume();
+            return;
+        }
         if (message->what == kSyncPulse) {
             fSyncRunner.reset();
             if (!fQuitting && fShared && fShared->Sync()) {
@@ -3287,6 +3301,7 @@ private:
     // ---- Link privacy, network settings and forgetting sites (#324-#329, #338) ----
     static constexpr uint32 kExtensionPrivacyChanged = 'epvc';
     static constexpr uint32 kSyncPulse = 'cypl';
+    static constexpr uint32 kResumeSync = 'cyrs';
     void ApplySyncedPreferences()
     {
         const auto autoplay = fShared->Read([](const summit::Profile& profile) {

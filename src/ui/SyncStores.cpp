@@ -149,6 +149,15 @@ sync::Stores SyncStores(FormHistory& forms, bool defaultProfile)
 {
     sync::Stores stores;
     stores.forms = &forms;
+    // An unlock lasts across restarts (until Lock or Disconnect): the vault
+    // keys are kept sealed by the password vault, so a primary password
+    // still guards them; while it is locked, sync waits for it.
+    stores.protect = [](bool seal, std::string_view in, std::string& out) {
+        constexpr std::string_view kContext = "summit sync unlock";
+        if (!seal) return vault::Open(in, kContext, out);
+        out = vault::Seal(in, kContext);
+        return !out.empty();
+    };
     if (defaultProfile) {
         stores.available = sync::Logins;
         // Older installed engines cannot attest backup eligibility.

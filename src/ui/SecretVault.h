@@ -1,6 +1,7 @@
 #pragma once
 #include <Message.h>
 #include <Messenger.h>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -37,6 +38,9 @@ bool HasPrimaryPassword();
 // Tries the primary password; on success the vault stays open until quit and
 // records saved in the clear by older versions are sealed.
 bool Unlock(const std::string& password);
+// Called (on the unlocking thread) each time Unlock succeeds: Sync resumes
+// with the keys the vault kept. Set once, before Start.
+void OnUnlock(std::function<void()> unlocked);
 // Sets, changes ("" removes) the primary password. The vault must be open.
 // An error message, or empty.
 std::string SetPrimaryPassword(const std::string& password);

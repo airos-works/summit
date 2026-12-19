@@ -1,6 +1,7 @@
 // Summit for Linux: the browser both desktop interfaces share (Browser.h).
 #include "Browser.h"
 #include "UpdateCheck.h"
+#include "Secrets.h"
 #include "SyncStores.h"
 #include "VideoDrivers.h"
 
@@ -2048,7 +2049,14 @@ std::string Browser::open(WPEDisplay* display)
                 return G_SOURCE_REMOVE;
             }, this, nullptr);
         };
+        // An unlock lasts until Lock or Disconnect: the vault keys are kept
+        // sealed under a key in the desktop's keyring.
+        if (SecretsAvailable())
+            stores.protect = [profile = fConfigDir.string()](bool seal, std::string_view in, std::string& out) {
+                return ProtectSyncKeys(profile, seal, in, out);
+            };
         fSync = std::make_unique<sync::Service>(fConfigDir, helper, std::move(stores));
+        fSync->Resume();
         wakeSync();
     }
     // Fraudulent and malicious website warnings (#483).

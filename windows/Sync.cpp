@@ -156,7 +156,11 @@ struct WinSync::Impl {
         wchar_t path[32768];
         auto size = GetModuleFileNameW(nullptr, path, std::size(path));
         auto helper = fs::path(std::wstring(path, size)).replace_filename(L"summit-rclone.exe");
+        // An unlock lasts until Lock or Disconnect: DPAPI keeps the vault
+        // keys for this Windows user.
+        stores.protect = protect;
         service = std::make_unique<sync::Service>(app.path.parent_path(), helper, std::move(stores));
+        service->Resume();
         if (app.sinceLastVisit) app.sinceLastVisit->install(scripts.get(), engine.install);
         if (engine.passkeys()) {
             const WinPasskeyStore hooks {list, add, removeKey, &store};

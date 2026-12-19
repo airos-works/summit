@@ -1,5 +1,6 @@
 #include "Secrets.h"
 #include "core/SyncKeyring.h"
+#include "core/SyncVault.h"
 
 #include <dlfcn.h>
 #include <glib-object.h>
@@ -43,6 +44,9 @@ const SecretSchema kPasskeySchema = { "works.airos.Summit.Passkey", 0,
 
 const SecretSchema kCardSchema = { "works.airos.Summit.Card", 0,
     { { "id", 0 }, { "brand", 0 }, { "last4", 0 }, { nullptr, 0 } }, 0, { } };
+
+const SecretSchema kSyncSchema = { "works.airos.Summit.SyncUnlock", 0,
+    { { "profile", 0 }, { nullptr, 0 } }, 0, { } };
 
 // Form saves read the origin's list and write it back: one at a time.
 std::mutex gFormMutex;
@@ -322,6 +326,62 @@ static bool ReadLoginsLocked(std::vector<sync::Login>& out)
         out.push_back({std::move(account.origin), std::move(account.user), std::move(account.password)});
     sync::Sort(out);
     return true;
+}
+
+bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in, std::string& out)
+{
+    const auto& secret = library();
+    if (!secret.loaded() || in.empty()) return false;
+    auto attributes = [&] {
+        GHashTable* table = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
+        g_hash_table_insert(table, const_cast<char*>("profile"), g_strdup(profile.c_str()));
+        return table;
+    };
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
+    std::string key;
+    {
+        g_autoptr(GHashTable) table = attributes();
+        GError* error = nullptr;
+        char* stored = secret.lookup(&kSyncSchema, table, nullptr, &error);
+        if (error) {
+            g_error_free(error);
+            return false;
+        }
+        if (stored) {
+            key = stored;
+            OPENSSL_cleanse(stored, key.size());
+            secret.free(stored);
+        }
+    }
+    try {
+        if (key.empty()) {
+            if (!seal) return false;
+            key = sync::Hex(sync::RandomBytes(sync::VaultKey::kKeySize));
+            g_autoptr(GHashTable) table = attributes();
+            GError* error = nullptr;
+            const bool stored = secret.store(&kSyncSchema, table, nullptr, "Summit Sync", key.c_str(), nullptr, &error);
+            if (error) g_error_free(error);
+            if (!stored) {
+                sync::Erase(key);
+                return false;
+            }
+        }
+        std::string raw;
+        const bool valid = sync::IsHex(key, 2 * sync::VaultKey::kKeySize);
+        for (size_t i = 0; valid && i < key.size(); i += 2)
+            raw.push_back(static_cast<char>(std::stoi(key.substr(i, 2), nullptr, 16)));
+        sync::Erase(key);
+        if (!valid) return false;
+        sync::VaultKey wrapping;
+        wrapping.Import(raw, sync::Hash(profile), true);
+        sync::Erase(raw);
+        out = seal ? wrapping.Seal("sync-unlock", in) : wrapping.Open("sync-unlock", in);
+        return !out.empty();
+    } catch (...) {
+        sync::Erase(key);
+        return false;
+    }
 }
 
 bool ReadSyncLogins(std::vector<sync::Login>& out)

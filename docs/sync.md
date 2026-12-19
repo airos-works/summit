@@ -118,15 +118,26 @@ Sites requiring user verification need a supported local verification method.
 
 ## Manage the vault
 
-- **Unlock** after restarting Summit. The saved provider session is encrypted
-  on this device. Unlocking an active vault also checks for changes.
-  On Android, which ends background apps at any time, one unlock lasts
-  until **Lock** or **Disconnect**. Summit seals the two keys derived from
-  the sync password with the profile's Android Keystore key, which works
-  only while the phone is unlocked. It never stores the password. When
-  Summit returns to the foreground after Android ended it, it opens them
-  and syncs. If they no longer open the account, Summit forgets them and
-  asks for the password.
+- **Unlock** once on each device. One unlock lasts until **Lock** or
+  **Disconnect**, also across restarts: Summit seals the two keys derived
+  from the sync password with a key only it can use on this device, and
+  opens them when it starts (Android: when it returns to the foreground,
+  since Android ends background apps at any time). It never stores the
+  password. The saved provider session stays encrypted under those keys.
+  - air/OS seals them with Summit's [password vault](saved-passwords.md).
+    With a primary password set, sync waits until you give it.
+  - Linux keeps a random key for each profile in the desktop's Secret
+    Service (GNOME Keyring, KWallet: item "Summit Sync"). Without one,
+    every start asks for the sync password.
+  - Windows uses DPAPI for the current user.
+  - Android uses the profile's Android Keystore key, which works only while
+    the phone is unlocked.
+
+  If the kept keys no longer open the account, Summit forgets them and asks
+  for the password. If the key store cannot be read (a keyring left
+  locked), Sync says so and stays locked until you enter the sync password
+  or, on air/OS, the primary password. Unlocking an active vault also
+  checks for changes.
 - **Automatic sync** checks for changes every 15 minutes by default. Choose
   1, 2, 5, 10, 15, 30 or 60 minutes, then select **Apply changes**. The
   interval belongs to this profile on this device. Changing just the

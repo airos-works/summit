@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace summit::desktop {
@@ -61,6 +62,14 @@ void SaveFormLogins(std::vector<SavedFormLogin>, std::function<void(size_t saved
 // partial lists, including keyrings that did not finish unlocking.
 bool ReadSyncLogins(std::vector<sync::Login>&);
 bool WriteSyncLogins(const std::vector<sync::Login>& expected, const std::vector<sync::Login>& replacement);
+
+// Sync's Stores::protect: seals the unlocked vault's keys
+// under a random key kept in the Secret Service for the profile directory
+// (made at the first seal), so sync resumes after a restart without the
+// sync password. Worker thread only (blocking; the keyring may ask to be
+// unlocked). False without a Secret Service, when the keyring stays locked
+// or the key is gone.
+bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in, std::string& out);
 
 // Passkey records (Passkeys.h; the engine's authenticator keeps them here,
 // as air/OS's keeps them in its key store): one keyring item each, by
