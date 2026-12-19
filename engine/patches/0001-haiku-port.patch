@@ -170224,10 +170224,10 @@ index 0000000000000000000000000000000000000000..236b4fe1b232f4f810302728338441b6
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b9679059f74029d80a53ca6f7840780a46b5232b
+index 0000000000000000000000000000000000000000..f10e19974b0a0cbbef6c1721cc4525189f51c69f
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,288 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -170413,6 +170413,12 @@ index 0000000000000000000000000000000000000000..b9679059f74029d80a53ca6f7840780a
 +    // <input type=checkbox switch> (Safari 17.4), drawn by the Adwaita
 +    // toggle button control (ToggleButtonAdwaita::drawSwitch).
 +    preferences.setSwitchControlEnabled(!summitPreferenceOff("switch"));
++    // -apple-color-filter (apple-invert-lightness() and friends), which
++    // WebCore applies to style colours while painting, as Apple Mail uses
++    // it for its dark mode: Page Tweaks' dark mode (Summit #637) is one rule
++    // of it in a user style sheet, at no cost beyond painting, where an
++    // invert filter on the page would redraw it all through a filter.
++    preferences.setColorFilterEnabled(!summitPreferenceOff("color-filter"));
 +    // Keyboard scrolling (arrows, Page Up/Down, Space) through WebCore's
 +    // KeyboardScrollingAnimator, as on the Mac: it animates the scroll and
 +    // pages to snap positions past the view in scroll-snap containers
@@ -190546,10 +190552,10 @@ index 0000000000000000000000000000000000000000..c091d77a241c8f080c298e124ceb729a
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..818b182facbf591f27ef7483ec2b5b9dd8bd1d95
+index 0000000000000000000000000000000000000000..7c73f270a63d44e93a74dd1182aadf93182cf78a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,797 @@
+@@ -0,0 +1,821 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -191084,6 +191090,15 @@ index 0000000000000000000000000000000000000000..818b182facbf591f27ef7483ec2b5b9d
 +    void PerformSpellingCommand(uint32 command, const char* word = nullptr);
 +    // Silences every sound of the page (its media keep playing).
 +    void SetAudioMuted(bool);
++    // The page's colours for the host's chrome (Summit #643): state
++    // snapshots carry "themeColor" (<meta name="theme-color">, its media
++    // queries applied), "pageTopColor" (a colour sampled along the page's
++    // top, only while sampling is on: a few one-pixel snapshots a document)
++    // and "pageBackgroundColor" (rgb_color, AddColor), each only when the
++    // page has one. Sampling is off by default and applies to the context's
++    // pages; a document already sampled keeps its result.
++#define B_WEBKIT_HAS_PAGE_COLORS 1
++    void SetPageColorSampling(bool enabled);
 +    // The page's camera, microphone or screen capture (Summit #439), as the
 +    // state's "capturingCamera", "capturingMicrophone" and "capturingScreen"
 +    // say: StopCapture ends it (the page's tracks end, as when the user stops
@@ -191173,6 +191188,18 @@ index 0000000000000000000000000000000000000000..818b182facbf591f27ef7483ec2b5b9d
 +    // preference such as overriding the pages' colours. It replaces the one
 +    // set before; null or empty removes it. Any thread.
 +    void SetUserStyleSheet(const char* source);
++    // Style sheets and scripts for some sites only (Summit #637, Page
++    // Tweaks), for the views that share this view's configuration, as
++    // above. key names one: a later call with the same key replaces it, an
++    // empty source removes it, the same source and patterns again change
++    // nothing. patterns: URL match patterns, one a line
++    // ("*://example.com/*"), of the documents it is for. Sheets are the
++    // user's (their !important rules win over the page's), in every frame
++    // whose document matches; scripts run at document start in the
++    // page's own world of the main frame. Any thread.
++#define B_WEBKIT_HAS_SITE_USER_CONTENT 1
++    void SetSiteStyleSheet(const char* key, const char* source, const char* patterns);
++    void SetSiteUserScript(const char* key, const char* source, const char* patterns);
 +    // Offers window.webkit.messageHandlers.<name> to the view's pages; their
 +    // messages reach target as B_WEBKIT_SCRIPT_MESSAGE.
 +    void AddScriptMessageHandler(const char* name, BMessenger target);
@@ -191280,6 +191307,9 @@ index 0000000000000000000000000000000000000000..818b182facbf591f27ef7483ec2b5b9d
 +    void SetBeforeUnloadBehavior(uint32 behavior, BMessenger target = BMessenger());
 +    // Page zoom as a factor (1 is 100%), as Electron's setZoomFactor.
 +    void SetZoomFactor(double factor);
++    // Text-only zoom as a factor (1 is 100%; Summit #637's text size).
++#define B_WEBKIT_HAS_TEXT_ZOOM_FACTOR 1
++    void SetTextZoomFactor(double factor);
 +    // The cookies of this view's website data (its BWebKitContext), including
 +    // HttpOnly ones: for the URL, or all when url is null or empty. Answered
 +    // with B_WEBKIT_COOKIES to reply.
@@ -191349,10 +191379,10 @@ index 0000000000000000000000000000000000000000..818b182facbf591f27ef7483ec2b5b9d
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..393403844a8e09afda37aa2e69a05239b5fbdab3
+index 0000000000000000000000000000000000000000..809b43ab5f7d8ef7ead6d41b5a14f64a92a98d3e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1561 @@
+@@ -0,0 +1,1678 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -191701,6 +191731,20 @@ index 0000000000000000000000000000000000000000..393403844a8e09afda37aa2e69a05239
 +    });
 +}
 +
++void BWebKitView::SetTextZoomFactor(double factor)
++{
++    if (m_status != B_OK || !std::isfinite(factor) || factor <= 0)
++        return;
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state, factor] {
++        auto* page = pageHaiku(state);
++        if (page && page->textZoomFactor() != factor) {
++            page->setTextZoomFactor(factor);
++            if (state->client)
++                state->client->notifyState();
++        }
++    });
++}
++
 +void BWebKitView::PerformSpellingCommand(uint32 command, const char* word)
 +{
 +    if (m_status != B_OK)
@@ -191727,6 +191771,20 @@ index 0000000000000000000000000000000000000000..393403844a8e09afda37aa2e69a05239
 +        page->setMuted(flags, WebPageProxy::FromApplication::Yes);
 +        if (state->client)
 +            state->client->notifyState();
++    });
++}
++
++void BWebKitView::SetPageColorSampling(bool enabled)
++{
++    if (m_status != B_OK)
++        return;
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state, enabled] {
++        // WebCore samples a few points along the page's top once a document
++        // when the largest difference allowed between them is above 0
++        // (PageColorSampler; 5 as in Safari). The preferences are shared by
++        // the context's pages.
++        if (auto* page = pageHaiku(state))
++            page->preferences().setSampledPageTopColorMaxDifference(enabled ? 5 : 0);
 +    });
 +}
 +
@@ -192035,6 +192093,92 @@ index 0000000000000000000000000000000000000000..393403844a8e09afda37aa2e69a05239
 +    });
 +}
 +
++// Summit #637: keyed per-site sheets and scripts of each content controller.
++// The controller is weak: a closed page's entries go at the next change.
++struct SiteUserContentHaiku {
++    WeakPtr<WebUserContentControllerProxy> controller;
++    String source, patterns;
++    RefPtr<API::UserStyleSheet> sheet;
++    RefPtr<API::UserScript> script;
++};
++// By "<controller>:sheet:<key>" and "<controller>:script:<key>".
++static HashMap<String, SiteUserContentHaiku>& siteUserContentHaiku()
++{
++    static NeverDestroyed<HashMap<String, SiteUserContentHaiku>> content;
++    return content;
++}
++
++static Vector<String> sitePatternsHaiku(const String& patterns)
++{
++    Vector<String> list;
++    for (auto line : patterns.split('\n')) {
++        line = line.trim(isASCIIWhitespace<char16_t>);
++        if (!line.isEmpty())
++            list.append(WTF::move(line));
++    }
++    return list;
++}
++
++static void setSiteUserContentHaiku(WebPageProxy& page, const String& key, const String& source, const String& patterns, bool script)
++{
++    Ref controller = page.configuration().userContentController();
++    auto& content = siteUserContentHaiku();
++    content.removeIf([](auto& entry) { return !entry.value.controller; });
++    auto id = makeString(controller->identifier().toUInt64(), script ? ":script:"_s : ":sheet:"_s, key);
++    auto it = content.find(id);
++    if (it != content.end()) {
++        if (it->value.source == source && it->value.patterns == patterns)
++            return;
++        if (it->value.sheet)
++            controller->removeUserStyleSheet(*it->value.sheet);
++        if (it->value.script)
++            controller->removeUserScript(*it->value.script);
++        content.remove(it);
++    }
++    auto allowList = sitePatternsHaiku(patterns);
++    // No patterns would mean every site.
++    if (source.isEmpty() || allowList.isEmpty())
++        return;
++    SiteUserContentHaiku entry { controller.ptr(), source, patterns, nullptr, nullptr };
++    if (script) {
++        WebCore::UserScript userScript { String { source }, URL { }, WTF::move(allowList), { }, UserScriptInjectionTime::DocumentStart,
++            UserContentInjectedFrames::InjectInTopFrameOnly };
++        // In the page's own world: a tweak such as Allow Copy changes what
++        // the page's scripts see (Event.prototype.preventDefault).
++        entry.script = API::UserScript::create(WTF::move(userScript), scriptWorldHaiku(false));
++        // Also into the open pages it is for: a tweak turned on shows at once.
++        controller->addUserScript(*entry.script, InjectUserScriptImmediately::Yes);
++    } else {
++        entry.sheet = API::UserStyleSheet::create(WebCore::UserStyleSheet { source, URL { }, WTF::move(allowList), { },
++            UserContentInjectedFrames::InjectInAllFrames, UserContentMatchParentFrame::Never, WebCore::UserStyleLevel::User },
++            API::ContentWorld::pageContentWorldSingleton());
++        controller->addUserStyleSheet(*entry.sheet);
++    }
++    content.add(WTF::move(id), WTF::move(entry));
++}
++
++void BWebKitView::SetSiteStyleSheet(const char* key, const char* source, const char* patterns)
++{
++    if (m_status != B_OK || !key || !*key)
++        return;
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state, key = copyTextHaiku(key), source = copyTextHaiku(source ? source : ""),
++        patterns = copyTextHaiku(patterns ? patterns : "")] {
++        if (auto* page = pageHaiku(state))
++            setSiteUserContentHaiku(*page, stringHaiku(key), stringHaiku(source), stringHaiku(patterns), false);
++    });
++}
++
++void BWebKitView::SetSiteUserScript(const char* key, const char* source, const char* patterns)
++{
++    if (m_status != B_OK || !key || !*key)
++        return;
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state, key = copyTextHaiku(key), source = copyTextHaiku(source ? source : ""),
++        patterns = copyTextHaiku(patterns ? patterns : "")] {
++        if (auto* page = pageHaiku(state))
++            setSiteUserContentHaiku(*page, stringHaiku(key), stringHaiku(source), stringHaiku(patterns), true);
++    });
++}
++
 +void BWebKitView::RemoveAllUserScripts()
 +{
 +    if (m_status != B_OK)
@@ -192043,6 +192187,9 @@ index 0000000000000000000000000000000000000000..393403844a8e09afda37aa2e69a05239
 +        if (auto* page = pageHaiku(state)) {
 +            page->configuration().userContentController().removeAllUserScripts(scriptWorldHaiku(false));
 +            page->configuration().userContentController().removeAllUserScripts(scriptWorldHaiku(true));
++            // The site scripts went with them.
++            auto prefix = makeString(page->configuration().userContentController().identifier().toUInt64(), ":script:"_s);
++            siteUserContentHaiku().removeIf([&](auto& entry) { return entry.key.startsWith(prefix); });
 +        }
 +    });
 +}
@@ -251971,7 +252118,7 @@ index 5cd3b5f45c9b3b9916fa7f28e69cbdd621cbd764..d71bfb6d4c79b3e9672c0d47040d5bba
      String m_MIMEType;
      String m_title;
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3cb16e07fd 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..36dc60f1ee37fe0f5585ae895fd502870f613923 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -252403,7 +252550,21 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  }
  
  void WebPageProxy::resumeActiveDOMObjectsAndAnimations()
-@@ -8025,6 +8226,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
+@@ -8016,6 +8217,13 @@ void WebPageProxy::setTextZoomFactor(double zoomFactor)
+     forEachWebContentProcess([&](auto& webProcess, auto pageID) {
+         webProcess.send(Messages::WebPage::DidSetTextZoomFactor(m_textZoomFactor), pageID);
+     });
++#if USE(SUMMIT)
++    // A navigation to another process got the factor when it started: a
++    // change since (a site's own text size, set as its address comes in)
++    // would be lost when it commits.
++    if (RefPtr provisionalPage = m_provisionalPage)
++        provisionalPage->send(Messages::WebPage::DidSetTextZoomFactor(m_textZoomFactor));
++#endif
+ }
+ 
+ void WebPageProxy::setPageZoomFactor(double zoomFactor)
+@@ -8025,6 +8233,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
  
      closeOverlayedViews();
  
@@ -252414,7 +252575,20 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      m_pageZoomFactor = zoomFactor;
  
      if (!hasRunningProcess())
-@@ -9574,6 +9779,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
+@@ -8033,6 +8245,12 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
+     forEachWebContentProcess([&](auto& webProcess, auto pageID) {
+         webProcess.send(Messages::WebPage::DidSetPageZoomFactor(m_pageZoomFactor), pageID);
+     });
++#if USE(SUMMIT)
++    // As for the text zoom: a site's zoom set while a navigation to another
++    // process is under way.
++    if (RefPtr provisionalPage = m_provisionalPage)
++        provisionalPage->send(Messages::WebPage::DidSetPageZoomFactor(m_pageZoomFactor));
++#endif
+ }
+ 
+ void WebPageProxy::setPageAndTextZoomFactors(double pageZoomFactor, double textZoomFactor)
+@@ -9574,6 +9792,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
  
  void WebPageProxy::preferencesDidChange()
  {
@@ -252428,7 +252602,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  #if ENABLE(ADAPTIVE_DARK_MODE)
      // AX custom color mode is toggled through a preference.
      effectivePageAppearanceMightHaveChanged();
-@@ -9643,7 +9855,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
+@@ -9643,7 +9868,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
  
  void WebPageProxy::frameWasRemoved(FrameIdentifier frameID, WebFrameProxy* frame, IPC::Connection* sender)
  {
@@ -252437,7 +252611,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(webPageIDInMainFrameProcess(), frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10198,7 +10410,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
+@@ -10198,7 +10423,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
          m_navigationClient->didStartProvisionalLoadForFrame(*this, WTF::move(request), WTF::move(frameInfo));
      }
  
@@ -252446,7 +252620,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10247,6 +10459,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
+@@ -10247,6 +10472,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
          process->didCommitMeaningfulProvisionalLoad();
  
      pageLoadState->commitChanges();
@@ -252457,7 +252631,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  
  #if ENABLE(WEBDRIVER_BIDI)
      // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#document-open-steps runs the URL and history
-@@ -10604,6 +10820,13 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -10604,6 +10833,13 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
      if (!frame)
          return;
  
@@ -252471,7 +252645,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      // BackForwardGoToItem is sent on the same connection ahead of this commit, so the current index has already advanced
      // and the traversal queue can stop waiting for the main-frame load; no-op unless it is waiting.
      if (frame->isMainFrame()) {
-@@ -10611,6 +10834,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -10611,6 +10847,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
          m_inspectorController->mainFrameDidCommitLoad();
          recordFirstPartyVisit(request.url());
          m_usingOverrideHardwareConcurrency = shouldUseOverrideHardwareConcurrency(request.url());
@@ -252483,7 +252657,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  
  #if ENABLE(GPU_PROCESS) && (ENABLE(VIDEO) || ENABLE(WEB_AUDIO))
          // The new document has no media sessions, and the GPU process hears that over a connection that is
-@@ -10796,6 +11024,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -10796,6 +11037,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
      }
      frame->commitCertificateInfo(request.url(), hasCertificateInfo);
      RefPtr committedNavigation = navigationID ? m_navigationState->navigation(*navigationID) : nullptr;
@@ -252493,7 +252667,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      frame->didCommitLoad(mimeType, containsPluginDocument, WTF::move(documentSecurityPolicy), WTF::move(cspOriginsThatUpgradeInsecureNavigations), WTF::move(webArchiveMainFrameOrigin), WTF::move(reportedOpaqueOriginIdentifier), committedNavigation ? committedNavigation->responseSandboxFlags(frameID) : SandboxFlags { });
  
      if (frame->isMainFrame()) {
-@@ -11679,6 +11910,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
+@@ -11679,6 +11923,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
      }
  }
  
@@ -252544,7 +252718,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection, FrameIdentifier frameID, std::optional<WebCore::NavigationIdentifier> navigationID, SameDocumentNavigationType navigationType, IPC::Untrusted<URL>&& untrustedURL, const UserData& userData)
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
-@@ -11713,6 +11988,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
+@@ -11713,6 +12001,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -252554,7 +252728,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11780,6 +12058,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
+@@ -11780,6 +12071,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -252564,7 +252738,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11942,6 +12223,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
+@@ -11942,6 +12236,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
  
      if (frame->isMainFrame()) {
          protectedPageLoadState->setTitle(transaction, String { title });
@@ -252575,7 +252749,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -12569,6 +12854,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -12569,6 +12867,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -252591,7 +252765,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -13205,11 +13499,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -13205,11 +13512,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -252600,9 +252774,9 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
 +    if (RefPtr webExtensionController = this->webExtensionController())
 +        webExtensionController->handleContentRuleListNotification(identifier(), url, results);
 +#endif
-+    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
-+}
-+
+     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
+ }
+ 
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void WebPageProxy::summitProtectionEventHaiku(const String& kind, URL&& url, const String& canonicalName, const String& type)
 +{
@@ -252622,10 +252796,10 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
 +    results.summary.blockedCookies = result.blockedCookies;
 +    results.summary.hasNotifications = true;
 +    results.results.append({ makeString("summit-network-"_s, kind), WTF::move(result) });
-     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
- }
++    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
++}
 +#endif
- 
++
  void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRule&& matchedRule)
  {
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -252635,7 +252809,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -13217,7 +13543,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -13217,7 +13556,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -252644,7 +252818,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -13419,6 +13745,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13419,6 +13758,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -252654,7 +252828,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -13437,6 +13766,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13437,6 +13779,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -252672,7 +252846,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  
          if (openerAppInitiatedState)
              newPage->m_lastNavigationWasAppInitiated = *openerAppInitiatedState;
-@@ -13475,6 +13815,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13475,6 +13828,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              return;
          }
  
@@ -252691,7 +252865,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
          ASSERT(newPage->m_mainFrame);
          reply(newPage->webPageIDInProcess(process), newPage->creationParameters(process, *protect(newPage->drawingArea()).get(), newPage->m_mainFrame->frameID(), std::nullopt));
  
-@@ -13739,8 +14091,12 @@ void WebPageProxy::askClientToClose()
+@@ -13739,8 +14104,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -252704,7 +252878,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -14689,6 +15045,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -14689,6 +15058,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
      WEBPAGEPROXY_RELEASE_LOG(Media, "setMuted, app state = %d, final state = %d", state.toRaw(), newState.toRaw());
  
      internals().mutedState = newState;
@@ -252714,7 +252888,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  
      if (!hasRunningProcess())
          return completionHandler();
-@@ -14715,6 +15074,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -14715,6 +15087,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
  
  void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  {
@@ -252725,7 +252899,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      m_mediaCaptureEnabled = enabled;
  
      if (!hasRunningProcess())
-@@ -14727,6 +15090,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
+@@ -14727,6 +15103,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  
  void WebPageProxy::stopMediaCapture(MediaProducerMediaCaptureKind kind, CompletionHandler<void()>&& completionHandler)
  {
@@ -252736,7 +252910,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      if (!hasRunningProcess())
          return completionHandler();
  
-@@ -14918,6 +15285,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -14918,6 +15298,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -252746,7 +252920,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  #endif
  }
  
-@@ -15092,16 +15462,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -15092,16 +15475,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -252808,7 +252982,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -15114,20 +15527,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -15114,20 +15540,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -252835,7 +253009,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -15140,20 +15557,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -15140,20 +15570,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -252862,7 +253036,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -16172,6 +16593,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -16172,6 +16606,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -252889,7 +253063,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -17260,6 +17701,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17260,6 +17714,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -252900,7 +253074,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -17286,7 +17731,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17286,7 +17744,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -252909,7 +253083,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -17339,6 +17784,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -17339,6 +17797,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -252923,7 +253097,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -17740,9 +18192,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -17740,9 +18205,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -252936,7 +253110,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -18220,6 +18672,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -18220,6 +18685,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -252953,7 +253127,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -18310,6 +18772,13 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
+@@ -18310,6 +18785,13 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
  
      activateMediaStreamCaptureInPage();
  
@@ -252967,7 +253141,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  #if ENABLE(GPU_PROCESS)
      Ref preferences = m_preferences;
      if (!preferences->captureVideoInGPUProcessEnabled() && !preferences->captureAudioInGPUProcessEnabled())
-@@ -18348,6 +18817,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+@@ -18348,6 +18830,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
      setMuted(mutedState, FromApplication::No);
  }
  
@@ -253026,7 +253200,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
  {
      Ref validationProcess = WebProcessProxy::fromConnection(connection);
-@@ -18359,6 +18880,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+@@ -18359,6 +18893,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
      MESSAGE_CHECK(process, frame);
      MESSAGE_CHECK(process, frame->page() == this);
  
@@ -253038,7 +253212,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  #if PLATFORM(MAC)
      CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
  #endif
-@@ -21732,7 +22258,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -21732,7 +22271,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -253052,7 +253226,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..902e7a277a510728f33c2e77c086cb3c
  }
  #endif
  
-@@ -22823,6 +23355,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -22823,6 +23368,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
@@ -253265,7 +253439,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..0ab4ac740500e5f7be50b9c3389e4984
  
  #if ENABLE(APP_BOUND_DOMAINS)
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.messages.in b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-index eb6e08be8be836867fa8e60d270b2cb32b137be9..a7f28e04995be9bfe5d4f58632c6be4ecd208ba3 100644
+index eb6e08be8be836867fa8e60d270b2cb32b137be9..8e811e3671eeb72c5df0a0de06b5f08fcad1429c 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
 +++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
 @@ -27,8 +27,32 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
@@ -253301,6 +253475,15 @@ index eb6e08be8be836867fa8e60d270b2cb32b137be9..a7f28e04995be9bfe5d4f58632c6be4e
      ShowPage()
      ClosePage()
      RunJavaScriptAlert(WebCore::FrameIdentifier frameID, struct WebKit::FrameInfoData frameInfo, String message) -> () Synchronous
+@@ -99,7 +123,7 @@ messages -> WebPageProxy {
+     DidChangeScrollbarsForMainFrame(bool hasHorizontalScrollbar, bool hasVerticalScrollbar)
+     DidChangeScrollOffsetPinningForMainFrame(WebCore::RectEdges<bool> pinnedState)
+     DidChangePageCount(unsigned pageCount)
+-#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK)
++#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK) || PLATFORM(HAIKU)
+     ThemeColorChanged(WebCore::Color themeColor)
+ #endif
+     PageExtendedBackgroundColorDidChange(WebCore::Color backgroundColor)
 @@ -329,6 +353,11 @@ messages -> WebPageProxy {
  
  #if ENABLE(MEDIA_STREAM)
@@ -267234,10 +267417,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a39192a879a07f40b92189e6bdbfe44423e9fb98
+index 0000000000000000000000000000000000000000..e4d9cc643990b3029fcc9da411225712e930a1d3
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4537 @@
+@@ -0,0 +1,4551 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -270570,6 +270753,20 @@ index 0000000000000000000000000000000000000000..a39192a879a07f40b92189e6bdbfe444
 +    message.AddDouble("textZoom", m_page->textZoomFactor());
 +    message.AddBool("closeApprovalInvalidated", m_state->closeApprovalInvalidated);
 +    message.AddBool("playingAudio", m_page->isPlayingAudio());
++    // The page's colours (Summit #643), each only when the page has one:
++    // <meta name="theme-color"> (its media queries already applied), the
++    // colour sampled along its top (BWebKitView::SetPageColorSampling) and
++    // the colour of its background.
++    auto addColor = [&](const char* name, const WebCore::Color& color) {
++        if (!color.isValid())
++            return;
++        auto [r, g, b, a] = color.toColorTypeLossy<WebCore::SRGBA<uint8_t>>().resolved();
++        if (a)
++            message.AddColor(name, rgb_color { r, g, b, a });
++    };
++    addColor("themeColor", m_page->themeColor());
++    addColor("pageTopColor", m_page->sampledPageTopColor());
++    addColor("pageBackgroundColor", m_page->underPageBackgroundColor());
 +    message.AddBool("audioMuted", m_page->isAudioMuted());
 +    // Extensions hear of the tab's sound, muting and capture in tabs.onUpdated
 +    // (audible, mutedInfo, sharingState). A change of muting the extension
@@ -272798,10 +272995,10 @@ index 0000000000000000000000000000000000000000..dc7acbf77e52a61273d6db603380aca6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewPrivate.h b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f93298527cdd41e71a322f56fefe49e4389755d
+index 0000000000000000000000000000000000000000..d8b3d80700d2f3b3ff7eba196a71052fd1865dd9
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,282 @@
 +/*
 +   Copyright (C) 2014 Haiku, inc.
 +
@@ -272999,6 +273196,11 @@ index 0000000000000000000000000000000000000000..2f93298527cdd41e71a322f56fefe49e
 +    void didFailNavigation(API::Navigation*) override { notifyState(); }
 +    void didSameDocumentNavigationForMainFrame(SameDocumentNavigationType) override { notifyState(); }
 +    void didChangeBackgroundColor() override { }
++    // The page's colours for the browser's chrome (Summit #643): its
++    // theme-color, the colour sampled from its top and its background.
++    void themeColorDidChange() override { scheduleNotifyStateHaiku(); }
++    void sampledPageTopColorDidChange() override { scheduleNotifyStateHaiku(); }
++    void underPageBackgroundColorDidChange() override { scheduleNotifyStateHaiku(); }
 +    void isPlayingAudioWillChange() override { }
 +    void isPlayingAudioDidChange() override { notifyState(); }
 +    // Camera, microphone or screen capture started or stopped: the host shows it.
@@ -321415,7 +321617,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..ceb6bf48bbf94c09008e247ff96fb5ef324ce0e2 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..06c36adc8ed0dc672d57b20eb776cb41f1119ba1 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -321926,7 +322128,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ceb6bf48bbf94c09008e247ff96fb5ef
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6298,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,15 +6298,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -321942,7 +322144,21 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ceb6bf48bbf94c09008e247ff96fb5ef
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -6950,6 +7228,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+ 
+     protect(corePage())->didUpdateRendering();
++
++#if PLATFORM(HAIKU)
++    // The page's theme colour, its background and the colour sampled from
++    // its top, for the browser's chrome (Summit #643). Each is sent once
++    // after a rendering update that changed it, as Cocoa's drawing area does.
++    flushPendingThemeColorChange();
++    flushPendingPageExtendedBackgroundColorChange();
++    flushPendingSampledPageTopColorChange();
++#endif
+ }
+ 
+ bool WebPage::shouldTriggerRenderingUpdate(unsigned rescheduledRenderingUpdateCount) const
+@@ -6950,6 +7237,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -321983,7 +322199,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ceb6bf48bbf94c09008e247ff96fb5ef
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -8277,6 +8589,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8598,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -321997,7 +322213,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ceb6bf48bbf94c09008e247ff96fb5ef
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8879,6 +9198,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -8879,6 +9207,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -322008,7 +322224,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ceb6bf48bbf94c09008e247ff96fb5ef
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -8896,6 +9219,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9228,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -322022,7 +322238,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ceb6bf48bbf94c09008e247ff96fb5ef
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9289,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9298,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -322038,7 +322254,16 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ceb6bf48bbf94c09008e247ff96fb5ef
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9819,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9223,7 +9571,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+     });
+ }
+ 
+-#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK)
++#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK) || PLATFORM(HAIKU)
+ void WebPage::flushPendingThemeColorChange()
+ {
+     if (!m_pendingThemeColorChange)
+@@ -9480,6 +9828,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -322057,7 +322282,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..ceb6bf48bbf94c09008e247ff96fb5ef
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index 1d294bb464151580dd1875fc1b978138927dfd3f..4c7904e73f7f8c2de72e8409f62eb3139edda671 100644
+index 1d294bb464151580dd1875fc1b978138927dfd3f..2333bb102213b6980223a4a0b815c243e3e4f1ab 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -322161,6 +322386,15 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..4c7904e73f7f8c2de72e8409f62eb313
  
      double textZoomFactor() const;
      void didSetTextZoomFactor(double);
+@@ -1881,7 +1953,7 @@ public:
+ #endif
+ 
+     void themeColorChanged() { m_pendingThemeColorChange = true; }
+-#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK)
++#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK) || PLATFORM(HAIKU)
+     void flushPendingThemeColorChange();
+ #endif
+ 
 @@ -1964,7 +2036,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
