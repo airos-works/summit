@@ -264,8 +264,10 @@ WebGL, WebGPU when on, capture, and recovery after the GPU process exits.
    (DMA-BUF targets, memfd tiles).
 7. GPU tile painting in the GPU process where it measures faster (NVK).
 
-Status, 18 December 2026: steps 1 and 2 are in, behind the switch. Steps 3
-to 7 are to do.
+Status, 19 December 2026: steps 1 and 2, damage, step 3 (presenting on
+llvmpipe; on zink not yet, see below), step 4 for WebGL and tiles that
+follow an animation are in, behind the switch. Step 5 and steps 6 and 7
+are to do; paused for review.
 
 ## Steps 1 and 2: what is in
 
@@ -320,12 +322,9 @@ frames (shared bitmaps from the GPU process) are copied as they are. Video
 frames and accelerated 2D canvases are still drawn and read back in the
 web process, so it still opens the GPU device.
 
-**Not yet (step 2):**
-
-- Damage: the GPU process draws, and the UI process copies, whole frames.
-- Direct present and frame pacing from the GPU process (step 3).
-- Tiles that follow an animation (`CoordinatedAnimatedBackingStoreClient`)
-  are not asked for by the GPU process.
+Damage, direct present (step 3), WebGL frames by identifier (step 4) and
+tiles that follow an animation came next; see the section after the
+measurements.
 
 **Measured** in the air/OS VM (llvmpipe, a 1121x538 frame at 100 %), 19
 December 2026:
@@ -362,3 +361,95 @@ which ended the web process a few seconds after a page went idle. The GPU
 process now draws such frames, and logs which check refused a frame
 (`Summit GPU compositor: refused a frame ...`), since release logging is
 off on air/OS.
+
+## Damage, step 3, step 4 and animated tiles: what is in
+
+**Damage.** The GPU process's layers propagate damage as the web
+process's do (`setDamagePropagationEnabled`, one damage in global
+coordinates for the page), and `Composite` says whether to collect it
+(`RemoteCompositeOptionHaiku`). The GPU process collects each frame's
+damage with `TextureMapperLayer::collectDamage`, keeps for each target what
+changed since its framebuffer was drawn and since its area was written,
+draws only within the first (the same clip and `TextureMapper::setDamage`
+as `ThreadedCompositor::paintToTextureMapper`), reads back only the rows and
+rectangles of the second, and sends the frame's damage back. The web
+process records it as its own, so the UI process copies only that, and a
+frame that changed nothing draws, reads and copies nothing.
+`SUMMIT_GPU_PROCESS_DAMAGE=0` sends whole frames as in step 2.
+
+**Direct present and pacing (step 3).** The web process still decides,
+frame by frame, whether a frame goes into the screen or through
+app_server (`AcceleratedSurface::frameGoesThroughAppServerHaiku`), now
+before the frame is drawn, and asks the GPU process to present it. The GPU
+process presents from its own framebuffer with the web process's presenter
+(`createDirectPresenterHaiku` and `presentDirectlyAndWaitHaiku` in
+`AcceleratedSurface.cpp`), into the UI process's state area, which it takes
+only from its parent team and only with the state's magic in it. It
+answers once the copy is in the screen, so the reply paces the web
+process's next frame, and the web process sends `DirectFrame` as it does
+for its own presents. Frames presented that way do not write the target's
+area; the next frame through app_server reads back everything they
+changed. The GPU process has no `BApplication`, so its presents are not
+timed to the scan (`ScanTimingHaiku`). `SUMMIT_GPU_PROCESS_DIRECT_PRESENT=0`
+sends every frame through app_server.
+
+**WebGL frames by identifier (step 4).** `PrepareForDisplayAsync` returns
+a version with the frame's bitmap. While the web process has a compositor
+in the GPU process, `RemoteGraphicsContextGL` keeps the last two frames of
+each context there (`RemoteCompositorHaiku::addWebGLDisplay`), and the web
+process names the frame it shows by context and version instead of
+sending its pixels (`CoordinatedPlatformLayerBuffer::remoteDisplaySummit`).
+The compositor wraps the bitmap without copying it (or takes the newer
+one, if the named one is gone). The frame is still read back from WebGL's
+framebuffer into the bitmap and uploaded to the compositor's context: the
+two contexts share no textures yet. WebGPU is off on air/OS and was not
+done.
+
+**Tiles that follow an animation.** In the GPU process each layer with a
+`CoordinatedAnimatedBackingStoreClient` gets a client that only records
+the layer's transform (`createRecordingSummit`). The reply carries those
+transforms, and the web process hands them to the layer's own client,
+which asks for the tiles the animation will need, as in one process.
+
+**Measured** with the switch off and on (`=1`), 19 December 2026. In the
+air/OS VM (llvmpipe, a 1121x538 frame) and on the X399 (air/OS, GTX 1070
+on NVK and zink, 1920x1080, the same frame size):
+
+| | VM | X399 |
+| --- | --- | --- |
+| Pixels against the switch off (composite, composited-filters, a damage page) | 0 to 1 px, 1 level | at most 758 px, 1 level (6 levels on 3 px) |
+| Damage drawn and read back per frame (canvas, WebGL, idle pages) | 0.00 to 0.04 Mpx (was 0.60) | 0.06 to 0.07 Mpx (was 0.60) |
+| Frames presented directly from the GPU process | 60 of 60 once settled | 0 (falls back; see below) |
+| Round trip a frame, GPU process time | 0.96 ms, 0.18 ms (presented directly) | 2.6 ms, 2.5 ms |
+| Compositor total median, load / scroll / WebGL / canvas, off | | 0.6 / 0.1 / 0.3 / 0.3 ms |
+| The same, `=1` | | 3.9 / 2.9 / 2.1 / 3.7 ms (step 2: 3.9 / 2.4 / 3.2 / 3.7) |
+| rAF scroll, 4 s | | 16.0 ms median, p90 18.0, the same off and on |
+| Animated band column unpainted at 7 s (`anim.html`) | | 0.8 % (step 2: 100 %; off: 0.6 %) |
+
+Idle (20 to 30 s), video (`currentTime` advancing, frames changing) and
+WebGL (counter and colour moving) behave the same off and on, on both. On
+the VM's WebGL page, 60 frames carried 0.1 MB of pixels into the GPU
+process: WebGL frames go by identifier.
+
+**Not yet:**
+
+- Direct present from the GPU process does not happen on zink. Its
+  target's colour buffer is `GL_RGBA8_OES`, and zink presents only BGRA
+  images (`zink_haiku_present` returns -2). The fix is to store it as
+  `GL_BGRA8_EXT` when `GL_EXT_texture_format_BGRA8888` and
+  `GL_EXT_read_format_bgra` are there, as `AcceleratedSurface` does for
+  its own targets (that also saves zink's conversion on read-back). Until
+  then those frames are read back and go through app_server, correctly.
+- After the GPU process is killed with `=1`, a WebGL canvas stays blank
+  (the page lives and its counter runs); with the switch off it comes
+  back. This was so in step 2 already.
+- The GPU process has no `BApplication`, so its direct presents are not
+  timed to the scan, and pacing is the reply waiting for the copy, not an
+  asynchronous completion.
+- WebGL frames are still read back into a bitmap in the GPU process and
+  uploaded again to the compositor's context (no shared textures).
+  Step 5 (2D canvas, video and decoding, #524) is to do: accelerated
+  2D canvas is 2.3 times faster than a CPU canvas on the X399 (59.9
+  against 26.3 fps, 1500 arcs and 3000 lines), so it has to move to the
+  GPU process, not fall back to the CPU.
+
