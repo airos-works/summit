@@ -243,7 +243,9 @@ On the same instrumented engine, the shared workload's default weights
 and the previous air/OS mix (Speedometer twice, the site visits three
 times) gave the same Speedometer 3.1 score with ThinLTO, 11.01 and
 11.14 in ten alternating rounds (medians 11.17 and 11.18; the
-difference is within the noise), so CI uses the broader mix.
+difference is within the noise). In one run each, JetStream was equal,
+and MotionMark and the page loads were a little better with the new mix
+(198.7 against 185.1, and 601 against 614 ms). CI uses the broader mix.
 Speedometer improved 27% over the unprofiled engine
 ([performance.md](performance.md#19-december-2026--linux-engine-with-pgo-and-thinlto-610-612)).
 arm64 needs arm64 hardware for training: under

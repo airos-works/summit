@@ -45,6 +45,24 @@ counts against 105,582 for the old mix. The old mix has more site-only
 code and the new one more JIT and WebAssembly code; docs/pgo.md), so CI
 uses it.
 
+**JetStream, MotionMark and page loads**, one round (baseline, PGO +
+ThinLTO, old mix + ThinLTO, in that order, under the lock as above).
+One run per build: a single run shows the direction, not the size, of a
+difference. JetStream 3.0 is the geometric mean of its 77 tests' scores.
+MotionMark 1.3.1 is its score. Page load is the sum over the six local
+pages of `tools/pgo` (article, grid, table, form, canvas, application)
+of each page's median load time over 10 loads.
+
+| Build | JetStream | MotionMark | Page load (ms) |
+| --- | ---: | ---: | ---: |
+| baseline | 119.8 | 168.7 | 676.5 |
+| PGO + ThinLTO | 128.9 (+7.6%) | 198.7 (+17.8%) | 601.0 (-11.2%) |
+| old mix + ThinLTO | 128.9 (+7.5%) | 185.1 (+9.7%) | 614.0 (-9.2%) |
+
+The page loads that improved most were the grid (120.5 to 87.5 ms) and
+the table (163.5 to 128.0 ms), the two pages that build their content
+from server-filled data. The canvas and application pages did not change.
+
 Library sizes: `libWPEWebKit-2.0.so` is 217 MB in the baseline, 226 MB
 with PGO and 235 MB with PGO and ThinLTO (unstripped, with debug
 information). The PGO + ThinLTO engine passed `tools/linux/package.sh`,

@@ -2228,7 +2228,9 @@ at airos-summit.local; it publishes the `latest-linux` release).
   ([performance.md](performance.md#19-december-2026--linux-engine-with-pgo-and-thinlto-610-612)):
   8.65 for the engine without either, 10.66 with the profile
   (+23.2%), 11.01 with the profile and ThinLTO (+27.3%, all ten rounds
-  faster). Container numbers, not a desktop's.
+  faster). One run each of JetStream (+7.6%), MotionMark (+17.8%) and the
+  local page loads (-11.2% time) pointed the same way. Container numbers,
+  not a desktop's.
 - Engine builds on the build server hold its engine build lock
   (`/data2/airos/locks/webkit-build.lock`, which air/OS's CI takes too) from
   configuring to installing, however small, and use 16 jobs unless
