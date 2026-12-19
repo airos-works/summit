@@ -85,6 +85,13 @@ that directory. Quit Summit before uninstalling.
   Tor session** and the bridges. Onion addresses open only in Tor windows.
 * A page that asks for Widevine, PlayReady or FairPlay gets a notice that
   Summit for Windows can't play DRM-protected video ([details](encrypted-media.md#windows-608)).
+* A page can ask for your camera, microphone or screen and make WebRTC
+  calls ([details](webrtc.md#windows-606)). Summit asks first, and you can
+  remember the answer for the site, except in private windows. A screen or
+  window is chosen every time. While a page captures, its tab has a dot and
+  a notice with a **Stop** button shows what it uses. The toolbar menu's
+  **Forget camera and microphone choice for this site** revokes a saved
+  answer. Tor windows can't use cameras, microphones, screens or WebRTC.
 * Ctrl+Shift+X opens [Manage extensions](#extensions) in a regular window.
   Alt+X opens the toolbar menu with actions for the current tab.
 * **Settings → Summit Sync** connects your normal profile to an
@@ -104,7 +111,7 @@ This is a native Win32 shell around the same pinned WebKit revision as the
 other Summit builds. It shares profile handling, address parsing, search,
 history, bookmarks, filter lists, update verification and other browser
 logic in [src/core](../src/core). Features in the main README describe the
-other ports too. WebRTC calls, the WebCodecs API and protected video
+other ports too. The WebCodecs API, MediaRecorder and protected video
 requiring a DRM module are unavailable in this preview.
 
 **Known playback issue.** Some YouTube videos stop within the first
@@ -199,7 +206,8 @@ and attempt. Each build performs these steps.
    [the Windows overlay](../engine/windows/port.patch),
    [the bindings for saved details and passkeys](../engine/windows/sync.patch),
    [the WebExtensions bindings](../engine/windows/extensions.patch)
-   and [the Tor session's network process and proxy](../engine/windows/tor.patch).
+   [the Tor session's network process and proxy](../engine/windows/tor.patch)
+   and [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL
@@ -1767,6 +1775,75 @@ pitch change relative to the midpoint between neighboring screen
 samples ranged from 59 ms early to 69 ms late across trials.
 This coarse check can reveal missing or badly displaced notes.
 It cannot establish precise audio sync.
+
+##### The Tesla P4 as a WDDM adapter (#604)
+
+These results come from a virtual machine. The guest has a P4 in WDDM
+mode and no physical display. They exercise D3D11VA decoding on a real
+D3D11 device, but not presentation on a monitor.
+
+A separate Windows 11 build 26100 guest had eight virtual CPUs, 8 GB of
+memory and the P4 passed through, with NVIDIA driver 582.99.
+`nvidia-smi -fdm 0` answered "Not Supported" with this data-center
+driver. On the P4's display adapter class key we set `AdapterType` from 2
+to 1 and `FeatureScore` from 207 to 209, and added
+`GridLicensedFeatures` = 7. After a restart, `nvidia-smi` reported WDDM.
+We restored the three values and TCC mode after the tests.
+
+`DecoderBench --adapters` listed the P4 first, with 22 D3D11 decoder
+profiles and an attached 1280×800 output at 100% but no monitor. The
+Microsoft Basic Render Driver had the virtual display's own output.
+H.264, HEVC Main, HEVC Main 10 and VP9 profile 0 had configurations at
+1920×1080 and 3840×2160. The AV1 format query failed, as Pascal has no
+AV1 decoder. Each pair below gives the first pass and the reopen.
+Automatic selection chose D3D11VA for every H.264 and HEVC clip. The
+D3D11VA columns give these automatic runs. Forced D3D11VA decoded
+within 10% of their frame rates.
+
+| Clip | Frames | D3D11VA fps | Software fps | D3D11VA CPU (s) | Software CPU (s) | D3D11VA first frame (ms) | Readback (ms/frame) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| H.264 1080p60 | 360 | 127 / 131 | 301 / 322 | 2.72 / 2.72 | 4.06 / 3.94 | 672 / 40 | 6.7 |
+| HEVC 1080p30 | 150 | 160 / 168 | 271 / 272 | 0.91 / 0.91 | 1.88 / 1.92 | 1130 / 39 | 4.8 |
+| H.264 2160p60 (`h264-4k.mp4`) | 180 | 37 / 38 | 122 / 118 | 4.78 / 4.63 | 5.17 / 5.58 | 536 / 89 | 24.7 |
+| H.264 2160p60 (`high-4k.mp4`) | 180 | 39 / 41 | 77 / 84 | 4.61 / 4.38 | 8.34 / 7.34 | 635 / 102 | 23.5 |
+| HEVC Main 10 2160p30 | 90 | 34 / 37 | 60 / 62 | 2.56 / 2.41 | 5.38 / 5.17 | 459 / 103 | 26.4 |
+| AV1 640×360 (automatic: software) | 90 | — | 703 / 598 | — | 0.41 / 0.31 | — | 0.2 |
+
+In the first four rows the frame counts and sampled RGB sums were
+identical for D3D11VA and software. For HEVC Main 10 they differed by
+0.04% (283131786 and 283238115). The D3D11VA path converts from P010
+and the software path from planar 10-bit, so we expect different
+rounding. The pictures have not been compared pixel by pixel. Forcing
+D3D11VA on AV1 exited with 8, and automatic selection fell back to
+libdav1d with the same sum as software. The readback column
+covers copying each decoded picture from the GPU and converting it.
+On this VM the copy limits D3D11VA to 34 to 41 fps at 4K, below the
+clips' 60 fps for H.264. Hardware decoding used less CPU time than
+software for every H.264 and HEVC clip. In the guest, `nvidia-smi dmon -s u` showed
+the decoder at 38 to 45% during forced D3D11VA runs and 0% before and
+after.
+
+Summit 0.1.9003.1 played the probe page in a fresh profile for each run,
+at 100% scale in a 1136×593 CSS pixel view. We ran each test once.
+During the runs the host's load average was about 16 from an engine build and
+three other guests. The table gives dropped frames and the longest video callback gap.
+
+| Clip | D3D11VA (automatic) | Software (`SUMMIT_VIDEO_DECODER=software`) |
+| --- | --- | --- |
+| H.264 1080p60 | 117 of 360, 263 ms | 88 of 360, 125 ms |
+| HEVC 1080p30 | 18 of 150, 239 ms | 12 of 150, 147 ms |
+| H.264 2160p60 | 117 of 180, 171 ms | 139 of 180, 500 ms |
+| HEVC Main 10 2160p30 | 27 of 90, 147 ms | 70 of 90, 1180 ms |
+| AV1 640×360 (software in both) | 11 of 90 | 13 of 90 |
+
+The decoder ran at 11 to 19% during H.264 1080p playback, 3 to 8% for
+HEVC and 17 to 42% at 4K. It returned to 0% when each clip ended.
+Every clip finished with its color check passing. At 1080p both paths
+dropped many frames. Animation frames had a 35 ms median interval with
+either decoder, so the page was limited by the loaded guest rather than
+the decoder. At 4K the hardware path dropped fewer frames and had much
+shorter gaps. Repeat both comparisons on an idle host before drawing
+conclusions about 1080p.
 
 To finish the physical check, run these controls on an attached D3D11
 display adapter. Record its supported formats, the selected decoder and

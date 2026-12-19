@@ -3,6 +3,7 @@
 #include "Sync.h"
 #include "SinceLastVisit.h"
 #include "core/ContentBlockerService.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/UpdateCheck.h"
 #include "ui/PageScripts.h"
 #include <commctrl.h>
@@ -242,6 +243,15 @@ Application::Application()
     WKPreferencesSetDeveloperExtrasEnabled(preferences.get(), true);
     WKPreferencesSetTabsToLinks(preferences.get(), true);
     WKPreferencesSetFullScreenEnabled(preferences.get(), true);
+    // Cameras, microphones, screen sharing and WebRTC (#606), with the
+    // profile's WebRTC IP handling policy (#339).
+    WKPreferencesSetMediaDevicesEnabled(preferences.get(), true);
+    WKPreferencesSetBoolValueForKeyForTesting(preferences.get(), true, wkString(L"ScreenCaptureEnabled").get());
+    WKPreferencesSetUInt32ValueForKeyForTesting(preferences.get(), summit::WebRTCIPPolicyInForce(profile, false),
+        wkString(L"WebRTCIPHandlingPolicySummit").get());
+    // Tests: the engine's own camera and microphone (a test pattern and a tone).
+    if (GetEnvironmentVariableW(L"SUMMIT_TEST_MOCK_CAPTURE", nullptr, 0))
+        WKPreferencesSetMockCaptureDevicesEnabled(preferences.get(), true);
     if (useLocalPainting()) {
         // Use conservative layer promotion on a software display. Disabling
         // compositing altogether would also turn off CSS view transitions.
@@ -328,6 +338,11 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
         // resolver, around tor.
         torPreferences = adopt(WKPreferencesCreateCopy(preferences.get()));
         WKPreferencesSetDNSPrefetchingEnabled(torPreferences.get(), false);
+        // Nothing that connects outside tor or shows the person (#606): no
+        // WebRTC, cameras, microphones or screen sharing.
+        WKPreferencesSetPeerConnectionEnabled(torPreferences.get(), false);
+        WKPreferencesSetMediaDevicesEnabled(torPreferences.get(), false);
+        WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(L"ScreenCaptureEnabled").get());
     }
     WKPageConfigurationSetPreferences(config.get(), torMode ? torPreferences.get() : preferences.get());
     if (sync && !privateMode) sync->configure(config.get());

@@ -134,6 +134,7 @@ void Tab::create(WKPageConfigurationRef popup)
         return WKRectMake(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
     };
     configureDialogs(ui);
+    configureCapture(ui);
     WKPageSetPageUIClient(page, &ui.base);
 
     WKPageStateClientV0 state {};

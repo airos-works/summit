@@ -466,8 +466,9 @@ window; Tor windows open it, as http when no scheme was given.
 - **The pages.** No DNS prefetching (it would ask the system's resolver),
   the Safari macOS user agent, no extensions, history, suggestions, session
   restore or Sync. The page area of a new Tor window is rounded down to
-  200 x 100 CSS pixels (core `RoundedContentSize`). WebRTC is not built on
-  Windows.
+  200 x 100 CSS pixels (core `RoundedContentSize`). WebRTC, cameras,
+  microphones and screen sharing are off in Tor windows' preferences, and
+  their permission requests are refused ([#606](webrtc.md#windows-606)).
 - **Ending.** Closing the last Tor window releases the store, which ends
   the session's network process, and stops tor (its control connection
   closes, then the job ends it). Nothing of this starts before the first

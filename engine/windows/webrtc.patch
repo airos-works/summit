@@ -1,0 +1,25 @@
+diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
+--- a/Source/cmake/OptionsWin.cmake
++++ b/Source/cmake/OptionsWin.cmake
+@@ -128,4 +128,9 @@ endif ()
+ if (ENABLE_WEB_AUTHN AND SUMMIT_WINDOWS_PORT)
+     SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_PASSKEYS ON)
+ endif ()
++# WebRTC through libwebrtc, with capture in the web process, as on the
++# other Summit ports (docs/webrtc.md, docs/windows.md).
++if (ENABLE_MEDIA_STREAM AND ENABLE_WEB_RTC AND SUMMIT_WINDOWS_PORT)
++    SET_AND_EXPOSE_TO_BUILD(USE_LIBWEBRTC TRUE)
++endif ()
+ 
+ set(USE_ANGLE_EGL ON)
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -10,4 +10,7 @@ include(Platform/WC.cmake)
+ if (USE_SUMMIT AND SUMMIT_WINDOWS_PORT)
+     include("${SUMMIT_WINDOWS_PORT}/Sync.cmake")
++    if (ENABLE_MEDIA_STREAM)
++        include("${SUMMIT_WINDOWS_PORT}/MediaStreamWebKit.cmake")
++    endif ()
+ endif ()
+ 

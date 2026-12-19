@@ -53,7 +53,7 @@ enum Command : unsigned {
     BookmarksMenu, HistoryMenu, Downloads, ClearHistory, RestoreSession, AutoUpdate, BlockOff, BlockStandard, BlockAggressive,
     CheckUpdates, Inspect, About, Exit, DefaultBrowser, RefreshFromOrigin,
     AddressField, FindField, TabList, CloudSync, SavedSignIns, OwnConnections, ExtensionMenu, ManageExtensions,
-    DismissNotice, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
+    DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     TorBridges = 900,
     SearchProvider = 1000, AgentProvider = 1500,
     // Since Last Visit's menu items and settings (SinceLastVisit.cpp).
@@ -85,6 +85,8 @@ struct Tab {
     // What a command on this page did (Since Last Visit's Track Changes), in
     // the notice bar until it is closed or the tab moves on.
     std::wstring status;
+    // What the page captures (#606): WKMediaState's capture bits.
+    uint32_t captureState = 0;
     explicit Tab(Window&, PageRecord);
     ~Tab();
     void create(WKPageConfigurationRef popup = nullptr);
@@ -99,6 +101,17 @@ struct Tab {
     void finished();
     void fail(WKErrorRef);
     void configureDialogs(WKPageUIClientV13&);
+    // Capture.cpp (#606).
+    void configureCapture(WKPageUIClientV13&);
+    uint32_t captureKinds() const;
+    std::wstring captureNotice() const;
+    void stopCapture();
+    bool captureChoiceSaved() const;
+    void forgetCaptureChoice();
+    // WebKit reports a capture that ends in its first 3 s only when its own
+    // timer fires; Window rechecks the tabs a little later (captureTimer).
+    void refreshCaptureState();
+    static constexpr UINT_PTR captureTimer = 2;
 };
 struct Button {
     unsigned id;

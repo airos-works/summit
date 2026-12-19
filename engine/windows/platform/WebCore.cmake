@@ -112,3 +112,7 @@ if (ENABLE_PDFJS)
     list(APPEND WebCore_SOURCES loader/haiku/ResourceLoaderHaiku.cpp ${HaikuPDFJSResources})
     list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES ${WEBCORE_DIR}/loader/haiku)
 endif ()
+
+if (ENABLE_MEDIA_STREAM)
+    include("${SUMMIT_WINDOWS_PORT}/MediaStream.cmake")
+endif ()

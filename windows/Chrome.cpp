@@ -112,7 +112,9 @@ void Window::layout()
         button(FindNext, width - px(78), px(90), L"\uE70D", L"Next match (Enter)");
         button(EndFind, width - px(44), px(90), L"\uE711", L"Close find (Esc)");
     }
-    if (noticed) button(DismissNotice, width - px(42), noticeRect.top + px(2), L"\uE711", L"Close this notice");
+    if (noticed && tab() && tab()->captureKinds())
+        button(StopCapture, width - px(42), noticeRect.top + px(2), L"\uE71A", L"Stop");
+    else if (noticed) button(DismissNotice, width - px(42), noticeRect.top + px(2), L"\uE711", L"Close this notice");
 }
 
 // Protected video (#608). One notice at a time, for the selected tab.
@@ -120,6 +122,8 @@ std::wstring Window::notice() const
 {
     auto* current = tab();
     if (!current || fullscreen) return {};
+    // A page using the camera, microphone or screen (#606) comes first.
+    if (auto capture = current->captureNotice(); !capture.empty()) return capture;
     if (!current->status.empty()) return current->status;
     const auto& key = current->drmKeySystem;
     if (key.empty() || key == "-") return {};
@@ -229,13 +233,17 @@ void Window::paint(HDC target, RECT dirty)
             auto message = notice();
             fill(noticeRect, dark ? RGB(66, 54, 24) : RGB(255, 243, 205));
             auto words = dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
-            text({ px(10), noticeRect.top, px(38), noticeRect.bottom }, icons, words, L"\uE7BA");
+            auto kinds = tab() ? tab()->captureKinds() : 0;
+            text({ px(10), noticeRect.top, px(38), noticeRect.bottom }, icons, words,
+                kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
             text({ px(42), noticeRect.top, noticeRect.right - px(48), noticeRect.bottom }, smallFont, words,
                 message.c_str(), DT_LEFT);
         }
         for (size_t i = first; i < first + visibleCount && i < tabs.size(); ++i) {
             auto area = tabRect(i);
             auto title = label(tabs[i]->record);
+            // A dot on a tab that captures (#606).
+            if (tabs[i]->captureKinds()) title = L"\u25CF " + title;
             bool here = i == active;
             if (here || hover == ChooseTab + i) {
                 auto panel = area;
@@ -421,6 +429,7 @@ void Window::menu(unsigned kind)
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);
         // Since Last Visit: the next visit shows what changed since now.
         if (!privateMode && app.sinceLastVisit) app.sinceLastVisit->pageItem(root, *tab());
+        if (tab()->captureChoiceSaved()) add(root, ForgetCapture, L"Forget camera and microphone choice for this site");
         separator(root);
         auto engines = submenu(L"&Search engine");
         unsigned engine = SearchProvider;

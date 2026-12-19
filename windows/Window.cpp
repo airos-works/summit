@@ -529,6 +529,12 @@ void Window::command(unsigned id)
             + wide(SUMMIT_COMMIT).substr(0, 12) + L"\n\nsummitbrowser.works").c_str(), L"About Summit", MB_ICONINFORMATION);
         break;
     case Exit: PostMessageW(hwnd, WM_CLOSE, 0, 0); break;
+    case StopCapture:
+        if (tab()) tab()->stopCapture();
+        break;
+    case ForgetCapture:
+        if (tab()) tab()->forgetCaptureChoice();
+        break;
     case DismissNotice:
         if (!std::exchange(tab()->status, {}).empty()) {
             layout();
@@ -720,6 +726,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         break;
     case WM_TIMER:
         if (w == fullscreenHintTimer) hideFullscreenHint();
+        if (w == Tab::captureTimer) {
+            KillTimer(hwnd, Tab::captureTimer);
+            for (auto& tab : tabs) tab->refreshCaptureState();
+        }
         break;
     case WM_SIZE:
         if (!address || closing) break;

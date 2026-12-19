@@ -597,6 +597,10 @@ public:
     }
     void setVolume(float value) { m_volume = value; wake(); }
     void setMuted(bool value) { m_muted = value; wake(); }
+#if ENABLE(MEDIA_STREAM)
+    // Tab audio capture of media elements is not wired on Windows yet (#606).
+    void setTabAudioEndpoint(RefPtr<TabAudioEndpoint>&&) { }
+#endif
     void setPreservesPitch(bool value) { m_preservesPitch = value; wake(); }
     void playbackRateChanged() { wake(); }
     void outputFormatChanged() { }

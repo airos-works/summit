@@ -342,6 +342,109 @@ both ways, or H.264 from the X399's OpenH264 to the Pi's FFmpeg (the Pi
 receiving only: it has no encoder, and a send-and-receive line offers only
 codecs both directions have); Summit calls Chromium (VP8 and VP9).
 
+## Windows (#606)
+
+Summit for Windows builds the same pieces into WebKit2.dll
+(`engine/windows/webrtc.patch` turns on `ENABLE_MEDIA_STREAM`,
+`ENABLE_WEB_RTC` and `USE_LIBWEBRTC`; the sources are listed in
+`engine/windows/platform/MediaStream.cmake` and `MediaStreamWebKit.cmake`).
+What is shared with air/OS: the video frames, the stream player (painted,
+as Windows has no coordinated graphics), the libwebrtc provider and
+sources, voice processing (AEC3) and the Web Audio stream source. What is
+Windows' own, in `engine/windows/platform`:
+
+- `CaptureWin.cpp`: cameras through Media Foundation (`MFEnumDeviceSources`,
+  an asynchronous source reader; NV12, YUY2, I420 and RGB pictures become
+  I420 with libyuv, other formats are converted to NV12 by the reader), the
+  microphone through WASAPI in shared mode (float, the endpoint's rate, at
+  most two channels), screens and windows through GDI (`BitBlt` of a monitor,
+  `PrintWindow` of a window, with the cursor drawn in). Device changes come
+  from `IMMNotificationClient` and camera interface notifications
+  (`CM_Register_Notification`). As on air/OS, all the sources of one camera
+  or microphone in a web process share one device. Errors become the
+  page's: Windows' privacy settings (`E_ACCESSDENIED`) a `NotAllowedError`,
+  a device in use by another program a `NotReadableError`.
+  `SUMMIT_TEST_CAMERA=1` adds "Summit test camera" (moving colour bars) for
+  machines without one; `SUMMIT_CAPTURE_TRACE=1` logs capture failures.
+  A device another program holds is still offered while WebCore picks one
+  for the request, so the page gets `NotReadableError`, not `NotFoundError`.
+- `AudioMediaStreamTrackRendererWin.cpp`: each audio track plays through an
+  XAudio2 voice of its own, after a FIFO of at most 0.25 s, and feeds the
+  echo canceller what it plays.
+- `LibWebRTCCodecsWin.cpp`: libwebrtc's built-in VP8 and VP9 (libvpx).
+- `CaptureAPIWin.cpp`: `WKSummitStopMediaCapture`, the front end's Stop.
+- `StderrFileWin.cpp`: `SUMMIT_STDERR_DIR=<folder>` writes each Summit and
+  WebKit process's standard error to `<folder>\<program>-<pid>.log`, so
+  `WEBKIT_DEBUG=WebRTC,Network` logs can be read (Windows GUI processes
+  have no standard error otherwise). Release builds read the channels from
+  `WEBKIT_DEBUG`, as on air/OS (`LoggingWin.cpp` in WebCore and WebKit,
+  `#if USE(SUMMIT)`); upstream reads them only in debug builds.
+- libwebrtc itself builds with `WEBRTC_WIN` (its Windows socket server,
+  `bcrypt` and `crypt32`); the network process lists interfaces with
+  `GetAdaptersAddresses`. WebKit's libwebrtc refuses a socket whose
+  descriptor is not below `FD_SETSIZE`; a Windows `SOCKET` is a handle and
+  the socket server waits with `WSAEventSelect`, so Windows skips that
+  check (without it no UDP or TCP socket was ever made, and pages only had
+  TCP "active" candidates).
+
+The front end (`windows/Capture.cpp`) asks with a dialog: the site, Allow or
+Don't Allow, and Remember for this site (saved like air/OS's and Linux's
+answers in the profile's site permissions, `camera` and `microphone`). A
+private window uses a saved "no", asks again instead of using a saved
+"yes", and keeps nothing; Tor windows have no WebRTC, cameras, microphones
+or screen sharing. If Windows' privacy settings keep desktop apps from the
+camera or microphone, Summit says so and offers to open Windows Settings. A
+screen or window is chosen in a dialog every time. While a page captures,
+its tab has a dot and the window a notice with a Stop button (sharing first,
+then the camera and microphone); the toolbar menu's **Forget camera and
+microphone choice for this site** revokes a saved answer and stops the
+site's camera and microphone.
+
+The network process sends the web process the list of networks it found.
+Upstream WebKit (at d36e87a2) sent an empty list from
+`NetworkRTCSharedMonitor` (it sorted a copy and sent a member that was never
+filled); Summit sends the sorted list (`#if USE(SUMMIT)`). Every port but
+Cocoa's gets its list this way. air/OS still had candidates without it,
+because libwebrtc falls back to the default route when the list is empty;
+Windows had none.
+
+Not on Windows yet: H.264 (calls use VP8 or VP9), MediaRecorder, mDNS
+host names (the network process cannot register them yet: until the page
+has camera or microphone access, a host candidate carries a `.local` name
+nobody answers, so the other side is reached through its own candidates),
+keeping WebRTC's UDP away from a proxy as on air/OS (#339; Tor windows
+have no WebRTC at all), system or tab audio with a shared screen, and a
+choice of camera or microphone in the permission dialog (the page's own
+device picker or the first one).
+
+Checked on 19 December 2026 in a Windows 11 virtual machine (6 CPUs, no
+camera: `SUMMIT_TEST_CAMERA=1` and the VM's "Line In" microphone), with
+`tools/bench/pages/capture-check.html` and `rtc-call.html`:
+
+- A call with Microsoft Edge on the same machine (Edge with Chromium's fake
+  camera and microphone): the data channel echoed both ways, Opus audio and
+  VP8 640x480 video went both ways (Summit received about 21 frames a
+  second, Edge 30), round trip 2 ms. Summit used 108.5 % of one CPU
+  during the call (web process 84.5 %, a virtual machine without a GPU),
+  and 0.6 % 15 s after the tab was closed. Windows then shows the
+  microphone released.
+- Host candidates: two UDP and two TCP, with `.local` names until the page
+  has camera or microphone access, then the real address.
+- Devices listed without labels before an answer and with them after; a
+  microphone disabled or enabled in Windows ends the track and fires
+  `devicechange`.
+- Allow, Don't Allow (remembered: `NotAllowedError` without asking again),
+  Forget (asks again), a private window (no Remember), a Tor window (no
+  `mediaDevices` or `RTCPeerConnection`), Windows' privacy setting off for
+  desktop apps (`NotAllowedError` with an offer to open Settings), no
+  camera (`NotFoundError`), a microphone another program holds
+  exclusively (`NotReadableError`).
+- The notice and the tab's dot while capturing, Stop ending the tracks;
+  a chosen screen (1280x800) or window shared, with its own notice and
+  Stop.
+
+Not checked: a real meeting site.
+
 ## Not done yet
 
 - Not yet tried in a real Zoom or Teams meeting (they need accounts or

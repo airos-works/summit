@@ -1755,7 +1755,7 @@ diff --git a/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundat
 index 4d27cc9622..6c5273e56a 100644
 --- a/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.h
 +++ b/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.h
-@@ -72,4 +72,12 @@ public:
+@@ -72,4 +72,16 @@ public:
  
      void load(const String& url) final;
 +#if USE(SUMMIT) && ENABLE(MEDIA_SOURCE)
@@ -1765,6 +1765,10 @@ index 4d27cc9622..6c5273e56a 100644
 +    {
 +        onNetworkStateChanged(MediaPlayer::NetworkState::FormatError);
 +    }
++#endif
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    // Camera and peer streams play through the MediaStream player (#606).
++    void load(MediaStreamPrivate&) final { onNetworkStateChanged(MediaPlayer::NetworkState::FormatError); }
 +#endif
      void cancelLoad() final;
  

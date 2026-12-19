@@ -1,0 +1,170 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>capture: idle</title>
+<style>
+body { font: 14px sans-serif; margin: 16px; }
+video { width: 320px; height: 180px; background: #222; margin: 4px; object-fit: contain; }
+button { font: inherit; margin: 2px; }
+pre { background: #f4f4f4; padding: 8px; max-height: 45vh; overflow: auto; }
+</style>
+</head>
+<body>
+<h3>Camera, microphone and screen: permission and device checks</h3>
+<p>Served by <code>tools/bench/rtc-signal.py</code>. Each button (or
+<code>?do=enum|mic|camera|both|screen|candidates</code>, which runs at load) asks for
+devices and shows the outcome in the title: <code>capture: N live</code>,
+<code>capture: NotAllowedError</code> and so on. Ended tracks, device
+changes and levels are logged and posted to
+<code>/signal/ROOM/log</code> (<code>&amp;room=</code>, default
+<code>capture</code>).</p>
+<p>
+<button onclick="ask('mic')">Microphone</button>
+<button onclick="ask('camera')">Camera</button>
+<button onclick="ask('both')">Both</button>
+<button id="screen" onclick="ask('screen')">Share screen</button>
+<button onclick="stopAll()">Stop all</button>
+<button onclick="enumerate()">List devices</button>
+<button onclick="candidates()">ICE candidates</button>
+</p>
+<div id="videos"></div>
+<pre id="log"></pre>
+<script>
+const params = new URLSearchParams(location.search);
+const room = params.get('room') || 'capture';
+const live = new Set();
+const logElement = document.getElementById('log');
+let lastError = '';
+
+function post(entry) {
+    fetch(`/signal/${room}/log`, { method: 'POST', body: JSON.stringify({ t: Math.round(performance.now()), ...entry }) }).catch(() => {});
+}
+function log(text, entry = {}) {
+    logElement.textContent += text + '\n';
+    console.log('capture-check: ' + text);
+    post({ text, ...entry });
+}
+function title() {
+    document.title = 'capture: ' + (live.size ? `${live.size} live ${[...live].map(t => t.kind[0]).sort().join('')}` : lastError || 'idle');
+}
+
+async function enumerate() {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const list = devices.map(d => `${d.kind}:${d.label || '(no label)'}`);
+    log('devices: ' + list.join(', '), { devices: list });
+    return devices;
+}
+
+// The level of a microphone track, so that a test can tell sound from silence.
+function meter(stream) {
+    try {
+        const context = new AudioContext();
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 2048;
+        context.createMediaStreamSource(stream).connect(analyser);
+        const samples = new Float32Array(analyser.fftSize);
+        let reports = 0;
+        const timer = setInterval(() => {
+            if (![...live].some(t => t.kind === 'audio')) {
+                clearInterval(timer);
+                context.close();
+                return;
+            }
+            analyser.getFloatTimeDomainData(samples);
+            const rms = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
+            if (reports++ < 3 || reports % 10 === 0)
+                log(`microphone level ${rms.toFixed(4)}`, { level: rms });
+        }, 1000);
+    } catch (e) {
+        log('no meter: ' + e);
+    }
+}
+
+function watch(stream) {
+    for (const track of stream.getTracks()) {
+        live.add(track);
+        const settings = track.getSettings();
+        log(`live ${track.kind} "${track.label}" ${settings.width ? settings.width + 'x' + settings.height + ' ' : ''}${settings.sampleRate ? settings.sampleRate + ' Hz ' : ''}${settings.displaySurface || ''}`);
+        track.onended = () => {
+            live.delete(track);
+            log(`ended ${track.kind} "${track.label}"`, { ended: track.kind });
+            title();
+        };
+        track.onmute = () => log(`muted ${track.kind}`);
+        track.onunmute = () => log(`unmuted ${track.kind}`);
+    }
+    if (stream.getVideoTracks().length) {
+        const video = document.createElement('video');
+        video.autoplay = video.muted = video.playsInline = true;
+        video.srcObject = stream;
+        document.getElementById('videos').append(video);
+        let previous = -1;
+        const timer = setInterval(() => {
+            if (!stream.getVideoTracks().some(t => live.has(t))) {
+                clearInterval(timer);
+                return;
+            }
+            if (video.currentTime === previous)
+                log(`video stalled at ${video.currentTime.toFixed(2)}`);
+            previous = video.currentTime;
+        }, 2000);
+    }
+    if (stream.getAudioTracks().length)
+        meter(stream);
+    title();
+}
+
+async function ask(what) {
+    const constraints = what === 'mic' ? { audio: true } : what === 'camera' ? { video: true } : { audio: true, video: true };
+    const started = performance.now();
+    try {
+        const stream = what === 'screen' ? await navigator.mediaDevices.getDisplayMedia({ video: true }) : await navigator.mediaDevices.getUserMedia(constraints);
+        lastError = '';
+        log(`${what}: granted in ${Math.round(performance.now() - started)} ms`, { granted: what });
+        watch(stream);
+    } catch (error) {
+        lastError = error.name;
+        log(`${what}: ${error.name}: ${error.message}`, { denied: what, error: error.name });
+        title();
+    }
+}
+
+function stopAll() {
+    for (const track of [...live]) {
+        track.stop();
+        live.delete(track);
+    }
+    document.getElementById('videos').replaceChildren();
+    log('stopped all');
+    title();
+}
+
+// The kinds of ICE candidate a page gets without a STUN server: host ones
+// with an address or an mDNS name (".local"), or none at all.
+async function candidates() {
+    const connection = new RTCPeerConnection();
+    connection.createDataChannel('check');
+    const found = [];
+    const done = new Promise(resolve => {
+        connection.onicecandidate = event => event.candidate ? found.push(event.candidate) : resolve();
+        setTimeout(resolve, 5000);
+    });
+    await connection.setLocalDescription(await connection.createOffer());
+    await done;
+    connection.close();
+    const kinds = found.map(c => `${c.type || '?'}:${/\.local$/.test(c.address || '') ? 'mdns' : (c.address || '').includes(':') ? 'ipv6' : c.address ? 'ipv4' : 'none'}`);
+    log(`candidates: ${found.length} ${kinds.join(' ')}`, { candidates: kinds });
+    document.title = `capture: candidates ${found.length}`;
+}
+
+navigator.mediaDevices.ondevicechange = () => { log('devicechange'); enumerate(); };
+window.rtcShareScreen = () => ask('screen');
+enumerate().then(() => {
+    const action = params.get('do');
+    if (action === 'candidates') candidates();
+    else if (action && action !== 'enum') ask(action);
+});
+</script>
+</body>
+</html>
