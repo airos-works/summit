@@ -6309,7 +6309,9 @@ void BrowserWindow::ApplyInterfaceStyle()
         fTabSplit->SetCollapsible(false);
     } else
 #endif
-        fLayout->AddView(haiku ? 1 : 3, fTabRow);
+        // Placed by its neighbours, not by a fixed index: the hidden mobile bars
+        // and Compact Mode's reveal strip sit above the menu bar in the layout.
+        fLayout->AddView(fLayout->IndexOfView(haiku ? static_cast<BView*>(fDesktopMenu) : fBookmarksRow) + 1, fTabRow);
 #if SUMMIT_MODERN_WEBKIT
     UpdateSplitters();
 #endif
