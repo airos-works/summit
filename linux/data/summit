@@ -2,6 +2,11 @@
 # Summit: starts the interface made for this desktop, of those installed
 # (summit-kde on KDE Plasma and LXQt, summit-gnome elsewhere).
 # SUMMIT_SHELL=gnome or kde chooses one.
+# WebKit disables adaptivedemux2, which fetches segments outside its loader.
+# Its supported HLS and DASH demuxers need playbin (including on GStreamer
+# 1.28+). WebKit keeps using playbin3 for MSE, blobs and MediaStream.
+export WEBKIT_GST_ENABLE_HLS_SUPPORT=1 WEBKIT_GST_ENABLE_DASH_SUPPORT=1
+export WEBKIT_GST_USE_PLAYBIN2=1
 dir=$(dirname "$(readlink -f "$0")")
 shell=${SUMMIT_SHELL:-}
 if [ -z "$shell" ]; then

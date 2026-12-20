@@ -214,6 +214,11 @@ hardware where the machine can:
   without being told that frames may carry their own layout (`GstVideoMeta`),
   and H.264, HEVC, AV1 and MPEG-2 videos failed to load. The engine now says
   so for the sink, which reads it (MSE, through playbin3, was not affected).
+  The `summit` launcher enables WebKit's HLS and DASH demuxers and selects
+  playbin for regular playback even on GStreamer 1.28 and later (#700).
+  Direct streams need the `hls` and `dash` plugins from gst-plugins-bad.
+  The AppImage carries both. Media Source, blobs and MediaStream still
+  use playbin3. See the [direct streaming test](streaming-media.md#direct-streaming-test).
   Fedora's own Mesa leaves out H.264 and HEVC in
   VA-API (on Fedora 45 the workstation's GeForce offers only MPEG-2): for
   them install `mesa-va-drivers-freeworld` from RPM Fusion. Intel's driver

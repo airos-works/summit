@@ -99,7 +99,7 @@ GST_PLUGINS=(
     app audioconvert audioresample autodetect encoding gio ogg opengl opus pbtypes playback
     typefindfunctions videoconvertscale videorate videotestsrc audiotestsrc volume vorbis alsa
     isomp4 matroska vpx pulseaudio audioparsers id3demux wavparse flac mpg123 deinterlace
-    videofilter videocrop interleave audiofx jpeg video4linux2 adaptivedemux2
+    videofilter videocrop interleave audiofx jpeg video4linux2 hls dash
     va videoparsersbad codecalpha codectimestamper debugutilsbad aom mpegtsdemux opusparse
     v4l2codecs autoconvert openh264 faad subenc subparse
     pipewire
