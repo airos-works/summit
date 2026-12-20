@@ -48,6 +48,8 @@ int main()
         PageRecord visited { "https://example.test/history", "History" };
         visited.sessionState = Blob(100, 5);
         profile.history = { visited };
+        CHECK(profile.closedSessions[1].tabs[0].sessionState.empty());
+        CHECK(profile.closedSessions[2].tabs[0].sessionState.empty());
         CHECK(profile.Save(path, error));
         auto loaded = Profile::Load(path, error);
         CHECK(error.empty());
@@ -113,6 +115,40 @@ int main()
             }
             CHECK(kept == (each == 4096 ? 100 : kMaxSessionStateTotal / kMaxTabSessionState));
         }
+    }
+    {
+        // The closed history has its own allowance while the browser runs.
+        // Prefer the newest session, keep the other tabs reopenable by URL.
+        Profile profile;
+        constexpr size_t full = kMaxSessionStateTotal / kMaxTabSessionState;
+        std::vector<PageRecord> tabs;
+        for (size_t i = 0; i <= full; ++i) {
+            tabs.push_back({"https://example.test/" + std::to_string(i), "Page"});
+            tabs.back().sessionState = Blob(kMaxTabSessionState, i);
+        }
+        profile.RecordClosedSession(std::move(tabs), true, 0);
+        auto& window = profile.closedSessions.front();
+        CHECK(window.tabs[full - 1].sessionState.size() == kMaxTabSessionState);
+        CHECK(window.tabs[full].sessionState.empty());
+        const auto id = window.tabs[full - 1].closedWindowTabID;
+        PageRecord recent {"https://example.test/latest", "Latest"};
+        recent.sessionState = Blob(kMaxTabSessionState, 42);
+        profile.RecordClosedSession({recent}, false, 0);
+        const auto& dropped = profile.closedSessions.front().tabs[full - 1];
+        CHECK(dropped.sessionState.empty() && dropped.sessionState.capacity() < kMaxTabSessionState);
+        CHECK(profile.closedSessions.back().tabs.front().sessionState == recent.sessionState);
+        auto saved = nlohmann::json::parse(profile.Serialize());
+        // A file with an extra blob still respects the in-memory limit.
+        auto& older = saved["closedSessions"][0]["tabs"];
+        older[full - 1]["sessionState"] = older[0]["sessionState"];
+        auto loaded = Profile::FromJSON(saved, error);
+        CHECK(error.empty() && loaded.closedSessions.size() == 2);
+        CHECK(loaded.closedSessions.back().tabs[0].sessionState == recent.sessionState);
+        auto reopened = loaded.TakeClosedSession(std::to_string(id));
+        CHECK(reopened && reopened->tabs[0].sessionState.empty() && reopened->tabs[0].url == dropped.url);
+        loaded.ForgetSiteHistory("unrelated.test");
+        const auto& forgotten = loaded.closedSessions.back().tabs[0].sessionState;
+        CHECK(forgotten.empty() && forgotten.capacity() < kMaxTabSessionState);
     }
     std::filesystem::remove_all(directory);
     std::cout << checks << " checks, " << failures << " failures\n";

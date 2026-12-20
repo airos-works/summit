@@ -156,16 +156,30 @@ static json Encode(const std::vector<PageRecord>& pages)
 // Tabs (#627): each with its back/forward list ("sessionState", base64),
 // within kMaxTabSessionState a tab and budget for the profile file's tabs
 // together; a tab beyond either keeps its address only.
+static bool KeepTabState(const PageRecord& tab, size_t& budget)
+{
+    const size_t size = tab.sessionState.size();
+    if (!size || size > kMaxTabSessionState || size > budget || SyncAuthorizationURL(tab.url)) return false;
+    budget -= size;
+    return true;
+}
+
+static void LimitClosedTabStates(std::vector<ClosedSession>& sessions)
+{
+    // Live windows have their own state. Bound the closed lists even between
+    // saves, in the same order as Serialize. Release the storage as well.
+    size_t budget = kMaxSessionStateTotal;
+    for (auto it = sessions.rbegin(); it != sessions.rend(); ++it)
+        for (auto& tab : it->tabs)
+            if (!KeepTabState(tab, budget)) std::string().swap(tab.sessionState);
+}
+
 static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
 {
     json result = json::array();
     for (const auto& tab : tabs) {
         auto item = EncodePage(tab);
-        const auto& state = tab.sessionState;
-        if (!state.empty() && state.size() <= kMaxTabSessionState && state.size() <= budget && !SyncAuthorizationURL(tab.url)) {
-            item["sessionState"] = Base64(state);
-            budget -= state.size();
-        }
+        if (KeepTabState(tab, budget)) item["sessionState"] = Base64(tab.sessionState);
         result.push_back(std::move(item));
     }
     return result;
@@ -380,6 +394,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 previous = session.id;
                 profile.closedSessions.push_back(std::move(session));
             }
+            LimitClosedTabStates(profile.closedSessions);
         }
         if (auto windows = j.find("windows"); windows != j.end()) {
             if (!windows->is_array() || windows->size() > 64) throw std::runtime_error("Invalid window list");
@@ -1972,6 +1987,7 @@ void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, siz
         for (auto& tab : tabs) tab.closedWindowTabID = ++lastClosedSessionID;
     }
     closedSessions.push_back({sessionID, static_cast<int64_t>(std::time(nullptr)), std::move(tabs), window, index});
+    LimitClosedTabStates(closedSessions);
 }
 
 std::optional<ClosedSession> Profile::TakeClosedSession(std::string_view id)
@@ -2009,7 +2025,7 @@ size_t Profile::ForgetClosedPages(const std::function<bool(const PageRecord&, in
         removed += std::erase_if(session.tabs, [&](const PageRecord& tab) { return matches(tab, session.time); });
         // A kept tab's back/forward list (#627) can hold the forgotten
         // pages too: it goes, the tab reopens at its address alone.
-        for (auto& tab : session.tabs) tab.sessionState.clear();
+        for (auto& tab : session.tabs) std::string().swap(tab.sessionState);
         return session.tabs.empty();
     });
     // Recently Cleaned (#633) holds closed pages too.

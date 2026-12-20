@@ -191,6 +191,11 @@ page comes back at its place; Back and Forward go where they went before.
   `closedSessions[].tabs` (never in history, bookmarks or the legacy
   top-level `tabs`) within `kMaxTabSessionState` and `kMaxSessionStateTotal`
   (`src/core/PageRecord.h`); a damaged or oversized one is dropped on load.
+  Recently closed tabs and windows share a separate 4 MiB in-memory
+  allowance for these lists (#705). The newest sessions get priority.
+  Tabs beyond the allowance keep their address and title and reopen by
+  address. Saving still gives open windows first use of the file's 4 MiB.
+  Forgetting history releases the closed tabs' list buffers.
   air/OS: `BWebKitView::SessionState()` encodes `WebPageProxy::sessionState()`
   on the main thread (format 1 in `WebKitSessionState.cpp`: per entry the
   frame's addresses, title, `history.state`, sequence numbers, scroll
