@@ -276,6 +276,14 @@ which the engine sets in the browser for the profile and the downloads folder
 (only for the browser's own children: the first line is the browser's team).
 Save Link As and Save Page As already download into the downloads folder, or
 are written by the browser, and move the file where the user asked.
+The profile folder itself is not listed: the browser keeps the files it hands
+the network process (TLS roots, Certificate Transparency's log list, the
+CRLSet, the HSTS preload list and stores) in the profile's `WebKit/Network`
+folder, inside the data store's folder. Kept in the profile folder, as before
+20 December 2026, they could not be read there, so every https site failed
+with "Secure connection failed" (no trusted roots). A test profile under the
+home folder does not show this, since the home folder's folders are listed;
+`~/config` is not.
 
 `SUMMIT_TEAM_RESTRICTIONS=0` turns this off; `=log` prints each process's
 lists and has the kernel log each refusal to the system log (`team_restrictions:

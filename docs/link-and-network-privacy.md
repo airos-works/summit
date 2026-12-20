@@ -273,7 +273,8 @@ processes launched later). The network process applies it per request
   responses, so a third party cannot set HSTS bits to recognise a browser
   later (the super-cookie). Each session keeps its hosts apart: the
   profile's and each container's in a file (`hsts.txt`,
-  `hsts-container-N.txt`), private and Tor sessions in memory. An http
+  `hsts-container-N.txt`; on air/OS in the profile's `WebKit/Network`
+  folder), private and Tor sessions in memory. An http
   request to an HSTS host gets a 307 internal redirect to https, a ws stream
   goes over TLS, and a certificate error there is final (no question, no
   stored exception). Cleared with cookies (HSTSCache).

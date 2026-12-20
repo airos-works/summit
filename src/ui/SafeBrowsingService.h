@@ -41,8 +41,10 @@ class SafeBrowsingService {
 public:
     static SafeBrowsingService& Shared();
     // Reads the settings and lists kept in directory, puts the check in front
-    // of the engine's navigations and starts the updater. Once.
-    void Start(const std::filesystem::path& directory);
+    // of the engine's navigations and starts the updater. Once. The CRLSet
+    // is kept in revocationsDirectory (default: directory), a folder the network
+    // process can read.
+    void Start(const std::filesystem::path& directory, const std::filesystem::path& revocationsDirectory = {});
     // Before the engine goes: no more checks, the updater stops.
     void Stop();
     // The list url is on, None when it is on none, checking is off, or the
@@ -73,7 +75,7 @@ private:
     bool UpdateFeed(Feed&, ListMirror&, std::string& error);
     void LoadSettings();
     void SaveSettings();
-    std::filesystem::path fDirectory;
+    std::filesystem::path fDirectory, fRevocations;
     safebrowsing::Database fDatabase;
     std::atomic<bool> fEnabled { true };
     std::atomic<bool> fStopping { false };

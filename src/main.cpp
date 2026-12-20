@@ -545,7 +545,8 @@ public:
         if (fUpdatesThroughTor) StartTor();
         // Fraudulent and malicious website warnings (#150): the block lists
         // check navigations from the first page on.
-        summit::SafeBrowsingService::Shared().Start(fProfile / "SafeBrowsing");
+        // The CRLSet goes where the network process can read it.
+        summit::SafeBrowsingService::Shared().Start(fProfile / "SafeBrowsing", NetworkFilesDirectory());
         // Trackers and ads (#318): the lists compiled at an earlier start
         // apply from the first page; the sites the user excepted are given
         // to each context with its other site settings.
@@ -3710,7 +3711,7 @@ private:
         nlohmann::json hsts;
         if (const auto preload = HSTSPreloadFile(); !preload.empty()) hsts["preload"] = preload;
         if (!privateSession)
-            hsts["store"] = (fProfile / (container ? "hsts-container-" + std::to_string(container) + ".txt" : std::string("hsts.txt"))).string();
+            hsts["store"] = (NetworkFilesDirectory() / (container ? "hsts-container-" + std::to_string(container) + ".txt" : std::string("hsts.txt"))).string();
         json["hsts"] = hsts;
         json["ct"] = CertificateSettings();
         // The network lock (#419).
@@ -3754,9 +3755,37 @@ private:
             if (!fFamiliarHosts.contains(host)) fWebKitContext->SetSitePermission("hardened", ("/" + host).c_str(), 0);
         fFamiliarHosts = std::move(next);
     }
-    // The HSTS preload list (#407) and Certificate Transparency's log list
-    // (#408), from the application's resources to files the network process
-    // reads; written again only when they changed.
+    // The files the network process reads and writes: the HSTS preload list
+    // (#407), the HSTS stores, Certificate Transparency's log list (#408),
+    // the TLS roots and the CRLSet. On air/OS the network process may only
+    // use its data store's folder (restrict_team(), #523), so they live in a
+    // folder inside it. Profiles from before kept them in the profile folder:
+    // the HSTS stores are moved and the copies of resources removed.
+    std::filesystem::path NetworkFilesDirectory()
+    {
+        const auto directory = fProfile / "WebKit" / "Network";
+        if (fNetworkFilesReady) return directory;
+        fNetworkFilesReady = true;
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+        std::vector<std::filesystem::path> moved, removed;
+        for (std::filesystem::directory_iterator it(fProfile, error), end; !error && it != end; it.increment(error)) {
+            std::error_code ignored;
+            const auto name = it->path().filename().string();
+            if (!it->is_regular_file(ignored)) continue;
+            if (name == "hsts.txt" || (name.starts_with("hsts-container-") && name.ends_with(".txt"))) moved.push_back(it->path());
+            else if (name == "hsts-preload.bin" || name == "ct-logs.cnf" || name == "tls-roots.pem") removed.push_back(it->path());
+        }
+        for (const auto& path : moved) {
+            std::error_code ignored;
+            if (!std::filesystem::exists(directory / path.filename(), ignored)) std::filesystem::rename(path, directory / path.filename(), ignored);
+        }
+        for (const auto& path : removed) {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+        return directory;
+    }
     std::string HSTSPreloadFile()
     {
         if (!fHSTSPreloadChecked) fHSTSPreload = ResourceFile("hsts-preload", "hsts-preload.bin");
@@ -3770,7 +3799,7 @@ private:
             fTLSRoots = test && *test ? test : ResourceFile("tls-roots", "tls-roots.pem");
         }
         return { { "logs", CTLogListFile() }, { "roots", *fTLSRoots },
-            { "revocations", (fProfile / "SafeBrowsing" / summit::revocations::kFile).string() } };
+            { "revocations", (NetworkFilesDirectory() / summit::revocations::kFile).string() } };
     }
     std::string CTLogListFile()
     {
@@ -3790,11 +3819,12 @@ private:
         size_t size = 0;
         const auto* data = static_cast<const char*>(resources.LoadResource('RAWT', resource, &size));
         if (!data || !size) return {};
-        const auto path = fProfile / fileName;
+        const auto directory = NetworkFilesDirectory();
+        const auto path = directory / fileName;
         std::string existing;
         if (std::ifstream in(path, std::ios::binary); in) existing.assign(std::istreambuf_iterator<char>(in), {});
         if (existing.size() != size || std::memcmp(existing.data(), data, size)) {
-            const auto temporary = fProfile / (std::string(fileName) + ".new");
+            const auto temporary = directory / (std::string(fileName) + ".new");
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
             if (!out.write(data, size)) return {};
             out.close();
@@ -4395,6 +4425,7 @@ private:
     std::string fCTLogList;
     std::optional<std::string> fTLSRoots;
     bool fCTLogListChecked = false;
+    bool fNetworkFilesReady = false;
     std::string fNetworkPaused, fVpnTimeZone;
     bool fWatchingVpn = false, fNetworkLockWaived = false;
     std::string fExtensionProxyName;

@@ -196,14 +196,24 @@ bool SafeBrowsingService::EngineChecks()
 #endif
 }
 
-void SafeBrowsingService::Start(const std::filesystem::path& directory)
+void SafeBrowsingService::Start(const std::filesystem::path& directory, const std::filesystem::path& revocationsDirectory)
 {
     std::unique_lock lock(fMutex);
     if (fStarted) return;
     fStarted = true;
     fDirectory = directory;
+    fRevocations = revocationsDirectory.empty() ? directory : revocationsDirectory;
     std::error_code code;
     std::filesystem::create_directories(fDirectory, code);
+    if (fRevocations != fDirectory) {
+        // A CRLSet an earlier version kept with the lists moves along.
+        std::filesystem::create_directories(fRevocations, code);
+        for (const char* name : { revocations::kFile, "crlset.checked" }) {
+            std::error_code ignored;
+            if (std::filesystem::exists(fDirectory / name, ignored) && !std::filesystem::exists(fRevocations / name, ignored))
+                std::filesystem::rename(fDirectory / name, fRevocations / name, ignored);
+        }
+    }
     fFeeds = safebrowsing::Feeds(true);
     LoadSettings();
     // SUMMIT_SAFE_BROWSING_TEST_URLS: addresses (or hosts) to treat as
@@ -348,7 +358,7 @@ void SafeBrowsingService::Run()
     // At start, lists that are missing or old are brought up to date soon,
     // but not while the first windows load.
     int64 next = !complete ? Now() + 10 : std::max(fLastUpdate + kUpdateInterval, Now() + 60);
-    int64_t certificates = revocations::NextCheck(fDirectory, Now());
+    int64_t certificates = revocations::NextCheck(fRevocations, Now());
     while (!fStopping) {
         const auto wake = fEnabled ? std::min<int64_t>(next, certificates) : certificates;
         fWake.wait_for(lock, std::chrono::seconds(std::clamp<int64_t>(wake - Now(), 1, 3600)), [&] {
@@ -363,7 +373,7 @@ void SafeBrowsingService::Run()
         ListMirror mirror(fDirectory);
         if (Now() >= certificates) {
             std::string failure;
-            certificates = safebrowsing::UpdateRevocations(fDirectory, mirror, Fetch, fStopping, failure);
+            certificates = safebrowsing::UpdateRevocations(fRevocations, mirror, Fetch, fStopping, failure);
             if (!failure.empty() && !fStopping)
                 std::fprintf(stderr, "Summit: certificate revocations: %s\n", failure.c_str());
         }
