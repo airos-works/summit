@@ -850,6 +850,15 @@ int main(int argc, char** argv)
             "exceptions win");
         Expect(pages.ListFor("https://regex1.example/").empty() && pages.ListFor("not a url").empty(), "no regular expressions");
         Expect(pages.Hosts() == 8 && pages.Patterns() == 4, "counts " + std::to_string(pages.Hosts()) + " " + std::to_string(pages.Patterns()));
+        // The longest literal can be near the end of a 16-bit pattern,
+        // well beyond 64 KiB from the start of the index's text.
+        DocumentBlocks offsets;
+        const auto padding = std::string(65525, '*');
+        offsets.Build({ { "first", "||prefix.example/path^$doc\n" + padding + "LongTail^$doc\n" },
+            { "second", "||late.example/*LongTail^$doc\n@@/safe/*LongTail^$doc\n" } });
+        Expect(offsets.ListFor("https://late.example/a/longtail") == "first", "late literal and list priority");
+        Expect(offsets.ListFor("https://late.example/safe/longtail").empty(), "free exception wins over both rules");
+        Expect(offsets.ListFor("https://late.example/a/longer").empty(), "late literal must match");
         // Lookup cost: a list the size of the malware URL list (some 230,000
         // addresses) and the badware list's hosts and patterns.
         std::string big, hosts;

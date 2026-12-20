@@ -3463,22 +3463,22 @@ void DocumentBlocks::Build(const std::vector<std::pair<std::string, std::string_
             entry.offset = uint32_t(fText.size());
             entry.length = uint16_t(std::min<size_t>(pattern.size(), 0xffff));
             entry.list = list;
-            entry.exception = exception;
-            std::string_view literal;
-            for (size_t at = 0; at < pattern.size();) {
-                const size_t stop = std::min(pattern.find_first_of("*^|", at), pattern.size());
-                if (stop - at > literal.size())
-                    literal = pattern.substr(at, stop - at);
+            // Find the literal within the stored pattern. Both offsets
+            // within that view and its length fit in 16 bits.
+            const auto lower = Lower(pattern.substr(0, entry.length));
+            const std::string_view stored(lower);
+            for (size_t at = 0; at < stored.size();) {
+                const size_t stop = std::min(stored.find_first_of("*^|", at), stored.size());
+                if (stop - at > entry.literalLength) {
+                    entry.literalOffset = uint16_t(at);
+                    entry.literalLength = uint16_t(stop - at);
+                }
                 at = stop + 1;
             }
-            entry.literalOffset = entry.offset + uint32_t(literal.data() - pattern.data());
-            entry.literalLength = uint16_t(std::min<size_t>(literal.size(), entry.length));
-            const std::string lowerLiteral = Lower(literal);
-            entry.firstTrigram = lowerLiteral.size() >= 3 ? Trigram(lowerLiteral, 0) : 0xffff;
-            entry.lastTrigram = lowerLiteral.size() >= 3 ? Trigram(lowerLiteral, lowerLiteral.size() - 3) : 0xffff;
-            // Lower case: patterns match without case, and the address is
-            // looked up in lower case.
-            fText.append(Lower(pattern.substr(0, entry.length)));
+            const auto literal = stored.substr(entry.literalOffset, entry.literalLength);
+            entry.firstTrigram = literal.size() >= 3 ? Trigram(literal, 0) : 0xffff;
+            entry.lastTrigram = literal.size() >= 3 ? Trigram(literal, literal.size() - 3) : 0xffff;
+            fText.append(stored);
             fPatterns.push_back(entry);
         }
     }
@@ -3504,10 +3504,11 @@ bool DocumentBlocks::Matches(const Pattern& entry, std::string_view url, const u
     auto present = [&](uint16_t bit) { return bit == 0xffff || (trigrams[bit / 64] >> (bit % 64) & 1); };
     if (!present(entry.firstTrigram) || !present(entry.lastTrigram))
         return false;
-    const std::string_view literal(fText.data() + entry.literalOffset, entry.literalLength);
+    const std::string_view pattern(fText.data() + entry.offset, entry.length);
+    const auto literal = pattern.substr(entry.literalOffset, entry.literalLength);
     if (!literal.empty() && url.find(literal) == std::string_view::npos)
         return false;
-    return PatternMatches(std::string_view(fText.data() + entry.offset, entry.length), url);
+    return PatternMatches(pattern, url);
 }
 
 std::string DocumentBlocks::ListFor(std::string_view address) const
@@ -3547,17 +3548,18 @@ std::string DocumentBlocks::ListFor(std::string_view address) const
         }
     }
     bool excepted = false;
+    auto checkPattern = [&](const Pattern& entry) {
+        if (entry.list != kException && entry.list >= blocked) return;
+        if (!Matches(entry, url, trigrams)) return;
+        if (entry.list == kException)
+            excepted = true;
+        else
+            blocked = entry.list;
+    };
     auto lookAnchored = [&](uint64_t digest) {
         for (auto found = std::lower_bound(fAnchored.begin(), fAnchored.end(), std::make_pair(digest, uint32_t(0)));
-             found != fAnchored.end() && found->first == digest; ++found) {
-            const auto& entry = fPatterns[found->second];
-            if ((entry.exception || blocked == kException || entry.list < blocked) && Matches(entry, url, trigrams)) {
-                if (entry.exception)
-                    excepted = true;
-                else
-                    consider(entry.list);
-            }
-        }
+             found != fAnchored.end() && found->first == digest; ++found)
+            checkPattern(fPatterns[found->second]);
     };
     for (std::string_view part = host; !part.empty() && !excepted;) {
         const uint64_t digest = HostDigest(part);
@@ -3576,15 +3578,8 @@ std::string DocumentBlocks::ListFor(std::string_view address) const
             break;
         part.remove_prefix(dot + 1);
     }
-    for (size_t i = 0; i < fFree.size() && !excepted; ++i) {
-        const auto& entry = fPatterns[fFree[i]];
-        if ((entry.exception || blocked == kException || entry.list < blocked) && Matches(entry, url, trigrams)) {
-            if (entry.exception)
-                excepted = true;
-            else
-                consider(entry.list);
-        }
-    }
+    for (size_t i = 0; i < fFree.size() && !excepted; ++i)
+        checkPattern(fPatterns[fFree[i]]);
     if (excepted || blocked == kException)
         return { };
     return fNames[blocked];

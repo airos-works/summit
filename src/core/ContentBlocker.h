@@ -425,14 +425,13 @@ public:
 private:
     struct Pattern {
         uint32_t offset;
-        uint16_t length, list;
-        bool exception;
-        // The longest piece without wildcards: url must contain it, and
-        // so its first and last three letters (bits of Trigrams()).
-        uint32_t literalOffset;
-        uint16_t literalLength;
+        uint16_t length, list; // kException for an exception
+        // The longest piece without wildcards, relative to this pattern.
+        // The URL must contain it, including its first and last trigrams.
+        uint16_t literalOffset, literalLength;
         uint16_t firstTrigram, lastTrigram;
     };
+    static_assert(sizeof(Pattern) == 16);
     // The three-letter pieces of a text, hashed to kTrigramBits bits.
     static constexpr size_t kTrigramBits = 4096;
     static uint16_t Trigram(std::string_view text, size_t at);
