@@ -1,6 +1,7 @@
 // History's window of visits and the requests from the built-in page (#594).
 #include "core/InternalPages.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <ctime>
 #include <iostream>
@@ -61,10 +62,26 @@ int main()
         Check(!ParseHistoryPageQuery(request), "reject malformed offset");
     Check(!ParseHistoryPageQuery("0\n" + std::string(65537, 'x')), "oversized search");
 
+    // A newer match at the end must displace a full page of older hits.
+    std::reverse(history.begin(), history.end());
+    auto newest = SelectHistoryPage(history, {0, "Article"});
+    Check(newest.total == 122000 && newest.rows.size() == kHistoryPageSize, "count all search results");
+    for (size_t i = 0; i < newest.rows.size(); ++i)
+        Check(newest.rows[i].visited == now - int64_t(i), "select newest across the whole profile");
+
+    // An earlier visit can also outrank the oldest row in a full heap.
+    history.back().earlier = {now - 2};
+    newest = SelectHistoryPage(history);
+    Check(newest.rows[2].visited == now - 2 && newest.rows[3].visited == now - 2
+        && newest.rows[3].url == history.back().url, "select and order an earlier visit tied with another URL");
+
     std::vector<PageRecord> ties;
     for (size_t i = 0; i < 220; ++i) ties.push_back({"https://t.test/" + std::to_string(i), "Equal", 1710043200});
     ties.push_back({"javascript:ignored", "<script>alert('x')</script>"});
     ties.push_back({"https://quote.test/\"&", "Quote"});
+    auto first = SelectHistoryPage(ties, {0, "04:00"});
+    Check(first.total == 220 && first.rows.size() == kHistoryPageSize && first.rows.front().url == ties[0].url
+        && first.rows.back().url == ties[99].url, "first page keeps profile order across tied clock matches");
     auto final = SelectHistoryPage(ties, {200, {}});
     Check(final.total == 222 && final.rows.size() == 22 && final.rows.front().url == "https://t.test/200"
         && final.rows[19].url == "https://t.test/219", "stable ties, untimed entries last");
