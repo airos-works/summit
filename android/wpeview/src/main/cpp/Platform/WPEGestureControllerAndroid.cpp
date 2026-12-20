@@ -36,14 +36,15 @@ double distance(Position a, Position b)
     return std::hypot(a.x - b.x, a.y - b.y);
 }
 
-// Rounded, as WPE's own controller does, so that the deltas of a drag add up to the whole move.
+// Summit: one logical pixel can span several display pixels. Keep fractional positions so even a
+// one-display-pixel move reaches the scrolling thread.
 std::optional<Position> positionOf(WPEEvent* event)
 {
     double x;
     double y;
     if (!wpe_event_get_position(event, &x, &y))
         return std::nullopt;
-    return Position {std::round(x), std::round(y)};
+    return Position {x, y};
 }
 
 // How far a finger can move, in logical pixels, before a touch is no longer a tap: the touch slop.
@@ -170,14 +171,21 @@ public:
 
         switch (type) {
         case WPE_EVENT_TOUCH_MOVE:
-            if (m_gesture == WPE_GESTURE_TAP && distance(point, m_downPosition) > m_slop) {
+            if (m_gesture == WPE_GESTURE_TAP) {
+                double travel = distance(point, m_downPosition);
+                if (travel <= m_slop)
+                    break;
                 // A page that cancelled a move of this touch keeps it from scrolling.
                 if (m_pageCancelledEvent)
                     m_gesture = WPE_GESTURE_NONE;
                 else {
                     m_gesture = WPE_GESTURE_DRAG;
                     m_dragBegin = true;
-                    m_nextDeltaReferencePosition = m_downPosition;
+                    // Summit: start at the tap boundary along the direction of travel. Applying
+                    // the entire slop on this first frame makes even a slow drag jump.
+                    double fraction = m_slop / travel;
+                    m_nextDeltaReferencePosition = {m_downPosition.x + (point.x - m_downPosition.x) * fraction,
+                                                    m_downPosition.y + (point.y - m_downPosition.y) * fraction};
                 }
             } else if (m_gesture == WPE_GESTURE_DRAG)
                 m_dragBegin = false;
@@ -191,8 +199,11 @@ public:
             if (m_gesture == WPE_GESTURE_TAP
                 && (touch ? touch->leftSlop || touch->withOtherFingers : distance(point, m_downPosition) > m_slop))
                 m_gesture = WPE_GESTURE_NONE;
-            else if (m_gesture == WPE_GESTURE_DRAG)
+            else if (m_gesture == WPE_GESTURE_DRAG) {
+                // Even a drag with just one move must send the end phase to WebKit.
+                m_dragBegin = false;
                 updateDelta(point);
+            }
             // A new touch can start now. The gesture stays for WebKit to read.
             m_sequenceId = std::nullopt;
             break;
@@ -227,10 +238,12 @@ public:
         return m_gesture;
     }
 
-    // Where the touch started, for a tap and for a drag, as in WPE's own controller.
+    // Summit: report the tap position only once the finger lifts. Reporting it on down
+    // also arms WPE's independent 500 ms long press, which cancels slow drags even
+    // while Android's detector is waiting for the finger to settle.
     std::optional<Position> position() const
     {
-        if (m_gesture == WPE_GESTURE_NONE)
+        if (m_gesture == WPE_GESTURE_NONE || (m_gesture == WPE_GESTURE_TAP && m_sequenceId))
             return std::nullopt;
         return m_downPosition;
     }

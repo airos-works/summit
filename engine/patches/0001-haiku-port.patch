@@ -49895,6 +49895,23 @@ index d42424676eec9e2348e87eb0f5e98e26f8dbafbc..ef8de2e6966efb99161812624e082afa
  
      void scrollingTreeNodeScrollUpdated(ScrollingTreeScrollingNode&, ScrollUpdateType);
  
+diff --git a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
+index 2ed7d36c89629fb7899ad4b6bcdf348b628f4b50..608315b6aee5426e3f470c5879d48591434bbd92 100644
+--- a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
++++ b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
+@@ -245,6 +245,12 @@ void ThreadedScrollingTreeScrollingNodeDelegate::removeWheelEventTestCompletionD
+ 
+ FloatPoint ThreadedScrollingTreeScrollingNodeDelegate::adjustedScrollPosition(const FloatPoint& position) const
+ {
++#if USE(SUMMIT)
++    // A precise drag can advance less than a logical pixel per frame. Keep the fractional
++    // position on the scrolling thread or every such delta rounds away on a dense display.
++    if (m_scrollController.isUserScrollInProgress())
++        return position;
++#endif
+     return { roundf(position.x()), roundf(position.y()) };
+ }
+ 
 diff --git a/Source/WebCore/page/scrolling/coordinated/ScrollerCoordinated.cpp b/Source/WebCore/page/scrolling/coordinated/ScrollerCoordinated.cpp
 index 164d435227d9d304aa18e909f94fac9c0c4bf3ca..97d87e91121d7b1e55f637956fed061acffc50a9 100644
 --- a/Source/WebCore/page/scrolling/coordinated/ScrollerCoordinated.cpp

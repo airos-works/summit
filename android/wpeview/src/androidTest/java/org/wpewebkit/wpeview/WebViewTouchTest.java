@@ -3,6 +3,7 @@ package org.wpewebkit.wpeview;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
@@ -274,6 +275,46 @@ public class WebViewTouchTest {
         moveFinger(scenario, DRAG);
         assertAfterTouches(scenario, 1, "scrollY > 100", "true");
         assertAfterTouches(scenario, 1, "clicks", "0");
+    }
+
+    @Test
+    public void testSlowDragScrollsOnlyBeyondTouchSlop() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = loadPage(null);
+        // Cross WPE's 8 logical pixel tap threshold, move another 6 in quarter-pixel steps, then
+        // pause before lifting so no fling contributes to the distance.
+        float[][] path = new float[1 + 24 + 5][2];
+        scenario.onActivity(activity -> {
+            float scale = activity.getWebView().getScale();
+            for (int i = 1; i < path.length; i++)
+                path[i][1] = -(8 + Math.min(i, 24) * 0.25f) * scale;
+        });
+        moveFinger(scenario, path);
+        assertAfterTouches(scenario, 1, "Math.round(scrollY)", "6");
+        assertEquals("0", run(scenario, "clicks"));
+    }
+
+    @Test
+    public void testMovingFingerCanStartDragAfterLongPressTimeout() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = loadPage(null);
+        // Both the Android and WPE timers run on real time. Keep moving inside the tap radius
+        // across the timeout, then cross it and hold still before lifting.
+        long down = SystemClock.uptimeMillis();
+        for (int i = 0; i <= 13; i++) {
+            int step = i;
+            if (step == 1)
+                SystemClock.sleep(Math.max(0, ViewConfiguration.getLongPressTimeout() - 240));
+            else if (step > 1)
+                SystemClock.sleep(80);
+            scenario.onActivity(activity -> {
+                WebView view = activity.getWebView();
+                int action = step == 0 ? MotionEvent.ACTION_DOWN
+                    : step == 13 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+                sendTouch(view, down, SystemClock.uptimeMillis() - down, action, new int[] {0},
+                          new float[] {view.getWidth() / 2f}, view.getHeight() / 2f - Math.min(step, 12) * view.getScale());
+            });
+        }
+        assertAfterTouches(scenario, 1, "Math.round(scrollY)", "4");
+        assertEquals("0", run(scenario, "clicks"));
     }
 
     @Test

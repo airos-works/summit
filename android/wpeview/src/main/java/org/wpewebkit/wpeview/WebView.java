@@ -1701,6 +1701,75 @@ public class WebView extends FrameLayout {
         // the link the menu is for), as in Chrome and Safari.
         private boolean longPressed;
 
+        // Summit: a slow drag can take longer than the long-press timeout to cross touch slop.
+        // Give a moving finger time to settle. Ignore jitter smaller than about one dp.
+        private static final long PRESS_SETTLE_MS = 200;
+        private float downX, downY, anchorX, anchorY, touchSlop;
+        private long lastMotion;
+        private boolean trackingPress;
+        private int pendingPressId = MotionEvent.INVALID_POINTER_ID;
+        private final Runnable confirmPress = new Runnable() {
+            @Override
+            public void run() {
+                if (pendingPressId == MotionEvent.INVALID_POINTER_ID)
+                    return;
+                long remaining = lastMotion + PRESS_SETTLE_MS - android.os.SystemClock.uptimeMillis();
+                if (remaining > 0) {
+                    postDelayed(this, remaining);
+                    return;
+                }
+                int id = pendingPressId;
+                pendingPressId = MotionEvent.INVALID_POINTER_ID;
+                trackingPress = false;
+                dispatchLongPress(id);
+            }
+        };
+
+        private void trackPress(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                touchSlop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                downX = anchorX = event.getX();
+                downY = anchorY = event.getY();
+                lastMotion = 0;
+                trackingPress = true;
+            } else if (trackingPress && action == MotionEvent.ACTION_MOVE
+                       && Math.hypot(event.getX() - downX, event.getY() - downY) <= touchSlop) {
+                if (Math.hypot(event.getX() - anchorX, event.getY() - anchorY) >= touchSlop / 8) {
+                    anchorX = event.getX();
+                    anchorY = event.getY();
+                    lastMotion = event.getEventTime();
+                }
+                return;
+            } else
+                trackingPress = false;
+            if (pendingPressId != MotionEvent.INVALID_POINTER_ID) {
+                removeCallbacks(confirmPress);
+                pendingPressId = MotionEvent.INVALID_POINTER_ID;
+            }
+        }
+
+        private void dispatchLongPress(int pointerId) {
+            if (!isAttachedToWindow() || platformView == null || wpeToplevel == null)
+                return;
+            float density = wpeToplevel.getScale();
+            float x = downX / density;
+            float y = downY / density;
+            long time = android.os.SystemClock.uptimeMillis();
+            // WebKit suppresses mouse-derived pointer events while it still tracks the finger.
+            platformView.dispatchTouchEvent(time, WPEEventType.TOUCH_CANCEL, 1,
+                new int[] { pointerId }, new float[] { x }, new float[] { y });
+            platformView.dispatchPointerButtonEvent(time, WPEEventType.POINTER_DOWN, WPEInputSource.MOUSE, 0,
+                                                    MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_SECONDARY,
+                                                    x, y);
+            platformView.dispatchPointerButtonEvent(time, WPEEventType.POINTER_UP, WPEInputSource.MOUSE, 0, 0,
+                                                    MotionEvent.BUTTON_SECONDARY, x, y);
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            longPressed = true;
+            if (longPressListener != null)
+                longPressListener.onLongPress(x, y);
+        }
+
         public PageSurfaceView(android.content.Context context) {
             super(context);
             setBackgroundColor(Color.TRANSPARENT);
@@ -1715,24 +1784,10 @@ public class WebView extends FrameLayout {
                 // contextmenu event, and the app its WebPageChromeClient.onContextMenu unless the page prevents it.
                 @Override
                 public void onLongPress(@NonNull MotionEvent event) {
-                    if (platformView == null || wpeToplevel == null)
+                    if (!trackingPress)
                         return;
-                    float density = wpeToplevel.getScale();
-                    float x = event.getX() / density;
-                    float y = event.getY() / density;
-                    long time = android.os.SystemClock.uptimeMillis();
-                    // WebKit suppresses mouse-derived pointer events while it still tracks the finger.
-                    platformView.dispatchTouchEvent(time, WPEEventType.TOUCH_CANCEL, 1,
-                        new int[] { event.getPointerId(0) }, new float[] { x }, new float[] { y });
-                    platformView.dispatchPointerButtonEvent(time, WPEEventType.POINTER_DOWN, WPEInputSource.MOUSE, 0,
-                                                            MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_SECONDARY,
-                                                            x, y);
-                    platformView.dispatchPointerButtonEvent(time, WPEEventType.POINTER_UP, WPEInputSource.MOUSE, 0, 0,
-                                                            MotionEvent.BUTTON_SECONDARY, x, y);
-                    performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                    longPressed = true;
-                    if (longPressListener != null)
-                        longPressListener.onLongPress(x, y);
+                    pendingPressId = event.getPointerId(0);
+                    confirmPress.run();
                 }
             });
             // The second tap of a double tap is a tap too.
@@ -1817,13 +1872,17 @@ public class WebView extends FrameLayout {
             if (mouse.onTouchEvent(event))
                 return true;
             pinchDetector.onTouchEvent(event);
+            // A lift while waiting for a long press is too late for a click.
+            boolean liftedDuringPress = pendingPressId != MotionEvent.INVALID_POINTER_ID
+                && event.getActionMasked() == MotionEvent.ACTION_UP;
+            trackPress(event);
             tapDetector.onTouchEvent(event);
 
             // MotionEvent coords are in physical pixels; WPE expects logical pixels, at the scale of the screen the
             // page is on.
             float density = wpeToplevel.getScale();
 
-            int action = event.getActionMasked();
+            int action = liftedDuringPress ? MotionEvent.ACTION_CANCEL : event.getActionMasked();
             int type;
             int actionIndex;
             if (action == MotionEvent.ACTION_DOWN)

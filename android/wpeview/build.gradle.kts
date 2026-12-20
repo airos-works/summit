@@ -51,6 +51,9 @@ android {
     defaultConfig { ndk { abiFilters += abis } }
   }
 
+  // Summit: the instrumentation APK loads the same installed GIO and GStreamer modules as the app.
+  packaging.jniLibs.useLegacyPackaging = true
+
   lint {
     lintConfig = file("lint.xml")
   }
