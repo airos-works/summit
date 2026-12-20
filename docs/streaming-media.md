@@ -286,3 +286,29 @@ it; its samples filled the audio renderer's queue while the clock waited for
 data past the position, and playback never started. The player now drops
 audio that ends more than 0.2 s before the playback position instead of
 queueing it (DASH too).
+
+## Direct streaming test
+
+For a reproducible check of HTML video on air/OS, Android and Linux,
+generate two short, unencrypted streams from the same AVC/AAC input.
+Run these commands from the Summit checkout with FFmpeg and Python 3.
+
+```sh
+dir=$(mktemp -d)
+cp tests/fixtures/direct-streams.html "$dir/"
+cd "$dir" || exit 1
+ffmpeg -f lavfi -i testsrc2=size=480x270:rate=25 \
+    -f lavfi -i sine=frequency=400:sample_rate=48000 -t 14 \
+    -c:v libx264 -pix_fmt yuv420p -profile:v main -g 50 -sc_threshold 0 \
+    -c:a aac -ac 2 -movflags +faststart sample.mp4
+ffmpeg -i sample.mp4 -c copy -f hls -hls_time 2 -hls_playlist_type vod stream.m3u8
+ffmpeg -i sample.mp4 -c copy -f dash -seg_duration 2 stream.mpd
+python3 -m http.server 8727 --bind 127.0.0.1
+```
+
+Open `http://127.0.0.1:8727/direct-streams.html` in Summit. Use
+`10.0.2.2` in place of the address in the Android emulator or a QEMU
+guest with user networking. Keep the tab visible. The page sets the video
+source directly, without a JavaScript streaming player. Both streams must
+present frames, seek to eight seconds and resume. The page title and
+`window.playback` report the result. Muted playback does not test speakers.

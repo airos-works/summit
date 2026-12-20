@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Direct HLS and DASH playback</title>
+<style>
+body { font: 16px system-ui; margin: 16px; }
+video { display: block; width: min(100%, 480px); }
+pre { white-space: pre-wrap; }
+</style>
+<video muted playsinline controls></video>
+<pre></pre>
+<script>
+// Serve with stream.m3u8 and stream.mpd as described in docs/streaming-media.md.
+const video = document.querySelector('video');
+const statusNode = document.querySelector('pre');
+const result = window.playback = { checks: [], errors: [], done: false };
+
+async function check(src) {
+    let frames = 0, callback, failure;
+    function frame() {
+        frames++;
+        callback = video.requestVideoFrameCallback(frame);
+    }
+    async function waitFor(name, ready) {
+        const deadline = performance.now() + 25000;
+        while (!ready()) {
+            if (failure || video.error || performance.now() >= deadline)
+                throw new Error(name + ' ' + (failure || video.error?.message || 'timed out'));
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        result.checks.push(src + ' ' + name + ' (' + frames + ' frames)');
+        statusNode.textContent = JSON.stringify(result, null, 2);
+    }
+    try {
+        video.src = src;
+        callback = video.requestVideoFrameCallback(frame);
+        video.play().catch(error => { failure = error; });
+        await waitFor('started', () => video.videoWidth && frames >= 3 && video.currentTime > 0.6);
+        let resumedAt;
+        video.onseeked = () => { resumedAt = frames; };
+        video.currentTime = 8;
+        await waitFor('resumed after seek', () =>
+            resumedAt !== undefined && frames >= resumedAt + 3 && video.currentTime > 8.5);
+    } catch (error) {
+        result.errors.push(src + ' ' + error);
+    } finally {
+        video.onseeked = null;
+        video.cancelVideoFrameCallback(callback);
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+    }
+}
+
+(async () => {
+    for (const src of ['stream.m3u8', 'stream.mpd'])
+        await check(src);
+    document.title = result.errors.length ? 'FAIL direct streams' : 'PASS direct streams';
+    result.done = true;
+    statusNode.textContent = JSON.stringify(result, null, 2);
+})();
+</script>
