@@ -118,7 +118,9 @@ build produces one APK per staged ABI.
   those references with an already loaded system `libz.so` (#508).
   Direct HLS and DASH use the `hls` and `dash` plugins with playbin (#699).
   WebKit disables adaptivedemux2 because it handles network requests itself.
-  The Android MediaCodec plugin asks aacparse for raw AAC and codec data.
+  The Android MediaCodec plugin accepts raw AAC and codec data. The
+  aacparse patch prefers that format even when decodebin has yet to
+  choose a decoder (#703). Without it, the video can start without audio.
   Passing ADTS packets straight from MPEG-TS to the API 36 AAC decoder
   produced no audio frames and stopped video playback as well. Rebuild
   dependencies and restage both ABIs after changing the Cerbero recipe.

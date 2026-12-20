@@ -1,0 +1,23 @@
+From 05e35a8a3153ca5de4f49958e148b341275bfede Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Sun, 20 Dec 2026 16:46:05 +1100
+Subject: [PATCH] aacparse: prefer raw AAC when the downstream peer accepts it
+
+Android decodebin can advertise ANY before selecting a decoder. Convert ADTS even in that case so MediaCodec gets raw packets and AudioSpecificConfig. Keep ADTS when the peer requires it.
+---
+ gst/audioparsers/gstaacparse.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/gst/audioparsers/gstaacparse.c b/gst/audioparsers/gstaacparse.c
+index 51b7fff..fe67064 100644
+--- a/gst/audioparsers/gstaacparse.c
++++ b/gst/audioparsers/gstaacparse.c
+@@ -234,3 +234,7 @@ gst_aac_parse_set_src_caps (GstAacParse * aacparse, GstCaps * sink_caps)
+   peercaps = gst_pad_peer_query_caps (GST_BASE_PARSE_SRC_PAD (aacparse), NULL);
+-  if (peercaps && !gst_caps_can_intersect (src_caps, peercaps)) {
++  /* Android decodebin can accept ADTS here before it picks a decoder.
++   * Prefer raw AAC with AudioSpecificConfig when the peer accepts it.
++   * The conversion below still checks the peer for raw support. */
++  if (peercaps && (aacparse->header_type == DSPAAC_HEADER_ADTS ||
++          !gst_caps_can_intersect (src_caps, peercaps))) {
+     GstCaps *convcaps = gst_caps_copy (src_caps);
