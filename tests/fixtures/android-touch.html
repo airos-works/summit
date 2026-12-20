@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fine scrolling and toolbar taps</title>
+<style>
+  body { margin: 0; background: white; color: #111; font: 16px system-ui }
+  .line { height: 75px; border-top: 5px solid #00aa00 }
+  button { position: fixed; inset: 0 0 auto; width: 100%; height: 60px; font: inherit; background: #bff; border: 0 }
+  output { position: fixed; top: 40%; left: 25%; padding: 4px; background: #eee }
+</style>
+<!-- Track a green line in screenshots. After scrolling the controls out of sight,
+     tap the upper part of the button to bring them back without counting a click.
+     Tap the lower part to check that the page still gets clicks. -->
+<button>Page clicks <span>0</span></button>
+<output></output>
+<script>
+  const count = document.querySelector('span');
+  const position = document.querySelector('output');
+  document.querySelector('button').onclick = () => count.textContent = Number(count.textContent) + 1;
+  for (let i = 0; i < 120; ++i)
+    document.body.appendChild(document.createElement('div')).className = 'line';
+  function report() { position.textContent = 'scrollY = ' + scrollY; }
+  addEventListener('scroll', report);
+  report();
+</script>

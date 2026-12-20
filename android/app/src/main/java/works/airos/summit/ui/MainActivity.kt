@@ -1,6 +1,8 @@
 package works.airos.summit.ui
 
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import works.airos.summit.core.SummitCore
 import android.app.SearchManager
 import android.content.Intent
@@ -57,13 +59,13 @@ class MainActivity : ComponentActivity() {
   }
 
   // chrome.idle: the person's touches and keys (Extensions.noteUserActivity).
-  override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (!::browser.isInitialized) return super.dispatchTouchEvent(event)
     browser.extensions.noteUserActivity()
     // A touch that starts on the page, with nothing of the browser's over it, goes to the page's view directly:
     // through Compose's pointer input and its interop with the view, each move of a scroll cost about as much as
     // the page's own handling and presenting a frame together (a third of the UI thread while scrolling).
-    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       touchToPage = pageUnder(event)
       if (touchToPage != null) {
         onUserInteraction()
@@ -73,22 +75,34 @@ class MainActivity : ComponentActivity() {
       }
       tapStartX = event.rawX
       tapStartY = event.rawY
+      tapSlop = ViewConfiguration.get(this).scaledTouchSlop
+      possibleTap = true
+      topTap = touchToPage != null && event.y - gestureOriginY < browser.toolbarRevealHeight &&
+        event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
     }
     val page = touchToPage ?: return super.dispatchTouchEvent(event)
     browser.pageTouch(event)
-    // A tap on the page (not a scroll) acts on its site: not a bounce tracker (#529).
-    if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
-      val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
-      if (kotlin.math.abs(event.rawX - tapStartX) < slop && kotlin.math.abs(event.rawY - tapStartY) < slop) {
+    // A drag may end where it began. Once outside the tap radius, or after a second
+    // finger lands, leave the whole gesture to the page.
+    if (possibleTap) {
+      val dx = event.rawX - tapStartX
+      val dy = event.rawY - tapStartY
+      possibleTap = event.pointerCount == 1 && dx * dx + dy * dy <= tapSlop * tapSlop
+    }
+    var reveal = false
+    if (event.actionMasked == MotionEvent.ACTION_UP && possibleTap) {
+      val shortTap = event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()
+      reveal = topTap && shortTap && browser.toolbarRevealHeight > 0 && !browser.fullscreen
+      if (!reveal) {
+        // A tap on the page acts on its site (#529). The long press menu handles its own fields.
         works.airos.summit.browser.Privacy.instanceOrNull()?.interacted(browser.visibleTab)
-        // A date, time or colour field there gets a picker (FormPickers); not after a long press, which is the menu's.
-        if (event.eventTime - event.downTime < android.view.ViewConfiguration.getLongPressTimeout()) {
+        if (shortTap) {
           val density = resources.displayMetrics.density
           browser.pageTapped((event.x - gestureOriginX) / density, (event.y - gestureOriginY) / density)
         }
       }
     }
-    if (event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
+    if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)
       touchToPage = null
     if (!page.isAttachedToWindow) return super.dispatchTouchEvent(event)
     // The page's view moves with the top toolbar as the toolbars slide away or back (BrowserScreen's SlidingBars).
@@ -98,8 +112,17 @@ class MainActivity : ComponentActivity() {
     // from where the view was when it started.
     event.offsetLocation(-gestureOriginX, -gestureOriginY)
     try {
+      if (reveal) {
+        // Deliver the down and moves normally so a scroll can start at the edge. Cancel
+        // the tap before showing the bars so it cannot also follow a link underneath.
+        event.action = MotionEvent.ACTION_CANCEL
+        page.dispatchTouchEvent(event)
+        browser.showToolbars()
+        return true
+      }
       return page.dispatchTouchEvent(event)
     } finally {
+      if (reveal) event.action = MotionEvent.ACTION_UP
       event.offsetLocation(gestureOriginX, gestureOriginY)
     }
   }
@@ -107,11 +130,14 @@ class MainActivity : ComponentActivity() {
   private var touchToPage: android.view.View? = null
   private var gestureOriginX = 0f
   private var gestureOriginY = 0f
+  private var possibleTap = false
+  private var topTap = false
+  private var tapSlop = 0
   private var tapStartX = 0f
   private var tapStartY = 0f
   private val pageLocation = IntArray(2)
 
-  private fun pageUnder(event: android.view.MotionEvent): android.view.View? {
+  private fun pageUnder(event: MotionEvent): android.view.View? {
     val page = browser.view ?: return null
     if (!browser.pageUncovered || !page.isAttachedToWindow || !page.isShown) return null
     if (browser.pageOverlay?.contains(event.x.toInt(), event.y.toInt()) == true) return null

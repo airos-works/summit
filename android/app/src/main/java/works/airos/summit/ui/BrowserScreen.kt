@@ -249,6 +249,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         if (fullscreen) SideEffect {
           browser.setToolbarCover(0, now = true)
           browser.pageTouchableHeight = Int.MAX_VALUE
+          browser.toolbarRevealHeight = 0
         }
         Column(Modifier.fillMaxSize().then(if (fullscreen) Modifier
           else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())) {
@@ -277,7 +278,10 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               fullscreen = fullscreen,
               fullHeightPage = browser.obscuredBottomSupported,
               onCover = { browser.setToolbarCover(it) },
-              onPageTouchable = { browser.pageTouchableHeight = it },
+              onPageTouchable = { height, revealHeight ->
+                browser.pageTouchableHeight = height
+                browser.toolbarRevealHeight = revealHeight
+              },
               top = {
                 if (preview != null) {
                   if (!(preview.private && browser.privateLocked)) PreviewBar(browser, preview)
@@ -457,7 +461,7 @@ private fun SlidingBars(
   fullscreen: Boolean = false,
   fullHeightPage: Boolean,
   onCover: (Int) -> Unit,
-  onPageTouchable: (Int) -> Unit,
+  onPageTouchable: (Int, Int) -> Unit,
   top: @Composable () -> Unit,
   bottom: @Composable () -> Unit,
   sidebar: @Composable () -> Unit,
@@ -500,7 +504,7 @@ private fun SlidingBars(
       y = height - bottomHeight + Math.round(bottomHeight * f)
       // Touches below the bottom toolbar's top are the toolbar's, though the page's view goes on under it
       // (MainActivity.pageUnder).
-      if (!fullscreen) onPageTouchable(y - (topY + topHeight))
+      if (!fullscreen) onPageTouchable(y - (topY + topHeight), if (hidden && f == 1f) 24.dp.roundToPx() else 0)
       bottomPlaceables.forEach {
         it.placeRelative(0, y)
         y += it.height

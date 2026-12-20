@@ -1601,6 +1601,23 @@ Measured on 30 November 2026:
   2,856), two to 5,896 (Chrome 5,766). Before, the speed came from the
   times the events were processed, and WebKit's own glide went about a
   quarter as far.
+- Slow drags (20 Dec 2026). `WPEGestureControllerAndroid` starts a drag
+  at the edge of the tap radius, keeping only movement beyond it. The
+  controller and WebKit's scrolling thread keep fractional positions during
+  the gesture. Rounding in either place loses small movements. Android
+  handles long presses once the finger has been still for 200 ms and the
+  system timeout has passed. WPE's second timer used to cancel a slow drag
+  after 500 ms. On the API 36 emulator at 420 dpi, moving 23 physical
+  pixels crossed the 21-pixel tap radius and scrolled the page 2 pixels.
+  Each of the next twelve one-pixel moves advanced the page by one pixel,
+  as in Chrome. Track a green line in screenshots of
+  `tests/fixtures/android-touch.html` because Summit reports `scrollY` in
+  whole CSS pixels. Run `WebViewTouchTest` to check the distance from a
+  slow drag and the tap and cancellation cases.
+- With the toolbars hidden, tap the top 24 dp of the page below the status
+  bar to show the address bar and tab controls. `MainActivity` cancels that
+  tap on the page before showing the bars. Drags, long presses, multi-touch
+  gestures and taps in fullscreen still go to the page.
 - The toolbars slide over the page instead of resizing it (12 Dec 2026).
   Hiding them at the start of a fling used to resize the page's view, which
   gave the page new buffers and laid it out again (style, layout and a

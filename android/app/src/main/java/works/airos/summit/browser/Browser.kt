@@ -181,6 +181,8 @@ class Browser private constructor(private val appContext: Context) {
    * so touches that start on the page can go to it directly (MainActivity.dispatchTouchEvent). Set by BrowserScreen.
    */
   var pageUncovered = false
+  /** Height in pixels of the tap target at the top of the page, zero unless the toolbars are fully hidden. */
+  var toolbarRevealHeight = 0
   /**
    * How far down from its top the page's view takes touches: the bottom toolbar slides over the view's lower part
    * (BrowserScreen's SlidingBars), whose touches are the toolbar's. Set as the toolbars are placed.
