@@ -2,6 +2,7 @@
 // session and closed tabs, within a size per tab and for the file, and
 // never for history, bookmarks or sign-in pages.
 #include "core/Profile.h"
+#include <nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -26,7 +27,10 @@ int main()
     std::string error;
     {
         Profile profile;
+        const auto empty = nlohmann::json::parse(profile.Serialize());
+        CHECK(empty.at("tabs") == nlohmann::json::array() && empty.at("selected") == 0);
         WindowSession window;
+        window.selected = 1;
         PageRecord first { "https://example.test/a", "A" };
         first.sessionState = Blob(4000, 1);
         PageRecord second { "https://example.test/b", "B" };
@@ -64,7 +68,10 @@ int main()
         // Older builds' list of the first window's tabs has no blobs.
         std::ifstream stream(path);
         std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-        CHECK(text.find("\"sessionState\"") != std::string::npos);
+        const auto saved = nlohmann::json::parse(text);
+        CHECK(saved.at("selected") == 1 && saved.at("tabs").size() == 2);
+        CHECK(saved.at("tabs")[0].at("url") == first.url && !saved.at("tabs")[0].contains("sessionState"));
+        CHECK(saved.at("windows")[0].at("tabs")[0].contains("sessionState"));
     }
     {
         // A damaged blob is dropped, the tab kept.

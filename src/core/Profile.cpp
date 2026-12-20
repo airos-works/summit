@@ -1625,7 +1625,9 @@ std::string Profile::Serialize() const
         json handlers = json::object();
         for (const auto& [scheme, handler] : protocolHandlers)
             handlers[scheme] = {{"kind", handler.kind}, {"target", handler.target}, {"origin", handler.origin}};
-        const WindowSession first = windows.empty() ? WindowSession() : windows.front();
+        // The legacy fields need no copy of the window's back/forward lists.
+        const WindowSession empty;
+        const auto& first = windows.empty() ? empty : windows.front();
         data = json{{"version", 1}, {"tabs", Encode(first.tabs)}, {"selected", first.selected},
             {"windows", std::move(sessions)}, {"closedSessions", std::move(closed)}, {"lastClosedSessionID", lastClosedSessionID},
             {"bookmarks", Encode(bookmarks.Pages())},
