@@ -21,6 +21,10 @@ target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAK
 target_link_libraries(summit_core PRIVATE summit_cld2)
 target_include_directories(summit_core PUBLIC src vendor)
 target_compile_options(summit_core PRIVATE -Wall -Wextra -Wpedantic)
+# Single-process allocation measurements. Only the standalone benchmark
+# replaces operator new, never the browser or the test suite.
+add_executable(summit_core_memory EXCLUDE_FROM_ALL tools/bench/core-memory.cpp)
+target_link_libraries(summit_core_memory PRIVATE summit_core)
 enable_testing()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$")
     set(SUMMIT_ANDROID_SERVICE android/wpeview/src/main/cpp/Service)

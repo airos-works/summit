@@ -1,5 +1,50 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 20 December 2026 — Memory in the shared browser core (#704–707)
+
+Run the standalone probe on Linux from the repository root with the host
+build dependencies installed.
+
+```sh
+cmake -S . -B build-memory -DCMAKE_CXX_FLAGS=-O2
+cmake --build build-memory --target summit_core_memory
+build-memory/summit_core_memory
+```
+
+The comparison used GCC 15.2, libstdc++ and `-O2` on Linux x86-64, with
+the same probe against the core at c05ff7e0 and after these fixes.
+`tools/bench/core-memory.cpp` counts requested bytes still live through
+ordinary C++ allocations. The peak is the largest increase over the
+already prepared input, including the output. Retained bytes are the
+increase remaining when the operation returns. The closed-window row
+counts the stored lists directly. These numbers describe separate
+workloads and exclude WebKit, GPU memory and allocator overhead.
+
+| Workload | Measure | Before (bytes) | After (bytes) |
+| --- | --- | ---: | ---: |
+| Save 100 tabs with 4 KiB lists | Peak | 2,549,405 | 2,114,415 |
+| Save 100 tabs with 256 KiB lists | Peak | 43,712,681 | 17,472,891 |
+| Close 100 tabs with 256 KiB lists | Retained list data | 26,214,400 | 4,194,304 |
+| Open History with 122,000 visits | Peak | 1,977,190 | 26,790 |
+| Search those visits for `article` | Peak | 3,072,000 | 26,790 |
+| Build the whole-page blocker index | Peak | 23,412,937 | 20,854,652 |
+| Keep the index for page loads | Retained | 14,831,435 | 12,990,235 |
+
+Saving reads the first window directly for older builds' compatibility
+fields (#704). Both file sizes stayed the same. Closed sessions share
+4 MiB of back/forward data in memory, newest first (#705). The 4 KiB
+case keeps all 100 lists. At 256 KiB, 16 fit and the remaining 84 tabs
+can reopen by address. Forgetting history releases all the closed
+tabs' list buffers.
+
+History counts all 2,000 URLs and their 60 earlier daily visits each
+while keeping the newest 100 matches for page one (#706). Later pages
+still partition the full set of matches. Clock searches also cache
+matches by minute. The blocker fixture from `ContentBlockerTests` has
+3,300 hosts and 230,150 patterns (#707). Each pattern now uses 16 bytes
+instead of 24. The 1,841,200-byte saving scales with the number of
+patterns in the enabled lists.
+
 ## 19 December 2026 — Linux engine with PGO and ThinLTO (#610, #612)
 
 **What was measured.** Speedometer 3.1 on four builds of the Linux x86_64
