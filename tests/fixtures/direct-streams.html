@@ -41,6 +41,9 @@ async function check(src) {
         video.currentTime = 8;
         await waitFor('resumed after seek', () =>
             resumedAt !== undefined && frames >= resumedAt + 3 && video.currentTime > 8.5);
+        if (new URLSearchParams(location.search).has('checkAudioTracks'))
+            await waitFor('audio track enabled', () =>
+                Array.from(video.audioTracks).some(track => track.enabled));
     } catch (error) {
         result.errors.push(src + ' ' + error);
     } finally {

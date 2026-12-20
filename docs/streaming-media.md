@@ -324,3 +324,17 @@ For the Linux software decoder, alternate the Apple sample above with
 video element. Check for new frames after each source change. For
 `.m3u8` paths, libav H.264 keeps its own reference frames so changes
 in resolution do not rely on reusing a GL buffer of the right size (#702).
+
+On Android and Linux, append `?checkAudioTracks` to the local test URL
+to require an enabled audio track on each stream (#703). This catches a
+missing decoder even when muted video plays. The native air/OS player
+does not expose these tracks through `video.audioTracks`.
+
+To exercise a seek during a playlist change, open
+[Apple’s 16:9 HLS sample](https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8)
+and seek to 30 seconds shortly after playback starts. The page should
+remain responsive and present new frames past 32 seconds. During a
+rendition switch, the demuxer may hold its manifest lock while WebKit
+fetches the new playlist. Summit sends regular non-looping seeks for
+`.m3u8` and `.mpd` paths asynchronously so the main thread can complete
+the fetch.
