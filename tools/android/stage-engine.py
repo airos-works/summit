@@ -62,7 +62,9 @@ GST_PLUGINS = [
     "audiomixer", "interleave", "deinterlace", "rawparse", "subparse",
     # containers and parsers
     "isomp4", "matroska", "ogg", "audioparsers", "videoparsersbad", "id3demux", "wavparse",
-    "mpegtsdemux", "adaptivedemux2",
+    # WebKit disables adaptivedemux2 because it makes its own network requests.
+    # These demuxers use WebKit for segment loads (Environment::configureModules).
+    "mpegtsdemux", "hls", "dash",
     # hardware codecs, GL and audio output
     "androidmedia", "opengl", "opensles",
     # software fallbacks
@@ -137,8 +139,9 @@ def main():
         p = gst_dir / f"libgst{name}.so"
         if p.exists():
             plugin_paths.append(p)
-        elif name == "gio" and not args.sysroot:
-            raise SystemExit(f"Missing {p}, required for Web Audio decoding")
+        elif not args.sysroot and name in {"gio", "hls", "dash", "mpegtsdemux", "audioparsers"}:
+            feature = "Web Audio decoding" if name == "gio" else "adaptive playback"
+            raise SystemExit(f"Missing {p}, required for {feature}")
         else:
             print(f"warning: GStreamer plugin {name} not built", file=sys.stderr)
     gio_module = lib / "gio" / "modules" / "libgioopenssl.so"

@@ -45,6 +45,12 @@ jboolean Environment::configureModules(JNIEnv*, jclass, jstring nativeLibraryDir
         // An absent file in Android's read-only library directory is a normal
         // cache miss. An empty file would report a corrupt registry at startup.
         || setenv("GST_REGISTRY_1_0", (nativeLibraryDirectory + "/registry.bin").c_str(), 1)
+        // Summit: opt in before WebKit scans codecs and sets demuxer ranks.
+        || setenv("WEBKIT_GST_ENABLE_HLS_SUPPORT", "1", 1)
+        || setenv("WEBKIT_GST_ENABLE_DASH_SUPPORT", "1", 1)
+        // playbin3 requires streams-aware demuxers. MSE, blobs and MediaStream
+        // still use playbin3 regardless of this regular-playback setting.
+        || setenv("WEBKIT_GST_USE_PLAYBIN2", "1", 1)
         || setenv("GST_PLUGIN_PATH_1_0", "", 1) || setenv("GST_PLUGIN_SYSTEM_PATH_1_0", "", 1))
         return JNI_FALSE;
 

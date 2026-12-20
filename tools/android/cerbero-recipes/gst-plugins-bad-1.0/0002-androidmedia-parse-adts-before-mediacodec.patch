@@ -1,0 +1,40 @@
+From 8be184b56f928f89b5c374d71723d736cc914968 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Sun, 20 Dec 2026 16:26:40 +1100
+Subject: [PATCH] androidmedia: let aacparse convert ADTS to raw AAC
+
+The API 36 AAC decoder accepts is-adts but fails to decode HLS audio.
+Request raw packets and codec_data from aacparse as for MP4.
+---
+ sys/androidmedia/gstamc.c | 16 +++-------------
+ 1 file changed, 3 insertions(+), 13 deletions(-)
+
+diff --git a/sys/androidmedia/gstamc.c b/sys/androidmedia/gstamc.c
+index 28fdd65..8937fc5 100644
+--- a/sys/androidmedia/gstamc.c
++++ b/sys/androidmedia/gstamc.c
+@@ -2105,15 +2105,7 @@ gst_amc_codec_info_to_caps (const GstAmcCodecInfo * codec_info,
+           gboolean have_profile = FALSE;
+-          GValue va = { 0, };
+-          GValue v = { 0, };
+-
+-          g_value_init (&va, GST_TYPE_LIST);
+-          g_value_init (&v, G_TYPE_STRING);
+-          g_value_set_string (&v, "raw");
+-          gst_value_list_append_value (&va, &v);
+-          g_value_set_string (&v, "adts");
+-          gst_value_list_append_value (&va, &v);
+-          g_value_unset (&v);
+-
++          /* Have aacparse remove ADTS and supply AudioSpecificConfig.
++           * MediaCodec may accept is-adts yet decode no frames. */
+           tmp = gst_structure_new ("audio/mpeg",
+               "mpegversion", G_TYPE_INT, 4,
++              "stream-format", G_TYPE_STRING, "raw",
+               "rate", GST_TYPE_INT_RANGE, 1, G_MAXINT,
+@@ -2121,5 +2113,3 @@ gst_amc_codec_info_to_caps (const GstAmcCodecInfo * codec_info,
+               "framed", G_TYPE_BOOLEAN, TRUE, NULL);
+-          gst_structure_set_value (tmp, "stream-format", &va);
+-          g_value_unset (&va);
+ 
+           for (j = 0; j < type->n_profile_levels; j++) {

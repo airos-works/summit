@@ -116,6 +116,13 @@ build produces one APK per staged ABI.
   `lib*.so` files. It also stages Cerbero's zlib as `libZ.so` and updates
   the engine and plugin references to it. Otherwise Android can satisfy
   those references with an already loaded system `libz.so` (#508).
+  Direct HLS and DASH use the `hls` and `dash` plugins with playbin (#699).
+  WebKit disables adaptivedemux2 because it handles network requests itself.
+  The Android MediaCodec plugin asks aacparse for raw AAC and codec data.
+  Passing ADTS packets straight from MPEG-TS to the API 36 AAC decoder
+  produced no audio frames and stopped video playback as well. Rebuild
+  dependencies and restage both ABIs after changing the Cerbero recipe.
+  See the [direct streaming test](streaming-media.md#direct-streaming-test).
   Web Audio uses the GStreamer `gio` plugin for `giostreamsrc` (#598).
   Summit's build requires it in both ABIs. A prebuilt SDK missing it
   produces a warning and `decodeAudioData()` can remain pending.
