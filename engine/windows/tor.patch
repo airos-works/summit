@@ -1,5 +1,5 @@
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 13a5369..3d40ff2 100644
+index 1618d2f48d..4cbb88c334 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -36,6 +36,10 @@
@@ -25,7 +25,7 @@ index 13a5369..3d40ff2 100644
 +    // IsolateSOCKSAuth gives it circuits of its own, and libcurl reuses no
 +    // connection across sites. No TLS session is resumed, as in Tor Browser.
 +    if (auto& proxy = CurlContext::singleton().proxySettings(); proxy.mode() == CurlProxySettings::Mode::Custom && proxy.user() == "summit-tor"_s) {
-+        URL proxyURL { proxy.url() };
++        URL proxyURL { proxy.url().impl() };
 +        const URL& firstParty = m_request.firstPartyForCookies();
 +        const URL& top = firstParty.protocolIsInHTTPFamily() && !firstParty.host().isEmpty() ? firstParty : m_request.url();
 +        RegistrableDomain site { top };
@@ -44,7 +44,7 @@ index 13a5369..3d40ff2 100644
      if (m_networkSettingsHaiku)
          m_usedSecureDNSHaiku = m_networkSettingsHaiku->apply(*m_curlHandle, m_request.url(), m_partitionHaiku, CurlNetworkSettingsHaiku::Use::Request, m_secureDNSFallbackHaiku,
 diff --git a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
-index 7c21991..028f3c3 100644
+index 5fb4e2d24d..2c05ef4bf2 100644
 --- a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
 +++ b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
 @@ -48,3 +48,14 @@ void WKWebsiteDataStoreDisableNetworkProxySettings(WKWebsiteDataStoreRef dataSto
@@ -63,10 +63,10 @@ index 7c21991..028f3c3 100644
 +}
 +#endif
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index c32d74d..b33a8da 100644
+index 472bff632b..cca6681e78 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-@@ -366,7 +366,11 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -367,7 +367,11 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -79,7 +79,7 @@ index c32d74d..b33a8da 100644
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -1815,7 +1819,7 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
+@@ -1844,7 +1848,7 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
      if (completionHandler)
          completionHandler({ });
  
@@ -89,10 +89,10 @@ index c32d74d..b33a8da 100644
      // default keeps serving the other sessions.
      if (m_websiteDataStores.computeIsEmpty() && defaultNetworkProcess() == this)
 diff --git a/Source/WebKit/UIProcess/WebProcessCache.cpp b/Source/WebKit/UIProcess/WebProcessCache.cpp
-index f3164ae..1484d1f 100644
+index fc8d136635..bb5f74a916 100644
 --- a/Source/WebKit/UIProcess/WebProcessCache.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessCache.cpp
-@@ -167,7 +167,7 @@ bool WebProcessCache::canCacheProcess(WebProcessProxy& process) const
+@@ -168,7 +168,7 @@ bool WebProcessCache::canCacheProcess(WebProcessProxy& process) const
              WEBPROCESSCACHE_RELEASE_LOG("canCacheProcess: Not caching process because its website data store is removing data", process.processID());
              return false;
          }
@@ -102,10 +102,10 @@ index f3164ae..1484d1f 100644
          // (pageEndUsingWebsiteDataStore cleared its processes): a process
          // whose responsiveness check ended after that would keep the session,
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-index 2c4753a..0b18056 100644
+index ac79568a4a..e860fdf644 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-@@ -354,7 +354,7 @@ void WebsiteDataStore::setNetworkProcess(NetworkProcessProxy& networkProcess)
+@@ -359,7 +359,7 @@ void WebsiteDataStore::setNetworkProcess(NetworkProcessProxy& networkProcess)
      m_networkProcess = networkProcess;
  }
  
@@ -114,7 +114,7 @@ index 2c4753a..0b18056 100644
  bool WebsiteDataStore::useOwnNetworkProcessSummit()
  {
      if (m_networkProcess)
-@@ -367,7 +367,7 @@ bool WebsiteDataStore::useOwnNetworkProcessSummit()
+@@ -372,7 +372,7 @@ bool WebsiteDataStore::useOwnNetworkProcessSummit()
  NetworkProcessProxy& WebsiteDataStore::networkProcess() LIFETIME_BOUND
  {
      if (!m_networkProcess) {
@@ -124,10 +124,10 @@ index 2c4753a..0b18056 100644
          Ref networkProcess = m_ownNetworkProcessSummit ? NetworkProcessProxy::create() : networkProcessForSession(m_sessionID);
  #else
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
-index 3330e42..50b3fd2 100644
+index a16b55aa3b..b59f2a9fde 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
-@@ -165,7 +165,7 @@ public:
+@@ -166,7 +166,7 @@ public:
      NetworkProcessProxy& networkProcess() LIFETIME_BOUND;
      NetworkProcessProxy* networkProcessIfExists() LIFETIME_BOUND { return m_networkProcess.get(); }
      void setNetworkProcess(NetworkProcessProxy&);
@@ -136,7 +136,7 @@ index 3330e42..50b3fd2 100644
      // Summit's Tor sessions (#515): a network process of the session's own,
      // launched when the session first needs one. False once the session is
      // in a network process already.
-@@ -727,7 +727,7 @@ private:
+@@ -737,7 +737,7 @@ private:
  
      const RefPtr<API::HTTPCookieStore> m_cookieStore;
      RefPtr<NetworkProcessProxy> m_networkProcess;

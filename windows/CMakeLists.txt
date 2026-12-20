@@ -46,7 +46,7 @@ set(allocator "${ENGINE}/../webkit/Source/bmalloc")
 set(pas "${allocator}/libpas/src/libpas")
 add_executable(CompactHeapTests "${root}/tests/windows/CompactHeapTests.c"
     "${pas}/pas_compact_heap_reservation.c" "${pas}/pas_heap_lock.c"
-    "${pas}/pas_lock.c" "${pas}/pas_page_malloc.c")
+    "${pas}/pas_futex.c" "${pas}/pas_lock.c" "${pas}/pas_monotonic_time.c" "${pas}/pas_page_malloc.c")
 target_include_directories(CompactHeapTests PRIVATE "${allocator}/bmalloc" "${pas}")
 target_compile_definitions(CompactHeapTests PRIVATE PAS_BMALLOC=1 USE_SUMMIT=1 BUILDING_bmalloc)
 target_link_libraries(CompactHeapTests PRIVATE synchronization)

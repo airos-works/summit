@@ -335,7 +335,7 @@ private:
 
     Ref<DecodePromise> decode(VideoEncodedData&& chunk) final
     {
-        return invokeAsync(m_decoder->queue(), [chunk = WTF::move(chunk).isolatedCopy(), decoder = m_decoder] mutable {
+        return invokeAsync(m_decoder->queue(), [chunk = WTF::move(chunk), decoder = m_decoder] mutable {
             if (auto error = decoder->decode(WTF::move(chunk)))
                 return DecodePromise::createAndReject(WTF::move(*error));
             return DecodePromise::createAndResolve();

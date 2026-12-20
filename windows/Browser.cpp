@@ -335,9 +335,10 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
     WKPageConfigurationSetContext(config.get(), context.get());
     if (torMode && !torPreferences) {
         // No DNS prefetching: the network process would ask the system's
-        // resolver, around tor.
+        // resolver, around tor. Summit's switch for connecting ahead (#416)
+        // covers rel=dns-prefetch; the engine has no DNS prefetching setting.
         torPreferences = adopt(WKPreferencesCreateCopy(preferences.get()));
-        WKPreferencesSetDNSPrefetchingEnabled(torPreferences.get(), false);
+        WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(L"LinkPreconnect").get());
         // Nothing that connects outside tor or shows the person (#606): no
         // WebRTC, cameras, microphones or screen sharing.
         WKPreferencesSetPeerConnectionEnabled(torPreferences.get(), false);

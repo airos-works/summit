@@ -1,7 +1,7 @@
 #include "config.h"
 #include "MediaCapabilitiesWin.h"
 
-#include "ContentType.h"
+#include "MIMEType.h"
 #include "MediaPlayer.h"
 #include "PlatformMediaCapabilitiesDecodingInfo.h"
 #include "PlatformMediaDecodingConfiguration.h"
@@ -13,7 +13,7 @@ static bool engineSupports(PlatformMediaDecodingType type, const String& content
 {
     MediaEngineSupportParameters parameters;
     parameters.platformType = type;
-    parameters.type = ContentType(contentType);
+    parameters.type = MIMEType::parse(contentType);
     return MediaPlayer::supportsType(parameters) != MediaPlayer::SupportsType::IsNotSupported;
 }
 

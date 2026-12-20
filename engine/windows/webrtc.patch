@@ -1,7 +1,22 @@
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+index 169d29e774..68593571b1 100644
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -9,6 +9,9 @@ include(Platform/WC.cmake)
+ 
+ if (USE_SUMMIT AND SUMMIT_WINDOWS_PORT)
+     include("${SUMMIT_WINDOWS_PORT}/Sync.cmake")
++    if (ENABLE_MEDIA_STREAM)
++        include("${SUMMIT_WINDOWS_PORT}/MediaStreamWebKit.cmake")
++    endif ()
+ endif ()
+ 
+ if (USE_SUMMIT)
 diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
+index 8db32bbd0b..ccae6078ff 100644
 --- a/Source/cmake/OptionsWin.cmake
 +++ b/Source/cmake/OptionsWin.cmake
-@@ -128,4 +128,9 @@ endif ()
+@@ -129,6 +129,11 @@ endif ()
  if (ENABLE_WEB_AUTHN AND SUMMIT_WINDOWS_PORT)
      SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_PASSKEYS ON)
  endif ()
@@ -12,14 +27,4 @@ diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
 +endif ()
  
  set(USE_ANGLE_EGL ON)
-diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
---- a/Source/WebKit/PlatformWin.cmake
-+++ b/Source/WebKit/PlatformWin.cmake
-@@ -10,4 +10,7 @@ include(Platform/WC.cmake)
- if (USE_SUMMIT AND SUMMIT_WINDOWS_PORT)
-     include("${SUMMIT_WINDOWS_PORT}/Sync.cmake")
-+    if (ENABLE_MEDIA_STREAM)
-+        include("${SUMMIT_WINDOWS_PORT}/MediaStreamWebKit.cmake")
-+    endif ()
- endif ()
  

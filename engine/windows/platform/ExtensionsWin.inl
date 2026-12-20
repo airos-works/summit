@@ -8,7 +8,7 @@ bool WKSummitExtensionsInitialize(WKWebsiteDataStoreRef dataStore,
     if (!dataStore || !toImpl(dataStore)->isPersistent() || !directory || !*directory || !sink)
         return false;
     auto path = String::fromUTF8(directory);
-    if (path.isEmpty() || !FileSystem::makeAllDirectories(path))
+    if (path.isEmpty() || !FileSystem::makeAllDirectories(path.impl()))
         return false;
     NativeBrowserTarget::setEmbedderSink(sink, context);
     initialize(*toImpl(dataStore), path);

@@ -1,5 +1,5 @@
 diff --git a/Source/WebCore/Modules/webauthn/apdu/ApduResponse.h b/Source/WebCore/Modules/webauthn/apdu/ApduResponse.h
-index 77bad16..686d898 100644
+index 77bad1684e..686d898fc7 100644
 --- a/Source/WebCore/Modules/webauthn/apdu/ApduResponse.h
 +++ b/Source/WebCore/Modules/webauthn/apdu/ApduResponse.h
 @@ -52,7 +52,7 @@ public:
@@ -12,7 +12,7 @@ index 77bad16..686d898 100644
      ApduResponse(Vector<uint8_t>&& data, Status);
      ApduResponse(ApduResponse&& that) = default;
 diff --git a/Source/WebCore/PlatformWin.cmake b/Source/WebCore/PlatformWin.cmake
-index 9983bd5..b693cf5 100644
+index 2f2cd04967..9d7ebc37bc 100644
 --- a/Source/WebCore/PlatformWin.cmake
 +++ b/Source/WebCore/PlatformWin.cmake
 @@ -5,6 +5,12 @@ include(platform/Curl.cmake)
@@ -29,7 +29,7 @@ index 9983bd5..b693cf5 100644
          platform/network/curl/CurlCacheEntry.cpp
          platform/network/curl/CurlCacheManager.cpp
 diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
-index 879c77e..45ee5d8 100644
+index 8f9bf58bd1..1ed3a80789 100644
 --- a/Source/WebKit/PlatformWin.cmake
 +++ b/Source/WebKit/PlatformWin.cmake
 @@ -7,6 +7,10 @@ include(Headers.cmake)
@@ -44,7 +44,7 @@ index 879c77e..45ee5d8 100644
      # The shared patch marks these interfaces UseCPPAPI. Declaring .mm
      # outputs that the generator never emits forces a relink every build.
 diff --git a/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp b/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
-index e59e5e6..a8c7639 100644
+index e59e5e62c0..a8c7639601 100644
 --- a/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
 +++ b/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
 @@ -34,6 +34,9 @@
@@ -95,7 +95,7 @@ index e59e5e6..a8c7639 100644
 +}
 +#endif
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp b/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
-index 5e7ce78..d11327a 100644
+index 5e7ce7877b..d11327a1fe 100644
 --- a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
 +++ b/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
 @@ -28,7 +28,7 @@
@@ -126,7 +126,7 @@ index 5e7ce78..d11327a 100644
      return MockHidService::create(observer, configuration);
  #elif PLATFORM(COCOA)
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
-index e4a3ffd..0404c5e 100644
+index 563a3eab89..897955d4f2 100644
 --- a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
 +++ b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
 @@ -55,7 +55,9 @@
@@ -245,7 +245,7 @@ index e4a3ffd..0404c5e 100644
      WebKit::backupEnabledHaiku.store(enabled);
  }
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h
-index 0c78db0..b805b3b 100644
+index 0c78db04e8..b805b3bac4 100644
 --- a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h
 +++ b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeyShimWPE.h
 @@ -24,7 +24,12 @@
@@ -296,7 +296,7 @@ index 0c78db0..b805b3b 100644
  private:
      using Value = std::variant<bool, int32_t, int64_t, uint64_t, std::string, std::vector<uint8_t>>;
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
-index 4a1ddc3..9191dd9 100644
+index 7ea49d2c43..6439789eca 100644
 --- a/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
 +++ b/Source/WebKit/UIProcess/WebAuthentication/wpe/PasskeysWPE.cpp
 @@ -9,7 +9,9 @@
@@ -344,18 +344,17 @@ index 4a1ddc3..9191dd9 100644
  status_t BKeyStore::GetNextKey(const char* keyring, int, int, uint32_t& cookie, BKey& key)
  {
      if (!m_listed || !cookie) {
-@@ -472,4 +480,5 @@ WEBKIT_API void webkit_summit_passkeys_fetched(guint64 token, guint status, cons
+@@ -479,4 +487,5 @@ WEBKIT_API void webkit_summit_passkeys_fetched(guint64 token, guint status, cons
  
  } // extern "C"
  
 +#endif // !PLATFORM(WIN)
  #endif // ENABLE(WEB_AUTHN) && USE(SUMMIT_PASSKEYS)
 diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
-index 15562a8..fdb655d 100644
+index 8e460dc173..58f8266f15 100644
 --- a/Source/cmake/OptionsWin.cmake
 +++ b/Source/cmake/OptionsWin.cmake
-@@ -120,8 +120,11 @@ SET_AND_EXPOSE_TO_BUILD(ENABLE_WEBDRIVER_MOUSE_INTERACTIONS ON)
- WEBKIT_OPTION_END()
+@@ -122,6 +122,9 @@ WEBKIT_OPTION_END()
  
  # Share Summit's web behaviour, rendering and performance work on Windows.
  SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT ON)
@@ -365,4 +364,3 @@ index 15562a8..fdb655d 100644
  
  set(USE_ANGLE_EGL ON)
  
- SET_AND_EXPOSE_TO_BUILD(USE_ANGLE ON)
